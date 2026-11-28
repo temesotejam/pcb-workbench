@@ -66,3 +66,12 @@ test("logical links retain separate pin endpoints on the same component",()=>{
  assert.equal(schematicLinks(p).length,1);
  assert.notDeepEqual(schematicLinks(p)[0].from,schematicLinks(p)[0].to);
 });
+
+test("three numbered schematic pins rotate with their exact visual anchors",()=>{
+  const pins=["1","2","3"],pos={x:10,y:5,rotation:0};
+  assert.deepEqual(schematicPinPoint(pos,"1",pins),{x:5,y:-5.75});
+  assert.deepEqual(schematicPinPoint(pos,"2",pins),{x:5,y:-4.25});
+  assert.deepEqual(schematicPinPoint(pos,"3",pins),{x:15,y:-5});
+  assert.deepEqual(schematicPinPoint({...pos,rotation:90},"1",pins),{x:9.25,y:0});
+  assert.throws(()=>schematicPinPoint(pos,"4",pins),/Unknown/);
+});
