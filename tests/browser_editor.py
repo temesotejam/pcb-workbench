@@ -40,6 +40,17 @@ def run():
                 field.fill(str(x))
                 field.locator("..").get_by_role("button", name="適用").click()
 
+            page.locator("#part-query").fill("0603 4.7k")
+            expect(page.locator("#part option")).to_have_count(1)
+            expect(page.locator("#part")).to_have_value("C23162")
+            page.locator("#part-kind").select_option("capacitor")
+            expect(page.locator("#part option")).to_have_count(0)
+            expect(page.locator("#add-component button")).to_be_disabled()
+            page.locator("#part-query").fill("10µF")
+            expect(page.locator("#part")).to_have_value("C19702")
+            expect(page.locator("#add-component button")).to_be_enabled()
+            page.locator("#part-query").fill("")
+            page.locator("#part-kind").select_option("")
             page.locator("#part").select_option("C17414")
             for ref, x in (("R1", -6), ("R2", 6)):
                 page.locator("#add-component button").click()
