@@ -1,4 +1,4 @@
-import {createProject,validateProject,applyEdit,inspectProject,applyTransaction} from "./project-model.js";
+import {createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
@@ -193,7 +193,18 @@ $("transaction-apply").onclick=()=>{
 try{
   const response=await fetch("catalog.json");if(!response.ok)throw new Error("Catalog HTTP "+response.status);catalog=await response.json();
   try{const res=await fetch("footprint-preview.json");if(!res.ok)throw new Error("HTTP "+res.status);const data=await res.json();if(data.version===1&&data.parts)footprints=data}catch{/* editor stays usable without geometry */}
-  for(const p of catalog.parts.filter(p=>["resistor","capacitor"].includes(p.kind)))option($("part"),p.lcsc,p.lcsc+" / "+p.value+" / "+p.package);
+  function refreshParts(){
+    const select=$("part"),prior=select.value;
+    const hits=searchDesignParts(catalog,$("part-query").value,$("part-kind").value);
+    select.replaceChildren();
+    for(const p of hits)option(select,p.lcsc,p.lcsc+" / "+p.value+" / "+p.package+" / "+p.manufacturerPart);
+    if(hits.some(p=>p.lcsc===prior))select.value=prior;
+    $("add-component").querySelector("button").disabled=!hits.length;
+    $("part-search-status").textContent=hits.length+" 件（登録済み・在庫未確認）";
+  }
+  $("part-query").oninput=refreshParts;
+  $("part-kind").onchange=refreshParts;
+  refreshParts();
   project=createProject();let message="新規プロジェクト";
   try{const stored=localStorage.getItem(key);if(stored){project=validateProject(JSON.parse(stored),catalog);message="保存済みプロジェクトを復元しました"}}
   catch(e){message="保存データを復元できません: "+e.message+"。既存データは変更していません";}

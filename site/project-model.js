@@ -196,4 +196,14 @@ function applyTransaction(project,transaction,catalog){
   return next;
 }
 
-export { createProject, validateProject, applyEdit, inspectProject, applyTransaction };
+// Search only design-supported registered identities, not live availability.
+function searchDesignParts(catalog,query="",kind=""){
+  const normalize=v=>String(v).normalize("NFKC").toLowerCase().replace(/[µμ]/g,"u");
+  const tokens=normalize(query).trim().split(/\s+/).filter(Boolean);
+  return catalog.parts.filter(p=>{
+    if(!["resistor","capacitor"].includes(p.kind)||(kind&&p.kind!==kind))return false;
+    const fields=[p.lcsc,p.manufacturer,p.manufacturerPart,p.kind,p.value,p.package,p.description].map(normalize).join(" ");
+    return tokens.every(token=>fields.includes(token));
+  });
+}
+export { createProject, validateProject, applyEdit, inspectProject, applyTransaction, searchDesignParts };

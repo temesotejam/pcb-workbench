@@ -51,11 +51,14 @@ def run():
                     assert archive.read("source-sha256.txt").decode().strip() == hashlib.sha256(source).hexdigest()
                     validation = json.loads(archive.read("validation.json"))
                     assert validation["orderReady"] is False
-                    expected_refs = {part["ref"] for part in json.loads(source)["components"]}
+                    expected_parts = {part["ref"]: part["lcsc"] for part in json.loads(source)["components"]}
+                    expected_refs = set(expected_parts)
                     for name in ("BOM.csv","CPL.csv"):
                         rows = list(csv.DictReader(io.StringIO(archive.read(name).decode("utf-8"))))
                         assert len(rows) == len(expected_refs)
                         assert {row["Designator"] for row in rows} == expected_refs
+                        if name == "BOM.csv":
+                            assert {row["Designator"]: row["LCSC Part #"] for row in rows} == expected_parts
                     with zipfile.ZipFile(io.BytesIO(archive.read("Gerber.zip"))) as gerber:
                         names = gerber.namelist()
                         assert any(n.lower().endswith((".gbr",".gtl")) and
