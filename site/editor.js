@@ -173,6 +173,7 @@ $("transaction-preview").onclick=()=>{
     const report=inspectProject(next,catalog);
     let storage;
     try{storage=localStorage.getItem(key)}catch{/* storage may be unavailable */}
+    if(storage!==undefined&&storage!==null&&storage!==base)throw Error("別の画面で保存内容が変わりました。再読込してください");
     pendingTransaction={input,base,next,storage};
     $("transaction-result").value=JSON.stringify(next,null,2);
     $("transaction-status").textContent=transaction.edits.length+" 操作の候補（未反映）\n"+(report.issues.join("\n")||"論理検査の指摘なし（製造可否は未確認）");
