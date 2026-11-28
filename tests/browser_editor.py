@@ -198,6 +198,20 @@ def run():
             expect(page.locator("#transaction-status")).to_contain_text("Edit 2")
             expect(page.locator("#transaction-apply")).to_be_disabled()
             assert saved() == candidate
+            page.locator("#transaction-template").click()
+            stale = json.loads(page.locator("#transaction-input").input_value())
+            stale["edits"] = [{"type":"rename","name":"Never applied"}]
+            page.locator("#transaction-input").fill(json.dumps(stale))
+            page.locator("#transaction-preview").click()
+            expect(page.locator("#transaction-apply")).to_be_enabled()
+            external = dict(candidate, name="Other tab")
+            page.evaluate("([key, p]) => localStorage.setItem(key, JSON.stringify(p))", [KEY, external])
+            page.locator("#transaction-apply").click()
+            expect(page.locator("#transaction-status")).to_contain_text("別の画面")
+            assert saved() == external
+            page.locator("#transaction-preview").click()
+            expect(page.locator("#transaction-status")).to_contain_text("別の画面")
+            assert saved() == external
             assert not errors, errors
             context.close()
             browser.close()
