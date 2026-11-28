@@ -98,3 +98,8 @@ test("native routing policy agrees for private HTTP and explicit CLI obstacle ro
   assert.throws(()=>mode(mixed,false,{PCBWB_OBSTACLE_TWO_LAYER:"1"}),/Two-layer obstacle mode/);
   assert.throws(()=>mode(mixed,false,{PCBWB_OBSTACLE_REVERSE_RETRY:"1"}),/Reverse retry/);
 });
+
+test("multi-pin schematic draft cannot enter manufacturing even with all pins assigned",()=>{
+  const p={schemaVersion:1,name:"Draft",board:{width:20,height:20},components:[{ref:"Q1",lcsc:"C8545",pcb:{x:0,y:0,rotation:0},schematic:{x:0,y:0,rotation:0}}],nets:[{name:"N",pins:["1","2","3"].map(pin=>({ref:"Q1",pin}))}]};
+  assert.throws(()=>projectToCircuitPlan(p,catalog,{allowManual:true,allowZones:true}),/Draft-only component cannot be manufactured: Q1/);
+});
