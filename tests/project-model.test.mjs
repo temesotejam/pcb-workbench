@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {createProject,validateProject,applyEdit,inspectProject} from "../site/project-model.js";
+import {createProject,validateProject,applyEdit,inspectProject,applyTransaction} from "../site/project-model.js";
 const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
 const edit=(p,e)=>applyEdit(p,e,catalog);
 function rc(){let p=createProject("RC");for(const lcsc of ["C17414","C14663"])p=edit(p,{type:"add-component",lcsc});for(const name of ["SIGNAL","GND"])p=edit(p,{type:"add-net",name});return p}
@@ -35,4 +35,38 @@ test("net deletion and board resize cannot orphan or clip a zone",()=>{
   assert.throws(()=>edit(p,{type:"board",width:8,height:8}),/outside board/);
   assert.equal(JSON.stringify(p),before);
   assert.doesNotThrow(()=>edit(edit(p,{type:"remove-zone",id:"Z1"}),{type:"remove-net",name:"GND"}));
+});
+
+const tx=(p,edits)=>({version:1,baseProject:JSON.parse(JSON.stringify(p)),edits});
+test("atomic AI transaction creates two generic projects using the shared model",()=>{
+  for(const [lcsc,ref] of [["C17414","R2"],["C14663","C1"]]){
+    const p=createProject();
+    const edits=[{type:"add-component",lcsc:"C17414"},{type:"add-component",lcsc},
+      {type:"add-net",name:"A"},{type:"add-net",name:"B"},
+      ...["R1",ref].flatMap(ref=>[{type:"assign-pin",ref,pin:"1",name:"A"},{type:"assign-pin",ref,pin:"2",name:"B"}]),
+      {type:"place",ref:"R1",view:"pcb",x:-5,y:0,rotation:0},
+      {type:"place",ref,view:"pcb",x:5,y:0,rotation:90}];
+    const q=applyTransaction(p,tx(p,edits),catalog);
+    assert.equal(p.components.length,0);
+    assert.deepEqual(inspectProject(q,catalog).issues,[]);
+    assert.equal(inspectProject(q,catalog).orderReady,false);
+    assert.equal(q.components[1].ref,ref);
+  }
+});
+test("transaction rejects stale base, oversized or invalid batches without partial mutation",()=>{
+  const p=rc(),before=JSON.stringify(p);
+  assert.throws(()=>applyTransaction(p,tx(createProject(),[{type:"rename",name:"x"}]),catalog),/Stale/);
+  assert.throws(()=>applyTransaction(p,tx(p,[]),catalog),/1–128/);
+  assert.throws(()=>applyTransaction(p,tx(p,Array(129).fill({type:"rename",name:"x"})),catalog),/1–128/);
+  assert.throws(()=>applyTransaction(p,tx(p,[{type:"rename",name:"x"},{type:"add-component",lcsc:"C999999"}]),catalog),/Edit 2/);
+  assert.throws(()=>applyTransaction(p,{...tx(p,[{type:"rename",name:"x"}]),version:2},catalog),/version/);
+  assert.equal(JSON.stringify(p),before);
+});
+test("transactions preserve existing route/zone protections and support ordered deletion",()=>{
+  const p=edit(rc(),zoneEdit),before=JSON.stringify(p);
+  assert.throws(()=>applyTransaction(p,tx(p,[{type:"rename",name:"x"},{type:"remove-net",name:"GND"}]),catalog),/Edit 2/);
+  assert.equal(JSON.stringify(p),before);
+  const q=applyTransaction(p,tx(p,[{type:"remove-zone",id:"Z1"},{type:"remove-net",name:"GND"}]),catalog);
+  assert.equal(q.zones.length,0);
+  assert.equal(q.nets.some(n=>n.name==="GND"),false);
 });

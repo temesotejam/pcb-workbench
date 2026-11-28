@@ -180,4 +180,20 @@ function inspectProject(p,catalog){
   return {issues,orderReady:false,scope:"logical connectivity and center bounds only; no ERC/DRC or footprint verification"};
 }
 
-export { createProject, validateProject, applyEdit, inspectProject };
+// AI and human edits share the same immutable model and validation gates.
+// A transaction binds to an exact ordered JSON snapshot, not merely a project name.
+function applyTransaction(project,transaction,catalog){
+  validateProject(project,catalog);
+  check(isObject(transaction)&&transaction.version===1,"Unsupported edit transaction version");
+  check(isObject(transaction.baseProject)&&JSON.stringify(transaction.baseProject)===JSON.stringify(project),"Stale or different base project");
+  check(Array.isArray(transaction.edits)&&transaction.edits.length>=1&&transaction.edits.length<=128,"Transaction requires 1–128 edits");
+  check(JSON.stringify(transaction).length<=2000000,"Transaction exceeds size limit");
+  let next=project;
+  for(let i=0;i<transaction.edits.length;i++){
+    try{next=applyEdit(next,transaction.edits[i],catalog)}
+    catch(e){throw new Error("Edit "+(i+1)+": "+e.message)}
+  }
+  return next;
+}
+
+export { createProject, validateProject, applyEdit, inspectProject, applyTransaction };

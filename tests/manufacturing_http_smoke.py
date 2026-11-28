@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import threading
+import subprocess
 from http.server import HTTPServer
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -25,8 +26,8 @@ def run():
                         print("HTTP manufacturing failed:", label, error.code,
                               error.read(4096).decode("utf-8", errors="replace"), flush=True)
                     raise
-            cases = [(path, (ROOT / path).read_bytes()) for path in
-                     ["projects/native-resistors-manual/native.json","projects/native-rc-manual/native.json"]]
+            generated = json.loads(subprocess.check_output(["node", str(ROOT / "tests/transaction-fixtures.mjs")], cwd=ROOT))
+            cases = [(fixture["id"], json.dumps(fixture["project"]).encode()) for fixture in generated]
             # Exercise the HTTP-specific automatic routing flags and zone fill.
             complex_project = json.loads((ROOT / "tests/fixtures/obstacle-two-layer-multi.json").read_bytes())
             def zone(id, net, layer, y_min, y_max):
