@@ -248,6 +248,7 @@ await cp(resolve(root,"library","catalog.json"),resolve(out,"catalog.json"))
 // Publish only supported numeric pad geometry, not raw library assets or model metadata.
 const parts:Record<string,unknown>={}
 for(const p of catalog.parts){
+  if("designOnly" in p && p.designOnly===true){parts[p.lcsc]={pads:[],error:"Draft-only part; physical pin mapping not qualified"};continue}
   try{
     const exact=await jlcpcbFootprintResolver(p.lcsc)
     parts[p.lcsc]={pads:normalizeFootprint(exact.footprintCircuitJson),source:"exact LCSC footprint resolver",geometryReviewed:false}
