@@ -153,6 +153,27 @@
       "availabilityChecked": null,
       "geometryReviewed": false,
       "datasheetReviewed": false
+    },
+    {
+      "lcsc": "C8545",
+      "manufacturer": "Jiangsu Changjing Electronics Technology Co., Ltd.",
+      "manufacturerPart": "2N7002",
+      "kind": "mosfet",
+      "value": "2N7002",
+      "package": "SOT-23",
+      "tier": "Basic",
+      "description": "N-channel MOSFET; numbered logical pin draft only, pin functions not verified",
+      "assembly": "smd",
+      "footprint": "jlcpcb:C8545",
+      "officialUrl": "https://jlcpcb.com/partdetail/C8545",
+      "identityChecked": "2026-11-29",
+      "stock": null,
+      "priceUsd": null,
+      "availabilityChecked": null,
+      "geometryReviewed": false,
+      "datasheetReviewed": false,
+      "designOnly": true,
+      "pinCount": 3
     }
   ]
 }
