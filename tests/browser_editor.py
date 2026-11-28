@@ -171,6 +171,33 @@ def run():
             page.locator("#zones").get_by_role("button",name="削除").click()
             expect(zone).to_have_count(0)
             assert saved()["zones"] == []
+            # Transaction preview must not mutate the saved design; explicit apply is required.
+            before = saved()
+            page.locator("#transaction-template").click()
+            patch = json.loads(page.locator("#transaction-input").input_value())
+            assert patch["baseProject"] == before
+            patch["edits"] = [{"type":"rename","name":"AI draft"},{"type":"add-component","lcsc":"C14663"}]
+            page.locator("#transaction-input").fill(json.dumps(patch))
+            page.locator("#transaction-preview").click()
+            expect(page.locator("#transaction-apply")).to_be_enabled()
+            assert saved() == before
+            candidate = json.loads(page.locator("#transaction-result").input_value())
+            assert candidate["name"] == "AI draft"
+            page.locator("#transaction-apply").click()
+            assert saved() == candidate
+            expect(page.locator("#transaction-apply")).to_be_disabled()
+            # The old snapshot is stale after apply.
+            page.locator("#transaction-preview").click()
+            expect(page.locator("#transaction-status")).to_contain_text("Stale")
+            assert saved() == candidate
+            page.locator("#transaction-template").click()
+            bad = json.loads(page.locator("#transaction-input").input_value())
+            bad["edits"] = [{"type":"rename","name":"Never applied"},{"type":"add-component","lcsc":"C999999"}]
+            page.locator("#transaction-input").fill(json.dumps(bad))
+            page.locator("#transaction-preview").click()
+            expect(page.locator("#transaction-status")).to_contain_text("Edit 2")
+            expect(page.locator("#transaction-apply")).to_be_disabled()
+            assert saved() == candidate
             assert not errors, errors
             context.close()
             browser.close()
