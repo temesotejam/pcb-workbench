@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {createProject,validateProject,applyEdit,inspectProject,applyTransaction} from "../site/project-model.js";
+import {createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts} from "../site/project-model.js";
 const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
 const edit=(p,e)=>applyEdit(p,e,catalog);
 function rc(){let p=createProject("RC");for(const lcsc of ["C17414","C14663"])p=edit(p,{type:"add-component",lcsc});for(const name of ["SIGNAL","GND"])p=edit(p,{type:"add-net",name});return p}
@@ -69,4 +69,28 @@ test("transactions preserve existing route/zone protections and support ordered 
   const q=applyTransaction(p,tx(p,[{type:"remove-zone",id:"Z1"},{type:"remove-net",name:"GND"}]),catalog);
   assert.equal(q.zones.length,0);
   assert.equal(q.nets.some(n=>n.name==="GND"),false);
+});
+
+test("registered search matches multiple fields and excludes unsupported parts",()=>{
+  const ids=(q,k)=>searchDesignParts(catalog,q,k).map(p=>p.lcsc);
+  assert.deepEqual(ids("c21190"),["C21190"]);
+  assert.deepEqual(ids("0603 4.7k","resistor"),["C23162"]);
+  assert.deepEqual(ids("10µF 0603","capacitor"),["C19702"]);
+  assert.deepEqual(ids("0603WAF1003T5E"),["C25803"]);
+  assert.deepEqual(ids("C19702","resistor"),[]);
+  assert.deepEqual(ids("does not exist"),[]);
+  assert.equal(searchDesignParts({...catalog,parts:[...catalog.parts,{kind:"ic",lcsc:"C1"}]}).length,catalog.parts.length);
+});
+test("new identities can be added without implying procurement or geometry approval",()=>{
+  let p=createProject();
+  for(const lcsc of ["C21190","C23162","C25803","C19702"]){
+    p=edit(p,{type:"add-component",lcsc});
+    const part=catalog.parts.find(x=>x.lcsc===lcsc);
+    assert.equal(part.footprint,"jlcpcb:"+lcsc);
+    assert.equal(part.stock,null);
+    assert.equal(part.availabilityChecked,null);
+    assert.equal(part.geometryReviewed,false);
+  }
+  assert.deepEqual(p.components.map(c=>c.ref),["R1","R2","R3","C1"]);
+  assert.equal(inspectProject(p,catalog).orderReady,false);
 });
