@@ -1,10 +1,10 @@
-import {createProject,validateProject,applyEdit,inspectProject} from "./project-model.js";
+import {createProject,validateProject,applyEdit,inspectProject,applyTransaction} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
 const $=id=>document.getElementById(id);
 const key="pcb-workbench.native-project.v1";
-let catalog,project,footprints;
+let catalog,project,footprints,pendingTransaction=null;
 const el=(tag,text,parent)=>{const node=document.createElement(tag);if(text!==null)node.textContent=text;if(parent)parent.append(node);return node};
 function option(select,value,text){const o=el("option",text,select);o.value=value;return o}
 function button(parent,text,click){const b=el("button",text,parent);b.type="button";b.onclick=click;return b}
@@ -12,6 +12,7 @@ function status(message){$("status").textContent=message}
 function setProject(next,message){
   validateProject(next,catalog);
   project=next;
+  clearTransactionPreview();
   try{localStorage.setItem(key,JSON.stringify(project));status(message+" · ブラウザ保存済み")}
   catch{status(message+" · 自動保存不可。JSON保存してください")}
   render();
@@ -142,6 +143,51 @@ $("route-form").onsubmit=e=>{
     const pin=id=>{const [ref,pin]=$(id).value.split(":");return {ref,pin}};
     if(addRoute({type:"add-route",from:pin("route-from"),to:pin("route-to"),width:$("route-width").valueAsNumber,waypoints:parseWaypoints($("route-points").value)}))$("route-points").value="";
   }catch(err){status(err.message)}
+};
+function clearTransactionPreview(message=""){
+  pendingTransaction=null;
+  $("transaction-apply").disabled=true;
+  $("transaction-result").value="";
+  $("transaction-status").textContent=message;
+}
+$("transaction-template").onclick=()=>{
+  if(!project)return;
+  clearTransactionPreview();
+  $("transaction-input").value=JSON.stringify({version:1,baseProject:project,edits:[]},null,2);
+  $("transaction-status").textContent="edits を編集してください。baseProject は変更しないでください。";
+};
+$("transaction-input").oninput=()=>clearTransactionPreview();
+$("transaction-preview").onclick=()=>{
+  clearTransactionPreview();
+  if(!project)return;
+  try{
+    const input=$("transaction-input").value;
+    if(input.length>2000000)throw Error("編集JSONが大きすぎます");
+    const transaction=JSON.parse(input),base=JSON.stringify(project);
+    const next=applyTransaction(project,transaction,catalog);
+    // Preserve the existing graphical route creation gate for changed routes.
+    for(const route of next.routes??[]){
+      const old=project.routes?.find(r=>r.id===route.id);
+      if(!old||JSON.stringify(old)!==JSON.stringify(route))routeCopper(next,footprints,route);
+    }
+    const report=inspectProject(next,catalog);
+    let storage;
+    try{storage=localStorage.getItem(key)}catch{/* storage may be unavailable */}
+    pendingTransaction={input,base,next,storage};
+    $("transaction-result").value=JSON.stringify(next,null,2);
+    $("transaction-status").textContent=transaction.edits.length+" 操作の候補（未反映）\n"+(report.issues.join("\n")||"論理検査の指摘なし（製造可否は未確認）");
+    $("transaction-apply").disabled=false;
+  }catch(e){clearTransactionPreview("拒否: "+e.message)}
+};
+$("transaction-apply").onclick=()=>{
+  const pending=pendingTransaction;
+  if(!pending)return;
+  try{
+    if(pending.input!==$("transaction-input").value||pending.base!==JSON.stringify(project))throw Error("設計または編集JSONが変更されました。再検証してください");
+    if(pending.storage!==undefined&&localStorage.getItem(key)!==pending.storage)throw Error("別の画面で保存内容が変わりました。再読込してください");
+    setProject(pending.next,"一括編集を反映しました");
+    $("transaction-status").textContent="反映済み。独立製造検証は別途必要です。";
+  }catch(e){clearTransactionPreview("拒否: "+e.message)}
 };
 try{
   const response=await fetch("catalog.json");if(!response.ok)throw new Error("Catalog HTTP "+response.status);catalog=await response.json();
