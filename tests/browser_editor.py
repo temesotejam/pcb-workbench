@@ -126,7 +126,32 @@ def run():
             page.locator("#add-component button").click()
             expect(sch.locator('[data-ref="Q2"] [data-pin="1"]')).to_have_attribute("aria-label", "Q2 pin 1 G NC")
             expect(page.locator('[data-pin-inspector="Q2"] [data-inspection-pin="3"]')).to_contain_text("Pin 3 D")
-            expect(page.locator('#pcb-view [data-ref="Q2"] [data-pad]')).to_have_count(0)
+            qualified = geometry["parts"]["C65189"]["pads"]
+            expect(page.locator('#pcb-view [data-ref="Q2"] [data-pad]')).to_have_count(len(qualified))
+            assert len(qualified) in (0, 3)
+            # Deterministic browser routing test, separate from actual supplier import.
+            fixture["parts"]["C65189"] = {"pads": fixture["parts"]["C8545"]["previewPads"]}
+            page.route("**/footprint-preview.json", lambda route: route.fulfill(json=fixture))
+            page.reload()
+            expect(page.locator('#pcb-view [data-ref="Q2"] [data-pad]')).to_have_count(3)
+            place("Q2", "pcb", -10)
+            page.locator("#part-query").fill("C65189")
+            page.locator("#add-component button").click()
+            place("Q3", "pcb", 10)
+            place("Q2", "schematic", -10)
+            place("Q3", "schematic", 10)
+            sch.locator('[data-ref="Q2"] [data-pin="3"]').click()
+            sch.locator('[data-ref="Q3"] [data-pin="1"]').click()
+            page.locator("#route-mode").check()
+            pcb = page.locator("#pcb-view")
+            pcb.locator('[data-ref="Q2"] [data-pad="3"]').click()
+            pcb.locator('[data-ref="Q3"] [data-pad="1"]').click()
+            assert len(saved()["routes"]) == 1
+            expect(page.locator("#routes")).to_contain_text("Q2:3")
+            page.reload()
+            assert len(saved()["routes"]) == 1
+            expect(page.locator("#routes")).to_contain_text("Q3:1")
+            page.unroute("**/footprint-preview.json")
             page.evaluate("(key) => localStorage.removeItem(key)", KEY)
             page.reload()
             expect(page.locator("#controls")).to_be_visible()

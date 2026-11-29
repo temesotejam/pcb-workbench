@@ -1,5 +1,5 @@
 import {pinDisplay} from "./pin-functions.js";
-import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec} from "./project-model.js";
+import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
@@ -43,7 +43,7 @@ function placement(parent,c,view){
   el("button","適用",f);f.onsubmit=e=>{e.preventDefault();action({type:"place",ref:c.ref,view,x:inputs[0].valueAsNumber,y:inputs[1].valueAsNumber,rotation:Number(rot.value)})};
 }
 function renderPinInspector(parent,c,p){
-  const spec=designPartSpec(p),rows=inspectPinGeometry(c,spec.pins,project.nets,footprints?.parts?.[c.lcsc],spec.designOnly);
+  const spec=designPartSpec(p),rows=inspectPinGeometry(c,spec.pins,project.nets,footprints?.parts?.[c.lcsc],!canDraftRoute(p));
   const details=el("details",null,parent);details.dataset.pinInspector=c.ref;
   el("summary","ピン・パッド照合 ("+rows.length+")",details);
   el("small","番号による対応表示。座標は基板中心基準のモデル座標（mm）。電気的ピン機能・製造適合性は未承認。",details);
@@ -81,19 +81,21 @@ function render(){
   renderZones();
   renderClearance();
   renderSchematic(project,catalog);renderPcb(project,catalog,footprints);
-  const missing=[],previewOnly=[];
+  const missing=[],previewOnly=[],qualifiedDraft=[];
   for(const c of project.components){
-    const spec=designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc)),geometry=footprints?.parts?.[c.lcsc];
-    if(spec.designOnly&&completePinPads(geometry?.previewPads,spec.pins))previewOnly.push(c.ref);
-    else if(spec.designOnly||geometry?.pads?.length!==spec.pins.length)missing.push(c.ref);
+    const part=catalog.parts.find(p=>p.lcsc===c.lcsc),spec=designPartSpec(part),geometry=footprints?.parts?.[c.lcsc];
+    if(!canDraftRoute(part)&&completePinPads(geometry?.previewPads,spec.pins))previewOnly.push(c.ref);
+    else if(!canDraftRoute(part)||!completePinPads(geometry?.pads,spec.pins))missing.push(c.ref);
+    else if(spec.designOnly)qualifiedDraft.push(c.ref);
   }
   $("footprint-status").textContent=[
     missing.length?"実パッド未取得: "+missing.join(", ")+"。":"",
-    previewOnly.length?"取得済み番号付きパッド（形状参考のみ・配線/製造不可 ※C65189の自動製造試験を除く）: "+previewOnly.join(", ")+"。紫の点線は論理接続の参考表示（銅箔ではない）。":"",
+    previewOnly.length?"取得済み番号付きパッド（形状参考のみ・配線/製造不可）: "+previewOnly.join(", ")+"。紫の点線は論理接続の参考表示（銅箔ではない）。":"",
+    qualifiedDraft.length?"多ピン仮配線可（手動製造変換は未対応）: "+qualifiedDraft.join(", ")+"。":"",
     missing.length?"実形状が不足するネットの接続線は表示しません。":!previewOnly.length?"登録部品の取得済み実パッドを表示（製造承認なし）。":""
   ].filter(Boolean).join(" ");
   const report=inspectProject(project,catalog);$("diagnostics").textContent=report.issues.length?report.issues.join("\n"):"論理検査の指摘なし（製造可否は未確認）";
-  if(project.components.some(c=>c.lcsc==="C65189"))$("diagnostics").textContent+="\nC65189（2N7002,215）は製造サービスで自動配線のレビュー用試験候補。手動配線・銅箔との併用および発注は不可。";
+  if(project.components.some(c=>c.lcsc==="C65189"))$("diagnostics").textContent+="\nC65189（2N7002,215）は製造サービスで自動配線のレビュー用試験候補。手動仮配線の編集は可能ですが、手動配線・銅箔を含む製造変換および発注は不可。";
 }
 function renderClearance(){
   const output=$("copper-diagnostics");
@@ -115,7 +117,8 @@ function renderRoutes(){
     select.replaceChildren();option(select,"","選択");
     for(const net of project.nets)for(const pin of net.pins){
       const c=project.components.find(c=>c.ref===pin.ref);
-      if(footprints?.parts?.[c.lcsc]?.pads?.some(p=>p.pin===pin.pin))option(select,pin.ref+":"+pin.pin,pin.ref+":"+pin.pin+" / "+net.name);
+      const part=catalog.parts.find(p=>p.lcsc===c.lcsc),spec=designPartSpec(part);
+      if(canDraftRoute(part)&&completePinPads(footprints?.parts?.[c.lcsc]?.pads,spec.pins)?.some(p=>p.pin===pin.pin))option(select,pin.ref+":"+pin.pin,pin.ref+":"+pin.pin+" / "+net.name);
     }
   }
   const rows=table($("routes"),["ID / Net","端点","幅 mm","経由点","状態","操作"]);
@@ -222,7 +225,12 @@ $("transaction-apply").onclick=()=>{
 };
 try{
   const response=await fetch("catalog.json");if(!response.ok)throw new Error("Catalog HTTP "+response.status);catalog=await response.json();
-  try{const res=await fetch("footprint-preview.json");if(!res.ok)throw new Error("HTTP "+res.status);const data=await res.json();if(data.version===1&&data.parts)footprints=data}catch{/* editor stays usable without geometry */}
+  try{const res=await fetch("footprint-preview.json");if(!res.ok)throw new Error("HTTP "+res.status);const data=await res.json();if(data.version===1&&data.parts){
+    // A partial or malformed numbered footprint must not become a route endpoint.
+    for(const part of catalog.parts){const spec=designPartSpec(part),geometry=data.parts[part.lcsc];if(!spec?.designOnly||!geometry)continue;
+      if(!canDraftRoute(part)||!completePinPads(geometry.pads,spec.pins))geometry.pads=[];
+    }footprints=data
+  }}catch{/* editor stays usable without geometry */}
   function refreshParts(){
     const select=$("part"),prior=select.value;
     const hits=searchDesignParts(catalog,$("part-query").value,$("part-kind").value);

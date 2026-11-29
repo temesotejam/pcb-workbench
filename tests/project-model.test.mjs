@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts} from "../site/project-model.js";
+import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute} from "../site/project-model.js";
 const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
 const edit=(p,e)=>applyEdit(p,e,catalog);
 function rc(){let p=createProject("RC");for(const lcsc of ["C17414","C14663"])p=edit(p,{type:"add-component",lcsc});for(const name of ["SIGNAL","GND"])p=edit(p,{type:"add-net",name});return p}
@@ -166,4 +166,23 @@ test("logical import rejects changed identities, missing and contradictory pins,
     assert.throws(()=>importLogicalNetlist(invalid,catalog));
   }
   assert.deepEqual(exportLogicalNetlist(importLogicalNetlist(data,catalog),catalog),data);
+});
+
+test("qualified MOSFET permits immutable manual drafts, not release; unknown identity stays blocked",()=>{
+  const part=catalog.parts.find(p=>p.lcsc==="C65189");
+  assert.equal(canDraftRoute(part),true);
+  for(const bad of [{manufacturer:"other"},{manufacturerPart:"2N7002"},{pinCount:4},{pinoutEvidence:null},{footprint:"jlcpcb:C8545"}])
+    assert.equal(canDraftRoute({...part,...bad}),false);
+  assert.equal(canDraftRoute(catalog.parts.find(p=>p.lcsc==="C8545")),false);
+  let p=createProject();
+  p=edit(p,{type:"add-component",lcsc:"C65189"});
+  p=edit(p,{type:"add-component",lcsc:"C17414"});
+  p=edit(p,{type:"connect-pins",from:{ref:"Q1",pin:"3"},to:{ref:"R1",pin:"1"}});
+  const before=JSON.stringify(p);
+  const q=edit(p,{type:"add-route",from:{ref:"Q1",pin:"3"},to:{ref:"R1",pin:"1"},width:.2,waypoints:[]});
+  assert.equal(q.routes.length,1);assert.equal(JSON.stringify(p),before);
+  assert.deepEqual(validateProject(JSON.parse(JSON.stringify(q)),catalog),q);
+  assert.equal(inspectProject(q,catalog).orderReady,false);
+  assert.throws(()=>edit(q,{type:"place",view:"pcb",ref:"Q1",x:1,y:0,rotation:0}),/Delete attached routes/);
+  assert.deepEqual(edit(q,{type:"remove-route",id:"T1"}).routes,[]);
 });

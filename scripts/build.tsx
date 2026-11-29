@@ -10,6 +10,7 @@ import { NativeDesign } from "./native-design"
 import catalog from "../library/catalog.json"
 import { normalizeFootprint } from "../site/footprint-preview.js"
 import { verifyNumberedPlacement } from "../library/numbered-chip.js"
+import { qualifiedManualDraftPart } from "../site/pin-functions.js"
 import { scopedFootprintPlacements, qualifiedFootprintId, relativeQualifiedPadAngles, auditQualifiedKicadPads, snapTargetForWireEndpoint, setQualifiedValue, verifyQualifiedRoutingProfile } from "./qualified-kicad.js"
 import { injectManualRoutes, verifyKicadManualSegments } from "./manual-route-export.js"
 import { splitManualProject, prepareMixedRouting, mixedManualSegmentBlocks } from "./mixed-route-export.js"
@@ -271,11 +272,12 @@ await cp(resolve(root,"library","catalog.json"),resolve(out,"catalog.json"))
 const parts:Record<string,unknown>={}
 for(const p of catalog.parts){
   if("designOnly" in p && p.designOnly===true){
-    // Display the exact numbered copper geometry separately; never expose it
-    // as routable pads until the electrical mapping and renderer are qualified.
+    // Only the exact previously verified automatic candidate gets draft route pads.
+    // All other numbered parts retain reference-only geometry, never route targets.
     try{
       const exact=await jlcpcbFootprintResolver(p.lcsc)
-      parts[p.lcsc]={pads:[],previewPads:normalizeFootprint(exact.footprintCircuitJson,p.pinCount),source:"exact LCSC footprint resolver",geometryReviewed:false,error:"Draft-only part; physical pin mapping not qualified"}
+      const pads=normalizeFootprint(exact.footprintCircuitJson,p.pinCount)
+      parts[p.lcsc]=qualifiedManualDraftPart(p)?{pads,source:"exact LCSC footprint resolver",geometryReviewed:false}:{pads:[],previewPads:pads,source:"exact LCSC footprint resolver",geometryReviewed:false,error:"Draft-only part; physical pin mapping not qualified"}
     }catch(e){console.warn("Draft preview unavailable for",p.lcsc,String(e));parts[p.lcsc]={pads:[],error:"Draft-only part; exact numbered pad preview unavailable"}}
     continue
   }

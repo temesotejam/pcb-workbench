@@ -16,3 +16,13 @@ export function pinDisplay(part,pin){
   const role=documentedPinFunctions(part)?.[pin];
   return role?pin+" "+role:pin;
 }
+
+// Exact identity of the independently tested automatic candidate. This permits
+// manual DESIGN drafts only; the manufacturing adapter still rejects their copper.
+export function qualifiedManualDraftPart(part){
+  if(part?.lcsc!=="C65189"||part.manufacturer!=="Nexperia"||part.manufacturerPart!=="2N7002,215"||
+    part.package!=="SOT-23"||part.kind!=="mosfet"||part.designOnly!==true||part.assembly!=="smd"||
+    part.pinCount!==3||part.footprint!=="jlcpcb:C65189")return false;
+  try{return JSON.stringify(documentedPinFunctions(part))===JSON.stringify({"1":"G","2":"S","3":"D"})}
+  catch{return false}
+}

@@ -1,3 +1,5 @@
+import {qualifiedManualDraftPart} from "./pin-functions.js";
+
 function check(condition,message){if(!condition)throw new Error(message)}
 
 function isObject(v){return v!==null&&typeof v==="object"&&!Array.isArray(v)}
@@ -17,6 +19,7 @@ function designPartSpec(p){
   if(!prefix||p.designOnly!==true||!Number.isInteger(p.pinCount)||p.pinCount<3||p.pinCount>16)return null;
   return {prefix,pins:Array.from({length:p.pinCount},(_,i)=>String(i+1)),designOnly:true};
 }
+function canDraftRoute(part){const spec=designPartSpec(part);return Boolean(spec&&(!spec.designOnly||qualifiedManualDraftPart(part)))}
 function partFor(catalog,lcsc){const p=catalog.parts.find(p=>p.lcsc===lcsc&&designPartSpec(p));check(p,"Unsupported or unregistered part: "+lcsc);return p}
 function pinExists(project,catalog,pin){const c=project.components.find(c=>c.ref===pin?.ref);return Boolean(c&&designPartSpec(partFor(catalog,c.lcsc)).pins.includes(pin.pin))}
 
@@ -55,7 +58,7 @@ function validateProject(p,catalog){
       check(n,"Route references an unknown net; delete the route first");
       const endpoint=pin=>isObject(pin)&&n.pins.some(q=>q.ref===pin.ref&&q.pin===pin.pin);
       check(endpoint(route.from)&&endpoint(route.to),"Route endpoint is not on its net; delete the route first");
-      for(const pin of [route.from,route.to])check(!designPartSpec(partFor(catalog,p.components.find(c=>c.ref===pin.ref).lcsc)).designOnly,"Draft-only component cannot be physically routed");
+      for(const pin of [route.from,route.to])check(canDraftRoute(partFor(catalog,p.components.find(c=>c.ref===pin.ref).lcsc)),"Draft-only component cannot be physically routed");
       const a=route.from.ref+":"+route.from.pin,b=route.to.ref+":"+route.to.pin;
       check(a!==b,"Route needs two different pads");
       const pair=[a,b].sort().join("|");
@@ -276,4 +279,4 @@ function importLogicalNetlist(data,catalog){
   return p;
 }
 
-export { importLogicalNetlist, exportLogicalNetlist, designPartSpec, createProject, validateProject, applyEdit, inspectProject, applyTransaction, searchDesignParts };
+export { importLogicalNetlist, exportLogicalNetlist, designPartSpec, canDraftRoute, createProject, validateProject, applyEdit, inspectProject, applyTransaction, searchDesignParts };
