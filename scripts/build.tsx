@@ -9,6 +9,7 @@ import { buildProjectInput, projectToCircuitPlan, planMetadata, neutralEnginePla
 import { NativeDesign } from "./native-design"
 import catalog from "../library/catalog.json"
 import { normalizeFootprint } from "../site/footprint-preview.js"
+import { verifyNumberedPlacement } from "../library/numbered-chip.js"
 import { injectManualRoutes, verifyKicadManualSegments } from "./manual-route-export.js"
 import { splitManualProject, prepareMixedRouting, mixedManualSegmentBlocks } from "./mixed-route-export.js"
 import { buildMixedAutorouterInput } from "./autorouter-input.js"
@@ -225,11 +226,11 @@ function prepareKicadParity(schematicFiles:{filename:string,content:string}[],pc
 
 const root=resolve(import.meta.dir,"..")
 const args=process.argv.slice(2)
-if(args.length!==0&&(args.length!==2||!["--project-json","--logical-netlist"].includes(args[0])))throw new Error("Usage: bun run build [--project-json FILE | --logical-netlist FILE]")
+if(args.length!==0&&(args.length!==2||!["--project-json","--logical-netlist","--qualified-project-json"].includes(args[0])))throw new Error("Usage: bun run build [--project-json FILE | --logical-netlist FILE | --qualified-project-json FILE]")
 const standalone=args.length===2
 // Parse before removing output; do not publish arbitrary browser exports to Pages.
 const inputProject=standalone?buildProjectInput(args[0],JSON.parse(await readFile(resolve(args[1]),"utf8")),catalog):null
-const input=inputProject?projectToCircuitPlan(inputProject,catalog,{allowManual:true,allowZones:process.env.PCBWB_ZONE_FILL==="1"}):null
+const input=inputProject?projectToCircuitPlan(inputProject,catalog,{allowManual:true,allowZones:process.env.PCBWB_ZONE_FILL==="1",allowQualifiedAuto:args[0]==="--qualified-project-json"}):null
 const privateOutput=process.env.PCBWB_PRIVATE_OUTPUT
 if(privateOutput&&!standalone)throw new Error("Private output requires a standalone project")
 const out=privateOutput?resolve(privateOutput):resolve(root,standalone?"dist-native":"dist")
@@ -322,6 +323,12 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
     assertSourceParity(json,result.parts)
     if(engine){
       const pinAudit=verifyNativePinParity(json,engine.plan,catalog)
+      for(const placement of engine.plan.placements.filter(p=>engine.plan.qualifiedChips?.includes(p.name))){
+        const entry=catalog.parts.find(p=>p.lcsc===placement.lcsc)
+        if(!entry||!("pinCount" in entry))throw new Error("Missing qualified chip catalog pin count")
+        const exact=await jlcpcbFootprintResolver(placement.lcsc)
+        verifyNumberedPlacement(json,placement,normalizeFootprint(exact.footprintCircuitJson,entry.pinCount))
+      }
       console.log(id,"native pin parity",JSON.stringify(pinAudit))
       await writeFile(resolve(path,"native-pin-parity.json"),JSON.stringify(pinAudit,null,2));result.files.push("native-pin-parity.json")
     }

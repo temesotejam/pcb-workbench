@@ -155,3 +155,25 @@ test("native structural parity rejects missing, crossed, displaced or reused phy
   ];
   for(const [mutate,pattern] of cases){const {json,plan}=nativePinParityFixture();mutate(json);assert.throws(()=>verifyNativePinParity(json,plan,catalog),pattern);}
 });
+
+import {pinDisplay} from "../site/pin-functions.js";
+test("documented chip opt-in permits only exact auto-routing candidates",()=>{
+  const boards=[1,2].map(i=>read("./fixtures/qualified-chip-"+i+".json"));
+  for(const p of boards){
+    const before=JSON.stringify(p);
+    assert.throws(()=>projectToCircuitPlan(p,catalog),/Draft-only/);
+    const plan=projectToCircuitPlan(p,catalog,{allowQualifiedAuto:true});
+    assert.deepEqual(plan.qualifiedChips,p.components.filter(c=>c.lcsc==="C65189").map(c=>c.ref));
+    assert.equal(plan.orderReady,false);assert.equal(JSON.stringify(p),before);
+    const bad=structuredClone(p);bad.components[0].lcsc="C8545";
+    assert.throws(()=>projectToCircuitPlan(bad,catalog,{allowQualifiedAuto:true}),/no qualified/);
+    const b=structuredClone(catalog);b.parts.find(c=>c.lcsc==="C65189").pinoutEvidence.pins["1"]="D";
+    assert.throws(()=>projectToCircuitPlan(p,b,{allowQualifiedAuto:true}),/pin functions mismatch/);
+    const incomplete=structuredClone(p);incomplete.nets[0].pins.pop();
+    assert.throws(()=>projectToCircuitPlan(incomplete,catalog,{allowQualifiedAuto:true}),/Logical design incomplete/);
+  }
+  const p=structuredClone(boards[0]);p.zones=[{id:"Z1",net:"GATE",layer:"top",clearance:.25,bounds:{xMin:-5,yMin:-5,xMax:5,yMax:5}}];
+  assert.throws(()=>projectToCircuitPlan(p,catalog,{allowQualifiedAuto:true,allowZones:true}),/automatic routing only/);
+  assert.equal(pinDisplay(catalog.parts.find(c=>c.lcsc==="C65189"),"2"),"2 S");
+  assert.equal(pinDisplay(catalog.parts.find(c=>c.lcsc==="C8545"),"2"),"2");
+});

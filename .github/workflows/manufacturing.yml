@@ -153,6 +153,18 @@ jobs:
             node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const base="dist-native/projects/native/";const s=JSON.parse(fs.readFileSync(base+"project.json"));assert.equal(s.status,"draft");assert.equal(s.orderReady,false);for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(base+"draft/"+f).size>0);'
             cp -r dist-native/projects/native "logical-verification/$id"
           done
+      - name: Verify opt-in documented multi-pin auto-routing on two generic coupons
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          mkdir -p qualified-chip-verification
+          for fixture in tests/fixtures/qualified-chip-{1,2}.json; do
+            bun run build --qualified-project-json "$fixture"
+            python3 scripts/fabricate.py dist-native dist-native/input-projects
+            node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const base="dist-native/projects/native/";const s=JSON.parse(fs.readFileSync(base+"project.json"));assert.equal(s.status,"draft");assert.equal(s.orderReady,false);assert.ok(fs.readFileSync(base+"draft/BOM.csv","utf8").includes("C65189"));for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(base+"draft/"+f).size>0);'
+            cp -r dist-native/projects/native "qualified-chip-verification/$(basename "$fixture" .json)"
+          done
       - name: Verify same-origin HTTP manufacturing for three independent designs
         run: PYTHONPATH=. python3 tests/manufacturing_http_smoke.py
       - name: Install pinned browser test runner
@@ -172,6 +184,7 @@ jobs:
             dist/projects/*/validation.json
             dist/projects/*/erc.json
             dist/projects/*/drc.json
+            qualified-chip-verification/**
             obstacle-verification/**
             zone-verification/**
             logical-verification/**

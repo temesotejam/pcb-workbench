@@ -40,7 +40,7 @@ def run():
                 field.fill(str(x))
                 field.locator("..").get_by_role("button", name="適用").click()
 
-            page.locator("#part-query").fill("2N7002")
+            page.locator("#part-query").fill("C8545")
             expect(page.locator("#part")).to_have_value("C8545")
             page.locator("#add-component button").click()
             sch = page.locator("#schematic-view")
@@ -113,6 +113,12 @@ def run():
                 expect(sch.locator('[data-ref="Q1"] [data-pin]')).to_have_count(3)
 
             expect(page.locator("#diagnostics")).to_contain_text("Draft-only component")
+            page.locator("#part-query").fill("C65189")
+            expect(page.locator("#part")).to_have_value("C65189")
+            page.locator("#add-component button").click()
+            expect(sch.locator('[data-ref="Q2"] [data-pin="1"]')).to_have_attribute("aria-label", "Q2 pin 1 G NC")
+            expect(page.locator('[data-pin-inspector="Q2"] [data-inspection-pin="3"]')).to_contain_text("Pin 3 D")
+            expect(page.locator('#pcb-view [data-ref="Q2"] [data-pad]')).to_have_count(0)
             page.evaluate("(key) => localStorage.removeItem(key)", KEY)
             page.reload()
             expect(page.locator("#controls")).to_be_visible()

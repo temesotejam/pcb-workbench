@@ -1,3 +1,4 @@
+import {documentedPinFunctions} from "../site/pin-functions.js";
 // Structural candidate only: never infer electrical pin functions from pad numbers.
 export function numberedChipProps(part){
   if(!part||part.designOnly!==true||!["mosfet","transistor","ic","connector"].includes(part.kind)||
@@ -32,4 +33,14 @@ export function verifyNumberedPlacement(json,placement,expectedPads){
       throw new Error("Numbered chip probe: imported pad position mismatch "+label);
   }
   return expectedPads.length;
+}
+
+ // Explicit opt-in candidate list, not release eligibility.
+export function qualifiedAutoChipProps(part){
+  if(part?.lcsc!=="C65189"||part.manufacturer!=="Nexperia"||part.manufacturerPart!=="2N7002,215"||part.package!=="SOT-23")
+    throw new Error("Part has no qualified auto-routing candidate");
+  if(JSON.stringify(documentedPinFunctions(part))!==JSON.stringify({"1":"G","2":"S","3":"D"}))
+    throw new Error("Candidate pin functions mismatch");
+  // Preserve numbered engine selectors; electrical ERC types are not qualified.
+  return numberedChipProps(part);
 }
