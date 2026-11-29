@@ -56,7 +56,8 @@ def run():
                 mixed["routes"].pop(0)
                 mixed["name"] += "-mixed"
                 via_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--vias"], cwd=ROOT))
-                for i, project in enumerate((simple, complex_project, qualified, manual[1]["project"], mixed, via_cases[1]["project"])):
+                mixed_via_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--vias", "--mixed-vias"], cwd=ROOT))
+                for i, project in enumerate((simple, complex_project, qualified, manual[1]["project"], mixed, via_cases[1]["project"], mixed_via_cases[1]["project"])):
                     source = load(project)
                     with page.expect_download(timeout=390000) as event:
                         button.click()
@@ -79,7 +80,7 @@ def run():
                         if i == 1:
                             assert validation["drillParity"]["platedViaHoles"] == 4
                             assert len(validation["zoneParity"]) == 4
-                        if project["name"].endswith("-vias"):
+                        if project["name"].endswith(("-vias", "-vias-mixed")):
                             assert validation["drillParity"]["platedViaHoles"] == 2
                     expect(status).to_contain_text("レビュー用ZIP取得")
                     if i == 1:
