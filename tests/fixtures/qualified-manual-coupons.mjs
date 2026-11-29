@@ -47,7 +47,7 @@ function make(id,mixed){
   const project={schemaVersion:1,name:id,board:{width:60,height:60},components:[],nets:[],routes:[]};
   pair(project,"C65189","Q",3,{x:0,y:mixed?-13:0},mixed?90:0,mixed?-12:0,["GATE","SOURCE","DRAIN"]);
   if(mixed)pair(project,"C17414","R",2,{x:0,y:13},0,12,["AUX_A","AUX_B"]);
-  if(process.argv.includes("--vias")){
+  if(process.argv.includes("--vias")||(process.argv.includes("--zones")&&mixed)){
     id+="-vias";project.name=id;
     // Use the first exact pad-to-pad lane; its middle third goes on B.Cu.
     // Quantize via coordinates to the independent Excellon audit resolution.
@@ -60,6 +60,13 @@ function make(id,mixed){
     if(!process.argv.includes("--vias"))throw Error("Mixed-vias fixture requires --vias");
     // Keep the via-bearing route; leave a different whole net untouched.
     project.routes.splice(1,1);id+="-mixed";project.name=id;
+  }
+  if(process.argv.includes("--zones")){
+    id="qualified-zone-"+(mixed?2:1);project.name=id;
+    const route=project.routes[0],a=routeEndpoint(project,footprints,route.from),b=routeEndpoint(project,footprints,route.to);
+    const x=Math.round((a.x+b.x)*500)/1000,y=Math.round((a.y+b.y)*500)/1000;
+    project.zones=[{id:"Z1",net:route.net,layer:mixed?"bottom":"top",clearance:.25,
+      bounds:{xMin:x-4,yMin:y-4,xMax:x+4,yMax:y+4}}];
   }
   validateProject(project,catalog);
   for(const route of project.routes)routeCopper(project,footprints,route);
