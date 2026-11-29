@@ -40,3 +40,25 @@ test("only direct exact pad atoms count; duplicates and missing pads still fail"
   assert.throws(()=>auditQualifiedKicadPads(fp.replace(pad,pad+"\n"+pad.replace("(pad ","(pad\n")),json,plan,blocks),/expected 1, serialized 2/);
   assert.throws(()=>qualifiedPadBlocks(fp.slice(0,-1)),/invalid footprint/);
 });
+
+test("actual converter style: bare copper layers and independent unnumbered paste apertures",()=>{
+  const copper=pad.replace('"F.Cu" "F.Mask"','F.Cu F.Mask');
+  const paste='(pad "" smd rect (at 1 -2 90) (size .7 .42) (layers F.Paste))';
+  const actual=fp.replace(pad,copper+paste);
+  const rendered=JSON.parse(JSON.stringify(json));
+  rendered[3].pcb_smtpad_id="smt1";
+  rendered.push({type:"pcb_solder_paste",pcb_smtpad_id:"smt1",layer:"top",x:-2,y:1});
+  assert.deepEqual(auditQualifiedKicadPads(actual,rendered,plan,blocks),{components:1,pins:1,orderReady:false});
+  assert.deepEqual(auditQualifiedKicadPads(actual.replace("F.Paste",'"F.Paste"'),rendered,plan,blocks),{components:1,pins:1,orderReady:false});
+  for(const bad of [
+    actual.replace(paste,""),
+    actual.replace(paste,paste+paste),
+    actual.replace(paste,paste.replace("1 -2","1 -3")),
+    actual.replace(paste,paste.replace("F.Paste","F.Cu F.Paste")),
+    actual.replace(paste,paste.replace('(layers F.Paste)','(layers F.Paste) (net 1 "/A")')),
+    actual.replace(paste,paste.replace('pad ""','pad "1"')),
+    actual.replace(copper,copper.replace("F.Cu","B.Cu")),
+    actual.replace(copper,copper.replace("F.Mask","F.Cu")),
+  ])assert.throws(()=>auditQualifiedKicadPads(bad,rendered,plan,blocks));
+  assert.throws(()=>auditQualifiedKicadPads(actual,json,plan,blocks),/paste count mismatch/);
+});
