@@ -2,7 +2,7 @@ import {pinDisplay} from "./pin-functions.js";
 import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks} from "./editor-geometry.js";
 import {padPoint,pcbPadLinks,completePinPads} from "./footprint-preview.js";
 import {routeCopper,beginRouteDraft,appendRouteWaypoint,finishRouteDraft,snapRoutePoint,routeDraftCopper} from "./route-geometry.js";
-import {designPartSpec} from "./project-model.js";
+import {designPartSpec,canDraftRoute} from "./project-model.js";
 const NS="http://www.w3.org/2000/svg";
 function node(tag,attrs,parent,content){
   const e=document.createElementNS(NS,tag);
@@ -37,18 +37,19 @@ function drawComponent(parent,c,p,view,netNames,footprint){
       label(g,0,-Math.max(half,5)-.8,c.ref+" "+p.value,1.1);
       label(g,0,Math.max(half,5)+1.3,"論理ピンのみ・未検証",.95);
     }else{
-      // Numbered imported geometry is informational, not a route target.
+      // Only explicitly qualified draft parts may use real pad route targets.
       // No nominal package body or guessed land pattern.
-      const pads=completePinPads(footprint?.previewPads,spec.pins);
+      const routable=canDraftRoute(p);
+      const pads=completePinPads(routable?footprint?.pads:footprint?.previewPads,spec.pins);
       if(pads){
         for(const pad of pads){
-          const attrs={fill:"#a98a56",stroke:"#ffe0a0","stroke-width":.06,"data-preview-pad":pad.pin};
+          const attrs={fill:routable?"#d3a552":"#a98a56",stroke:"#ffe0a0","stroke-width":.06,...(routable?{"data-pad":pad.pin,tabindex:0,role:"button","aria-label":c.ref+" pad "+pad.pin+" "+netNames[Number(pad.pin)-1]}:{"data-preview-pad":pad.pin})};
           const shape=pad.shape==="circle"?node("circle",{...attrs,cx:pad.x,cy:-pad.y,r:pad.radius},body):
             node("rect",{...attrs,x:pad.x-pad.width/2,y:-pad.y-pad.height/2,width:pad.width,height:pad.height,transform:"rotate("+(-pad.rotation)+" "+pad.x+" "+(-pad.y)+")"},body);
-          node("title",{},shape,c.ref+":"+pad.pin+" / imported geometry only; routing disabled");
+          node("title",{},shape,c.ref+":"+pad.pin+(routable?" / manual design draft; manufacture blocked":" / imported geometry only; routing disabled"));
           label(body,pad.x,-pad.y+.2,pad.pin,.55).setAttribute("transform","rotate("+pos.rotation+" "+pad.x+" "+(-pad.y+.2)+")");
         }
-        label(g,0,-2.6,c.ref+" / 未検証パッド",1.05);
+        label(g,0,-2.6,c.ref+(routable?" / 仮配線可":" / 未検証パッド"),1.05);
       }else{
         node("path",{d:"M -1 0 H 1 M 0 -1 V 1",stroke:"#f0c780","stroke-width":.2},body);
         label(g,0,-1.8,c.ref+" ?pad",1.05);
@@ -279,7 +280,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
         }catch{/* unavailable route is reported in the route table */}
       }
       const byRef=new Map(project.components.map(c=>[c.ref,c]));
-      const previewPins=new Map(project.components.flatMap(c=>designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc)).designOnly?[[c.ref,pinsByRef.get(c.ref)]]:[]));
+      const previewPins=new Map(project.components.flatMap(c=>!canDraftRoute(catalog.parts.find(p=>p.lcsc===c.lcsc))?[[c.ref,pinsByRef.get(c.ref)]]:[]));
       for(const link of pcbPadLinks(project,footprints,renderedRoutes,previewPins)){
         const a=padPoint(byRef.get(link.from.ref).pcb,link.from.pad),b=padPoint(byRef.get(link.to.ref).pcb,link.to.pad);
         const line=node("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,[link.preview?"data-preview-ratline":"data-ratline"]:link.name,stroke:link.preview?"#b8a9f1":"#f0c780","stroke-width":.12,"stroke-dasharray":link.preview?".18 .35":".45 .3","pointer-events":"none"},svg);
