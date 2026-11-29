@@ -29,6 +29,45 @@ export function relativePadAngle(padBlock,footprintAngle){
   return padBlock.replace(atRE,"(at "+fmt(p.x)+" "+fmt(p.y)+" "+fmt(angleDelta(p.angle,footprintAngle))+")");
 }
 
+// KiCad may put a line break or tab after the pad atom. Read exact
+// direct child lists instead of searching for the literal "(pad " prefix.
+// Quoted strings and nested pad-like lists are not footprint pads.
+export function qualifiedPadBlocks(footprint){
+  const result=[];
+  let depth=0,start=-1,inString=false,escaped=false,closed=false;
+  for(let i=0;i<footprint.length;i++){
+    const c=footprint[i];
+    if(inString){
+      if(escaped)escaped=false;
+      else if(c==="\\")escaped=true;
+      else if(c==='"')inString=false;
+      continue;
+    }
+    if(closed){if(!/\s/.test(c))throw new Error("Qualified KiCad: trailing footprint content");continue;}
+    if(c==='"'){inString=true;continue;}
+    if(c==="("){
+      if(depth===1)start=i;
+      depth++;
+    }else if(c===")"){
+      if(depth<1)throw new Error("Qualified KiCad: unbalanced footprint");
+      if(depth===2&&start>=0){
+        const body=footprint.slice(start,i+1);
+        if(/^\(pad(?:\s|\))/.test(body))result.push({start,end:i+1,text:body});
+        start=-1;
+      }
+      if(--depth===0)closed=true;
+    }
+  }
+  if(depth||inString||!closed||!/^\s*\(footprint\s/.test(footprint))
+    throw new Error("Qualified KiCad: invalid footprint expression");
+  return result;
+}
+export function relativeQualifiedPadAngles(footprint,angle){
+  for(const pad of qualifiedPadBlocks(footprint).reverse())
+    footprint=footprint.slice(0,pad.start)+relativePadAngle(pad.text,angle)+footprint.slice(pad.end);
+  return footprint;
+}
+
 // Check the actual serialized pads against the independently audited engine
 // ports, planned neutral net names and placed world coordinates. Never move
 // pads or traces to make an inconsistent result pass.
@@ -46,8 +85,8 @@ export function auditQualifiedKicadPads(pcbText,json,plan,blocks){
       throw new Error("Qualified KiCad: footprint rotation mismatch "+ref);
     const component=one(json.filter(e=>e.type==="source_component"&&e.name===ref),ref+" source component");
     const ports=json.filter(e=>e.type==="source_port"&&e.source_component_id===component.source_component_id);
-    const actual=blocks(fp,"(pad ").map(b=>b.text);
-    if(actual.length!==ports.length)throw new Error("Qualified KiCad: pad count mismatch "+ref);
+    const actual=qualifiedPadBlocks(fp).map(b=>b.text);
+    if(actual.length!==ports.length)throw new Error("Qualified KiCad: pad count mismatch "+ref+" (expected "+ports.length+", serialized "+actual.length+")");
     const seen=new Set();
     for(const source of ports){
       const pin=String(source.pin_number??source.name?.replace(/^pin/,""));
