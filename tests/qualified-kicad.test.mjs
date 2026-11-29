@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {qualifiedFootprintId,relativePadAngle,auditQualifiedKicadPads,qualifiedPadBlocks,relativeQualifiedPadAngles,snapTargetForWireEndpoint,setQualifiedValue,qualifiedAutoRoutingProps,verifyQualifiedRoutingProfile} from "../scripts/qualified-kicad.js";
+import {scopedFootprintPlacements,qualifiedFootprintId,relativePadAngle,auditQualifiedKicadPads,qualifiedPadBlocks,relativeQualifiedPadAngles,snapTargetForWireEndpoint,setQualifiedValue,qualifiedAutoRoutingProps,verifyQualifiedRoutingProfile} from "../scripts/qualified-kicad.js";
 const p={name:"Q1",lcsc:"C65189",pcbRotation:90};
 test("qualified footprints use exact supplier + instance identities",()=>{
   assert.equal(qualifiedFootprintId(p),"tscircuit:pcbwb_C65189_Q1");
@@ -86,4 +86,27 @@ test("opt-in routing profile verifies engine metadata and actual via dimensions"
   assert.throws(()=>verifyQualifiedRoutingProfile([b,{...v,outer_diameter:.3}],plan));
   assert.throws(()=>verifyQualifiedRoutingProfile([b,{...v,hole_diameter:.4}],plan));
   assert.equal(verifyQualifiedRoutingProfile([],{}),null);
+});
+
+
+test("mixed 0603 and 0805 passives get exact instance library identities only in opt-in path",()=>{
+  const placements=[{"name":"Q1","lcsc":"C65189","pcbRotation":90},{"name":"R1","lcsc":"C17414","pcbRotation":0},{"name":"R2","lcsc":"C23162","pcbRotation":0},{"name":"R3","lcsc":"C17414","pcbRotation":0}];
+  const plan={qualifiedChips:["Q1"],placements};
+  assert.deepEqual(scopedFootprintPlacements({placements}),[]);
+  assert.deepEqual(scopedFootprintPlacements(null),[]);
+  assert.deepEqual(scopedFootprintPlacements(plan),placements);
+  assert.notEqual(scopedFootprintPlacements(plan),placements);
+  assert.deepEqual(scopedFootprintPlacements(plan).map(qualifiedFootprintId),["tscircuit:pcbwb_C65189_Q1","tscircuit:pcbwb_C17414_R1","tscircuit:pcbwb_C23162_R2","tscircuit:pcbwb_C17414_R3"]);
+  assert.throws(()=>scopedFootprintPlacements({...plan,placements:[p,p]}));
+  assert.throws(()=>scopedFootprintPlacements({...plan,qualifiedChips:["Q2"]}));
+});
+
+test("mixed serialized audit does not skip passive footprints",()=>{
+  const resistor={name:"R1",lcsc:"C17414",pcbRotation:90};
+  const mixed={...plan,placements:[p,resistor],traces:[...plan.traces,{from:".R1 > .pin1",to:"net.A"}]};
+  const rjson=json.map(e=>({...e,...(e.source_component_id?{source_component_id:"rc"}:{}),...(e.source_port_id?{source_port_id:"rs"}:{}),...(e.pcb_port_id?{pcb_port_id:"rp"}:{}),...(e.name?{name:"R1"}:{})}));
+  const rfp=fp.replace("C65189_Q1","C17414_R1").replace('"Reference" "Q1"','"Reference" "R1"');
+  assert.deepEqual(auditQualifiedKicadPads(fp+rfp,[...json,...rjson],mixed,blocks),{components:2,pins:2,orderReady:false});
+  assert.throws(()=>auditQualifiedKicadPads(fp,[...json,...rjson],mixed,blocks),/R1 footprint/);
+  assert.throws(()=>auditQualifiedKicadPads(fp+rfp.replace('(net 1 "/A")','(net 1 "/B")'),[...json,...rjson],mixed,blocks),/net mismatch R1/);
 });

@@ -10,7 +10,7 @@ import { NativeDesign } from "./native-design"
 import catalog from "../library/catalog.json"
 import { normalizeFootprint } from "../site/footprint-preview.js"
 import { verifyNumberedPlacement } from "../library/numbered-chip.js"
-import { qualifiedFootprintId, relativeQualifiedPadAngles, auditQualifiedKicadPads, snapTargetForWireEndpoint, setQualifiedValue, verifyQualifiedRoutingProfile } from "./qualified-kicad.js"
+import { scopedFootprintPlacements, qualifiedFootprintId, relativeQualifiedPadAngles, auditQualifiedKicadPads, snapTargetForWireEndpoint, setQualifiedValue, verifyQualifiedRoutingProfile } from "./qualified-kicad.js"
 import { injectManualRoutes, verifyKicadManualSegments } from "./manual-route-export.js"
 import { splitManualProject, prepareMixedRouting, mixedManualSegmentBlocks } from "./mixed-route-export.js"
 import { buildMixedAutorouterInput } from "./autorouter-input.js"
@@ -142,9 +142,10 @@ function snapWireEndsToLabels(source:string,names:Set<string>,protectedPoints:{x
   })
   return {content,snapped}
 }
-function prepareKicadParity(schematicFiles:{filename:string,content:string}[],pcbText:string,netNames:string[],qualifiedPlacements:{name:string,lcsc:string,pcbRotation:number}[]=[]){
+function prepareKicadParity(schematicFiles:{filename:string,content:string}[],pcbText:string,netNames:string[],qualifiedPlacements:{name:string,lcsc:string,pcbRotation:number}[]=[],qualifiedChips:string[]=[]){
   const qualifiedByRef=new Map(qualifiedPlacements.map(p=>[p.name,p]))
-  const qualifiedValues=new Map(qualifiedPlacements.map(p=>{
+  const chipRefs=new Set(qualifiedChips)
+  const qualifiedValues=new Map(qualifiedPlacements.filter(p=>chipRefs.has(p.name)).map(p=>{
     const value=catalog.parts.find(e=>e.lcsc===p.lcsc)?.manufacturerPart
     if(!value)throw new Error("Missing qualified catalog manufacturer part: "+p.lcsc)
     return [p.name,value]
@@ -153,7 +154,9 @@ function prepareKicadParity(schematicFiles:{filename:string,content:string}[],pc
   // Do not weaken the shared-ID geometry conflict check for existing parts.
   pcbText=replaceSexprBlocks(pcbText,"(footprint",block=>{
     const ref=block.match(/\(property "Reference" "([^"]+)"/)?.[1],p=ref?qualifiedByRef.get(ref):undefined
-    return p?setQualifiedValue(block.replace(/^\(footprint\s+"[^"]+"/,'(footprint "'+qualifiedFootprintId(p)+'"'),qualifiedValues.get(p.name)):block
+    if(!p)return block
+    const renamed=block.replace(/^\(footprint\s+"[^"]+"/,'(footprint "'+qualifiedFootprintId(p)+'"')
+    return chipRefs.has(p.name)?setQualifiedValue(renamed,qualifiedValues.get(p.name)):renamed
   })
   const footprintByRef=new Map<string,string>(),descriptionByRef=new Map<string,string>(),footprintLibraryFiles=new Map<string,string>(),symbolIdMap=new Map<string,string>(),symbolLibraryFiles=new Map<string,string>()
   for(const block of sexprBlocks(pcbText,"(footprint")){
@@ -209,7 +212,8 @@ function prepareKicadParity(schematicFiles:{filename:string,content:string}[],pc
       if(!footprint)return block
       if(ref&&qualifiedByRef.has(ref)){
         if(!/\(property "Footprint" "[^"]*"/.test(block))throw new Error("Missing qualified schematic footprint property: "+ref)
-        return setQualifiedValue(block.replace(/\(property "Footprint" "[^"]*"/,'(property "Footprint" "'+quoteKicad(footprint)+'"'),qualifiedValues.get(ref))
+        const renamed=block.replace(/\(property "Footprint" "[^"]*"/,'(property "Footprint" "'+quoteKicad(footprint)+'"')
+        return chipRefs.has(ref)?setQualifiedValue(renamed,qualifiedValues.get(ref)):renamed
       }
       return block.replace(/\(property "Footprint" ""/,'(property "Footprint" "'+quoteKicad(footprint)+'"')
     })
@@ -358,8 +362,15 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
     const sch=new CircuitJsonToKicadSchConverter(json);sch.runUntilFinished()
     const schFiles=sch.getOutputFiles({schematicFilename:"board.kicad_sch"}).filter((f:any)=>/^[a-zA-Z0-9_. -]+\.kicad_sch$/.test(f.filename)).map((f:any)=>({filename:f.filename,content:f.content}))
     const pcb=new CircuitJsonToKicadPcbConverter(json);pcb.runUntilFinished()
-    const qualifiedPlacements=engine?.plan.placements.filter(p=>engine.plan.qualifiedChips?.includes(p.name))??[]
-    const prepared=prepareKicadParity(schFiles,pcb.getOutputString(),namedNets,qualifiedPlacements)
+    const qualifiedPlacements=scopedFootprintPlacements(engine?.plan)
+    const rawPcb=pcb.getOutputString()
+    const prepared=await (async()=>{
+      try{return prepareKicadParity(schFiles,rawPcb,namedNets,qualifiedPlacements,engine?.plan.qualifiedChips??[])}
+      catch(error){
+        if(qualifiedPlacements.length)await writeFile(resolve(path,"qualified-unverified-pcb.txt"),rawPcb)
+        throw error
+      }
+    })()
     if(engine&&qualifiedPlacements.length){
       let audit:ReturnType<typeof auditQualifiedKicadPads>
       try{audit=auditQualifiedKicadPads(prepared.pcbText,json,engine.plan,sexprBlocks)}catch(error){

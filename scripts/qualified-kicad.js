@@ -1,5 +1,13 @@
-// Review-only, instance-scoped KiCad libraries for the opt-in numbered chips.
-// Generic converter names ("chip") are not a package identity.
+// Review-only instance libraries for all components in the opt-in chip path.
+// Generic converter names ("chip", "resistor") are not package identities.
+export function scopedFootprintPlacements(plan){
+  if(!plan?.qualifiedChips?.length)return [];
+  const placements=plan.placements;
+  if(!Array.isArray(placements)||new Set(placements.map(p=>p.name)).size!==placements.length||
+      plan.qualifiedChips.some(ref=>!placements.some(p=>p.name===ref)))
+    throw new Error("Invalid qualified footprint placements");
+  return placements.slice();
+}
 export function qualifiedFootprintId(placement){
   if(!/^C[1-9]\d*$/.test(placement.lcsc)||! /^[A-Za-z]+\d+$/.test(placement.name))
     throw new Error("Invalid qualified footprint identity");
@@ -94,7 +102,7 @@ function serializedPad(block){
 // ports, planned neutral net names and placed world coordinates. Never move
 // pads or traces to make an inconsistent result pass.
 export function auditQualifiedKicadPads(pcbText,json,plan,blocks){
-  const refs=plan.qualifiedChips??[];
+  const refs=scopedFootprintPlacements(plan).map(p=>p.name);
   const footprints=blocks(pcbText,"(footprint");
   let count=0;
   for(const ref of refs){
