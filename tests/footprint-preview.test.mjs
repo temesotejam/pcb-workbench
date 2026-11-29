@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {normalizeFootprint,padPoint,pcbPadLinks} from "../site/footprint-preview.js";
+import {normalizeFootprint,padPoint,pcbPadLinks,inspectPinGeometry} from "../site/footprint-preview.js";
 const pad=(pin,x,extra={})=>({type:"pcb_smtpad",layer:"top",shape:"rect",x,y:.2,width:.7,height:.8,port_hints:[pin],...extra});
 test("preserve exact rectangular and rotated pad geometry",()=>{
  const p=normalizeFootprint([pad("pin2",1,{shape:"rotated_rect",ccw_rotation:30}),pad("1",-1)]);
@@ -58,4 +58,23 @@ test("informational multi-pin geometry cannot produce PCB ratlines",()=>{
  const previewPads=normalizeFootprint([pad("1",0),pad("2",1),pad("3",2)],3);
  const project={components:[{ref:"Q1",lcsc:"C8545"}],nets:[{name:"N",pins:[{ref:"Q1",pin:"1"},{ref:"Q1",pin:"3"}]}]};
  assert.deepEqual(pcbPadLinks(project,{parts:{C8545:{pads:[],previewPads}}}),[]);
+});
+
+test("pin inspector preserves logical nets and rotates exact reference-only pads without exposing routing",()=>{
+  const c={ref:"Q1",pcb:{x:10,y:5,rotation:90}},pins=["1","2","3"];
+  const nets=[{name:"N",pins:[{ref:"Q1",pin:"2"}]}];
+  const previewPads=normalizeFootprint([pad("1",-1,{y:0}),pad("2",0,{y:0}),pad("3",1,{y:0})],3);
+  const data={previewPads,pads:[]},before=JSON.stringify(data);
+  const rows=inspectPinGeometry(c,pins,nets,data,true);
+  assert.deepEqual(rows.map(x=>x.status),["preview-only","preview-only","preview-only"]);
+  assert.deepEqual(rows.map(x=>x.net),[null,"N",null]);
+  assert.deepEqual(rows[0].board,{x:10,y:4});
+  assert.deepEqual(rows[2].board,{x:10,y:6});
+  assert.equal(rows[0].rotation,90);
+  assert.equal(JSON.stringify(data),before);
+  for(const broken of [undefined,{pads:previewPads},{previewPads:previewPads.slice(0,2)},{previewPads:[previewPads[0],previewPads[0],previewPads[2]]},{previewPads:previewPads.map(p=>({...p,width:0}))}]){
+    assert.ok(inspectPinGeometry(c,pins,nets,broken,true).every(x=>x.status==="unavailable"));
+  }
+  const passive=inspectPinGeometry({...c,ref:"R1"},["1","2"],[],{pads:previewPads.slice(0,2)},false);
+  assert.ok(passive.every(x=>x.status==="imported"));
 });
