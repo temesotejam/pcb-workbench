@@ -44,6 +44,11 @@ def run():
             manual = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs")], cwd=ROOT))
             for fixture in manual:
                 cases.append((fixture["id"], json.dumps(fixture["project"]).encode()))
+            for fixture in manual:
+                mixed = json.loads(json.dumps(fixture["project"]))
+                mixed["routes"].pop(0)
+                mixed["name"] += "-mixed"
+                cases.append((mixed["name"], json.dumps(mixed).encode()))
             for path, source in cases:
                 with submit(source, path) as response:
                     body = response.read()
@@ -85,6 +90,8 @@ def run():
             zoned = json.loads((ROOT / "tests/fixtures/qualified-chip-1.json").read_bytes())
             zoned["zones"] = [zone("Z1", zoned["nets"][0]["name"], "top", -3, 3)]
             incomplete = json.loads(json.dumps(manual[0]["project"]))
+            moved = incomplete["nets"].pop()
+            incomplete["nets"][0]["pins"].extend(moved["pins"])
             incomplete["routes"].pop()
             for invalid in (b'{"schemaVersion":1}', json.dumps(unknown).encode(), json.dumps(zoned).encode(), json.dumps(incomplete).encode()):
                 try:
