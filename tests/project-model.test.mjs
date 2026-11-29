@@ -94,3 +94,20 @@ test("new identities can be added without implying procurement or geometry appro
   assert.deepEqual(p.components.map(c=>c.ref),["R1","R2","R3","C1"]);
   assert.equal(inspectProject(p,catalog).orderReady,false);
 });
+
+test("registered multi-pin drafts support atomic editing and exact pin bounds",()=>{
+  const p=createProject();
+  let q=applyTransaction(p,tx(p,[{type:"add-component",lcsc:"C8545"},{type:"add-component",lcsc:"C17414"},{type:"connect-pins",from:{ref:"Q1",pin:"3"},to:{ref:"R1",pin:"2"}}]),catalog);
+  assert.deepEqual(p.components,[]);
+  assert.deepEqual(q.components.map(c=>c.ref),["Q1","R1"]);
+  assert.deepEqual(q.nets[0].pins,[{ref:"Q1",pin:"3"},{ref:"R1",pin:"2"}]);
+  assert.ok(inspectProject(q,catalog).issues.includes("Draft-only component; manufacturing unsupported: Q1"));
+  assert.ok(inspectProject(q,catalog).issues.includes("Unassigned pin: Q1:1"));
+  assert.throws(()=>edit(q,{type:"assign-pin",ref:"Q1",pin:"4",name:"Net_1"}),/Unknown pin/);
+  assert.throws(()=>edit(q,{type:"assign-pin",ref:"R1",pin:"3",name:"Net_1"}),/Unknown pin/);
+  assert.throws(()=>edit(q,{type:"add-route",from:{ref:"Q1",pin:"3"},to:{ref:"R1",pin:"2"},width:.2,waypoints:[]}),/Draft-only/);
+  assert.throws(()=>validateProject({...q,components:q.components.map(c=>c.ref==="Q1"?{...c,ref:"U1"}:c)},catalog),/prefix/);
+  q=edit(q,{type:"remove-component",ref:"Q1"});
+  assert.deepEqual(q.nets[0].pins,[{ref:"R1",pin:"2"}]);
+  assert.deepEqual(searchDesignParts(catalog,"2N7002","mosfet").map(p=>p.lcsc),["C8545"]);
+});

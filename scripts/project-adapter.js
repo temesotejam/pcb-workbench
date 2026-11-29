@@ -1,4 +1,4 @@
-import {validateProject,inspectProject} from "../site/project-model.js";
+import {validateProject,inspectProject,designPartSpec} from "../site/project-model.js";
 import {splitManualProject} from "./mixed-route-export.js";
 
 // Limit initial multi-zone support to separated rectangles. KiCad retains
@@ -19,6 +19,7 @@ export function validateZoneSeparation(zones){
 // Whitelist the fields consumed by the renderer; never execute imported text.
 export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZones=false}={}){
   validateProject(project,catalog);
+  for(const c of project.components)if(designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc)).designOnly)throw new Error("Draft-only component cannot be manufactured: "+c.ref);
   if(project.zones?.length&&!allowZones)throw new Error("Copper zones cannot yet be exported; refusing to omit unfilled zones");
   if(project.routes?.length&&!allowManual)throw new Error("Manual PCB routes cannot yet be exported; refusing to substitute autorouting");
   const zones=project.zones?.length?structuredClone(project.zones):null;

@@ -1,6 +1,7 @@
-import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinPoint,schematicLinks} from "./editor-geometry.js";
+import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks} from "./editor-geometry.js";
 import {padPoint,pcbPadLinks} from "./footprint-preview.js";
 import {routeCopper,beginRouteDraft,appendRouteWaypoint,finishRouteDraft,snapRoutePoint,routeDraftCopper} from "./route-geometry.js";
+import {designPartSpec} from "./project-model.js";
 const NS="http://www.w3.org/2000/svg";
 function node(tag,attrs,parent,content){
   const e=document.createElementNS(NS,tag);
@@ -18,6 +19,29 @@ function drawComponent(parent,c,p,view,netNames,footprint){
   const pos=c[view],g=node("g",{transform:transform(pos),"data-ref":c.ref,tabindex:0,role:"button","aria-label":c.ref+" "+p.value+" "+view+" placement"},parent);
   node("title",{},g,c.ref+" / "+p.lcsc+" / "+p.value);
   const body=node("g",{transform:"rotate("+(-pos.rotation)+")"},g);
+  const spec=designPartSpec(p);
+  if(spec.designOnly){
+    if(view==="schematic"){
+      const half=Math.max(1.5,Math.ceil(spec.pins.length/2)*.75);
+      node("rect",{x:-3.5,y:-half,width:7,height:half*2,fill:"#19232e",stroke:"currentColor","stroke-width":.18},body);
+      for(const pin of spec.pins){
+        const {x,y}=schematicPinOffset(pin,spec.pins),inner=Math.sign(x)*3.5;
+        node("line",{x1:inner,y1:y,x2:x,y2:y,stroke:"currentColor","stroke-width":.18},body);
+        const net=netNames[Number(pin)-1];
+        const hit=node("circle",{cx:x,cy:y,r:.55,fill:"#61d1b3",stroke:"#16332e","stroke-width":.12,"data-pin":pin,tabindex:0,role:"button","aria-label":c.ref+" pin "+pin+" "+net},body);
+        node("title",{},hit,c.ref+":"+pin+" / "+net);
+        label(body,Math.sign(x)*2.7,y+.3,pin,.9).setAttribute("transform","rotate("+pos.rotation+" "+(Math.sign(x)*2.7)+" "+(y+.3)+")");
+      }
+      // Fixed-size center labels avoid overlap with pins at 90/270 degrees.
+      label(g,0,-Math.max(half,5)-.8,c.ref+" "+p.value,1.1);
+      label(g,0,Math.max(half,5)+1.3,"論理ピンのみ・未検証",.95);
+    }else{
+      // No guessed land pattern, package dimensions or physical pad targets.
+      node("path",{d:"M -1 0 H 1 M 0 -1 V 1",stroke:"#f0c780","stroke-width":.2},body);
+      label(g,0,-1.8,c.ref+" ?pad",1.05);
+    }
+    return g;
+  }
   if(view==="schematic"){
     node("rect",{x:-3.5,y:-2,width:7,height:4,fill:"transparent"},body);
     node("path",{d:"M -3 0 H -1.5 M 1.5 0 H 3",stroke:"currentColor","stroke-width":.18,fill:"none"},body);
@@ -52,6 +76,7 @@ function drawComponent(parent,c,p,view,netNames,footprint){
 }
 export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null){
   let project,footprintData,drag=null,selected=null,draft=null,overlay=null;
+  const pinsByRef=new Map();
   const routeMode=()=>view==="pcb"&&Boolean(routing?.enabled());
   function clearDraft(){
     draft=null;overlay?.remove();overlay=null;
@@ -111,7 +136,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     for(const edge of edges){
       for(const [endpoint,suffix] of [[edge.from,"1"],[edge.to,"2"]]){
         if(endpoint.ref!==ref)continue;
-        const p=view==="schematic"?schematicPinPoint(pos,endpoint.pin):padPoint(pos,endpoint.pad);
+        const p=view==="schematic"?schematicPinPoint(pos,endpoint.pin,pinsByRef.get(endpoint.ref)):padPoint(pos,endpoint.pad);
         edge.line.setAttribute("x"+suffix,p.x);edge.line.setAttribute("y"+suffix,p.y);
       }
     }
@@ -209,7 +234,8 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     onEdit({type:"place",ref:c.ref,view,x,y,rotation});groups.get(c.ref)?.focus();
   });
   return function render(next,catalog,footprints){
-    cancel();clearPin();clearDraft();project=next;footprintData=footprints;svg.replaceChildren();groups.clear();edges.length=0;
+    cancel();clearPin();clearDraft();project=next;footprintData=footprints;svg.replaceChildren();groups.clear();edges.length=0;pinsByRef.clear();
+    for(const c of project.components)pinsByRef.set(c.ref,designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc)).pins);
     svg.setAttribute("viewBox",fitView(project,view).join(" "));
     if(view==="pcb"){
       const {width,height}=project.board;
@@ -248,8 +274,8 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     if(view==="schematic"){
       const byRef=new Map(project.components.map(c=>[c.ref,c]));
       for(const link of schematicLinks(project)){
-        const a=schematicPinPoint(byRef.get(link.from.ref).schematic,link.from.pin);
-        const b=schematicPinPoint(byRef.get(link.to.ref).schematic,link.to.pin);
+        const a=schematicPinPoint(byRef.get(link.from.ref).schematic,link.from.pin,pinsByRef.get(link.from.ref));
+        const b=schematicPinPoint(byRef.get(link.to.ref).schematic,link.to.pin,pinsByRef.get(link.to.ref));
         const line=node("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:"#61d1b3","stroke-width":.16,"stroke-dasharray":".5 .3","pointer-events":"none"},svg);
         node("title",{},line,link.name);edges.push({...link,line});
       }
@@ -259,7 +285,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     const partById=new Map(catalog.parts.map(p=>[p.lcsc,p]));
     const netByPin=new Map(project.nets.flatMap(n=>n.pins.map(p=>[p.ref+":"+p.pin,n.name])));
     for(const c of project.components){
-      const names=["1","2"].map(pin=>netByPin.get(c.ref+":"+pin)??"NC");
+      const names=pinsByRef.get(c.ref).map(pin=>netByPin.get(c.ref+":"+pin)??"NC");
       groups.set(c.ref,drawComponent(svg,c,partById.get(c.lcsc),view,names,footprints?.parts?.[c.lcsc]));
     }
   }

@@ -23,13 +23,19 @@ function logicalLinks(project){
   return links;
 }
 // Schematic symbol anchors only; never use as physical PCB pad coordinates.
-function schematicPinPoint(position,pin){
-  if(!["1","2"].includes(pin))throw new Error("Unknown schematic pin");
-  const dx=pin==="1"?-3:3;
-  const offsets={0:[dx,0],90:[0,dx],180:[-dx,0],270:[0,-dx]};
+function schematicPinOffset(pin,pins=["1","2"]){
+  const i=pins.indexOf(pin);
+  if(i<0)throw new Error("Unknown schematic pin");
+  if(pins.length===2)return {x:i===0?-3:3,y:0};
+  const left=Math.ceil(pins.length/2),isLeft=i<left,count=isLeft?left:pins.length-left,j=isLeft?i:i-left;
+  return {x:isLeft?-5:5,y:(j-(count-1)/2)*1.5};
+}
+function schematicPinPoint(position,pin,pins=["1","2"]){
+  const {x,y}=schematicPinOffset(pin,pins);
+  const offsets={0:[x,y],90:[y,-x],180:[-x,-y],270:[-y,x]};
   const offset=offsets[position.rotation];
   if(!offset)throw new Error("Invalid schematic rotation");
-  return modelToSvg({x:position.x+offset[0],y:position.y+offset[1]});
+  return {x:position.x+offset[0],y:-position.y+offset[1]};
 }
 function schematicLinks(project){
   const refs=new Set(project.components.map(c=>c.ref)),links=[];
@@ -39,4 +45,4 @@ function schematicLinks(project){
   }
   return links;
 }
-export {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinPoint,schematicLinks};
+export {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks};

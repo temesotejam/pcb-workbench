@@ -8,18 +8,30 @@ function coord(v){return typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=1
 
 function dimensions(board){return isObject(board)&&[board.width,board.height].every(n=>typeof n==="number"&&Number.isFinite(n)&&n>=1&&n<=1000)}
 
-function partFor(catalog,lcsc){const p=catalog.parts.find(p=>p.lcsc===lcsc&&["resistor","capacitor"].includes(p.kind));check(p,"Unsupported or unregistered part: "+lcsc);return p}
+// Legacy passive entries retain their exact two-pin behavior. Explicit draft entries
+// may expose numbered logical pins but cannot be manufactured until a renderer is qualified.
+function designPartSpec(p){
+  if(!p)return null;
+  if(p.kind==="resistor"||p.kind==="capacitor")return {prefix:p.kind==="resistor"?"R":"C",pins:["1","2"],designOnly:false};
+  const prefix=({mosfet:"Q",transistor:"Q",ic:"U",connector:"J"})[p.kind];
+  if(!prefix||p.designOnly!==true||!Number.isInteger(p.pinCount)||p.pinCount<3||p.pinCount>16)return null;
+  return {prefix,pins:Array.from({length:p.pinCount},(_,i)=>String(i+1)),designOnly:true};
+}
+function partFor(catalog,lcsc){const p=catalog.parts.find(p=>p.lcsc===lcsc&&designPartSpec(p));check(p,"Unsupported or unregistered part: "+lcsc);return p}
+function pinExists(project,catalog,pin){const c=project.components.find(c=>c.ref===pin?.ref);return Boolean(c&&designPartSpec(partFor(catalog,c.lcsc)).pins.includes(pin.pin))}
 
 function validateProject(p,catalog){
   check(isObject(p)&&p.schemaVersion===1,"Unsupported project schema");
   check(typeof p.name==="string"&&p.name.trim().length>0&&p.name.length<=100,"Invalid project name");
   check(dimensions(p.board),"Board dimensions must be 1–1000 mm");
   check(Array.isArray(p.components)&&Array.isArray(p.nets)&&p.components.length<=1000&&p.nets.length<=2000,"Invalid project collections");
-  const refs=new Set(),names=new Set(),pins=new Set();
+  const refs=new Set(),names=new Set(),pins=new Set(),pinSets=new Map();
   for(const c of p.components){
-    check(isObject(c)&&typeof c.ref==="string"&&/^[RC][1-9][0-9]{0,5}$/.test(c.ref)&&!refs.has(c.ref),"Invalid or duplicate component reference");
+    check(isObject(c)&&typeof c.ref==="string"&&/^[RCQUJ][1-9][0-9]{0,5}$/.test(c.ref)&&!refs.has(c.ref),"Invalid or duplicate component reference");
     const part=partFor(catalog,c.lcsc);
-    check(c.ref[0]===(part.kind==="resistor"?"R":"C"),"Reference prefix does not match part kind");
+    const spec=designPartSpec(part);
+    check(c.ref[0]===spec.prefix,"Reference prefix does not match part kind");
+    pinSets.set(c.ref,new Set(spec.pins));
     for(const position of [c.schematic,c.pcb])check(isObject(position)&&coord(position.x)&&coord(position.y)&&[0,90,180,270].includes(position.rotation),"Invalid position or rotation");
     refs.add(c.ref);
   }
@@ -27,7 +39,7 @@ function validateProject(p,catalog){
     check(isObject(n)&&nameOk(n.name)&&!names.has(n.name)&&Array.isArray(n.pins),"Invalid or duplicate net");
     names.add(n.name);
     for(const pin of n.pins){
-      check(isObject(pin)&&refs.has(pin.ref)&&["1","2"].includes(pin.pin),"Unknown component pin");
+      check(isObject(pin)&&pinSets.get(pin.ref)?.has(pin.pin),"Unknown component pin");
       const key=pin.ref+":"+pin.pin;
       check(!pins.has(key),"Pin is assigned more than once: "+key);pins.add(key);
     }
@@ -43,6 +55,7 @@ function validateProject(p,catalog){
       check(n,"Route references an unknown net; delete the route first");
       const endpoint=pin=>isObject(pin)&&n.pins.some(q=>q.ref===pin.ref&&q.pin===pin.pin);
       check(endpoint(route.from)&&endpoint(route.to),"Route endpoint is not on its net; delete the route first");
+      for(const pin of [route.from,route.to])check(!designPartSpec(partFor(catalog,p.components.find(c=>c.ref===pin.ref).lcsc)).designOnly,"Draft-only component cannot be physically routed");
       const a=route.from.ref+":"+route.from.pin,b=route.to.ref+":"+route.to.pin;
       check(a!==b,"Route needs two different pads");
       const pair=[a,b].sort().join("|");
@@ -94,7 +107,7 @@ function applyEdit(project,edit,catalog){
     case "board": p.board={width:edit.width,height:edit.height};break;
     case "rename":p.name=edit.name;break;
     case "add-component":{
-      const part=partFor(catalog,edit.lcsc),prefix=part.kind==="resistor"?"R":"C";
+      const part=partFor(catalog,edit.lcsc),prefix=designPartSpec(part).prefix;
       let i=1;while(p.components.some(c=>c.ref===prefix+i))i++;
       p.components.push({ref:prefix+i,lcsc:part.lcsc,schematic:{x:0,y:0,rotation:0},pcb:{x:0,y:0,rotation:0}});break;
     }
@@ -141,7 +154,7 @@ function applyEdit(project,edit,catalog){
     case "remove-net":net();p.nets=p.nets.filter(n=>n.name!==edit.name);break;
     case "connect-pins":{
       const endpoints=[edit.from,edit.to];
-      for(const pin of endpoints)check(isObject(pin)&&p.components.some(c=>c.ref===pin.ref)&&["1","2"].includes(pin.pin),"Unknown component pin");
+      for(const pin of endpoints)check(isObject(pin)&&pinExists(p,catalog,pin),"Unknown component pin");
       const same=(a,b)=>a.ref===b.ref&&a.pin===b.pin;
       check(!same(...endpoints),"Choose two different pins");
       const [a,b]=endpoints.map(pin=>p.nets.find(n=>n.pins.some(x=>same(x,pin))));
@@ -155,7 +168,7 @@ function applyEdit(project,edit,catalog){
       break;
     }
     case "assign-pin":{
-      component();check(["1","2"].includes(edit.pin),"Unknown pin");
+      component();check(pinExists(p,catalog,edit),"Unknown pin");
       const target=edit.name===null?null:net();
       for(const n of p.nets)n.pins=n.pins.filter(x=>x.ref!==edit.ref||x.pin!==edit.pin);
       if(target)target.pins.push({ref:edit.ref,pin:edit.pin});break;
@@ -170,7 +183,9 @@ function inspectProject(p,catalog){
   const issues=[],assigned=new Set(p.nets.flatMap(n=>n.pins.map(x=>x.ref+":"+x.pin)));
   if(!p.components.length)issues.push("No components");
   for(const c of p.components){
-    for(const pin of ["1","2"])if(!assigned.has(c.ref+":"+pin))issues.push("Unassigned pin: "+c.ref+":"+pin);
+    const spec=designPartSpec(partFor(catalog,c.lcsc));
+    if(spec.designOnly)issues.push("Draft-only component; manufacturing unsupported: "+c.ref);
+    for(const pin of spec.pins)if(!assigned.has(c.ref+":"+pin))issues.push("Unassigned pin: "+c.ref+":"+pin);
     if(Math.abs(c.pcb.x)>p.board.width/2||Math.abs(c.pcb.y)>p.board.height/2)issues.push("Component center outside board: "+c.ref);
   }
   for(const n of p.nets)if(n.pins.length<2)issues.push("Net has fewer than two pins: "+n.name);
@@ -201,9 +216,9 @@ function searchDesignParts(catalog,query="",kind=""){
   const normalize=v=>String(v).normalize("NFKC").toLowerCase().replace(/[µμ]/g,"u");
   const tokens=normalize(query).trim().split(/\s+/).filter(Boolean);
   return catalog.parts.filter(p=>{
-    if(!["resistor","capacitor"].includes(p.kind)||(kind&&p.kind!==kind))return false;
+    if(!designPartSpec(p)||(kind&&p.kind!==kind))return false;
     const fields=[p.lcsc,p.manufacturer,p.manufacturerPart,p.kind,p.value,p.package,p.description].map(normalize).join(" ");
     return tokens.every(token=>fields.includes(token));
   });
 }
-export { createProject, validateProject, applyEdit, inspectProject, applyTransaction, searchDesignParts };
+export { designPartSpec, createProject, validateProject, applyEdit, inspectProject, applyTransaction, searchDesignParts };

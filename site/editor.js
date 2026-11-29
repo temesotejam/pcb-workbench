@@ -1,4 +1,4 @@
-import {createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts} from "./project-model.js";
+import {createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
@@ -42,13 +42,13 @@ function placement(parent,c,view){
 }
 function render(){
   $("project-name").value=project.name;$("width").value=project.board.width;$("height").value=project.board.height;
-  const parts=table($("components"),["Ref / LCSC","値 / Package","回路図 x,y,角度","PCB x,y,角度","ピン1 / ピン2","操作"]);
+  const parts=table($("components"),["Ref / LCSC","値 / Package","回路図 x,y,角度","PCB x,y,角度","論理ピン / ネット","操作"]);
   for(const c of project.components){
     const p=catalog.parts.find(p=>p.lcsc===c.lcsc),row=el("tr",null,parts);
-    el("td",c.ref+" / "+c.lcsc,row);el("td",p.value+" / "+p.package,row);
+    el("td",c.ref+" / "+c.lcsc,row);el("td",p.value+" / "+p.package+(designPartSpec(p).designOnly?" / 製造未対応":""),row);
     for(const view of ["schematic","pcb"])placement(el("td",null,row),c,view);
     const cell=el("td",null,row);
-    for(const pin of ["1","2"]){const label=el("label","Pin "+pin,cell),select=el("select",null,label);option(select,"","未接続");
+    for(const pin of designPartSpec(p).pins){const label=el("label","Pin "+pin,cell),select=el("select",null,label);option(select,"","未接続");
       for(const n of project.nets)option(select,n.name,n.name);
       select.value=project.nets.find(n=>n.pins.some(x=>x.ref===c.ref&&x.pin===pin))?.name??"";
       select.onchange=()=>action({type:"assign-pin",ref:c.ref,pin,name:select.value||null});
@@ -61,7 +61,7 @@ function render(){
   renderZones();
   renderClearance();
   renderSchematic(project,catalog);renderPcb(project,catalog,footprints);
-  const missing=project.components.filter(c=>footprints?.parts?.[c.lcsc]?.pads?.length!==2).map(c=>c.ref);
+  const missing=project.components.filter(c=>{const spec=designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc));return spec.designOnly||footprints?.parts?.[c.lcsc]?.pads?.length!==spec.pins.length}).map(c=>c.ref);
   $("footprint-status").textContent=missing.length?"実パッド未取得: "+missing.join(", ")+"。関連する接続線は表示しません。":"登録部品の取得済み実パッドを表示（製造承認なし）。";
   const report=inspectProject(project,catalog);$("diagnostics").textContent=report.issues.length?report.issues.join("\n"):"論理検査の指摘なし（製造可否は未確認）";
 }
@@ -197,7 +197,7 @@ try{
     const select=$("part"),prior=select.value;
     const hits=searchDesignParts(catalog,$("part-query").value,$("part-kind").value);
     select.replaceChildren();
-    for(const p of hits)option(select,p.lcsc,p.lcsc+" / "+p.value+" / "+p.package+" / "+p.manufacturerPart);
+    for(const p of hits)option(select,p.lcsc,p.lcsc+" / "+p.value+" / "+p.package+" / "+p.manufacturerPart+(designPartSpec(p).designOnly?" / 回路図のみ・製造未対応":""));
     if(hits.some(p=>p.lcsc===prior))select.value=prior;
     $("add-component").querySelector("button").disabled=!hits.length;
     $("part-search-status").textContent=hits.length+" 件（登録済み・在庫未確認）";
