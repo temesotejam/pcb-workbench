@@ -35,8 +35,11 @@ export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZon
     qualifiedAutoChipProps(part);
     qualifiedChips.push(c.ref);
   }
-  if(qualifiedChips.length&&project.zones?.length)
-    throw new Error("Qualified chip copper zones remain blocked");
+  // First qualify zones only with complete explicit copper. The independent
+  // KiCad fill must not replace any missing routes or introduce implicit nets.
+  if(qualifiedChips.length&&project.zones?.length&&
+    (!project.routes?.length||splitManualProject(project).automaticNets.length))
+    throw new Error("Qualified chip copper zones remain blocked without complete manual routing");
   if(qualifiedChips.length&&project.routes?.length){
     if(!allowQualifiedManual)throw new Error("Qualified chip manual routing requires explicit opt-in");
     if(!allowManual)throw new Error("Manual PCB routes cannot yet be exported; refusing to substitute autorouting");

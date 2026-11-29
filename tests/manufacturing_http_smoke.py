@@ -58,6 +58,9 @@ def run():
             forced_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--forced-auto-vias"], cwd=ROOT))
             for fixture in forced_cases:
                 cases.append((fixture["id"], json.dumps(fixture["project"]).encode()))
+            zoned_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--zones"], cwd=ROOT))
+            for fixture in zoned_cases:
+                cases.append((fixture["id"], json.dumps(fixture["project"]).encode()))
             for path, source in cases:
                 with submit(source, path) as response:
                     body = response.read()
@@ -100,6 +103,13 @@ def run():
                         if path.startswith("qualified-forced-auto-via-"):
                             assert validation["drillParity"]["platedViaHoles"] >= (2 if path.endswith("-1") else 6)
                             assert validation["drillParity"]["file"] in names
+                        if path.startswith("qualified-zone-"):
+                            spec = json.loads(source)["zones"][0]
+                            assert len(validation["zoneParity"]) == 1
+                            assert validation["zoneParity"][0]["net"] == "/" + spec["net"]
+                            assert validation["zoneParity"][0]["layer"] == ("F.Cu" if spec["layer"] == "top" else "B.Cu")
+                            assert validation["zoneParity"][0]["polygonAreaMm2"] > 1
+                            assert validation["drillParity"]["platedViaHoles"] == (2 if path.endswith("-2") else 0)
                         print("Gerber archive members:", names, flush=True)
                 print("HTTP independent draft verified:", path, flush=True)
             unknown = json.loads((ROOT / "tests/fixtures/qualified-chip-1.json").read_bytes())
