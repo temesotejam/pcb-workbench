@@ -10,7 +10,7 @@ import { NativeDesign } from "./native-design"
 import catalog from "../library/catalog.json"
 import { normalizeFootprint } from "../site/footprint-preview.js"
 import { verifyNumberedPlacement } from "../library/numbered-chip.js"
-import { qualifiedFootprintId, relativeQualifiedPadAngles, auditQualifiedKicadPads } from "./qualified-kicad.js"
+import { qualifiedFootprintId, relativeQualifiedPadAngles, auditQualifiedKicadPads, snapTargetForWireEndpoint, setQualifiedValue, verifyQualifiedRoutingProfile } from "./qualified-kicad.js"
 import { injectManualRoutes, verifyKicadManualSegments } from "./manual-route-export.js"
 import { splitManualProject, prepareMixedRouting, mixedManualSegmentBlocks } from "./mixed-route-export.js"
 import { buildMixedAutorouterInput } from "./autorouter-input.js"
@@ -124,7 +124,7 @@ function snapLabelsAndWiresToSymbolPins(source:string){
   return {content,snapped:replacements.size,moves:moveDetails}
 }
 
-function snapWireEndsToLabels(source:string,names:Set<string>){
+function snapWireEndsToLabels(source:string,names:Set<string>,protectedPoints:{x:number,y:number}[]=[]){
   const labels=sexprBlocks(source,"(label").flatMap(b=>{
     const name=b.text.match(/^\(label\s+"([^"]+)"/)?.[1],at=b.text.match(/\(at\s+(-?[\d.]+)\s+(-?[\d.]+)/)
     return name&&names.has(name)&&at?[{name,x:Number(at[1]),y:Number(at[2])}]:[]
@@ -135,11 +135,8 @@ function snapWireEndsToLabels(source:string,names:Set<string>){
     let updated=block
     for(const p of points){
       const x=Number(p[1]),y=Number(p[2])
-      const candidates=labels.filter(l=>{
-        const dx=Math.abs(l.x-x),dy=Math.abs(l.y-y)
-        return (dx<=0.01&&Math.abs(dy-2.54)<=0.01)||(dy<=0.01&&Math.abs(dx-2.54)<=0.01)
-      })
-      if(candidates.length===1){updated=updated.replace(p[0],"(xy "+candidates[0].x+" "+candidates[0].y+")");snapped++}
+      const target=snapTargetForWireEndpoint({x,y},labels,protectedPoints)
+      if(target){updated=updated.replace(p[0],"(xy "+target.x+" "+target.y+")");snapped++}
     }
     return updated
   })
@@ -147,11 +144,16 @@ function snapWireEndsToLabels(source:string,names:Set<string>){
 }
 function prepareKicadParity(schematicFiles:{filename:string,content:string}[],pcbText:string,netNames:string[],qualifiedPlacements:{name:string,lcsc:string,pcbRotation:number}[]=[]){
   const qualifiedByRef=new Map(qualifiedPlacements.map(p=>[p.name,p]))
+  const qualifiedValues=new Map(qualifiedPlacements.map(p=>{
+    const value=catalog.parts.find(e=>e.lcsc===p.lcsc)?.manufacturerPart
+    if(!value)throw new Error("Missing qualified catalog manufacturer part: "+p.lcsc)
+    return [p.name,value]
+  }))
   // Keep each experimental instance in a separate, exact local library entry.
   // Do not weaken the shared-ID geometry conflict check for existing parts.
   pcbText=replaceSexprBlocks(pcbText,"(footprint",block=>{
     const ref=block.match(/\(property "Reference" "([^"]+)"/)?.[1],p=ref?qualifiedByRef.get(ref):undefined
-    return p?block.replace(/^\(footprint\s+"[^"]+"/,'(footprint "'+qualifiedFootprintId(p)+'"'):block
+    return p?setQualifiedValue(block.replace(/^\(footprint\s+"[^"]+"/,'(footprint "'+qualifiedFootprintId(p)+'"'),qualifiedValues.get(p.name)):block
   })
   const footprintByRef=new Map<string,string>(),descriptionByRef=new Map<string,string>(),footprintLibraryFiles=new Map<string,string>(),symbolIdMap=new Map<string,string>(),symbolLibraryFiles=new Map<string,string>()
   for(const block of sexprBlocks(pcbText,"(footprint")){
@@ -207,13 +209,13 @@ function prepareKicadParity(schematicFiles:{filename:string,content:string}[],pc
       if(!footprint)return block
       if(ref&&qualifiedByRef.has(ref)){
         if(!/\(property "Footprint" "[^"]*"/.test(block))throw new Error("Missing qualified schematic footprint property: "+ref)
-        return block.replace(/\(property "Footprint" "[^"]*"/,'(property "Footprint" "'+quoteKicad(footprint)+'"')
+        return setQualifiedValue(block.replace(/\(property "Footprint" "[^"]*"/,'(property "Footprint" "'+quoteKicad(footprint)+'"'),qualifiedValues.get(ref))
       }
       return block.replace(/\(property "Footprint" ""/,'(property "Footprint" "'+quoteKicad(footprint)+'"')
     })
     const pinSnap=snapLabelsAndWiresToSymbolPins(content)
     content=pinSnap.content
-    const netSnap=snapWireEndsToLabels(content,new Set(netNames))
+    const netSnap=snapWireEndsToLabels(content,new Set(netNames),(pinSnap.moves??[]).map(m=>m.pin))
     content=netSnap.content
     const finalLabels=sexprBlocks(content,"(label").flatMap(block=>{const m=block.text.match(/^\(label\s+"([^"]+)"[\s\S]*?\(at\s+(-?[\d.]+)\s+(-?[\d.]+)/);return m&&netNames.includes(m[1])?[{name:m[1],x:Number(m[2]),y:Number(m[3])}]:[]})
     schematicFixes.push({filename:file.filename,pinLabelMoves:pinSnap.snapped,netWireSnaps:netSnap.snapped,moves:pinSnap.moves,finalLabels})
@@ -336,6 +338,11 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
     await writeFile(resolve(path,"circuit.json"),restore(JSON.stringify(json,null,2)));result.files.push("circuit.json")
     assertSourceParity(json,result.parts)
     if(engine){
+      const routingAudit=verifyQualifiedRoutingProfile(json,engine.plan)
+      if(routingAudit){
+        console.log(id,"qualified routing profile",JSON.stringify(routingAudit))
+        await writeFile(resolve(path,"qualified-routing-profile.json"),JSON.stringify(routingAudit,null,2));result.files.push("qualified-routing-profile.json")
+      }
       const pinAudit=verifyNativePinParity(json,engine.plan,catalog)
       for(const placement of engine.plan.placements.filter(p=>engine.plan.qualifiedChips?.includes(p.name))){
         const entry=catalog.parts.find(p=>p.lcsc===placement.lcsc)

@@ -146,3 +146,37 @@ export function auditQualifiedKicadPads(pcbText,json,plan,blocks){
   }
   return {components:refs.length,pins:count,orderReady:false};
 }
+
+// Do not redirect an already connected endpoint to its neighboring label.
+export function snapTargetForWireEndpoint(point,labels,protectedPoints=[]){
+  const near=(a,b)=>Math.abs(a.x-b.x)<=0.01&&Math.abs(a.y-b.y)<=0.01;
+  if(labels.some(l=>near(l,point))||protectedPoints.some(p=>near(p,point)))return null;
+  const candidates=labels.filter(l=>{
+    const dx=Math.abs(l.x-point.x),dy=Math.abs(l.y-point.y);
+    return (dx<=0.01&&Math.abs(dy-2.54)<=0.01)||(dy<=0.01&&Math.abs(dx-2.54)<=0.01);
+  });
+  return candidates.length===1?candidates[0]:null;
+}
+// Preserve the exact catalog value on both schematic and PCB instances.
+export function setQualifiedValue(block,value){
+  if(typeof value!=="string"||!value.trim()||/[\r\n\x00]/.test(value))throw Error("Invalid qualified part value");
+  const property=/\(property\s+"Value"\s+"(?:\\.|[^"\\])*"/g;
+  if([...block.matchAll(property)].length!==1)throw Error("Qualified KiCad: expected one Value property");
+  return block.replace(property,()=>'(property "Value" "'+value.replace(/\\/g,"\\\\").replace(/"/g,'\\"')+'"');
+}
+// Review-only routing profile; independent KiCad DRC remains mandatory.
+export function qualifiedAutoRoutingProps(plan){
+  return plan.qualifiedChips?.length?{minViaPadDiameter:0.6,minViaHoleDiameter:0.3,minTraceToPadEdgeClearance:0.2}:{};
+}
+export function verifyQualifiedRoutingProfile(json,plan){
+  if(!plan.qualifiedChips?.length)return null;
+  const profile=qualifiedAutoRoutingProps(plan);
+  const boards=json.filter(e=>e.type==="pcb_board"),b=boards[0];
+  const near=(a,b)=>Number.isFinite(a)&&Math.abs(a-b)<1e-6;
+  if(boards.length!==1||!near(b.min_via_pad_diameter,profile.minViaPadDiameter)||!near(b.min_via_hole_diameter,profile.minViaHoleDiameter)||!near(b.min_trace_to_pad_edge_clearance,profile.minTraceToPadEdgeClearance))
+    throw Error("Qualified routing profile not applied by engine");
+  const vias=json.filter(e=>e.type==="pcb_via");
+  if(vias.some(v=>!Number.isFinite(v.outer_diameter)||!Number.isFinite(v.hole_diameter)||v.outer_diameter<0.6-1e-6||v.hole_diameter<0.3-1e-6||v.outer_diameter-v.hole_diameter<0.3-1e-6))
+    throw Error("Qualified routing via outside review profile");
+  return {profile,vias:vias.length,orderReady:false};
+}

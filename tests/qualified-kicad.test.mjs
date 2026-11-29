@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {qualifiedFootprintId,relativePadAngle,auditQualifiedKicadPads,qualifiedPadBlocks,relativeQualifiedPadAngles} from "../scripts/qualified-kicad.js";
+import {qualifiedFootprintId,relativePadAngle,auditQualifiedKicadPads,qualifiedPadBlocks,relativeQualifiedPadAngles,snapTargetForWireEndpoint,setQualifiedValue,qualifiedAutoRoutingProps,verifyQualifiedRoutingProfile} from "../scripts/qualified-kicad.js";
 const p={name:"Q1",lcsc:"C65189",pcbRotation:90};
 test("qualified footprints use exact supplier + instance identities",()=>{
   assert.equal(qualifiedFootprintId(p),"tscircuit:pcbwb_C65189_Q1");
@@ -61,4 +61,29 @@ test("actual converter style: bare copper layers and independent unnumbered past
     actual.replace(copper,copper.replace("F.Mask","F.Cu")),
   ])assert.throws(()=>auditQualifiedKicadPads(bad,rendered,plan,blocks));
   assert.throws(()=>auditQualifiedKicadPads(actual,json,plan,blocks),/paste count mismatch/);
+});
+
+// Actual failed two-MOSFET CI coupon coordinates after the first pin repair.
+test("adjacent already-connected labels and known pin endpoints stay fixed",()=>{
+  const labels=[{"x":45.72,"y":147.32},{"x":45.72,"y":149.86},{"x":135.89,"y":148.59},{"x":285.75,"y":147.32},{"x":285.75,"y":149.86},{"x":375.92,"y":148.59}],pins=[{"x":76.2,"y":147.32},{"x":76.2,"y":149.86},{"x":105.41,"y":148.59},{"x":316.23,"y":147.32},{"x":316.23,"y":149.86},{"x":345.44,"y":148.59}];
+  for(const p of [...labels,...pins])assert.equal(snapTargetForWireEndpoint(p,labels,pins),null);
+  assert.equal(snapTargetForWireEndpoint({x:43.18,y:147.32},labels),labels[0]);
+  assert.equal(snapTargetForWireEndpoint({x:43.18,y:147.32},labels,[{x:43.18,y:147.32}]),null);
+  assert.equal(snapTargetForWireEndpoint({x:0,y:0},[{x:0,y:2.54},{x:2.54,y:0}]),null);
+});
+test("exact manufacturer part value is shared by qualified instances",()=>{
+  assert.equal(setQualifiedValue('(symbol (property "Value" ""))',"2N7002,215"),'(symbol (property "Value" "2N7002,215"))');
+  assert.equal(setQualifiedValue('(footprint (property "Value" "Q1"))',"2N7002,215"),'(footprint (property "Value" "2N7002,215"))');
+  assert.throws(()=>setQualifiedValue('(symbol)',"2N7002,215"));
+  assert.throws(()=>setQualifiedValue('(symbol (property "Value" "") (property "Value" ""))',"2N7002,215"));
+});
+test("opt-in routing profile verifies engine metadata and actual via dimensions",()=>{
+  const plan={qualifiedChips:["Q1"]},b={"type":"pcb_board","min_via_pad_diameter":0.6,"min_via_hole_diameter":0.3,"min_trace_to_pad_edge_clearance":0.2},v={"type":"pcb_via","outer_diameter":0.6,"hole_diameter":0.3};
+  assert.deepEqual(qualifiedAutoRoutingProps({}),{});
+  assert.equal(verifyQualifiedRoutingProfile([b,v],plan).vias,1);
+  assert.equal(verifyQualifiedRoutingProfile([b],plan).vias,0);
+  assert.throws(()=>verifyQualifiedRoutingProfile([{...b,min_via_pad_diameter:.3},v],plan));
+  assert.throws(()=>verifyQualifiedRoutingProfile([b,{...v,outer_diameter:.3}],plan));
+  assert.throws(()=>verifyQualifiedRoutingProfile([b,{...v,hole_diameter:.4}],plan));
+  assert.equal(verifyQualifiedRoutingProfile([],{}),null);
 });
