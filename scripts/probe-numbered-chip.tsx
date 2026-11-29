@@ -1,0 +1,46 @@
+import { Circuit } from "tscircuit"
+import catalog from "../library/catalog.json"
+import { part, resolveParts, assertSourceParity } from "../library/parts"
+import { jlcpcbFootprintResolver } from "../library/footprints"
+import { normalizeFootprint } from "../site/footprint-preview.js"
+import { verifyNativePinParity } from "./project-adapter.js"
+import { numberedChipProps, verifyNumberedPlacement } from "../library/numbered-chip.js"
+
+type Placement = {name:string,lcsc:string,pcbX:number,pcbY:number,pcbRotation:number,schX:number,schY:number,schRotation:number}
+export function NumberedChip({lcsc,...placement}:Placement){
+  // An isolated candidate renderer, not used in NativeDesign or fabrication.
+  return <chip {...placement} {...numberedChipProps(part(lcsc))}/>
+}
+
+export async function probeNumberedChip(lcsc:string){
+  const entry=part(lcsc)
+  const props=numberedChipProps(entry)
+  const pins=Object.keys(props.pinLabels).map(k=>k.slice(3))
+  const exact=await jlcpcbFootprintResolver(lcsc)
+  const expected=normalizeFootprint(exact.footprintCircuitJson,pins.length)
+  const reports=[]
+  // Two independent layouts exercise translation and orthogonal rotation.
+  for(const rotations of [[0,0],[90,180]]){
+    const placements=[-8,8].map((x,i)=>({name:"U"+(i+1),lcsc,pcbX:x,pcbY:i?3:-3,pcbRotation:rotations[i],schX:x,schY:0,schRotation:0}))
+    const nets=pins.map(n=>"PROBE_"+n)
+    const traces=placements.flatMap(p=>pins.map(n=>({from:"."+p.name+" > .pin"+n,to:"net.PROBE_"+n})))
+    const circuit=new Circuit({platform:{footprintLibraryMap:{jlcpcb:jlcpcbFootprintResolver}}})
+    circuit.add(<board width="60mm" height="40mm" routingDisabled={true}>
+      {placements.map(p=><NumberedChip key={p.name} {...p}/>)}
+      {nets.map(name=><net key={name} name={name}/>)}
+      {traces.map(t=><trace key={t.from} from={t.from} to={t.to}/>)}
+    </board>)
+    await circuit.renderUntilSettled()
+    const json=circuit.getCircuitJson()
+    assertSourceParity(json,resolveParts(placements.map(p=>({ref:p.name,lcsc,rotationOffset:null,reviewed:false}))))
+    const audit=verifyNativePinParity(json,{placements,traces},catalog)
+    const importedPadCenters=placements.reduce((total,p)=>total+verifyNumberedPlacement(json,p,expected),0)
+    reports.push({rotations,...audit,importedPadCenters})
+  }
+  return {lcsc,manufacturer:entry.manufacturer,manufacturerPart:entry.manufacturerPart,
+    reports,scope:"Numbered structural probe only; no electrical pinout or manufacture approval",orderReady:false}
+}
+if(import.meta.main){
+  if(process.argv.length!==3)throw new Error("Usage: bun run scripts/probe-numbered-chip.tsx C-number")
+  console.log(JSON.stringify(await probeNumberedChip(process.argv[2]),null,2))
+}
