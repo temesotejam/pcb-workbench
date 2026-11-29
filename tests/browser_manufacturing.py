@@ -52,7 +52,10 @@ def run():
 
                 qualified = json.loads((ROOT / "tests/fixtures/qualified-chip-2.json").read_text())
                 manual = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs")], cwd=ROOT))
-                for i, project in enumerate((simple, complex_project, qualified, manual[1]["project"])):
+                mixed = json.loads(json.dumps(manual[1]["project"]))
+                mixed["routes"].pop(0)
+                mixed["name"] += "-mixed"
+                for i, project in enumerate((simple, complex_project, qualified, manual[1]["project"], mixed)):
                     source = load(project)
                     with page.expect_download(timeout=390000) as event:
                         button.click()
@@ -86,7 +89,7 @@ def run():
                 button.click()
                 expect(status).to_contain_text("取得不可", timeout=390000)
                 expect(button).to_be_enabled()
-                assert len(downloads) == 4
+                assert len(downloads) == 5
 
                 # Isolate a corrupted response; capability GET still uses the real server.
                 source = load(simple)
@@ -101,7 +104,7 @@ def run():
                 button.click()
                 expect(status).to_contain_text("製造ZIPの内容が一致しません")
                 expect(button).to_be_enabled()
-                assert len(downloads) == 4
+                assert len(downloads) == 5
                 assert not errors, errors
                 context.close()
                 browser.close()

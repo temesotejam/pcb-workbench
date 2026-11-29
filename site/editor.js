@@ -91,11 +91,11 @@ function render(){
   $("footprint-status").textContent=[
     missing.length?"実パッド未取得: "+missing.join(", ")+"。":"",
     previewOnly.length?"取得済み番号付きパッド（形状参考のみ・配線/製造不可）: "+previewOnly.join(", ")+"。紫の点線は論理接続の参考表示（銅箔ではない）。":"",
-    qualifiedDraft.length?"多ピン仮配線可（全ネットの表面手動配線は製造試験候補）: "+qualifiedDraft.join(", ")+"。":"",
+    qualifiedDraft.length?"多ピン仮配線可（表面手動配線・未配線2端子ネットの自動配線は製造試験候補）: "+qualifiedDraft.join(", ")+"。":"",
     missing.length?"実形状が不足するネットの接続線は表示しません。":!previewOnly.length?"登録部品の取得済み実パッドを表示（製造承認なし）。":""
   ].filter(Boolean).join(" ");
   const report=inspectProject(project,catalog);$("diagnostics").textContent=report.issues.length?report.issues.join("\n"):"論理検査の指摘なし（製造可否は未確認）";
-  if(project.components.some(c=>c.lcsc==="C65189"))$("diagnostics").textContent+="\nC65189（2N7002,215）は自動配線または全ネットの表面手動配線のレビュー用試験候補。手動/自動混在・手動ビア・銅箔ゾーンは未対応。独立検証が必須で、発注は不可。";
+  if(project.components.some(c=>c.lcsc==="C65189"))$("diagnostics").textContent+="\nC65189（2N7002,215）は自動配線、表面手動配線、ネット単位の表面手動/自動混在のレビュー用試験候補。部分配線ネット・手動ビア・銅箔ゾーンは未対応。独立検証が必須で、発注は不可。";
 }
 function renderClearance(){
   const output=$("copper-diagnostics");

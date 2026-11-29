@@ -329,3 +329,28 @@ test("mixed routing input excludes manual connections and gives exemptions only 
   assert.throws(()=>buildMixedAutorouterInput(p,{},json),/footprint unavailable/);
   assert.throws(()=>buildMixedAutorouterInput(p,f,json,{minTraceWidth:0}),/Invalid routing input/);
 });
+
+test("qualified mixed input uses exact catalog three-pin sets and only automatic-net exemptions",()=>{
+  const p=read("./fixtures/qualified-chip-1.json");
+  p.routes=p.nets.slice(0,-1).map((n,i)=>({id:"T"+(i+1),net:n.name,layer:"top",width:.25,from:n.pins[0],to:n.pins[1],waypoints:[]}));
+  // Synthetic test geometry, not a substitute for the independently imported LCSC coupons.
+  const f={parts:{C65189:{pads:[1,2,3].map(i=>({pin:String(i),x:0,y:i-2,shape:"rect",width:.5,height:.5,rotation:0}))}}};
+  const json=[],expectedPinsByRef=new Map();
+  for(const c of p.components){
+    expectedPinsByRef.set(c.ref,["1","2","3"]);
+    json.push({type:"source_component",name:c.ref,source_component_id:c.ref});
+    for(const pad of f.parts.C65189.pads){
+      const id=c.ref+":"+pad.pin,point=routePoints(p,f,{from:{ref:c.ref,pin:pad.pin},to:{ref:p.components.find(x=>x.ref!==c.ref).ref,pin:pad.pin},width:.25,waypoints:[]})[0];
+      json.push({type:"source_port",source_component_id:c.ref,source_port_id:id,pin_number:Number(pad.pin)},
+        {type:"pcb_port",source_port_id:id,pcb_port_id:id,layers:["top"],...point},
+        {type:"pcb_smtpad",pcb_port_id:id,layer:"top",...point});
+    }
+  }
+  const before=JSON.stringify({p,f,json}),a=buildMixedAutorouterInput(p,f,json,{expectedPinsByRef});
+  assert.equal(a.connections.length,1);assert.equal(a.obstacles.length,8);
+  assert.equal(a.obstacles.filter(o=>o.connectedTo.length).length,2);
+  assert.equal(JSON.stringify({p,f,json}),before);
+  assert.throws(()=>buildMixedAutorouterInput(p,f,json),/footprint unavailable/);
+  const incomplete=structuredClone(f);incomplete.parts.C65189.pads.pop();
+  assert.throws(()=>buildMixedAutorouterInput(p,incomplete,json,{expectedPinsByRef}),/footprint unavailable/);
+});

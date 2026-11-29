@@ -40,11 +40,12 @@ export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZon
   if(qualifiedChips.length&&project.routes?.length){
     if(!allowQualifiedManual)throw new Error("Qualified chip manual routing requires explicit opt-in");
     if(!allowManual)throw new Error("Manual PCB routes cannot yet be exported; refusing to substitute autorouting");
-    // First candidate: complete top-layer routes only. Never substitute user copper.
+    // Keep manual copper top-only; untouched two-terminal nets may use the obstacle solver.
     if(project.routes.some(t=>t.waypoints.some(p=>p.via!==undefined)))
       throw new Error("Qualified chip manual vias remain blocked");
-    if(splitManualProject(project).automaticNets.length)
-      throw new Error("Qualified chip manual routing requires every net to be explicitly routed");
+    const {automaticNets}=splitManualProject(project);
+    if(project.nets.some(n=>automaticNets.includes(n.name)&&n.pins.length!==2))
+      throw new Error("Qualified mixed routing requires untouched two-terminal automatic nets");
   }
   if(project.zones?.length&&!allowZones)throw new Error("Copper zones cannot yet be exported; refusing to omit unfilled zones");
   if(project.routes?.length&&!allowManual)throw new Error("Manual PCB routes cannot yet be exported; refusing to substitute autorouting");
@@ -103,6 +104,9 @@ export function restoreEngineNetNames(text,aliases){
 export function nativeRoutingPolicy(plan, privateOutput, env){
   const manual=Boolean(plan?.manualProject);
   const mixed=manual&&Boolean(plan.mixedRouting);
+  // Qualified mixed designs always preserve explicit copper as obstacles.
+  // First expansion is top-only; do not silently invoke the via-capable solver.
+  if(mixed&&plan.qualifiedChips?.length)return {routingDisabled:true,obstacleMode:true,twoLayerMode:false,retryReverse:false};
   const obstacleMode=(env.PCBWB_OBSTACLE_ROUTER==="1"||privateOutput)&&mixed;
   const twoLayerMode=privateOutput?obstacleMode:env.PCBWB_OBSTACLE_TWO_LAYER==="1";
   if(twoLayerMode&&!obstacleMode)throw new Error("Two-layer obstacle mode requires opt-in mixed routing");
