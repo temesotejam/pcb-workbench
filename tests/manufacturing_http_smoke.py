@@ -52,6 +52,9 @@ def run():
             via_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--vias"], cwd=ROOT))
             for fixture in via_cases:
                 cases.append((fixture["id"], json.dumps(fixture["project"]).encode()))
+            mixed_via_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--vias", "--mixed-vias"], cwd=ROOT))
+            for fixture in mixed_via_cases:
+                cases.append((fixture["id"], json.dumps(fixture["project"]).encode()))
             for path, source in cases:
                 with submit(source, path) as response:
                     body = response.read()
@@ -86,7 +89,7 @@ def run():
                             assert validation["drillParity"]["file"] in names
                             assert any(n.lower().endswith((".gbr",".gbl")) and
                                        b"TF.FileFunction,Copper,L2,Bot" in gerber.read(n) for n in names), names
-                        if path.endswith("-vias"):
+                        if path.endswith(("-vias", "-vias-mixed")):
                             assert validation["drillParity"]["platedViaHoles"] == 2
                             assert validation["drillParity"]["file"] in names
                             assert any(n.lower().endswith((".gbr", ".gbl")) and

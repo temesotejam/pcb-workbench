@@ -56,6 +56,11 @@ function make(id,mixed){
     route.waypoints=[point(1/3,.6,.3),point(2/3,.7,.4)];
     if(routeCopper(project,footprints,route).segments.map(s=>s.layer).join(",")!=="top,bottom,top")throw Error("Expected two-layer coupon");
   }
+  if(process.argv.includes("--mixed-vias")){
+    if(!process.argv.includes("--vias"))throw Error("Mixed-vias fixture requires --vias");
+    // Keep the via-bearing route; leave a different whole net untouched.
+    project.routes.splice(1,1);id+="-mixed";project.name=id;
+  }
   validateProject(project,catalog);
   for(const route of project.routes)routeCopper(project,footprints,route);
   return {id,project};

@@ -213,3 +213,16 @@ test("reverse retry does not accept malformed geometry or partially successful b
  assert.throws(()=>solveTwoLayerCandidates(twoBatch,AlwaysBlocked,{retryReverse:true}),/both routing orders failed/);
  assert.equal(calls,3);
 });
+
+import {copperObstacles} from "../scripts/autorouter-input.js";
+test("top automatic routing avoids both manual via rings but can cross bottom-only copper",()=>{
+ const obstacles=copperObstacles({segments:[{from:{x:-2,y:0},to:{x:2,y:0},width:.25,layer:"bottom"}],
+   vias:[{x:-2,y:0,diameter:.6},{x:2,y:0,diameter:.6}]});
+ const p={...input,obstacles};
+ assert.equal(obstacles.length,3);
+ assert.equal(topSolverInput(p).obstacles.length,2);
+ assert.throws(()=>validateTopResult(p,out([[-4,0],[4,0]])),/copper clearance/);
+ assert.equal(validateTopResult(p,out([[-4,0],[-4,1],[4,1],[4,0]])).segments,3);
+ const across={...p,connections:[{name:"RETURN",pointsToConnect:[{x:0,y:-4,layer:"top"},{x:0,y:4,layer:"top"}]}]};
+ assert.equal(validateTopResult(across,out([[0,-4],[0,4]])).segments,1);
+});

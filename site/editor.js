@@ -91,7 +91,7 @@ function render(){
   $("footprint-status").textContent=[
     missing.length?"実パッド未取得: "+missing.join(", ")+"。":"",
     previewOnly.length?"取得済み番号付きパッド（形状参考のみ・配線/製造不可）: "+previewOnly.join(", ")+"。紫の点線は論理接続の参考表示（銅箔ではない）。":"",
-    qualifiedDraft.length?"多ピン仮配線可（全ネット手動両面配線・表面混在配線は製造試験候補）: "+qualifiedDraft.join(", ")+"。":"",
+    qualifiedDraft.length?"多ピン仮配線可（手動両面配線・未配線ネットの表面自動補完は製造試験候補）: "+qualifiedDraft.join(", ")+"。":"",
     missing.length?"実形状が不足するネットの接続線は表示しません。":!previewOnly.length?"登録部品の取得済み実パッドを表示（製造承認なし）。":""
   ].filter(Boolean).join(" ");
   const report=inspectProject(project,catalog);$("diagnostics").textContent=report.issues.length?report.issues.join("\n"):"論理検査の指摘なし（製造可否は未確認）";
@@ -276,7 +276,7 @@ $("manufacture").onclick=async()=>{
     if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("製造サービス未接続（GitHub Pages単体では利用不可）");
     const info=await probe.json();
     if(info.service!=="pcbwb-manufacturing-v1"||info.orderReady!==false)throw Error("未対応の製造サービス");
-    report.textContent="独立検証中…（登録済み多ピン候補：自動配線または全ネット表面手動配線。混在・手動ビア・銅箔ゾーンは未対応）";
+    report.textContent="独立検証中…（登録済み多ピン候補：自動配線、手動両面配線、未配線2端子ネットの表面自動補完。銅箔ゾーンは未対応）";
     const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:snapshot,cache:"no-store",redirect:"error"});
     if(!response.ok){
       let message="製造検証失敗 (HTTP "+response.status+")";

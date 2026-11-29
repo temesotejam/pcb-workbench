@@ -56,7 +56,10 @@ def run():
                 mixed["routes"].pop(0)
                 mixed["name"] += "-mixed"
                 via_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--vias"], cwd=ROOT))
-                for i, project in enumerate((simple, complex_project, qualified, manual[1]["project"], mixed, via_cases[1]["project"])):
+                mixed_via_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--vias", "--mixed-vias"], cwd=ROOT))
+                cases = (simple, complex_project, qualified, manual[1]["project"], mixed,
+                         via_cases[1]["project"], mixed_via_cases[1]["project"])
+                for i, project in enumerate(cases):
                     source = load(project)
                     with page.expect_download(timeout=390000) as event:
                         button.click()
@@ -66,6 +69,7 @@ def run():
                             page.locator("#project-name").fill("Edited during manufacturing")
                             page.locator("#board-form button").first.click()
                     result = event.value
+                    assert len(downloads) == i + 1, "Expected exactly one download per valid design"
                     assert result.suggested_filename == "PCBWB-DRAFT-DO-NOT-ORDER.zip"
                     target = Path(directory) / f"result-{i}.zip"
                     result.save_as(target)
@@ -79,7 +83,7 @@ def run():
                         if i == 1:
                             assert validation["drillParity"]["platedViaHoles"] == 4
                             assert len(validation["zoneParity"]) == 4
-                        if project["name"].endswith("-vias"):
+                        if project["name"].endswith(("-vias", "-vias-mixed")):
                             assert validation["drillParity"]["platedViaHoles"] == 2
                     expect(status).to_contain_text("レビュー用ZIP取得")
                     if i == 1:
@@ -92,7 +96,7 @@ def run():
                 button.click()
                 expect(status).to_contain_text("取得不可", timeout=390000)
                 expect(button).to_be_enabled()
-                assert len(downloads) == 6
+                assert len(downloads) == len(cases), "Rejected request must not download a bundle"
 
                 # Isolate a corrupted response; capability GET still uses the real server.
                 source = load(simple)
@@ -107,7 +111,7 @@ def run():
                 button.click()
                 expect(status).to_contain_text("製造ZIPの内容が一致しません")
                 expect(button).to_be_enabled()
-                assert len(downloads) == 6
+                assert len(downloads) == len(cases), "Rejected request must not download a bundle"
                 assert not errors, errors
                 context.close()
                 browser.close()

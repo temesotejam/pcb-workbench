@@ -40,12 +40,11 @@ export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZon
   if(qualifiedChips.length&&project.routes?.length){
     if(!allowQualifiedManual)throw new Error("Qualified chip manual routing requires explicit opt-in");
     if(!allowManual)throw new Error("Manual PCB routes cannot yet be exported; refusing to substitute autorouting");
-    // Fully manual two-layer copper only; the top-only mixed solver is unchanged.
+    // Manual two-layer copper is allowed in mixed designs. The existing top-only
+    // solver treats its through-vias as foreign obstacles on both layers.
     // Manual vias live inside pcb_trace routes, so audit their model dimensions.
     const {automaticNets}=splitManualProject(project);
     const vias=project.routes.flatMap(t=>t.waypoints.filter(p=>p.via!==undefined).map(p=>p.via));
-    if(vias.length&&automaticNets.length)
-      throw new Error("Qualified mixed routing with manual vias remains blocked");
     if(vias.some(v=>v.diameter<.6-1e-6||v.drill<.3-1e-6||v.diameter-v.drill<.3-1e-6))
       throw new Error("Qualified manual via outside review profile");
     if(project.nets.some(n=>automaticNets.includes(n.name)&&n.pins.length!==2))
@@ -109,7 +108,7 @@ export function nativeRoutingPolicy(plan, privateOutput, env){
   const manual=Boolean(plan?.manualProject);
   const mixed=manual&&Boolean(plan.mixedRouting);
   // Qualified mixed designs always preserve explicit copper as obstacles.
-  // First expansion is top-only; do not silently invoke the via-capable solver.
+  // Automatic additions remain top-only, even with explicit manual vias.
   if(mixed&&plan.qualifiedChips?.length)return {routingDisabled:true,obstacleMode:true,twoLayerMode:false,retryReverse:false};
   const obstacleMode=(env.PCBWB_OBSTACLE_ROUTER==="1"||privateOutput)&&mixed;
   const twoLayerMode=privateOutput?obstacleMode:env.PCBWB_OBSTACLE_TWO_LAYER==="1";
