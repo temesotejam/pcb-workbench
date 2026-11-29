@@ -221,4 +221,19 @@ function searchDesignParts(catalog,query="",kind=""){
     return tokens.every(token=>fields.includes(token));
   });
 }
-export { designPartSpec, createProject, validateProject, applyEdit, inspectProject, applyTransaction, searchDesignParts };
+// Portable logical netlist for review and AI/tool handoff. Never a PCB or ERC result.
+function exportLogicalNetlist(project,catalog){
+  validateProject(project,catalog);
+  const byPin=new Map();
+  for(const n of project.nets)for(const p of n.pins)byPin.set(p.ref+":"+p.pin,n.name);
+  const cmp=(a,b)=>a<b?-1:a>b?1:0;
+  const components=project.components.map(c=>{
+    const p=partFor(catalog,c.lcsc),spec=designPartSpec(p);
+    return {ref:c.ref,lcsc:c.lcsc,kind:p.kind,manufacturer:p.manufacturer,manufacturerPart:p.manufacturerPart,value:p.value,package:p.package,
+      designOnly:spec.designOnly,pins:spec.pins.map(pin=>({pin,net:byPin.get(c.ref+":"+pin)??null}))};
+  }).sort((a,b)=>cmp(a.ref,b.ref));
+  const nets=project.nets.map(n=>({name:n.name,pins:n.pins.map(p=>({ref:p.ref,pin:p.pin})).sort((a,b)=>cmp(a.ref,b.ref)||Number(a.pin)-Number(b.pin))})).sort((a,b)=>cmp(a.name,b.name));
+  return {format:"pcbwb-logical-netlist",version:1,projectName:project.name,orderReady:false,scope:"Logical connectivity only; no electrical pin functions, physical mapping, ERC or DRC verified",components,nets};
+}
+
+export { exportLogicalNetlist, designPartSpec, createProject, validateProject, applyEdit, inspectProject, applyTransaction, searchDesignParts };
