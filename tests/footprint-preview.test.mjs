@@ -78,3 +78,23 @@ test("pin inspector preserves logical nets and rotates exact reference-only pads
   const passive=inspectPinGeometry({...c,ref:"R1"},["1","2"],[],{pads:previewPads.slice(0,2)},false);
   assert.ok(passive.every(x=>x.status==="imported"));
 });
+
+test("explicit reference links use complete numbered preview pads and never accept preview routes",()=>{
+ const previewPads=normalizeFootprint([pad("1",0),pad("2",1),pad("3",2)],3);
+ const pads=normalizeFootprint([pad("1",-1),pad("2",1)]);
+ const pins=[{ref:"Q1",pin:"3"},{ref:"R1",pin:"1"},{ref:"R2",pin:"2"}];
+ const project={components:[{ref:"Q1",lcsc:"C8545"},{ref:"R1",lcsc:"C1"},{ref:"R2",lcsc:"C1"}],nets:[{name:"N",pins}]};
+ const f={parts:{C8545:{pads:[],previewPads},C1:{pads}}};
+ const policy=new Map([["Q1",["1","2","3"]]]);
+ const before=JSON.stringify({project,f});
+ assert.deepEqual(pcbPadLinks(project,f),[]);
+ const links=pcbPadLinks(project,f,[],policy);
+ assert.equal(links.length,2);assert.ok(links.every(l=>l.preview));
+ assert.equal(links[0].from.pad.x,2);
+ assert.equal(pcbPadLinks(project,f,[{net:"N",from:pins[0],to:pins[1]}],policy).length,2);
+ assert.equal(pcbPadLinks(project,f,[{net:"N",from:pins[1],to:pins[2]}],policy).length,1);
+ assert.equal(JSON.stringify({project,f}),before);
+ for(const bad of [[],previewPads.slice(0,2),[previewPads[0],previewPads[0],previewPads[2]],previewPads.map(p=>({...p,width:0}))]){
+   assert.deepEqual(pcbPadLinks(project,{parts:{...f.parts,C8545:{pads:[],previewPads:bad}}},[],policy),[]);
+ }
+});
