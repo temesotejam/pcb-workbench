@@ -68,6 +68,28 @@ export function relativeQualifiedPadAngles(footprint,angle){
   return footprint;
 }
 
+
+// Converter pad lists include separate, unnumbered solder-paste apertures.
+// Only copper pads are pins. Accept bare or quoted layer atoms, but never
+// ignore an unnumbered copper pad or a paste pad carrying a net.
+function serializedPad(block){
+  const head=block.match(/^\(pad\s+"([^"]*)"\s+smd\s+/);
+  const layerLists=[...block.matchAll(/\(layers\s+([^()]*)\)/g)];
+  if(!head||layerLists.length!==1)throw new Error("Qualified KiCad: unsupported pad syntax");
+  const layers=layerLists[0][1].trim().split(/\s+/).map(l=>l.replace(/^"([^"]+)"$/,"$1"));
+  const unique=new Set(layers);
+  if(unique.size!==layers.length)throw new Error("Qualified KiCad: duplicate pad layer");
+  const pin=head[1];
+  if(pin===""){
+    if(layers.length!==1||layers[0]!=="F.Paste"||/\(net(?:\s|\))/.test(block))
+      throw new Error("Qualified KiCad: invalid unnumbered paste aperture");
+    return {kind:"paste",pin,block};
+  }
+  if(!/^[1-9]\d*$/.test(pin)||!unique.has("F.Cu")||layers.some(l=>!["F.Cu","F.Mask","F.Paste"].includes(l)))
+    throw new Error("Qualified KiCad: unsupported pad layer or number "+pin);
+  return {kind:"copper",pin,block};
+}
+
 // Check the actual serialized pads against the independently audited engine
 // ports, planned neutral net names and placed world coordinates. Never move
 // pads or traces to make an inconsistent result pass.
@@ -85,7 +107,11 @@ export function auditQualifiedKicadPads(pcbText,json,plan,blocks){
       throw new Error("Qualified KiCad: footprint rotation mismatch "+ref);
     const component=one(json.filter(e=>e.type==="source_component"&&e.name===ref),ref+" source component");
     const ports=json.filter(e=>e.type==="source_port"&&e.source_component_id===component.source_component_id);
-    const actual=qualifiedPadBlocks(fp).map(b=>b.text);
+    const serialized=qualifiedPadBlocks(fp).map(b=>serializedPad(b.text));
+    const actual=serialized.filter(p=>p.kind==="copper");
+    const apertures=serialized.filter(p=>p.kind==="paste");
+    const renderedIds=new Set(),componentIds=new Set();
+    const world=block=>{const local=at(block,ref);return {x:origin.x+c*local.x+s*local.y,y:origin.y-s*local.x+c*local.y};};
     if(actual.length!==ports.length)throw new Error("Qualified KiCad: pad count mismatch "+ref+" (expected "+ports.length+", serialized "+actual.length+")");
     const seen=new Set();
     for(const source of ports){
@@ -93,14 +119,13 @@ export function auditQualifiedKicadPads(pcbText,json,plan,blocks){
       if(!/^[1-9]\d*$/.test(pin)||seen.has(pin))throw new Error("Qualified KiCad: invalid source pin "+ref);
       seen.add(pin);
       const label=ref+":"+pin;
-      const pad=one(actual.filter(b=>b.match(/^\(pad\s+"([^"]+)"/)?.[1]===pin),label+" pad");
-      if(!/^\(pad\s+"[^"]+"\s+smd\s+/.test(pad)||!/\(layers\s+[^)]*"F\.Cu"/.test(pad))
-        throw new Error("Qualified KiCad: unsupported pad layer "+label);
+      const pad=one(actual.filter(p=>p.pin===pin),label+" pad").block;
       const port=one(json.filter(e=>e.type==="pcb_port"&&e.source_port_id===source.source_port_id),label+" port");
       const rendered=one(json.filter(e=>e.type==="pcb_smtpad"&&e.pcb_port_id===port.pcb_port_id),label+" rendered pad");
-      const local=at(pad,label);
+      if(rendered.pcb_smtpad_id)renderedIds.add(rendered.pcb_smtpad_id);
+      if(port.pcb_component_id)componentIds.add(port.pcb_component_id);
       // KiCad local XY uses down-positive Y and the board angle is CCW.
-      const actualWorld={x:origin.x+c*local.x+s*local.y,y:origin.y-s*local.x+c*local.y};
+      const actualWorld=world(pad);
       if(!near(actualWorld,{x:100+rendered.x,y:100-rendered.y}))
         throw new Error("Qualified KiCad: serialized pad position mismatch "+label);
       const net=one(plan.traces.filter(t=>t.from==="."+ref+" > .pin"+pin),label+" planned net").to;
@@ -108,6 +133,15 @@ export function auditQualifiedKicadPads(pcbText,json,plan,blocks){
       if(!net.startsWith("net.")||actualNet?.[2]!=="/"+net.slice(4))
         throw new Error("Qualified KiCad: serialized pad net mismatch "+label);
       count++;
+    }
+    // Match paste apertures independently, one-to-one, without altering copper.
+    const expectedPaste=json.filter(e=>e.type==="pcb_solder_paste"&&(renderedIds.has(e.pcb_smtpad_id)||componentIds.has(e.pcb_component_id)));
+    if(apertures.length!==expectedPaste.length)throw new Error("Qualified KiCad: paste count mismatch "+ref);
+    const unused=[...apertures];
+    for(const paste of expectedPaste){
+      if(paste.layer!=="top")throw new Error("Qualified KiCad: unsupported rendered paste layer "+ref);
+      const match=one(unused.filter(p=>near(world(p.block),{x:100+paste.x,y:100-paste.y})),ref+" paste aperture");
+      unused.splice(unused.indexOf(match),1);
     }
   }
   return {components:refs.length,pins:count,orderReady:false};
