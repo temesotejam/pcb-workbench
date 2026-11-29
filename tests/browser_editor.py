@@ -75,12 +75,20 @@ def run():
             expect(inspector.locator('[data-inspection-pin="1"]')).to_contain_text("配線/製造不可")
             expect(inspector.locator('[data-inspection-pin="1"]')).to_contain_text("0.500×0.700 mm")
             assert len(saved()["components"]) == 1
-            page.unroute("**/footprint-preview.json")
-            page.reload()
-            expect(sch.locator('[data-ref="Q1"] [data-pin]')).to_have_count(3)
             sch.locator('[data-ref="Q1"] [data-pin="1"]').click()
             sch.locator('[data-ref="Q1"] [data-pin="3"]').click()
             assert saved()["nets"][0]["pins"] == [{"ref":"Q1","pin":"1"},{"ref":"Q1","pin":"3"}]
+            ref_links = page.locator("#pcb-view [data-preview-ratline]")
+            expect(ref_links).to_have_count(1)
+            expect(page.locator("#pcb-view [data-ratline]")).to_have_count(0)
+            expect(page.locator('#pcb-view [data-ref="Q1"] [data-pad]')).to_have_count(0)
+            x1 = float(ref_links.get_attribute("x1"))
+            place("Q1", "pcb", 10)
+            assert float(ref_links.get_attribute("x1")) != x1
+            page.unroute("**/footprint-preview.json")
+            page.reload()
+            expect(sch.locator('[data-ref="Q1"] [data-pin]')).to_have_count(3)
+            expect(ref_links).to_have_count(1 if len(actual.get("previewPads", [])) == 3 else 0)
             before_netlist = saved()
             with page.expect_download() as download_info:
                 page.locator("#export-netlist").click()

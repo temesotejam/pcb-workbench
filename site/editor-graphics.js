@@ -1,6 +1,6 @@
 import {pinDisplay} from "./pin-functions.js";
 import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks} from "./editor-geometry.js";
-import {padPoint,pcbPadLinks} from "./footprint-preview.js";
+import {padPoint,pcbPadLinks,completePinPads} from "./footprint-preview.js";
 import {routeCopper,beginRouteDraft,appendRouteWaypoint,finishRouteDraft,snapRoutePoint,routeDraftCopper} from "./route-geometry.js";
 import {designPartSpec} from "./project-model.js";
 const NS="http://www.w3.org/2000/svg";
@@ -39,8 +39,8 @@ function drawComponent(parent,c,p,view,netNames,footprint){
     }else{
       // Numbered imported geometry is informational, not a route target.
       // No nominal package body or guessed land pattern.
-      const pads=footprint?.previewPads;
-      if(Array.isArray(pads)&&pads.length===spec.pins.length&&spec.pins.every(pin=>pads.some(q=>q.pin===pin))){
+      const pads=completePinPads(footprint?.previewPads,spec.pins);
+      if(pads){
         for(const pad of pads){
           const attrs={fill:"#a98a56",stroke:"#ffe0a0","stroke-width":.06,"data-preview-pad":pad.pin};
           const shape=pad.shape==="circle"?node("circle",{...attrs,cx:pad.x,cy:-pad.y,r:pad.radius},body):
@@ -279,9 +279,11 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
         }catch{/* unavailable route is reported in the route table */}
       }
       const byRef=new Map(project.components.map(c=>[c.ref,c]));
-      for(const link of pcbPadLinks(project,footprints,renderedRoutes)){
+      const previewPins=new Map(project.components.flatMap(c=>designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc)).designOnly?[[c.ref,pinsByRef.get(c.ref)]]:[]));
+      for(const link of pcbPadLinks(project,footprints,renderedRoutes,previewPins)){
         const a=padPoint(byRef.get(link.from.ref).pcb,link.from.pad),b=padPoint(byRef.get(link.to.ref).pcb,link.to.pad);
-        const line=node("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,"data-ratline":link.name,stroke:"#f0c780","stroke-width":.12,"stroke-dasharray":".45 .3","pointer-events":"none"},svg);
+        const line=node("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,[link.preview?"data-preview-ratline":"data-ratline"]:link.name,stroke:link.preview?"#b8a9f1":"#f0c780","stroke-width":.12,"stroke-dasharray":link.preview?".18 .35":".45 .3","pointer-events":"none"},svg);
+        if(link.preview)node("title",{},line,link.name+" / reference-only logical link; not copper");
         edges.push({...link,line});
       }
     }
