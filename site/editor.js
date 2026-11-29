@@ -93,6 +93,7 @@ function render(){
     missing.length||previewOnly.length?"関連する接続線は表示しません。":"登録部品の取得済み実パッドを表示（製造承認なし）。"
   ].filter(Boolean).join(" ");
   const report=inspectProject(project,catalog);$("diagnostics").textContent=report.issues.length?report.issues.join("\n"):"論理検査の指摘なし（製造可否は未確認）";
+  if(project.components.some(c=>c.lcsc==="C65189"))$("diagnostics").textContent+="\nC65189（2N7002,215）は製造サービスで自動配線のレビュー用試験候補。手動配線・銅箔との併用および発注は不可。";
 }
 function renderClearance(){
   const output=$("copper-diagnostics");
@@ -267,7 +268,7 @@ $("manufacture").onclick=async()=>{
     if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("製造サービス未接続（GitHub Pages単体では利用不可）");
     const info=await probe.json();
     if(info.service!=="pcbwb-manufacturing-v1"||info.orderReady!==false)throw Error("未対応の製造サービス");
-    report.textContent="独立検証中…";
+    report.textContent="独立検証中…（登録済み多ピン候補は自動配線のみ。手動配線・銅箔は未対応）";
     const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:snapshot,cache:"no-store",redirect:"error"});
     if(!response.ok){
       let message="製造検証失敗 (HTTP "+response.status+")";
