@@ -1,4 +1,4 @@
-import {exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec} from "./project-model.js";
+import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {inspectPinGeometry} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
@@ -294,4 +294,4 @@ $("manufacture").onclick=async()=>{
   }catch(e){report.textContent="取得不可: "+e.message}
   finally{button.disabled=false}
 };
-$("import").onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>2000000)throw new Error("JSONが大きすぎます");const next=validateProject(JSON.parse(await file.text()),catalog);if(confirm("現在のプロジェクトを置換しますか？"))(resetZoneEdit(),setProject(next,"JSONを読み込みました"))}catch(err){status("読込失敗: "+err.message)}finally{e.target.value=""}};
+$("import").onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>2000000)throw new Error("JSONが大きすぎます");const before=JSON.stringify(project),data=JSON.parse(await file.text());if(JSON.stringify(project)!==before)throw new Error("読込中に設計が変更されました");const logical=data?.format==="pcbwb-logical-netlist",next=logical?importLogicalNetlist(data,catalog):validateProject(data,catalog);if(confirm(logical?"論理ネットリストから新規設計を作成します。配置は仮のグリッド、配線・銅箔なしです。現在のプロジェクトを置換しますか？":"現在のプロジェクトを置換しますか？"))(resetZoneEdit(),setProject(next,logical?"論理ネットリストを読み込みました（仮配置・配線なし）":"JSONを読み込みました"))}catch(err){status("読込失敗: "+err.message)}finally{e.target.value=""}};

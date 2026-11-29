@@ -95,6 +95,22 @@ def run():
                 {"pin": "3", "net": before_netlist["nets"][0]["name"]},
             ]
             assert netlist["nets"] == before_netlist["nets"] and saved() == before_netlist
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "logical.json"
+                invalid = json.loads(json.dumps(netlist))
+                invalid["components"][0]["pins"][1]["net"] = netlist["nets"][0]["name"]
+                path.write_text(json.dumps(invalid))
+                page.locator("#import").set_input_files(path)
+                expect(page.locator("#status")).to_contain_text("Conflicting logical pin/net membership")
+                assert saved() == before_netlist
+                path.write_text(json.dumps(netlist))
+                page.locator("#import").set_input_files(path)
+                expect(page.locator("#status")).to_contain_text("仮配置・配線なし")
+                restored = saved()
+                assert restored["nets"] == before_netlist["nets"]
+                assert restored["components"][0]["lcsc"] == "C8545"
+                assert "routes" not in restored and "zones" not in restored
+                expect(sch.locator('[data-ref="Q1"] [data-pin]')).to_have_count(3)
 
             expect(page.locator("#diagnostics")).to_contain_text("Draft-only component")
             page.evaluate("(key) => localStorage.removeItem(key)", KEY)

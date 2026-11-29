@@ -5,7 +5,7 @@
 </style></head><body><header><strong>PCB Workbench · 独立設計</strong><a href="index.html">既存ビューアへ</a></header>
 <main class="editor"><p class="notice">論理接続・配置の初期エディタです。取得済みの実パッドを表示します。表面・裏面とビアの仮配線を保存できます。製造サービス接続時のみ独立ERC/DRCとレビュー用出力を実行できます。発注不可。</p>
 <p id="status" role="status">部品情報を読み込み中…</p><div id="controls" hidden>
-<section><h2>プロジェクト</h2><form id="board-form"><label>名前<input id="project-name" required maxlength="100"></label><label>幅 mm<input id="width" type="number" min="1" max="1000" step="any" required></label><label>高さ mm<input id="height" type="number" min="1" max="1000" step="any" required></label><button>更新</button><button id="new" type="button">新規作成</button><button id="export" type="button">JSON保存</button><label>JSON読込<input id="import" type="file" accept=".json,application/json"></label></form></section>
+<section><h2>プロジェクト</h2><form id="board-form"><label>名前<input id="project-name" required maxlength="100"></label><label>幅 mm<input id="width" type="number" min="1" max="1000" step="any" required></label><label>高さ mm<input id="height" type="number" min="1" max="1000" step="any" required></label><button>更新</button><button id="new" type="button">新規作成</button><button id="export" type="button">JSON保存</button><label>JSON読込（設計／論理ネットリスト）<input id="import" type="file" accept=".json,application/json"></label></form><p>論理ネットリストは新規設計として読み込みます。部品とネットを復元し、仮のグリッド配置を作成します。元の配置・配線・銅箔・製造検証は復元されません。現在の設計は先にJSON保存してください。</p></section>
 <section><h2>AI・一括編集（JSONトランザクション）</h2>
 <p>現在の設計からテンプレートを作成し、AIに edits のみを編集させて貼り付けます。baseProject は変更しないでください。最大128操作。まず候補全体と論理検査を確認し、明示的に反映します。途中の失敗や古い設計に対する編集は全体を拒否します。製造承認ではありません。</p>
 <button id="transaction-template" type="button">現設計のテンプレート</button>

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts} from "../site/project-model.js";
+import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts} from "../site/project-model.js";
 const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
 const edit=(p,e)=>applyEdit(p,e,catalog);
 function rc(){let p=createProject("RC");for(const lcsc of ["C17414","C14663"])p=edit(p,{type:"add-component",lcsc});for(const name of ["SIGNAL","GND"])p=edit(p,{type:"add-net",name});return p}
@@ -132,4 +132,38 @@ test("logical netlist rejects invalid input and reflects subsequent pin reassign
   assert.equal(exportLogicalNetlist(p,catalog).components.find(c=>c.ref==="R1").pins[1].net,null);
   assert.equal(exportLogicalNetlist(q,catalog).components.find(c=>c.ref==="R1").pins[1].net,"GND");
   assert.throws(()=>exportLogicalNetlist({...p,nets:[{name:"N",pins:[{ref:"R1",pin:"3"}]}]},catalog),/Unknown component pin/);
+});
+
+test("logical import roundtrips mixed multi-pin connectivity and never restores copper",()=>{
+  let p=rc();p=edit(p,{type:"add-component",lcsc:"C8545"});
+  p=edit(p,{type:"assign-pin",ref:"Q1",pin:"3",name:"GND"});
+  p=edit(p,{type:"assign-pin",ref:"C1",pin:"2",name:"GND"});
+  const data=exportLogicalNetlist(p,catalog),before=JSON.stringify(data);
+  const imported=importLogicalNetlist(data,catalog);
+  assert.deepEqual(exportLogicalNetlist(imported,catalog),data);
+  assert.equal(JSON.stringify(data),before);
+  assert.equal(imported.routes,undefined);assert.equal(imported.zones,undefined);
+  assert.equal(new Set(imported.components.map(c=>JSON.stringify(c.pcb))).size,3);
+  assert.equal(inspectProject(imported,catalog).orderReady,false);
+  const shuffled={...data,components:[...data.components].reverse().map(c=>({...c,pins:[...c.pins].reverse()})),nets:[...data.nets].reverse().map(n=>({...n,pins:[...n.pins].reverse()}))};
+  assert.deepEqual(exportLogicalNetlist(importLogicalNetlist(shuffled,catalog),catalog),data);
+});
+test("logical import rejects changed identities, missing and contradictory pins, invalid release flags",()=>{
+  const p=edit(rc(),{type:"assign-pin",ref:"R1",pin:"1",name:"GND"});
+  const data=exportLogicalNetlist(p,catalog);
+  for(const mutate of [
+    n=>n.orderReady=true,n=>n.version=2,n=>delete n.projectName,
+    n=>n.components[0].manufacturerPart="WRONG",
+    n=>n.components[0].designOnly=true,
+    n=>n.components[0].pins.pop(),
+    n=>n.components[0].pins[1]=n.components[0].pins[0],
+    n=>n.components.find(c=>c.ref==="R1").pins[0].net=null,
+    n=>n.nets.find(x=>x.name==="GND").pins[0].pin="3",
+    n=>n.nets.push({name:"GND",pins:[]}),
+    n=>n.components[0].lcsc="C999999",
+  ]){
+    const invalid=JSON.parse(JSON.stringify(data));mutate(invalid);
+    assert.throws(()=>importLogicalNetlist(invalid,catalog));
+  }
+  assert.deepEqual(exportLogicalNetlist(importLogicalNetlist(data,catalog),catalog),data);
 });
