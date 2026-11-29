@@ -39,6 +39,8 @@ def run():
                 zone("Z3","RETURN","bottom",-14.5,-1),
                 zone("Z4","RETURN_B","bottom",1,14.5)]
             cases.append(("two-layer-multi-with-zones", json.dumps(complex_project).encode()))
+            for name in ("qualified-chip-1", "qualified-chip-2"):
+                cases.append((name, (ROOT / f"tests/fixtures/{name}.json").read_bytes()))
             for path, source in cases:
                 with submit(source, path) as response:
                     body = response.read()
@@ -75,12 +77,17 @@ def run():
                                        b"TF.FileFunction,Copper,L2,Bot" in gerber.read(n) for n in names), names
                         print("Gerber archive members:", names, flush=True)
                 print("HTTP independent draft verified:", path, flush=True)
-            try:
-                submit(b'{"schemaVersion":1}')
-                raise AssertionError("Invalid design accepted")
-            except HTTPError as error:
-                assert error.code == 422
-                assert json.load(error)["orderReady"] is False
+            unknown = json.loads((ROOT / "tests/fixtures/qualified-chip-1.json").read_bytes())
+            unknown["components"][0]["lcsc"] = "C8545"
+            zoned = json.loads((ROOT / "tests/fixtures/qualified-chip-1.json").read_bytes())
+            zoned["zones"] = [zone("Z1", zoned["nets"][0]["name"], "top", -3, 3)]
+            for invalid in (b'{"schemaVersion":1}', json.dumps(unknown).encode(), json.dumps(zoned).encode()):
+                try:
+                    submit(invalid)
+                    raise AssertionError("Invalid or unsupported design accepted")
+                except HTTPError as error:
+                    assert error.code == 422
+                    assert json.load(error)["orderReady"] is False
         finally:
             server.shutdown()
             thread.join()

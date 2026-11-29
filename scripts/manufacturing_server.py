@@ -178,7 +178,10 @@ def manufacture(source):
         env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
         env.update(PCBWB_PRIVATE_OUTPUT=str(out), PCBWB_ZONE_FILL="1", QT_QPA_PLATFORM="offscreen")
         board = out / "projects" / "native"
-        if run_stage(["bun", "run", str(ROOT / "scripts/build.tsx"), "--project-json", str(input_path)],
+        # A browser request explicitly asks for a review-only build. The same
+        # exact catalog allowlist and auto-only checks as the qualified CLI apply;
+        # ordinary passive/manual/zone builds retain the existing routing policy.
+        if run_stage(["bun", "run", str(ROOT / "scripts/build.tsx"), "--qualified-project-json", str(input_path)],
                      ROOT, env):
             detail = stage_diagnostic(board / "project.json", "errors", work)
             raise Rejected("Design conversion failed (unsupported or incomplete design)" + (": " + detail if detail else ""))
