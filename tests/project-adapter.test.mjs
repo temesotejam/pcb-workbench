@@ -178,7 +178,7 @@ test("documented chip opt-in permits only exact auto-routing candidates",()=>{
   assert.equal(pinDisplay(catalog.parts.find(c=>c.lcsc==="C8545"),"2"),"2");
 });
 
-test("qualified manual two-layer and whole-net top mixed routing is opt-in and immutable",()=>{
+test("qualified manual two-layer and whole-net mixed routing is opt-in and immutable",()=>{
   const p=read("./fixtures/qualified-chip-1.json");
   p.routes=p.nets.map((n,i)=>({id:"T"+(i+1),net:n.name,layer:"top",width:.25,from:n.pins[0],to:n.pins[1],waypoints:[]}));
   const opts={allowManual:true,allowQualifiedAuto:true,allowQualifiedManual:true};
@@ -210,7 +210,14 @@ test("qualified manual two-layer and whole-net top mixed routing is opt-in and i
   assert.equal(viaPlan.orderReady,false);
   assert.deepEqual(nativeRoutingPolicy(viaPlan,true,{}),{routingDisabled:true,obstacleMode:false,twoLayerMode:false,retryReverse:false});
   const mixedVia=structuredClone(via);mixedVia.routes.pop();
-  assert.throws(()=>projectToCircuitPlan(mixedVia,catalog,opts),/mixed routing with manual vias/);
+  const mixedViaBefore=JSON.stringify(mixedVia),mixedViaPlan=projectToCircuitPlan(mixedVia,catalog,opts);
+  assert.equal(mixedViaPlan.mixedRouting,true);
+  assert.deepEqual(mixedViaPlan.manualProject,mixedVia);
+  assert.equal(JSON.stringify(mixedVia),mixedViaBefore);
+  assert.equal(mixedViaPlan.orderReady,false);
+  for(const privateOutput of [true,false])assert.deepEqual(nativeRoutingPolicy(mixedViaPlan,privateOutput,{}),{routingDisabled:true,obstacleMode:true,twoLayerMode:false,retryReverse:false});
+  const invalidMixedVia=structuredClone(mixedVia);invalidMixedVia.routes[0].waypoints[0].via.drill=.2;
+  assert.throws(()=>projectToCircuitPlan(invalidMixedVia,catalog,opts),/outside review profile/);
   for(const dims of [{diameter:.5,drill:.3},{diameter:.6,drill:.2},{diameter:.6,drill:.4}]){
     const invalid=structuredClone(via);invalid.routes[0].waypoints[0].via=dims;
     assert.throws(()=>projectToCircuitPlan(invalid,catalog,opts),/outside review profile/);
