@@ -32,7 +32,7 @@ const finitePositive=n=>Number.isFinite(n)&&n>0;
 
 // Whole manual nets are excluded from routing. All placed pads remain obstacles;
 // only pads of an automatic connection receive its connectedTo exemption.
-export function buildMixedAutorouterInput(project,footprints,placedJson,{minTraceWidth=.2}={}){
+export function buildMixedAutorouterInput(project,footprints,placedJson,{minTraceWidth=.2,expectedPinsByRef=null}={}){
   const {manual,automaticNets}=splitManualProject(project);
   if(!manual.routes.length||!automaticNets.length)throw new Error("Mixed input needs manual and automatic nets");
   if(!finitePositive(minTraceWidth)||!finitePositive(project.board.width)||!finitePositive(project.board.height))throw new Error("Invalid routing input dimensions");
@@ -48,7 +48,8 @@ export function buildMixedAutorouterInput(project,footprints,placedJson,{minTrac
   const seenPads=new Set();
   for(const c of project.components){
     const exact=footprints?.parts?.[c.lcsc]?.pads;
-    if(!Array.isArray(exact)||exact.length!==2||new Set(exact.map(p=>p.pin)).size!==2||exact.some(p=>!["1","2"].includes(p.pin)))throw new Error("Exact two-pin footprint unavailable: "+c.ref);
+    const expected=expectedPinsByRef===null?["1","2"]:expectedPinsByRef.get(c.ref);
+    if(!Array.isArray(expected)||expected.length<2||new Set(expected).size!==expected.length||!Array.isArray(exact)||exact.length!==expected.length||new Set(exact.map(p=>p.pin)).size!==expected.length||exact.some(p=>!expected.includes(p.pin)))throw new Error("Exact numbered footprint unavailable: "+c.ref);
     const sc=one(sourceComponents.filter(e=>e.name===c.ref),"source component "+c.ref);
     for(const pad of exact){
       const pin={ref:c.ref,pin:pad.pin},id=key(pin),center=routeEndpoint(project,footprints,pin);
