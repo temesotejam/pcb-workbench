@@ -13,3 +13,33 @@ test("duplicate reference rejected",()=>expect(()=>resolveParts([{ref:"R1",lcsc:
 test("source reference and part number parity",()=>expect(()=>assertSourceParity([source,pcb,...pads],p())).not.toThrow())
 test("wrong supplier number rejected",()=>expect(()=>assertSourceParity([{...source,supplier_part_numbers:{jlcpcb:["C25804"]}},pcb,...pads],p())).toThrow())
 test("missing physical pads rejected",()=>expect(()=>assertSourceParity([source,pcb],p())).toThrow())
+
+import { probeNumberedChip } from "../scripts/probe-numbered-chip"
+import { numberedChipProps, verifyNumberedPlacement } from "./numbered-chip.js"
+
+test("numbered chip probe rejects unsupported parts and preserves exact supplier identity",()=>{
+  const p=part("C8545")
+  expect(numberedChipProps(p)).toEqual({footprint:"jlcpcb:C8545",supplierPartNumbers:{jlcpcb:["C8545"]},pinLabels:{pin1:"P1",pin2:"P2",pin3:"P3"}})
+  for(const patch of [{designOnly:false},{pinCount:17},{footprint:"generic"},{assembly:"tht"}])
+    expect(()=>numberedChipProps({...p,...patch})).toThrow()
+  expect(()=>numberedChipProps(part("C17414"))).toThrow()
+})
+test("numbered chip probe detects mismatch with exact imported pad centers",()=>{
+  const p={name:"U1",pcbX:3,pcbY:4,pcbRotation:90}
+  const pads=[{pin:"1",x:1,y:2},{pin:"2",x:-1,y:0},{pin:"3",x:0,y:-2}]
+  const json=[{type:"source_component",name:"U1",source_component_id:"c"},{type:"pcb_component",source_component_id:"c",pcb_component_id:"b"},
+    ...pads.flatMap(p=>[{type:"source_port",source_component_id:"c",source_port_id:"s"+p.pin,pin_number:Number(p.pin)},
+      {type:"pcb_port",source_port_id:"s"+p.pin,pcb_port_id:"p"+p.pin},
+      {type:"pcb_smtpad",pcb_component_id:"b",pcb_port_id:"p"+p.pin,x:3-p.y,y:4+p.x}])]
+  expect(verifyNumberedPlacement(json,p,pads)).toBe(3)
+  const displaced=structuredClone(json)
+  const pad=displaced.find(e=>e.type==="pcb_smtpad"&&e.pcb_port_id==="p1")!
+  pad.x+=.1
+  expect(()=>verifyNumberedPlacement(displaced,p,pads)).toThrow(/imported pad position mismatch/)
+})
+test("real exact numbered SMD chip renders two distinct layouts without manufacturing",async()=>{
+  const report=await probeNumberedChip("C8545")
+  expect(report.orderReady).toBe(false)
+  expect(report.reports.map(r=>[r.components,r.pins,r.importedPadCenters])).toEqual([[2,6,6],[2,6,6]])
+  console.log("numbered chip probe",JSON.stringify(report))
+},120000)
