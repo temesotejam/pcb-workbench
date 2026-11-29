@@ -9,6 +9,7 @@ import { buildProjectInput, projectToCircuitPlan, planMetadata, neutralEnginePla
 import { NativeDesign } from "./native-design"
 import catalog from "../library/catalog.json"
 import { normalizeFootprint } from "../site/footprint-preview.js"
+import { designPartSpec } from "../site/project-model.js"
 import { verifyNumberedPlacement } from "../library/numbered-chip.js"
 import { qualifiedManualDraftPart } from "../site/pin-functions.js"
 import { scopedFootprintPlacements, qualifiedFootprintId, relativeQualifiedPadAngles, auditQualifiedKicadPads, snapTargetForWireEndpoint, setQualifiedValue, verifyQualifiedRoutingProfile } from "./qualified-kicad.js"
@@ -251,7 +252,7 @@ if(args.length!==0&&(args.length!==2||!["--project-json","--logical-netlist","--
 const standalone=args.length===2
 // Parse before removing output; do not publish arbitrary browser exports to Pages.
 const inputProject=standalone?buildProjectInput(args[0],JSON.parse(await readFile(resolve(args[1]),"utf8")),catalog):null
-const input=inputProject?projectToCircuitPlan(inputProject,catalog,{allowManual:true,allowZones:process.env.PCBWB_ZONE_FILL==="1",allowQualifiedAuto:args[0]==="--qualified-project-json"}):null
+const input=inputProject?projectToCircuitPlan(inputProject,catalog,{allowManual:true,allowZones:process.env.PCBWB_ZONE_FILL==="1",allowQualifiedAuto:args[0]==="--qualified-project-json",allowQualifiedManual:args[0]==="--qualified-project-json"}):null
 const privateOutput=process.env.PCBWB_PRIVATE_OUTPUT
 if(privateOutput&&!standalone)throw new Error("Private output requires a standalone project")
 const out=privateOutput?resolve(privateOutput):resolve(root,standalone?"dist-native":"dist")
@@ -318,7 +319,9 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
       const parts:Record<string,unknown>={}
       for(const lcsc of new Set<string>(plan.manualProject.components.map((c:any)=>c.lcsc))){
         const exact=await jlcpcbFootprintResolver(lcsc)
-        parts[lcsc]={pads:normalizeFootprint(exact.footprintCircuitJson)}
+        const spec=designPartSpec(catalog.parts.find(p=>p.lcsc===lcsc))
+        if(!spec)throw new Error("Unknown manual footprint identity: "+lcsc)
+        parts[lcsc]={pads:normalizeFootprint(exact.footprintCircuitJson,spec.pins.length)}
       }
       if(mixed){
         const {unrouted,retained}=obstacleMode?{unrouted:json,retained:[]}:prepareMixedRouting(json,mixed.automaticNets,engine.aliases)
