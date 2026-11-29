@@ -41,6 +41,9 @@ def run():
             cases.append(("two-layer-multi-with-zones", json.dumps(complex_project).encode()))
             for name in ("qualified-chip-1", "qualified-chip-2"):
                 cases.append((name, (ROOT / f"tests/fixtures/{name}.json").read_bytes()))
+            manual = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs")], cwd=ROOT))
+            for fixture in manual:
+                cases.append((fixture["id"], json.dumps(fixture["project"]).encode()))
             for path, source in cases:
                 with submit(source, path) as response:
                     body = response.read()
@@ -81,7 +84,9 @@ def run():
             unknown["components"][0]["lcsc"] = "C8545"
             zoned = json.loads((ROOT / "tests/fixtures/qualified-chip-1.json").read_bytes())
             zoned["zones"] = [zone("Z1", zoned["nets"][0]["name"], "top", -3, 3)]
-            for invalid in (b'{"schemaVersion":1}', json.dumps(unknown).encode(), json.dumps(zoned).encode()):
+            incomplete = json.loads(json.dumps(manual[0]["project"]))
+            incomplete["routes"].pop()
+            for invalid in (b'{"schemaVersion":1}', json.dumps(unknown).encode(), json.dumps(zoned).encode(), json.dumps(incomplete).encode()):
                 try:
                     submit(invalid)
                     raise AssertionError("Invalid or unsupported design accepted")
