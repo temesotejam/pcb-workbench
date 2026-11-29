@@ -325,13 +325,14 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
       }
       if(mixed){
         const {unrouted,retained}=obstacleMode?{unrouted:json,retained:[]}:prepareMixedRouting(json,mixed.automaticNets,engine.aliases)
-        const routingInput=buildMixedAutorouterInput(plan.manualProject,{parts},unrouted)
+        const expectedPinsByRef=new Map(plan.manualProject.components.map((c:any)=>[c.ref,designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc))!.pins]))
+        const routingInput=buildMixedAutorouterInput(plan.manualProject,{parts},unrouted,{expectedPinsByRef})
         await writeFile(resolve(path,"autorouter-input.json"),JSON.stringify(routingInput,null,2));result.files.push("autorouter-input.json")
         if(obstacleMode){
           const {AutoroutingPipelineSolver}=await import("pcbwb-capacity-autorouter")
           const candidates=twoLayerMode?solveTwoLayerCandidates(routingInput,AutoroutingPipelineSolver,{retryReverse}):solveTopCandidates(routingInput,AutoroutingPipelineSolver)
           compiledManualProject=candidates.reduce((project,candidate)=>appendCandidate(project,candidate),plan.manualProject)
-          projectToCircuitPlan(compiledManualProject,catalog,{allowManual:true})
+          projectToCircuitPlan(compiledManualProject,catalog,{allowManual:true,allowQualifiedAuto:args[0]==="--qualified-project-json",allowQualifiedManual:args[0]==="--qualified-project-json"})
           result.expectedViaDrills=compiledManualProject.routes.flatMap((r:any)=>r.waypoints.filter((p:any)=>p.via).map((p:any)=>({x:p.x,y:p.y,drill:p.via.drill})))
           json=injectManualRoutes(unrouted,compiledManualProject,{parts},engine.aliases)
           await writeFile(resolve(path,"obstacle-route-candidate.json"),JSON.stringify({project:compiledManualProject,candidates,...(candidates.length===1?{candidate:candidates[0]}:{}),orderReady:false},null,2));result.files.push("obstacle-route-candidate.json")
