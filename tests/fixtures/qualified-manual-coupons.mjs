@@ -2,7 +2,7 @@
 // pad geometry. No router, nominal footprint, or guessed pad assignment.
 import {readFileSync} from "node:fs";
 import {completePinPads,padPoint} from "../../site/footprint-preview.js";
-import {routeCopper} from "../../site/route-geometry.js";
+import {routeCopper,routeEndpoint} from "../../site/route-geometry.js";
 import {validateProject} from "../../site/project-model.js";
 const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8"));
 const catalog=read("../../library/catalog.json"),footprints=read("../../dist/footprint-preview.json");
@@ -47,6 +47,15 @@ function make(id,mixed){
   const project={schemaVersion:1,name:id,board:{width:60,height:60},components:[],nets:[],routes:[]};
   pair(project,"C65189","Q",3,{x:0,y:mixed?-13:0},mixed?90:0,mixed?-12:0,["GATE","SOURCE","DRAIN"]);
   if(mixed)pair(project,"C17414","R",2,{x:0,y:13},0,12,["AUX_A","AUX_B"]);
+  if(process.argv.includes("--vias")){
+    id+="-vias";project.name=id;
+    // Use the first exact pad-to-pad lane; its middle third goes on B.Cu.
+    // Quantize via coordinates to the independent Excellon audit resolution.
+    const route=project.routes[0],a=routeEndpoint(project,footprints,route.from),b=routeEndpoint(project,footprints,route.to);
+    const point=(t,diameter,drill)=>({x:Math.round((a.x+t*(b.x-a.x))*1000)/1000,y:Math.round((a.y+t*(b.y-a.y))*1000)/1000,via:{diameter,drill}});
+    route.waypoints=[point(1/3,.6,.3),point(2/3,.7,.4)];
+    if(routeCopper(project,footprints,route).segments.map(s=>s.layer).join(",")!=="top,bottom,top")throw Error("Expected two-layer coupon");
+  }
   validateProject(project,catalog);
   for(const route of project.routes)routeCopper(project,footprints,route);
   return {id,project};
