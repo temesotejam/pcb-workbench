@@ -206,6 +206,20 @@ jobs:
             node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const b="dist-native/projects/native/",read=p=>JSON.parse(fs.readFileSync(p));const p=read(process.argv[1]),s=read(b+"project.json"),a=read(b+"manual-route-parity.json");assert.equal(s.status,"draft");assert.equal(s.orderReady,false);assert.equal(a.routes,p.routes.length);assert.equal(a.segments,p.routes.reduce((n,r)=>n+r.waypoints.length+1,0));assert.equal(a.vias,2);assert.equal(s.drillParity.platedViaHoles,2);for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(b+"draft/"+f).size>0);' "$fixture"
             cp -r dist-native/projects/native "qualified-chip-verification/$(basename "$fixture" .json)"
           done
+      - name: Verify mixed manual vias and top automatic routing on two qualified coupons
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          mkdir -p qualified-chip-verification/mixed-via-inputs
+          node tests/fixtures/qualified-manual-coupons.mjs --vias --mixed-vias > /tmp/qualified-mixed-via-coupons.json
+          node --input-type=module -e 'import fs from "node:fs";for(const f of JSON.parse(fs.readFileSync("/tmp/qualified-mixed-via-coupons.json")))fs.writeFileSync("qualified-chip-verification/mixed-via-inputs/"+f.id+".json",JSON.stringify(f.project,null,2));'
+          for fixture in qualified-chip-verification/mixed-via-inputs/*.json; do
+            bun run build --qualified-project-json "$fixture"
+            python3 scripts/fabricate.py dist-native dist-native/input-projects
+            node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const b="dist-native/projects/native/",read=p=>JSON.parse(fs.readFileSync(p));const p=read(process.argv[1]),s=read(b+"project.json"),r=read(b+"obstacle-route-candidate.json"),a=read(b+"manual-route-parity.json"),input=read(b+"autorouter-input.json");assert.equal(s.status,"draft");assert.equal(s.orderReady,false);assert.deepEqual(r.project.routes.slice(0,p.routes.length),p.routes);assert.equal(r.candidates.length,1);assert.equal(r.candidates[0].name,p.nets[1].name);assert.ok(r.candidates[0].waypoints.every(w=>!w.via));assert.equal(input.obstacles.filter(o=>o.layers.includes("top")&&o.layers.includes("bottom")).length,2);assert.equal(a.vias,2);assert.equal(a.routes,p.routes.length+1);assert.equal(s.drillParity.platedViaHoles,2);for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(b+"draft/"+f).size>0);' "$fixture"
+            cp -r dist-native/projects/native "qualified-chip-verification/$(basename "$fixture" .json)"
+          done
       - name: Verify same-origin HTTP manufacturing for independent designs
         run: PYTHONPATH=. python3 tests/manufacturing_http_smoke.py
       - name: Install pinned browser test runner
