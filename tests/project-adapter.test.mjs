@@ -178,7 +178,7 @@ test("documented chip opt-in permits only exact auto-routing candidates",()=>{
   assert.equal(pinDisplay(catalog.parts.find(c=>c.lcsc==="C8545"),"2"),"2");
 });
 
-test("qualified manual routing is opt-in, complete, top-only and immutable",()=>{
+test("qualified manual and whole-net mixed routing is opt-in, top-only and immutable",()=>{
   const p=read("./fixtures/qualified-chip-1.json");
   p.routes=p.nets.map((n,i)=>({id:"T"+(i+1),net:n.name,layer:"top",width:.25,from:n.pins[0],to:n.pins[1],waypoints:[]}));
   const opts={allowManual:true,allowQualifiedAuto:true,allowQualifiedManual:true};
@@ -193,7 +193,15 @@ test("qualified manual routing is opt-in, complete, top-only and immutable",()=>
   assert.deepEqual(nativeRoutingPolicy(plan,true,{}),{routingDisabled:true,obstacleMode:false,twoLayerMode:false,retryReverse:false});
   assert.equal(JSON.stringify(p),before);
   const missing=structuredClone(p);missing.routes.pop();
-  assert.throws(()=>projectToCircuitPlan(missing,catalog,opts),/every net/);
+  const mixed=projectToCircuitPlan(missing,catalog,opts);
+  assert.equal(mixed.mixedRouting,true);
+  assert.deepEqual(mixed.manualProject,missing);
+  for(const privateOutput of [true,false])assert.deepEqual(nativeRoutingPolicy(mixed,privateOutput,{}),{routingDisabled:true,obstacleMode:true,twoLayerMode:false,retryReverse:false});
+  const partial=structuredClone(p);
+  const moved=partial.nets.pop();partial.nets[0].pins.push(...moved.pins);partial.routes.pop();
+  assert.throws(()=>projectToCircuitPlan(partial,catalog,opts),/Manual net incomplete/);
+  partial.routes=partial.routes.filter(r=>r.net!==partial.nets[0].name);
+  assert.throws(()=>projectToCircuitPlan(partial,catalog,opts),/two-terminal/);
   const via=structuredClone(p);
   via.routes[0].waypoints=[{x:-2,y:0,via:{diameter:.6,drill:.3}},{x:2,y:0,via:{diameter:.6,drill:.3}}];
   assert.throws(()=>projectToCircuitPlan(via,catalog,opts),/manual vias remain blocked/);
