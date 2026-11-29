@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {topSolverInput,validateTopResult,solveTopCandidate,solveTopCandidates,appendCandidate,twoLayerSolverInput,validateTwoLayerResult,solveTwoLayerCandidate,solveTwoLayerCandidates} from "../scripts/obstacle-solver.js";
+import {topSolverInput,validateTopResult,solveTopCandidate,solveTopCandidates,appendCandidate,twoLayerSolverInput,validateTwoLayerResult,solveTwoLayerCandidate,solveTwoLayerCandidates,solveQualifiedMixedCandidates} from "../scripts/obstacle-solver.js";
 const input={layerCount:2,minTraceWidth:.2,bounds:{minX:-5,maxX:5,minY:-5,maxY:5},connections:[{name:"RETURN",pointsToConnect:[{x:-4,y:0,layer:"top"},{x:4,y:0,layer:"top"}]}],obstacles:[{type:"rect",layers:["top"],center:{x:0,y:0},width:1,height:2,connectedTo:[]},{type:"rect",layers:["bottom"],center:{x:0,y:2},width:1,height:1,connectedTo:[]}]};
 const out=points=>({traces:[{type:"pcb_trace",route:points.map(([x,y])=>({route_type:"wire",x,y,width:.2,layer:"top"}))}]});
 const detour=out([[-4,0],[-2,2],[2,2],[4,0]]);
@@ -225,4 +225,15 @@ test("top automatic routing avoids both manual via rings but can cross bottom-on
  assert.equal(validateTopResult(p,out([[-4,0],[-4,1],[4,1],[4,0]])).segments,3);
  const across={...p,connections:[{name:"RETURN",pointsToConnect:[{x:0,y:-4,layer:"top"},{x:0,y:4,layer:"top"}]}]};
  assert.equal(validateTopResult(across,out([[0,-4],[0,4]])).segments,1);
+});
+
+test("qualified mixed fallback uses a fresh two-layer batch only after routing failure",()=>{
+ const before=JSON.stringify(twoLayer), seen=[];
+ class Solver{constructor(p){this.p=p;seen.push(p.layerCount)}step(){if(this.p.layerCount===1){this.failed=true;this.error="blocked"}else this.solved=true}getOutputSimpleRouteJson(){return trace(crossing)}}
+ assert.equal(solveQualifiedMixedCandidates(twoLayer,Solver)[0].vias,2);
+ assert.deepEqual(seen,[1,2]);assert.equal(JSON.stringify(twoLayer),before);
+ class Invalid{constructor(p){assert.equal(p.layerCount,1)}step(){this.solved=true}getOutputSimpleRouteJson(){return {traces:[]}}}
+ assert.throws(()=>solveQualifiedMixedCandidates(twoLayer,Invalid),/exactly one trace/);
+ class Top{constructor(p){assert.equal(p.layerCount,1)}step(){this.solved=true}getOutputSimpleRouteJson(){return detour}}
+ assert.equal(solveQualifiedMixedCandidates(input,Top)[0].segments,3);
 });

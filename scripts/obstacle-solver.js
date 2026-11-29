@@ -256,3 +256,14 @@ export function solveTwoLayerCandidates(input,Solver,{retryReverse=false}={}){
     catch(second){fail("both routing orders failed: "+String(first?.message??first)+"; reverse: "+String(second?.message??second))}
   }
 }
+
+// Try the existing top-only path first. A fresh two-layer batch is allowed
+// only on routing failure, never on malformed geometry or identity errors.
+// Both batches are bounded independently by their existing 30s budgets.
+export function solveQualifiedMixedCandidates(input,Solver){
+  try{return solveTopCandidates(input,Solver)}
+  catch(first){
+    if(!/^Obstacle router: (solver failed:|solver budget exhausted|copper clearance|board-edge clearance)/.test(first?.message??""))throw first;
+    return solveTwoLayerCandidates(input,Solver,{retryReverse:true});
+  }
+}

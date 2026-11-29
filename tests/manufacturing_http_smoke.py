@@ -55,6 +55,9 @@ def run():
             mixed_via_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--vias", "--mixed-vias"], cwd=ROOT))
             for fixture in mixed_via_cases:
                 cases.append((fixture["id"], json.dumps(fixture["project"]).encode()))
+            forced_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--forced-auto-vias"], cwd=ROOT))
+            for fixture in forced_cases:
+                cases.append((fixture["id"], json.dumps(fixture["project"]).encode()))
             for path, source in cases:
                 with submit(source, path) as response:
                     body = response.read()
@@ -94,6 +97,9 @@ def run():
                             assert validation["drillParity"]["file"] in names
                             assert any(n.lower().endswith((".gbr", ".gbl")) and
                                        b"TF.FileFunction,Copper,L2,Bot" in gerber.read(n) for n in names), names
+                        if path.startswith("qualified-forced-auto-via-"):
+                            assert validation["drillParity"]["platedViaHoles"] >= (2 if path.endswith("-1") else 6)
+                            assert validation["drillParity"]["file"] in names
                         print("Gerber archive members:", names, flush=True)
                 print("HTTP independent draft verified:", path, flush=True)
             unknown = json.loads((ROOT / "tests/fixtures/qualified-chip-1.json").read_bytes())

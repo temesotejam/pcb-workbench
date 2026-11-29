@@ -108,7 +108,7 @@ export function nativeRoutingPolicy(plan, privateOutput, env){
   const manual=Boolean(plan?.manualProject);
   const mixed=manual&&Boolean(plan.mixedRouting);
   // Qualified mixed designs always preserve explicit copper as obstacles.
-  // Automatic additions remain top-only, even with explicit manual vias.
+  // Qualified builds try top-only first, then audited two-layer fallback in build.tsx.
   if(mixed&&plan.qualifiedChips?.length)return {routingDisabled:true,obstacleMode:true,twoLayerMode:false,retryReverse:false};
   const obstacleMode=(env.PCBWB_OBSTACLE_ROUTER==="1"||privateOutput)&&mixed;
   const twoLayerMode=privateOutput?obstacleMode:env.PCBWB_OBSTACLE_TWO_LAYER==="1";

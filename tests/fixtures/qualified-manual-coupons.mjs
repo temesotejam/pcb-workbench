@@ -65,4 +65,25 @@ function make(id,mixed){
   for(const route of project.routes)routeCopper(project,footprints,route);
   return {id,project};
 }
-console.log(JSON.stringify([make("qualified-manual-1",false),make("qualified-manual-2",true)]));
+function forced(base,index){
+  // Retain the already independently exercised narrow passive crossing.
+  // Add a separated qualified MOSFET pair in the upper region; preserve width
+  // so the crossing still requires a layer transition.
+  const project=read(base);
+  const id="qualified-forced-auto-via-"+index;
+  project.name=id;project.board.height=84;
+  const pads=completePinPads(footprints.parts.C65189?.pads,["1","2","3"]);
+  if(!pads)throw Error("Missing qualified exact pads");
+  const rotation=chooseAxis(pads).x?90:0;
+  pair(project,"C65189","Q",3,{x:0,y:30},rotation,24,["GATE","SOURCE","DRAIN"]);
+  if(index===2){
+    const route=project.routes.find(r=>r.net==="GATE"),a=routeEndpoint(project,footprints,route.from),b=routeEndpoint(project,footprints,route.to);
+    route.waypoints=[1/3,2/3].map(t=>({x:Math.round((a.x+t*(b.x-a.x))*1000)/1000,y:Math.round((a.y+t*(b.y-a.y))*1000)/1000,via:{diameter:.6,drill:.3}}));
+  }
+  validateProject(project,catalog);
+  for(const route of project.routes)routeCopper(project,footprints,route);
+  return {id,project};
+}
+console.log(JSON.stringify(process.argv.includes("--forced-auto-vias")?
+  [forced("./obstacle-two-layer.json",1),forced("./obstacle-two-layer-multi.json",2)]:
+  [make("qualified-manual-1",false),make("qualified-manual-2",true)]));
