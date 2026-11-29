@@ -70,3 +70,23 @@ export function pcbPadLinks(project,footprints,renderedRoutes=[]){
   }
   return links;
 }
+
+// Read-only logical/physical pin correspondence. Never promotes preview geometry to routable pads.
+export function inspectPinGeometry(component,pins,nets,footprint,designOnly){
+  const raw=designOnly?footprint?.previewPads:footprint?.pads;
+  const allowed=new Set(pins);
+  const good=p=>p&&allowed.has(p.pin)&&[p.x,p.y,p.rotation].every(Number.isFinite)&&(
+    (p.shape==="circle"&&Number.isFinite(p.radius)&&p.radius>0)||
+    (["rect","rotated_rect"].includes(p.shape)&&[p.width,p.height].every(n=>Number.isFinite(n)&&n>0)));
+  const complete=Array.isArray(raw)&&raw.length===pins.length&&raw.every(good)&&new Set(raw.map(p=>p.pin)).size===pins.length;
+  const byPin=complete?new Map(raw.map(p=>[p.pin,p])):new Map();
+  const byNet=new Map();
+  for(const net of nets)for(const p of net.pins)if(p.ref===component.ref)byNet.set(p.pin,net.name);
+  return pins.map(pin=>{
+    const pad=byPin.get(pin),net=byNet.get(pin)??null;
+    if(!pad)return {pin,net,status:"unavailable"};
+    const point=padPoint(component.pcb,pad);
+    return {pin,net,status:designOnly?"preview-only":"imported",local:{x:pad.x,y:pad.y},board:{x:point.x,y:-point.y},rotation:((component.pcb.rotation+pad.rotation)%360+360)%360,
+      shape:pad.shape,...(pad.shape==="circle"?{diameter:2*pad.radius}:{width:pad.width,height:pad.height})};
+  });
+}

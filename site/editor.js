@@ -1,5 +1,6 @@
 import {createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
+import {inspectPinGeometry} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
 const $=id=>document.getElementById(id);
@@ -40,6 +41,23 @@ function placement(parent,c,view){
   for(const deg of [0,90,180,270])option(rot,String(deg),deg+"°");rot.value=String(c[view].rotation);
   el("button","適用",f);f.onsubmit=e=>{e.preventDefault();action({type:"place",ref:c.ref,view,x:inputs[0].valueAsNumber,y:inputs[1].valueAsNumber,rotation:Number(rot.value)})};
 }
+function renderPinInspector(parent,c,p){
+  const spec=designPartSpec(p),rows=inspectPinGeometry(c,spec.pins,project.nets,footprints?.parts?.[c.lcsc],spec.designOnly);
+  const details=el("details",null,parent);details.dataset.pinInspector=c.ref;
+  el("summary","ピン・パッド照合 ("+rows.length+")",details);
+  el("small","番号による対応表示。座標は基板中心基準のモデル座標（mm）。電気的ピン機能・製造適合性は未承認。",details);
+  const list=el("ul",null,details);
+  const xy=q=>q.x.toFixed(3)+", "+q.y.toFixed(3);
+  for(const row of rows){
+    const li=el("li","Pin "+row.pin+" / "+(row.net??"未接続")+" / ",list);
+    li.dataset.inspectionPin=row.pin;
+    li.dataset.geometryStatus=row.status;
+    if(row.status==="unavailable"){li.append("実パッド未取得・不完全");continue}
+    li.append((row.status==="preview-only"?"参考形状・配線/製造不可":"取得済み形状・製造未承認")+
+      " / 部品内 ("+xy(row.local)+") / PCB ("+xy(row.board)+") / "+
+      (row.diameter!==undefined?"φ"+row.diameter.toFixed(3):row.width.toFixed(3)+"×"+row.height.toFixed(3))+" mm / "+row.rotation+"°");
+  }
+}
 function render(){
   $("project-name").value=project.name;$("width").value=project.board.width;$("height").value=project.board.height;
   const parts=table($("components"),["Ref / LCSC","値 / Package","回路図 x,y,角度","PCB x,y,角度","論理ピン / ネット","操作"]);
@@ -53,6 +71,7 @@ function render(){
       select.value=project.nets.find(n=>n.pins.some(x=>x.ref===c.ref&&x.pin===pin))?.name??"";
       select.onchange=()=>action({type:"assign-pin",ref:c.ref,pin,name:select.value||null});
     }
+    renderPinInspector(cell,c,p);
     button(el("td",null,row),"削除",()=>action({type:"remove-component",ref:c.ref}));
   }
   const nets=table($("nets"),["ネット","接続ピン","操作"]);
