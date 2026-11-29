@@ -25,7 +25,7 @@ export function buildProjectInput(mode,data,catalog){
 }
 
 // Whitelist the fields consumed by the renderer; never execute imported text.
-export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZones=false,allowQualifiedAuto=false}={}){
+export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZones=false,allowQualifiedAuto=false,allowQualifiedManual=false}={}){
   validateProject(project,catalog);
   const qualifiedChips=[];
   for(const c of project.components){
@@ -35,8 +35,17 @@ export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZon
     qualifiedAutoChipProps(part);
     qualifiedChips.push(c.ref);
   }
-  if(qualifiedChips.length&&(project.routes?.length||project.zones?.length))
-    throw new Error("Qualified chip candidate supports automatic routing only; manual routes and zones remain blocked");
+  if(qualifiedChips.length&&project.zones?.length)
+    throw new Error("Qualified chip copper zones remain blocked");
+  if(qualifiedChips.length&&project.routes?.length){
+    if(!allowQualifiedManual)throw new Error("Qualified chip manual routing requires explicit opt-in");
+    if(!allowManual)throw new Error("Manual PCB routes cannot yet be exported; refusing to substitute autorouting");
+    // First candidate: complete top-layer routes only. Never substitute user copper.
+    if(project.routes.some(t=>t.waypoints.some(p=>p.via!==undefined)))
+      throw new Error("Qualified chip manual vias remain blocked");
+    if(splitManualProject(project).automaticNets.length)
+      throw new Error("Qualified chip manual routing requires every net to be explicitly routed");
+  }
   if(project.zones?.length&&!allowZones)throw new Error("Copper zones cannot yet be exported; refusing to omit unfilled zones");
   if(project.routes?.length&&!allowManual)throw new Error("Manual PCB routes cannot yet be exported; refusing to substitute autorouting");
   const zones=project.zones?.length?structuredClone(project.zones):null;
