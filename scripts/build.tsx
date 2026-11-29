@@ -10,6 +10,7 @@ import { NativeDesign } from "./native-design"
 import catalog from "../library/catalog.json"
 import { normalizeFootprint } from "../site/footprint-preview.js"
 import { verifyNumberedPlacement } from "../library/numbered-chip.js"
+import { qualifiedFootprintId, relativePadAngle, auditQualifiedKicadPads } from "./qualified-kicad.js"
 import { injectManualRoutes, verifyKicadManualSegments } from "./manual-route-export.js"
 import { splitManualProject, prepareMixedRouting, mixedManualSegmentBlocks } from "./mixed-route-export.js"
 import { buildMixedAutorouterInput } from "./autorouter-input.js"
@@ -144,7 +145,14 @@ function snapWireEndsToLabels(source:string,names:Set<string>){
   })
   return {content,snapped}
 }
-function prepareKicadParity(schematicFiles:{filename:string,content:string}[],pcbText:string,netNames:string[]){
+function prepareKicadParity(schematicFiles:{filename:string,content:string}[],pcbText:string,netNames:string[],qualifiedPlacements:{name:string,lcsc:string,pcbRotation:number}[]=[]){
+  const qualifiedByRef=new Map(qualifiedPlacements.map(p=>[p.name,p]))
+  // Keep each experimental instance in a separate, exact local library entry.
+  // Do not weaken the shared-ID geometry conflict check for existing parts.
+  pcbText=replaceSexprBlocks(pcbText,"(footprint",block=>{
+    const ref=block.match(/\(property "Reference" "([^"]+)"/)?.[1],p=ref?qualifiedByRef.get(ref):undefined
+    return p?block.replace(/^\(footprint\s+"[^"]+"/,'(footprint "'+qualifiedFootprintId(p)+'"'):block
+  })
   const footprintByRef=new Map<string,string>(),descriptionByRef=new Map<string,string>(),footprintLibraryFiles=new Map<string,string>(),symbolIdMap=new Map<string,string>(),symbolLibraryFiles=new Map<string,string>()
   for(const block of sexprBlocks(pcbText,"(footprint")){
     const fullName=block.text.match(/^\(footprint\s+"([^"]+)"/)?.[1],ref=block.text.match(/\(property "Reference" "([^"]+)"/)?.[1]
@@ -161,6 +169,8 @@ function prepareKicadParity(schematicFiles:{filename:string,content:string}[],pc
     snapshot=snapshot.replace(/\(property "Value" "[^"]*"/,'(property "Value" "'+quoteKicad(item)+'"')
     snapshot=snapshot.replace(/\(property "Supplier Part Number" "[^"]*"/g,'(property "Supplier Part Number" ""')
     snapshot=replaceSexprBlocks(snapshot,"(model",()=> "")
+    const qualified=qualifiedByRef.get(ref)
+    if(qualified)snapshot=replaceSexprBlocks(snapshot,"(pad ",pad=>relativePadAngle(pad,qualified.pcbRotation))
     const key=lib+"/"+item,prior=footprintLibraryFiles.get(key)
     if(prior&&prior!==snapshot)throw new Error("Same KiCad footprint ID has different geometry: "+key)
     footprintLibraryFiles.set(key,snapshot)
@@ -195,6 +205,10 @@ function prepareKicadParity(schematicFiles:{filename:string,content:string}[],pc
     content=replaceSexprBlocks(content,"(symbol",block=>{
       const ref=block.match(/\(property "Reference" "([^"]+)"/)?.[1],footprint=ref?footprintByRef.get(ref):undefined
       if(!footprint)return block
+      if(ref&&qualifiedByRef.has(ref)){
+        if(!/\(property "Footprint" "[^"]*"/.test(block))throw new Error("Missing qualified schematic footprint property: "+ref)
+        return block.replace(/\(property "Footprint" "[^"]*"/,'(property "Footprint" "'+quoteKicad(footprint)+'"')
+      }
       return block.replace(/\(property "Footprint" ""/,'(property "Footprint" "'+quoteKicad(footprint)+'"')
     })
     const pinSnap=snapLabelsAndWiresToSymbolPins(content)
@@ -337,7 +351,13 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
     const sch=new CircuitJsonToKicadSchConverter(json);sch.runUntilFinished()
     const schFiles=sch.getOutputFiles({schematicFilename:"board.kicad_sch"}).filter((f:any)=>/^[a-zA-Z0-9_. -]+\.kicad_sch$/.test(f.filename)).map((f:any)=>({filename:f.filename,content:f.content}))
     const pcb=new CircuitJsonToKicadPcbConverter(json);pcb.runUntilFinished()
-    const prepared=prepareKicadParity(schFiles,pcb.getOutputString(),namedNets)
+    const qualifiedPlacements=engine?.plan.placements.filter(p=>engine.plan.qualifiedChips?.includes(p.name))??[]
+    const prepared=prepareKicadParity(schFiles,pcb.getOutputString(),namedNets,qualifiedPlacements)
+    if(engine&&qualifiedPlacements.length){
+      const audit=auditQualifiedKicadPads(prepared.pcbText,json,engine.plan,sexprBlocks)
+      console.log(id,"qualified KiCad pad parity",JSON.stringify(audit))
+      await writeFile(resolve(path,"qualified-kicad-pad-parity.json"),JSON.stringify(audit,null,2));result.files.push("qualified-kicad-pad-parity.json")
+    }
     if(plan){
       const labels=prepared.schematicFiles.map(f=>restore(f.content)).join("\n")
       const pcbText=restore(prepared.pcbText)

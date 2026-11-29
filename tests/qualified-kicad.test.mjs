@@ -1,0 +1,23 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {qualifiedFootprintId,relativePadAngle,auditQualifiedKicadPads} from "../scripts/qualified-kicad.js";
+const p={name:"Q1",lcsc:"C65189",pcbRotation:90};
+test("qualified footprints use exact supplier + instance identities",()=>{
+  assert.equal(qualifiedFootprintId(p),"tscircuit:pcbwb_C65189_Q1");
+  assert.notEqual(qualifiedFootprintId(p),qualifiedFootprintId({...p,name:"Q2"}));
+  assert.throws(()=>qualifiedFootprintId({...p,lcsc:"../bad"}));
+});
+test("library pad angle is relative; local center and size unchanged",()=>{
+  assert.equal(relativePadAngle('(pad "1" smd rect (at 1 -2 90) (size 1 .65))',90),'(pad "1" smd rect (at 1 -2 0) (size 1 .65))');
+  assert.equal(relativePadAngle('(pad "1" smd rect (at 1 -2) (size 1 .65))',90),'(pad "1" smd rect (at 1 -2 -90) (size 1 .65))');
+});
+const plan={qualifiedChips:["Q1"],placements:[p],traces:[{from:".Q1 > .pin1",to:"net.A"}]};
+const json=[{type:"source_component",name:"Q1",source_component_id:"c"},{type:"source_port",source_component_id:"c",source_port_id:"s",pin_number:1},{type:"pcb_port",source_port_id:"s",pcb_port_id:"p"},{type:"pcb_smtpad",pcb_port_id:"p",x:-2,y:1}];
+const pad='(pad "1" smd rect (at 1 -2 90) (size 1 .65) (layers "F.Cu" "F.Mask") (net 1 "/A"))';
+const fp='(footprint "tscircuit:pcbwb_C65189_Q1" (at 100 100 90) (property "Reference" "Q1") '+pad+')';
+function blocks(s,token){const result=[];let i=0;while((i=s.indexOf(token,i))>=0){let depth=0,end=i;do{if(s[end]==="(")depth++;if(s[end]===")")depth--;end++;}while(depth&&end<s.length);result.push({text:s.slice(i,end)});i=end;}return result;}
+test("serialized pad audit independently checks rotated position, pin and net",()=>{
+  assert.deepEqual(auditQualifiedKicadPads(fp,json,plan,blocks),{components:1,pins:1,orderReady:false});
+  for(const bad of [fp.replace("C65189_Q1","chip"),fp.replace('(net 1 "/A")','(net 1 "/B")'),fp.replace("(at 1 -2 90)","(at 1 -3 90)"),fp.replace('(pad "1"','(pad "2"'),fp.replace('"F.Cu"','"B.Cu"'),fp.replace(pad,pad+pad),fp.replace("(at 100 100 90)","(at 100 100 0)")])
+    assert.throws(()=>auditQualifiedKicadPads(bad,json,plan,blocks));
+});
