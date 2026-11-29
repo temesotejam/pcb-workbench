@@ -10,7 +10,7 @@ import { NativeDesign } from "./native-design"
 import catalog from "../library/catalog.json"
 import { normalizeFootprint } from "../site/footprint-preview.js"
 import { verifyNumberedPlacement } from "../library/numbered-chip.js"
-import { qualifiedFootprintId, relativePadAngle, auditQualifiedKicadPads } from "./qualified-kicad.js"
+import { qualifiedFootprintId, relativeQualifiedPadAngles, auditQualifiedKicadPads } from "./qualified-kicad.js"
 import { injectManualRoutes, verifyKicadManualSegments } from "./manual-route-export.js"
 import { splitManualProject, prepareMixedRouting, mixedManualSegmentBlocks } from "./mixed-route-export.js"
 import { buildMixedAutorouterInput } from "./autorouter-input.js"
@@ -170,7 +170,7 @@ function prepareKicadParity(schematicFiles:{filename:string,content:string}[],pc
     snapshot=snapshot.replace(/\(property "Supplier Part Number" "[^"]*"/g,'(property "Supplier Part Number" ""')
     snapshot=replaceSexprBlocks(snapshot,"(model",()=> "")
     const qualified=qualifiedByRef.get(ref)
-    if(qualified)snapshot=replaceSexprBlocks(snapshot,"(pad ",pad=>relativePadAngle(pad,qualified.pcbRotation))
+    if(qualified)snapshot=relativeQualifiedPadAngles(snapshot,qualified.pcbRotation)
     const key=lib+"/"+item,prior=footprintLibraryFiles.get(key)
     if(prior&&prior!==snapshot)throw new Error("Same KiCad footprint ID has different geometry: "+key)
     footprintLibraryFiles.set(key,snapshot)
@@ -354,7 +354,12 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
     const qualifiedPlacements=engine?.plan.placements.filter(p=>engine.plan.qualifiedChips?.includes(p.name))??[]
     const prepared=prepareKicadParity(schFiles,pcb.getOutputString(),namedNets,qualifiedPlacements)
     if(engine&&qualifiedPlacements.length){
-      const audit=auditQualifiedKicadPads(prepared.pcbText,json,engine.plan,sexprBlocks)
+      let audit:ReturnType<typeof auditQualifiedKicadPads>
+      try{audit=auditQualifiedKicadPads(prepared.pcbText,json,engine.plan,sexprBlocks)}catch(error){
+        // Diagnostic only: never write this as a manufacturable PCB on failure.
+        await writeFile(resolve(path,"qualified-unverified-pcb.txt"),prepared.pcbText)
+        throw error
+      }
       console.log(id,"qualified KiCad pad parity",JSON.stringify(audit))
       await writeFile(resolve(path,"qualified-kicad-pad-parity.json"),JSON.stringify(audit,null,2));result.files.push("qualified-kicad-pad-parity.json")
     }
