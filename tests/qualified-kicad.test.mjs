@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {qualifiedFootprintId,relativePadAngle,auditQualifiedKicadPads} from "../scripts/qualified-kicad.js";
+import {qualifiedFootprintId,relativePadAngle,auditQualifiedKicadPads,qualifiedPadBlocks,relativeQualifiedPadAngles} from "../scripts/qualified-kicad.js";
 const p={name:"Q1",lcsc:"C65189",pcbRotation:90};
 test("qualified footprints use exact supplier + instance identities",()=>{
   assert.equal(qualifiedFootprintId(p),"tscircuit:pcbwb_C65189_Q1");
@@ -20,4 +20,23 @@ test("serialized pad audit independently checks rotated position, pin and net",(
   assert.deepEqual(auditQualifiedKicadPads(fp,json,plan,blocks),{components:1,pins:1,orderReady:false});
   for(const bad of [fp.replace("C65189_Q1","chip"),fp.replace('(net 1 "/A")','(net 1 "/B")'),fp.replace("(at 1 -2 90)","(at 1 -3 90)"),fp.replace('(pad "1"','(pad "2"'),fp.replace('"F.Cu"','"B.Cu"'),fp.replace(pad,pad+pad),fp.replace("(at 100 100 90)","(at 100 100 0)")])
     assert.throws(()=>auditQualifiedKicadPads(bad,json,plan,blocks));
+});
+
+test("multiline and tab-delimited pad atoms are audited and normalized",()=>{
+  for(const whitespace of ["\n    ","\t","\r\n  "]){
+    const multiline=fp.replace("(pad ","(pad"+whitespace);
+    assert.deepEqual(auditQualifiedKicadPads(multiline,json,plan,blocks),{components:1,pins:1,orderReady:false});
+    assert.equal(qualifiedPadBlocks(multiline).length,1);
+    assert.equal(relativeQualifiedPadAngles(multiline,90),multiline.replace("(at 1 -2 90)","(at 1 -2 0)"));
+  }
+});
+test("only direct exact pad atoms count; duplicates and missing pads still fail",()=>{
+  const noise='(property "Comment" "not (pad fake)") (padstack (pad "9"))';
+  const extra=fp.replace(pad,noise+" "+pad);
+  assert.equal(qualifiedPadBlocks(extra).length,1);
+  assert.equal(qualifiedPadBlocks(extra)[0].text,pad);
+  assert.equal(relativeQualifiedPadAngles(extra,90),extra.replace("(at 1 -2 90)","(at 1 -2 0)"));
+  assert.throws(()=>auditQualifiedKicadPads(fp.replace(pad,""),json,plan,blocks),/expected 1, serialized 0/);
+  assert.throws(()=>auditQualifiedKicadPads(fp.replace(pad,pad+"\n"+pad.replace("(pad ","(pad\n")),json,plan,blocks),/expected 1, serialized 2/);
+  assert.throws(()=>qualifiedPadBlocks(fp.slice(0,-1)),/invalid footprint/);
 });
