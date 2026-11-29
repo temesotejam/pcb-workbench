@@ -95,7 +95,7 @@ function render(){
     missing.length?"実形状が不足するネットの接続線は表示しません。":!previewOnly.length?"登録部品の取得済み実パッドを表示（製造承認なし）。":""
   ].filter(Boolean).join(" ");
   const report=inspectProject(project,catalog);$("diagnostics").textContent=report.issues.length?report.issues.join("\n"):"論理検査の指摘なし（製造可否は未確認）";
-  if(project.components.some(c=>c.lcsc==="C65189"))$("diagnostics").textContent+="\nC65189（2N7002,215）は自動配線、全ネット手動両面配線（ビア外径0.6 mm以上・穴径0.3 mm以上・環幅0.15 mm以上）、ネット単位の表面手動/自動混在のレビュー用試験候補。混在時の手動ビア・部分配線ネット・完全手動配線時の矩形銅箔ゾーンは検証候補。独立検証が必須で、発注は不可。";
+  if(project.components.some(c=>c.lcsc==="C65189"))$("diagnostics").textContent+="\nC65189（2N7002,215）は自動配線、手動両面配線（ビア外径0.6 mm以上・穴径0.3 mm以上・環幅0.15 mm以上）、完全な手動ネットと未配線2端子ネットの両面自動補完のレビュー用試験候補。手動配線を含む基板の矩形銅箔ゾーンは、配線完了後の独立充填・検証候補。部分配線ネットと全自動配線時のゾーンは非対応。独立検証が必須で、発注は不可。";
 }
 function renderClearance(){
   const output=$("copper-diagnostics");
