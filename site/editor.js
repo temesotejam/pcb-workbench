@@ -1,7 +1,7 @@
 import {pinDisplay} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
-import {inspectPinGeometry} from "./footprint-preview.js";
+import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
 const $=id=>document.getElementById(id);
@@ -84,13 +84,13 @@ function render(){
   const missing=[],previewOnly=[];
   for(const c of project.components){
     const spec=designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc)),geometry=footprints?.parts?.[c.lcsc];
-    if(spec.designOnly&&geometry?.previewPads?.length===spec.pins.length)previewOnly.push(c.ref);
+    if(spec.designOnly&&completePinPads(geometry?.previewPads,spec.pins))previewOnly.push(c.ref);
     else if(spec.designOnly||geometry?.pads?.length!==spec.pins.length)missing.push(c.ref);
   }
   $("footprint-status").textContent=[
     missing.length?"実パッド未取得: "+missing.join(", ")+"。":"",
-    previewOnly.length?"取得済み番号付きパッド（形状参考のみ・配線/製造不可）: "+previewOnly.join(", ")+"。":"",
-    missing.length||previewOnly.length?"関連する接続線は表示しません。":"登録部品の取得済み実パッドを表示（製造承認なし）。"
+    previewOnly.length?"取得済み番号付きパッド（形状参考のみ・配線/製造不可 ※C65189の自動製造試験を除く）: "+previewOnly.join(", ")+"。紫の点線は論理接続の参考表示（銅箔ではない）。":"",
+    missing.length?"実形状が不足するネットの接続線は表示しません。":!previewOnly.length?"登録部品の取得済み実パッドを表示（製造承認なし）。":""
   ].filter(Boolean).join(" ");
   const report=inspectProject(project,catalog);$("diagnostics").textContent=report.issues.length?report.issues.join("\n"):"論理検査の指摘なし（製造可否は未確認）";
   if(project.components.some(c=>c.lcsc==="C65189"))$("diagnostics").textContent+="\nC65189（2N7002,215）は製造サービスで自動配線のレビュー用試験候補。手動配線・銅箔との併用および発注は不可。";
