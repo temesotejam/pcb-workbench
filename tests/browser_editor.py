@@ -54,6 +54,10 @@ def run():
             preview = page.locator('#pcb-view [data-ref="Q1"] [data-preview-pad]')
             expect(preview).to_have_count(len(actual.get("previewPads", [])))
             print("C8545 actual informational pads:", len(actual.get("previewPads", [])))
+            print("C8545 actual pad geometry (unqualified):", json.dumps(actual.get("previewPads", [])))
+            inspector = page.locator('[data-pin-inspector="Q1"]')
+            expect(inspector.locator("[data-inspection-pin]")).to_have_count(3)
+            expect(inspector.locator('[data-geometry-status="preview-only"]')).to_have_count(len(actual.get("previewPads", [])))
             # Independently exercise positive rendering even if the external
             # resolver fails. These synthetic pads are test-only, not C8545 data.
             fixture = json.loads(json.dumps(geometry))
@@ -67,6 +71,10 @@ def run():
             expect(preview).to_have_count(3)
             expect(page.locator('#pcb-view [data-ref="Q1"] [data-pad]')).to_have_count(0)
             expect(page.locator("#footprint-status")).to_contain_text("配線/製造不可")
+            inspector.locator("summary").click()
+            expect(inspector.locator('[data-inspection-pin="1"]')).to_contain_text("配線/製造不可")
+            expect(inspector.locator('[data-inspection-pin="1"]')).to_contain_text("0.500×0.700 mm")
+            assert len(saved()["components"]) == 1
             page.unroute("**/footprint-preview.json")
             page.reload()
             expect(sch.locator('[data-ref="Q1"] [data-pin]')).to_have_count(3)
