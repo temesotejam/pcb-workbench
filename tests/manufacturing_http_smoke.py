@@ -49,6 +49,9 @@ def run():
                 mixed["routes"].pop(0)
                 mixed["name"] += "-mixed"
                 cases.append((mixed["name"], json.dumps(mixed).encode()))
+            via_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--vias"], cwd=ROOT))
+            for fixture in via_cases:
+                cases.append((fixture["id"], json.dumps(fixture["project"]).encode()))
             for path, source in cases:
                 with submit(source, path) as response:
                     body = response.read()
@@ -83,6 +86,11 @@ def run():
                             assert validation["drillParity"]["file"] in names
                             assert any(n.lower().endswith((".gbr",".gbl")) and
                                        b"TF.FileFunction,Copper,L2,Bot" in gerber.read(n) for n in names), names
+                        if path.endswith("-vias"):
+                            assert validation["drillParity"]["platedViaHoles"] == 2
+                            assert validation["drillParity"]["file"] in names
+                            assert any(n.lower().endswith((".gbr", ".gbl")) and
+                                       b"TF.FileFunction,Copper,L2,Bot" in gerber.read(n) for n in names), names
                         print("Gerber archive members:", names, flush=True)
                 print("HTTP independent draft verified:", path, flush=True)
             unknown = json.loads((ROOT / "tests/fixtures/qualified-chip-1.json").read_bytes())
@@ -93,7 +101,9 @@ def run():
             moved = incomplete["nets"].pop()
             incomplete["nets"][0]["pins"].extend(moved["pins"])
             incomplete["routes"].pop()
-            for invalid in (b'{"schemaVersion":1}', json.dumps(unknown).encode(), json.dumps(zoned).encode(), json.dumps(incomplete).encode()):
+            invalid_via = json.loads(json.dumps(via_cases[0]["project"]))
+            invalid_via["routes"][0]["waypoints"][0]["via"]["drill"] = .2
+            for invalid in (b'{"schemaVersion":1}', json.dumps(unknown).encode(), json.dumps(zoned).encode(), json.dumps(incomplete).encode(), json.dumps(invalid_via).encode()):
                 try:
                     submit(invalid)
                     raise AssertionError("Invalid or unsupported design accepted")

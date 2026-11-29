@@ -40,10 +40,14 @@ export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZon
   if(qualifiedChips.length&&project.routes?.length){
     if(!allowQualifiedManual)throw new Error("Qualified chip manual routing requires explicit opt-in");
     if(!allowManual)throw new Error("Manual PCB routes cannot yet be exported; refusing to substitute autorouting");
-    // Keep manual copper top-only; untouched two-terminal nets may use the obstacle solver.
-    if(project.routes.some(t=>t.waypoints.some(p=>p.via!==undefined)))
-      throw new Error("Qualified chip manual vias remain blocked");
+    // Fully manual two-layer copper only; the top-only mixed solver is unchanged.
+    // Manual vias live inside pcb_trace routes, so audit their model dimensions.
     const {automaticNets}=splitManualProject(project);
+    const vias=project.routes.flatMap(t=>t.waypoints.filter(p=>p.via!==undefined).map(p=>p.via));
+    if(vias.length&&automaticNets.length)
+      throw new Error("Qualified mixed routing with manual vias remains blocked");
+    if(vias.some(v=>v.diameter<.6-1e-6||v.drill<.3-1e-6||v.diameter-v.drill<.3-1e-6))
+      throw new Error("Qualified manual via outside review profile");
     if(project.nets.some(n=>automaticNets.includes(n.name)&&n.pins.length!==2))
       throw new Error("Qualified mixed routing requires untouched two-terminal automatic nets");
   }

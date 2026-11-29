@@ -55,7 +55,8 @@ def run():
                 mixed = json.loads(json.dumps(manual[1]["project"]))
                 mixed["routes"].pop(0)
                 mixed["name"] += "-mixed"
-                for i, project in enumerate((simple, complex_project, qualified, manual[1]["project"], mixed)):
+                via_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--vias"], cwd=ROOT))
+                for i, project in enumerate((simple, complex_project, qualified, manual[1]["project"], mixed, via_cases[1]["project"])):
                     source = load(project)
                     with page.expect_download(timeout=390000) as event:
                         button.click()
@@ -78,6 +79,8 @@ def run():
                         if i == 1:
                             assert validation["drillParity"]["platedViaHoles"] == 4
                             assert len(validation["zoneParity"]) == 4
+                        if project["name"].endswith("-vias"):
+                            assert validation["drillParity"]["platedViaHoles"] == 2
                     expect(status).to_contain_text("レビュー用ZIP取得")
                     if i == 1:
                         expect(status).to_contain_text("現在の編集内容とは異なります")
@@ -89,7 +92,7 @@ def run():
                 button.click()
                 expect(status).to_contain_text("取得不可", timeout=390000)
                 expect(button).to_be_enabled()
-                assert len(downloads) == 5
+                assert len(downloads) == 6
 
                 # Isolate a corrupted response; capability GET still uses the real server.
                 source = load(simple)
@@ -104,7 +107,7 @@ def run():
                 button.click()
                 expect(status).to_contain_text("製造ZIPの内容が一致しません")
                 expect(button).to_be_enabled()
-                assert len(downloads) == 5
+                assert len(downloads) == 6
                 assert not errors, errors
                 context.close()
                 browser.close()
