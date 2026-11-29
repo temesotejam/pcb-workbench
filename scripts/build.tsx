@@ -5,7 +5,7 @@ import { cp, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises"
 import { resolve } from "node:path"
 import { resolveParts, assertSourceParity } from "../library/parts"
 import { jlcpcbFootprintResolver } from "../library/footprints"
-import { buildProjectInput, projectToCircuitPlan, planMetadata, neutralEnginePlan, restoreEngineNetNames, nativeRoutingPolicy } from "./project-adapter.js"
+import { buildProjectInput, projectToCircuitPlan, planMetadata, neutralEnginePlan, restoreEngineNetNames, nativeRoutingPolicy, verifyNativePinParity } from "./project-adapter.js"
 import { NativeDesign } from "./native-design"
 import catalog from "../library/catalog.json"
 import { normalizeFootprint } from "../site/footprint-preview.js"
@@ -320,6 +320,11 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
     for(const expected of engine?.plan.nets??meta.expectedNets??[])if(!namedNets.includes(expected))throw new Error("Named net missing from Circuit JSON: "+expected)
     await writeFile(resolve(path,"circuit.json"),restore(JSON.stringify(json,null,2)));result.files.push("circuit.json")
     assertSourceParity(json,result.parts)
+    if(engine){
+      const pinAudit=verifyNativePinParity(json,engine.plan,catalog)
+      console.log(id,"native pin parity",JSON.stringify(pinAudit))
+      await writeFile(resolve(path,"native-pin-parity.json"),JSON.stringify(pinAudit,null,2));result.files.push("native-pin-parity.json")
+    }
     await writeFile(resolve(path,"schematic.svg"),restore(convertCircuitJsonToSchematicSvg(json)))
     await writeFile(resolve(path,"pcb.svg"),restore(convertCircuitJsonToPcbSvg(json)));result.files.push("schematic.svg","pcb.svg")
     const sch=new CircuitJsonToKicadSchConverter(json);sch.runUntilFinished()
