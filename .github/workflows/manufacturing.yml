@@ -179,6 +179,19 @@ jobs:
             node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const b="dist-native/projects/native/";const p=JSON.parse(fs.readFileSync(process.argv[1]));const s=JSON.parse(fs.readFileSync(b+"project.json"));const a=JSON.parse(fs.readFileSync(b+"manual-route-parity.json"));assert.equal(s.status,"draft");assert.equal(s.orderReady,false);assert.equal(a.routes,p.routes.length);assert.equal(a.segments,p.routes.reduce((n,r)=>n+r.waypoints.length+1,0));assert.equal(a.vias,0);assert.ok(fs.readFileSync(b+"draft/BOM.csv","utf8").includes("C65189"));for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(b+"draft/"+f).size>0);' "$fixture"
             cp -r dist-native/projects/native "qualified-chip-verification/$(basename "$fixture" .json)"
           done
+      - name: Verify whole-net mixed routing on two qualified multi-pin coupons
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          mkdir -p qualified-chip-verification/mixed-inputs
+          node --input-type=module -e 'import fs from "node:fs";for(const file of fs.readdirSync("qualified-chip-verification/manual-inputs")){const p=JSON.parse(fs.readFileSync("qualified-chip-verification/manual-inputs/"+file));p.routes.shift();p.name+="-mixed";fs.writeFileSync("qualified-chip-verification/mixed-inputs/"+file,JSON.stringify(p));}'
+          for fixture in qualified-chip-verification/mixed-inputs/*.json; do
+            bun run build --qualified-project-json "$fixture"
+            python3 scripts/fabricate.py dist-native dist-native/input-projects
+            node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const b="dist-native/projects/native/";const read=p=>JSON.parse(fs.readFileSync(p));const p=read(process.argv[1]),s=read(b+"project.json"),r=read(b+"obstacle-route-candidate.json"),a=read(b+"manual-route-parity.json");assert.equal(s.status,"draft");assert.equal(s.orderReady,false);assert.deepEqual(r.project.routes.slice(0,p.routes.length),p.routes);assert.equal(r.candidates.length,1);assert.equal(r.candidates[0].name,p.nets[0].name);assert.equal(a.vias,0);assert.equal(a.routes,p.routes.length+1);for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(b+"draft/"+f).size>0);' "$fixture"
+            cp -r dist-native/projects/native "qualified-chip-verification/mixed-$(basename "$fixture" .json)"
+          done
       - name: Verify same-origin HTTP manufacturing for independent designs
         run: PYTHONPATH=. python3 tests/manufacturing_http_smoke.py
       - name: Install pinned browser test runner
