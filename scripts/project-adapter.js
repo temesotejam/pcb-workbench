@@ -89,3 +89,59 @@ export function nativeRoutingPolicy(plan, privateOutput, env){
   if(retryReverse&&!twoLayerMode)throw new Error("Reverse retry requires opt-in two-layer routing");
   return {routingDisabled:manual&&(!mixed||obstacleMode),obstacleMode,twoLayerMode,retryReverse};
 }
+
+// Verify the rendered logical-to-physical chain for every numbered native pin,
+// including automatic routing. This is structural parity, not electrical
+// datasheet qualification or independent DRC.
+export function verifyNativePinParity(json,plan,catalog){
+  const of=type=>json.filter(e=>e.type===type);
+  const one=(items,label)=>{
+    if(items.length!==1)throw new Error("Native pin parity: "+label+" (found "+items.length+")");
+    return items[0];
+  };
+  const id=(item,key,label)=>{
+    const value=item[key];
+    if(typeof value!=="string"||!value)throw new Error("Native pin parity: missing "+label);
+    return value;
+  };
+  const source=of("source_component"),sourcePorts=of("source_port"),pcb=of("pcb_component"),
+    ports=of("pcb_port"),pads=of("pcb_smtpad"),traces=of("source_trace"),nets=of("source_net");
+  const usedPads=new Set(),usedPorts=new Set(),usedSourcePorts=new Set();
+  let pinCount=0;
+  for(const placement of plan.placements){
+    const spec=designPartSpec(catalog.parts.find(p=>p.lcsc===placement.lcsc));
+    if(!spec)throw new Error("Native pin parity: unknown catalog part "+placement.name);
+    const ref=placement.name;
+    const c=one(source.filter(e=>e.name===ref),ref+" source component");
+    const cId=id(c,"source_component_id",ref+" component ID");
+    const b=one(pcb.filter(e=>e.source_component_id===cId),ref+" PCB component");
+    const bId=id(b,"pcb_component_id",ref+" PCB component ID");
+    const ownPorts=sourcePorts.filter(e=>e.source_component_id===cId);
+    const ownPads=pads.filter(e=>e.pcb_component_id===bId);
+    if(ownPorts.length!==spec.pins.length||ownPads.length!==spec.pins.length)
+      throw new Error("Native pin parity: "+ref+" pin/pad count mismatch");
+    for(const pin of spec.pins){
+      const key=ref+":"+pin;
+      const s=one(ownPorts.filter(e=>e.pin_number===Number(pin)||(e.pin_number==null&&e.name==="pin"+pin)),key+" source pin");
+      const sId=id(s,"source_port_id",key+" source port ID");
+      const p=one(ports.filter(e=>e.source_port_id===sId),key+" PCB port");
+      const pId=id(p,"pcb_port_id",key+" PCB port ID");
+      const pad=one(ownPads.filter(e=>e.pcb_port_id===pId),key+" physical pad");
+      const padId=id(pad,"pcb_smtpad_id",key+" pad ID");
+      if(usedSourcePorts.has(sId)||usedPorts.has(pId)||usedPads.has(padId)||pad.layer!=="top"||!p.layers?.includes("top"))
+        throw new Error("Native pin parity: "+key+" reused ID or unsupported layer");
+      if(![p.x,p.y,pad.x,pad.y].every(Number.isFinite)||Math.hypot(p.x-pad.x,p.y-pad.y)>1e-5)
+        throw new Error("Native pin parity: "+key+" port/pad position mismatch");
+      const target=one(plan.traces.filter(t=>t.from==="."+ref+" > .pin"+pin),key+" planned net").to;
+      if(!target.startsWith("net."))throw new Error("Native pin parity: invalid net selector "+key);
+      const net=one(nets.filter(e=>e.name===target.slice(4)),key+" named net");
+      const netId=id(net,"source_net_id",key+" net ID");
+      const actual=traces.filter(t=>t.connected_source_port_ids?.includes(sId));
+      if(!actual.length||actual.some(t=>!Array.isArray(t.connected_source_net_ids)||t.connected_source_net_ids.length!==1||t.connected_source_net_ids[0]!==netId))
+        throw new Error("Native pin parity: "+key+" source net mismatch");
+      usedSourcePorts.add(sId);usedPorts.add(pId);usedPads.add(padId);pinCount++;
+    }
+  }
+  if(pinCount!==plan.traces.length)throw new Error("Native pin parity: planned trace count mismatch");
+  return {components:plan.placements.length,pins:pinCount,orderReady:false};
+}

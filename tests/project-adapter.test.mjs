@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {buildProjectInput,projectToCircuitPlan,planMetadata,neutralEnginePlan,restoreEngineNetNames,nativeRoutingPolicy} from "../scripts/project-adapter.js";
+import {buildProjectInput,projectToCircuitPlan,planMetadata,neutralEnginePlan,restoreEngineNetNames,nativeRoutingPolicy,verifyNativePinParity} from "../scripts/project-adapter.js";
 import {exportLogicalNetlist} from "../site/project-model.js";
 const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8"));
 const catalog=read("../library/catalog.json");
@@ -125,4 +125,33 @@ test("logical build still rejects unqualified components before generating outpu
   const p={schemaVersion:1,name:"Draft",board:{width:20,height:20},components:[{ref:"Q1",lcsc:"C8545",pcb:{x:0,y:0,rotation:0},schematic:{x:0,y:0,rotation:0}}],nets:[{name:"N",pins:["1","2","3"].map(pin=>({ref:"Q1",pin}))}]};
   const restored=buildProjectInput("--logical-netlist",exportLogicalNetlist(p,catalog),catalog);
   assert.throws(()=>projectToCircuitPlan(restored,catalog),/Draft-only component cannot be manufactured: Q1/);
+});
+
+function nativePinParityFixture(){
+  const plan={placements:[{name:"Q1",lcsc:"C8545"}],traces:[1,2,3].map(n=>({from:".Q1 > .pin"+n,to:"net.N"+n}))};
+  const json=[{type:"source_component",name:"Q1",source_component_id:"c"},{type:"pcb_component",source_component_id:"c",pcb_component_id:"b"}];
+  for(let n=1;n<=3;n++)json.push(
+    {type:"source_port",source_component_id:"c",source_port_id:"s"+n,pin_number:n},
+    {type:"pcb_port",source_port_id:"s"+n,pcb_port_id:"p"+n,layers:["top"],x:n,y:0},
+    {type:"pcb_smtpad",pcb_component_id:"b",pcb_port_id:"p"+n,pcb_smtpad_id:"d"+n,layer:"top",x:n,y:0},
+    {type:"source_net",name:"N"+n,source_net_id:"n"+n},
+    {type:"source_trace",connected_source_port_ids:["s"+n],connected_source_net_ids:["n"+n]});
+  return {plan,json};
+}
+test("native structural parity checks numbered multi-pin chains without qualifying the part",()=>{
+  const {plan,json}=nativePinParityFixture();
+  const before=JSON.stringify(json);
+  assert.deepEqual(verifyNativePinParity(json,plan,catalog),{components:1,pins:3,orderReady:false});
+  assert.equal(JSON.stringify(json),before);
+});
+test("native structural parity rejects missing, crossed, displaced or reused physical pins",()=>{
+  const cases=[
+    [j=>j.splice(j.findIndex(e=>e.pcb_smtpad_id==="d1"),1),/count mismatch/],
+    [j=>j.find(e=>e.connected_source_port_ids?.includes("s1")).connected_source_net_ids=["n2"],/source net mismatch/],
+    [j=>j.find(e=>e.pcb_smtpad_id==="d1").x+=.01,/position mismatch/],
+    [j=>j.find(e=>e.pcb_smtpad_id==="d2").pcb_smtpad_id="d1",/reused ID/],
+    [j=>j.find(e=>e.pcb_smtpad_id==="d1").layer="bottom",/unsupported layer/],
+    [j=>j.find(e=>e.pcb_smtpad_id==="d1").pcb_port_id="p2",/physical pad/]
+  ];
+  for(const [mutate,pattern] of cases){const {json,plan}=nativePinParityFixture();mutate(json);assert.throws(()=>verifyNativePinParity(json,plan,catalog),pattern);}
 });
