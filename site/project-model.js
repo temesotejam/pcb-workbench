@@ -236,4 +236,44 @@ function exportLogicalNetlist(project,catalog){
   return {format:"pcbwb-logical-netlist",version:1,projectName:project.name,orderReady:false,scope:"Logical connectivity only; no electrical pin functions, physical mapping, ERC or DRC verified",components,nets};
 }
 
-export { exportLogicalNetlist, designPartSpec, createProject, validateProject, applyEdit, inspectProject, applyTransaction, searchDesignParts };
+// Reconstruct a new logical design only. Placement is provisional; no copper or
+// manufacturing approval is imported. Both redundant pin representations must agree.
+function importLogicalNetlist(data,catalog){
+  check(isObject(data)&&data.format==="pcbwb-logical-netlist"&&data.version===1&&data.orderReady===false,"Unsupported logical netlist format or release flag");
+  check(Array.isArray(data.components)&&data.components.length<=1000&&Array.isArray(data.nets)&&data.nets.length<=2000,"Invalid logical netlist collections");
+  const p=createProject(data.projectName);
+  check(typeof data.projectName==="string","Missing logical project name");
+  const columns=Math.max(1,Math.ceil(Math.sqrt(data.components.length))),rows=Math.max(1,Math.ceil(data.components.length/columns));
+  p.board={width:Math.max(40,columns*12+12),height:Math.max(30,rows*12+12)};
+  const pinClaims=new Map();
+  for(const [i,c] of data.components.entries()){
+    check(isObject(c),"Invalid logical component");
+    const part=partFor(catalog,c.lcsc),spec=designPartSpec(part);
+    for(const key of ["kind","manufacturer","manufacturerPart","value","package"])
+      check(c[key]===part[key],"Catalog identity mismatch: "+c.ref+" / "+key);
+    check(c.designOnly===spec.designOnly,"Catalog design-only status mismatch: "+c.ref);
+    check(Array.isArray(c.pins)&&c.pins.length===spec.pins.length,"Incomplete logical pin list: "+c.ref);
+    for(const pin of c.pins){
+      check(isObject(pin)&&spec.pins.includes(pin.pin)&&(pin.net===null||nameOk(pin.net)),"Invalid logical pin claim");
+      const key=c.ref+":"+pin.pin;
+      check(!pinClaims.has(key),"Duplicate logical pin claim: "+key);
+      pinClaims.set(key,pin.net);
+    }
+    const x=(i%columns-(columns-1)/2)*12,y=((rows-1)/2-Math.floor(i/columns))*12;
+    p.components.push({ref:c.ref,lcsc:c.lcsc,schematic:{x,y,rotation:0},pcb:{x,y,rotation:0}});
+  }
+  p.nets=data.nets.map(n=>{
+    check(isObject(n)&&Array.isArray(n.pins)&&n.pins.length<=16000,"Invalid logical net");
+    return {name:n.name,pins:n.pins.map(pin=>{
+      check(isObject(pin),"Invalid logical net pin");
+      return {ref:pin.ref,pin:pin.pin};
+    })};
+  });
+  validateProject(p,catalog);
+  const actual=new Map();
+  for(const n of p.nets)for(const pin of n.pins)actual.set(pin.ref+":"+pin.pin,n.name);
+  for(const [key,net] of pinClaims)check((actual.get(key)??null)===net,"Conflicting logical pin/net membership: "+key);
+  return p;
+}
+
+export { importLogicalNetlist, exportLogicalNetlist, designPartSpec, createProject, validateProject, applyEdit, inspectProject, applyTransaction, searchDesignParts };
