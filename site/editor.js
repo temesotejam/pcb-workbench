@@ -1,3 +1,4 @@
+import {pinDisplay} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {inspectPinGeometry} from "./footprint-preview.js";
@@ -49,7 +50,7 @@ function renderPinInspector(parent,c,p){
   const list=el("ul",null,details);
   const xy=q=>q.x.toFixed(3)+", "+q.y.toFixed(3);
   for(const row of rows){
-    const li=el("li","Pin "+row.pin+" / "+(row.net??"未接続")+" / ",list);
+    const li=el("li","Pin "+pinDisplay(p,row.pin)+" / "+(row.net??"未接続")+" / ",list);
     li.dataset.inspectionPin=row.pin;
     li.dataset.geometryStatus=row.status;
     if(row.status==="unavailable"){li.append("実パッド未取得・不完全");continue}
@@ -66,7 +67,7 @@ function render(){
     el("td",c.ref+" / "+c.lcsc,row);el("td",p.value+" / "+p.package+(designPartSpec(p).designOnly?" / 製造未対応":""),row);
     for(const view of ["schematic","pcb"])placement(el("td",null,row),c,view);
     const cell=el("td",null,row);
-    for(const pin of designPartSpec(p).pins){const label=el("label","Pin "+pin,cell),select=el("select",null,label);option(select,"","未接続");
+    for(const pin of designPartSpec(p).pins){const label=el("label","Pin "+pinDisplay(p,pin),cell),select=el("select",null,label);option(select,"","未接続");
       for(const n of project.nets)option(select,n.name,n.name);
       select.value=project.nets.find(n=>n.pins.some(x=>x.ref===c.ref&&x.pin===pin))?.name??"";
       select.onchange=()=>action({type:"assign-pin",ref:c.ref,pin,name:select.value||null});

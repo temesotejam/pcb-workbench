@@ -1,3 +1,4 @@
+import {qualifiedAutoChipProps} from "../library/numbered-chip.js";
 import {validateProject,inspectProject,designPartSpec,importLogicalNetlist} from "../site/project-model.js";
 import {splitManualProject} from "./mixed-route-export.js";
 
@@ -18,15 +19,24 @@ export function validateZoneSeparation(zones){
 
 // Explicit input modes prevent a logical import from silently replacing a physical design.
 export function buildProjectInput(mode,data,catalog){
-  if(mode==="--project-json")return validateProject(data,catalog);
+  if(mode==="--project-json"||mode==="--qualified-project-json")return validateProject(data,catalog);
   if(mode==="--logical-netlist")return importLogicalNetlist(data,catalog);
   throw new Error("Unsupported build input mode: "+mode);
 }
 
 // Whitelist the fields consumed by the renderer; never execute imported text.
-export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZones=false}={}){
+export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZones=false,allowQualifiedAuto=false}={}){
   validateProject(project,catalog);
-  for(const c of project.components)if(designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc)).designOnly)throw new Error("Draft-only component cannot be manufactured: "+c.ref);
+  const qualifiedChips=[];
+  for(const c of project.components){
+    const part=catalog.parts.find(p=>p.lcsc===c.lcsc);
+    if(!designPartSpec(part).designOnly)continue;
+    if(!allowQualifiedAuto)throw new Error("Draft-only component cannot be manufactured: "+c.ref);
+    qualifiedAutoChipProps(part);
+    qualifiedChips.push(c.ref);
+  }
+  if(qualifiedChips.length&&(project.routes?.length||project.zones?.length))
+    throw new Error("Qualified chip candidate supports automatic routing only; manual routes and zones remain blocked");
   if(project.zones?.length&&!allowZones)throw new Error("Copper zones cannot yet be exported; refusing to omit unfilled zones");
   if(project.routes?.length&&!allowManual)throw new Error("Manual PCB routes cannot yet be exported; refusing to substitute autorouting");
   const zones=project.zones?.length?structuredClone(project.zones):null;
@@ -35,7 +45,8 @@ export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZon
     // Routing is still complete without zone copper; only the independent KiCad stage may fill it.
     project={...project,zones:[]};
   }
-  const issues=inspectProject(project.routes?.length?{...project,routes:[]}:project,catalog).issues;
+  const candidateIssues=new Set(qualifiedChips.map(ref=>"Draft-only component; manufacturing unsupported: "+ref));
+  const issues=inspectProject(project.routes?.length?{...project,routes:[]}:project,catalog).issues.filter(issue=>!candidateIssues.has(issue));
   if(issues.length)throw new Error("Logical design incomplete: "+issues.join("; "));
   return {
     name:project.name,
@@ -46,6 +57,7 @@ export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZon
     traces:project.nets.flatMap(n=>n.pins.map(pin=>({from:"."+pin.ref+" > .pin"+pin.pin,to:"net."+n.name}))),
     ...(project.routes?.length?{manualProject:structuredClone(project),mixedRouting:splitManualProject(project).automaticNets.length>0}:{}),
     ...(zones?{zones}:{}),
+    ...(qualifiedChips.length?{qualifiedChips}:{}),
     orderReady:false
   };
 }

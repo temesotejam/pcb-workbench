@@ -1,3 +1,4 @@
+import {pinDisplay} from "./pin-functions.js";
 import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks} from "./editor-geometry.js";
 import {padPoint,pcbPadLinks} from "./footprint-preview.js";
 import {routeCopper,beginRouteDraft,appendRouteWaypoint,finishRouteDraft,snapRoutePoint,routeDraftCopper} from "./route-geometry.js";
@@ -27,10 +28,10 @@ function drawComponent(parent,c,p,view,netNames,footprint){
       for(const pin of spec.pins){
         const {x,y}=schematicPinOffset(pin,spec.pins),inner=Math.sign(x)*3.5;
         node("line",{x1:inner,y1:y,x2:x,y2:y,stroke:"currentColor","stroke-width":.18},body);
-        const net=netNames[Number(pin)-1];
-        const hit=node("circle",{cx:x,cy:y,r:.55,fill:"#61d1b3",stroke:"#16332e","stroke-width":.12,"data-pin":pin,tabindex:0,role:"button","aria-label":c.ref+" pin "+pin+" "+net},body);
-        node("title",{},hit,c.ref+":"+pin+" / "+net);
-        label(body,Math.sign(x)*2.7,y+.3,pin,.9).setAttribute("transform","rotate("+pos.rotation+" "+(Math.sign(x)*2.7)+" "+(y+.3)+")");
+        const net=netNames[Number(pin)-1],display=pinDisplay(p,pin);
+        const hit=node("circle",{cx:x,cy:y,r:.55,fill:"#61d1b3",stroke:"#16332e","stroke-width":.12,"data-pin":pin,tabindex:0,role:"button","aria-label":c.ref+" pin "+display+" "+net},body);
+        node("title",{},hit,c.ref+":"+display+" / "+net);
+        label(body,Math.sign(x)*2.7,y+.3,display,.9).setAttribute("transform","rotate("+pos.rotation+" "+(Math.sign(x)*2.7)+" "+(y+.3)+")");
       }
       // Fixed-size center labels avoid overlap with pins at 90/270 degrees.
       label(g,0,-Math.max(half,5)-.8,c.ref+" "+p.value,1.1);

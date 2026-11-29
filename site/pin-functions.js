@@ -1,0 +1,18 @@
+// Catalog evidence only; project files cannot override pin functions.
+export function documentedPinFunctions(part){
+  const e=part?.pinoutEvidence;
+  if(!e)return null;
+  if(e.lcsc!==part.lcsc||e.manufacturer!==part.manufacturer||e.manufacturerPart!==part.manufacturerPart||
+    e.package!==part.package||!Number.isInteger(part.pinCount)||part.pinCount<3||part.pinCount>16||
+    ![e.datasheetUrl,e.orderingUrl].every(s=>typeof s==="string"&&/^https:\/\/[^\s]+$/.test(s))||
+    typeof e.reference!=="string"||!e.reference.trim()||!e.pins||typeof e.pins!=="object"||Array.isArray(e.pins))
+    throw new Error("Invalid pinout evidence identity: "+part.lcsc);
+  const numbers=Array.from({length:part.pinCount},(_,i)=>String(i+1));
+  if(Object.keys(e.pins).length!==numbers.length||!numbers.every(n=>Object.hasOwn(e.pins,n)&&typeof e.pins[n]==="string"&&/^[A-Za-z][A-Za-z0-9_]{0,11}$/.test(e.pins[n])))
+    throw new Error("Incomplete or invalid pinout evidence: "+part.lcsc);
+  return Object.fromEntries(numbers.map(n=>[n,e.pins[n]]));
+}
+export function pinDisplay(part,pin){
+  const role=documentedPinFunctions(part)?.[pin];
+  return role?pin+" "+role:pin;
+}

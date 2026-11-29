@@ -109,7 +109,7 @@ test("registered multi-pin drafts support atomic editing and exact pin bounds",(
   assert.throws(()=>validateProject({...q,components:q.components.map(c=>c.ref==="Q1"?{...c,ref:"U1"}:c)},catalog),/prefix/);
   q=edit(q,{type:"remove-component",ref:"Q1"});
   assert.deepEqual(q.nets[0].pins,[{ref:"R1",pin:"2"}]);
-  assert.deepEqual(searchDesignParts(catalog,"2N7002","mosfet").map(p=>p.lcsc),["C8545"]);
+  assert.deepEqual(searchDesignParts(catalog,"2N7002","mosfet").map(p=>p.lcsc),["C8545","C65189"]);
 });
 
 test("logical netlist preserves all pins, empty nets and draft-only identity without mutating project",()=>{

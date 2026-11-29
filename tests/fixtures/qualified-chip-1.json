@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "name": "Documented MOSFET parallel routing coupon",
+  "board": {
+    "width": 40,
+    "height": 30
+  },
+  "components": [
+    {
+      "ref": "Q1",
+      "lcsc": "C65189",
+      "schematic": {
+        "x": -8,
+        "y": 0,
+        "rotation": 0
+      },
+      "pcb": {
+        "x": -8,
+        "y": 0,
+        "rotation": 0
+      }
+    },
+    {
+      "ref": "Q2",
+      "lcsc": "C65189",
+      "schematic": {
+        "x": 8,
+        "y": 0,
+        "rotation": 0
+      },
+      "pcb": {
+        "x": 8,
+        "y": 0,
+        "rotation": 180
+      }
+    }
+  ],
+  "nets": [
+    {
+      "name": "GATE",
+      "pins": [
+        {
+          "ref": "Q1",
+          "pin": "1"
+        },
+        {
+          "ref": "Q2",
+          "pin": "1"
+        }
+      ]
+    },
+    {
+      "name": "SOURCE",
+      "pins": [
+        {
+          "ref": "Q1",
+          "pin": "2"
+        },
+        {
+          "ref": "Q2",
+          "pin": "2"
+        }
+      ]
+    },
+    {
+      "name": "DRAIN",
+      "pins": [
+        {
+          "ref": "Q1",
+          "pin": "3"
+        },
+        {
+          "ref": "Q2",
+          "pin": "3"
+        }
+      ]
+    }
+  ]
+}
