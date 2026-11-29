@@ -1,12 +1,13 @@
-// Strict subset of exact imported Circuit JSON: two rectangular or circular top SMD pads.
+// Strict subset of exact imported Circuit JSON: numbered rectangular or circular top SMD pads.
  // Unsupported or ambiguous data must never become fabricated pad geometry.
-export function normalizeFootprint(elements){
+export function normalizeFootprint(elements,expectedPins=2){
+  if(!Number.isInteger(expectedPins)||expectedPins<2||expectedPins>16)throw new Error("Unsupported expected pin count");
   if(!Array.isArray(elements))throw new Error("Invalid footprint elements");
   const physical=elements.filter(e=>e.type==="pcb_smtpad"||e.type==="pcb_plated_hole"||e.type==="pcb_hole");
-  if(physical.length!==2||physical.some(e=>e.type!=="pcb_smtpad"||e.layer!=="top"))throw new Error("Unsupported footprint pad count or layer");
+  if(physical.length!==expectedPins||physical.some(e=>e.type!=="pcb_smtpad"||e.layer!=="top"))throw new Error("Unsupported footprint pad count or layer");
   const pads=physical.map(e=>{
-    const pins=[...new Set((Array.isArray(e.port_hints)?e.port_hints:[]).map(h=>String(h).match(/^(?:pin)?([12])$/i)?.[1]).filter(Boolean))];
-    if(pins.length!==1||!Number.isFinite(e.x)||!Number.isFinite(e.y))throw new Error("Ambiguous pad identity or position");
+    const pins=[...new Set((Array.isArray(e.port_hints)?e.port_hints:[]).map(h=>String(h).match(/^(?:pin)?([1-9][0-9]*)$/i)?.[1]).filter(Boolean))];
+    if(pins.length!==1||Number(pins[0])>expectedPins||!Number.isFinite(e.x)||!Number.isFinite(e.y))throw new Error("Ambiguous pad identity or position");
     const p={pin:pins[0],x:e.x,y:e.y,shape:e.shape,rotation:0};
     if(e.shape==="rect"||e.shape==="rotated_rect"){
       if(!Number.isFinite(e.width)||e.width<=0||!Number.isFinite(e.height)||e.height<=0)throw new Error("Invalid rectangular pad dimensions");
@@ -19,8 +20,8 @@ export function normalizeFootprint(elements){
     if(e.shape==="circle"&&Number.isFinite(e.radius)&&e.radius>0)return {...p,radius:e.radius};
     throw new Error("Unsupported pad shape: "+e.shape);
   });
-  if(new Set(pads.map(p=>p.pin)).size!==2)throw new Error("Duplicate pad pin");
-  return pads.sort((a,b)=>a.pin.localeCompare(b.pin));
+  if(new Set(pads.map(p=>p.pin)).size!==expectedPins)throw new Error("Duplicate pad pin");
+  return pads.sort((a,b)=>Number(a.pin)-Number(b.pin));
 }
 export function padPoint(position,pad){
   const a=position.rotation*Math.PI/180,c=Math.cos(a),s=Math.sin(a);

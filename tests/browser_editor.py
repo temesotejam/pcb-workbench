@@ -46,6 +46,30 @@ def run():
             sch = page.locator("#schematic-view")
             expect(sch.locator('[data-ref="Q1"] [data-pin]')).to_have_count(3)
             expect(page.locator('#pcb-view [data-ref="Q1"] [data-pad]')).to_have_count(0)
+            # Check real imported geometry when available; missing/unsupported
+            # supplier data must remain visibly unavailable and non-routable.
+            geometry = json.loads((ROOT / "dist" / "footprint-preview.json").read_text())
+            actual = geometry["parts"]["C8545"]
+            assert actual["pads"] == []
+            preview = page.locator('#pcb-view [data-ref="Q1"] [data-preview-pad]')
+            expect(preview).to_have_count(len(actual.get("previewPads", [])))
+            print("C8545 actual informational pads:", len(actual.get("previewPads", [])))
+            # Independently exercise positive rendering even if the external
+            # resolver fails. These synthetic pads are test-only, not C8545 data.
+            fixture = json.loads(json.dumps(geometry))
+            fixture["parts"]["C8545"] = {"pads": [], "previewPads": [
+                {"pin": str(i+1), "x": i-1, "y": 0, "shape": "rect",
+                 "rotation": 0, "width": 0.5, "height": 0.7}
+                for i in range(3)
+            ]}
+            page.route("**/footprint-preview.json", lambda route: route.fulfill(json=fixture))
+            page.reload()
+            expect(preview).to_have_count(3)
+            expect(page.locator('#pcb-view [data-ref="Q1"] [data-pad]')).to_have_count(0)
+            expect(page.locator("#footprint-status")).to_contain_text("配線/製造不可")
+            page.unroute("**/footprint-preview.json")
+            page.reload()
+            expect(sch.locator('[data-ref="Q1"] [data-pin]')).to_have_count(3)
             sch.locator('[data-ref="Q1"] [data-pin="1"]').click()
             sch.locator('[data-ref="Q1"] [data-pin="3"]').click()
             assert saved()["nets"][0]["pins"] == [{"ref":"Q1","pin":"1"},{"ref":"Q1","pin":"3"}]

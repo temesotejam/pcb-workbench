@@ -248,7 +248,15 @@ await cp(resolve(root,"library","catalog.json"),resolve(out,"catalog.json"))
 // Publish only supported numeric pad geometry, not raw library assets or model metadata.
 const parts:Record<string,unknown>={}
 for(const p of catalog.parts){
-  if("designOnly" in p && p.designOnly===true){parts[p.lcsc]={pads:[],error:"Draft-only part; physical pin mapping not qualified"};continue}
+  if("designOnly" in p && p.designOnly===true){
+    // Display the exact numbered copper geometry separately; never expose it
+    // as routable pads until the electrical mapping and renderer are qualified.
+    try{
+      const exact=await jlcpcbFootprintResolver(p.lcsc)
+      parts[p.lcsc]={pads:[],previewPads:normalizeFootprint(exact.footprintCircuitJson,p.pinCount),source:"exact LCSC footprint resolver",geometryReviewed:false,error:"Draft-only part; physical pin mapping not qualified"}
+    }catch(e){console.warn("Draft preview unavailable for",p.lcsc,String(e));parts[p.lcsc]={pads:[],error:"Draft-only part; exact numbered pad preview unavailable"}}
+    continue
+  }
   try{
     const exact=await jlcpcbFootprintResolver(p.lcsc)
     parts[p.lcsc]={pads:normalizeFootprint(exact.footprintCircuitJson),source:"exact LCSC footprint resolver",geometryReviewed:false}

@@ -61,8 +61,17 @@ function render(){
   renderZones();
   renderClearance();
   renderSchematic(project,catalog);renderPcb(project,catalog,footprints);
-  const missing=project.components.filter(c=>{const spec=designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc));return spec.designOnly||footprints?.parts?.[c.lcsc]?.pads?.length!==spec.pins.length}).map(c=>c.ref);
-  $("footprint-status").textContent=missing.length?"実パッド未取得: "+missing.join(", ")+"。関連する接続線は表示しません。":"登録部品の取得済み実パッドを表示（製造承認なし）。";
+  const missing=[],previewOnly=[];
+  for(const c of project.components){
+    const spec=designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc)),geometry=footprints?.parts?.[c.lcsc];
+    if(spec.designOnly&&geometry?.previewPads?.length===spec.pins.length)previewOnly.push(c.ref);
+    else if(spec.designOnly||geometry?.pads?.length!==spec.pins.length)missing.push(c.ref);
+  }
+  $("footprint-status").textContent=[
+    missing.length?"実パッド未取得: "+missing.join(", ")+"。":"",
+    previewOnly.length?"取得済み番号付きパッド（形状参考のみ・配線/製造不可）: "+previewOnly.join(", ")+"。":"",
+    missing.length||previewOnly.length?"関連する接続線は表示しません。":"登録部品の取得済み実パッドを表示（製造承認なし）。"
+  ].filter(Boolean).join(" ");
   const report=inspectProject(project,catalog);$("diagnostics").textContent=report.issues.length?report.issues.join("\n"):"論理検査の指摘なし（製造可否は未確認）";
 }
 function renderClearance(){
@@ -197,7 +206,7 @@ try{
     const select=$("part"),prior=select.value;
     const hits=searchDesignParts(catalog,$("part-query").value,$("part-kind").value);
     select.replaceChildren();
-    for(const p of hits)option(select,p.lcsc,p.lcsc+" / "+p.value+" / "+p.package+" / "+p.manufacturerPart+(designPartSpec(p).designOnly?" / 回路図のみ・製造未対応":""));
+    for(const p of hits)option(select,p.lcsc,p.lcsc+" / "+p.value+" / "+p.package+" / "+p.manufacturerPart+(designPartSpec(p).designOnly?" / 論理設計・製造未対応":""));
     if(hits.some(p=>p.lcsc===prior))select.value=prior;
     $("add-component").querySelector("button").disabled=!hits.length;
     $("part-search-status").textContent=hits.length+" 件（登録済み・在庫未確認）";

@@ -36,9 +36,22 @@ function drawComponent(parent,c,p,view,netNames,footprint){
       label(g,0,-Math.max(half,5)-.8,c.ref+" "+p.value,1.1);
       label(g,0,Math.max(half,5)+1.3,"論理ピンのみ・未検証",.95);
     }else{
-      // No guessed land pattern, package dimensions or physical pad targets.
-      node("path",{d:"M -1 0 H 1 M 0 -1 V 1",stroke:"#f0c780","stroke-width":.2},body);
-      label(g,0,-1.8,c.ref+" ?pad",1.05);
+      // Numbered imported geometry is informational, not a route target.
+      // No nominal package body or guessed land pattern.
+      const pads=footprint?.previewPads;
+      if(Array.isArray(pads)&&pads.length===spec.pins.length&&spec.pins.every(pin=>pads.some(q=>q.pin===pin))){
+        for(const pad of pads){
+          const attrs={fill:"#a98a56",stroke:"#ffe0a0","stroke-width":.06,"data-preview-pad":pad.pin};
+          const shape=pad.shape==="circle"?node("circle",{...attrs,cx:pad.x,cy:-pad.y,r:pad.radius},body):
+            node("rect",{...attrs,x:pad.x-pad.width/2,y:-pad.y-pad.height/2,width:pad.width,height:pad.height,transform:"rotate("+(-pad.rotation)+" "+pad.x+" "+(-pad.y)+")"},body);
+          node("title",{},shape,c.ref+":"+pad.pin+" / imported geometry only; routing disabled");
+          label(body,pad.x,-pad.y+.2,pad.pin,.55).setAttribute("transform","rotate("+pos.rotation+" "+pad.x+" "+(-pad.y+.2)+")");
+        }
+        label(g,0,-2.6,c.ref+" / 未検証パッド",1.05);
+      }else{
+        node("path",{d:"M -1 0 H 1 M 0 -1 V 1",stroke:"#f0c780","stroke-width":.2},body);
+        label(g,0,-1.8,c.ref+" ?pad",1.05);
+      }
     }
     return g;
   }

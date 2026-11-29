@@ -43,3 +43,19 @@ test("unrendered routes cannot hide ratlines and unknown pad nets remain explici
  assert.equal(pcbPadLinks(p,f,[route]).length,0);
  assert.deepEqual(pcbPadLinks(p,{parts:{}}),[]);
 });
+
+test("numbered multi-pin geometry requires exact complete distinct pin identities",()=>{
+ const pads=normalizeFootprint([pad("pin3",1),pad("1",-1),pad("2",0)],3);
+ assert.deepEqual(pads.map(p=>p.pin),["1","2","3"]);
+ assert.deepEqual(normalizeFootprint(Array.from({length:16},(_,i)=>pad(String(16-i),i)),16).map(p=>p.pin),Array.from({length:16},(_,i)=>String(i+1)));
+ for(const invalid of [[pad("1",0),pad("2",1),pad("4",2)],[pad("1",0),pad("1",1),pad("3",2)],[pad("1",0),pad("2",1),pad("3",2,{port_hints:["3","4"]})],[pad("1",0),pad("2",1),pad("3",2,{layer:"bottom"})]]){
+  assert.throws(()=>normalizeFootprint(invalid,3));
+ }
+ assert.throws(()=>normalizeFootprint([pad("1",0),pad("2",1),pad("3",2)]));
+ assert.throws(()=>normalizeFootprint([],17));
+});
+test("informational multi-pin geometry cannot produce PCB ratlines",()=>{
+ const previewPads=normalizeFootprint([pad("1",0),pad("2",1),pad("3",2)],3);
+ const project={components:[{ref:"Q1",lcsc:"C8545"}],nets:[{name:"N",pins:[{ref:"Q1",pin:"1"},{ref:"Q1",pin:"3"}]}]};
+ assert.deepEqual(pcbPadLinks(project,{parts:{C8545:{pads:[],previewPads}}}),[]);
+});
