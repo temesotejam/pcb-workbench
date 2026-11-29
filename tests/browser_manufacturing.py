@@ -49,7 +49,8 @@ def run():
                     expect(page.locator("#project-name")).to_have_value(project["name"])
                     return page.evaluate("(key)=>JSON.stringify(JSON.parse(localStorage.getItem(key)))", KEY).encode("utf-8")
 
-                for i, project in enumerate((simple, complex_project)):
+                qualified = json.loads((ROOT / "tests/fixtures/qualified-chip-2.json").read_text())
+                for i, project in enumerate((simple, complex_project, qualified)):
                     source = load(project)
                     with page.expect_download(timeout=390000) as event:
                         button.click()
@@ -83,7 +84,7 @@ def run():
                 button.click()
                 expect(status).to_contain_text("取得不可", timeout=390000)
                 expect(button).to_be_enabled()
-                assert len(downloads) == 2
+                assert len(downloads) == 3
 
                 # Isolate a corrupted response; capability GET still uses the real server.
                 source = load(simple)
@@ -98,7 +99,7 @@ def run():
                 button.click()
                 expect(status).to_contain_text("製造ZIPの内容が一致しません")
                 expect(button).to_be_enabled()
-                assert len(downloads) == 2
+                assert len(downloads) == 3
                 assert not errors, errors
                 context.close()
                 browser.close()
