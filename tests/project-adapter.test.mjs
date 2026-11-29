@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {projectToCircuitPlan,planMetadata,neutralEnginePlan,restoreEngineNetNames,nativeRoutingPolicy} from "../scripts/project-adapter.js";
+import {buildProjectInput,projectToCircuitPlan,planMetadata,neutralEnginePlan,restoreEngineNetNames,nativeRoutingPolicy} from "../scripts/project-adapter.js";
+import {exportLogicalNetlist} from "../site/project-model.js";
 const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8"));
 const catalog=read("../library/catalog.json");
 for(const id of ["native-resistors","native-rc"]){
@@ -102,4 +103,26 @@ test("native routing policy agrees for private HTTP and explicit CLI obstacle ro
 test("multi-pin schematic draft cannot enter manufacturing even with all pins assigned",()=>{
   const p={schemaVersion:1,name:"Draft",board:{width:20,height:20},components:[{ref:"Q1",lcsc:"C8545",pcb:{x:0,y:0,rotation:0},schematic:{x:0,y:0,rotation:0}}],nets:[{name:"N",pins:["1","2","3"].map(pin=>({ref:"Q1",pin}))}]};
   assert.throws(()=>projectToCircuitPlan(p,catalog,{allowManual:true,allowZones:true}),/Draft-only component cannot be manufactured: Q1/);
+});
+
+test("explicit logical build mode reconstructs two supported boards without inheriting copper",()=>{
+  for(const id of ["native-resistors","native-rc"]){
+    const original=read("../projects/"+id+"/native.json"),logical=exportLogicalNetlist(original,catalog),before=JSON.stringify(logical);
+    const restored=buildProjectInput("--logical-netlist",logical,catalog),plan=projectToCircuitPlan(restored,catalog);
+    assert.deepEqual(exportLogicalNetlist(restored,catalog),logical);
+    assert.equal(JSON.stringify(logical),before);
+    assert.equal(restored.routes,undefined);assert.equal(restored.zones,undefined);
+    assert.equal(plan.manualProject,undefined);assert.equal(plan.orderReady,false);
+    assert.equal(plan.traces.length,4);
+    assert.deepEqual(buildProjectInput("--project-json",original,catalog),original);
+    assert.throws(()=>buildProjectInput("--project-json",logical,catalog),/Unsupported project schema/);
+    assert.throws(()=>buildProjectInput("--logical-netlist",original,catalog),/Unsupported logical netlist/);
+    assert.throws(()=>buildProjectInput("--unknown",logical,catalog),/Unsupported build input mode/);
+    assert.throws(()=>buildProjectInput("--logical-netlist",{...logical,orderReady:true},catalog),/release flag/);
+  }
+});
+test("logical build still rejects unqualified components before generating output",()=>{
+  const p={schemaVersion:1,name:"Draft",board:{width:20,height:20},components:[{ref:"Q1",lcsc:"C8545",pcb:{x:0,y:0,rotation:0},schematic:{x:0,y:0,rotation:0}}],nets:[{name:"N",pins:["1","2","3"].map(pin=>({ref:"Q1",pin}))}]};
+  const restored=buildProjectInput("--logical-netlist",exportLogicalNetlist(p,catalog),catalog);
+  assert.throws(()=>projectToCircuitPlan(restored,catalog),/Draft-only component cannot be manufactured: Q1/);
 });

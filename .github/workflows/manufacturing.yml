@@ -139,6 +139,20 @@ jobs:
           python3 scripts/fabricate.py dist-native dist-native/input-projects
           node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const s=JSON.parse(fs.readFileSync("dist-native/projects/native/project.json"));assert.equal(s.status,"draft");assert.equal(s.orderReady,false);assert.equal(s.expectedViaDrills.length,4);assert.ok(s.expectedViaDrills.every(v=>v.drill===.3));assert.ok(s.drillParity);assert.deepEqual(s.zoneParity.map(z=>[z.id,z.net,z.layer]).sort(),[["Z1","/SUPPLY","F.Cu"],["Z2","/SUPPLY_B","F.Cu"],["Z3","/RETURN","B.Cu"],["Z4","/RETURN_B","B.Cu"]]);assert.ok(s.zoneParity.every(z=>z.polygonAreaMm2>1));console.log(JSON.stringify({zoneParity:s.zoneParity,drillParity:s.drillParity}));'
           cp -r dist-native/projects/native zone-verification/disjoint-zones-vias
+      - name: Verify logical-netlist CLI import through independent manufacturing
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          mkdir -p logical-verification
+          for id in native-resistors native-rc; do
+            node --input-type=module -e 'import fs from "node:fs";import {exportLogicalNetlist} from "./site/project-model.js";const read=p=>JSON.parse(fs.readFileSync(p));fs.writeFileSync("/tmp/pcbwb-logical.json",JSON.stringify(exportLogicalNetlist(read("projects/"+process.argv[1]+"/native.json"),read("library/catalog.json"))));' "$id"
+            bun run build --logical-netlist /tmp/pcbwb-logical.json
+            node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";import {exportLogicalNetlist} from "./site/project-model.js";const read=p=>JSON.parse(fs.readFileSync(p));const p=read("dist-native/projects/native/imported-project.json");assert.deepEqual(exportLogicalNetlist(p,read("library/catalog.json")),read("/tmp/pcbwb-logical.json"));assert.equal(p.routes,undefined);assert.equal(p.zones,undefined);'
+            python3 scripts/fabricate.py dist-native dist-native/input-projects
+            node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const base="dist-native/projects/native/";const s=JSON.parse(fs.readFileSync(base+"project.json"));assert.equal(s.status,"draft");assert.equal(s.orderReady,false);for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(base+"draft/"+f).size>0);'
+            cp -r dist-native/projects/native "logical-verification/$id"
+          done
       - name: Verify same-origin HTTP manufacturing for three independent designs
         run: PYTHONPATH=. python3 tests/manufacturing_http_smoke.py
       - name: Install pinned browser test runner
@@ -160,5 +174,6 @@ jobs:
             dist/projects/*/drc.json
             obstacle-verification/**
             zone-verification/**
+            logical-verification/**
             dist-native/projects/native/**
           if-no-files-found: warn

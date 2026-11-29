@@ -5,7 +5,7 @@ import { cp, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises"
 import { resolve } from "node:path"
 import { resolveParts, assertSourceParity } from "../library/parts"
 import { jlcpcbFootprintResolver } from "../library/footprints"
-import { projectToCircuitPlan, planMetadata, neutralEnginePlan, restoreEngineNetNames, nativeRoutingPolicy } from "./project-adapter.js"
+import { buildProjectInput, projectToCircuitPlan, planMetadata, neutralEnginePlan, restoreEngineNetNames, nativeRoutingPolicy } from "./project-adapter.js"
 import { NativeDesign } from "./native-design"
 import catalog from "../library/catalog.json"
 import { normalizeFootprint } from "../site/footprint-preview.js"
@@ -225,10 +225,11 @@ function prepareKicadParity(schematicFiles:{filename:string,content:string}[],pc
 
 const root=resolve(import.meta.dir,"..")
 const args=process.argv.slice(2)
-if(args.length!==0&&(args.length!==2||args[0]!=="--project-json"))throw new Error("Usage: bun run build [--project-json FILE]")
+if(args.length!==0&&(args.length!==2||!["--project-json","--logical-netlist"].includes(args[0])))throw new Error("Usage: bun run build [--project-json FILE | --logical-netlist FILE]")
 const standalone=args.length===2
 // Parse before removing output; do not publish arbitrary browser exports to Pages.
-const input=standalone?projectToCircuitPlan(JSON.parse(await readFile(resolve(args[1]),"utf8")),catalog,{allowManual:true,allowZones:process.env.PCBWB_ZONE_FILL==="1"}):null
+const inputProject=standalone?buildProjectInput(args[0],JSON.parse(await readFile(resolve(args[1]),"utf8")),catalog):null
+const input=inputProject?projectToCircuitPlan(inputProject,catalog,{allowManual:true,allowZones:process.env.PCBWB_ZONE_FILL==="1"}):null
 const privateOutput=process.env.PCBWB_PRIVATE_OUTPUT
 if(privateOutput&&!standalone)throw new Error("Private output requires a standalone project")
 const out=privateOutput?resolve(privateOutput):resolve(root,standalone?"dist-native":"dist")
@@ -275,6 +276,8 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
   if(meta.id!==id)throw new Error("Project id mismatch: "+id)
   const path=resolve(out,"projects",id)
   await mkdir(path,{recursive:true})
+  // Make the provisional physical layout inspectable/editable; never restore copper or release flags.
+  if(args[0]==="--logical-netlist")await writeFile(resolve(path,"imported-project.json"),JSON.stringify(inputProject,null,2))
   const result={id,name:meta.name,revision:meta.revision,purpose:meta.purpose,fabricationLayers:meta.layers,...(plan?.zones?{expectedZones:plan.zones}:{}),status:"blocked",...(plan?.manualProject?{expectedViaDrills:plan.manualProject.routes.flatMap((r:any)=>r.waypoints.filter((p:any)=>p.via).map((p:any)=>({x:p.x,y:p.y,drill:p.via.drill})))}:{}),parts:[] as ReturnType<typeof resolveParts>,errors:[] as string[],files:[] as string[]}
   try{
     result.parts=resolveParts(meta.parts)
