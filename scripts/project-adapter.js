@@ -1,4 +1,4 @@
-import {validateProject,inspectProject,designPartSpec} from "../site/project-model.js";
+import {validateProject,inspectProject,designPartSpec,importLogicalNetlist} from "../site/project-model.js";
 import {splitManualProject} from "./mixed-route-export.js";
 
 // Limit initial multi-zone support to separated rectangles. KiCad retains
@@ -14,6 +14,13 @@ export function validateZoneSeparation(zones){
     if(Math.hypot(dx,dy)+1e-6<Math.max(a.clearance,b.clearance))
       throw new Error("Same-layer zones overlap or lack outline separation: "+a.id+" / "+b.id);
   }
+}
+
+// Explicit input modes prevent a logical import from silently replacing a physical design.
+export function buildProjectInput(mode,data,catalog){
+  if(mode==="--project-json")return validateProject(data,catalog);
+  if(mode==="--logical-netlist")return importLogicalNetlist(data,catalog);
+  throw new Error("Unsupported build input mode: "+mode);
 }
 
 // Whitelist the fields consumed by the renderer; never execute imported text.
