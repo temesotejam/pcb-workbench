@@ -91,6 +91,22 @@ function forced(base,index){
   for(const route of project.routes)routeCopper(project,footprints,route);
   return {id,project};
 }
-console.log(JSON.stringify(process.argv.includes("--forced-auto-vias")?
+function mixedZone(index){
+  const {project}=index===1?make("qualified-manual-1",false):forced("./obstacle-two-layer-multi.json",2);
+  const id="qualified-mixed-zone-"+index;
+  project.name=id;
+  if(index===1)project.routes.splice(1,1);
+  const route=project.routes.find(r=>r.net==="GATE");
+  const a=routeEndpoint(project,footprints,route.from),b=routeEndpoint(project,footprints,route.to);
+  const x=Math.round((a.x+b.x)*500)/1000,y=Math.round((a.y+b.y)*500)/1000;
+  const halfWidth=Math.min(4,project.board.width/2-.5-Math.abs(x));
+  if(halfWidth<1)throw Error("Insufficient zone width for coupon");
+  project.zones=[{id:"Z1",net:route.net,layer:index===1?"top":"bottom",clearance:.25,
+    bounds:{xMin:x-halfWidth,yMin:y-4,xMax:x+halfWidth,yMax:y+4}}];
+  validateProject(project,catalog);
+  return {id,project};
+}
+console.log(JSON.stringify(process.argv.includes("--mixed-zones")?
+  [mixedZone(1),mixedZone(2)]:process.argv.includes("--forced-auto-vias")?
   [forced("./obstacle-two-layer.json",1),forced("./obstacle-two-layer-multi.json",2)]:
   [make("qualified-manual-1",false),make("qualified-manual-2",true)]));
