@@ -31,10 +31,18 @@ export function padPoint(position,pad){
 // No center-based fallback: absence of a verified geometry is visibly incomplete.
 // Only routes successfully rendered by the caller count as draft connectivity.
 // This is graph bookkeeping, NOT physical clearance/short/continuity verification.
-export function pcbPadLinks(project,footprints,renderedRoutes=[]){
+// Optional explicit draft-part pins permit reference-only links; never route targets.
+export function pcbPadLinks(project,footprints,renderedRoutes=[],previewPinsByRef=new Map()){
   const byRef=new Map(project.components.map(c=>[c.ref,c]));
   const links=[];
   const key=p=>p.ref+":"+p.pin;
+  const previewByRef=new Map();
+  for(const [ref,pins] of previewPinsByRef){
+    const component=byRef.get(ref);
+    if(!component)continue;
+    const pads=completePinPads(footprints?.parts?.[component.lcsc]?.previewPads,pins);
+    if(pads)previewByRef.set(ref,new Map(pads.map(p=>[p.pin,p])));
+  }
   const byNet=new Map();
   for(const route of renderedRoutes){
     if(!byNet.has(route.net))byNet.set(route.net,[]);
@@ -42,8 +50,9 @@ export function pcbPadLinks(project,footprints,renderedRoutes=[]){
   }
   for(const net of project.nets){
     const endpoints=net.pins.map(p=>{
-      const component=byRef.get(p.ref),pad=footprints?.parts?.[component?.lcsc]?.pads?.find(q=>q.pin===p.pin);
-      return pad?{...p,pad}:null;
+      const component=byRef.get(p.ref),preview=previewPinsByRef.has(p.ref);
+      const pad=preview?previewByRef.get(p.ref)?.get(p.pin):footprints?.parts?.[component?.lcsc]?.pads?.find(q=>q.pin===p.pin);
+      return pad?{...p,pad,...(preview?{preview:true}:{})}:null;
     });
     if(endpoints.some(p=>!p))continue;
     if(endpoints.length<2)continue;
@@ -56,7 +65,7 @@ export function pcbPadLinks(project,footprints,renderedRoutes=[]){
     };
     for(const route of byNet.get(net.name)??[]){
       const a=key(route.from),b=key(route.to);
-      if(parent.has(a)&&parent.has(b))parent.set(find(b),find(a));
+      if(parent.has(a)&&parent.has(b)&&!previewPinsByRef.has(route.from.ref)&&!previewPinsByRef.has(route.to.ref))parent.set(find(b),find(a));
     }
     // Draw one link between each distinct routed group, retaining the stable
     // net pin order. Avoid implying that an unrenderable route is connected.
@@ -66,20 +75,26 @@ export function pcbPadLinks(project,footprints,renderedRoutes=[]){
       if(!groups.has(root))groups.set(root,endpoint);
     }
     const reps=[...groups.values()];
-    for(let i=1;i<reps.length;i++)links.push({name:net.name,from:reps[0],to:reps[i]});
+    const preview=endpoints.some(p=>p.preview);
+    for(let i=1;i<reps.length;i++)links.push({name:net.name,from:reps[0],to:reps[i],...(preview?{preview:true}:{})});
   }
   return links;
 }
 
-// Read-only logical/physical pin correspondence. Never promotes preview geometry to routable pads.
-export function inspectPinGeometry(component,pins,nets,footprint,designOnly){
-  const raw=designOnly?footprint?.previewPads:footprint?.pads;
+// Require a complete and unambiguous pin set before drawing reference links.
+export function completePinPads(raw,pins){
   const allowed=new Set(pins);
   const good=p=>p&&allowed.has(p.pin)&&[p.x,p.y,p.rotation].every(Number.isFinite)&&(
     (p.shape==="circle"&&Number.isFinite(p.radius)&&p.radius>0)||
     (["rect","rotated_rect"].includes(p.shape)&&[p.width,p.height].every(n=>Number.isFinite(n)&&n>0)));
   const complete=Array.isArray(raw)&&raw.length===pins.length&&raw.every(good)&&new Set(raw.map(p=>p.pin)).size===pins.length;
-  const byPin=complete?new Map(raw.map(p=>[p.pin,p])):new Map();
+  return complete?raw:null;
+}
+
+// Read-only logical/physical pin correspondence. Never promotes preview geometry to routable pads.
+export function inspectPinGeometry(component,pins,nets,footprint,designOnly){
+  const pads=completePinPads(designOnly?footprint?.previewPads:footprint?.pads,pins);
+  const byPin=new Map((pads??[]).map(p=>[p.pin,p]));
   const byNet=new Map();
   for(const net of nets)for(const p of net.pins)if(p.ref===component.ref)byNet.set(p.pin,net.name);
   return pins.map(pin=>{
