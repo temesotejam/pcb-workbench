@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts} from "../site/project-model.js";
+import {exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts} from "../site/project-model.js";
 const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
 const edit=(p,e)=>applyEdit(p,e,catalog);
 function rc(){let p=createProject("RC");for(const lcsc of ["C17414","C14663"])p=edit(p,{type:"add-component",lcsc});for(const name of ["SIGNAL","GND"])p=edit(p,{type:"add-net",name});return p}
@@ -110,4 +110,26 @@ test("registered multi-pin drafts support atomic editing and exact pin bounds",(
   q=edit(q,{type:"remove-component",ref:"Q1"});
   assert.deepEqual(q.nets[0].pins,[{ref:"R1",pin:"2"}]);
   assert.deepEqual(searchDesignParts(catalog,"2N7002","mosfet").map(p=>p.lcsc),["C8545"]);
+});
+
+test("logical netlist preserves all pins, empty nets and draft-only identity without mutating project",()=>{
+  let p=rc();
+  p=edit(p,{type:"add-component",lcsc:"C8545"});
+  p=edit(p,{type:"assign-pin",ref:"Q1",pin:"3",name:"SIGNAL"});
+  p=edit(p,{type:"assign-pin",ref:"R1",pin:"1",name:"SIGNAL"});
+  const before=JSON.stringify(p),n=exportLogicalNetlist(p,catalog);
+  assert.equal(n.format,"pcbwb-logical-netlist");assert.equal(n.orderReady,false);
+  const q=n.components.find(c=>c.ref==="Q1");
+  assert.equal(q.lcsc,"C8545");assert.equal(q.designOnly,true);
+  assert.deepEqual(q.pins,[{pin:"1",net:null},{pin:"2",net:null},{pin:"3",net:"SIGNAL"}]);
+  assert.deepEqual(n.nets,[{name:"GND",pins:[]},{name:"SIGNAL",pins:[{ref:"Q1",pin:"3"},{ref:"R1",pin:"1"}]}]);
+  assert.equal(JSON.stringify(p),before);
+  assert.deepEqual(exportLogicalNetlist({...p,components:[...p.components].reverse(),nets:[...p.nets].reverse().map(n=>({...n,pins:[...n.pins].reverse()}))},catalog),n);
+  n.nets[1].pins[0].pin="9";assert.equal(JSON.stringify(p),before);
+});
+test("logical netlist rejects invalid input and reflects subsequent pin reassignment",()=>{
+  const p=rc(),q=edit(p,{type:"assign-pin",ref:"R1",pin:"2",name:"GND"});
+  assert.equal(exportLogicalNetlist(p,catalog).components.find(c=>c.ref==="R1").pins[1].net,null);
+  assert.equal(exportLogicalNetlist(q,catalog).components.find(c=>c.ref==="R1").pins[1].net,"GND");
+  assert.throws(()=>exportLogicalNetlist({...p,nets:[{name:"N",pins:[{ref:"R1",pin:"3"}]}]},catalog),/Unknown component pin/);
 });
