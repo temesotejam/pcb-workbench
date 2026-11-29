@@ -95,7 +95,7 @@ function render(){
     missing.length?"実形状が不足するネットの接続線は表示しません。":!previewOnly.length?"登録部品の取得済み実パッドを表示（製造承認なし）。":""
   ].filter(Boolean).join(" ");
   const report=inspectProject(project,catalog);$("diagnostics").textContent=report.issues.length?report.issues.join("\n"):"論理検査の指摘なし（製造可否は未確認）";
-  if(project.components.some(c=>c.lcsc==="C65189"))$("diagnostics").textContent+="\nC65189（2N7002,215）は自動配線、全ネット手動両面配線（ビア外径0.6 mm以上・穴径0.3 mm以上・環幅0.15 mm以上）、ネット単位の表面手動/自動混在のレビュー用試験候補。混在時の手動ビア・部分配線ネット・銅箔ゾーンは未対応。独立検証が必須で、発注は不可。";
+  if(project.components.some(c=>c.lcsc==="C65189"))$("diagnostics").textContent+="\nC65189（2N7002,215）は自動配線、全ネット手動両面配線（ビア外径0.6 mm以上・穴径0.3 mm以上・環幅0.15 mm以上）、ネット単位の表面手動/自動混在のレビュー用試験候補。混在時の手動ビア・部分配線ネット・完全手動配線時の矩形銅箔ゾーンは検証候補。独立検証が必須で、発注は不可。";
 }
 function renderClearance(){
   const output=$("copper-diagnostics");
@@ -159,7 +159,7 @@ $("zone-form").onsubmit=e=>{
   try{
     const id=$("zone-id").value,bounds=Object.fromEntries(["xMin","yMin","xMax","yMax"].map(k=>[k,$("zone-"+k).valueAsNumber]));
     const next=applyEdit(project,{type:id?"update-zone":"add-zone",id,net:$("zone-net").value,layer:$("zone-layer").value,clearance:$("zone-clearance").valueAsNumber,bounds},catalog);
-    resetZoneEdit();setProject(next,"未充填ゾーンの範囲を保存しました（製造変換不可）");
+    resetZoneEdit();setProject(next,"未充填ゾーンの範囲を保存しました（製造時に独立充填・検証が必要）");
   }catch(err){status(err.message)}
 };
 function addRoute(edit){
