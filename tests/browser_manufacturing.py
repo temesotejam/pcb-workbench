@@ -59,8 +59,9 @@ def run():
                 mixed_via_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--vias", "--mixed-vias"], cwd=ROOT))
                 forced_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--forced-auto-vias"], cwd=ROOT))
                 zoned_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--zones"], cwd=ROOT))
+                mixed_zone_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--mixed-zones"], cwd=ROOT))
                 cases = (simple, complex_project, qualified, manual[1]["project"], mixed,
-                         via_cases[1]["project"], mixed_via_cases[1]["project"], forced_cases[1]["project"], zoned_cases[1]["project"])
+                         via_cases[1]["project"], mixed_via_cases[1]["project"], forced_cases[1]["project"], zoned_cases[1]["project"], mixed_zone_cases[1]["project"])
                 for i, project in enumerate(cases):
                     source = load(project)
                     with page.expect_download(timeout=390000) as event:
@@ -94,6 +95,12 @@ def run():
                             assert validation["zoneParity"][0]["layer"] == "B.Cu"
                             assert validation["zoneParity"][0]["polygonAreaMm2"] > 1
                             assert validation["drillParity"]["platedViaHoles"] == 2
+                        if project["name"].startswith("qualified-mixed-zone-"):
+                            assert len(validation["zoneParity"]) == 1
+                            assert validation["zoneParity"][0]["net"] == "/" + project["zones"][0]["net"]
+                            assert validation["zoneParity"][0]["layer"] == "B.Cu"
+                            assert validation["zoneParity"][0]["polygonAreaMm2"] > 1
+                            assert validation["drillParity"]["platedViaHoles"] >= 6
                     expect(status).to_contain_text("レビュー用ZIP取得")
                     if i == 1:
                         expect(status).to_contain_text("現在の編集内容とは異なります")
