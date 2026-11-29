@@ -165,7 +165,21 @@ jobs:
             node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const base="dist-native/projects/native/";const s=JSON.parse(fs.readFileSync(base+"project.json"));assert.equal(s.status,"draft");assert.equal(s.orderReady,false);assert.ok(fs.readFileSync(base+"draft/BOM.csv","utf8").includes("C65189"));for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(base+"draft/"+f).size>0);'
             cp -r dist-native/projects/native "qualified-chip-verification/$(basename "$fixture" .json)"
           done
-      - name: Verify same-origin HTTP manufacturing for three independent designs
+      - name: Verify exact manual copper on two multi-pin coupons
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          mkdir -p qualified-chip-verification/manual-inputs
+          node tests/fixtures/qualified-manual-coupons.mjs > /tmp/qualified-manual-coupons.json
+          node --input-type=module -e 'import fs from "node:fs";for(const f of JSON.parse(fs.readFileSync("/tmp/qualified-manual-coupons.json")))fs.writeFileSync("qualified-chip-verification/manual-inputs/"+f.id+".json",JSON.stringify(f.project,null,2));'
+          for fixture in qualified-chip-verification/manual-inputs/*.json; do
+            bun run build --qualified-project-json "$fixture"
+            python3 scripts/fabricate.py dist-native dist-native/input-projects
+            node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const b="dist-native/projects/native/";const p=JSON.parse(fs.readFileSync(process.argv[1]));const s=JSON.parse(fs.readFileSync(b+"project.json"));const a=JSON.parse(fs.readFileSync(b+"manual-route-parity.json"));assert.equal(s.status,"draft");assert.equal(s.orderReady,false);assert.equal(a.routes,p.routes.length);assert.equal(a.segments,p.routes.reduce((n,r)=>n+r.waypoints.length+1,0));assert.equal(a.vias,0);assert.ok(fs.readFileSync(b+"draft/BOM.csv","utf8").includes("C65189"));for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(b+"draft/"+f).size>0);' "$fixture"
+            cp -r dist-native/projects/native "qualified-chip-verification/$(basename "$fixture" .json)"
+          done
+      - name: Verify same-origin HTTP manufacturing for independent designs
         run: PYTHONPATH=. python3 tests/manufacturing_http_smoke.py
       - name: Install pinned browser test runner
         run: |
