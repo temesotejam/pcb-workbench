@@ -1,4 +1,4 @@
-import {createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec} from "./project-model.js";
+import {exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {inspectPinGeometry} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
@@ -243,6 +243,15 @@ $("new").onclick=()=>{if(confirm("現在のプロジェクトを置換します�
 $("add-component").onsubmit=e=>{e.preventDefault();action({type:"add-component",lcsc:$("part").value})};
 $("add-net").onsubmit=e=>{e.preventDefault();action({type:"add-net",name:$("net-name").value})};
 $("export").onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(project,null,2)],{type:"application/json"})),a=el("a",null,document.body);a.href=url;a.download="pcb-workbench-project.json";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+$("export-netlist").onclick=()=>{
+  if(!project)return;
+  try{
+    const data=exportLogicalNetlist(project,catalog);
+    const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"})),a=el("a",null,document.body);
+    a.href=url;a.download="pcb-workbench-logical-netlist.json";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    status("論理ネットリストを保存しました（ERC/DRC・製造未検証）");
+  }catch(e){status("ネットリスト保存失敗: "+e.message)}
+};
 $("manufacture").onclick=async()=>{
   const button=$("manufacture"), report=$("manufacture-status");
   if(!project||button.disabled)return;

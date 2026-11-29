@@ -81,6 +81,21 @@ def run():
             sch.locator('[data-ref="Q1"] [data-pin="1"]').click()
             sch.locator('[data-ref="Q1"] [data-pin="3"]').click()
             assert saved()["nets"][0]["pins"] == [{"ref":"Q1","pin":"1"},{"ref":"Q1","pin":"3"}]
+            before_netlist = saved()
+            with page.expect_download() as download_info:
+                page.locator("#export-netlist").click()
+            downloaded = download_info.value
+            assert downloaded.suggested_filename == "pcb-workbench-logical-netlist.json"
+            netlist = json.loads(Path(downloaded.path()).read_text())
+            assert netlist["format"] == "pcbwb-logical-netlist" and netlist["orderReady"] is False
+            assert netlist["components"][0]["designOnly"] is True
+            assert netlist["components"][0]["pins"] == [
+                {"pin": "1", "net": before_netlist["nets"][0]["name"]},
+                {"pin": "2", "net": None},
+                {"pin": "3", "net": before_netlist["nets"][0]["name"]},
+            ]
+            assert netlist["nets"] == before_netlist["nets"] and saved() == before_netlist
+
             expect(page.locator("#diagnostics")).to_contain_text("Draft-only component")
             page.evaluate("(key) => localStorage.removeItem(key)", KEY)
             page.reload()
