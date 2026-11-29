@@ -178,7 +178,7 @@ test("documented chip opt-in permits only exact auto-routing candidates",()=>{
   assert.equal(pinDisplay(catalog.parts.find(c=>c.lcsc==="C8545"),"2"),"2");
 });
 
-test("qualified manual and whole-net mixed routing is opt-in, top-only and immutable",()=>{
+test("qualified manual two-layer and whole-net top mixed routing is opt-in and immutable",()=>{
   const p=read("./fixtures/qualified-chip-1.json");
   p.routes=p.nets.map((n,i)=>({id:"T"+(i+1),net:n.name,layer:"top",width:.25,from:n.pins[0],to:n.pins[1],waypoints:[]}));
   const opts={allowManual:true,allowQualifiedAuto:true,allowQualifiedManual:true};
@@ -204,7 +204,19 @@ test("qualified manual and whole-net mixed routing is opt-in, top-only and immut
   assert.throws(()=>projectToCircuitPlan(partial,catalog,opts),/two-terminal/);
   const via=structuredClone(p);
   via.routes[0].waypoints=[{x:-2,y:0,via:{diameter:.6,drill:.3}},{x:2,y:0,via:{diameter:.6,drill:.3}}];
-  assert.throws(()=>projectToCircuitPlan(via,catalog,opts),/manual vias remain blocked/);
+  const viaBefore=JSON.stringify(via),viaPlan=projectToCircuitPlan(via,catalog,opts);
+  assert.deepEqual(viaPlan.manualProject,via);
+  assert.equal(JSON.stringify(via),viaBefore);
+  assert.equal(viaPlan.orderReady,false);
+  assert.deepEqual(nativeRoutingPolicy(viaPlan,true,{}),{routingDisabled:true,obstacleMode:false,twoLayerMode:false,retryReverse:false});
+  const mixedVia=structuredClone(via);mixedVia.routes.pop();
+  assert.throws(()=>projectToCircuitPlan(mixedVia,catalog,opts),/mixed routing with manual vias/);
+  for(const dims of [{diameter:.5,drill:.3},{diameter:.6,drill:.2},{diameter:.6,drill:.4}]){
+    const invalid=structuredClone(via);invalid.routes[0].waypoints[0].via=dims;
+    assert.throws(()=>projectToCircuitPlan(invalid,catalog,opts),/outside review profile/);
+  }
+  const odd=structuredClone(via);odd.routes[0].waypoints.pop();
+  assert.throws(()=>projectToCircuitPlan(odd,catalog,opts),/even|transition|top/i);
   const zoned=structuredClone(p);
   zoned.zones=[{id:"Z1",net:"GATE",layer:"top",clearance:.25,bounds:{xMin:-5,yMin:-5,xMax:5,yMax:5}}];
   assert.throws(()=>projectToCircuitPlan(zoned,catalog,{...opts,allowZones:true}),/copper zones remain blocked/);
