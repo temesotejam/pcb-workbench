@@ -42,6 +42,7 @@ test("real exact numbered SMD chip renders two distinct layouts without manufact
   const report=await probeNumberedChip("C8545")
   expect(report.orderReady).toBe(false)
   expect(report.reports.map(r=>[r.components,r.pins,r.importedPadCenters])).toEqual([[2,6,6],[2,6,6]])
+  expect(report.reports.map(r=>r.obstacleProbe)).toEqual(Array(2).fill({padObstacles:6,automaticNets:2,ownedPadObstacles:4,orderReady:false}))
   expect(report.reports.map(r=>r.importedPadGeometry.matched)).toEqual([6,6])
   expect(report.reports.map(r=>r.serializedPadGeometry.expected)).toEqual([6,6])
   expect(report.reports.map(r=>r.serializedPadGeometry.matched)).toEqual([6,6])
@@ -56,6 +57,7 @@ test("exact TI five-pin buffer resolves two structural layouts without manufactu
   const report=await probeNumberedChip("C23654")
   expect(report.orderReady).toBe(false)
   expect(report.reports.map(r=>[r.components,r.pins,r.importedPadCenters])).toEqual([[2,10,10],[2,10,10]])
+  expect(report.reports.map(r=>r.obstacleProbe)).toEqual(Array(2).fill({padObstacles:10,automaticNets:4,ownedPadObstacles:8,orderReady:false}))
   expect(report.reports.map(r=>r.importedPadGeometry.matched)).toEqual([10,10])
   expect(report.reports.map(r=>r.serializedPadGeometry.expected)).toEqual([10,10])
   expect(report.reports.map(r=>r.serializedPadGeometry.matched)).toEqual([10,10])
@@ -73,6 +75,7 @@ test("exact eight-pin LM358DR resolves two structural layouts without manufactur
   expect(report.orderReady).toBe(false);
   expect(report.reports.map(r=>[r.components,r.pins,r.importedPadCenters])).toEqual([[2,16,16],[2,16,16]]);
   for(const layout of report.reports){
+    expect(layout.obstacleProbe).toEqual({padObstacles:16,automaticNets:7,ownedPadObstacles:14,orderReady:false});
     expect(layout.importedPadGeometry.expected).toBe(16);
     expect(layout.importedPadGeometry.matched).toBe(16);
     expect(layout.importedPadGeometry.issues).toEqual([]);
