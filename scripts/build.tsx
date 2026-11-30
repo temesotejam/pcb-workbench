@@ -1,5 +1,6 @@
 import { Circuit } from "tscircuit"
 import { repairAutoVias } from "./auto-via-repair.js"
+import { auditAutomaticViaParity } from "./automatic-via-parity.js"
 import { CircuitJsonToKicadSchConverter, CircuitJsonToKicadPcbConverter, CircuitJsonToKicadProConverter } from "circuit-json-to-kicad"
 import { convertCircuitJsonToSchematicSvg, convertCircuitJsonToPcbSvg } from "circuit-to-svg"
 import { cp, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises"
@@ -395,6 +396,15 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
       }
       console.log(id,"qualified KiCad pad parity",JSON.stringify(audit))
       await writeFile(resolve(path,"qualified-kicad-pad-parity.json"),JSON.stringify(audit,null,2));result.files.push("qualified-kicad-pad-parity.json")
+    }
+    // Only the already-qualified IC auto-only path: its final via geometry
+    // must survive both KiCad serialization and the independent Excellon audit.
+    if(engine?.plan.qualifiedChips?.length&&!plan?.manualProject&&!plan?.zones&&engine.plan.placements.some(p=>p.lcsc==="C23654"&&engine.plan.qualifiedChips.includes(p.name))){
+      const viaBlocks=sexprBlocks(prepared.pcbText,"(via").filter(b=>/^\(via(?:\s|\))/.test(b.text)).map(b=>b.text)
+      const audit=auditAutomaticViaParity(json,prepared.pcbText,viaBlocks)
+      result.expectedViaDrills=audit.expectedViaDrills
+      await writeFile(resolve(path,"automatic-via-parity.json"),JSON.stringify(audit,null,2));result.files.push("automatic-via-parity.json")
+      console.log(id,"automatic via parity",JSON.stringify(audit))
     }
     if(plan){
       const labels=prepared.schematicFiles.map(f=>restore(f.content)).join("\n")
