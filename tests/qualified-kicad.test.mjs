@@ -110,3 +110,19 @@ test("mixed serialized audit does not skip passive footprints",()=>{
   assert.throws(()=>auditQualifiedKicadPads(fp,[...json,...rjson],mixed,blocks),/R1 footprint/);
   assert.throws(()=>auditQualifiedKicadPads(fp+rfp.replace('(net 1 "/A")','(net 1 "/B")'),[...json,...rjson],mixed,blocks),/net mismatch R1/);
 });
+
+test("fine-pitch IC auto-routing has clearance headroom without changing MOSFET policy",()=>{
+  const mos={qualifiedChips:["Q1"],placements:[{name:"Q1",lcsc:"C65189"}]};
+  const ic={qualifiedChips:["U1"],placements:[{name:"U1",lcsc:"C23654"}]};
+  const mixed={qualifiedChips:["Q1","U1"],placements:[...mos.placements,...ic.placements]};
+  assert.equal(qualifiedAutoRoutingProps(mos).minTraceToPadEdgeClearance,.2);
+  assert.deepEqual(qualifiedAutoRoutingProps(ic),{minViaPadDiameter:.6,minViaHoleDiameter:.3,minTraceToPadEdgeClearance:.22});
+  assert.equal(qualifiedAutoRoutingProps(mixed).minTraceToPadEdgeClearance,.22);
+  assert.equal(qualifiedAutoRoutingProps({...mos,placements:mixed.placements}).minTraceToPadEdgeClearance,.2);
+  const b={type:"pcb_board",min_via_pad_diameter:.6,min_via_hole_diameter:.3,min_trace_to_pad_edge_clearance:.22};
+  const v={type:"pcb_via",outer_diameter:.6,hole_diameter:.3};
+  assert.deepEqual(verifyQualifiedRoutingProfile([b,v],ic),{profile:qualifiedAutoRoutingProps(ic),vias:1,orderReady:false});
+  assert.throws(()=>verifyQualifiedRoutingProfile([{...b,min_trace_to_pad_edge_clearance:.2},v],ic),/not applied/);
+  assert.throws(()=>verifyQualifiedRoutingProfile([b,{...v,outer_diameter:.5}],ic),/outside review profile/);
+  assert.equal(verifyQualifiedRoutingProfile([{...b,min_trace_to_pad_edge_clearance:.2}],mos).profile.minTraceToPadEdgeClearance,.2);
+});
