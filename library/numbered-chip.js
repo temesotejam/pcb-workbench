@@ -60,7 +60,7 @@ export function auditNumberedPlacementGeometry(json,placement,expectedPads){
   const positive=n=>Number.isFinite(n)&&n>0;
   const angleNear=(a,b,period)=>Number.isFinite(a)&&Number.isFinite(b)&&
     Math.abs(((a-b+period/2)%period+period)%period-period/2)<=1e-5;
-  const kind=s=>s==="rect"||s==="rotated_rect"?"rect":s;
+  const kind=s=>s==="rect"||s==="rotated_rect"?"rect":s==="rotated_pill"?"pill":s;
   const issues=[];
   let matched=0;
   for(const {pad,rendered:e,label} of pairs){
@@ -70,11 +70,12 @@ export function auditNumberedPlacementGeometry(json,placement,expectedPads){
       ok=ok&&positive(pad.radius)&&positive(e.radius)&&near(pad.radius,e.radius);
     }else if(shape==="rect"||shape==="pill"){
       const expectedAngle=pad.rotation+placement.pcbRotation;
-      const actualAngle=e.shape==="rotated_rect"?e.ccw_rotation:(e.ccw_rotation??0);
+      const rotated=e.shape==="rotated_rect"||e.shape==="rotated_pill";
+      const actualAngle=rotated?e.ccw_rotation:(e.ccw_rotation??0);
       const dimensions=[pad.width,pad.height,e.width,e.height].every(positive);
-      // A rectangle carrying an explicit rotation is ambiguous; rotated_rect
-      // is the engine's representation for non-axis-aligned rectangular pads.
-      const rotationValid=e.shape!=="rect"||angleNear(actualAngle,0,180);
+      // The actual engine emits rotated_rect and rotated_pill with explicit CCW angles.
+      // Do not silently default a missing rotated-pad angle or infer it from placement.
+      const rotationValid=rotated?Number.isFinite(actualAngle):angleNear(actualAngle,0,180);
       const direct=near(pad.width,e.width)&&near(pad.height,e.height)&&angleNear(expectedAngle,actualAngle,180);
       const swapped=near(pad.width,e.height)&&near(pad.height,e.width)&&angleNear(expectedAngle,actualAngle+90,180);
       ok=ok&&dimensions&&rotationValid&&(direct||swapped);
