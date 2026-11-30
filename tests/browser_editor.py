@@ -40,6 +40,23 @@ def run():
                 field.fill(str(x))
                 field.locator("..").get_by_role("button", name="適用").click()
 
+            page.locator("#part-kind").select_option("ic")
+            page.locator("#part-query").fill("SN74LVC1G125")
+            expect(page.locator("#part")).to_have_value("C23654")
+            page.locator("#add-component button").click()
+            expect(page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(5)
+            expect(page.locator('[data-pin-inspector="U1"] [data-inspection-pin="1"]')).to_contain_text("Pin 1 OE_N")
+            expect(page.locator('[data-pin-inspector="U1"] [data-inspection-pin="5"]')).to_contain_text("Pin 5 VCC")
+            expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
+            ic_geometry = json.loads((ROOT / "dist" / "footprint-preview.json").read_text())["parts"]["C23654"]
+            assert ic_geometry["pads"] == []
+            assert len(ic_geometry.get("previewPads", [])) == 5
+            expect(page.locator('#pcb-view [data-ref="U1"] [data-preview-pad]')).to_have_count(5)
+            page.reload()
+            expect(page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(5)
+            page.locator("#components").get_by_role("button", name="削除").click()
+            assert saved()["components"] == []
+            page.locator("#part-kind").select_option("")
             page.locator("#part-query").fill("C8545")
             expect(page.locator("#part")).to_have_value("C8545")
             page.locator("#add-component button").click()
