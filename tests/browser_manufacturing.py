@@ -60,7 +60,8 @@ def run():
                 forced_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--forced-auto-vias"], cwd=ROOT))
                 zoned_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--zones"], cwd=ROOT))
                 mixed_zone_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--mixed-zones"], cwd=ROOT))
-                cases = (simple, complex_project, qualified, manual[1]["project"], mixed,
+                ic = json.loads((ROOT / "tests/fixtures/qualified-ic-2.json").read_text())
+                cases = (simple, complex_project, qualified, ic, manual[1]["project"], mixed,
                          via_cases[1]["project"], mixed_via_cases[1]["project"], forced_cases[1]["project"], zoned_cases[1]["project"], mixed_zone_cases[1]["project"])
                 for i, project in enumerate(cases):
                     source = load(project)

@@ -1,4 +1,5 @@
 import { Circuit } from "tscircuit"
+import { repairAutoVias } from "./auto-via-repair.js"
 import { CircuitJsonToKicadSchConverter, CircuitJsonToKicadPcbConverter, CircuitJsonToKicadProConverter } from "circuit-json-to-kicad"
 import { convertCircuitJsonToSchematicSvg, convertCircuitJsonToPcbSvg } from "circuit-to-svg"
 import { cp, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises"
@@ -12,7 +13,7 @@ import { normalizeFootprint } from "../site/footprint-preview.js"
 import { designPartSpec } from "../site/project-model.js"
 import { verifyNumberedPlacement } from "../library/numbered-chip.js"
 import { qualifiedManualDraftPart } from "../site/pin-functions.js"
-import { scopedFootprintPlacements, qualifiedFootprintId, relativeQualifiedPadAngles, auditQualifiedKicadPads, snapTargetForWireEndpoint, setQualifiedValue, verifyQualifiedRoutingProfile } from "./qualified-kicad.js"
+import { scopedFootprintPlacements, qualifiedFootprintId, relativeQualifiedPadAngles, auditQualifiedKicadPads, snapTargetForWireEndpoint, setQualifiedValue, verifyQualifiedRoutingProfile, qualifiedFabricationRuleInput, verifyQualifiedFabricationRule } from "./qualified-kicad.js"
 import { injectManualRoutes, verifyKicadManualSegments } from "./manual-route-export.js"
 import { splitManualProject, prepareMixedRouting, mixedManualSegmentBlocks } from "./mixed-route-export.js"
 import { buildMixedAutorouterInput } from "./autorouter-input.js"
@@ -343,6 +344,14 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
         }
       }else json=injectManualRoutes(json,plan.manualProject,{parts},engine.aliases)
     }
+    // Exact fine-pitch IC auto-only path: repair generated via locations, not the user's design.
+    // Unsupported/failed local candidates retain the original copper for independent DRC.
+    if(engine?.plan.qualifiedChips?.length&&!plan?.manualProject&&!plan?.zones&&engine.plan.placements.some(p=>p.lcsc==="C23654"&&engine.plan.qualifiedChips.includes(p.name))){
+      const repair=repairAutoVias(json)
+      json=repair.json
+      await writeFile(resolve(path,"auto-via-repair.json"),JSON.stringify(repair.report,null,2));result.files.push("auto-via-repair.json")
+      console.log(id,"automatic via repair",JSON.stringify(repair.report))
+    }
     const namedNets=json.filter((x:any)=>x.type==="source_net").map((x:any)=>x.name)
     for(const expected of engine?.plan.nets??meta.expectedNets??[])if(!namedNets.includes(expected))throw new Error("Named net missing from Circuit JSON: "+expected)
     await writeFile(resolve(path,"circuit.json"),restore(JSON.stringify(json,null,2)));result.files.push("circuit.json")
@@ -411,8 +420,15 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
     await writeFile(resolve(path,"schematic-fix-report.json"),restore(JSON.stringify(prepared.schematicFixes,null,2)));result.files.push("schematic-fix-report.json")
     for(const f of prepared.schematicFiles){await writeFile(resolve(path,f.filename),restore(f.content));result.files.push(f.filename)}
     await writeFile(resolve(path,"board.kicad_pcb"),restore(prepared.pcbText))
-    const pro=new CircuitJsonToKicadProConverter(json,{projectName:"board",schematicFilename:"board.kicad_sch",pcbFilename:"board.kicad_pcb"});pro.runUntilFinished()
-    await writeFile(resolve(path,"board.kicad_pro"),restore(pro.getOutputString()))
+    const proInput=qualifiedFabricationRuleInput(json,engine?.plan)
+    const pro=new CircuitJsonToKicadProConverter(proInput,{projectName:"board",schematicFilename:"board.kicad_sch",pcbFilename:"board.kicad_pcb"});pro.runUntilFinished()
+    const proText=restore(pro.getOutputString())
+    const ruleAudit=verifyQualifiedFabricationRule(proText,engine?.plan)
+    if(ruleAudit){
+      await writeFile(resolve(path,"qualified-fabrication-rule.json"),JSON.stringify(ruleAudit,null,2));result.files.push("qualified-fabrication-rule.json")
+      console.log(id,"qualified independent rule",JSON.stringify(ruleAudit))
+    }
+    await writeFile(resolve(path,"board.kicad_pro"),proText)
     const prettyByLib=new Map<string,string[]>()
     for(const [key,content] of prepared.footprintLibraryFiles){
       const [lib,item]=key.split("/"),libDir=resolve(path,lib+".pretty")

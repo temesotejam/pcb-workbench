@@ -1,4 +1,5 @@
 import {qualifiedAutoChipProps} from "../library/numbered-chip.js";
+import {qualifiedManualDraftPart} from "../site/pin-functions.js";
 import {validateProject,inspectProject,designPartSpec,importLogicalNetlist} from "../site/project-model.js";
 import {splitManualProject} from "./mixed-route-export.js";
 
@@ -28,13 +29,19 @@ export function buildProjectInput(mode,data,catalog){
 export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZones=false,allowQualifiedAuto=false,allowQualifiedManual=false}={}){
   validateProject(project,catalog);
   const qualifiedChips=[];
+  let autoOnly=false;
   for(const c of project.components){
     const part=catalog.parts.find(p=>p.lcsc===c.lcsc);
     if(!designPartSpec(part).designOnly)continue;
     if(!allowQualifiedAuto)throw new Error("Draft-only component cannot be manufactured: "+c.ref);
     qualifiedAutoChipProps(part);
     qualifiedChips.push(c.ref);
+    if(!qualifiedManualDraftPart(part))autoOnly=true;
   }
+  // Auto-only candidates must never inherit the previously qualified MOSFET
+  // manual/mixed/zone path, even if explicit routes only touch passives.
+  if(autoOnly&&(project.routes?.length||project.zones?.length))
+    throw new Error("Qualified auto-only part does not support manual copper or zones");
   // Qualified zone designs must contain explicit manual copper. Whole-net
   // mixed routing must finish and pass exact copper parity before KiCad fill;
   // zones never act as a substitute for routed connectivity.
