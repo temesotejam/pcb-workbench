@@ -265,7 +265,7 @@ test("qualified manual two-layer and whole-net mixed routing is opt-in and immut
   assert.throws(()=>projectToCircuitPlan(viaZoned,catalog,{...opts,allowZones:true}),/outside review profile/);
 });
 
-test("exact documented five-pin IC is auto-only and remains review-only",()=>{
+test("exact documented five-pin IC supports auto and complete manual review candidates",()=>{
   const opts={allowQualifiedAuto:true,allowQualifiedManual:true,allowManual:true,allowZones:true};
   for(const i of [1,2]){
     const p=read("./fixtures/qualified-ic-"+i+".json"),before=JSON.stringify(p);
@@ -288,10 +288,31 @@ test("exact documented five-pin IC is auto-only and remains review-only",()=>{
     const routed=structuredClone(p),n=routed.nets.find(n=>n.pins.filter(p=>p.ref.startsWith("R")).length>=2);
     const [from,to]=n.pins.filter(p=>p.ref.startsWith("R"));
     routed.routes=[{id:"T1",net:n.name,layer:"top",width:.25,from,to,waypoints:[]}];
-    assert.throws(()=>projectToCircuitPlan(routed,catalog,opts),/auto-only/);
+    assert.throws(()=>projectToCircuitPlan(routed,catalog,opts),/mixed routing|Manual net incomplete/);
     const icRouted=structuredClone(p),icNet=icRouted.nets.find(n=>n.pins.some(pin=>pin.ref.startsWith("U"))&&n.pins.length>=2);
     const icFrom=icNet.pins.find(pin=>pin.ref.startsWith("U")),icTo=icNet.pins.find(pin=>pin!==icFrom);
     icRouted.routes=[{id:"T1",net:icNet.name,layer:"top",width:.25,from:icFrom,to:icTo,waypoints:[]}];
-    assert.throws(()=>projectToCircuitPlan(icRouted,catalog,opts),/auto-only/);
+    assert.throws(()=>projectToCircuitPlan(icRouted,catalog,opts),/mixed routing|Manual net incomplete/);
+    // Logical graph only here; the real imported-pad fixtures independently
+    // verify exact copper and DRC in manufacturing CI.
+    const full=structuredClone(p);
+    full.routes=full.nets.flatMap(n=>n.pins.slice(1).map(to=>({net:n.name,layer:"top",width:.2,from:n.pins[0],to,waypoints:[]}))).map((t,j)=>({id:"T"+(j+1),...t}));
+    const snapshot=JSON.stringify(full),manual=projectToCircuitPlan(full,catalog,opts);
+    assert.equal(manual.mixedRouting,false);
+    assert.deepEqual(manual.manualProject,full);
+    assert.equal(manual.orderReady,false);
+    assert.equal(nativeRoutingPolicy(manual,true,{}).routingDisabled,true);
+    assert.equal(JSON.stringify(full),snapshot);
+    assert.throws(()=>projectToCircuitPlan(full,catalog,{...opts,allowQualifiedManual:false}),/explicit opt-in/);
+    assert.throws(()=>projectToCircuitPlan(full,catalog,{...opts,allowManual:false}),/refusing to substitute/);
+    const withZone={...full,zones:zoned.zones};
+    assert.throws(()=>projectToCircuitPlan(withZone,catalog,opts),/does not support zones/);
+    const partial=structuredClone(full);partial.routes.pop();
+    assert.throws(()=>projectToCircuitPlan(partial,catalog,opts),/mixed routing|Manual net incomplete/);
+    const via=structuredClone(full);
+    via.routes[0].waypoints=[{x:0,y:2,via:{diameter:.6,drill:.3}},{x:0,y:4,via:{diameter:.6,drill:.3}}];
+    assert.deepEqual(projectToCircuitPlan(via,catalog,opts).manualProject.routes,via.routes);
+    via.routes[0].waypoints[0].via.drill=.2;
+    assert.throws(()=>projectToCircuitPlan(via,catalog,opts),/outside review profile/);
   }
 });
