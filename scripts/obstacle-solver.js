@@ -95,6 +95,58 @@ export function tryAuditedTopPath(input,{twoLayer=false}={}){
   }
   return null;
 }
+// Bounded visibility graph of conservative, clearance-inflated corners.
+// Experimental proposals still pass the existing full candidate audit.
+export function tryAuditedVisibilityPath(input,{twoLayer=false,deadline=Date.now()+30000}={}){
+  const prepared=twoLayer?twoLayerSolverInput(input):topSolverInput(input);
+  const [a,b]=input.connections[0].pointsToConnect, name=input.connections[0].name;
+  const width=input.minTraceWidth, clearance=copperClearance(input);
+  if(!Number.isFinite(width)||width<=0||width>5)fail("invalid minimum trace width");
+  if(![a.x,a.y,b.x,b.y].every(Number.isFinite)||near(a,b))return null;
+  const obstacles=input.obstacles.filter(o=>o.layers.includes("top")&&!o.connectedTo.includes(name)).map(rectangle);
+  if(obstacles.length>128)return null;
+  const padding=clearance+width/2, margin=.001;
+  const inside=p=>p.x-width/2>=prepared.bounds.minX&&p.x+width/2<=prepared.bounds.maxX&&p.y-width/2>=prepared.bounds.minY&&p.y+width/2<=prepared.bounds.maxY;
+  const free=p=>inside(p)&&!obstacles.some(o=>hits(p,p,o,padding));
+  if(!free(a)||!free(b))return null;
+  const nodes=[a,b];
+  for(const o of obstacles){
+    if(Date.now()>deadline)return null;
+    for(const sx of [-1,1])for(const sy of [-1,1]){
+      const p={x:o.center.x+sx*(o.width/2+padding+margin),y:o.center.y+sy*(o.height/2+padding+margin)};
+      if(free(p)&&!nodes.some(q=>near(q,p)))nodes.push(p);
+      if(nodes.length>256)return null;
+    }
+  }
+  const n=nodes.length,dist=Array(n).fill(Infinity),prev=Array(n).fill(-1),done=Array(n).fill(false);
+  dist[0]=0;
+  for(let step=0;step<n;step++){
+    if(Date.now()>deadline)return null;
+    let u=-1;
+    for(let i=0;i<n;i++)if(!done[i]&&(u<0||dist[i]<dist[u]))u=i;
+    if(u<0||!Number.isFinite(dist[u]))return null;
+    if(u===1)break;
+    done[u]=true;
+    for(let v=0;v<n;v++){
+      if(done[v]||v===u)continue;
+      if(Date.now()>deadline)return null;
+      const d=dist[u]+Math.hypot(nodes[u].x-nodes[v].x,nodes[u].y-nodes[v].y);
+      if(d>=dist[v]||obstacles.some(o=>hits(nodes[u],nodes[v],o,padding)))continue;
+      dist[v]=d;prev[v]=u;
+    }
+  }
+  if(prev[1]<0)return null;
+  const points=[];
+  for(let i=1;i!==-1;i=prev[i])points.push(nodes[i]);
+  points.reverse();
+  if(points.length>102||Date.now()>deadline)return null;
+  const output={traces:[{type:"pcb_trace",route:points.map(p=>({route_type:"wire",layer:"top",x:p.x,y:p.y,width}))}]};
+  try{return (twoLayer?validateTwoLayerResult:validateTopResult)(input,output)}
+  catch(error){
+    if(!/^Obstacle router: (copper clearance|board-edge clearance)/.test(error?.message??""))throw error;
+    return null;
+  }
+}
 // A single AABB around a long diagonal trace can occupy most of a board.
 // Partition the actual capsule into smaller overlapping capsule envelopes.
 // Every point of the original copper is still contained, even at the ends.
@@ -112,7 +164,7 @@ export function batchCopperObstacles(copper,experimental=false){
 }
 export function solveTopCandidate(input,Solver,deadline=Date.now()+30000){
   if(Date.now()>deadline)fail("solver budget exhausted");
-  if(input.experimentalFastPaths===true){const fast=tryAuditedTopPath(input);if(fast)return fast}
+  if(input.experimentalFastPaths===true){const fast=tryAuditedTopPath(input)??tryAuditedVisibilityPath(input,{deadline});if(fast)return fast}
   const solver=new Solver(topSolverInput(input));
   let steps=0;
   while(!solver.solved&&!solver.failed){
@@ -129,6 +181,16 @@ export function appendCandidate(project,candidate){
   return {...structuredClone(project),routes:[...structuredClone(project.routes),{id:"T"+i,net:net.name,layer:"top",width:candidate.width,from:{...net.pins[0]},to:{...net.pins[1]},waypoints:structuredClone(candidate.waypoints)}]};
 }
 
+// Preserve routing failure categories while exposing which net consumed the
+// experimental batch. Counts are diagnostic only, never partial acceptance.
+function solveBatchNet(input,connection,Solver,deadline,solve,completed){
+  try{return solve({...input,connections:[connection]},Solver,deadline)}
+  catch(error){
+    if(input.experimentalFastPaths===true&&/^Obstacle router: (solver failed:|solver budget exhausted|copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge)/.test(error?.message??""))
+      throw Error(error.message+" [net "+JSON.stringify(connection.name)+", prior audited nets "+completed+"/"+input.connections.length+"]");
+    throw error;
+  }
+}
  // Route one net at a time; validated previous copper becomes foreign obstacles.
  // All-or-nothing: no source mutation or partial results on any failure.
 export function solveTopCandidates(input,Solver){
@@ -138,8 +200,7 @@ export function solveTopCandidates(input,Solver){
     connections.some(c=>typeof c.name!=="string"||!c.name||!Array.isArray(c.pointsToConnect)||c.pointsToConnect.length!==2||c.pointsToConnect.some(p=>p.layer!=="top"||![p.x,p.y].every(Number.isFinite))))fail("requires 1–8 distinct untouched two-terminal top nets");
   const working=structuredClone(input), candidates=[], deadline=Date.now()+30000;
   for(const connection of working.connections){
-    const single={...working,connections:[connection]};
-    const candidate=solveTopCandidate(single,Solver,deadline);
+    const candidate=solveBatchNet(working,connection,Solver,deadline,solveTopCandidate,candidates.length);
     candidates.push(candidate);
     const points=[connection.pointsToConnect[0],...candidate.waypoints,connection.pointsToConnect[1]];
     const segments=points.slice(1).map((to,i)=>({from:points[i],to,width:candidate.width,layer:"top"}));
@@ -250,7 +311,7 @@ export function validateTwoLayerResult(input,output){
 }
 export function solveTwoLayerCandidate(input,Solver,deadline=Date.now()+30000){
   if(Date.now()>deadline)fail("solver budget exhausted");
-  if(input.experimentalFastPaths===true){const fast=tryAuditedTopPath(input,{twoLayer:true});if(fast)return fast}
+  if(input.experimentalFastPaths===true){const fast=tryAuditedTopPath(input,{twoLayer:true})??tryAuditedVisibilityPath(input,{twoLayer:true,deadline});if(fast)return fast}
   const solver=new Solver(twoLayerSolverInput(input));
   let steps=0;
   while(!solver.solved&&!solver.failed){
@@ -274,7 +335,7 @@ export function solveTwoLayerCandidates(input,Solver,{retryReverse=false}={}){
   const attempt=order=>{
     const working=structuredClone(input),candidates=[];
     for(const connection of order){
-      const candidate=solveTwoLayerCandidate({...working,connections:[connection]},Solver,deadline);
+      const candidate=solveBatchNet(working,connection,Solver,deadline,solveTwoLayerCandidate,candidates.length);
       const points=[connection.pointsToConnect[0],...candidate.waypoints,connection.pointsToConnect[1]];
       let layer="top";
       const segments=[],vias=[];
