@@ -70,10 +70,9 @@ def run():
             expect(page.locator("#routes")).to_contain_text("U2:2")
             assert saved() == ic_project
             expect(page.locator("#diagnostics")).to_contain_text("手動配線や銅箔ゾーンを含む基板の製造出力および発注は不可")
-            page.evaluate("(key) => localStorage.removeItem(key)", KEY)
-            page.reload()
-            expect(page.locator("#controls")).to_be_visible()
+            page.locator("#new").click()
             assert saved()["components"] == []
+            assert not saved().get("routes")
             page.locator("#part-kind").select_option("")
             page.locator("#part-query").fill("C8545")
             expect(page.locator("#part")).to_have_value("C8545")
