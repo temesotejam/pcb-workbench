@@ -265,7 +265,7 @@ test("qualified manual two-layer and whole-net mixed routing is opt-in and immut
   assert.throws(()=>projectToCircuitPlan(viaZoned,catalog,{...opts,allowZones:true}),/outside review profile/);
 });
 
-test("exact documented five-pin IC supports auto and complete manual review candidates",()=>{
+test("exact documented five-pin IC supports auto, complete manual and mixed review candidates",()=>{
   const opts={allowQualifiedAuto:true,allowQualifiedManual:true,allowManual:true,allowZones:true};
   for(const i of [1,2]){
     const p=read("./fixtures/qualified-ic-"+i+".json"),before=JSON.stringify(p);
@@ -307,8 +307,20 @@ test("exact documented five-pin IC supports auto and complete manual review cand
     assert.throws(()=>projectToCircuitPlan(full,catalog,{...opts,allowManual:false}),/refusing to substitute/);
     const withZone={...full,zones:zoned.zones};
     assert.throws(()=>projectToCircuitPlan(withZone,catalog,opts),/does not support zones/);
-    const partial=structuredClone(full);partial.routes.pop();
-    assert.throws(()=>projectToCircuitPlan(partial,catalog,opts),/mixed routing|Manual net incomplete/);
+    const partial=structuredClone(full),multi=full.nets.find(n=>n.pins.length>2);
+    partial.routes.splice(partial.routes.findIndex(t=>t.net===multi.name),1);
+    assert.throws(()=>projectToCircuitPlan(partial,catalog,opts),/Manual net incomplete/);
+    const untouched={...full,routes:full.routes.filter(t=>t.net!==multi.name)};
+    assert.throws(()=>projectToCircuitPlan(untouched,catalog,opts),/two-terminal automatic nets/);
+    const mixed={...full,routes:full.routes.filter(t=>t.net!==full.nets.find(n=>n.pins.length===2).name)};
+    const saved=JSON.stringify(mixed),candidate=projectToCircuitPlan(mixed,catalog,opts);
+    assert.equal(candidate.mixedRouting,true);
+    assert.deepEqual(candidate.manualProject,mixed);
+    assert.deepEqual(nativeRoutingPolicy(candidate,true,{}),{routingDisabled:true,obstacleMode:true,twoLayerMode:false,retryReverse:false});
+    assert.equal(candidate.orderReady,false);
+    assert.equal(JSON.stringify(mixed),saved);
+    assert.throws(()=>projectToCircuitPlan(mixed,catalog,{...opts,allowQualifiedManual:false}),/explicit opt-in/);
+    assert.throws(()=>projectToCircuitPlan({...mixed,zones:zoned.zones},catalog,opts),/does not support zones/);
     const via=structuredClone(full);
     via.routes[0].waypoints=[{x:0,y:2,via:{diameter:.6,drill:.3}},{x:0,y:4,via:{diameter:.6,drill:.3}}];
     assert.deepEqual(projectToCircuitPlan(via,catalog,opts).manualProject.routes,via.routes);
