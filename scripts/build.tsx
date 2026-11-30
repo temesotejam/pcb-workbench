@@ -12,7 +12,8 @@ import { NativeDesign } from "./native-design"
 import catalog from "../library/catalog.json"
 import { normalizeFootprint } from "../site/footprint-preview.js"
 import { designPartSpec } from "../site/project-model.js"
-import { verifyNumberedPlacement } from "../library/numbered-chip.js"
+import { auditNumberedPlacementGeometry } from "../library/numbered-chip.js"
+import { auditImportedKicadOutlines, requireCompleteCopperOutline } from "./imported-kicad-outlines.js"
 import { qualifiedManualDraftPart } from "../site/pin-functions.js"
 import { scopedFootprintPlacements, qualifiedFootprintId, relativeQualifiedPadAngles, auditQualifiedKicadPads, snapTargetForWireEndpoint, setQualifiedValue, verifyQualifiedRoutingProfile, qualifiedFabricationRuleInput, verifyQualifiedFabricationRule, qualifiedMixedClearance } from "./qualified-kicad.js"
 import { injectManualRoutes, verifyKicadManualSegments } from "./manual-route-export.js"
@@ -357,6 +358,7 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
     for(const expected of engine?.plan.nets??meta.expectedNets??[])if(!namedNets.includes(expected))throw new Error("Named net missing from Circuit JSON: "+expected)
     await writeFile(resolve(path,"circuit.json"),restore(JSON.stringify(json,null,2)));result.files.push("circuit.json")
     assertSourceParity(json,result.parts)
+    const qualifiedOutlines=new Map<string,ReturnType<typeof normalizeFootprint>>()
     if(engine){
       const routingAudit=verifyQualifiedRoutingProfile(json,engine.plan)
       if(routingAudit){
@@ -368,7 +370,9 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
         const entry=catalog.parts.find(p=>p.lcsc===placement.lcsc)
         if(!entry||!("pinCount" in entry))throw new Error("Missing qualified chip catalog pin count")
         const exact=await jlcpcbFootprintResolver(placement.lcsc)
-        verifyNumberedPlacement(json,placement,normalizeFootprint(exact.footprintCircuitJson,entry.pinCount))
+        const pads=normalizeFootprint(exact.footprintCircuitJson,entry.pinCount)
+        requireCompleteCopperOutline(auditNumberedPlacementGeometry(json,placement,pads),placement.name+" rendered")
+        qualifiedOutlines.set(placement.name,pads)
       }
       console.log(id,"native pin parity",JSON.stringify(pinAudit))
       await writeFile(resolve(path,"native-pin-parity.json"),JSON.stringify(pinAudit,null,2));result.files.push("native-pin-parity.json")
@@ -389,7 +393,20 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
     })()
     if(engine&&qualifiedPlacements.length){
       let audit:ReturnType<typeof auditQualifiedKicadPads>
-      try{audit=auditQualifiedKicadPads(prepared.pcbText,json,engine.plan,sexprBlocks)}catch(error){
+      try{
+        audit=auditQualifiedKicadPads(prepared.pcbText,json,engine.plan,sexprBlocks)
+        const outlines=engine.plan.placements.filter(p=>engine.plan.qualifiedChips?.includes(p.name)).map(placement=>{
+          const pads=qualifiedOutlines.get(placement.name)
+          if(!pads)throw Error("Missing audited copper outline "+placement.name)
+          return {ref:placement.name,lcsc:placement.lcsc,...auditImportedKicadOutlines(prepared.pcbText,[placement],pads)}
+        })
+        if(!outlines.length||outlines.length!==qualifiedOutlines.size)throw Error("Incomplete qualified outline coverage")
+        const report={matched:outlines.reduce((n,p)=>n+p.matched,0),expected:outlines.reduce((n,p)=>n+p.expected,0),issues:outlines.flatMap(p=>p.issues),orderReady:false,components:outlines}
+        await writeFile(resolve(path,"qualified-copper-outline-parity.json"),JSON.stringify(report,null,2))
+        result.files.push("qualified-copper-outline-parity.json")
+        requireCompleteCopperOutline(report,"serialized KiCad")
+        console.log(id,"qualified copper outline parity",JSON.stringify(report))
+      }catch(error){
         // Diagnostic only: never write this as a manufacturable PCB on failure.
         await writeFile(resolve(path,"qualified-unverified-pcb.txt"),prepared.pcbText)
         throw error
