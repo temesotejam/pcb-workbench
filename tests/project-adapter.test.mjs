@@ -344,3 +344,13 @@ test("exact documented five-pin IC supports auto, complete manual and mixed revi
     assert.throws(()=>projectToCircuitPlan(via,catalog,opts),/outside review profile/);
   }
 });
+
+test("unqualified eight-pin catalog draft cannot enter any manufacturing mode",()=>{
+  const p={schemaVersion:1,name:"Eight pin draft",board:{width:40,height:30},components:[{
+    ref:"U1",lcsc:"C5423",schematic:{x:0,y:0,rotation:0},pcb:{x:0,y:0,rotation:0}
+  }],nets:[]};
+  const before=JSON.stringify(p);
+  assert.throws(()=>projectToCircuitPlan(p,catalog),/Draft-only/);
+  assert.throws(()=>projectToCircuitPlan(p,catalog,{allowManual:true,allowZones:true,allowQualifiedAuto:true,allowQualifiedManual:true}),/no qualified/);
+  assert.equal(JSON.stringify(p),before);
+});

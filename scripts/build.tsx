@@ -279,7 +279,7 @@ for(const p of catalog.parts){
     // All other numbered parts retain reference-only geometry, never route targets.
     try{
       const exact=await jlcpcbFootprintResolver(p.lcsc)
-      const pads=normalizeFootprint(exact.footprintCircuitJson,p.pinCount)
+      const pads=normalizeFootprint(exact.footprintCircuitJson,p.pinCount,{allowPill:!qualifiedManualDraftPart(p)})
       parts[p.lcsc]=qualifiedManualDraftPart(p)?{pads,source:"exact LCSC footprint resolver",geometryReviewed:false}:{pads:[],previewPads:pads,source:"exact LCSC footprint resolver",geometryReviewed:false,error:"Draft-only part; physical pin mapping not qualified"}
     }catch(e){console.warn("Draft preview unavailable for",p.lcsc,String(e));parts[p.lcsc]={pads:[],error:"Draft-only part; exact numbered pad preview unavailable"}}
     continue

@@ -1,6 +1,6 @@
-// Strict subset of exact imported Circuit JSON: numbered rectangular or circular top SMD pads.
+// Strict subset of exact imported Circuit JSON: numbered rectangular or circular top SMD pads; pill pads only for reference previews.
  // Unsupported or ambiguous data must never become fabricated pad geometry.
-export function normalizeFootprint(elements,expectedPins=2){
+export function normalizeFootprint(elements,expectedPins=2,{allowPill=false}={}){
   if(!Number.isInteger(expectedPins)||expectedPins<2||expectedPins>16)throw new Error("Unsupported expected pin count");
   if(!Array.isArray(elements))throw new Error("Invalid footprint elements");
   const physical=elements.filter(e=>e.type==="pcb_smtpad"||e.type==="pcb_plated_hole"||e.type==="pcb_hole");
@@ -16,6 +16,10 @@ export function normalizeFootprint(elements,expectedPins=2){
         p.rotation=e.ccw_rotation;
       }
       return {...p,width:e.width,height:e.height};
+    }
+    if(allowPill&&e.shape==="pill"){
+      if(![e.width,e.height,e.radius].every(n=>Number.isFinite(n)&&n>0)||e.radius>Math.min(e.width,e.height)/2+1e-8||!(e.ccw_rotation===undefined||Number.isFinite(e.ccw_rotation)))throw new Error("Invalid pill pad dimensions or rotation");
+      return {...p,width:e.width,height:e.height,radius:e.radius,rotation:e.ccw_rotation??0};
     }
     if(e.shape==="circle"&&Number.isFinite(e.radius)&&e.radius>0)return {...p,radius:e.radius};
     throw new Error("Unsupported pad shape: "+e.shape);
@@ -40,7 +44,7 @@ export function pcbPadLinks(project,footprints,renderedRoutes=[],previewPinsByRe
   for(const [ref,pins] of previewPinsByRef){
     const component=byRef.get(ref);
     if(!component)continue;
-    const pads=completePinPads(footprints?.parts?.[component.lcsc]?.previewPads,pins);
+    const pads=completePinPads(footprints?.parts?.[component.lcsc]?.previewPads,pins,true);
     if(pads)previewByRef.set(ref,new Map(pads.map(p=>[p.pin,p])));
   }
   const byNet=new Map();
@@ -82,18 +86,19 @@ export function pcbPadLinks(project,footprints,renderedRoutes=[],previewPinsByRe
 }
 
 // Require a complete and unambiguous pin set before drawing reference links.
-export function completePinPads(raw,pins){
+export function completePinPads(raw,pins,allowPill=false){
   const allowed=new Set(pins);
   const good=p=>p&&allowed.has(p.pin)&&[p.x,p.y,p.rotation].every(Number.isFinite)&&(
     (p.shape==="circle"&&Number.isFinite(p.radius)&&p.radius>0)||
-    (["rect","rotated_rect"].includes(p.shape)&&[p.width,p.height].every(n=>Number.isFinite(n)&&n>0)));
+    (["rect","rotated_rect"].includes(p.shape)&&[p.width,p.height].every(n=>Number.isFinite(n)&&n>0))||
+    (allowPill&&p.shape==="pill"&&[p.width,p.height,p.radius].every(n=>Number.isFinite(n)&&n>0)&&p.radius<=Math.min(p.width,p.height)/2+1e-8));
   const complete=Array.isArray(raw)&&raw.length===pins.length&&raw.every(good)&&new Set(raw.map(p=>p.pin)).size===pins.length;
   return complete?raw:null;
 }
 
 // Read-only logical/physical pin correspondence. Never promotes preview geometry to routable pads.
 export function inspectPinGeometry(component,pins,nets,footprint,designOnly){
-  const pads=completePinPads(designOnly?footprint?.previewPads:footprint?.pads,pins);
+  const pads=completePinPads(designOnly?footprint?.previewPads:footprint?.pads,pins,designOnly);
   const byPin=new Map((pads??[]).map(p=>[p.pin,p]));
   const byNet=new Map();
   for(const net of nets)for(const p of net.pins)if(p.ref===component.ref)byNet.set(p.pin,net.name);
@@ -102,6 +107,6 @@ export function inspectPinGeometry(component,pins,nets,footprint,designOnly){
     if(!pad)return {pin,net,status:"unavailable"};
     const point=padPoint(component.pcb,pad);
     return {pin,net,status:designOnly?"preview-only":"imported",local:{x:pad.x,y:pad.y},board:{x:point.x,y:-point.y},rotation:((component.pcb.rotation+pad.rotation)%360+360)%360,
-      shape:pad.shape,...(pad.shape==="circle"?{diameter:2*pad.radius}:{width:pad.width,height:pad.height})};
+      shape:pad.shape,...(pad.shape==="circle"?{diameter:2*pad.radius}:{width:pad.width,height:pad.height,...(pad.shape==="pill"?{radius:pad.radius}:{})})};
   });
 }

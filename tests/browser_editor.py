@@ -73,6 +73,30 @@ def run():
             page.locator("#new").click()
             assert saved()["components"] == []
             assert not saved().get("routes")
+            page.locator("#part-kind").select_option("ic")
+            page.locator("#part-query").fill("LM358DR")
+            expect(page.locator("#part")).to_have_value("C5423")
+            page.locator("#add-component button").click()
+            expect(page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(8)
+            expect(page.locator('[data-pin-inspector="U1"] [data-inspection-pin="4"]')).to_contain_text("Pin 4 V_N")
+            expect(page.locator('[data-pin-inspector="U1"] [data-inspection-pin="8"]')).to_contain_text("Pin 8 V_P")
+            lm_geometry = json.loads((ROOT / "dist" / "footprint-preview.json").read_text())["parts"]["C5423"]
+            assert lm_geometry["pads"] == []
+            assert len(lm_geometry["previewPads"]) == 8
+            pill_pads = [p for p in lm_geometry["previewPads"] if p["shape"] == "pill"]
+            assert pill_pads, "actual LM358DR import should contain pill pads"
+            expect(page.locator('#pcb-view [data-ref="U1"] [data-preview-pad]')).to_have_count(8)
+            for pad in pill_pads:
+                actual_pad = page.locator(f'#pcb-view [data-ref="U1"] [data-preview-pad="{pad["pin"]}"]')
+                assert abs(float(actual_pad.get_attribute("rx")) - pad["radius"]) < 1e-8
+                assert abs(float(actual_pad.get_attribute("ry")) - pad["radius"]) < 1e-8
+            expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
+            lm_project = saved()
+            page.reload()
+            expect(page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(8)
+            assert saved() == lm_project
+            page.locator("#new").click()
+            assert saved()["components"] == []
             page.locator("#part-kind").select_option("")
             page.locator("#part-query").fill("C8545")
             expect(page.locator("#part")).to_have_value("C8545")

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {normalizeFootprint,padPoint,pcbPadLinks,inspectPinGeometry} from "../site/footprint-preview.js";
+import {normalizeFootprint,padPoint,pcbPadLinks,inspectPinGeometry,completePinPads} from "../site/footprint-preview.js";
 const pad=(pin,x,extra={})=>({type:"pcb_smtpad",layer:"top",shape:"rect",x,y:.2,width:.7,height:.8,port_hints:[pin],...extra});
 test("preserve exact rectangular and rotated pad geometry",()=>{
  const p=normalizeFootprint([pad("pin2",1,{shape:"rotated_rect",ccw_rotation:30}),pad("1",-1)]);
@@ -97,4 +97,23 @@ test("explicit reference links use complete numbered preview pads and never acce
  for(const bad of [[],previewPads.slice(0,2),[previewPads[0],previewPads[0],previewPads[2]],previewPads.map(p=>({...p,width:0}))]){
    assert.deepEqual(pcbPadLinks(project,{parts:{...f.parts,C8545:{pads:[],previewPads:bad}}},[],policy),[]);
  }
+});
+
+test("pill pad import is opt-in for reference display and never qualifies route geometry",()=>{
+  const raw=[pad("1",-1,{shape:"pill",width:1.2,height:.6,radius:.3,ccw_rotation:30}),pad("2",1)];
+  assert.throws(()=>normalizeFootprint(raw),/Unsupported pad shape/);
+  const previewPads=normalizeFootprint(raw,2,{allowPill:true});
+  assert.deepEqual(previewPads[0],{pin:"1",x:-1,y:.2,shape:"pill",rotation:30,width:1.2,height:.6,radius:.3});
+  assert.equal(completePinPads(previewPads,["1","2"]),null);
+  assert.deepEqual(completePinPads(previewPads,["1","2"],true),previewPads);
+  const component={ref:"U1",lcsc:"C1",pcb:{x:3,y:4,rotation:90}};
+  const rows=inspectPinGeometry(component,["1","2"],[],{previewPads,pads:[]},true);
+  assert.equal(rows[0].status,"preview-only");assert.equal(rows[0].rotation,120);assert.equal(rows[0].radius,.3);
+  assert.equal(inspectPinGeometry(component,["1","2"],[],{pads:previewPads},false)[0].status,"unavailable");
+  for(const patch of [{radius:0},{radius:.31},{radius:undefined},{width:0},{ccw_rotation:NaN},{layer:"bottom"}])
+    assert.throws(()=>normalizeFootprint([{...raw[0],...patch},raw[1]],2,{allowPill:true}));
+  const pins=[{ref:"U1",pin:"1"},{ref:"U1",pin:"2"}];
+  const project={components:[component],nets:[{name:"N",pins}]};
+  const links=pcbPadLinks(project,{parts:{C1:{pads:[],previewPads}}},[],new Map([["U1",["1","2"]]]));
+  assert.equal(links.length,1);assert.equal(links[0].preview,true);
 });

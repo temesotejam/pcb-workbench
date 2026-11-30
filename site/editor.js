@@ -84,7 +84,7 @@ function render(){
   const missing=[],previewOnly=[],qualifiedDraft=[],editorOnly=[];
   for(const c of project.components){
     const part=catalog.parts.find(p=>p.lcsc===c.lcsc),spec=designPartSpec(part),geometry=footprints?.parts?.[c.lcsc];
-    if(!canDraftRoute(part)&&completePinPads(geometry?.previewPads,spec.pins))previewOnly.push(c.ref);
+    if(!canDraftRoute(part)&&completePinPads(geometry?.previewPads,spec.pins,true))previewOnly.push(c.ref);
     else if(!canDraftRoute(part)||!completePinPads(geometry?.pads,spec.pins))missing.push(c.ref);
     else if(spec.designOnly)(qualifiedManualManufacturingPart(part)?qualifiedDraft:editorOnly).push(c.ref);
   }
