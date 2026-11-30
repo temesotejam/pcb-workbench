@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {auditImportedKicadOutlines} from "../scripts/imported-kicad-outlines.js";
+import {auditImportedKicadOutlines,requireCompleteCopperOutline} from "../scripts/imported-kicad-outlines.js";
 
 const p={name:"U1",pcbX:3,pcbY:4,pcbRotation:90};
 const pads=[
@@ -43,5 +43,14 @@ test("unchanged centers are insufficient; corrupt and ambiguous serialized coppe
     assert.ok(result.matched<result.expected);
     assert.ok(result.issues.length);
     assert.equal(result.orderReady,false);
+  }
+});
+
+test("qualified outline gate blocks incomplete or malformed evidence before export",()=>{
+  const good=auditImportedKicadOutlines(pcb,[p],pads);
+  assert.equal(requireCompleteCopperOutline(good,"U1"),good);
+  for(const report of [null,{...good,expected:0,matched:0},{...good,matched:2},{...good,issues:[{ref:"U1:1"}]},
+    {...good,issues:undefined},{...good,orderReady:true},auditImportedKicadOutlines(pcb.replace("size 1.2 .5","size 1.1 .5"),[p],pads)]){
+    assert.throws(()=>requireCompleteCopperOutline(report,"U1"),/Qualified copper outline parity failed U1/);
   }
 });
