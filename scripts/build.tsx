@@ -14,7 +14,7 @@ import { normalizeFootprint } from "../site/footprint-preview.js"
 import { designPartSpec } from "../site/project-model.js"
 import { verifyNumberedPlacement } from "../library/numbered-chip.js"
 import { qualifiedManualDraftPart } from "../site/pin-functions.js"
-import { scopedFootprintPlacements, qualifiedFootprintId, relativeQualifiedPadAngles, auditQualifiedKicadPads, snapTargetForWireEndpoint, setQualifiedValue, verifyQualifiedRoutingProfile, qualifiedFabricationRuleInput, verifyQualifiedFabricationRule } from "./qualified-kicad.js"
+import { scopedFootprintPlacements, qualifiedFootprintId, relativeQualifiedPadAngles, auditQualifiedKicadPads, snapTargetForWireEndpoint, setQualifiedValue, verifyQualifiedRoutingProfile, qualifiedFabricationRuleInput, verifyQualifiedFabricationRule, qualifiedMixedClearance } from "./qualified-kicad.js"
 import { injectManualRoutes, verifyKicadManualSegments } from "./manual-route-export.js"
 import { splitManualProject, prepareMixedRouting, mixedManualSegmentBlocks } from "./mixed-route-export.js"
 import { buildMixedAutorouterInput } from "./autorouter-input.js"
@@ -328,7 +328,7 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
       if(mixed){
         const {unrouted,retained}=obstacleMode?{unrouted:json,retained:[]}:prepareMixedRouting(json,mixed.automaticNets,engine.aliases)
         const expectedPinsByRef=new Map(plan.manualProject.components.map((c:any)=>[c.ref,designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc))!.pins]))
-        const routingInput=buildMixedAutorouterInput(plan.manualProject,{parts},unrouted,{expectedPinsByRef})
+        const routingInput={...buildMixedAutorouterInput(plan.manualProject,{parts},unrouted,{expectedPinsByRef}),...(plan.qualifiedChips?.length?{minCopperClearance:qualifiedMixedClearance(plan)}:{})}
         await writeFile(resolve(path,"autorouter-input.json"),JSON.stringify(routingInput,null,2));result.files.push("autorouter-input.json")
         if(obstacleMode){
           const {AutoroutingPipelineSolver}=await import("pcbwb-capacity-autorouter")

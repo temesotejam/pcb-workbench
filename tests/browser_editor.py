@@ -51,7 +51,7 @@ def run():
             assert len(ic_geometry["pads"]) == 5
             expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(5)
             expect(page.locator('#pcb-view [data-ref="U1"] [data-preview-pad]')).to_have_count(0)
-            expect(page.locator("#footprint-status")).to_contain_text("全ネット手動配線の製造試験候補")
+            expect(page.locator("#footprint-status")).to_contain_text("未配線2端子ネットの自動補完は製造試験候補")
             place("U1", "schematic", -10)
             place("U1", "pcb", -10)
             page.locator("#add-component button").click()
@@ -69,7 +69,7 @@ def run():
             expect(page.locator("#routes")).to_contain_text("U1:4")
             expect(page.locator("#routes")).to_contain_text("U2:2")
             assert saved() == ic_project
-            expect(page.locator("#diagnostics")).to_contain_text("混在配線・銅箔ゾーン・発注は不可")
+            expect(page.locator("#diagnostics")).to_contain_text("部分配線ネット・銅箔ゾーン・発注は不可")
             page.locator("#new").click()
             assert saved()["components"] == []
             assert not saved().get("routes")

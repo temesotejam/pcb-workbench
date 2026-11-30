@@ -1,7 +1,13 @@
 // Conservative draft adapter for the pinned MIT capacity-autorouter.
 // Sequential untouched two-terminal top-pad nets; opt-in audited through-vias.
 import {copperObstacles} from "./autorouter-input.js";
-const clearance=.2, edge=.5, eps=1e-6;
+const edge=.5, eps=1e-6;
+// Internal audit profile, not a third-party solver parameter.
+function copperClearance(input){
+  const value=input.minCopperClearance===undefined ? .2 : input.minCopperClearance;
+  if(!Number.isFinite(value)||value<.2||value>1)fail("invalid copper clearance profile");
+  return value;
+}
 const near=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)<=eps;
 const fail=m=>{throw new Error("Obstacle router: "+m)};
 function rectangle(o){
@@ -22,15 +28,18 @@ function hits(a,b,o,pad){
   return true;
 }
 export function topSolverInput(input){
+  const clearance=copperClearance(input);
+  const {minCopperClearance,...solverInput}=input;
   if(input.connections.length!==1||input.connections[0].pointsToConnect.length!==2||input.connections[0].pointsToConnect.some(p=>p.layer!=="top"))fail("requires one untouched two-terminal top net");
   const bounds={minX:input.bounds.minX+edge,maxX:input.bounds.maxX-edge,minY:input.bounds.minY+edge,maxY:input.bounds.maxY-edge};
   if(bounds.minX>=bounds.maxX||bounds.minY>=bounds.maxY)fail("board too small");
   const name=input.connections[0].name;
   const obstacles=input.obstacles.filter(o=>o.layers.includes("top")).map(rectangle);
   // Additional clearance reserve for non-net obstacles; the solver may apply its own rules.
-  return structuredClone({...input,layerCount:1,bounds,obstacles:obstacles.map(o=>({...o,layers:["top"],width:o.width+(o.connectedTo.includes(name)?0:2*clearance),height:o.height+(o.connectedTo.includes(name)?0:2*clearance)}))});
+  return structuredClone({...solverInput,layerCount:1,bounds,obstacles:obstacles.map(o=>({...o,layers:["top"],width:o.width+(o.connectedTo.includes(name)?0:2*clearance),height:o.height+(o.connectedTo.includes(name)?0:2*clearance)}))});
 }
 export function validateTopResult(input,output){
+  const clearance=copperClearance(input);
   const prepared=topSolverInput(input),connection=input.connections[0], [a,b]=connection.pointsToConnect;
   const traces=output?.traces;
   if(!Array.isArray(traces)||traces.length!==1||traces[0].type!=="pcb_trace")fail("expected exactly one trace");
@@ -109,6 +118,7 @@ export function solveTopCandidates(input,Solver){
 // Opt-in two-layer candidate: explicit review-only through-via profile.
 const viaProfile=Object.freeze({diameter:.6,drill:.3});
 export function twoLayerSolverInput(input){
+  const clearance=copperClearance(input);
   const prepared=topSolverInput(input);
   if(input.layerCount!==2)fail("requires exactly two copper layers");
   if(input.obstacles.some(o=>!Array.isArray(o.layers)||!o.layers.length||o.layers.some(l=>!["top","bottom"].includes(l))))fail("unknown obstacle layer");
@@ -117,6 +127,7 @@ export function twoLayerSolverInput(input){
     obstacles:input.obstacles.map(rectangle).map(o=>({...o,width:o.width+(o.connectedTo.includes(name)?0:2*clearance),height:o.height+(o.connectedTo.includes(name)?0:2*clearance)}))});
 }
 export function validateTwoLayerResult(input,output){
+  const clearance=copperClearance(input);
   const prepared=twoLayerSolverInput(input),connection=input.connections[0],[a,b]=connection.pointsToConnect;
   if(!Array.isArray(output?.traces)||output.traces.length!==1||output.traces[0].type!=="pcb_trace")fail("expected exactly one trace");
   let route=output.traces[0].route;

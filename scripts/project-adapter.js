@@ -41,12 +41,10 @@ export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZon
       restrictedManual=true;
     }
   }
-  // Exact five-pin IC: admit fully explicit manual copper only. Mixed routing
-  // and zones still cannot inherit the MOSFET path, even if routes touch only passives.
+  // Exact five-pin IC may use the complete-net mixed routing path.
+  // Zones remain blocked until independently qualified.
   if(restrictedManual&&project.zones?.length)
     throw new Error("Qualified auto-only/fully-manual IC does not support zones");
-  if(restrictedManual&&project.routes?.length&&splitManualProject(project).automaticNets.length)
-    throw new Error("Qualified auto-only/fully-manual IC does not support mixed routing");
   // Qualified zone designs must contain explicit manual copper. Whole-net
   // mixed routing must finish and pass exact copper parity before KiCad fill;
   // zones never act as a substitute for routed connectivity.
