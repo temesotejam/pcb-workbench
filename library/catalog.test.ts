@@ -15,7 +15,8 @@ test("wrong supplier number rejected",()=>expect(()=>assertSourceParity([{...sou
 test("missing physical pads rejected",()=>expect(()=>assertSourceParity([source,pcb],p())).toThrow())
 
 import { probeNumberedChip } from "../scripts/probe-numbered-chip"
-import { numberedChipProps, verifyNumberedPlacement } from "./numbered-chip.js"
+import { numberedChipProps, verifyNumberedPlacement, qualifiedAutoChipProps } from "./numbered-chip.js"
+import { qualifiedManualDraftPart } from "../site/pin-functions.js"
 
 test("numbered chip probe rejects unsupported parts and preserves exact supplier identity",()=>{
   const p=part("C8545")
