@@ -246,6 +246,46 @@
           "5": "VCC"
         }
       }
+    },
+    {
+      "lcsc": "C5423",
+      "manufacturer": "Texas Instruments",
+      "manufacturerPart": "LM358DR",
+      "kind": "ic",
+      "value": "LM358",
+      "package": "SOIC-8",
+      "tier": "Extended",
+      "description": "Dual operational amplifier; documented numbered pinout, logical design only",
+      "assembly": "smd",
+      "footprint": "jlcpcb:C5423",
+      "officialUrl": "https://jlcpcb.com/partdetail/C5423",
+      "identityChecked": "2026-11-30",
+      "stock": null,
+      "priceUsd": null,
+      "availabilityChecked": null,
+      "geometryReviewed": false,
+      "datasheetReviewed": false,
+      "designOnly": true,
+      "pinCount": 8,
+      "pinoutEvidence": {
+        "manufacturer": "Texas Instruments",
+        "manufacturerPart": "LM358DR",
+        "lcsc": "C5423",
+        "package": "SOIC-8",
+        "datasheetUrl": "https://www.ti.com/lit/ds/symlink/lm358.pdf",
+        "orderingUrl": "https://www.ti.com/product/LM358/part-details/LM358DR",
+        "reference": "SLOS068AB p. 3 Figure 4-1 / Table 4-1, D package",
+        "pins": {
+          "1": "OUT1",
+          "2": "IN1_N",
+          "3": "IN1_P",
+          "4": "V_N",
+          "5": "IN2_P",
+          "6": "IN2_N",
+          "7": "OUT2",
+          "8": "V_P"
+        }
+      }
     }
   ]
 }
