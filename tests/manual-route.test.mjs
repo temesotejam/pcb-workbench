@@ -545,3 +545,31 @@ test("shared visibility search detours a blocked bottom crossing without changin
   assert.equal(boundedVisibilityPoints(a,b,[{...obstacles[0],height:30}],bounds,.2,.22),null);
   assert.equal(boundedVisibilityPoints(a,b,Array(129).fill(obstacles[0]),bounds,.2,.22),null);
 });
+
+import {validateTopResult,validateTwoLayerResult} from "../scripts/obstacle-solver.js";
+test("experimental oriented copper envelopes preserve clearance without AABB overblocking",()=>{
+
+  const input={layerCount:2,minTraceWidth:.2,minCopperClearance:.22,experimentalFastPaths:true,bounds:{minX:-8,maxX:8,minY:-8,maxY:8},connections:[{name:"N",pointsToConnect:[{x:-3,y:-1,layer:"top"},{x:1,y:3,layer:"top"}]}],obstacles:[{type:"rect",center:{x:0,y:0},width:5,height:.3,ccwRotationDegrees:45,layers:["top"],connectedTo:[]}]};
+  const before=JSON.stringify(input);
+  const output=i=>({traces:[{type:"pcb_trace",route:i.connections[0].pointsToConnect.map(p=>({...p,route_type:"wire",width:.2}))}]});
+  assert.equal(tryAuditedTopPath(input).segments,1);
+  assert.equal(validateTwoLayerResult(input,output(input)).segments,1);
+  assert.throws(()=>validateTopResult({...input,experimentalFastPaths:false},output(input)),/copper clearance/);
+  assert.equal(topSolverInput(input).obstacles[0].ccwRotationDegrees,0);
+  const cross={...input,connections:[{name:"N",pointsToConnect:[{x:-3,y:3,layer:"top"},{x:3,y:-3,layer:"top"}]}]};
+  for(const fn of [validateTopResult,validateTwoLayerResult])assert.throws(()=>fn(cross,output(cross)),/copper clearance/);
+  assert.ok(tryAuditedVisibilityPath(cross)?.segments>=2);
+  // Parallel wires at a distance below/above the required rectangle+trace margin.
+  for(const angle of [15,45,90,135,-30]){
+    const a=angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+    for(const [offset,safe] of [[.46,false],[.49,true]]){
+      const p=x=>({x:x*c-offset*s,y:x*s+offset*c,layer:"top"});
+      const v={...input,obstacles:[{...input.obstacles[0],ccwRotationDegrees:angle}],connections:[{name:"N",pointsToConnect:[p(-3),p(3)]}]};
+      for(const fn of [validateTopResult,validateTwoLayerResult]){
+        if(safe)assert.equal(fn(v,output(v)).segments,1);
+        else assert.throws(()=>fn(v,output(v)),/copper clearance/);
+      }
+    }
+  }
+  assert.equal(JSON.stringify(input),before);
+});
