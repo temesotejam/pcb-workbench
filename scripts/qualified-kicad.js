@@ -179,6 +179,8 @@ const icPlanningClearance=0.30, icFabricationClearance=0.22;
 function hasFinePitchIC(plan){
   return Boolean(plan?.qualifiedChips?.length&&plan.placements?.some(p=>p.lcsc==="C23654"&&plan.qualifiedChips.includes(p.name)));
 }
+// Match the independent copper rule in the conservative mixed-route audit.
+export function qualifiedMixedClearance(plan){return hasFinePitchIC(plan)?icFabricationClearance:.2;}
 export function qualifiedAutoRoutingProps(plan){
   if(!plan.qualifiedChips?.length)return {};
   return {minViaPadDiameter:0.6,minViaHoleDiameter:0.3,minTraceToPadEdgeClearance:hasFinePitchIC(plan)?icPlanningClearance:0.2};
