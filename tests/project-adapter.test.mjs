@@ -264,3 +264,9 @@ test("qualified manual two-layer and whole-net mixed routing is opt-in and immut
   viaZoned.routes[0].waypoints[0].via.drill=.2;
   assert.throws(()=>projectToCircuitPlan(viaZoned,catalog,{...opts,allowZones:true}),/outside review profile/);
 });
+
+test("documented five-pin IC does not inherit MOSFET manufacturing qualification",()=>{
+  const p={schemaVersion:1,name:"IC probe",board:{width:30,height:20},components:[1,2].map((i)=>({ref:"U"+i,lcsc:"C23654",pcb:{x:i===1?-5:5,y:0,rotation:0},schematic:{x:i===1?-5:5,y:0,rotation:0}})),nets:[1,2,3,4,5].map(i=>({name:"N"+i,pins:[{ref:"U1",pin:String(i)},{ref:"U2",pin:String(i)}]}))};
+  assert.throws(()=>projectToCircuitPlan(p,catalog),/Draft-only/);
+  assert.throws(()=>projectToCircuitPlan(p,catalog,{allowQualifiedAuto:true,allowQualifiedManual:true,allowManual:true,allowZones:true}),/no qualified/);
+});
