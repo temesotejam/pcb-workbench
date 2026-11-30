@@ -186,3 +186,28 @@ test("qualified MOSFET permits immutable manual drafts, not release; unknown ide
   assert.throws(()=>edit(q,{type:"place",view:"pcb",ref:"Q1",x:1,y:0,rotation:0}),/Delete attached routes/);
   assert.deepEqual(edit(q,{type:"remove-route",id:"T1"}).routes,[]);
 });
+
+import {documentedPinFunctions,pinDisplay} from "../site/pin-functions.js";
+test("five-pin IC supports exact logical creation, pin assignment and roundtrip, not routing",()=>{
+  const part=catalog.parts.find(p=>p.lcsc==="C23654");
+  assert.equal(searchDesignParts(catalog,"SN74LVC1G125","ic")[0].lcsc,"C23654");
+  assert.deepEqual(documentedPinFunctions(part),{"1":"OE_N","2":"A","3":"GND","4":"Y","5":"VCC"});
+  assert.equal(pinDisplay(part,"1"),"1 OE_N");assert.equal(canDraftRoute(part),false);
+  let p=createProject("IC pair");
+  for(let i=0;i<2;i++)p=edit(p,{type:"add-component",lcsc:"C23654"});
+  assert.deepEqual(p.components.map(c=>c.ref),["U1","U2"]);
+  for(let i=1;i<=5;i++){
+    const name="N"+i;p=edit(p,{type:"add-net",name});
+    for(const ref of ["U1","U2"])p=edit(p,{type:"assign-pin",ref,pin:String(i),name});
+  }
+  const logical=exportLogicalNetlist(p,catalog);
+  assert.equal(logical.components[0].pins.length,5);
+  assert.deepEqual(exportLogicalNetlist(importLogicalNetlist(logical,catalog),catalog),logical);
+  assert.deepEqual(validateProject(JSON.parse(JSON.stringify(p)),catalog),p);
+  assert.throws(()=>edit(p,{type:"assign-pin",ref:"U1",pin:"6",name:"N1"}),/pin/i);
+  assert.throws(()=>validateProject({...p,routes:[{id:"T1",net:"N1",layer:"top",width:.25,from:{ref:"U1",pin:"1"},to:{ref:"U2",pin:"1"},waypoints:[]}]},catalog),/Draft-only/);
+  assert.equal(inspectProject(p,catalog).orderReady,false);
+  const removed=edit(p,{type:"remove-component",ref:"U1"});
+  assert.ok(removed.nets.every(n=>n.pins.length===1&&n.pins[0].ref==="U2"));
+  assert.equal(p.components.length,2);
+});
