@@ -43,3 +43,12 @@ test("real exact numbered SMD chip renders two distinct layouts without manufact
   expect(report.reports.map(r=>[r.components,r.pins,r.importedPadCenters])).toEqual([[2,6,6],[2,6,6]])
   console.log("numbered chip probe",JSON.stringify(report))
 },120000)
+
+test("exact TI five-pin buffer resolves two structural layouts without manufacturing",async()=>{
+  const p=part("C23654");
+  expect(numberedChipProps(p)).toEqual({footprint:"jlcpcb:C23654",supplierPartNumbers:{jlcpcb:["C23654"]},pinLabels:{pin1:"P1",pin2:"P2",pin3:"P3",pin4:"P4",pin5:"P5"}})
+  const report=await probeNumberedChip("C23654")
+  expect(report.orderReady).toBe(false)
+  expect(report.reports.map(r=>[r.components,r.pins,r.importedPadCenters])).toEqual([[2,10,10],[2,10,10]])
+  console.log("five-pin IC probe",JSON.stringify(report))
+},120000)
