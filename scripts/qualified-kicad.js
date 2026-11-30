@@ -172,14 +172,30 @@ export function setQualifiedValue(block,value){
   if([...block.matchAll(property)].length!==1)throw Error("Qualified KiCad: expected one Value property");
   return block.replace(property,()=>'(property "Value" "'+value.replace(/\\/g,"\\\\").replace(/"/g,'\\"')+'"');
 }
-// Review-only routing profile; independent KiCad DRC remains mandatory.
+// Keep the exact IC routing target separate from the independently checked
+// fabrication rule. The converter otherwise copies the planning target into
+// the KiCad default net class. Preserve the last actual 0.22 mm DRC rule.
+const icPlanningClearance=0.30, icFabricationClearance=0.22;
+function hasFinePitchIC(plan){
+  return Boolean(plan?.qualifiedChips?.length&&plan.placements?.some(p=>p.lcsc==="C23654"&&plan.qualifiedChips.includes(p.name)));
+}
 export function qualifiedAutoRoutingProps(plan){
   if(!plan.qualifiedChips?.length)return {};
-  // The fine-pitch C23654 cascade coupon measured 0.1993 mm at a
-  // nominal 0.2 mm routing target in KiCad 10. Keep a 20 um planning
-  // margin for this exact automatic candidate; never relax final DRC.
-  const finePitch=plan.placements?.some(p=>p.lcsc==="C23654"&&plan.qualifiedChips.includes(p.name));
-  return {minViaPadDiameter:0.6,minViaHoleDiameter:0.3,minTraceToPadEdgeClearance:finePitch?0.22:0.2};
+  return {minViaPadDiameter:0.6,minViaHoleDiameter:0.3,minTraceToPadEdgeClearance:hasFinePitchIC(plan)?icPlanningClearance:0.2};
+}
+// Only the project-settings converter receives this shallow copy. Copper,
+// original Circuit JSON, routing metadata and the PCB converter are untouched.
+export function qualifiedFabricationRuleInput(json,plan){
+  if(!hasFinePitchIC(plan))return json;
+  verifyQualifiedRoutingProfile(json,plan);
+  return json.map(e=>e.type==="pcb_board"?{...e,min_trace_to_pad_edge_clearance:icFabricationClearance}:e);
+}
+export function verifyQualifiedFabricationRule(projectText,plan){
+  if(!hasFinePitchIC(plan))return null;
+  const classes=JSON.parse(projectText)?.net_settings?.classes;
+  if(!Array.isArray(classes)||classes.length!==1||classes[0]?.name!=="Default"||classes[0].clearance!==icFabricationClearance)
+    throw Error("Qualified IC: unexpected independent KiCad clearance rule");
+  return {planningClearanceMm:icPlanningClearance,fabricationClearanceMm:icFabricationClearance,orderReady:false};
 }
 export function verifyQualifiedRoutingProfile(json,plan){
   if(!plan.qualifiedChips?.length)return null;
