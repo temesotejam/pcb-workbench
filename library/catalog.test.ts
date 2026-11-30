@@ -71,11 +71,24 @@ test("exact eight-pin LM358DR resolves two structural layouts without manufactur
   expect(Object.keys(numberedChipProps(p).pinLabels)).toEqual(Array.from({length:8},(_,i)=>"pin"+(i+1)));
   expect(qualifiedManualDraftPart(p)).toBe(false);
   expect(()=>qualifiedAutoChipProps(p)).toThrow(/no qualified/);
-  const report=await probeNumberedChip("C5423");
+  const report=await probeNumberedChip("C5423",{route:true});
   expect(report.orderReady).toBe(false);
   expect(report.reports.map(r=>[r.components,r.pins,r.importedPadCenters])).toEqual([[2,16,16],[2,16,16]]);
   for(const layout of report.reports){
     expect(layout.obstacleProbe).toEqual({padObstacles:16,automaticNets:7,ownedPadObstacles:14,orderReady:false});
+    const routing=layout.routingProbe!;
+    expect(routing.requested).toBe(8);
+    expect(routing.padObstacles).toBe(16);
+    expect(routing.orderReady).toBe(false);
+    if(routing.error===null){
+      expect(routing.accepted).toBe(8);
+      expect(routing.segments).toBeGreaterThanOrEqual(8);
+    }else{
+      expect(routing.accepted).toBe(0);
+      expect(routing.segments).toBe(0);
+      expect(routing.vias).toBe(0);
+      expect(routing.error).toMatch(/^Obstacle router:/);
+    }
     expect(layout.importedPadGeometry.expected).toBe(16);
     expect(layout.importedPadGeometry.matched).toBe(16);
     expect(layout.importedPadGeometry.issues).toEqual([]);
@@ -86,7 +99,7 @@ test("exact eight-pin LM358DR resolves two structural layouts without manufactur
     expect(layout.serializedPadGeometry.orderReady).toBe(false);
   }
   console.log("eight-pin IC probe",JSON.stringify(report));
-},120000)
+},180000)
 
 test("numbered pad outline audit accepts equivalent rotations but detects unchanged-center copper corruption",()=>{
   const placement={name:"U1",pcbX:3,pcbY:4,pcbRotation:90};

@@ -53,9 +53,12 @@ export function padObstacle(pad,center,componentRotation,connectedTo=[],{allowPi
 
 // Whole manual nets are excluded from routing. All placed pads remain obstacles;
 // only pads of an automatic connection receive its connectedTo exemption.
-export function buildMixedAutorouterInput(project,footprints,placedJson,{minTraceWidth=.2,expectedPinsByRef=null,allowPill=false}={}){
+export function buildMixedAutorouterInput(project,footprints,placedJson,{minTraceWidth=.2,expectedPinsByRef=null,allowPill=false,allowAutomaticOnly=false}={}){
   const {manual,automaticNets}=splitManualProject(project);
-  if(!manual.routes.length||!automaticNets.length)throw new Error("Mixed input needs manual and automatic nets");
+  if(!automaticNets.length||(!manual.routes.length&&allowAutomaticOnly!==true))throw new Error("Mixed input needs manual and automatic nets");
+  // Explicit automatic-only draft mode: never silently discard existing copper.
+  if(!manual.routes.length&&placedJson.some(e=>["pcb_trace","pcb_via","pcb_copper_pour"].includes(e.type)))
+    throw new Error("Automatic-only routing requires an unrouted placement");
   if(!finitePositive(minTraceWidth)||!finitePositive(project.board.width)||!finitePositive(project.board.height))throw new Error("Invalid routing input dimensions");
   const wanted=new Set(automaticNets),pinNets=new Map();
   for(const n of project.nets)for(const pin of n.pins){
