@@ -64,6 +64,10 @@ def run():
             mixed_zone_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--mixed-zones"], cwd=ROOT))
             for fixture in mixed_zone_cases:
                 cases.append((fixture["id"], json.dumps(fixture["project"]).encode()))
+            for mode in ("--zones", "--mixed-zones"):
+                ic_zone_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-ic-manual-coupons.mjs"), mode], cwd=ROOT))
+                for fixture in ic_zone_cases:
+                    cases.append((fixture["id"], json.dumps(fixture["project"]).encode()))
             for path, source in cases:
                 with submit(source, path) as response:
                     body = response.read()
@@ -106,6 +110,17 @@ def run():
                         if path.startswith("qualified-forced-auto-via-"):
                             assert validation["drillParity"]["platedViaHoles"] >= (2 if path.endswith("-1") else 6)
                             assert validation["drillParity"]["file"] in names
+                        if path.startswith(("qualified-ic-zone-", "qualified-ic-mixed-zone-")):
+                            spec = json.loads(source)["zones"][0]
+                            assert len(validation["zoneParity"]) == 1
+                            actual = validation["zoneParity"][0]
+                            assert actual["net"] == "/" + spec["net"]
+                            assert actual["layer"] == ("F.Cu" if spec["layer"] == "top" else "B.Cu")
+                            assert actual["polygonAreaMm2"] > 1
+                            vias = validation["drillParity"]["platedViaHoles"]
+                            assert vias >= (2 if path.endswith("-2") else 0)
+                            if vias:
+                                assert validation["drillParity"]["file"] in names
                         if path.startswith("qualified-zone-"):
                             spec = json.loads(source)["zones"][0]
                             assert len(validation["zoneParity"]) == 1
