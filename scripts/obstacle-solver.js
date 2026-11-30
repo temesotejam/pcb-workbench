@@ -104,9 +104,20 @@ export function tryAuditedVisibilityPath(input,{twoLayer=false,deadline=Date.now
   if(!Number.isFinite(width)||width<=0||width>5)fail("invalid minimum trace width");
   if(![a.x,a.y,b.x,b.y].every(Number.isFinite)||near(a,b))return null;
   const obstacles=input.obstacles.filter(o=>o.layers.includes("top")&&!o.connectedTo.includes(name)).map(rectangle);
+  const points=boundedVisibilityPoints(a,b,obstacles,prepared.bounds,width,clearance,deadline);
+  if(!points)return null;
+  const output={traces:[{type:"pcb_trace",route:points.map(p=>({route_type:"wire",layer:"top",x:p.x,y:p.y,width}))}]};
+  try{return (twoLayer?validateTwoLayerResult:validateTopResult)(input,output)}
+  catch(error){
+    if(!/^Obstacle router: (copper clearance|board-edge clearance)/.test(error?.message??""))throw error;
+    return null;
+  }
+}
+// Shared conservative graph search for top and bottom copper.
+export function boundedVisibilityPoints(a,b,obstacles,bounds,width,clearance,deadline=Date.now()+30000){
   if(obstacles.length>128)return null;
   const padding=clearance+width/2, margin=.001;
-  const inside=p=>p.x-width/2>=prepared.bounds.minX&&p.x+width/2<=prepared.bounds.maxX&&p.y-width/2>=prepared.bounds.minY&&p.y+width/2<=prepared.bounds.maxY;
+  const inside=p=>p.x-width/2>=bounds.minX&&p.x+width/2<=bounds.maxX&&p.y-width/2>=bounds.minY&&p.y+width/2<=bounds.maxY;
   const free=p=>inside(p)&&!obstacles.some(o=>hits(p,p,o,padding));
   if(!free(a)||!free(b))return null;
   const nodes=[a,b];
@@ -140,13 +151,9 @@ export function tryAuditedVisibilityPath(input,{twoLayer=false,deadline=Date.now
   for(let i=1;i!==-1;i=prev[i])points.push(nodes[i]);
   points.reverse();
   if(points.length>102||Date.now()>deadline)return null;
-  const output={traces:[{type:"pcb_trace",route:points.map(p=>({route_type:"wire",layer:"top",x:p.x,y:p.y,width}))}]};
-  try{return (twoLayer?validateTwoLayerResult:validateTopResult)(input,output)}
-  catch(error){
-    if(!/^Obstacle router: (copper clearance|board-edge clearance)/.test(error?.message??""))throw error;
-    return null;
-  }
+  return points;
 }
+
 // A single AABB around a long diagonal trace can occupy most of a board.
 // Partition the actual capsule into smaller overlapping capsule envelopes.
 // Every point of the original copper is still contained, even at the ends.
@@ -344,18 +351,30 @@ export function tryAuditedViaEscape(input,{deadline=Date.now()+30000}={}){
   pairs.sort((x,y)=>x.cost-y.cost);
   const wire=(p,layer)=>({route_type:"wire",layer,x:p.x,y:p.y,width});
   const via=(p,from_layer,to_layer)=>({route_type:"via",x:p.x,y:p.y,from_layer,to_layer});
+  const audit=(p,q,variant)=>{
+    const path=variant.filter((v,i)=>i===0||!near(v,variant[i-1]));
+    if(path.some((v,i)=>!inside(v,width/2)||(i>0&&!clear(path[i-1],v,bottom,width/2))))return null;
+    const route=[wire(a,"top"),wire(p,"top"),via(p,"top","bottom"),
+      ...path.map(v=>wire(v,"bottom")),via(q,"bottom","top"),wire(q,"top"),wire(b,"top")];
+    try{return validateTwoLayerResult(input,{traces:[{type:"pcb_trace",route}]})}
+    catch(error){
+      if(!/^Obstacle router: (copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge)/.test(error?.message??""))throw error;
+      return null;
+    }
+  };
   for(const {p,q} of pairs){
     if(Date.now()>deadline)return null;
     for(const variant of [[p,q],[p,{x:p.x,y:q.y},q],[p,{x:q.x,y:p.y},q]]){
-      const path=variant.filter((v,i)=>i===0||!near(v,variant[i-1]));
-      if(path.some((v,i)=>!inside(v,width/2)||(i>0&&!clear(path[i-1],v,bottom,width/2))))continue;
-      const route=[wire(a,"top"),wire(p,"top"),via(p,"top","bottom"),
-        ...path.map(v=>wire(v,"bottom")),via(q,"bottom","top"),wire(q,"top"),wire(b,"top")];
-      try{return validateTwoLayerResult(input,{traces:[{type:"pcb_trace",route}]})}
-      catch(error){
-        if(!/^Obstacle router: (copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge)/.test(error?.message??""))throw error;
-      }
+      const result=audit(p,q,variant);
+      if(result)return result;
     }
+  }
+  // If every cheap crossing failed, try at most four distinct escape pairs
+  // with the existing graph search on bottom copper, under the same deadline.
+  for(const {p,q} of pairs.slice(0,4)){
+    if(Date.now()>deadline)return null;
+    const path=boundedVisibilityPoints(p,q,bottom,prepared.bounds,width,clearance,deadline);
+    if(path){const result=audit(p,q,path);if(result)return result}
   }
   return null;
 }
