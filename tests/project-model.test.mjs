@@ -219,7 +219,7 @@ test("five-pin IC supports exact logical creation, pin assignment and manual dra
   assert.equal(p.components.length,2);
 });
 
-import {appendDraftCatalog} from "../library/draft-catalog.js";
+import {appendDraftCatalog,verifyDraftCatalog} from "../library/draft-catalog.js";
 const lmEvidence=JSON.parse(readFileSync(new URL("../library/candidates/lm358dr.json",import.meta.url),"utf8"));
 test("batch catalog import derives unapproved draft fields without changing existing identities",()=>{
   const base={...catalog,parts:catalog.parts.filter(p=>p.lcsc!=="C5423")};
@@ -273,4 +273,34 @@ test("eight-pin IC pair and IC/passive logical designs roundtrip without fabrica
     assert.equal(inspectProject(p,catalog).orderReady,false);
     assert.ok(inspectProject(p,catalog).issues.includes("Draft-only component; manufacturing unsupported: U1"));
   }
+});
+
+test("registered draft manifest parity detects drift without granting fabrication",()=>{
+  const base={...catalog,parts:catalog.parts.filter(p=>p.lcsc!=="C5423")};
+  const before=JSON.stringify(catalog), evidenceBefore=JSON.stringify(lmEvidence);
+  const candidate={...lmEvidence[0],lcsc:"C99999999998",manufacturer:"Synthetic test",manufacturerPart:"CHECK_ONLY",kind:"connector",value:"TEST",pinCount:4};
+  delete candidate.pinoutEvidence;
+  const both=appendDraftCatalog(base,[...lmEvidence,candidate]);
+  const expected={verified:2,lcsc:["C5423","C99999999998"],scope:"draft-manifest-parity-only",orderReady:false};
+  assert.deepEqual(verifyDraftCatalog(both,[...lmEvidence,candidate]),expected);
+  const reversed=JSON.parse(JSON.stringify(both));
+  reversed.parts.reverse();
+  reversed.parts=reversed.parts.map(p=>Object.fromEntries(Object.entries(p).reverse()));
+  assert.deepEqual(verifyDraftCatalog(reversed,[...lmEvidence,candidate]),expected);
+  assert.equal(verifyDraftCatalog(catalog,lmEvidence).verified,1);
+  for(const patch of [
+    {stock:1},{geometryReviewed:true},{designOnly:false},{manufacturerPart:"wrong"},
+    {footprint:"generic"},{pinoutEvidence:null},{unexpected:true},
+    {pinoutEvidence:{...lmEvidence[0].pinoutEvidence,pins:{...lmEvidence[0].pinoutEvidence.pins,"8":"WRONG"}}}
+  ]){
+    const changed={...catalog,parts:catalog.parts.map(p=>p.lcsc==="C5423"?{...p,...patch}:p)};
+    assert.throws(()=>verifyDraftCatalog(changed,lmEvidence),/differs from manifest/);
+  }
+  assert.throws(()=>verifyDraftCatalog(base,lmEvidence),/Missing or duplicate/);
+  assert.throws(()=>verifyDraftCatalog({...catalog,parts:[...catalog.parts,catalog.parts.find(p=>p.lcsc==="C5423")]},lmEvidence),/Missing or duplicate/);
+  assert.throws(()=>verifyDraftCatalog(catalog,[...lmEvidence,...lmEvidence]),/duplicate/);
+  assert.throws(()=>verifyDraftCatalog(catalog,[{...lmEvidence[0],stock:1}]),/Unexpected/);
+  assert.throws(()=>verifyDraftCatalog(catalog,[]),/1–100/);
+  assert.equal(JSON.stringify(catalog),before);
+  assert.equal(JSON.stringify(lmEvidence),evidenceBefore);
 });
