@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 1,
+  "name": "Five-pin buffer passive fanout routing coupon",
+  "board": {
+    "width": 50,
+    "height": 40
+  },
+  "components": [
+    {
+      "ref": "U1",
+      "lcsc": "C23654",
+      "schematic": {
+        "x": 0,
+        "y": 0,
+        "rotation": 0
+      },
+      "pcb": {
+        "x": 0,
+        "y": 0,
+        "rotation": 0
+      }
+    },
+    {
+      "ref": "R1",
+      "lcsc": "C17414",
+      "schematic": {
+        "x": -9,
+        "y": 9,
+        "rotation": 0
+      },
+      "pcb": {
+        "x": -9,
+        "y": 9,
+        "rotation": 0
+      }
+    },
+    {
+      "ref": "R2",
+      "lcsc": "C23162",
+      "schematic": {
+        "x": -9,
+        "y": 0,
+        "rotation": 0
+      },
+      "pcb": {
+        "x": -9,
+        "y": 0,
+        "rotation": 0
+      }
+    },
+    {
+      "ref": "R3",
+      "lcsc": "C17414",
+      "schematic": {
+        "x": -9,
+        "y": -9,
+        "rotation": 0
+      },
+      "pcb": {
+        "x": -9,
+        "y": -9,
+        "rotation": 0
+      }
+    },
+    {
+      "ref": "R4",
+      "lcsc": "C23162",
+      "schematic": {
+        "x": 9,
+        "y": -9,
+        "rotation": 0
+      },
+      "pcb": {
+        "x": 9,
+        "y": -9,
+        "rotation": 0
+      }
+    },
+    {
+      "ref": "R5",
+      "lcsc": "C17414",
+      "schematic": {
+        "x": 9,
+        "y": 9,
+        "rotation": 0
+      },
+      "pcb": {
+        "x": 9,
+        "y": 9,
+        "rotation": 0
+      }
+    }
+  ],
+  "nets": [
+    {
+      "name": "OE_TEST",
+      "pins": [
+        {
+          "ref": "U1",
+          "pin": "1"
+        },
+        {
+          "ref": "R1",
+          "pin": "1"
+        }
+      ]
+    },
+    {
+      "name": "INPUT_TEST",
+      "pins": [
+        {
+          "ref": "U1",
+          "pin": "2"
+        },
+        {
+          "ref": "R2",
+          "pin": "1"
+        }
+      ]
+    },
+    {
+      "name": "GND_TEST",
+      "pins": [
+        {
+          "ref": "U1",
+          "pin": "3"
+        },
+        {
+          "ref": "R3",
+          "pin": "1"
+        }
+      ]
+    },
+    {
+      "name": "OUTPUT_TEST",
+      "pins": [
+        {
+          "ref": "U1",
+          "pin": "4"
+        },
+        {
+          "ref": "R4",
+          "pin": "1"
+        }
+      ]
+    },
+    {
+      "name": "VCC_TEST",
+      "pins": [
+        {
+          "ref": "U1",
+          "pin": "5"
+        },
+        {
+          "ref": "R5",
+          "pin": "1"
+        }
+      ]
+    },
+    {
+      "name": "FIXTURE_RETURN",
+      "pins": [
+        {
+          "ref": "R1",
+          "pin": "2"
+        },
+        {
+          "ref": "R2",
+          "pin": "2"
+        },
+        {
+          "ref": "R3",
+          "pin": "2"
+        },
+        {
+          "ref": "R4",
+          "pin": "2"
+        },
+        {
+          "ref": "R5",
+          "pin": "2"
+        }
+      ]
+    }
+  ]
+}
