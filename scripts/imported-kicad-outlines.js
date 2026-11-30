@@ -104,3 +104,13 @@ export function auditImportedKicadOutlines(pcbText,placements,expectedPads){
   }catch(e){issues.push({ref:"board",reason:String(e.message??e)});}
   return {matched,expected,issues,orderReady:false};
 }
+
+ // Mandatory gate for already-admitted parts only. Diagnostics alone are not
+ // evidence of complete geometry; do not accept a zero-size or partial report.
+export function requireCompleteCopperOutline(report,label){
+  if(!report||!Number.isInteger(report.expected)||report.expected<1||
+     report.matched!==report.expected||!Array.isArray(report.issues)||report.issues.length!==0||
+     report.orderReady!==false)
+    throw Error("Qualified copper outline parity failed "+label+": "+JSON.stringify(report));
+  return report;
+}
