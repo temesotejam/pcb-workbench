@@ -69,7 +69,7 @@ export async function probeNumberedChip(lcsc:string,{route=false}={}){
       const automaticDraft={...draft,routes:[] as typeof draft.routes}
       const footprints={parts:{[lcsc]:{pads:expected}}}
       const autoInput={...buildMixedAutorouterInput(automaticDraft,footprints,json,
-        {expectedPinsByRef:new Map(placements.map(p=>[p.name,pins])),allowPill:true,allowAutomaticOnly:true}),minCopperClearance:.22}
+        {expectedPinsByRef:new Map(placements.map(p=>[p.name,pins])),allowPill:true,allowAutomaticOnly:true}),minCopperClearance:.22,experimentalFastPaths:true}
       const before=JSON.stringify({automaticDraft,autoInput})
       const {AutoroutingPipelineSolver}=await import("pcbwb-capacity-autorouter")
       const base={requested:autoInput.connections.length,padObstacles:autoInput.obstacles.length,orderReady:false}

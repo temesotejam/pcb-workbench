@@ -29,7 +29,7 @@ function hits(a,b,o,pad){
 }
 export function topSolverInput(input){
   const clearance=copperClearance(input);
-  const {minCopperClearance,...solverInput}=input;
+  const {minCopperClearance,experimentalFastPaths,...solverInput}=input;
   if(input.connections.length!==1||input.connections[0].pointsToConnect.length!==2||input.connections[0].pointsToConnect.some(p=>p.layer!=="top"))fail("requires one untouched two-terminal top net");
   const bounds={minX:input.bounds.minX+edge,maxX:input.bounds.maxX-edge,minY:input.bounds.minY+edge,maxY:input.bounds.maxY-edge};
   if(bounds.minX>=bounds.maxX||bounds.minY>=bounds.maxY)fail("board too small");
@@ -77,8 +77,42 @@ export function validateTopResult(input,output){
   }
   return {name:connection.name,width,waypoints:points.slice(1,-1),segments:points.length-1};
 }
+// Experimental bounded shortcuts; every proposed wire goes through the same
+// full candidate validator. No shortcut is accepted on geometric failure.
+export function tryAuditedTopPath(input,{twoLayer=false}={}){
+  topSolverInput(input);
+  const [a,b]=input.connections[0].pointsToConnect, width=input.minTraceWidth;
+  if(!Number.isFinite(width)||width<=0||width>5)fail("invalid minimum trace width");
+  const variants=[[a,b],[a,{x:a.x,y:b.y},b],[a,{x:b.x,y:a.y},b]];
+  for(const variant of variants){
+    const points=variant.filter((p,i)=>i===0||!near(p,variant[i-1]));
+    if(points.length<2)continue;
+    const output={traces:[{type:"pcb_trace",route:points.map(p=>({route_type:"wire",layer:"top",x:p.x,y:p.y,width}))}]};
+    try{return (twoLayer?validateTwoLayerResult:validateTopResult)(input,output)}
+    catch(error){
+      if(!/^Obstacle router: (copper clearance|board-edge clearance)/.test(error?.message??""))throw error;
+    }
+  }
+  return null;
+}
+// A single AABB around a long diagonal trace can occupy most of a board.
+// Partition the actual capsule into smaller overlapping capsule envelopes.
+// Every point of the original copper is still contained, even at the ends.
+// Bound the extra obstacle count; axis-aligned copper needs no partition.
+export function batchCopperObstacles(copper,experimental=false){
+  if(experimental!==true)return copperObstacles(copper);
+  const segments=copper.segments.flatMap(s=>{
+    const dx=s.to.x-s.from.x,dy=s.to.y-s.from.y,length=Math.hypot(dx,dy);
+    if(!Number.isFinite(length)||length<=0||Math.abs(dx)<eps||Math.abs(dy)<eps)return [s];
+    const count=Math.min(32,Math.max(1,Math.ceil(length)));
+    const at=i=>({x:s.from.x+dx*i/count,y:s.from.y+dy*i/count});
+    return Array.from({length:count},(_,i)=>({...s,from:at(i),to:at(i+1)}));
+  });
+  return copperObstacles({...copper,segments});
+}
 export function solveTopCandidate(input,Solver,deadline=Date.now()+30000){
   if(Date.now()>deadline)fail("solver budget exhausted");
+  if(input.experimentalFastPaths===true){const fast=tryAuditedTopPath(input);if(fast)return fast}
   const solver=new Solver(topSolverInput(input));
   let steps=0;
   while(!solver.solved&&!solver.failed){
@@ -110,7 +144,7 @@ export function solveTopCandidates(input,Solver){
     const points=[connection.pointsToConnect[0],...candidate.waypoints,connection.pointsToConnect[1]];
     const segments=points.slice(1).map((to,i)=>({from:points[i],to,width:candidate.width,layer:"top"}));
     // No connection exemption: every later net must avoid this copper.
-    working.obstacles.push(...copperObstacles({segments,vias:[]}));
+    working.obstacles.push(...batchCopperObstacles({segments,vias:[]},input.experimentalFastPaths));
   }
   return candidates;
 }
@@ -216,6 +250,7 @@ export function validateTwoLayerResult(input,output){
 }
 export function solveTwoLayerCandidate(input,Solver,deadline=Date.now()+30000){
   if(Date.now()>deadline)fail("solver budget exhausted");
+  if(input.experimentalFastPaths===true){const fast=tryAuditedTopPath(input,{twoLayer:true});if(fast)return fast}
   const solver=new Solver(twoLayerSolverInput(input));
   let steps=0;
   while(!solver.solved&&!solver.failed){
@@ -252,7 +287,7 @@ export function solveTwoLayerCandidates(input,Solver,{retryReverse=false}={}){
         }
       }
       if(layer!=="top")fail("batch route must return to top");
-      working.obstacles.push(...copperObstacles({segments,vias}));
+      working.obstacles.push(...batchCopperObstacles({segments,vias},input.experimentalFastPaths));
       candidates.push(candidate);
     }
     return connections.map(c=>candidates.find(candidate=>candidate.name===c.name));
