@@ -237,3 +237,21 @@ test("qualified mixed fallback uses a fresh two-layer batch only after routing f
  class Top{constructor(p){assert.equal(p.layerCount,1)}step(){this.solved=true}getOutputSimpleRouteJson(){return detour}}
  assert.equal(solveQualifiedMixedCandidates(input,Top)[0].segments,3);
 });
+
+// Independent IC copper rule is 0.22 mm; both layers must use it.
+test("mixed IC profile rejects geometry that only passes legacy clearance",()=>{
+ const p={...input,minCopperClearance:.22},saved=JSON.stringify(p);
+ const prepared=topSolverInput(p),two=twoLayerSolverInput(p);
+ assert.equal(prepared.obstacles[0].width,1.44);
+ assert.equal(two.obstacles[0].width,1.44);
+ assert.equal(Object.hasOwn(prepared,"minCopperClearance"),false);
+ assert.equal(Object.hasOwn(two,"minCopperClearance"),false);
+ const tight=out([[-4,0],[-2,-1.31],[2,-1.31],[4,0]]);
+ assert.equal(validateTopResult(input,tight).segments,3);
+ assert.equal(validateTwoLayerResult(input,tight).segments,3);
+ assert.throws(()=>validateTopResult(p,tight),/copper clearance/);
+ assert.throws(()=>validateTwoLayerResult(p,tight),/copper clearance/);
+ assert.throws(()=>topSolverInput({...p,minCopperClearance:.19}),/invalid copper clearance/);
+ assert.throws(()=>twoLayerSolverInput({...p,minCopperClearance:NaN}),/invalid copper clearance/);
+ assert.equal(JSON.stringify(p),saved);
+});
