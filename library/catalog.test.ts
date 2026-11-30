@@ -15,7 +15,7 @@ test("wrong supplier number rejected",()=>expect(()=>assertSourceParity([{...sou
 test("missing physical pads rejected",()=>expect(()=>assertSourceParity([source,pcb],p())).toThrow())
 
 import { probeNumberedChip } from "../scripts/probe-numbered-chip"
-import { numberedChipProps, verifyNumberedPlacement, qualifiedAutoChipProps } from "./numbered-chip.js"
+import { numberedChipProps, verifyNumberedPlacement, qualifiedAutoChipProps, auditNumberedPlacementGeometry } from "./numbered-chip.js"
 import { qualifiedManualDraftPart } from "../site/pin-functions.js"
 
 test("numbered chip probe rejects unsupported parts and preserves exact supplier identity",()=>{
@@ -62,5 +62,39 @@ test("exact eight-pin LM358DR resolves two structural layouts without manufactur
   const report=await probeNumberedChip("C5423");
   expect(report.orderReady).toBe(false);
   expect(report.reports.map(r=>[r.components,r.pins,r.importedPadCenters])).toEqual([[2,16,16],[2,16,16]]);
+  for(const layout of report.reports){
+    expect(layout.importedPadGeometry.expected).toBe(16);
+    expect(layout.importedPadGeometry.matched+layout.importedPadGeometry.issues.length).toBe(16);
+    expect(layout.importedPadGeometry.orderReady).toBe(false);
+  }
   console.log("eight-pin IC probe",JSON.stringify(report));
 },120000)
+
+test("numbered pad outline audit accepts equivalent rotations but detects unchanged-center copper corruption",()=>{
+  const placement={name:"U1",pcbX:3,pcbY:4,pcbRotation:90};
+  const pads=[
+    {pin:"1",x:1,y:2,shape:"rect",width:1.2,height:.5,rotation:0},
+    {pin:"2",x:-1,y:0,shape:"pill",width:1.2,height:.5,radius:.25,rotation:0},
+    {pin:"3",x:0,y:-2,shape:"circle",radius:.4,rotation:0}
+  ];
+  const outlines=[{shape:"rect",width:.5,height:1.2},{shape:"pill",width:1.2,height:.5,radius:.25,ccw_rotation:270},{shape:"circle",radius:.4}];
+  const json=[{type:"source_component",name:"U1",source_component_id:"c"},{type:"pcb_component",source_component_id:"c",pcb_component_id:"b"},
+    ...pads.flatMap((p,i)=>[{type:"source_port",source_component_id:"c",source_port_id:"s"+p.pin,pin_number:Number(p.pin)},
+      {type:"pcb_port",source_port_id:"s"+p.pin,pcb_port_id:"p"+p.pin},
+      {type:"pcb_smtpad",pcb_component_id:"b",pcb_port_id:"p"+p.pin,x:3-p.y,y:4+p.x,layer:"top",...outlines[i]}])];
+  expect(auditNumberedPlacementGeometry(json,placement,pads)).toEqual({matched:3,expected:3,issues:[],orderReady:false});
+  for(const [pin,patch] of [
+    ["1",{width:.6}],["1",{width:1.2,height:.5}],["1",{shape:"rotated_rect",ccw_rotation:NaN}],
+    ["2",{radius:.2}],["2",{shape:"rect"}],["2",{ccw_rotation:0}],["2",{layer:"bottom"}],
+    ["3",{radius:0}],["3",{shape:"unknown"}]
+  ] as const){
+    const copy=structuredClone(json);
+    Object.assign(copy.find(e=>e.type==="pcb_smtpad"&&"pcb_port_id" in e&&e.pcb_port_id==="p"+pin)!,patch);
+    expect(verifyNumberedPlacement(copy,placement,pads)).toBe(3);
+    const report=auditNumberedPlacementGeometry(copy,placement,pads);
+    expect(report.matched).toBe(2);
+    expect(report.issues.map(i=>i.ref)).toEqual(["U1:"+pin]);
+    expect(report.orderReady).toBe(false);
+  }
+  expect(auditNumberedPlacementGeometry(json,placement,pads).matched).toBe(3);
+});

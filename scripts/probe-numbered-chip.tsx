@@ -4,7 +4,7 @@ import { part, resolveParts, assertSourceParity } from "../library/parts"
 import { jlcpcbFootprintResolver } from "../library/footprints"
 import { normalizeFootprint } from "../site/footprint-preview.js"
 import { verifyNativePinParity } from "./project-adapter.js"
-import { numberedChipProps, verifyNumberedPlacement } from "../library/numbered-chip.js"
+import { numberedChipProps, verifyNumberedPlacement, auditNumberedPlacementGeometry } from "../library/numbered-chip.js"
 
 type Placement = {name:string,lcsc:string,pcbX:number,pcbY:number,pcbRotation:number,schX:number,schY:number,schRotation:number}
 export function NumberedChip({lcsc,...placement}:Placement){
@@ -35,12 +35,23 @@ export async function probeNumberedChip(lcsc:string){
     assertSourceParity(json,resolveParts(placements.map(p=>({ref:p.name,lcsc,rotationOffset:null,reviewed:false}))))
     const audit=verifyNativePinParity(json,{placements,traces},catalog)
     const importedPadCenters=placements.reduce((total,p)=>total+verifyNumberedPlacement(json,p,expected),0)
-    reports.push({rotations,...audit,importedPadCenters})
+    const geometry=placements.map(p=>auditNumberedPlacementGeometry(json,p,expected))
+    const importedPadGeometry={matched:geometry.reduce((n,g)=>n+g.matched,0),expected:importedPadCenters,issues:geometry.flatMap(g=>g.issues),orderReady:false}
+    reports.push({rotations,...audit,importedPadCenters,importedPadGeometry})
   }
   return {lcsc,manufacturer:entry.manufacturer,manufacturerPart:entry.manufacturerPart,
     reports,scope:"Numbered structural probe only; no electrical pinout or manufacture approval",orderReady:false}
 }
 if(import.meta.main){
-  if(process.argv.length!==3)throw new Error("Usage: bun run scripts/probe-numbered-chip.tsx C-number")
-  console.log(JSON.stringify(await probeNumberedChip(process.argv[2]),null,2))
+  const args=process.argv.slice(2)
+  if(args.length<1||args.length>2||(args.length===2&&args[1]!=="--require-geometry"))
+    throw new Error("Usage: bun run scripts/probe-numbered-chip.tsx C-number [--require-geometry]")
+  const report=await probeNumberedChip(args[0])
+  console.log(JSON.stringify(report,null,2))
+  // Qualification tooling can require every outline match, without promoting
+  // the catalog or altering the manufacturing gate.
+  if(args[1]==="--require-geometry"&&report.reports.some(r=>r.importedPadGeometry.matched!==r.importedPadGeometry.expected)){
+    console.error("Imported pad outline parity failed; candidate remains reference-only")
+    process.exitCode=1
+  }
 }

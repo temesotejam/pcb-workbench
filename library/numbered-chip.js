@@ -11,7 +11,7 @@ export function numberedChipProps(part){
 
 // Independently compare imported local pad centers with rendered physical
 // positions. No inference from PCB port coordinates alone.
-export function verifyNumberedPlacement(json,placement,expectedPads){
+function numberedPlacementPairs(json,placement,expectedPads){
   const one=(items,label)=>{
     if(items.length!==1)throw new Error("Numbered chip probe: "+label+" (found "+items.length+")");
     return items[0];
@@ -22,7 +22,7 @@ export function verifyNumberedPlacement(json,placement,expectedPads){
   const actual=json.filter(e=>e.type==="pcb_smtpad"&&e.pcb_component_id===body.pcb_component_id);
   if(actual.length!==expectedPads.length)throw new Error("Numbered chip probe: pad count mismatch");
   const a=placement.pcbRotation*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
-  for(const pad of expectedPads){
+  return expectedPads.map(pad=>{
     const label=ref+":"+pad.pin;
     const pin=one(json.filter(e=>e.type==="source_port"&&e.source_component_id===source.source_component_id&&
       (e.pin_number===Number(pad.pin)||(e.pin_number==null&&e.name==="pin"+pad.pin))),label+" source pin");
@@ -31,8 +31,12 @@ export function verifyNumberedPlacement(json,placement,expectedPads){
     const x=placement.pcbX+pad.x*c-pad.y*s,y=placement.pcbY+pad.x*s+pad.y*c;
     if(![rendered.x,rendered.y,x,y].every(Number.isFinite)||Math.hypot(rendered.x-x,rendered.y-y)>1e-5)
       throw new Error("Numbered chip probe: imported pad position mismatch "+label);
-  }
-  return expectedPads.length;
+    return {pad,rendered,label};
+  });
+}
+
+export function verifyNumberedPlacement(json,placement,expectedPads){
+  return numberedPlacementPairs(json,placement,expectedPads).length;
 }
 
  // Explicit opt-in candidate list, not release eligibility.
@@ -45,4 +49,41 @@ export function qualifiedAutoChipProps(part){
     throw new Error("Candidate pin functions mismatch");
   // Preserve numbered engine selectors; electrical ERC types are not qualified.
   return numberedChipProps(part);
+}
+
+// Separate, conservative copper geometry audit. Center parity alone does not
+// establish the pad outline. Orthogonal dimension swaps and 180-degree shape
+// symmetry are accepted, never a different shape or an unknown rotation.
+export function auditNumberedPlacementGeometry(json,placement,expectedPads){
+  const pairs=numberedPlacementPairs(json,placement,expectedPads);
+  const near=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=1e-5;
+  const positive=n=>Number.isFinite(n)&&n>0;
+  const angleNear=(a,b,period)=>Number.isFinite(a)&&Number.isFinite(b)&&
+    Math.abs(((a-b+period/2)%period+period)%period-period/2)<=1e-5;
+  const kind=s=>s==="rect"||s==="rotated_rect"?"rect":s;
+  const issues=[];
+  let matched=0;
+  for(const {pad,rendered:e,label} of pairs){
+    const shape=kind(pad.shape);
+    let ok=e.layer==="top"&&kind(e.shape)===shape;
+    if(shape==="circle"){
+      ok=ok&&positive(pad.radius)&&positive(e.radius)&&near(pad.radius,e.radius);
+    }else if(shape==="rect"||shape==="pill"){
+      const expectedAngle=pad.rotation+placement.pcbRotation;
+      const actualAngle=e.shape==="rotated_rect"?e.ccw_rotation:(e.ccw_rotation??0);
+      const dimensions=[pad.width,pad.height,e.width,e.height].every(positive);
+      // A rectangle carrying an explicit rotation is ambiguous; rotated_rect
+      // is the engine's representation for non-axis-aligned rectangular pads.
+      const rotationValid=e.shape!=="rect"||angleNear(actualAngle,0,180);
+      const direct=near(pad.width,e.width)&&near(pad.height,e.height)&&angleNear(expectedAngle,actualAngle,180);
+      const swapped=near(pad.width,e.height)&&near(pad.height,e.width)&&angleNear(expectedAngle,actualAngle+90,180);
+      ok=ok&&dimensions&&rotationValid&&(direct||swapped);
+      if(shape==="pill")ok=ok&&positive(pad.radius)&&positive(e.radius)&&near(pad.radius,e.radius)&&
+        pad.radius<=Math.min(pad.width,pad.height)/2+1e-8&&e.radius<=Math.min(e.width,e.height)/2+1e-8;
+    }else ok=false;
+    if(ok)matched++;
+    else issues.push({ref:label,expected:{shape:pad.shape,width:pad.width,height:pad.height,radius:pad.radius,rotation:pad.rotation+placement.pcbRotation},
+      rendered:{shape:e.shape,width:e.width,height:e.height,radius:e.radius,rotation:e.ccw_rotation,layer:e.layer}});
+  }
+  return {matched,expected:pairs.length,issues,orderReady:false};
 }
