@@ -84,7 +84,7 @@ export async function probeNumberedChip(lcsc:string,{route=false}={}){
       }catch(error){
         // A genuine route failure is useful diagnostic evidence, not approval.
         // Unexpected programming/geometry errors remain hard failures.
-        if(!/^Obstacle router: (solver failed:|solver budget exhausted|copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge|both routing orders failed:)/.test((error as Error)?.message??""))throw error
+        if(!/^Obstacle router: (solver failed:|solver budget exhausted|copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge|both routing orders failed:|routing orders failed:)/.test((error as Error)?.message??""))throw error
         routingProbe={...base,accepted:0,segments:0,vias:0,error:(error as Error).message}
       }
       if(JSON.stringify({automaticDraft,autoInput})!==before)throw Error("Automatic route probe mutated inputs")

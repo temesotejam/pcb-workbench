@@ -490,3 +490,58 @@ test("bounded two-via escape crosses a top barrier without placing vias in pads 
   assert.throws(()=>solveTwoLayerCandidate({...input,experimentalFastPaths:false},NeverSolver),/solver invoked/);
   assert.throws(()=>tryAuditedViaEscape({...input,minTraceWidth:NaN}),/minimum trace width/);
 });
+
+import {retryExperimentalRoutingOrders} from "../scripts/obstacle-solver.js";
+test("experimental failed-net-first retries reserve time and never reuse partial order",()=>{
+  const nets=["A","B","C"].map(name=>({name})),before=JSON.stringify(nets),calls=[];
+  let clock=1000;
+  const failure=(name,msg="solver budget exhausted")=>Object.assign(Error("Obstacle router: "+msg),{routingNet:name});
+  const result=retryExperimentalRoutingOrders(nets,(order,limit)=>{
+    calls.push({order:order.map(c=>c.name),limit});
+    if(calls.length===1){clock=limit;throw failure("B")}
+    return ["complete"];
+  },31000,()=>clock);
+  assert.deepEqual(result,["complete"]);
+  assert.deepEqual(calls,[{order:["A","B","C"],limit:21000},{order:["B","A","C"],limit:26000}]);
+  assert.equal(JSON.stringify(nets),before);
+  calls.length=0;clock=1000;
+  assert.deepEqual(retryExperimentalRoutingOrders(nets,(order,limit)=>{
+    calls.push(order.map(c=>c.name));
+    if(calls.length===1){clock=limit;throw failure("C")}
+    if(calls.length===2){clock=limit;throw failure("A","via copper clearance")}
+    return order.map(c=>c.name);
+  },31000,()=>clock),["C","B","A"]);
+  assert.deepEqual(calls,[["A","B","C"],["C","A","B"],["C","B","A"]]);
+  calls.length=0;clock=1000;
+  assert.throws(()=>retryExperimentalRoutingOrders(nets,order=>{
+    calls.push(order);throw Error("Obstacle router: terminal identity mismatch");
+  },31000,()=>clock),/terminal identity mismatch/);
+  assert.equal(calls.length,1);
+  calls.length=0;
+  assert.throws(()=>retryExperimentalRoutingOrders(nets,(order,limit)=>{
+    calls.push(order);clock=31000;throw failure("B");
+  },31000,()=>clock),/solver budget exhausted/);
+  assert.equal(calls.length,1);
+  calls.length=0;clock=1000;
+  assert.throws(()=>retryExperimentalRoutingOrders(nets.slice(0,2),order=>{
+    calls.push(order.map(c=>c.name));throw failure("B");
+  },31000,()=>clock),/routing orders failed/);
+  assert.deepEqual(calls,[["A","B"],["B","A"]]);
+  assert.deepEqual(retryExperimentalRoutingOrders(nets,order=>order,31000,()=>clock),nets);
+});
+
+import {boundedVisibilityPoints} from "../scripts/obstacle-solver.js";
+test("shared visibility search detours a blocked bottom crossing without changing obstacles",()=>{
+  const a={x:-5,y:0},b={x:5,y:0},bounds={minX:-10,maxX:10,minY:-10,maxY:10};
+  const obstacles=[{center:{x:0,y:0},width:2,height:4,layers:["bottom"],type:"rect",connectedTo:[]}];
+  const before=JSON.stringify(obstacles);
+  const points=boundedVisibilityPoints(a,b,obstacles,bounds,.2,.22);
+  assert.ok(points&&points.length>=4);
+  assert.deepEqual(points[0],a);
+  assert.deepEqual(points.at(-1),b);
+  assert.ok(points.slice(1,-1).every(p=>Math.abs(p.y)>2.32));
+  assert.equal(JSON.stringify(obstacles),before);
+  assert.equal(boundedVisibilityPoints(a,b,obstacles,bounds,.2,.22,Date.now()-1),null);
+  assert.equal(boundedVisibilityPoints(a,b,[{...obstacles[0],height:30}],bounds,.2,.22),null);
+  assert.equal(boundedVisibilityPoints(a,b,Array(129).fill(obstacles[0]),bounds,.2,.22),null);
+});

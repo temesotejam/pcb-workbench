@@ -104,9 +104,20 @@ export function tryAuditedVisibilityPath(input,{twoLayer=false,deadline=Date.now
   if(!Number.isFinite(width)||width<=0||width>5)fail("invalid minimum trace width");
   if(![a.x,a.y,b.x,b.y].every(Number.isFinite)||near(a,b))return null;
   const obstacles=input.obstacles.filter(o=>o.layers.includes("top")&&!o.connectedTo.includes(name)).map(rectangle);
+  const points=boundedVisibilityPoints(a,b,obstacles,prepared.bounds,width,clearance,deadline);
+  if(!points)return null;
+  const output={traces:[{type:"pcb_trace",route:points.map(p=>({route_type:"wire",layer:"top",x:p.x,y:p.y,width}))}]};
+  try{return (twoLayer?validateTwoLayerResult:validateTopResult)(input,output)}
+  catch(error){
+    if(!/^Obstacle router: (copper clearance|board-edge clearance)/.test(error?.message??""))throw error;
+    return null;
+  }
+}
+// Shared conservative graph search for top and bottom copper.
+export function boundedVisibilityPoints(a,b,obstacles,bounds,width,clearance,deadline=Date.now()+30000){
   if(obstacles.length>128)return null;
   const padding=clearance+width/2, margin=.001;
-  const inside=p=>p.x-width/2>=prepared.bounds.minX&&p.x+width/2<=prepared.bounds.maxX&&p.y-width/2>=prepared.bounds.minY&&p.y+width/2<=prepared.bounds.maxY;
+  const inside=p=>p.x-width/2>=bounds.minX&&p.x+width/2<=bounds.maxX&&p.y-width/2>=bounds.minY&&p.y+width/2<=bounds.maxY;
   const free=p=>inside(p)&&!obstacles.some(o=>hits(p,p,o,padding));
   if(!free(a)||!free(b))return null;
   const nodes=[a,b];
@@ -140,13 +151,9 @@ export function tryAuditedVisibilityPath(input,{twoLayer=false,deadline=Date.now
   for(let i=1;i!==-1;i=prev[i])points.push(nodes[i]);
   points.reverse();
   if(points.length>102||Date.now()>deadline)return null;
-  const output={traces:[{type:"pcb_trace",route:points.map(p=>({route_type:"wire",layer:"top",x:p.x,y:p.y,width}))}]};
-  try{return (twoLayer?validateTwoLayerResult:validateTopResult)(input,output)}
-  catch(error){
-    if(!/^Obstacle router: (copper clearance|board-edge clearance)/.test(error?.message??""))throw error;
-    return null;
-  }
+  return points;
 }
+
 // A single AABB around a long diagonal trace can occupy most of a board.
 // Partition the actual capsule into smaller overlapping capsule envelopes.
 // Every point of the original copper is still contained, even at the ends.
@@ -187,7 +194,7 @@ function solveBatchNet(input,connection,Solver,deadline,solve,completed){
   try{return solve({...input,connections:[connection]},Solver,deadline)}
   catch(error){
     if(input.experimentalFastPaths===true&&/^Obstacle router: (solver failed:|solver budget exhausted|copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge)/.test(error?.message??""))
-      throw Error(error.message+" [net "+JSON.stringify(connection.name)+", prior audited nets "+completed+"/"+input.connections.length+"]");
+      throw Object.assign(Error(error.message+" [net "+JSON.stringify(connection.name)+", prior audited nets "+completed+"/"+input.connections.length+"]"),{routingNet:connection.name});
     throw error;
   }
 }
@@ -344,18 +351,30 @@ export function tryAuditedViaEscape(input,{deadline=Date.now()+30000}={}){
   pairs.sort((x,y)=>x.cost-y.cost);
   const wire=(p,layer)=>({route_type:"wire",layer,x:p.x,y:p.y,width});
   const via=(p,from_layer,to_layer)=>({route_type:"via",x:p.x,y:p.y,from_layer,to_layer});
+  const audit=(p,q,variant)=>{
+    const path=variant.filter((v,i)=>i===0||!near(v,variant[i-1]));
+    if(path.some((v,i)=>!inside(v,width/2)||(i>0&&!clear(path[i-1],v,bottom,width/2))))return null;
+    const route=[wire(a,"top"),wire(p,"top"),via(p,"top","bottom"),
+      ...path.map(v=>wire(v,"bottom")),via(q,"bottom","top"),wire(q,"top"),wire(b,"top")];
+    try{return validateTwoLayerResult(input,{traces:[{type:"pcb_trace",route}]})}
+    catch(error){
+      if(!/^Obstacle router: (copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge)/.test(error?.message??""))throw error;
+      return null;
+    }
+  };
   for(const {p,q} of pairs){
     if(Date.now()>deadline)return null;
     for(const variant of [[p,q],[p,{x:p.x,y:q.y},q],[p,{x:q.x,y:p.y},q]]){
-      const path=variant.filter((v,i)=>i===0||!near(v,variant[i-1]));
-      if(path.some((v,i)=>!inside(v,width/2)||(i>0&&!clear(path[i-1],v,bottom,width/2))))continue;
-      const route=[wire(a,"top"),wire(p,"top"),via(p,"top","bottom"),
-        ...path.map(v=>wire(v,"bottom")),via(q,"bottom","top"),wire(q,"top"),wire(b,"top")];
-      try{return validateTwoLayerResult(input,{traces:[{type:"pcb_trace",route}]})}
-      catch(error){
-        if(!/^Obstacle router: (copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge)/.test(error?.message??""))throw error;
-      }
+      const result=audit(p,q,variant);
+      if(result)return result;
     }
+  }
+  // If every cheap crossing failed, try at most four distinct escape pairs
+  // with the existing graph search on bottom copper, under the same deadline.
+  for(const {p,q} of pairs.slice(0,4)){
+    if(Date.now()>deadline)return null;
+    const path=boundedVisibilityPoints(p,q,bottom,prepared.bounds,width,clearance,deadline);
+    if(path){const result=audit(p,q,path);if(result)return result}
   }
   return null;
 }
@@ -382,10 +401,10 @@ export function solveTwoLayerCandidates(input,Solver,{retryReverse=false}={}){
   const deadline=Date.now()+30000;
   // Every attempt starts from original copper, never from a failed partial
   // batch. Preserve the user's net order in the returned candidates.
-  const attempt=order=>{
+  const attempt=(order,attemptDeadline=deadline)=>{
     const working=structuredClone(input),candidates=[];
     for(const connection of order){
-      const candidate=solveBatchNet(working,connection,Solver,deadline,solveTwoLayerCandidate,candidates.length);
+      const candidate=solveBatchNet(working,connection,Solver,attemptDeadline,solveTwoLayerCandidate,candidates.length);
       const points=[connection.pointsToConnect[0],...candidate.waypoints,connection.pointsToConnect[1]];
       let layer="top";
       const segments=[],vias=[];
@@ -403,6 +422,7 @@ export function solveTwoLayerCandidates(input,Solver,{retryReverse=false}={}){
     }
     return connections.map(c=>candidates.find(candidate=>candidate.name===c.name));
   };
+  if(input.experimentalFastPaths===true&&retryReverse&&connections.length>1)return retryExperimentalRoutingOrders(connections,attempt,deadline);
   try{return attempt(connections)}
   catch(first){
     // Retry only genuine routing/clearance failures, not malformed geometry,
@@ -412,6 +432,36 @@ export function solveTwoLayerCandidates(input,Solver,{retryReverse=false}={}){
     try{return attempt([...connections].reverse())}
     catch(second){fail("both routing orders failed: "+String(first?.message??first)+"; reverse: "+String(second?.message??second))}
   }
+}
+
+// Experimental retry policy: reserve part of the same 30s batch budget,
+// prioritize the failed net on a pristine board, then try reverse if useful.
+// Malformed input and identity errors are never retried.
+export function retryExperimentalRoutingOrders(connections,attempt,deadline,now=Date.now){
+  const start=now(),firstDeadline=start+Math.floor(Math.max(0,deadline-start)*2/3);
+  const recoverable=/^Obstacle router: (solver failed:|solver budget exhausted|copper clearance|via copper clearance|via-to-via clearance|board-edge clearance|via board-edge)/;
+  const seen=new Set(),errors=[];
+  const key=order=>JSON.stringify(order.map(c=>c.name));
+  const run=(order,limit)=>{
+    seen.add(key(order));
+    try{return {ok:true,result:attempt(order,limit)}}
+    catch(error){
+      if(!recoverable.test(error?.message??""))throw error;
+      errors.push(error);return {ok:false,error};
+    }
+  };
+  const first=run(connections,firstDeadline);
+  if(first.ok)return first.result;
+  const failed=connections.find(c=>c.name===first.error.routingNet);
+  const orders=[...(failed?[[failed,...connections.filter(c=>c!==failed)]]:[]),[...connections].reverse()];
+  const unique=orders.filter((order,i)=>!seen.has(key(order))&&orders.findIndex(o=>key(o)===key(order))===i);
+  for(let i=0;i<unique.length&&now()<deadline;i++){
+    const current=now(),limit=current+Math.floor((deadline-current)/(unique.length-i));
+    const next=run(unique[i],limit);
+    if(next.ok)return next.result;
+  }
+  if(errors.length===1)throw errors[0];
+  fail("routing orders failed: "+errors.map(e=>e.message).join("; "));
 }
 
 // Try the existing top-only path first. A fresh two-layer batch is allowed
