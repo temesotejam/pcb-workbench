@@ -1,5 +1,6 @@
 import {routeCopper,routeEndpoint} from "../site/route-geometry.js";
 import {splitManualProject} from "./mixed-route-export.js";
+import {auditNumberedPlacementGeometry} from "../library/numbered-chip.js";
 
 // Draft SimpleRouteJson adapter. Does not run the solver or approve fabrication.
 // https://github.com/tscircuit/tscircuit-autorouter (MIT)
@@ -30,9 +31,29 @@ const one=(items,label)=>{
 };
 const finitePositive=n=>Number.isFinite(n)&&n>0;
 
+// The pinned rectangle-only solver uses an oriented OUTER bound, not a
+// substitute copper pad. Its centered inscribed disk remains inside every
+// supported rounded rectangle. Never shrink the bound to gain routability.
+export function padObstacle(pad,center,componentRotation,connectedTo=[],{allowPill=false}={}){
+  if(!pad||![center?.x,center?.y,componentRotation].every(Number.isFinite)||
+     !Array.isArray(connectedTo))throw Error("Invalid routing pad geometry");
+  let width,height,rotation;
+  if(pad.shape==="circle"&&finitePositive(pad.radius)){
+    width=height=2*pad.radius;rotation=0;
+  }else if((["rect","rotated_rect"].includes(pad.shape)||(allowPill&&pad.shape==="pill"))&&
+      finitePositive(pad.width)&&finitePositive(pad.height)&&Number.isFinite(pad.rotation)){
+    if(pad.shape==="pill"&&(!finitePositive(pad.radius)||pad.radius>Math.min(pad.width,pad.height)/2+1e-8))
+      throw Error("Invalid rounded routing pad radius");
+    width=pad.width;height=pad.height;rotation=componentRotation+pad.rotation;
+  }else throw Error("Unsupported routing pad geometry");
+  if(![width,height,rotation].every(Number.isFinite))throw Error("Invalid routing pad geometry");
+  return {type:"rect",layers:["top"],center:{x:center.x,y:center.y},width,height,ccwRotationDegrees:rotation,connectedTo:[...connectedTo]};
+}
+
+
 // Whole manual nets are excluded from routing. All placed pads remain obstacles;
 // only pads of an automatic connection receive its connectedTo exemption.
-export function buildMixedAutorouterInput(project,footprints,placedJson,{minTraceWidth=.2,expectedPinsByRef=null}={}){
+export function buildMixedAutorouterInput(project,footprints,placedJson,{minTraceWidth=.2,expectedPinsByRef=null,allowPill=false}={}){
   const {manual,automaticNets}=splitManualProject(project);
   if(!manual.routes.length||!automaticNets.length)throw new Error("Mixed input needs manual and automatic nets");
   if(!finitePositive(minTraceWidth)||!finitePositive(project.board.width)||!finitePositive(project.board.height))throw new Error("Invalid routing input dimensions");
@@ -50,6 +71,13 @@ export function buildMixedAutorouterInput(project,footprints,placedJson,{minTrac
     const exact=footprints?.parts?.[c.lcsc]?.pads;
     const expected=expectedPinsByRef===null?["1","2"]:expectedPinsByRef.get(c.ref);
     if(!Array.isArray(expected)||expected.length<2||new Set(expected).size!==expected.length||!Array.isArray(exact)||exact.length!==expected.length||new Set(exact.map(p=>p.pin)).size!==expected.length||exact.some(p=>!expected.includes(p.pin)))throw new Error("Exact numbered footprint unavailable: "+c.ref);
+    // Rounded pads are experimental and must be physically audited before
+    // use; reference-only previewPads are never read by this adapter.
+    if(allowPill&&exact.some(p=>p.shape==="pill")){
+      const audit=auditNumberedPlacementGeometry(placedJson,{name:c.ref,pcbX:c.pcb.x,pcbY:c.pcb.y,pcbRotation:c.pcb.rotation},exact);
+      if(audit.expected!==expected.length||audit.matched!==audit.expected||audit.issues.length)
+        throw Error("Rounded routing pad outline mismatch: "+c.ref);
+    }
     const sc=one(sourceComponents.filter(e=>e.name===c.ref),"source component "+c.ref);
     for(const pad of exact){
       const pin={ref:c.ref,pin:pad.pin},id=key(pin),center=routeEndpoint(project,footprints,pin);
@@ -59,12 +87,8 @@ export function buildMixedAutorouterInput(project,footprints,placedJson,{minTrac
       if(seenPads.has(physical)||physical.layer!=="top"||!port.layers?.includes("top"))throw new Error("Unsupported or duplicate placed pad "+id);
       seenPads.add(physical);
       for(const p of [port,physical])if(!Number.isFinite(p.x)||!Number.isFinite(p.y)||Math.hypot(p.x-center.x,p.y-center.y)>1e-5)throw new Error("Routing pad position mismatch: "+id);
-      let width,height,rotation;
-      if(pad.shape==="circle"&&finitePositive(pad.radius)){width=height=2*pad.radius;rotation=0}
-      else if(["rect","rotated_rect"].includes(pad.shape)&&finitePositive(pad.width)&&finitePositive(pad.height)&&Number.isFinite(pad.rotation)&&Number.isFinite(c.pcb.rotation)){width=pad.width;height=pad.height;rotation=c.pcb.rotation+pad.rotation}
-      else throw new Error("Unsupported routing pad geometry: "+id);
       const name=pinNets.get(id);
-      obstacles.push({type:"rect",layers:["top"],center,width,height,ccwRotationDegrees:rotation,connectedTo:wanted.has(name)?[name]:[]});
+      obstacles.push(padObstacle(pad,center,c.pcb.rotation,wanted.has(name)?[name]:[],{allowPill}));
       points.set(id,{...center,layer:"top"});
     }
   }
