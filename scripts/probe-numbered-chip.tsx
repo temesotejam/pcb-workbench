@@ -17,7 +17,7 @@ export async function probeNumberedChip(lcsc:string){
   const props=numberedChipProps(entry)
   const pins=Object.keys(props.pinLabels).map(k=>k.slice(3))
   const exact=await jlcpcbFootprintResolver(lcsc)
-  const expected=normalizeFootprint(exact.footprintCircuitJson,pins.length)
+  const expected=normalizeFootprint(exact.footprintCircuitJson,pins.length,{allowPill:true})
   const reports=[]
   // Two independent layouts exercise translation and orthogonal rotation.
   for(const rotations of [[0,0],[90,180]]){
