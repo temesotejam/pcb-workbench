@@ -193,3 +193,36 @@ test("automatic via repair refuses unsupported geometry or mismatched route copi
     assert.ok(r.report.unsupported);assert.equal(r.report.moved.length,0);assert.equal(r.json,j);assert.equal(JSON.stringify(j),before);
   }
 });
+
+import {auditAutomaticViaParity} from "../scripts/automatic-via-parity.js";
+test("post-repair automatic vias match serialized net, geometry and independent drill expectations",()=>{
+  const source=viaRepairFixture();
+  source.find(e=>e.source_net_id==="OUT").name="OUT";
+  const {json}=repairAutoVias(source),before=JSON.stringify(json);
+  const pcb='(net 1 "/OUT")';
+  const vias=json.filter(e=>e.type==="pcb_via");
+  const blocks=vias.map(v=>'(via (at '+(100+v.x)+' '+(100-v.y)+') (size '+v.outer_diameter+') (drill '+v.hole_diameter+') (layers "F.Cu" "B.Cu") (net 1))');
+  const a=auditAutomaticViaParity(json,pcb,blocks);
+  assert.equal(a.vias,2);
+  assert.deepEqual(a.expectedViaDrills,vias.map(v=>({x:v.x,y:v.y,drill:v.hole_diameter})));
+  assert.equal(a.orderReady,false);
+  assert.equal(JSON.stringify(json),before);
+  for(const bad of [
+    blocks.slice(1),[...blocks,blocks[0]],
+    [blocks[0].replace("(size 0.6)","(size 0.7)"),blocks[1]],
+    [blocks[0].replace("(drill 0.3)","(drill 0.4)"),blocks[1]],
+    [blocks[0].replace("(net 1)","(net 2)"),blocks[1]],
+    [blocks[0].replace("B.Cu","In1.Cu"),blocks[1]],
+    [blocks[0].replace("(at ","(at 0 "),blocks[1]],
+  ])assert.throws(()=>auditAutomaticViaParity(json,pcb,bad),/Automatic via parity/);
+  for(const mutate of [
+    j=>j.find(e=>e.type==="pcb_via").x+=.01,
+    j=>j.find(e=>e.type==="pcb_via").layers=["top"],
+    j=>j.find(e=>e.type==="pcb_trace").route[2].via_hole_diameter=.4,
+    j=>j.push({type:"pcb_hole"}),
+  ]){
+    const j=structuredClone(json);mutate(j);
+    assert.throws(()=>auditAutomaticViaParity(j,pcb,blocks),/Automatic via parity/);
+  }
+  assert.equal(auditAutomaticViaParity([],pcb,[]).vias,0);
+});
