@@ -446,3 +446,24 @@ test("partitioned diagonal envelopes retain copper coverage with bounded obstacl
   for(let i=0;i<=50;i++)for(let j=0;j<16;j++){const t=j*Math.PI/8;assert.ok(o.slice(0,5).some(r=>contains(3*i/50+.15*Math.cos(t),4*i/50+.15*Math.sin(t),r)))}
   assert.equal(batchCopperObstacles({segments:[{...copper.segments[0],to:{x:100,y:100}}],vias:[]},true).length,32);
 });
+
+import {tryAuditedVisibilityPath} from "../scripts/obstacle-solver.js";
+test("bounded visibility detour handles blocked shortcuts, layer filtering and rotated obstacles",()=>{
+  const block=(x,y,width,height,layer="top")=>({type:"rect",center:{x,y},width,height,layers:[layer],connectedTo:[]});
+  const input={layerCount:2,minTraceWidth:.2,minCopperClearance:.22,experimentalFastPaths:true,bounds:{minX:-8,maxX:8,minY:-8,maxY:8},connections:[{name:"N",pointsToConnect:[{x:-4,y:0,layer:"top"},{x:4,y:0,layer:"top"}]}],obstacles:[block(0,0,2,4)]};
+  const before=JSON.stringify(input);
+  assert.equal(tryAuditedTopPath(input),null);
+  const detour=tryAuditedVisibilityPath(input);
+  assert.equal(detour.segments,3);
+  assert.equal(detour.waypoints.length,2);
+  class NeverSolver{constructor(){throw Error("solver invoked")}}
+  assert.deepEqual(solveTopCandidate(input,NeverSolver),detour);
+  assert.equal(solveTwoLayerCandidate(input,NeverSolver).vias,0);
+  assert.equal(JSON.stringify(input),before);
+  assert.equal(tryAuditedVisibilityPath({...input,obstacles:[block(0,0,2,16)]}),null);
+  assert.equal(tryAuditedVisibilityPath(input,{deadline:0}),null);
+  assert.equal(tryAuditedVisibilityPath({...input,obstacles:Array(129).fill(block(0,0,2,4))}),null);
+  assert.equal(tryAuditedVisibilityPath({...input,obstacles:[block(0,0,2,4,"bottom")]}).segments,1);
+  assert.equal(tryAuditedVisibilityPath({...input,obstacles:[block(-4,0,1,1)]}),null);
+  for(const angle of [15,45,90,135])assert.ok(tryAuditedVisibilityPath({...input,obstacles:[{...block(0,0,2,4),ccwRotationDegrees:angle}]})?.segments>=2);
+});
