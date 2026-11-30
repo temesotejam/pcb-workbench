@@ -52,3 +52,14 @@ test("exact TI five-pin buffer resolves two structural layouts without manufactu
   expect(report.reports.map(r=>[r.components,r.pins,r.importedPadCenters])).toEqual([[2,10,10],[2,10,10]])
   console.log("five-pin IC probe",JSON.stringify(report))
 },120000)
+
+test("exact eight-pin LM358DR resolves two structural layouts without manufacturing",async()=>{
+  const p=part("C5423");
+  expect(Object.keys(numberedChipProps(p).pinLabels)).toEqual(Array.from({length:8},(_,i)=>"pin"+(i+1)));
+  expect(qualifiedManualDraftPart(p)).toBe(false);
+  expect(()=>qualifiedAutoChipProps(p)).toThrow(/no qualified/);
+  const report=await probeNumberedChip("C5423");
+  expect(report.orderReady).toBe(false);
+  expect(report.reports.map(r=>[r.components,r.pins,r.importedPadCenters])).toEqual([[2,16,16],[2,16,16]]);
+  console.log("eight-pin IC probe",JSON.stringify(report));
+},120000)
