@@ -12,7 +12,7 @@ import { normalizeFootprint } from "../site/footprint-preview.js"
 import { designPartSpec } from "../site/project-model.js"
 import { verifyNumberedPlacement } from "../library/numbered-chip.js"
 import { qualifiedManualDraftPart } from "../site/pin-functions.js"
-import { scopedFootprintPlacements, qualifiedFootprintId, relativeQualifiedPadAngles, auditQualifiedKicadPads, snapTargetForWireEndpoint, setQualifiedValue, verifyQualifiedRoutingProfile } from "./qualified-kicad.js"
+import { scopedFootprintPlacements, qualifiedFootprintId, relativeQualifiedPadAngles, auditQualifiedKicadPads, snapTargetForWireEndpoint, setQualifiedValue, verifyQualifiedRoutingProfile, qualifiedFabricationRuleInput, verifyQualifiedFabricationRule } from "./qualified-kicad.js"
 import { injectManualRoutes, verifyKicadManualSegments } from "./manual-route-export.js"
 import { splitManualProject, prepareMixedRouting, mixedManualSegmentBlocks } from "./mixed-route-export.js"
 import { buildMixedAutorouterInput } from "./autorouter-input.js"
@@ -411,8 +411,15 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
     await writeFile(resolve(path,"schematic-fix-report.json"),restore(JSON.stringify(prepared.schematicFixes,null,2)));result.files.push("schematic-fix-report.json")
     for(const f of prepared.schematicFiles){await writeFile(resolve(path,f.filename),restore(f.content));result.files.push(f.filename)}
     await writeFile(resolve(path,"board.kicad_pcb"),restore(prepared.pcbText))
-    const pro=new CircuitJsonToKicadProConverter(json,{projectName:"board",schematicFilename:"board.kicad_sch",pcbFilename:"board.kicad_pcb"});pro.runUntilFinished()
-    await writeFile(resolve(path,"board.kicad_pro"),restore(pro.getOutputString()))
+    const proInput=qualifiedFabricationRuleInput(json,engine?.plan)
+    const pro=new CircuitJsonToKicadProConverter(proInput,{projectName:"board",schematicFilename:"board.kicad_sch",pcbFilename:"board.kicad_pcb"});pro.runUntilFinished()
+    const proText=restore(pro.getOutputString())
+    const ruleAudit=verifyQualifiedFabricationRule(proText,engine?.plan)
+    if(ruleAudit){
+      await writeFile(resolve(path,"qualified-fabrication-rule.json"),JSON.stringify(ruleAudit,null,2));result.files.push("qualified-fabrication-rule.json")
+      console.log(id,"qualified independent rule",JSON.stringify(ruleAudit))
+    }
+    await writeFile(resolve(path,"board.kicad_pro"),proText)
     const prettyByLib=new Map<string,string[]>()
     for(const [key,content] of prepared.footprintLibraryFiles){
       const [lib,item]=key.split("/"),libDir=resolve(path,lib+".pretty")
