@@ -147,3 +147,49 @@ test("IC fabrication rule is independent of planner, preserving previous actual 
   assert.equal(verifyQualifiedFabricationRule(project(.2),mos),null);
   assert.equal(verifyQualifiedFabricationRule(project(.2),null),null);
 });
+
+
+import {repairAutoVias} from "../scripts/auto-via-repair.js";
+// Reduced real CI failure geometry: U2 VCC pad and the two OUTPUT vias.
+function viaRepairFixture(){
+  const wire=(x,y,layer)=>({route_type:"wire",x,y,layer,width:.15});
+  const via=(x,y,from_layer,to_layer)=>({route_type:"via",x,y,from_layer,to_layer,via_diameter:.6,via_hole_diameter:.3});
+  const a=8.28851825584095,b=9.68851825584095,y=-.7661113719371615;
+  return [
+    {type:"pcb_board",center:{x:0,y:0},width:60,height:40,num_layers:2},
+    {type:"source_net",source_net_id:"VCC"},{type:"source_net",source_net_id:"OUT"},
+    {type:"source_trace",source_trace_id:"sv",connected_source_net_ids:["VCC"],connected_source_port_ids:["pv"]},
+    {type:"source_trace",source_trace_id:"so",connected_source_net_ids:["OUT"],connected_source_port_ids:["po"]},
+    {type:"pcb_port",pcb_port_id:"p",source_port_id:"pv"},
+    {type:"pcb_smtpad",pcb_port_id:"p",shape:"rect",layer:"top",x:8.949959999999919,y:-1.1491658500000315,width:.4899914,height:1.175004},
+    {type:"pcb_trace",pcb_trace_id:"t",source_trace_id:"so",route:[wire(7.05004,-1.14916585,"top"),wire(a,y,"top"),via(a,y,"top","bottom"),wire(a,y,"bottom"),wire(b,y,"bottom"),via(b,y,"bottom","top"),wire(b,y,"top"),wire(14.838518,-.278955,"top")]},
+    ...[a,b].map((x,i)=>({type:"pcb_via",pcb_via_id:"v"+i,pcb_trace_id:"t",x,y,outer_diameter:.6,hole_diameter:.3,layers:["top","bottom"]}))
+  ];
+}
+test("automatic via repair keeps original model and synchronizes both copper representations",()=>{
+  const source=viaRepairFixture(),before=JSON.stringify(source),{json,report}=repairAutoVias(source);
+  assert.equal(JSON.stringify(source),before);
+  assert.equal(report.moved.length,2);
+  assert.deepEqual(report.unresolved,[]);
+  assert.equal(report.orderReady,false);
+  const old=source.find(e=>e.type==="pcb_trace"),t=json.find(e=>e.type==="pcb_trace"),vs=json.filter(e=>e.type==="pcb_via");
+  assert.deepEqual(t.route[0],old.route[0]);assert.deepEqual(t.route.at(-1),old.route.at(-1));
+  for(const [j,i] of [2,5].entries()){
+    for(const p of t.route.slice(i-1,i+2))assert.deepEqual([p.x,p.y],[vs[j].x,vs[j].y]);
+    assert.equal(vs[j].outer_diameter,.6);assert.equal(vs[j].hole_diameter,.3);
+    const p=json.find(e=>e.type==="pcb_smtpad"),v=vs[j];
+    assert.ok(Math.hypot(Math.max(0,Math.abs(v.x-p.x)-p.width/2),Math.max(0,Math.abs(v.y-p.y)-p.height/2))-.3>=.225-1e-7);
+  }
+  assert.equal(repairAutoVias(json).report.moved.length,0);
+  assert.deepEqual(repairAutoVias(json).json,json);
+});
+test("automatic via repair refuses unsupported geometry or mismatched route copies",()=>{
+  for(const mutate of [
+    j=>j.find(e=>e.type==="pcb_smtpad").shape="circle",
+    j=>j.find(e=>e.type==="pcb_via").x+=.01,
+    j=>j.find(e=>e.type==="pcb_trace").route[1].start_pcb_port_id="protected",
+  ]){
+    const j=viaRepairFixture();mutate(j);const before=JSON.stringify(j),r=repairAutoVias(j);
+    assert.ok(r.report.unsupported);assert.equal(r.report.moved.length,0);assert.equal(r.json,j);assert.equal(JSON.stringify(j),before);
+  }
+});
