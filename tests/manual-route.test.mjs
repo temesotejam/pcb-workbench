@@ -398,3 +398,22 @@ test("rounded mixed routing obstacles require actual matching pad outlines and n
   const preview=structuredClone(f);for(const part of Object.values(preview.parts)){part.previewPads=part.pads;delete part.pads}
   assert.throws(()=>buildMixedAutorouterInput(p,preview,json,{allowPill:true}),/footprint unavailable/);
 });
+
+test("explicit automatic-only routing covers all nets without manual copper and refuses existing copper",()=>{
+  const {p,f,json}=manualCase();
+  p.routes=[];
+  for(const part of Object.values(f.parts))for(const pad of part.pads)Object.assign(pad,{shape:"rect",width:.5,height:.7,rotation:0});
+  const before=JSON.stringify({p,f,json});
+  assert.throws(()=>buildMixedAutorouterInput(p,f,json),/Mixed input needs/);
+  const opts={allowAutomaticOnly:true};
+  const input=buildMixedAutorouterInput(p,f,json,opts);
+  assert.deepEqual(input.connections.map(c=>c.name),p.nets.map(n=>n.name));
+  assert.equal(input.obstacles.length,4);
+  assert.equal(input.obstacles.filter(o=>o.connectedTo.length===1).length,4);
+  for(const c of input.connections)assert.equal(c.pointsToConnect.length,2);
+  assert.equal(JSON.stringify({p,f,json}),before);
+  for(const type of ["pcb_trace","pcb_via","pcb_copper_pour"])
+    assert.throws(()=>buildMixedAutorouterInput(p,f,[...json,{type}],opts),/requires an unrouted placement/);
+  assert.throws(()=>buildMixedAutorouterInput({...p,nets:[]},f,json,opts),/Mixed input needs/);
+  assert.throws(()=>buildMixedAutorouterInput(p,f,json,{allowAutomaticOnly:1}),/Mixed input needs/);
+});
