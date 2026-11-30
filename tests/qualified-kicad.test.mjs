@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {scopedFootprintPlacements,qualifiedFootprintId,relativePadAngle,auditQualifiedKicadPads,qualifiedPadBlocks,relativeQualifiedPadAngles,snapTargetForWireEndpoint,setQualifiedValue,qualifiedAutoRoutingProps,verifyQualifiedRoutingProfile} from "../scripts/qualified-kicad.js";
+import {scopedFootprintPlacements,qualifiedFootprintId,relativePadAngle,auditQualifiedKicadPads,qualifiedPadBlocks,relativeQualifiedPadAngles,snapTargetForWireEndpoint,setQualifiedValue,qualifiedAutoRoutingProps,verifyQualifiedRoutingProfile,qualifiedFabricationRuleInput,verifyQualifiedFabricationRule} from "../scripts/qualified-kicad.js";
 const p={name:"Q1",lcsc:"C65189",pcbRotation:90};
 test("qualified footprints use exact supplier + instance identities",()=>{
   assert.equal(qualifiedFootprintId(p),"tscircuit:pcbwb_C65189_Q1");
@@ -116,13 +116,34 @@ test("fine-pitch IC auto-routing has clearance headroom without changing MOSFET 
   const ic={qualifiedChips:["U1"],placements:[{name:"U1",lcsc:"C23654"}]};
   const mixed={qualifiedChips:["Q1","U1"],placements:[...mos.placements,...ic.placements]};
   assert.equal(qualifiedAutoRoutingProps(mos).minTraceToPadEdgeClearance,.2);
-  assert.deepEqual(qualifiedAutoRoutingProps(ic),{minViaPadDiameter:.6,minViaHoleDiameter:.3,minTraceToPadEdgeClearance:.22});
-  assert.equal(qualifiedAutoRoutingProps(mixed).minTraceToPadEdgeClearance,.22);
+  assert.deepEqual(qualifiedAutoRoutingProps(ic),{minViaPadDiameter:.6,minViaHoleDiameter:.3,minTraceToPadEdgeClearance:.30});
+  assert.equal(qualifiedAutoRoutingProps(mixed).minTraceToPadEdgeClearance,.30);
   assert.equal(qualifiedAutoRoutingProps({...mos,placements:mixed.placements}).minTraceToPadEdgeClearance,.2);
-  const b={type:"pcb_board",min_via_pad_diameter:.6,min_via_hole_diameter:.3,min_trace_to_pad_edge_clearance:.22};
+  const b={type:"pcb_board",min_via_pad_diameter:.6,min_via_hole_diameter:.3,min_trace_to_pad_edge_clearance:.30};
   const v={type:"pcb_via",outer_diameter:.6,hole_diameter:.3};
   assert.deepEqual(verifyQualifiedRoutingProfile([b,v],ic),{profile:qualifiedAutoRoutingProps(ic),vias:1,orderReady:false});
   assert.throws(()=>verifyQualifiedRoutingProfile([{...b,min_trace_to_pad_edge_clearance:.2},v],ic),/not applied/);
   assert.throws(()=>verifyQualifiedRoutingProfile([b,{...v,outer_diameter:.5}],ic),/outside review profile/);
   assert.equal(verifyQualifiedRoutingProfile([{...b,min_trace_to_pad_edge_clearance:.2}],mos).profile.minTraceToPadEdgeClearance,.2);
+});
+
+test("IC fabrication rule is independent of planner, preserving previous actual DRC floor",()=>{
+  const ic={qualifiedChips:["U1"],placements:[{name:"U1",lcsc:"C23654"}]};
+  const mos={qualifiedChips:["Q1"],placements:[{name:"Q1",lcsc:"C65189"}]};
+  const b={type:"pcb_board",min_via_pad_diameter:.6,min_via_hole_diameter:.3,min_trace_to_pad_edge_clearance:.30,min_trace_to_hole_edge_clearance:.2};
+  const v={type:"pcb_via",outer_diameter:.6,hole_diameter:.3,x:8.481355,y:2.146469};
+  const input=[b,v],before=JSON.stringify(input);
+  const settings=qualifiedFabricationRuleInput(input,ic);
+  assert.deepEqual(settings,[{...b,min_trace_to_pad_edge_clearance:.22},v]);
+  assert.equal(settings[1],v);
+  assert.equal(JSON.stringify(input),before);
+  assert.equal(qualifiedFabricationRuleInput(input,mos),input);
+  assert.equal(qualifiedFabricationRuleInput(input,null),input);
+  assert.throws(()=>qualifiedFabricationRuleInput([{...b,min_trace_to_pad_edge_clearance:.22},v],ic),/not applied/);
+  const project=c=>JSON.stringify({net_settings:{classes:[{name:"Default",clearance:c}]}});
+  assert.deepEqual(verifyQualifiedFabricationRule(project(.22),ic),{planningClearanceMm:.30,fabricationClearanceMm:.22,orderReady:false});
+  for(const c of [.2,.3,undefined])assert.throws(()=>verifyQualifiedFabricationRule(project(c),ic),/unexpected independent/);
+  assert.throws(()=>verifyQualifiedFabricationRule('{"net_settings":{"classes":[{"name":"Default","clearance":0.22},{"name":"Other","clearance":0.1}]}}',ic),/unexpected independent/);
+  assert.equal(verifyQualifiedFabricationRule(project(.2),mos),null);
+  assert.equal(verifyQualifiedFabricationRule(project(.2),null),null);
 });
