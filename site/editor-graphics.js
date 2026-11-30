@@ -40,12 +40,12 @@ function drawComponent(parent,c,p,view,netNames,footprint){
       // Only explicitly qualified draft parts may use real pad route targets.
       // No nominal package body or guessed land pattern.
       const routable=canDraftRoute(p);
-      const pads=completePinPads(routable?footprint?.pads:footprint?.previewPads,spec.pins);
+      const pads=completePinPads(routable?footprint?.pads:footprint?.previewPads,spec.pins,!routable);
       if(pads){
         for(const pad of pads){
           const attrs={fill:routable?"#d3a552":"#a98a56",stroke:"#ffe0a0","stroke-width":.06,...(routable?{"data-pad":pad.pin,tabindex:0,role:"button","aria-label":c.ref+" pad "+pad.pin+" "+netNames[Number(pad.pin)-1]}:{"data-preview-pad":pad.pin})};
           const shape=pad.shape==="circle"?node("circle",{...attrs,cx:pad.x,cy:-pad.y,r:pad.radius},body):
-            node("rect",{...attrs,x:pad.x-pad.width/2,y:-pad.y-pad.height/2,width:pad.width,height:pad.height,transform:"rotate("+(-pad.rotation)+" "+pad.x+" "+(-pad.y)+")"},body);
+            node("rect",{...attrs,...(pad.shape==="pill"?{rx:pad.radius,ry:pad.radius}:{}),x:pad.x-pad.width/2,y:-pad.y-pad.height/2,width:pad.width,height:pad.height,transform:"rotate("+(-pad.rotation)+" "+pad.x+" "+(-pad.y)+")"},body);
           node("title",{},shape,c.ref+":"+pad.pin+(routable?" / manual design draft; manufacture blocked":" / imported geometry only; routing disabled"));
           label(body,pad.x,-pad.y+.2,pad.pin,.55).setAttribute("transform","rotate("+pos.rotation+" "+pad.x+" "+(-pad.y+.2)+")");
         }
