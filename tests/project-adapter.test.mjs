@@ -265,8 +265,29 @@ test("qualified manual two-layer and whole-net mixed routing is opt-in and immut
   assert.throws(()=>projectToCircuitPlan(viaZoned,catalog,{...opts,allowZones:true}),/outside review profile/);
 });
 
-test("documented five-pin IC does not inherit MOSFET manufacturing qualification",()=>{
-  const p={schemaVersion:1,name:"IC probe",board:{width:30,height:20},components:[1,2].map((i)=>({ref:"U"+i,lcsc:"C23654",pcb:{x:i===1?-5:5,y:0,rotation:0},schematic:{x:i===1?-5:5,y:0,rotation:0}})),nets:[1,2,3,4,5].map(i=>({name:"N"+i,pins:[{ref:"U1",pin:String(i)},{ref:"U2",pin:String(i)}]}))};
-  assert.throws(()=>projectToCircuitPlan(p,catalog),/Draft-only/);
-  assert.throws(()=>projectToCircuitPlan(p,catalog,{allowQualifiedAuto:true,allowQualifiedManual:true,allowManual:true,allowZones:true}),/no qualified/);
+test("exact documented five-pin IC is auto-only and remains review-only",()=>{
+  const opts={allowQualifiedAuto:true,allowQualifiedManual:true,allowManual:true,allowZones:true};
+  for(const i of [1,2]){
+    const p=read("./fixtures/qualified-ic-"+i+".json"),before=JSON.stringify(p);
+    assert.throws(()=>projectToCircuitPlan(p,catalog),/Draft-only/);
+    const plan=projectToCircuitPlan(p,catalog,opts);
+    assert.deepEqual(plan.qualifiedChips,p.components.filter(c=>c.lcsc==="C23654").map(c=>c.ref));
+    assert.equal(plan.traces.length,i===1?15:14);
+    assert.equal(plan.orderReady,false);
+    assert.equal(JSON.stringify(p),before);
+    for(const field of ["manufacturerPart","package","manufacturer","footprint"]){
+      const b=structuredClone(catalog);b.parts.find(c=>c.lcsc==="C23654")[field]="invalid";
+      assert.throws(()=>projectToCircuitPlan(p,b,opts));
+    }
+    const wrong=structuredClone(catalog);wrong.parts.find(c=>c.lcsc==="C23654").pinoutEvidence.pins["4"]="A";
+    assert.throws(()=>projectToCircuitPlan(p,wrong,opts),/pin functions mismatch/);
+    const incomplete=structuredClone(p);incomplete.nets[0].pins.pop();
+    assert.throws(()=>projectToCircuitPlan(incomplete,catalog,opts),/Logical design incomplete/);
+    const zoned=structuredClone(p);zoned.zones=[{id:"Z1",net:p.nets[0].name,layer:"top",clearance:.25,bounds:{xMin:-5,yMin:-5,xMax:5,yMax:5}}];
+    assert.throws(()=>projectToCircuitPlan(zoned,catalog,opts),/auto-only/);
+    const routed=structuredClone(p),n=routed.nets.find(n=>n.pins.filter(p=>p.ref.startsWith("R")).length>=2);
+    const [from,to]=n.pins.filter(p=>p.ref.startsWith("R"));
+    routed.routes=[{id:"T1",net:n.name,layer:"top",width:.25,from,to,waypoints:[]}];
+    assert.throws(()=>projectToCircuitPlan(routed,catalog,opts),/auto-only/);
+  }
 });
