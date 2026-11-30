@@ -218,6 +218,23 @@ jobs:
             node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const b="dist-native/projects/native/",read=p=>JSON.parse(fs.readFileSync(p));const p=read(process.argv[1]),s=read(b+"project.json"),r=read(b+"obstacle-route-candidate.json"),a=read(b+"manual-route-parity.json"),pin=read(b+"qualified-kicad-pad-parity.json");assert.equal(s.status,"draft");assert.equal(s.orderReady,false);assert.equal(pin.pins,15);assert.deepEqual(r.project.routes.slice(0,p.routes.length),p.routes);assert.equal(r.candidates.length,1);assert.equal(r.candidates[0].name,"SIGNAL_5");assert.equal(read(b+"autorouter-input.json").minCopperClearance,.22);assert.equal(read(b+"qualified-fabrication-rule.json").fabricationClearanceMm,.22);assert.equal(a.routes,9);assert.equal(a.segments,r.project.routes.reduce((n,t)=>n+t.waypoints.length+1,0));const vias=r.project.routes.flatMap(t=>t.waypoints.filter(w=>w.via)).length;assert.equal(a.vias,vias);assert.equal(s.drillParity.platedViaHoles,vias);assert.ok(fs.readFileSync(b+"draft/BOM.csv","utf8").includes("C23654"));for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(b+"draft/"+f).size>0);' "$fixture"
             cp -r dist-native/projects/native "qualified-chip-verification/$(basename "$fixture" .json)"
           done
+      - name: Verify manual and mixed five-pin IC copper zone fill
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PCBWB_ZONE_FILL: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p qualified-chip-verification/ic-zone-inputs
+          for mode in --zones --mixed-zones; do
+            node tests/fixtures/qualified-ic-manual-coupons.mjs "$mode" > /tmp/qualified-ic-zones.json
+            node --input-type=module -e 'import fs from "node:fs";for(const f of JSON.parse(fs.readFileSync("/tmp/qualified-ic-zones.json")))fs.writeFileSync("qualified-chip-verification/ic-zone-inputs/"+f.id+".json",JSON.stringify(f.project,null,2));'
+          done
+          for fixture in qualified-chip-verification/ic-zone-inputs/*.json; do
+            bun run build --qualified-project-json "$fixture"
+            python3 scripts/fabricate.py dist-native dist-native/input-projects
+            node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const b="dist-native/projects/native/",read=p=>JSON.parse(fs.readFileSync(p));const p=read(process.argv[1]),s=read(b+"project.json"),a=read(b+"manual-route-parity.json"),pin=read(b+"qualified-kicad-pad-parity.json");assert.equal(s.status,"draft");assert.equal(s.orderReady,false);assert.equal(pin.pins,15);assert.deepEqual(s.expectedZones,p.zones);assert.equal(a.routes,9);const mixed=p.name.includes("mixed-zone"),r=mixed?read(b+"obstacle-route-candidate.json"):null,finalRoutes=r?r.project.routes:p.routes;if(r){assert.deepEqual(finalRoutes.slice(0,p.routes.length),p.routes);assert.deepEqual(r.project.zones,[]);assert.deepEqual(r.candidates.map(c=>c.name),["SIGNAL_5"]);}assert.equal(a.segments,finalRoutes.reduce((n,t)=>n+t.waypoints.length+1,0));const vias=finalRoutes.flatMap(t=>t.waypoints.filter(w=>w.via)).length;assert.equal(a.vias,vias);assert.equal(s.drillParity.platedViaHoles,vias);assert.equal(read(b+"qualified-fabrication-rule.json").fabricationClearanceMm,.22);assert.equal(s.zoneParity.length,1);assert.equal(s.zoneParity[0].net,"/RETURN_TEST");assert.equal(s.zoneParity[0].layer,p.zones[0].layer==="top"?"F.Cu":"B.Cu");assert.ok(s.zoneParity[0].polygonAreaMm2>1);assert.ok(fs.readFileSync(b+"draft/BOM.csv","utf8").includes("C23654"));for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(b+"draft/"+f).size>0);console.log(JSON.stringify({name:p.name,zoneParity:s.zoneParity,drillParity:s.drillParity}));' "$fixture"
+            cp -r dist-native/projects/native "qualified-chip-verification/$(basename "$fixture" .json)"
+          done
       - name: Verify whole-net mixed routing on two qualified multi-pin coupons
         env:
           QT_QPA_PLATFORM: offscreen
