@@ -44,3 +44,27 @@ export function appendDraftCatalog(catalog, candidates) {
   });
   return {...catalog, parts:[...catalog.parts,...drafts]};
 }
+
+// Verify an already registered manifest against the same draft derivation used
+// by the importer. Deliberate promotions require a different qualification
+// workflow; a manifest check must never bless edited or promoted entries.
+export function verifyDraftCatalog(catalog, candidates) {
+  if (catalog?.version !== 1 || !Array.isArray(catalog.parts)) throw new Error("Invalid catalog");
+  if (!Array.isArray(candidates) || candidates.length < 1 || candidates.length > 100)
+    throw new Error("Expected 1–100 draft candidates");
+  const ids = new Set(candidates.map(c=>c?.lcsc));
+  const registered = catalog.parts.filter(p=>ids.has(p.lcsc));
+  const base = {...catalog, parts:catalog.parts.filter(p=>!ids.has(p.lcsc))};
+  const derived = appendDraftCatalog(base,candidates).parts.slice(base.parts.length);
+  // JSON object key order is immaterial, but extra fields and array order are not.
+  const canonical = v => Array.isArray(v) ? v.map(canonical) :
+    v !== null && typeof v === "object" ?
+      Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])) : v;
+  for (const expected of derived) {
+    const matches = registered.filter(p=>p.lcsc===expected.lcsc);
+    if (matches.length!==1) throw new Error("Missing or duplicate registered draft: "+expected.lcsc);
+    if (JSON.stringify(canonical(matches[0]))!==JSON.stringify(canonical(expected)))
+      throw new Error("Registered draft differs from manifest: "+expected.lcsc);
+  }
+  return {verified:derived.length, lcsc:derived.map(p=>p.lcsc), scope:"draft-manifest-parity-only", orderReady:false};
+}
