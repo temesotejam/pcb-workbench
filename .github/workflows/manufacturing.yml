@@ -205,6 +205,19 @@ jobs:
             node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const b="dist-native/projects/native/",read=p=>JSON.parse(fs.readFileSync(p));const p=read(process.argv[1]),s=read(b+"project.json"),a=read(b+"manual-route-parity.json"),pin=read(b+"qualified-kicad-pad-parity.json");assert.equal(s.status,"draft");assert.equal(s.orderReady,false);assert.equal(pin.pins,15);assert.equal(a.routes,9);assert.equal(a.segments,p.routes.reduce((n,r)=>n+r.waypoints.length+1,0));const vias=p.name.endsWith("-2")?2:0;assert.equal(a.vias,vias);assert.equal(s.drillParity.platedViaHoles,vias);assert.ok(fs.readFileSync(b+"draft/BOM.csv","utf8").includes("C23654"));for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(b+"draft/"+f).size>0);' "$fixture"
             cp -r dist-native/projects/native "qualified-chip-verification/$(basename "$fixture" .json)"
           done
+      - name: Verify mixed five-pin IC routing with exact imported pads
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          mkdir -p qualified-chip-verification/ic-mixed-inputs
+          node --input-type=module -e 'import fs from "node:fs";for(const file of fs.readdirSync("qualified-chip-verification/ic-manual-inputs")){const p=JSON.parse(fs.readFileSync("qualified-chip-verification/ic-manual-inputs/"+file));const old=p.routes.length;p.routes=p.routes.filter(t=>t.net!=="SIGNAL_5");if(p.routes.length!==old-1)throw Error("expected one untouched net");p.name=p.name.replace("manual","mixed");fs.writeFileSync("qualified-chip-verification/ic-mixed-inputs/"+file.replace("manual","mixed"),JSON.stringify(p));}'
+          for fixture in qualified-chip-verification/ic-mixed-inputs/*.json; do
+            bun run build --qualified-project-json "$fixture"
+            python3 scripts/fabricate.py dist-native dist-native/input-projects
+            node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const b="dist-native/projects/native/",read=p=>JSON.parse(fs.readFileSync(p));const p=read(process.argv[1]),s=read(b+"project.json"),r=read(b+"obstacle-route-candidate.json"),a=read(b+"manual-route-parity.json"),pin=read(b+"qualified-kicad-pad-parity.json");assert.equal(s.status,"draft");assert.equal(s.orderReady,false);assert.equal(pin.pins,15);assert.deepEqual(r.project.routes.slice(0,p.routes.length),p.routes);assert.equal(r.candidates.length,1);assert.equal(r.candidates[0].name,"SIGNAL_5");assert.equal(read(b+"autorouter-input.json").minCopperClearance,.22);assert.equal(read(b+"qualified-fabrication-rule.json").fabricationClearanceMm,.22);assert.equal(a.routes,9);assert.equal(a.segments,r.project.routes.reduce((n,t)=>n+t.waypoints.length+1,0));const vias=r.project.routes.flatMap(t=>t.waypoints.filter(w=>w.via)).length;assert.equal(a.vias,vias);assert.equal(s.drillParity.platedViaHoles,vias);assert.ok(fs.readFileSync(b+"draft/BOM.csv","utf8").includes("C23654"));for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(b+"draft/"+f).size>0);' "$fixture"
+            cp -r dist-native/projects/native "qualified-chip-verification/$(basename "$fixture" .json)"
+          done
       - name: Verify whole-net mixed routing on two qualified multi-pin coupons
         env:
           QT_QPA_PLATFORM: offscreen
