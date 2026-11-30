@@ -275,7 +275,7 @@ await cp(resolve(root,"library","catalog.json"),resolve(out,"catalog.json"))
 const parts:Record<string,unknown>={}
 for(const p of catalog.parts){
   if("designOnly" in p && p.designOnly===true){
-    // Only the exact previously verified automatic candidate gets draft route pads.
+    // Only exact identities with previously verified imported geometry get draft route pads.
     // All other numbered parts retain reference-only geometry, never route targets.
     try{
       const exact=await jlcpcbFootprintResolver(p.lcsc)

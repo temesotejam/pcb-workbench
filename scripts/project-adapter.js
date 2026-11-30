@@ -1,5 +1,5 @@
 import {qualifiedAutoChipProps} from "../library/numbered-chip.js";
-import {qualifiedManualDraftPart} from "../site/pin-functions.js";
+import {qualifiedManualManufacturingPart} from "../site/pin-functions.js";
 import {validateProject,inspectProject,designPartSpec,importLogicalNetlist} from "../site/project-model.js";
 import {splitManualProject} from "./mixed-route-export.js";
 
@@ -36,7 +36,7 @@ export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZon
     if(!allowQualifiedAuto)throw new Error("Draft-only component cannot be manufactured: "+c.ref);
     qualifiedAutoChipProps(part);
     qualifiedChips.push(c.ref);
-    if(!qualifiedManualDraftPart(part))autoOnly=true;
+    if(!qualifiedManualManufacturingPart(part))autoOnly=true;
   }
   // Auto-only candidates must never inherit the previously qualified MOSFET
   // manual/mixed/zone path, even if explicit routes only touch passives.
