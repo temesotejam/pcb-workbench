@@ -1,0 +1,46 @@
+import { documentedPinFunctions } from "../site/pin-functions.js";
+import { numberedChipProps } from "./numbered-chip.js";
+
+// Import reviewed identity evidence, not a live inventory feed. All new parts
+// start as logical-only drafts; the caller cannot set manufacturing flags.
+export function appendDraftCatalog(catalog, candidates) {
+  if (catalog?.version !== 1 || !Array.isArray(catalog.parts)) throw new Error("Invalid catalog");
+  if (!Array.isArray(candidates) || candidates.length < 1 || candidates.length > 100)
+    throw new Error("Expected 1–100 draft candidates");
+  const keys = new Set(["lcsc","manufacturer","manufacturerPart","kind","value","package","tier","description","identityChecked","pinCount","pinoutEvidence"]);
+  const ids = new Set(catalog.parts.map(p => p.lcsc));
+  const text = (s, max=160) => typeof s === "string" && s.length > 0 && s.length <= max && s.trim() === s && !/[\u0000-\u001f\u007f]/.test(s);
+  const drafts = candidates.map(c => {
+    if (!c || typeof c !== "object" || Array.isArray(c) || Object.keys(c).some(k => !keys.has(k)))
+      throw new Error("Unexpected draft candidate field");
+    if (typeof c.lcsc !== "string" || !/^C[1-9][0-9]{0,11}$/.test(c.lcsc) || ids.has(c.lcsc))
+      throw new Error("Invalid or duplicate candidate C-number");
+    if (!["manufacturer","manufacturerPart","value","package"].every(k=>text(c[k])) || !text(c.description,500) ||
+        !["Basic","Extended"].includes(c.tier)) throw new Error("Incomplete candidate identity");
+    if (typeof c.identityChecked !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(c.identityChecked))
+      throw new Error("Invalid identity evidence date");
+    const d = new Date(c.identityChecked+"T00:00:00Z");
+    if (!Number.isFinite(d.getTime()) || d.toISOString().slice(0,10)!==c.identityChecked)
+      throw new Error("Invalid identity evidence date");
+    // Whitelist identity fields and derive all physical/procurement defaults.
+    const draft = {
+      lcsc:c.lcsc, manufacturer:c.manufacturer, manufacturerPart:c.manufacturerPart,
+      kind:c.kind, value:c.value, package:c.package, tier:c.tier, description:c.description,
+      assembly:"smd", footprint:"jlcpcb:"+c.lcsc, officialUrl:"https://jlcpcb.com/partdetail/"+c.lcsc,
+      identityChecked:c.identityChecked, stock:null, priceUsd:null, availabilityChecked:null,
+      geometryReviewed:false, datasheetReviewed:false, designOnly:true, pinCount:c.pinCount
+    };
+    numberedChipProps(draft);
+    if (c.pinoutEvidence !== undefined) {
+      const e=c.pinoutEvidence;
+      const evidenceKeys = ["manufacturer","manufacturerPart","lcsc","package","datasheetUrl","orderingUrl","reference","pins"];
+      if (!e || typeof e !== "object" || Array.isArray(e) || Object.keys(e).some(k=>!evidenceKeys.includes(k)))
+        throw new Error("Invalid pinout evidence fields");
+      draft.pinoutEvidence = Object.fromEntries(evidenceKeys.filter(k=>Object.hasOwn(e,k)).map(k=>[k,e[k]]));
+      draft.pinoutEvidence.pins = documentedPinFunctions(draft);
+    }
+    ids.add(c.lcsc);
+    return draft;
+  });
+  return {...catalog, parts:[...catalog.parts,...drafts]};
+}
