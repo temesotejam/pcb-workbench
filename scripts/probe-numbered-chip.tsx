@@ -4,7 +4,7 @@ import { part, resolveParts, assertSourceParity } from "../library/parts"
 import { jlcpcbFootprintResolver } from "../library/footprints"
 import { normalizeFootprint } from "../site/footprint-preview.js"
 import { verifyNativePinParity } from "./project-adapter.js"
-import { numberedChipProps, verifyNumberedPlacement } from "../library/numbered-chip.js"
+import { numberedChipProps, verifyNumberedPlacement, auditNumberedPlacementGeometry } from "../library/numbered-chip.js"
 
 type Placement = {name:string,lcsc:string,pcbX:number,pcbY:number,pcbRotation:number,schX:number,schY:number,schRotation:number}
 export function NumberedChip({lcsc,...placement}:Placement){
@@ -35,7 +35,9 @@ export async function probeNumberedChip(lcsc:string){
     assertSourceParity(json,resolveParts(placements.map(p=>({ref:p.name,lcsc,rotationOffset:null,reviewed:false}))))
     const audit=verifyNativePinParity(json,{placements,traces},catalog)
     const importedPadCenters=placements.reduce((total,p)=>total+verifyNumberedPlacement(json,p,expected),0)
-    reports.push({rotations,...audit,importedPadCenters})
+    const geometry=placements.map(p=>auditNumberedPlacementGeometry(json,p,expected))
+    const importedPadGeometry={matched:geometry.reduce((n,g)=>n+g.matched,0),expected:importedPadCenters,issues:geometry.flatMap(g=>g.issues),orderReady:false}
+    reports.push({rotations,...audit,importedPadCenters,importedPadGeometry})
   }
   return {lcsc,manufacturer:entry.manufacturer,manufacturerPart:entry.manufacturerPart,
     reports,scope:"Numbered structural probe only; no electrical pinout or manufacture approval",orderReady:false}
