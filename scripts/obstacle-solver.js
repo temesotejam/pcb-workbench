@@ -187,7 +187,7 @@ function solveBatchNet(input,connection,Solver,deadline,solve,completed){
   try{return solve({...input,connections:[connection]},Solver,deadline)}
   catch(error){
     if(input.experimentalFastPaths===true&&/^Obstacle router: (solver failed:|solver budget exhausted|copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge)/.test(error?.message??""))
-      throw Error(error.message+" [net "+JSON.stringify(connection.name)+", prior audited nets "+completed+"/"+input.connections.length+"]");
+      throw Object.assign(Error(error.message+" [net "+JSON.stringify(connection.name)+", prior audited nets "+completed+"/"+input.connections.length+"]"),{routingNet:connection.name});
     throw error;
   }
 }
@@ -382,10 +382,10 @@ export function solveTwoLayerCandidates(input,Solver,{retryReverse=false}={}){
   const deadline=Date.now()+30000;
   // Every attempt starts from original copper, never from a failed partial
   // batch. Preserve the user's net order in the returned candidates.
-  const attempt=order=>{
+  const attempt=(order,attemptDeadline=deadline)=>{
     const working=structuredClone(input),candidates=[];
     for(const connection of order){
-      const candidate=solveBatchNet(working,connection,Solver,deadline,solveTwoLayerCandidate,candidates.length);
+      const candidate=solveBatchNet(working,connection,Solver,attemptDeadline,solveTwoLayerCandidate,candidates.length);
       const points=[connection.pointsToConnect[0],...candidate.waypoints,connection.pointsToConnect[1]];
       let layer="top";
       const segments=[],vias=[];
@@ -403,6 +403,7 @@ export function solveTwoLayerCandidates(input,Solver,{retryReverse=false}={}){
     }
     return connections.map(c=>candidates.find(candidate=>candidate.name===c.name));
   };
+  if(input.experimentalFastPaths===true&&retryReverse&&connections.length>1)return retryExperimentalRoutingOrders(connections,attempt,deadline);
   try{return attempt(connections)}
   catch(first){
     // Retry only genuine routing/clearance failures, not malformed geometry,
@@ -412,6 +413,36 @@ export function solveTwoLayerCandidates(input,Solver,{retryReverse=false}={}){
     try{return attempt([...connections].reverse())}
     catch(second){fail("both routing orders failed: "+String(first?.message??first)+"; reverse: "+String(second?.message??second))}
   }
+}
+
+// Experimental retry policy: reserve part of the same 30s batch budget,
+// prioritize the failed net on a pristine board, then try reverse if useful.
+// Malformed input and identity errors are never retried.
+export function retryExperimentalRoutingOrders(connections,attempt,deadline,now=Date.now){
+  const start=now(),firstDeadline=start+Math.floor(Math.max(0,deadline-start)*2/3);
+  const recoverable=/^Obstacle router: (solver failed:|solver budget exhausted|copper clearance|via copper clearance|via-to-via clearance|board-edge clearance|via board-edge)/;
+  const seen=new Set(),errors=[];
+  const key=order=>JSON.stringify(order.map(c=>c.name));
+  const run=(order,limit)=>{
+    seen.add(key(order));
+    try{return {ok:true,result:attempt(order,limit)}}
+    catch(error){
+      if(!recoverable.test(error?.message??""))throw error;
+      errors.push(error);return {ok:false,error};
+    }
+  };
+  const first=run(connections,firstDeadline);
+  if(first.ok)return first.result;
+  const failed=connections.find(c=>c.name===first.error.routingNet);
+  const orders=[...(failed?[[failed,...connections.filter(c=>c!==failed)]]:[]),[...connections].reverse()];
+  const unique=orders.filter((order,i)=>!seen.has(key(order))&&orders.findIndex(o=>key(o)===key(order))===i);
+  for(let i=0;i<unique.length&&now()<deadline;i++){
+    const current=now(),limit=current+Math.floor((deadline-current)/(unique.length-i));
+    const next=run(unique[i],limit);
+    if(next.ok)return next.result;
+  }
+  if(errors.length===1)throw errors[0];
+  fail("routing orders failed: "+errors.map(e=>e.message).join("; "));
 }
 
 // Try the existing top-only path first. A fresh two-layer batch is allowed
