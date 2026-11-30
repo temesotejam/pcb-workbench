@@ -529,3 +529,19 @@ test("experimental failed-net-first retries reserve time and never reuse partial
   assert.deepEqual(calls,[["A","B"],["B","A"]]);
   assert.deepEqual(retryExperimentalRoutingOrders(nets,order=>order,31000,()=>clock),nets);
 });
+
+import {boundedVisibilityPoints} from "../scripts/obstacle-solver.js";
+test("shared visibility search detours a blocked bottom crossing without changing obstacles",()=>{
+  const a={x:-5,y:0},b={x:5,y:0},bounds={minX:-10,maxX:10,minY:-10,maxY:10};
+  const obstacles=[{center:{x:0,y:0},width:2,height:4,layers:["bottom"],type:"rect",connectedTo:[]}];
+  const before=JSON.stringify(obstacles);
+  const points=boundedVisibilityPoints(a,b,obstacles,bounds,.2,.22);
+  assert.ok(points&&points.length>=4);
+  assert.deepEqual(points[0],a);
+  assert.deepEqual(points.at(-1),b);
+  assert.ok(points.slice(1,-1).every(p=>Math.abs(p.y)>2.32));
+  assert.equal(JSON.stringify(obstacles),before);
+  assert.equal(boundedVisibilityPoints(a,b,obstacles,bounds,.2,.22,Date.now()-1),null);
+  assert.equal(boundedVisibilityPoints(a,b,[{...obstacles[0],height:30}],bounds,.2,.22),null);
+  assert.equal(boundedVisibilityPoints(a,b,Array(129).fill(obstacles[0]),bounds,.2,.22),null);
+});
