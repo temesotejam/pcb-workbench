@@ -1,4 +1,4 @@
-import {pinDisplay} from "./pin-functions.js";
+import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
@@ -81,21 +81,22 @@ function render(){
   renderZones();
   renderClearance();
   renderSchematic(project,catalog);renderPcb(project,catalog,footprints);
-  const missing=[],previewOnly=[],qualifiedDraft=[];
+  const missing=[],previewOnly=[],qualifiedDraft=[],editorOnly=[];
   for(const c of project.components){
     const part=catalog.parts.find(p=>p.lcsc===c.lcsc),spec=designPartSpec(part),geometry=footprints?.parts?.[c.lcsc];
     if(!canDraftRoute(part)&&completePinPads(geometry?.previewPads,spec.pins))previewOnly.push(c.ref);
     else if(!canDraftRoute(part)||!completePinPads(geometry?.pads,spec.pins))missing.push(c.ref);
-    else if(spec.designOnly)qualifiedDraft.push(c.ref);
+    else if(spec.designOnly)(qualifiedManualManufacturingPart(part)?qualifiedDraft:editorOnly).push(c.ref);
   }
   $("footprint-status").textContent=[
     missing.length?"実パッド未取得: "+missing.join(", ")+"。":"",
     previewOnly.length?"取得済み番号付きパッド（形状参考のみ・配線/製造不可）: "+previewOnly.join(", ")+"。紫の点線は論理接続の参考表示（銅箔ではない）。":"",
+    editorOnly.length?"実パッドで手動仮配線可（編集・保存専用、手動銅箔の製造不可）: "+editorOnly.join(", ")+"。":"",
     qualifiedDraft.length?"多ピン仮配線可（手動両面配線・未配線2端子ネットの両面自動補完は製造試験候補）: "+qualifiedDraft.join(", ")+"。":"",
     missing.length?"実形状が不足するネットの接続線は表示しません。":!previewOnly.length?"登録部品の取得済み実パッドを表示（製造承認なし）。":""
   ].filter(Boolean).join(" ");
   const report=inspectProject(project,catalog);$("diagnostics").textContent=report.issues.length?report.issues.join("\n"):"論理検査の指摘なし（製造可否は未確認）";
-  if(project.components.some(c=>c.lcsc==="C23654"))$("diagnostics").textContent+="\nC23654（SN74LVC1G125DBVR）は全自動配線のレビュー用製造試験候補。手動配線・銅箔ゾーンとの併用および発注は不可。実パッドは参考表示。独立検証が必須。";
+  if(project.components.some(c=>c.lcsc==="C23654"))$("diagnostics").textContent+="\nC23654（SN74LVC1G125DBVR）は全自動配線のレビュー用製造試験候補。実パッドを使用した手動仮配線の編集・保存は可能。ただし手動配線や銅箔ゾーンを含む基板の製造出力および発注は不可。独立検証が必須。";
   if(project.components.some(c=>c.lcsc==="C65189"))$("diagnostics").textContent+="\nC65189（2N7002,215）は自動配線、手動両面配線（ビア外径0.6 mm以上・穴径0.3 mm以上・環幅0.15 mm以上）、完全な手動ネットと未配線2端子ネットの両面自動補完のレビュー用試験候補。手動配線を含む基板の矩形銅箔ゾーンは、配線完了後の独立充填・検証候補。部分配線ネットと全自動配線時のゾーンは非対応。独立検証が必須で、発注は不可。";
 }
 function renderClearance(){

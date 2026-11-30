@@ -289,5 +289,9 @@ test("exact documented five-pin IC is auto-only and remains review-only",()=>{
     const [from,to]=n.pins.filter(p=>p.ref.startsWith("R"));
     routed.routes=[{id:"T1",net:n.name,layer:"top",width:.25,from,to,waypoints:[]}];
     assert.throws(()=>projectToCircuitPlan(routed,catalog,opts),/auto-only/);
+    const icRouted=structuredClone(p),icNet=icRouted.nets.find(n=>n.pins.some(pin=>pin.ref.startsWith("U"))&&n.pins.length>=2);
+    const icFrom=icNet.pins.find(pin=>pin.ref.startsWith("U")),icTo=icNet.pins.find(pin=>pin!==icFrom);
+    icRouted.routes=[{id:"T1",net:icNet.name,layer:"top",width:.25,from:icFrom,to:icTo,waypoints:[]}];
+    assert.throws(()=>projectToCircuitPlan(icRouted,catalog,opts),/auto-only/);
   }
 });

@@ -17,12 +17,23 @@ export function pinDisplay(part,pin){
   return role?pin+" "+role:pin;
 }
 
-// Exact identity of the independently tested automatic candidate. This permits
-// manual design drafts; manufacturing eligibility is a separate adapter gate.
-export function qualifiedManualDraftPart(part){
+// Exact identity of the independently verified manual manufacturing candidate.
+// This policy deliberately remains narrower than editor draft routing.
+export function qualifiedManualManufacturingPart(part){
   if(part?.lcsc!=="C65189"||part.manufacturer!=="Nexperia"||part.manufacturerPart!=="2N7002,215"||
     part.package!=="SOT-23"||part.kind!=="mosfet"||part.designOnly!==true||part.assembly!=="smd"||
     part.pinCount!==3||part.footprint!=="jlcpcb:C65189")return false;
   try{return JSON.stringify(documentedPinFunctions(part))===JSON.stringify({"1":"G","2":"S","3":"D"})}
+  catch{return false}
+}
+
+// The exact five-pin IC passed imported pad/rotation and automatic manufacturing
+// verification. Permit editable drafts only; do not expand the fabrication gate.
+export function qualifiedManualDraftPart(part){
+  if(qualifiedManualManufacturingPart(part))return true;
+  if(part?.lcsc!=="C23654"||part.manufacturer!=="Texas Instruments"||part.manufacturerPart!=="SN74LVC1G125DBVR"||
+    part.package!=="SOT-23-5"||part.kind!=="ic"||part.designOnly!==true||part.assembly!=="smd"||
+    part.pinCount!==5||part.footprint!=="jlcpcb:C23654")return false;
+  try{return JSON.stringify(documentedPinFunctions(part))===JSON.stringify({"1":"OE_N","2":"A","3":"GND","4":"Y","5":"VCC"})}
   catch{return false}
 }

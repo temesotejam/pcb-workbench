@@ -47,15 +47,32 @@ def run():
             expect(page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(5)
             expect(page.locator('[data-pin-inspector="U1"] [data-inspection-pin="1"]')).to_contain_text("Pin 1 OE_N")
             expect(page.locator('[data-pin-inspector="U1"] [data-inspection-pin="5"]')).to_contain_text("Pin 5 VCC")
-            expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
             ic_geometry = json.loads((ROOT / "dist" / "footprint-preview.json").read_text())["parts"]["C23654"]
-            assert ic_geometry["pads"] == []
-            assert len(ic_geometry.get("previewPads", [])) == 5
-            expect(page.locator('#pcb-view [data-ref="U1"] [data-preview-pad]')).to_have_count(5)
+            assert len(ic_geometry["pads"]) == 5
+            expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(5)
+            expect(page.locator('#pcb-view [data-ref="U1"] [data-preview-pad]')).to_have_count(0)
+            expect(page.locator("#footprint-status")).to_contain_text("手動銅箔の製造不可")
+            place("U1", "schematic", -10)
+            place("U1", "pcb", -10)
+            page.locator("#add-component button").click()
+            place("U2", "schematic", 10)
+            place("U2", "pcb", 10)
+            page.locator('#schematic-view [data-ref="U1"] [data-pin="4"]').click()
+            page.locator('#schematic-view [data-ref="U2"] [data-pin="2"]').click()
+            page.locator("#route-mode").check()
+            page.locator('#pcb-view [data-ref="U1"] [data-pad="4"]').click()
+            page.locator('#pcb-view [data-ref="U2"] [data-pad="2"]').click()
+            assert len(saved()["routes"]) == 1
+            expect(page.locator("#pcb-view [data-ratline]")).to_have_count(0)
+            ic_project = saved()
             page.reload()
-            expect(page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(5)
-            page.locator("#components").get_by_role("button", name="削除").click()
+            expect(page.locator("#routes")).to_contain_text("U1:4")
+            expect(page.locator("#routes")).to_contain_text("U2:2")
+            assert saved() == ic_project
+            expect(page.locator("#diagnostics")).to_contain_text("手動配線や銅箔ゾーンを含む基板の製造出力および発注は不可")
+            page.locator("#new").click()
             assert saved()["components"] == []
+            assert not saved().get("routes")
             page.locator("#part-kind").select_option("")
             page.locator("#part-query").fill("C8545")
             expect(page.locator("#part")).to_have_value("C8545")
