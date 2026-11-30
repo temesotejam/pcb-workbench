@@ -218,3 +218,59 @@ test("five-pin IC supports exact logical creation, pin assignment and manual dra
   assert.ok(removed.nets.every(n=>n.pins.length===1&&n.pins[0].ref==="U2"));
   assert.equal(p.components.length,2);
 });
+
+import {appendDraftCatalog} from "../library/draft-catalog.js";
+const lmEvidence=JSON.parse(readFileSync(new URL("../library/candidates/lm358dr.json",import.meta.url),"utf8"));
+test("batch catalog import derives unapproved draft fields without changing existing identities",()=>{
+  const base={...catalog,parts:catalog.parts.filter(p=>p.lcsc!=="C5423")};
+  const before=JSON.stringify(base),evidenceBefore=JSON.stringify(lmEvidence);
+  const fixture={...lmEvidence[0],lcsc:"C99999999999",manufacturer:"Synthetic test",manufacturerPart:"TEST_ONLY",kind:"connector",value:"TEST",pinCount:4};
+  delete fixture.pinoutEvidence;
+  const next=appendDraftCatalog(base,[...lmEvidence,fixture]);
+  assert.deepEqual(next.parts.slice(0,-2),base.parts);
+  assert.deepEqual(next.parts.at(-2),catalog.parts.find(p=>p.lcsc==="C5423"));
+  assert.equal(next.parts.at(-1).designOnly,true);
+  assert.equal(next.parts.at(-1).footprint,"jlcpcb:C99999999999");
+  assert.equal(next.parts.at(-1).stock,null);
+  assert.equal(next.parts.at(-1).geometryReviewed,false);
+  assert.equal(canDraftRoute(next.parts.at(-1)),false);
+  assert.equal(JSON.stringify(base),before);
+  assert.equal(JSON.stringify(lmEvidence),evidenceBefore);
+  for(const bad of [
+    {...fixture,stock:100},{...fixture,designOnly:false},{...fixture,assembly:"tht"},
+    {...fixture,geometryReviewed:true},{...fixture,footprint:"other"},{...fixture,lcsc:"C17414"},
+    {...fixture,pinCount:17},{...fixture,identityChecked:"2026-02-30"},{...fixture,kind:"resistor"},
+    {...lmEvidence[0],pinoutEvidence:{...lmEvidence[0].pinoutEvidence,pins:{"1":"OUT1"}}},
+    {...lmEvidence[0],pinoutEvidence:{...lmEvidence[0].pinoutEvidence,lcsc:"C1"}}
+  ])assert.throws(()=>appendDraftCatalog(base,[bad]));
+  assert.throws(()=>appendDraftCatalog(base,[fixture,fixture]),/duplicate/);
+  assert.throws(()=>appendDraftCatalog(base,[...lmEvidence,{...fixture,pinCount:1}]));
+  assert.equal(JSON.stringify(base),before);
+  assert.throws(()=>appendDraftCatalog(catalog,lmEvidence),/duplicate/);
+});
+
+test("eight-pin IC pair and IC/passive logical designs roundtrip without fabrication permission",()=>{
+  const part=catalog.parts.find(p=>p.lcsc==="C5423");
+  assert.equal(searchDesignParts(catalog,"LM358DR","ic")[0].lcsc,"C5423");
+  assert.equal(pinDisplay(part,"4"),"4 V_N");
+  assert.equal(pinDisplay(part,"8"),"8 V_P");
+  assert.equal(canDraftRoute(part),false);
+  for(const second of ["C5423","C17414"]){
+    let p=createProject("Eight pin logical coupon");
+    for(const lcsc of ["C5423",second])p=edit(p,{type:"add-component",lcsc});
+    const ref=second==="C5423"?"U2":"R1",count=second==="C5423"?8:2;
+    for(let i=1;i<=8;i++){
+      const name="N"+i;p=edit(p,{type:"add-net",name});
+      p=edit(p,{type:"assign-pin",ref:"U1",pin:String(i),name});
+      if(i<=count)p=edit(p,{type:"assign-pin",ref,pin:String(i),name});
+    }
+    const logical=exportLogicalNetlist(p,catalog);
+    assert.equal(logical.components.find(c=>c.ref==="U1").pins.length,8);
+    assert.deepEqual(exportLogicalNetlist(importLogicalNetlist(logical,catalog),catalog),logical);
+    assert.deepEqual(validateProject(JSON.parse(JSON.stringify(p)),catalog),p);
+    assert.throws(()=>edit(p,{type:"assign-pin",ref:"U1",pin:"9",name:"N1"}),/pin/i);
+    assert.throws(()=>edit(p,{type:"add-route",from:{ref:"U1",pin:"1"},to:{ref,pin:"1"},width:.25,waypoints:[]}),/Draft-only/);
+    assert.equal(inspectProject(p,catalog).orderReady,false);
+    assert.ok(inspectProject(p,catalog).issues.includes("Draft-only component; manufacturing unsupported: U1"));
+  }
+});
