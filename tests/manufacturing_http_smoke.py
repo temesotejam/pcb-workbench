@@ -61,6 +61,9 @@ def run():
             zoned_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--zones"], cwd=ROOT))
             for fixture in zoned_cases:
                 cases.append((fixture["id"], json.dumps(fixture["project"]).encode()))
+            mixed_zone_cases = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs"), "--mixed-zones"], cwd=ROOT))
+            for fixture in mixed_zone_cases:
+                cases.append((fixture["id"], json.dumps(fixture["project"]).encode()))
             for path, source in cases:
                 with submit(source, path) as response:
                     body = response.read()
@@ -110,6 +113,17 @@ def run():
                             assert validation["zoneParity"][0]["layer"] == ("F.Cu" if spec["layer"] == "top" else "B.Cu")
                             assert validation["zoneParity"][0]["polygonAreaMm2"] > 1
                             assert validation["drillParity"]["platedViaHoles"] == (2 if path.endswith("-2") else 0)
+                        if path.startswith("qualified-mixed-zone-"):
+                            spec = json.loads(source)["zones"][0]
+                            assert len(validation["zoneParity"]) == 1
+                            actual = validation["zoneParity"][0]
+                            assert actual["net"] == "/" + spec["net"]
+                            assert actual["layer"] == ("F.Cu" if spec["layer"] == "top" else "B.Cu")
+                            assert actual["polygonAreaMm2"] > 1
+                            vias = validation["drillParity"]["platedViaHoles"]
+                            assert (vias >= 6 if path.endswith("-2") else vias == 0)
+                            if vias:
+                                assert validation["drillParity"]["file"] in names
                         print("Gerber archive members:", names, flush=True)
                 print("HTTP independent draft verified:", path, flush=True)
             unknown = json.loads((ROOT / "tests/fixtures/qualified-chip-1.json").read_bytes())
@@ -122,7 +136,9 @@ def run():
             incomplete["routes"].pop()
             invalid_via = json.loads(json.dumps(via_cases[0]["project"]))
             invalid_via["routes"][0]["waypoints"][0]["via"]["drill"] = .2
-            for invalid in (b'{"schemaVersion":1}', json.dumps(unknown).encode(), json.dumps(zoned).encode(), json.dumps(incomplete).encode(), json.dumps(invalid_via).encode()):
+            incomplete_zoned = json.loads(json.dumps(incomplete))
+            incomplete_zoned["zones"] = [zone("Z1", incomplete_zoned["nets"][0]["name"], "top", -3, 3)]
+            for invalid in (b'{"schemaVersion":1}', json.dumps(unknown).encode(), json.dumps(zoned).encode(), json.dumps(incomplete).encode(), json.dumps(invalid_via).encode(), json.dumps(incomplete_zoned).encode()):
                 try:
                     submit(invalid)
                     raise AssertionError("Invalid or unsupported design accepted")
