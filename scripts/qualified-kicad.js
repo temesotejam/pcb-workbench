@@ -174,7 +174,12 @@ export function setQualifiedValue(block,value){
 }
 // Review-only routing profile; independent KiCad DRC remains mandatory.
 export function qualifiedAutoRoutingProps(plan){
-  return plan.qualifiedChips?.length?{minViaPadDiameter:0.6,minViaHoleDiameter:0.3,minTraceToPadEdgeClearance:0.2}:{};
+  if(!plan.qualifiedChips?.length)return {};
+  // The fine-pitch C23654 cascade coupon measured 0.1993 mm at a
+  // nominal 0.2 mm routing target in KiCad 10. Keep a 20 um planning
+  // margin for this exact automatic candidate; never relax final DRC.
+  const finePitch=plan.placements?.some(p=>p.lcsc==="C23654"&&plan.qualifiedChips.includes(p.name));
+  return {minViaPadDiameter:0.6,minViaHoleDiameter:0.3,minTraceToPadEdgeClearance:finePitch?0.22:0.2};
 }
 export function verifyQualifiedRoutingProfile(json,plan){
   if(!plan.qualifiedChips?.length)return null;
