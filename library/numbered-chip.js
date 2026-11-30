@@ -37,9 +37,11 @@ export function verifyNumberedPlacement(json,placement,expectedPads){
 
  // Explicit opt-in candidate list, not release eligibility.
 export function qualifiedAutoChipProps(part){
-  if(part?.lcsc!=="C65189"||part.manufacturer!=="Nexperia"||part.manufacturerPart!=="2N7002,215"||part.package!=="SOT-23")
-    throw new Error("Part has no qualified auto-routing candidate");
-  if(JSON.stringify(documentedPinFunctions(part))!==JSON.stringify({"1":"G","2":"S","3":"D"}))
+  const mosfet=part?.lcsc==="C65189"&&part.manufacturer==="Nexperia"&&part.manufacturerPart==="2N7002,215"&&part.package==="SOT-23"&&part.kind==="mosfet"&&part.pinCount===3;
+  const buffer=part?.lcsc==="C23654"&&part.manufacturer==="Texas Instruments"&&part.manufacturerPart==="SN74LVC1G125DBVR"&&part.package==="SOT-23-5"&&part.kind==="ic"&&part.pinCount===5;
+  if(!mosfet&&!buffer)throw new Error("Part has no qualified auto-routing candidate");
+  const expected=mosfet?{"1":"G","2":"S","3":"D"}:{"1":"OE_N","2":"A","3":"GND","4":"Y","5":"VCC"};
+  if(JSON.stringify(documentedPinFunctions(part))!==JSON.stringify(expected))
     throw new Error("Candidate pin functions mismatch");
   // Preserve numbered engine selectors; electrical ERC types are not qualified.
   return numberedChipProps(part);
