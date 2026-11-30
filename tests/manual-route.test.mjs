@@ -417,3 +417,32 @@ test("explicit automatic-only routing covers all nets without manual copper and 
   assert.throws(()=>buildMixedAutorouterInput({...p,nets:[]},f,json,opts),/Mixed input needs/);
   assert.throws(()=>buildMixedAutorouterInput(p,f,json,{allowAutomaticOnly:1}),/Mixed input needs/);
 });
+
+import {tryAuditedTopPath,batchCopperObstacles,solveTopCandidate,solveTwoLayerCandidate,topSolverInput} from "../scripts/obstacle-solver.js";
+test("experimental direct and elbow routes are audited at actual width before the solver",()=>{
+  const input={layerCount:2,minTraceWidth:.2,minCopperClearance:.22,experimentalFastPaths:true,bounds:{minX:-8,maxX:8,minY:-8,maxY:8},connections:[{name:"N",pointsToConnect:[{x:-3,y:-3,layer:"top"},{x:3,y:3,layer:"top"}]}],obstacles:[]};
+  const block=(x,y,width,height)=>({type:"rect",center:{x,y},width,height,layers:["top"],connectedTo:[]});
+  const before=JSON.stringify(input);
+  class NeverSolver{constructor(){throw Error("solver invoked")}}
+  assert.equal(solveTopCandidate(input,NeverSolver).segments,1);
+  assert.equal(solveTwoLayerCandidate(input,NeverSolver).vias,0);
+  assert.equal(solveTwoLayerCandidate(input,NeverSolver).segments,1);
+  assert.equal(JSON.stringify(input),before);
+  assert.equal("experimentalFastPaths" in topSolverInput(input),false);
+  assert.throws(()=>solveTopCandidate({...input,experimentalFastPaths:false},NeverSolver),/solver invoked/);
+  const elbow={...input,obstacles:[block(0,0,1,1)]};
+  assert.equal(tryAuditedTopPath(elbow).segments,2);
+  assert.equal(tryAuditedTopPath({...input,obstacles:[block(0,0,1,1),block(-3,0,1,1),block(3,0,1,1)]}),null);
+  assert.throws(()=>tryAuditedTopPath({...input,minTraceWidth:0}),/minimum trace width/);
+});
+test("partitioned diagonal envelopes retain copper coverage with bounded obstacle count",()=>{
+  const copper={segments:[{from:{x:0,y:0},to:{x:3,y:4},width:.3,layer:"top"},{from:{x:3,y:4},to:{x:3,y:5},width:.3,layer:"bottom"}],vias:[{x:3,y:4,diameter:.8}]};
+  const before=JSON.stringify(copper),o=batchCopperObstacles(copper,true);
+  assert.equal(o.length,7);assert.deepEqual(batchCopperObstacles(copper,false),copperObstacles(copper));
+  assert.equal(JSON.stringify(copper),before);
+  assert.ok(o.slice(0,5).every(x=>x.connectedTo.length===0&&x.width<=1.300000001&&x.layers[0]==="top"));
+  assert.deepEqual(o.at(-1).layers,["top","bottom"]);
+  const contains=(x,y,r)=>{const t=r.ccwRotationDegrees*Math.PI/180,dx=x-r.center.x,dy=y-r.center.y;return Math.abs(dx*Math.cos(t)+dy*Math.sin(t))<=r.width/2+1e-8&&Math.abs(-dx*Math.sin(t)+dy*Math.cos(t))<=r.height/2+1e-8};
+  for(let i=0;i<=50;i++)for(let j=0;j<16;j++){const t=j*Math.PI/8;assert.ok(o.slice(0,5).some(r=>contains(3*i/50+.15*Math.cos(t),4*i/50+.15*Math.sin(t),r)))}
+  assert.equal(batchCopperObstacles({segments:[{...copper.segments[0],to:{x:100,y:100}}],vias:[]},true).length,32);
+});
