@@ -4,9 +4,7 @@ on:
     branches: [main]
     paths:
       - 'projects/**'
-      - 'library/catalog.json'
-      - 'library/parts.tsx'
-      - 'library/footprints.ts'
+      - 'library/**'
       - 'scripts/**'
       - 'tests/fixtures/**'
       - 'site/route-geometry.js'
@@ -22,9 +20,7 @@ on:
   pull_request:
     paths:
       - 'projects/**'
-      - 'library/catalog.json'
-      - 'library/parts.tsx'
-      - 'library/footprints.ts'
+      - 'library/**'
       - 'scripts/**'
       - 'tests/fixtures/**'
       - 'site/route-geometry.js'
