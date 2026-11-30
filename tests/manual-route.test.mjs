@@ -302,7 +302,7 @@ test("draft copper clearance handles via disks, bounded scans and missing geomet
   assert.equal(JSON.stringify(p),before);
 });
 
-import {copperObstacles,buildMixedAutorouterInput} from "../scripts/autorouter-input.js";
+import {copperObstacles,buildMixedAutorouterInput,padObstacle} from "../scripts/autorouter-input.js";
 test("router obstacle rectangles cover diagonal manual capsules and through-vias on both layers",()=>{
   const input={segments:[{from:{x:0,y:0},to:{x:3,y:4},width:.3,layer:"top"},{from:{x:3,y:4},to:{x:3,y:5},width:.3,layer:"bottom"}],vias:[{x:3,y:4,diameter:.8,drill:.4}]};
   const before=JSON.stringify(input),a=copperObstacles(input);
@@ -353,4 +353,48 @@ test("qualified mixed input uses exact catalog three-pin sets and only automatic
   assert.throws(()=>buildMixedAutorouterInput(p,f,json),/footprint unavailable/);
   const incomplete=structuredClone(f);incomplete.parts.C65189.pads.pop();
   assert.throws(()=>buildMixedAutorouterInput(p,incomplete,json,{expectedPinsByRef}),/footprint unavailable/);
+});
+
+
+test("rounded pad obstacle conservatively encloses copper and requires explicit opt-in",()=>{
+  const pad={shape:"pill",width:.5684,height:1.9502,radius:.2842,rotation:15};
+  const center={x:2,y:3},owners=["SIG"];
+  assert.throws(()=>padObstacle(pad,center,90,owners),/Unsupported routing pad geometry/);
+  const o=padObstacle(pad,center,90,owners,{allowPill:true});
+  assert.deepEqual(o,{type:"rect",layers:["top"],center,width:pad.width,height:pad.height,ccwRotationDegrees:105,connectedTo:owners});
+  // Sample the two semicircular ends of the actual capsule in its local frame.
+  const a=o.ccwRotationDegrees*Math.PI/180;
+  for(const end of [-1,1])for(let i=0;i<64;i++){
+    const t=i*Math.PI/32,x=pad.radius*Math.cos(t),y=end*(pad.height/2-pad.radius)+pad.radius*Math.sin(t);
+    const wx=center.x+x*Math.cos(a)-y*Math.sin(a),wy=center.y+x*Math.sin(a)+y*Math.cos(a);
+    const u=(wx-center.x)*Math.cos(a)+(wy-center.y)*Math.sin(a),v=-(wx-center.x)*Math.sin(a)+(wy-center.y)*Math.cos(a);
+    assert.ok(Math.abs(u)<=o.width/2+1e-10&&Math.abs(v)<=o.height/2+1e-10);
+  }
+  o.center.x=99;o.connectedTo.push("OTHER");assert.equal(center.x,2);assert.deepEqual(owners,["SIG"]);
+  for(const radius of [0,-1,NaN,.29])assert.throws(()=>padObstacle({...pad,radius},center,90,owners,{allowPill:true}),/Invalid rounded/);
+  for(const patch of [{width:0},{height:Infinity},{rotation:NaN},{shape:"polygon"}])assert.throws(()=>padObstacle({...pad,...patch},center,90,owners,{allowPill:true}));
+});
+
+test("rounded mixed routing obstacles require actual matching pad outlines and never consume preview-only data",()=>{
+  const {p,f,json}=manualCase();p.routes=p.routes.slice(0,1);p.routes[0].waypoints=[];
+  for(const part of Object.values(f.parts))for(const pad of part.pads)Object.assign(pad,{shape:"pill",width:.5,height:.7,radius:.25,rotation:0});
+  for(const c of p.components){
+    const sc=json.find(e=>e.type==="source_component"&&e.name===c.ref);
+    const bodyId="rounded-"+c.ref;
+    json.push({type:"pcb_component",source_component_id:sc.source_component_id,pcb_component_id:bodyId});
+    for(const sp of json.filter(e=>e.type==="source_port"&&e.source_component_id===sc.source_component_id)){
+      const port=json.find(e=>e.type==="pcb_port"&&e.source_port_id===sp.source_port_id);
+      const pad=json.find(e=>e.type==="pcb_smtpad"&&e.pcb_port_id===port.pcb_port_id);
+      Object.assign(pad,{pcb_component_id:bodyId,shape:"rotated_pill",width:.5,height:.7,radius:.25,ccw_rotation:c.pcb.rotation});
+    }
+  }
+  const before=JSON.stringify({p,f,json});
+  assert.throws(()=>buildMixedAutorouterInput(p,f,json),/Unsupported routing pad geometry/);
+  const a=buildMixedAutorouterInput(p,f,json,{allowPill:true});
+  assert.equal(a.connections.length,1);assert.equal(a.obstacles.length,5);
+  assert.equal(a.obstacles.filter(o=>o.connectedTo.length).length,2);
+  assert.equal(JSON.stringify({p,f,json}),before);
+  assert.throws(()=>buildMixedAutorouterInput(p,f,json.map(e=>e.type==="pcb_smtpad"?{...e,radius:.2}:e),{allowPill:true}),/Rounded routing pad outline mismatch/);
+  const preview=structuredClone(f);for(const part of Object.values(preview.parts)){part.previewPads=part.pads;delete part.pads}
+  assert.throws(()=>buildMixedAutorouterInput(p,preview,json,{allowPill:true}),/footprint unavailable/);
 });

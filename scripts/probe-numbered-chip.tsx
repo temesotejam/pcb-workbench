@@ -1,6 +1,7 @@
 import { Circuit } from "tscircuit"
 import { CircuitJsonToKicadPcbConverter } from "circuit-json-to-kicad"
 import { auditImportedKicadOutlines } from "./imported-kicad-outlines.js"
+import { buildMixedAutorouterInput } from "./autorouter-input.js"
 import catalog from "../library/catalog.json"
 import { part, resolveParts, assertSourceParity } from "../library/parts"
 import { jlcpcbFootprintResolver } from "../library/footprints"
@@ -49,7 +50,16 @@ export async function probeNumberedChip(lcsc:string){
     }catch(error){
       serializedPadGeometry={matched:0,expected:importedPadCenters,issues:[{ref:"board",reason:"Converter: "+String(error)}],orderReady:false}
     }
-    reports.push({rotations,...audit,importedPadCenters,importedPadGeometry,serializedPadGeometry})
+    // Exercise the real imported rounded-pad geometry in the routing adapter,
+    // but do not invoke a solver or qualify this structural test for manufacture.
+    const modelNets=pins.map(pin=>({name:"PROBE_"+pin,pins:placements.map(p=>({ref:p.name,pin}))}))
+    const draft={board:{width:60,height:40},components:placements.map(p=>({ref:p.name,lcsc,pcb:{x:p.pcbX,y:p.pcbY,rotation:p.pcbRotation}})),
+      nets:modelNets,routes:[{id:"T1",net:modelNets[0].name,from:modelNets[0].pins[0],to:modelNets[0].pins[1],layer:"top",width:.2,waypoints:[]}]}
+    const input=buildMixedAutorouterInput(draft,{parts:{[lcsc]:{pads:expected}}},json,
+      {expectedPinsByRef:new Map(placements.map(p=>[p.name,pins])),allowPill:true})
+    const obstacleProbe={padObstacles:input.obstacles.length-1,automaticNets:input.connections.length,
+      ownedPadObstacles:input.obstacles.filter(o=>o.connectedTo.length>0).length,orderReady:false}
+    reports.push({rotations,...audit,importedPadCenters,importedPadGeometry,serializedPadGeometry,obstacleProbe})
   }
   return {lcsc,manufacturer:entry.manufacturer,manufacturerPart:entry.manufacturerPart,
     reports,scope:"Numbered structural probe only; no electrical pinout or manufacture approval",orderReady:false}
