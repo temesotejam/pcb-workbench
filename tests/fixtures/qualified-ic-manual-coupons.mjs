@@ -64,4 +64,25 @@ function make(index){
   for(const r of p.routes)routeCopper(p,footprints,r);
   return {id,project:p};
 }
-console.log(JSON.stringify([make(1),make(2)]));
+// Zone fixtures retain exact manual geometry. Anchor the top zone to a real
+// return pad, and the bottom zone to both real route-defined through-vias.
+function zoned(index,mixed){
+  const {project:p}=make(index),route=p.routes.at(-1);
+  if(route.net!=="RETURN_TEST")throw Error("Expected return route");
+  const anchors=index===1?[routeEndpoint(p,footprints,route.from)]:route.waypoints.filter(w=>w.via);
+  if(anchors.length!==(index===1?1:2))throw Error("Missing zone anchor geometry");
+  const bounds={xMin:clean(Math.min(...anchors.map(w=>w.x))-3),xMax:clean(Math.max(...anchors.map(w=>w.x))+3),
+    yMin:clean(Math.min(...anchors.map(w=>w.y))-3),yMax:clean(Math.max(...anchors.map(w=>w.y))+3)};
+  p.zones=[{id:"Z1",net:route.net,layer:index===1?"top":"bottom",clearance:.25,bounds}];
+  if(mixed){
+    const count=p.routes.length;
+    p.routes=p.routes.filter(t=>t.net!=="SIGNAL_5");
+    if(p.routes.length!==count-1)throw Error("Expected one untouched net");
+  }
+  const id="qualified-ic-"+(mixed?"mixed-zone-":"zone-")+index;p.name=id;
+  validateProject(p,catalog);
+  return {id,project:p};
+}
+const fixtures=process.argv.includes("--mixed-zones")?[zoned(1,true),zoned(2,true)]:
+  process.argv.includes("--zones")?[zoned(1,false),zoned(2,false)]:[make(1),make(2)];
+console.log(JSON.stringify(fixtures));

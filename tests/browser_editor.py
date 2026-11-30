@@ -69,7 +69,7 @@ def run():
             expect(page.locator("#routes")).to_contain_text("U1:4")
             expect(page.locator("#routes")).to_contain_text("U2:2")
             assert saved() == ic_project
-            expect(page.locator("#diagnostics")).to_contain_text("部分配線ネット・銅箔ゾーン・発注は不可")
+            expect(page.locator("#diagnostics")).to_contain_text("部分配線ネット・全自動配線時のゾーン・発注は不可")
             page.locator("#new").click()
             assert saved()["components"] == []
             assert not saved().get("routes")

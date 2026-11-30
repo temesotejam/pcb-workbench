@@ -1,5 +1,5 @@
 import {qualifiedAutoChipProps} from "../library/numbered-chip.js";
-import {qualifiedManualManufacturingPart,qualifiedManualDraftPart} from "../site/pin-functions.js";
+import {qualifiedManualDraftPart} from "../site/pin-functions.js";
 import {validateProject,inspectProject,designPartSpec,importLogicalNetlist} from "../site/project-model.js";
 import {splitManualProject} from "./mixed-route-export.js";
 
@@ -29,22 +29,16 @@ export function buildProjectInput(mode,data,catalog){
 export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZones=false,allowQualifiedAuto=false,allowQualifiedManual=false}={}){
   validateProject(project,catalog);
   const qualifiedChips=[];
-  let restrictedManual=false;
   for(const c of project.components){
     const part=catalog.parts.find(p=>p.lcsc===c.lcsc);
     if(!designPartSpec(part).designOnly)continue;
     if(!allowQualifiedAuto)throw new Error("Draft-only component cannot be manufactured: "+c.ref);
     qualifiedAutoChipProps(part);
     qualifiedChips.push(c.ref);
-    if(!qualifiedManualManufacturingPart(part)){
-      if(!qualifiedManualDraftPart(part))throw new Error("Unqualified exact chip identity");
-      restrictedManual=true;
-    }
+    if(!qualifiedManualDraftPart(part))throw new Error("Unqualified exact chip identity");
   }
-  // Exact five-pin IC may use the complete-net mixed routing path.
-  // Zones remain blocked until independently qualified.
-  if(restrictedManual&&project.zones?.length)
-    throw new Error("Qualified auto-only/fully-manual IC does not support zones");
+  // Exact documented MOSFET and five-pin IC candidates share the explicit
+  // manual/mixed path and independent zone fill gate.
   // Qualified zone designs must contain explicit manual copper. Whole-net
   // mixed routing must finish and pass exact copper parity before KiCad fill;
   // zones never act as a substitute for routed connectivity.
