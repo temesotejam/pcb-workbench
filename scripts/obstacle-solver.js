@@ -309,9 +309,59 @@ export function validateTwoLayerResult(input,output){
   if(layer!=="top")fail("must return to top");
   return {name:connection.name,width,waypoints:points.slice(1,-1),segments:points.length-1,vias:vias.length};
 }
+// Experimental deterministic two-via escape, with short top lead-ins and
+// a bottom crossing. Every result passes the unchanged two-layer audit.
+export function tryAuditedViaEscape(input,{deadline=Date.now()+30000}={}){
+  const prepared=twoLayerSolverInput(input), clearance=copperClearance(input);
+  const width=input.minTraceWidth, [a,b]=input.connections[0].pointsToConnect;
+  if(!Number.isFinite(width)||width<=0||width>5)fail("invalid minimum trace width");
+  if(width>viaProfile.diameter||near(a,b)||Date.now()>deadline||input.obstacles.length>1024)return null;
+  const name=input.connections[0].name, obstacles=input.obstacles.map(rectangle);
+  const foreign=obstacles.filter(o=>!o.connectedTo.includes(name));
+  const top=foreign.filter(o=>o.layers.includes("top")), bottom=foreign.filter(o=>o.layers.includes("bottom"));
+  const distance=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y);
+  const inside=(p,r)=>p.x-r>=prepared.bounds.minX&&p.x+r<=prepared.bounds.maxX&&p.y-r>=prepared.bounds.minY&&p.y+r<=prepared.bounds.maxY;
+  const clear=(p,q,list,r)=>!list.some(o=>hits(p,q,o,clearance+r));
+  if(!inside(a,width/2)||!inside(b,width/2))return null;
+  // Sample multiple distances to escape the actual pad, not via-in-pad.
+  const escape=p=>{
+    const points=[];
+    for(const radius of [.8,1.1,1.4,1.8,2.3,3,4,5]){
+      for(let i=0;i<8;i++){
+        if(Date.now()>deadline)return [];
+        const t=i*Math.PI/4,q={x:p.x+radius*Math.cos(t),y:p.y+radius*Math.sin(t)};
+        if(inside(q,viaProfile.diameter/2)&&clear(q,q,obstacles,viaProfile.diameter/2)&&clear(p,q,top,width/2))points.push(q);
+      }
+    }
+    return points;
+  };
+  const first=escape(a),last=escape(b),pairs=[];
+  for(const p of first)for(const q of last){
+    if(Date.now()>deadline)return null;
+    if(distance(p,q)<=viaProfile.diameter+clearance)continue;
+    pairs.push({p,q,cost:distance(a,p)+distance(p,q)+distance(q,b)});
+  }
+  pairs.sort((x,y)=>x.cost-y.cost);
+  const wire=(p,layer)=>({route_type:"wire",layer,x:p.x,y:p.y,width});
+  const via=(p,from_layer,to_layer)=>({route_type:"via",x:p.x,y:p.y,from_layer,to_layer});
+  for(const {p,q} of pairs){
+    if(Date.now()>deadline)return null;
+    for(const variant of [[p,q],[p,{x:p.x,y:q.y},q],[p,{x:q.x,y:p.y},q]]){
+      const path=variant.filter((v,i)=>i===0||!near(v,variant[i-1]));
+      if(path.some((v,i)=>!inside(v,width/2)||(i>0&&!clear(path[i-1],v,bottom,width/2))))continue;
+      const route=[wire(a,"top"),wire(p,"top"),via(p,"top","bottom"),
+        ...path.map(v=>wire(v,"bottom")),via(q,"bottom","top"),wire(q,"top"),wire(b,"top")];
+      try{return validateTwoLayerResult(input,{traces:[{type:"pcb_trace",route}]})}
+      catch(error){
+        if(!/^Obstacle router: (copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge)/.test(error?.message??""))throw error;
+      }
+    }
+  }
+  return null;
+}
 export function solveTwoLayerCandidate(input,Solver,deadline=Date.now()+30000){
   if(Date.now()>deadline)fail("solver budget exhausted");
-  if(input.experimentalFastPaths===true){const fast=tryAuditedTopPath(input,{twoLayer:true})??tryAuditedVisibilityPath(input,{twoLayer:true,deadline});if(fast)return fast}
+  if(input.experimentalFastPaths===true){const fast=tryAuditedTopPath(input,{twoLayer:true})??tryAuditedVisibilityPath(input,{twoLayer:true,deadline})??tryAuditedViaEscape(input,{deadline});if(fast)return fast}
   const solver=new Solver(twoLayerSolverInput(input));
   let steps=0;
   while(!solver.solved&&!solver.failed){

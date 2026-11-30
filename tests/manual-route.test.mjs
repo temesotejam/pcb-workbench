@@ -467,3 +467,26 @@ test("bounded visibility detour handles blocked shortcuts, layer filtering and r
   assert.equal(tryAuditedVisibilityPath({...input,obstacles:[block(-4,0,1,1)]}),null);
   for(const angle of [15,45,90,135])assert.ok(tryAuditedVisibilityPath({...input,obstacles:[{...block(0,0,2,4),ccwRotationDegrees:angle}]})?.segments>=2);
 });
+
+import {tryAuditedViaEscape} from "../scripts/obstacle-solver.js";
+test("bounded two-via escape crosses a top barrier without placing vias in pads or bypassing bottom clearance",()=>{
+  const block=(x,y,width,height,layers=["top"],connectedTo=[])=>({type:"rect",center:{x,y},width,height,layers,connectedTo});
+  const input={layerCount:2,minTraceWidth:.2,minCopperClearance:.22,experimentalFastPaths:true,bounds:{minX:-8,maxX:8,minY:-8,maxY:8},connections:[{name:"N",pointsToConnect:[{x:-4,y:0,layer:"top"},{x:4,y:0,layer:"top"}]}],obstacles:[block(0,0,2,16),block(-4,0,1,1,["top"],["N"]),block(4,0,1,1,["top"],["N"])]};
+  const before=JSON.stringify(input);
+  const candidate=tryAuditedViaEscape(input);
+  assert.equal(candidate.vias,2);assert.equal(candidate.width,.2);
+  assert.equal(candidate.waypoints.filter(p=>p.via).length,2);
+  assert.equal(tryAuditedVisibilityPath(input),null);
+  class NeverSolver{constructor(){throw Error("solver invoked")}}
+  assert.deepEqual(solveTwoLayerCandidate(input,NeverSolver),candidate);
+  assert.equal(JSON.stringify(input),before);
+  assert.equal(tryAuditedViaEscape({...input,obstacles:[...input.obstacles,block(0,0,16,16,["bottom"])]}),null);
+  assert.equal(tryAuditedViaEscape(input,{deadline:0}),null);
+  assert.equal(tryAuditedViaEscape({...input,minTraceWidth:.7}),null);
+  for(const p of candidate.waypoints.filter(p=>p.via)){
+    assert.equal(p.via.diameter,.6);assert.equal(p.via.drill,.3);
+    for(const x of [-4,4])assert.ok(Math.abs(p.x-x)>.5+.3+.22||Math.abs(p.y)>.5+.3+.22);
+  }
+  assert.throws(()=>solveTwoLayerCandidate({...input,experimentalFastPaths:false},NeverSolver),/solver invoked/);
+  assert.throws(()=>tryAuditedViaEscape({...input,minTraceWidth:NaN}),/minimum trace width/);
+});
