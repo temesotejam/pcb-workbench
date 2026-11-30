@@ -1,4 +1,5 @@
 import { Circuit } from "tscircuit"
+import { repairAutoVias } from "./auto-via-repair.js"
 import { CircuitJsonToKicadSchConverter, CircuitJsonToKicadPcbConverter, CircuitJsonToKicadProConverter } from "circuit-json-to-kicad"
 import { convertCircuitJsonToSchematicSvg, convertCircuitJsonToPcbSvg } from "circuit-to-svg"
 import { cp, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises"
@@ -342,6 +343,14 @@ for(const id of (standalone?["native"]:(await readdir(resolve(root,"projects")))
           json=[...injectManualRoutes(unrouted,mixed.manual,{parts},engine.aliases),...retained]
         }
       }else json=injectManualRoutes(json,plan.manualProject,{parts},engine.aliases)
+    }
+    // Exact fine-pitch IC auto-only path: repair generated via locations, not the user's design.
+    // Unsupported/failed local candidates retain the original copper for independent DRC.
+    if(engine?.plan.qualifiedChips?.length&&!plan?.manualProject&&!plan?.zones&&engine.plan.placements.some(p=>p.lcsc==="C23654"&&engine.plan.qualifiedChips.includes(p.name))){
+      const repair=repairAutoVias(json)
+      json=repair.json
+      await writeFile(resolve(path,"auto-via-repair.json"),JSON.stringify(repair.report,null,2));result.files.push("auto-via-repair.json")
+      console.log(id,"automatic via repair",JSON.stringify(repair.report))
     }
     const namedNets=json.filter((x:any)=>x.type==="source_net").map((x:any)=>x.name)
     for(const expected of engine?.plan.nets??meta.expectedNets??[])if(!namedNets.includes(expected))throw new Error("Named net missing from Circuit JSON: "+expected)
