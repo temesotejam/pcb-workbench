@@ -181,6 +181,16 @@ export function appendCandidate(project,candidate){
   return {...structuredClone(project),routes:[...structuredClone(project.routes),{id:"T"+i,net:net.name,layer:"top",width:candidate.width,from:{...net.pins[0]},to:{...net.pins[1]},waypoints:structuredClone(candidate.waypoints)}]};
 }
 
+// Preserve routing failure categories while exposing which net consumed the
+// experimental batch. Counts are diagnostic only, never partial acceptance.
+function solveBatchNet(input,connection,Solver,deadline,solve,completed){
+  try{return solve({...input,connections:[connection]},Solver,deadline)}
+  catch(error){
+    if(input.experimentalFastPaths===true&&/^Obstacle router: (solver failed:|solver budget exhausted|copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge)/.test(error?.message??""))
+      throw Error(error.message+" [net "+JSON.stringify(connection.name)+", prior audited nets "+completed+"/"+input.connections.length+"]");
+    throw error;
+  }
+}
  // Route one net at a time; validated previous copper becomes foreign obstacles.
  // All-or-nothing: no source mutation or partial results on any failure.
 export function solveTopCandidates(input,Solver){
@@ -190,8 +200,7 @@ export function solveTopCandidates(input,Solver){
     connections.some(c=>typeof c.name!=="string"||!c.name||!Array.isArray(c.pointsToConnect)||c.pointsToConnect.length!==2||c.pointsToConnect.some(p=>p.layer!=="top"||![p.x,p.y].every(Number.isFinite))))fail("requires 1–8 distinct untouched two-terminal top nets");
   const working=structuredClone(input), candidates=[], deadline=Date.now()+30000;
   for(const connection of working.connections){
-    const single={...working,connections:[connection]};
-    const candidate=solveTopCandidate(single,Solver,deadline);
+    const candidate=solveBatchNet(working,connection,Solver,deadline,solveTopCandidate,candidates.length);
     candidates.push(candidate);
     const points=[connection.pointsToConnect[0],...candidate.waypoints,connection.pointsToConnect[1]];
     const segments=points.slice(1).map((to,i)=>({from:points[i],to,width:candidate.width,layer:"top"}));
@@ -326,7 +335,7 @@ export function solveTwoLayerCandidates(input,Solver,{retryReverse=false}={}){
   const attempt=order=>{
     const working=structuredClone(input),candidates=[];
     for(const connection of order){
-      const candidate=solveTwoLayerCandidate({...working,connections:[connection]},Solver,deadline);
+      const candidate=solveBatchNet(working,connection,Solver,deadline,solveTwoLayerCandidate,candidates.length);
       const points=[connection.pointsToConnect[0],...candidate.waypoints,connection.pointsToConnect[1]];
       let layer="top";
       const segments=[],vias=[];
