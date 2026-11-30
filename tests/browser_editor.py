@@ -83,7 +83,13 @@ def run():
             lm_geometry = json.loads((ROOT / "dist" / "footprint-preview.json").read_text())["parts"]["C5423"]
             assert lm_geometry["pads"] == []
             assert len(lm_geometry["previewPads"]) == 8
+            pill_pads = [p for p in lm_geometry["previewPads"] if p["shape"] == "pill"]
+            assert pill_pads, "actual LM358DR import should contain pill pads"
             expect(page.locator('#pcb-view [data-ref="U1"] [data-preview-pad]')).to_have_count(8)
+            for pad in pill_pads:
+                actual_pad = page.locator(f'#pcb-view [data-ref="U1"] [data-preview-pad="{pad["pin"]}"]')
+                assert abs(float(actual_pad.get_attribute("rx")) - pad["radius"]) < 1e-8
+                assert abs(float(actual_pad.get_attribute("ry")) - pad["radius"]) < 1e-8
             expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
             lm_project = saved()
             page.reload()
