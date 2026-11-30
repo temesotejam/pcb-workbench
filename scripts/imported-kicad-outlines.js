@@ -1,0 +1,106 @@
+// Read-only comparison of supplier copper geometry and raw serialized KiCad
+// board instances. No routing, rewriting, release or manufacturing permission.
+const eps=1e-5;
+const near=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=eps;
+const angleNear=(a,b)=>near(((a-b+90)%180+180)%180-90,0);
+const pos=n=>Number.isFinite(n)&&n>0;
+
+// Parse a bounded subset of KiCad S-expressions as exact direct children.
+// Quoted strings (including parentheses and escaped quotes) stay single atoms.
+function parse(text){
+  const tokens=text.match(/"(?:\\.|[^"\\])*"|[()]|[^\s()"]+/g)??[];
+  if(tokens.join("")!==text.replace(/"(?:\\.|[^"\\])*"|[\s]/g,m=>m.startsWith('"')?m:""))
+    throw Error("Malformed KiCad tokens");
+  const stack=[],roots=[];
+  for(const token of tokens){
+    if(token==="("){const node=[];(stack.at(-1)??roots).push(node);stack.push(node);}
+    else if(token===")"){if(!stack.length)throw Error("Unbalanced KiCad expression");stack.pop();}
+    else {if(!stack.length)throw Error("Unexpected KiCad atom");stack.at(-1).push(token);}
+  }
+  if(stack.length||roots.length!==1||roots[0][0]!=="kicad_pcb")throw Error("Invalid KiCad board");
+  return roots[0];
+}
+const atom=s=>typeof s==="string"?(s.startsWith('"')?s.slice(1,-1):s):undefined;
+const children=(node,key)=>node.filter(e=>Array.isArray(e)&&e[0]===key);
+const one=(items,label)=>{if(items.length!==1)throw Error(label+" count "+items.length);return items[0];};
+function num(s){
+  if(typeof s!=="string"||!/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(s)||!Number.isFinite(Number(s)))
+    throw Error("Invalid numeric atom");
+  return Number(s);
+}
+function at(node){
+  const a=one(children(node,"at"),"at");
+  if(a.length!==3&&a.length!==4)throw Error("Invalid at");
+  return {x:num(a[1]),y:num(a[2]),angle:a.length===4?num(a[3]):0};
+}
+function compareOutline(pad,p,placement,origin){
+  const shape=atom(pad[3]),loc=at(pad),size=one(children(pad,"size"),"size");
+  if(size.length!==3)throw Error("Invalid size");
+  const w=num(size[1]),h=num(size[2]);
+  if(!pos(w)||!pos(h))throw Error("Nonpositive size");
+  const a=origin.angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+  const b=placement.pcbRotation*Math.PI/180,cb=Math.cos(b),sb=Math.sin(b);
+  const x=origin.x+c*loc.x+s*loc.y,y=origin.y-s*loc.x+c*loc.y;
+  if(!near(x,100+placement.pcbX+p.x*cb-p.y*sb)||!near(y,100-placement.pcbY-p.x*sb-p.y*cb))
+    throw Error("World center mismatch");
+  const layers=one(children(pad,"layers"),"layers").slice(1).map(atom);
+  if(!layers.includes("F.Cu")||new Set(layers).size!==layers.length||layers.some(l=>!["F.Cu","F.Mask","F.Paste"].includes(l)))
+    throw Error("Copper layer mismatch");
+  if(p.shape==="circle"){
+    if(shape!=="circle"||!pos(p.radius)||!near(w,2*p.radius)||!near(h,2*p.radius))throw Error("Circle mismatch");
+    return;
+  }
+  if(!["rect","rotated_rect","pill"].includes(p.shape)||!pos(p.width)||!pos(p.height)||!Number.isFinite(p.rotation))
+    throw Error("Unsupported supplier geometry");
+  const expectedAngle=p.rotation+placement.pcbRotation;
+  // KiCad board-instance pad angles are absolute CCW, not footprint-local.
+  const direct=near(w,p.width)&&near(h,p.height)&&angleNear(loc.angle,expectedAngle);
+  const swapped=near(w,p.height)&&near(h,p.width)&&angleNear(loc.angle+90,expectedAngle);
+  if(!direct&&!swapped)throw Error("Size or angle mismatch");
+  if(p.shape!=="pill"){
+    if(shape!=="rect")throw Error("Rectangle shape mismatch");
+    return;
+  }
+  if(!pos(p.radius)||p.radius>Math.min(p.width,p.height)/2+eps)throw Error("Invalid supplier radius");
+  let radius;
+  if(shape==="oval")radius=Math.min(w,h)/2;
+  else if(shape==="roundrect"){
+    const ratio=one(children(pad,"roundrect_rratio"),"roundrect ratio");
+    if(ratio.length!==2)throw Error("Invalid roundrect ratio");
+    const value=num(ratio[1]);
+    if(value<=0||value>.5)throw Error("Invalid roundrect ratio");
+    radius=Math.min(w,h)*value;
+  }else throw Error("Pill shape mismatch");
+  if(!near(radius,p.radius))throw Error("Corner radius mismatch");
+}
+export function auditImportedKicadOutlines(pcbText,placements,expectedPads){
+  const issues=[];let matched=0;
+  const expected=placements.length*expectedPads.length;
+  try{
+    if(!expected||new Set(placements.map(p=>p.name)).size!==placements.length||
+       new Set(expectedPads.map(p=>p.pin)).size!==expectedPads.length)throw Error("Invalid expected pin identities");
+    const fps=children(parse(pcbText),"footprint");
+    for(const placement of placements){
+      try{
+        const fp=one(fps.filter(f=>children(f,"property").some(p=>atom(p[1])==="Reference"&&atom(p[2])===placement.name)),"footprint");
+        const origin=at(fp);
+        if(!near(((origin.angle-placement.pcbRotation+180)%360+360)%360-180,0)||
+           !near(origin.x,100+placement.pcbX)||!near(origin.y,100-placement.pcbY))throw Error("Footprint placement mismatch");
+        const pads=children(fp,"pad").filter(p=>{
+          const layer=one(children(p,"layers"),"layers").slice(1).map(atom);
+          // Ignore only actual paste-only, unnumbered, netless apertures.
+          return !(atom(p[1])===""&&atom(p[2])==="smd"&&layer.length===1&&layer[0]==="F.Paste"&&!children(p,"net").length);
+        });
+        if(pads.length!==expectedPads.length)throw Error("Copper pad count mismatch");
+        for(const p of expectedPads){
+          try{
+            const actual=one(pads.filter(q=>atom(q[1])===p.pin),"pad");
+            if(atom(actual[2])!=="smd")throw Error("Non-SMD pad");
+            compareOutline(actual,p,placement,origin);matched++;
+          }catch(e){issues.push({ref:placement.name+":"+p.pin,reason:String(e.message??e)});}
+        }
+      }catch(e){issues.push({ref:placement.name,reason:String(e.message??e)});}
+    }
+  }catch(e){issues.push({ref:"board",reason:String(e.message??e)});}
+  return {matched,expected,issues,orderReady:false};
+}
