@@ -2,6 +2,8 @@ import { Circuit } from "tscircuit"
 import { CircuitJsonToKicadPcbConverter } from "circuit-json-to-kicad"
 import { auditImportedKicadOutlines } from "./imported-kicad-outlines.js"
 import { buildMixedAutorouterInput } from "./autorouter-input.js"
+import { appendCandidate, solveQualifiedMixedCandidates } from "./obstacle-solver.js"
+import { routeCopper } from "../site/route-geometry.js"
 import catalog from "../library/catalog.json"
 import { part, resolveParts, assertSourceParity } from "../library/parts"
 import { jlcpcbFootprintResolver } from "../library/footprints"
@@ -15,7 +17,7 @@ export function NumberedChip({lcsc,...placement}:Placement){
   return <chip {...placement} {...numberedChipProps(part(lcsc))}/>
 }
 
-export async function probeNumberedChip(lcsc:string){
+export async function probeNumberedChip(lcsc:string,{route=false}={}){
   const entry=part(lcsc)
   const props=numberedChipProps(entry)
   const pins=Object.keys(props.pinLabels).map(k=>k.slice(3))
@@ -59,16 +61,44 @@ export async function probeNumberedChip(lcsc:string){
       {expectedPinsByRef:new Map(placements.map(p=>[p.name,pins])),allowPill:true})
     const obstacleProbe={padObstacles:input.obstacles.length-1,automaticNets:input.connections.length,
       ownedPadObstacles:input.obstacles.filter(o=>o.connectedTo.length>0).length,orderReady:false}
-    reports.push({rotations,...audit,importedPadCenters,importedPadGeometry,serializedPadGeometry,obstacleProbe})
+    // Separate automatic-only experiment: no hypothetical manual copper.
+    // Use the existing validated candidate pipeline and retain the complete
+    // result only when every net is solved. This is not a fabrication gate.
+    let routingProbe
+    if(route){
+      const automaticDraft={...draft,routes:[] as typeof draft.routes}
+      const footprints={parts:{[lcsc]:{pads:expected}}}
+      const autoInput={...buildMixedAutorouterInput(automaticDraft,footprints,json,
+        {expectedPinsByRef:new Map(placements.map(p=>[p.name,pins])),allowPill:true,allowAutomaticOnly:true}),minCopperClearance:.22}
+      const before=JSON.stringify({automaticDraft,autoInput})
+      const {AutoroutingPipelineSolver}=await import("pcbwb-capacity-autorouter")
+      const base={requested:autoInput.connections.length,padObstacles:autoInput.obstacles.length,orderReady:false}
+      try{
+        const candidates=solveQualifiedMixedCandidates(autoInput,AutoroutingPipelineSolver)
+        const routed=candidates.reduce((p,c)=>appendCandidate(p,c),automaticDraft)
+        if(routed.routes.length!==base.requested||new Set(routed.routes.map(r=>r.net)).size!==base.requested)
+          throw Error("Automatic route coverage mismatch")
+        const copper=routed.routes.map(r=>routeCopper(routed,footprints,r))
+        routingProbe={...base,accepted:routed.routes.length,segments:copper.reduce((n,c)=>n+c.segments.length,0),
+          vias:copper.reduce((n,c)=>n+c.vias.length,0),error:null}
+      }catch(error){
+        // A genuine route failure is useful diagnostic evidence, not approval.
+        // Unexpected programming/geometry errors remain hard failures.
+        if(!/^Obstacle router: (solver failed:|solver budget exhausted|copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge|both routing orders failed:)/.test((error as Error)?.message??""))throw error
+        routingProbe={...base,accepted:0,segments:0,vias:0,error:(error as Error).message}
+      }
+      if(JSON.stringify({automaticDraft,autoInput})!==before)throw Error("Automatic route probe mutated inputs")
+    }
+    reports.push({rotations,...audit,importedPadCenters,importedPadGeometry,serializedPadGeometry,obstacleProbe,...(routingProbe?{routingProbe}:{})})
   }
   return {lcsc,manufacturer:entry.manufacturer,manufacturerPart:entry.manufacturerPart,
     reports,scope:"Numbered structural probe only; no electrical pinout or manufacture approval",orderReady:false}
 }
 if(import.meta.main){
   const args=process.argv.slice(2)
-  if(args.length<1||args.length>2||(args.length===2&&!["--require-geometry","--require-kicad-geometry"].includes(args[1])))
-    throw new Error("Usage: bun run scripts/probe-numbered-chip.tsx C-number [--require-geometry|--require-kicad-geometry]")
-  const report=await probeNumberedChip(args[0])
+  if(args.length<1||args.length>2||(args.length===2&&!["--require-geometry","--require-kicad-geometry","--probe-routing","--require-routing"].includes(args[1])))
+    throw new Error("Usage: bun run scripts/probe-numbered-chip.tsx C-number [--require-geometry|--require-kicad-geometry|--probe-routing|--require-routing]")
+  const report=await probeNumberedChip(args[0],{route:["--probe-routing","--require-routing"].includes(args[1])})
   console.log(JSON.stringify(report,null,2))
   // Qualification tooling can require every outline match, without promoting
   // the catalog or altering the manufacturing gate.
@@ -81,6 +111,10 @@ if(import.meta.main){
     r.serializedPadGeometry.matched!==r.serializedPadGeometry.expected||
     r.serializedPadGeometry.issues.length!==0)){
     console.error("Serialized KiCad copper outline parity failed; candidate remains reference-only")
+    process.exitCode=1
+  }
+  if(args[1]==="--require-routing"&&report.reports.some(r=>!r.routingProbe||r.routingProbe.accepted!==r.routingProbe.requested||r.routingProbe.error!==null)){
+    console.error("Automatic-only routing probe incomplete; candidate remains reference-only")
     process.exitCode=1
   }
 }
