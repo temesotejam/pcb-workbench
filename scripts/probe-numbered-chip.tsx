@@ -43,6 +43,15 @@ export async function probeNumberedChip(lcsc:string){
     reports,scope:"Numbered structural probe only; no electrical pinout or manufacture approval",orderReady:false}
 }
 if(import.meta.main){
-  if(process.argv.length!==3)throw new Error("Usage: bun run scripts/probe-numbered-chip.tsx C-number")
-  console.log(JSON.stringify(await probeNumberedChip(process.argv[2]),null,2))
+  const args=process.argv.slice(2)
+  if(args.length<1||args.length>2||(args.length===2&&args[1]!=="--require-geometry"))
+    throw new Error("Usage: bun run scripts/probe-numbered-chip.tsx C-number [--require-geometry]")
+  const report=await probeNumberedChip(args[0])
+  console.log(JSON.stringify(report,null,2))
+  // Qualification tooling can require every outline match, without promoting
+  // the catalog or altering the manufacturing gate.
+  if(args[1]==="--require-geometry"&&report.reports.some(r=>r.importedPadGeometry.matched!==r.importedPadGeometry.expected)){
+    console.error("Imported pad outline parity failed; candidate remains reference-only")
+    process.exitCode=1
+  }
 }
