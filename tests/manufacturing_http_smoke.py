@@ -39,7 +39,7 @@ def run():
                 zone("Z3","RETURN","bottom",-14.5,-1),
                 zone("Z4","RETURN_B","bottom",1,14.5)]
             cases.append(("two-layer-multi-with-zones", json.dumps(complex_project).encode()))
-            for name in ("qualified-chip-1", "qualified-chip-2"):
+            for name in ("qualified-chip-1", "qualified-chip-2", "qualified-ic-1", "qualified-ic-2"):
                 cases.append((name, (ROOT / f"tests/fixtures/{name}.json").read_bytes()))
             manual = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs")], cwd=ROOT))
             for fixture in manual:
@@ -138,7 +138,9 @@ def run():
             invalid_via["routes"][0]["waypoints"][0]["via"]["drill"] = .2
             incomplete_zoned = json.loads(json.dumps(incomplete))
             incomplete_zoned["zones"] = [zone("Z1", incomplete_zoned["nets"][0]["name"], "top", -3, 3)]
-            for invalid in (b'{"schemaVersion":1}', json.dumps(unknown).encode(), json.dumps(zoned).encode(), json.dumps(incomplete).encode(), json.dumps(invalid_via).encode(), json.dumps(incomplete_zoned).encode()):
+            ic_zoned = json.loads((ROOT / "tests/fixtures/qualified-ic-1.json").read_bytes())
+            ic_zoned["zones"] = [zone("Z1", ic_zoned["nets"][0]["name"], "top", -3, 3)]
+            for invalid in (json.dumps(ic_zoned).encode(), b'{"schemaVersion":1}', json.dumps(unknown).encode(), json.dumps(zoned).encode(), json.dumps(incomplete).encode(), json.dumps(invalid_via).encode(), json.dumps(incomplete_zoned).encode()):
                 try:
                     submit(invalid)
                     raise AssertionError("Invalid or unsupported design accepted")
