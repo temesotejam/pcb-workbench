@@ -40,6 +40,49 @@ def run():
                 field.fill(str(x))
                 field.locator("..").get_by_role("button", name="適用").click()
 
+            # Deterministic external-search browser interaction; no live stock
+            # or supplier data is claimed. The real local catalog is unchanged.
+            search_url = "https://jlcsearch.tscircuit.com/api/search?**"
+            search_fixture = {"components": [
+                {"lcsc": 5423, "mfr": "LM358DR", "package": "SOIC-8", "stock": 0},
+                {"lcsc": 23654, "mfr": "wrong", "package": "SOT-23-5"},
+                {"lcsc": 999999999999, "mfr": "TEST-ONLY", "package": "SOT-23"},
+            ]}
+            page.route(search_url, lambda route: route.fulfill(
+                json=search_fixture, headers={"Access-Control-Allow-Origin": "*"}))
+            before_search = saved()
+            page.locator("#live-part-query").fill("test")
+            page.locator("#live-part-submit").click()
+            expect(page.locator("#live-part-status")).to_contain_text("3 件")
+            result_rows = page.locator("#live-part-results tbody tr")
+            expect(result_rows).to_have_count(3)
+            expect(result_rows.nth(1)).to_contain_text("型番・パッケージ要確認")
+            expect(result_rows.nth(2)).to_contain_text("未登録")
+            expect(page.locator("#live-part-results").get_by_role("button", name="登録部品を選択")).to_have_count(1)
+            expect(page.locator("#live-part-results").get_by_role("button", name="確認依頼JSON")).to_have_count(2)
+            with page.expect_download() as review_download:
+                result_rows.nth(2).get_by_role("button", name="確認依頼JSON").click()
+            review = review_download.value
+            assert review.suggested_filename == "pcbwb-review-C999999999999.json"
+            review_json = json.loads(Path(review.path()).read_text())
+            assert review_json["format"] == "pcbwb-part-review-request"
+            assert review_json["orderReady"] is False
+            assert review_json["candidate"]["lcsc"] == "C999999999999"
+            assert "stock" not in review_json["candidate"]
+            assert saved() == before_search
+            result_rows.nth(0).get_by_role("button", name="登録部品を選択").click()
+            expect(page.locator("#part")).to_have_value("C5423")
+            assert saved() == before_search
+            page.unroute(search_url)
+            page.route(search_url, lambda route: route.fulfill(
+                status=503, body="test failure", headers={"Access-Control-Allow-Origin": "*"}))
+            page.locator("#live-part-submit").click()
+            expect(page.locator("#live-part-status")).to_contain_text("HTTP 503")
+            expect(result_rows).to_have_count(0)
+            expect(page.locator("#live-part-submit")).to_be_enabled()
+            assert saved() == before_search
+            page.unroute(search_url)
+
             page.locator("#part-kind").select_option("ic")
             page.locator("#part-query").fill("SN74LVC1G125")
             expect(page.locator("#part")).to_have_value("C23654")
