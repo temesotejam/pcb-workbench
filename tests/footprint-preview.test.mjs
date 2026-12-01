@@ -117,3 +117,41 @@ test("pill pad import is opt-in for reference display and never qualifies route 
   const links=pcbPadLinks(project,{parts:{C1:{pads:[],previewPads}}},[],new Map([["U1",["1","2"]]]));
   assert.equal(links.length,1);assert.equal(links[0].preview,true);
 });
+
+import {readFileSync} from "node:fs";
+import {auditLandPattern} from "../scripts/land-pattern-audit.mjs";
+const tiExample=JSON.parse(readFileSync(new URL("./fixtures/ti-d0008a-land-example.json",import.meta.url),"utf8"));
+const nominalPreview=()=>({format:"pcbwb-draft-footprint-preview",version:1,lcsc:tiExample.lcsc,
+  manufacturerPart:tiExample.manufacturerPart,package:tiExample.package,pinCount:8,
+  source:"exact LCSC footprint resolver",scope:"reference-only",orderReady:false,geometryReviewed:false,pads:[],
+  previewPads:tiExample.pads.map(p=>({...p,shape:"rect"}))});
+test("independent land pattern nominal comparison accepts translation and proper rotation without approval",()=>{
+  const preview=nominalPreview(),before=JSON.stringify(preview);
+  const exact=auditLandPattern(preview,tiExample);
+  assert.equal(exact.withinExampleTolerance,true);
+  assert.equal(exact.orderReady,false);assert.equal(exact.geometryReviewed,false);assert.equal(exact.sourceAuthenticated,false);
+  assert.equal(JSON.stringify(preview),before);
+  const turned={...preview,previewPads:preview.previewPads.map(p=>({...p,x:10-p.y,y:20+p.x,rotation:90}))};
+  const result=auditLandPattern(turned,tiExample);
+  assert.equal(result.rotationDegrees,270);assert.equal(result.withinExampleTolerance,true);
+  assert.equal(result.rows.length,8);
+});
+test("nominal land pattern comparison reports mirrored numbering and unchanged-center dimensional differences",()=>{
+  const p=nominalPreview();
+  const mirror={...p,previewPads:p.previewPads.map(p=>({...p,x:-p.x}))};
+  assert.equal(auditLandPattern(mirror,tiExample).withinExampleTolerance,false);
+  const enlarged={...p,previewPads:p.previewPads.map(p=>({...p,width:1.95}))};
+  const r=auditLandPattern(enlarged,tiExample);
+  assert.ok(r.maxDimensionErrorMm>.39);assert.ok(r.maxCenterErrorMm<1e-8);
+  assert.equal(r.withinExampleTolerance,false);assert.equal(r.orderReady,false);
+});
+test("land pattern comparison rejects malformed or unsupported data",()=>{
+  const p=nominalPreview();
+  for(const bad of [{...p,orderReady:true},{...p,lcsc:"C1"},{...p,pads:[{}]},
+    {...p,previewPads:p.previewPads.map(p=>({...p,pin:"1"}))},
+    {...p,previewPads:p.previewPads.map(p=>({...p,rotation:45}))},
+    {...p,previewPads:p.previewPads.map(p=>({...p,width:Infinity}))},
+    {...p,previewPads:p.previewPads.map(p=>({...p,x:0,y:0}))}])
+    assert.throws(()=>auditLandPattern(bad,tiExample),/Land pattern audit/);
+  assert.throws(()=>auditLandPattern(p,{...tiExample,orderReady:true}));
+});
