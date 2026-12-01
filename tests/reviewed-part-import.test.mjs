@@ -311,7 +311,7 @@ test("terminal contact bounds are conservative under offset and rounded copper",
   assert.equal(JSON.stringify([land,preview,ref]),before);
 });
 
-import {planReferenceRoutes} from "../scripts/reference-route-plan.js";
+import {planReferenceRoutes,referenceTreeEdges} from "../scripts/reference-route-plan.js";
 import {inspectReferenceRoutePlan,referenceRevision} from "../site/reference-route-preview.js";
 import {createHash,webcrypto} from "node:crypto";
 test("reference-only autorouter plans detached copper on local workspace geometry",async()=>{
@@ -364,8 +364,8 @@ test("reference-only autorouter plans detached copper on local workspace geometr
   assert.throws(()=>planReferenceRoutes(base,edge,NoSolver),/edge clearance/);
   const missing=structuredClone(doc);delete missing.evidence[0].preview;
   assert.throws(()=>planReferenceRoutes(base,missing,NoSolver),/missing local reference/);
-  const extra=structuredClone(doc);extra.project.nets[0].pins.push({ref:"U1",pin:"7"});
-  assert.throws(()=>planReferenceRoutes(base,extra,NoSolver),/two-terminal/);
+  const extra=structuredClone(doc);extra.project.nets[0].pins.pop();
+  assert.throws(()=>planReferenceRoutes(base,extra,NoSolver),/terminals per net/);
 });
 
 
@@ -404,4 +404,37 @@ test("mixed registered/local reference plans bind exact footprint revisions with
   assert.throws(()=>resolveWorkspace(mixedBase,report,importReviewedPart));
   assert.equal(canDraftRoute(resolveWorkspace(mixedBase,doc,importReviewedPart).catalog.parts.at(-1)),false);
   assert.equal(JSON.stringify([mixedBase,doc,fp]),before);
+});
+
+test("multi-terminal reference tree retains complete net coverage and rejects cyclic imports",async()=>{
+  const mixedBase={version:1,parts:[{lcsc:"C17414",kind:"resistor"}]};
+  const pos=(x,y)=>({x,y,rotation:0});
+  const preview={format:"pcbwb-draft-footprint-preview",version:1,lcsc:candidate.lcsc,manufacturerPart:candidate.manufacturerPart,
+    package:candidate.package,pinCount:8,source:"exact LCSC footprint resolver",scope:"reference-only",
+    geometryReviewed:false,orderReady:false,pads:[],previewPads:landReference.pads.map(p=>({...p,shape:"rect"}))};
+  const right=preview.previewPads.find(p=>p.x>0);
+  const project={schemaVersion:1,name:"Three-terminal reference",board:{width:40,height:30},
+    components:[{ref:"U1",lcsc:"C5423",pcb:pos(-8,0),schematic:pos(-8,0)},
+      {ref:"R1",lcsc:"C17414",pcb:pos(8,right.y),schematic:pos(8,0)},
+      {ref:"R2",lcsc:"C17414",pcb:pos(8,right.y+5),schematic:pos(8,5)}],
+    nets:[{name:"LINK",pins:[{ref:"U1",pin:right.pin},{ref:"R1",pin:"1"},{ref:"R2",pin:"1"}]}]};
+  const doc=workspaceDocument(project,[{request,candidate,preview}]);
+  const fp={version:1,parts:{C17414:{source:"exact LCSC footprint resolver",geometryReviewed:false,
+    pads:[{pin:"1",x:-1,y:0,shape:"rect",rotation:0,width:1,height:1},{pin:"2",x:1,y:0,shape:"rect",rotation:0,width:1,height:1}]}}};
+  class NoSolver {constructor(){throw Error("direct path should not call external solver")}}
+  const before=JSON.stringify([mixedBase,doc,fp]);
+  assert.deepEqual(referenceTreeEdges([{x:0,y:0},{x:10,y:0},{x:10,y:5}]),[[0,1],[1,2]]);
+  assert.throws(()=>referenceTreeEdges([{x:0,y:0},{x:0,y:0}]),/Coincident/);
+  const plan=planReferenceRoutes(mixedBase,doc,NoSolver,fp);
+  assert.equal(plan.planned,1);
+  assert.equal(plan.paths.length,2);
+  assert.ok(plan.paths.every(p=>p.net==="LINK"&&p.vias.length===0&&p.segments.every(s=>s.layer==="top")));
+  const hash=o=>createHash("sha256").update(JSON.stringify(o)).digest("hex");
+  const report={...plan,catalogSha256:hash(mixedBase),workspaceSha256:hash(doc),registeredFootprintsSha256:hash(fp)};
+  const inspect=report=>inspectReferenceRoutePlan(mixedBase,doc,report,webcrypto,fp);
+  await inspect(report);
+  await assert.rejects(inspect({...report,paths:[report.paths[0],report.paths[0]]}),/cyclic/);
+  await assert.rejects(inspect({...report,paths:[report.paths[0]]}),/incomplete paths/);
+  assert.equal(JSON.stringify([mixedBase,doc,fp]),before);
+  assert.equal(canDraftRoute(resolveWorkspace(mixedBase,doc,importReviewedPart).catalog.parts.at(-1)),false);
 });
