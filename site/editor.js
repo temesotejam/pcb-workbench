@@ -1,3 +1,4 @@
+import {requestParts} from "./live-part-search.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
@@ -252,6 +253,31 @@ try{
 }catch(e){status("初期化失敗: "+e.message)}
 $("board-form").onsubmit=e=>{e.preventDefault();try{const next=applyEdit(applyEdit(project,{type:"rename",name:$("project-name").value},catalog),{type:"board",width:$("width").valueAsNumber,height:$("height").valueAsNumber},catalog);setProject(next,"プロジェクト更新")}catch(err){status(err.message)}};
 $("new").onclick=()=>{if(confirm("現在のプロジェクトを置換します。必要に応じて先にJSON保存してください。"))(resetZoneEdit(),setProject(createProject(),"新規作成"))};
+$("live-part-form").onsubmit=async e=>{
+ e.preventDefault();
+ const q=$("live-part-query").value.trim(),submit=$("live-part-submit"),target=$("live-part-results"),message=$("live-part-status");
+ if(!catalog||!project)return;
+ submit.disabled=true;target.replaceChildren();message.textContent="外部検索中…";
+ try{
+  const hits=await requestParts(q,catalog,{signal:AbortSignal.timeout(15000)});
+  message.textContent=q+" : "+hits.length+" 件（非公式・取得 "+new Date().toLocaleString("ja-JP")+"）。在庫は参考値です。";
+  const results=table(target,["C番号 / 公式","型番 / Package","説明","参考在庫","操作"]);
+  for(const hit of hits){
+   const row=el("tr",null,results),link=el("a",hit.id,el("td",null,row));
+   link.href="https://jlcpcb.com/partdetail/"+hit.id;link.target="_blank";link.rel="noopener noreferrer";
+   el("td",(hit.mfr??"未確認")+" / "+(hit.pkg??"未確認"),row);
+   el("td",hit.description??"未確認",row);el("td",hit.stock??"未確認",row);
+   const cell=el("td",null,row);
+   if(hit.selectable)button(cell,"登録部品を選択",()=>{
+    $("part-query").value=hit.id;$("part-kind").value="";
+    $("part-query").dispatchEvent(new Event("input"));$("part").value=hit.id;
+    message.textContent=hit.id+" を選択しました。追加ボタンで設計に反映します。";
+   });
+   else cell.textContent=hit.registered?"型番・パッケージ要確認":"未登録";
+  }
+ }catch(err){message.textContent="外部検索失敗: "+err.message+"。登録済み検索は引き続き使用できます。"}
+ finally{submit.disabled=false}
+};
 $("add-component").onsubmit=e=>{e.preventDefault();action({type:"add-component",lcsc:$("part").value})};
 $("add-net").onsubmit=e=>{e.preventDefault();action({type:"add-net",name:$("net-name").value})};
 $("export").onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(project,null,2)],{type:"application/json"})),a=el("a",null,document.body);a.href=url;a.download="pcb-workbench-project.json";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)};
