@@ -1,0 +1,20 @@
+{
+  "format": "pcbwb-pinout-reference",
+  "version": 1,
+  "lcsc": "C5423",
+  "manufacturer": "Texas Instruments",
+  "manufacturerPart": "LM358DR",
+  "package": "SOIC-8",
+  "source": "https://www.ti.com/lit/ds/symlink/lm358.pdf",
+  "reference": "SLOS068AB (2024-10), p.3 Figure 4-1 and Table 4-1; D package; minus/plus labels transcribed as _N/_P",
+  "pins": {
+    "1": "OUT1",
+    "2": "IN1_N",
+    "3": "IN1_P",
+    "4": "V_N",
+    "5": "IN2_P",
+    "6": "IN2_N",
+    "7": "OUT2",
+    "8": "V_P"
+  }
+}

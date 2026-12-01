@@ -158,3 +158,55 @@ test("portable reference pads roundtrip without routing or manufacturing admissi
   }
   assert.throws(()=>resolveWorkspace(base,{...doc,evidence:[{...pair,preview:null}]},importReviewedPart));
 });
+
+
+import {auditPinout} from "../scripts/pinout-audit.mjs";
+const independentPinReference=JSON.parse(readFileSync(new URL("./fixtures/ti-lm358dr-pinout.json",import.meta.url),"utf8"));
+test("independent manufacturer pin labels detect semantically swapped inputs and supplies",()=>{
+  const part=importReviewedPart(base,request,candidate).parts.at(-1);
+  const before=JSON.stringify(part);
+  const report=auditPinout(part,independentPinReference);
+  assert.equal(report.matchedCount,8);
+  assert.equal(report.allMatch,true);
+  assert.equal(report.orderReady,false);
+  assert.equal(report.geometryReviewed,false);
+  assert.equal(report.sourceAuthenticated,false);
+  const bad=structuredClone(part);
+  [bad.pinoutEvidence.pins["2"],bad.pinoutEvidence.pins["3"]]=[bad.pinoutEvidence.pins["3"],bad.pinoutEvidence.pins["2"]];
+  [bad.pinoutEvidence.pins["4"],bad.pinoutEvidence.pins["8"]]=[bad.pinoutEvidence.pins["8"],bad.pinoutEvidence.pins["4"]];
+  const diagnostic=auditPinout(bad,independentPinReference);
+  assert.equal(diagnostic.matchedCount,4);
+  assert.equal(diagnostic.allMatch,false);
+  assert.deepEqual(diagnostic.rows.filter(r=>!r.matches).map(r=>r.pin),["2","3","4","8"]);
+  assert.equal(JSON.stringify(part),before);
+  for(const r of [
+    {...independentPinReference,package:"DIP-8"},
+    {...independentPinReference,source:"not a URL"},
+    {...independentPinReference,pins:{"1":"OUT1"}},
+    {...independentPinReference,orderReady:true}
+  ])assert.throws(()=>auditPinout(part,r));
+  assert.throws(()=>auditPinout({...part,pinoutEvidence:null},independentPinReference));
+});
+test("independent pinout CLI distinguishes mismatch, invalid data and exact match",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-pinout-"));
+  try{
+    const cp=join(dir,"catalog.json"),rp=join(dir,"reference.json");
+    const catalog=importReviewedPart(base,request,candidate);
+    writeFileSync(rp,JSON.stringify(independentPinReference));
+    const run=c=>{
+      writeFileSync(cp,JSON.stringify(c));
+      return spawnSync(process.execPath,[fileURLToPath(new URL("../scripts/pinout-audit.mjs",import.meta.url)),cp,rp],{encoding:"utf8"});
+    };
+    const ok=run(catalog);
+    assert.equal(ok.status,0,ok.stderr);
+    assert.equal(JSON.parse(ok.stdout).matchedCount,8);
+    const bad=structuredClone(catalog);
+    bad.parts.at(-1).pinoutEvidence.pins["2"]="IN1_P";
+    const mismatch=run(bad);
+    assert.equal(mismatch.status,2,mismatch.stderr);
+    assert.equal(JSON.parse(mismatch.stdout).matchedCount,7);
+    const dup=run({...catalog,parts:[...catalog.parts,catalog.parts.at(-1)]});
+    assert.equal(dup.status,1);
+    assert.equal(dup.stdout,"");
+  }finally{rmSync(dir,{recursive:true,force:true})}
+});
