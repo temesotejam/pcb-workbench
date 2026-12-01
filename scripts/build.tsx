@@ -271,6 +271,8 @@ await cp(resolve(root,"site"),out,{recursive:true})
 const handoff=await Bun.build({entrypoints:[resolve(root,"site/handoff-entry.js")],target:"browser",outdir:out,naming:"handoff.js",minify:true})
 if(!handoff.success)throw new Error(handoff.logs.map(String).join("\n"))
 await rm(resolve(out,"handoff-entry.js"))
+const reviewedImport=await Bun.build({entrypoints:[resolve(root,"library/reviewed-part-import.js")],target:"browser",format:"esm",outdir:out,naming:"browser-reviewed-part-import.js",minify:true})
+if(!reviewedImport.success)throw new Error(reviewedImport.logs.map(String).join("\n"))
 await cp(resolve(root,"library","catalog.json"),resolve(out,"catalog.json"))
 // Publish only supported numeric pad geometry, not raw library assets or model metadata.
 const parts:Record<string,unknown>={}
