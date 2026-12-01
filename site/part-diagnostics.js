@@ -91,6 +91,52 @@ export function auditPinout(part,reference){
     geometryReviewed:false,orderReady:false};
 }
 
+// Lower bound for rectangular minimum contact areas under independent bounded X/Y offsets.
+// The land reference establishes the shared datum; this is not a solderability criterion.
+export function auditTerminalContact(preview,landReference,reference){
+  const fail=m=>{throw Error("Terminal contact audit: "+m)};
+  const alignment=auditLandPattern(preview,landReference);
+  if(alignment.maxCenterErrorMm>alignment.comparisonToleranceMm)fail("land datum mismatch");
+  const finite=n=>Number.isFinite(n)&&Math.abs(n)<=100;
+  if(!reference||Object.keys(reference).sort().join(",")!=="drawing,format,lcsc,manufacturerPart,package,source,terminals,units,version"||
+    reference.format!=="pcbwb-terminal-contact-reference"||reference.version!==1||reference.units!=="mm"||
+    !["lcsc","manufacturerPart","package"].every(k=>reference[k]===landReference[k])||
+    typeof reference.source!=="string"||!/^https:\/\/[^\s]+$/.test(reference.source)||
+    typeof reference.drawing!=="string"||!reference.drawing.trim()||
+    !Array.isArray(reference.terminals)||reference.terminals.length!==preview.pinCount)fail("invalid terminal reference");
+  const byPin=new Map();
+  for(const t of reference.terminals){
+    if(!t||Object.keys(t).sort().join(",")!=="height,pin,uncertaintyX,uncertaintyY,width,x,y"||
+      !landReference.pads.some(p=>p.pin===t.pin)||byPin.has(t.pin)||
+      !["x","y","width","height","uncertaintyX","uncertaintyY"].every(k=>finite(t[k]))||
+      t.width<=0||t.height<=0||t.uncertaintyX<0||t.uncertaintyY<0)fail("invalid terminal rectangle");
+    byPin.set(t.pin,t);
+  }
+  const centroid=ps=>["x","y"].map(k=>ps.reduce((s,p)=>s+p[k],0)/ps.length);
+  const [ax,ay]=centroid(preview.previewPads),[bx,by]=centroid(landReference.pads);
+  const k=alignment.rotationDegrees/90;
+  const overlap=(a,b,d,u)=>Math.max(0,Math.min(a,b,(a+b)/2-Math.abs(d)-u));
+  const rows=preview.previewPads.map(p=>{
+    const t=byPin.get(p.pin),dx=p.x-ax,dy=p.y-ay;
+    const [x,y]=[[dx,dy],[-dy,dx],[-dx,-dy],[dy,-dx]][k];
+    const swap=((Math.round(p.rotation/90)+k)%2+2)%2;
+    const [w,h]=swap?[p.height,p.width]:[p.width,p.height];
+    const radius=p.shape==="pill"?p.radius:0;
+    // Both centered rectangles are subsets of the rounded pad. The larger
+    // of their guaranteed overlap areas is conservative; do not sum them.
+    const rects=[[w,Math.max(0,h-2*radius)],[Math.max(0,w-2*radius),h]];
+    const area=Math.max(...rects.map(([rw,rh])=>
+      overlap(rw,t.width,x-(t.x-bx),t.uncertaintyX)*
+      overlap(rh,t.height,y-(t.y-by),t.uncertaintyY)));
+    return {pin:p.pin,minimumContactAreaLowerBoundMm2:area};
+  });
+  return {format:"pcbwb-terminal-contact-diagnostic",version:1,lcsc:reference.lcsc,
+    source:reference.source,drawing:reference.drawing,rows,
+    minimumContactAreaLowerBoundMm2:Math.min(...rows.map(p=>p.minimumContactAreaLowerBoundMm2)),
+    allPositive:rows.every(p=>p.minimumContactAreaLowerBoundMm2>0),
+    scope:"rectangular-minimum-contact-lower-bound-only",sourceAuthenticated:false,geometryReviewed:false,orderReady:false};
+}
+
 export function inspectWorkspaceParts(base,data,references,importer){
   if(base?.version!==1||!Array.isArray(base.parts))throw Error("Invalid base catalog");
   const {project,catalog,evidence}=resolveWorkspace(base,data,importer);
@@ -102,11 +148,12 @@ export function inspectWorkspaceParts(base,data,references,importer){
   const byId=new Map();
   for(const r of references.parts){
     if(!r||typeof r!=="object"||Array.isArray(r)||
-       Object.keys(r).some(k=>!["lcsc","pinout","landPattern"].includes(k))||
+       Object.keys(r).some(k=>!["lcsc","pinout","landPattern","terminalContact"].includes(k))||
        !local.has(r.lcsc)||byId.has(r.lcsc)||
        (!Object.hasOwn(r,"pinout")&&!Object.hasOwn(r,"landPattern"))||
        (Object.hasOwn(r,"pinout")&&r.pinout?.lcsc!==r.lcsc)||
-       (Object.hasOwn(r,"landPattern")&&r.landPattern?.lcsc!==r.lcsc))
+       (Object.hasOwn(r,"landPattern")&&r.landPattern?.lcsc!==r.lcsc)||
+       (Object.hasOwn(r,"terminalContact")&&(!r.landPattern||r.terminalContact?.lcsc!==r.lcsc)))
       throw Error("Unknown, duplicate or conflicting reference identity");
     byId.set(r.lcsc,r);
   }
@@ -115,17 +162,19 @@ export function inspectWorkspaceParts(base,data,references,importer){
     const part=catalog.parts.find(p=>p.lcsc===lcsc);
     const pinout=refs.pinout?auditPinout(part,refs.pinout):null;
     const landPattern=refs.landPattern&&e.preview?auditLandPattern(e.preview,refs.landPattern):null;
+    const terminalContact=refs.terminalContact&&e.preview?auditTerminalContact(e.preview,refs.landPattern,refs.terminalContact):null;
     const missing=[];
     if(!refs.pinout)missing.push("pinout-reference");
     if(!refs.landPattern)missing.push("land-pattern-reference");
     if(!e.preview)missing.push("footprint-preview");
     const differences=[];
+    if(terminalContact&&!terminalContact.allPositive)differences.push("terminal-contact-not-established");
     if(pinout&&!pinout.allMatch)differences.push("pinout");
     if(landPattern&&!landPattern.withinExampleTolerance)differences.push("nominal-land-pattern");
     return {lcsc,manufacturerPart:part.manufacturerPart,
       usedBy:project.components.filter(c=>c.lcsc===lcsc).map(c=>c.ref),
       status:differences.length?"differences":missing.length?"incomplete":"nominal-match",
-      missing,differences,pinout,landPattern,geometryReviewed:false,orderReady:false};
+      missing,differences,pinout,landPattern,terminalContact,geometryReviewed:false,orderReady:false};
   });
   return {format:"pcbwb-workspace-part-diagnostic",version:1,
     scope:"local-drafts-nominal-comparisons-only",rows,
