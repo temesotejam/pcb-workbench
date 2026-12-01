@@ -1,4 +1,4 @@
-import {validateProject,canDraftRoute} from "./project-model.js";
+import {validateProject,canDraftRoute,designPartSpec} from "./project-model.js";
 import {completePinPads} from "./footprint-preview.js";
 const FORMAT="pcbwb-draft-workspace";
 export function workspaceDocument(project,evidence){
@@ -58,4 +58,33 @@ export function workspaceFootprints(base,evidence){
     parts[raw.lcsc]={pads:[],previewPads:raw.previewPads};
   }
   return {...(base??{version:1}),parts};
+}
+
+
+// Ephemeral geometry for detached routing only; never feed this map back to
+// workspaceFootprints or the editable project. Registered pads must already
+// be eligible for draft routing; local pads remain explicitly reference-only.
+export function referenceRouteFootprints(base,project,evidence,baseFootprints){
+  const local=new Map(evidence.map(e=>[e.candidate.lcsc,e]));
+  const parts=Object.create(null);
+  let localCount=0,registeredCount=0;
+  for(const c of project.components){
+    const item=local.get(c.lcsc);
+    if(item){
+      if(!item.preview)throw Error("Reference routing: missing local reference footprint: "+c.ref);
+      parts[c.lcsc]={pads:validateDraftPreview(item.preview,item.candidate).previewPads};
+      localCount++;
+    }else{
+      const part=base.parts.find(p=>p.lcsc===c.lcsc);
+      const entry=baseFootprints?.parts?.[c.lcsc];
+      if(baseFootprints?.version!==1||!canDraftRoute(part)||
+         entry?.source!=="exact LCSC footprint resolver"||
+         !completePinPads(entry.pads,designPartSpec(part).pins))
+        throw Error("Reference routing: missing eligible registered footprint: "+c.ref);
+      parts[c.lcsc]={pads:entry.pads};
+      registeredCount++;
+    }
+  }
+  if(!localCount)throw Error("Reference routing: at least one local component is required");
+  return {parts,registeredCount};
 }
