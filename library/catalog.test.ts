@@ -140,6 +140,7 @@ import {createProject} from "../site/project-model.js";
 import {workspaceDocument} from "../site/draft-workspace.js";
 import {partReviewRequest,searchResults} from "../site/live-part-search.js";
 import {reviewedDraftFootprintPreview} from "./footprints";
+import {auditLandPattern} from "../scripts/land-pattern-audit.mjs";
 
 test("workspace-local exact preview CLI retrieves eight pads, not routing or approval",async()=>{
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-footprint-"));
@@ -166,6 +167,15 @@ test("workspace-local exact preview CLI retrieves eight pads, not routing or app
     expect(readFileSync(wp,"utf8")).toBe(JSON.stringify(doc));
     expect(readFileSync(cp,"utf8")).toBe(JSON.stringify(base));
     console.log("workspace draft preview",JSON.stringify(preview));
+    // A manufacturer example is a diagnostic reference, not a fabrication gate.
+    const reference=JSON.parse(readFileSync(new URL("../tests/fixtures/ti-d0008a-land-example.json",import.meta.url),"utf8"));
+    const diagnostic=auditLandPattern(preview,reference);
+    expect(diagnostic.rows.length).toBe(8);
+    expect(Number.isFinite(diagnostic.maxCenterErrorMm)).toBe(true);
+    expect(Number.isFinite(diagnostic.maxDimensionErrorMm)).toBe(true);
+    expect(diagnostic.orderReady).toBe(false);
+    expect(diagnostic.geometryReviewed).toBe(false);
+    console.log("independent land-pattern diagnostic",JSON.stringify(diagnostic));
     await expect(reviewedDraftFootprintPreview({...part("C5423"),geometryReviewed:true})).rejects.toThrow();
   } finally {rmSync(dir,{recursive:true,force:true})}
 },150000);
