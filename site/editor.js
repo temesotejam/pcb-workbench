@@ -1,4 +1,4 @@
-import {requestParts} from "./live-part-search.js";
+import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
@@ -260,7 +260,8 @@ $("live-part-form").onsubmit=async e=>{
  submit.disabled=true;target.replaceChildren();message.textContent="外部検索中…";
  try{
   const hits=await requestParts(q,catalog,{signal:AbortSignal.timeout(15000)});
-  message.textContent=q+" : "+hits.length+" 件（非公式・取得 "+new Date().toLocaleString("ja-JP")+"）。在庫は参考値です。";
+  const observedAt=new Date().toISOString();
+  message.textContent=q+" : "+hits.length+" 件（非公式・取得 "+new Date(observedAt).toLocaleString("ja-JP")+"）。在庫は参考値です。";
   const results=table(target,["C番号 / 公式","型番 / Package","説明","参考在庫","操作"]);
   for(const hit of hits){
    const row=el("tr",null,results),link=el("a",hit.id,el("td",null,row));
@@ -273,7 +274,15 @@ $("live-part-form").onsubmit=async e=>{
     $("part-query").dispatchEvent(new Event("input"));$("part").value=hit.id;
     message.textContent=hit.id+" を選択しました。追加ボタンで設計に反映します。";
    });
-   else cell.textContent=hit.registered?"型番・パッケージ要確認":"未登録";
+   else {
+    cell.textContent=hit.registered?"型番・パッケージ要確認":"未登録";
+    button(cell,"確認依頼JSON",()=>{
+     const request=partReviewRequest(hit,q,observedAt);
+     const url=URL.createObjectURL(new Blob([JSON.stringify(request,null,2)],{type:"application/json"}));
+     const a=el("a",null,document.body);a.href=url;a.download="pcbwb-review-"+hit.id+".json";a.click();a.remove();
+     setTimeout(()=>URL.revokeObjectURL(url),1000);
+    });
+   }
   }
  }catch(err){message.textContent="外部検索失敗: "+err.message+"。登録済み検索は引き続き使用できます。"}
  finally{submit.disabled=false}

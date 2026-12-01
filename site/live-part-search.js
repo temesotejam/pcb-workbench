@@ -27,3 +27,18 @@ export async function requestParts(query,catalog,{fetcher=fetch,signal}={}){
  if(!response.ok)throw Error("HTTP "+response.status);
  return searchResults(await response.json(),q,catalog);
 }
+
+/** A review request is evidence for a human, never an importable catalog entry. */
+export function partReviewRequest(hit,query,observedAt){
+ if(!hit||!/^C[1-9][0-9]{0,11}$/.test(hit.id)||hit.selectable!==false)throw Error("Expected an unselectable catalog result");
+ if(typeof query!=="string"||!query.trim()||query.trim().length>160)throw Error("Invalid search query");
+ if(typeof observedAt!=="string"||!Number.isFinite(Date.parse(observedAt))||new Date(observedAt).toISOString()!==observedAt)throw Error("Invalid observation time");
+ const field=v=>typeof v==="string"?v.slice(0,500):null;
+ return {
+  format:"pcbwb-part-review-request",version:1,orderReady:false,
+  source:"https://jlcsearch.tscircuit.com/api/search",query:query.trim(),observedAt,
+  candidate:{lcsc:hit.id,manufacturerPart:field(hit.mfr),package:field(hit.pkg),description:field(hit.description),officialUrl:"https://jlcpcb.com/partdetail/"+hit.id},
+  reason:hit.registered?"registered-identity-mismatch":"not-registered",
+  requiredReview:["official-part-identity","manufacturer-datasheet-pinout","footprint-pad-geometry"],
+ };
+}
