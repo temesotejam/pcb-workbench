@@ -176,6 +176,32 @@ test("workspace-local exact preview CLI retrieves eight pads, not routing or app
     expect(diagnostic.orderReady).toBe(false);
     expect(diagnostic.geometryReviewed).toBe(false);
     console.log("independent land-pattern diagnostic",JSON.stringify(diagnostic));
+    // Actual retrieved local preview, two different user-project placements.
+    // Route only in a detached report; do not qualify or modify the workspace.
+    const pads=preview.previewPads;
+    const right=[...pads].sort((a,b)=>b.x-a.x||b.y-a.y)[0];
+    const left=[...pads].sort((a,b)=>a.x-b.x||a.y-b.y)[0];
+    for(const rotation of [0,180]){
+      const target=rotation===0?left:right;
+      const pos=(x:number,y:number,rotation=0)=>({x,y,rotation});
+      const project={schemaVersion:1,name:"Reference route "+rotation,board:{width:50,height:40},
+        components:[{ref:"U1",lcsc:"C5423",pcb:pos(-10,0),schematic:pos(-10,0)},
+          {ref:"U2",lcsc:"C5423",pcb:pos(10,right.y-(rotation===0?target.y:-target.y),rotation),schematic:pos(10,0)}],
+        nets:[{name:"LINK",pins:[{ref:"U1",pin:right.pin},{ref:"U2",pin:target.pin}]}]};
+      const placed=workspaceDocument(project,[{request,candidate,preview}]);
+      writeFileSync(wp,JSON.stringify(placed));
+      const route=spawnSync(process.execPath,["run",fileURLToPath(new URL("../scripts/workspace-reference-route.mjs",import.meta.url)),cp,wp],{encoding:"utf8",timeout:90000});
+      if(route.status!==0)throw Error(route.stderr||String(route.error));
+      const planned=JSON.parse(route.stdout);
+      expect(planned.format).toBe("pcbwb-reference-route-plan");
+      expect(planned.planned).toBe(1);
+      expect(planned.paths[0].segments.length).toBeGreaterThan(0);
+      expect(planned.orderReady).toBe(false);
+      expect(planned.independentDrc).toBe(false);
+      expect(planned.workspaceSha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(readFileSync(wp,"utf8")).toBe(JSON.stringify(placed));
+      console.log("local reference route",rotation,JSON.stringify(planned));
+    }
     await expect(reviewedDraftFootprintPreview({...part("C5423"),geometryReviewed:true})).rejects.toThrow();
   } finally {rmSync(dir,{recursive:true,force:true})}
 },150000);
