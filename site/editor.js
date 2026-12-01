@@ -387,6 +387,10 @@ $("part-audit-form").onsubmit=async e=>{
         for(const p of row.pinout.rows.filter(p=>!p.matches))el("div","Pin "+p.pin+": "+p.actual+" ≠ "+p.expected,cell);
       }
       if(row.landPattern)el("div","最大中心差 "+row.landPattern.maxCenterErrorMm.toFixed(4)+" mm / 最大寸法差 "+row.landPattern.maxDimensionErrorMm.toFixed(4)+" mm",cell);
+      if(row.terminalContact){
+        el("div","端子接触面積の保守的下限: "+row.terminalContact.minimumContactAreaLowerBoundMm2.toFixed(6)+" mm²（実装適合性判定ではない）",cell);
+        for(const p of row.terminalContact.rows.filter(p=>p.minimumContactAreaLowerBoundMm2===0))el("div","Pin "+p.pin+": 正の接触面積を保証できない",cell);
+      }
     }
     message.textContent=(result.rows.length?(result.allNominalMatch?"全ローカル部品の公称値一致":"差異または資料不足あり"):"ローカル部品なし")+" · 出典未認証・配線/製造承認ではありません";
   }catch(err){if(epoch===partAuditEpoch)message.textContent="照合失敗: "+err.message}
