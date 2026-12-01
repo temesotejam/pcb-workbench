@@ -238,6 +238,15 @@ test("combined workspace audit binds exact evidence and reports missing and mism
   assert.match(result.workspaceSha256,/^[a-f0-9]{64}$/);
   assert.equal(JSON.stringify([base,doc,bundle]),before);
   assert.equal(canDraftRoute(resolveWorkspace(base,doc,importReviewedPart).catalog.parts.at(-1)),false);
+  const terminalContact={format:"pcbwb-terminal-contact-reference",version:1,units:"mm",lcsc:entry.lcsc,
+    manufacturerPart:landReference.manufacturerPart,package:landReference.package,source:"https://example.invalid/terminal",drawing:"synthetic",
+    terminals:landReference.pads.map(({rotation,...p})=>({...p,width:.1,height:.1,uncertaintyX:0,uncertaintyY:0}))};
+  const withContact={...bundle,parts:[{...entry,terminalContact}]};
+  assert.equal(auditWorkspaceParts(base,doc,withContact).rows[0].terminalContact.allPositive,true);
+  const contactBad=structuredClone(withContact);
+  contactBad.parts[0].terminalContact.terminals[0].uncertaintyX=10;
+  assert.deepEqual(auditWorkspaceParts(base,doc,contactBad).rows[0].differences,["terminal-contact-not-established"]);
+  assert.throws(()=>auditWorkspaceParts(base,doc,{...bundle,parts:[{lcsc:entry.lcsc,terminalContact}]}));
   const empty={...bundle,parts:[]};
   const missing=auditWorkspaceParts(base,doc,empty);
   assert.deepEqual(missing.rows[0].missing,["pinout-reference","land-pattern-reference"]);
