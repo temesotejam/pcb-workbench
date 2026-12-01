@@ -367,3 +367,41 @@ test("reference-only autorouter plans detached copper on local workspace geometr
   const extra=structuredClone(doc);extra.project.nets[0].pins.push({ref:"U1",pin:"7"});
   assert.throws(()=>planReferenceRoutes(base,extra,NoSolver),/two-terminal/);
 });
+
+
+test("mixed registered/local reference plans bind exact footprint revisions without admission",async()=>{
+  const mixedBase={version:1,parts:[{lcsc:"C17414",kind:"resistor"}]};
+  const pos=(x,y)=>({x,y,rotation:0});
+  const preview={format:"pcbwb-draft-footprint-preview",version:1,lcsc:candidate.lcsc,manufacturerPart:candidate.manufacturerPart,
+    package:candidate.package,pinCount:8,source:"exact LCSC footprint resolver",scope:"reference-only",
+    geometryReviewed:false,orderReady:false,pads:[],previewPads:landReference.pads.map(p=>({...p,shape:"rect"}))};
+  const right=preview.previewPads.filter(p=>p.x>0)[0];
+  const project={schemaVersion:1,name:"Mixed reference",board:{width:40,height:30},
+    components:[{ref:"U1",lcsc:"C5423",pcb:pos(-8,0),schematic:pos(-8,0)},
+      {ref:"R1",lcsc:"C17414",pcb:pos(8,right.y),schematic:pos(8,0)}],
+    nets:[{name:"LINK",pins:[{ref:"U1",pin:right.pin},{ref:"R1",pin:"1"}]}]};
+  const doc=workspaceDocument(project,[{request,candidate,preview}]);
+  const fp={version:1,parts:{C17414:{source:"exact LCSC footprint resolver",geometryReviewed:false,
+    pads:[{pin:"1",x:-1,y:0,shape:"rect",rotation:0,width:1,height:1},{pin:"2",x:1,y:0,shape:"rect",rotation:0,width:1,height:1}]}}};
+  class NoSolver {constructor(){throw Error("direct path should not call external solver")}}
+  const before=JSON.stringify([mixedBase,doc,fp]);
+  const plan=planReferenceRoutes(mixedBase,doc,NoSolver,fp);
+  assert.equal(plan.version,2);
+  assert.equal(plan.scope,"untrusted-mixed-preview-only");
+  assert.equal(plan.paths[0].segments.length,1);
+  assert.equal(plan.orderReady,false);
+  const hash=o=>createHash("sha256").update(JSON.stringify(o)).digest("hex");
+  const report={...plan,catalogSha256:hash(mixedBase),workspaceSha256:hash(doc),registeredFootprintsSha256:hash(fp)};
+  assert.equal(await inspectReferenceRoutePlan(mixedBase,doc,report,webcrypto,fp),report);
+  const stale=structuredClone(fp);stale.parts.C17414.pads[0].width+=.01;
+  await assert.rejects(inspectReferenceRoutePlan(mixedBase,doc,report,webcrypto,stale),/footprint revision mismatch/);
+  await assert.rejects(inspectReferenceRoutePlan(mixedBase,doc,report,webcrypto),/registered footprint/);
+  const {registeredFootprintsSha256,...old}=report;
+  await assert.rejects(inspectReferenceRoutePlan(mixedBase,doc,{...old,version:1,scope:"untrusted-local-preview-only"},webcrypto,fp),/scope/);
+  for(const invalid of [undefined,{version:1,parts:{}},{version:1,parts:{C17414:{...fp.parts.C17414,pads:[]}}},
+    {version:1,parts:{C17414:{...fp.parts.C17414,source:"unknown"}}}])
+    assert.throws(()=>planReferenceRoutes(mixedBase,doc,NoSolver,invalid),/registered footprint/);
+  assert.throws(()=>resolveWorkspace(mixedBase,report,importReviewedPart));
+  assert.equal(canDraftRoute(resolveWorkspace(mixedBase,doc,importReviewedPart).catalog.parts.at(-1)),false);
+  assert.equal(JSON.stringify([mixedBase,doc,fp]),before);
+});

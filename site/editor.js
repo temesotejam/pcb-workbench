@@ -419,7 +419,7 @@ $("reference-route-form").onsubmit=async e=>{
   try{
     if(!file||file.size<1||file.size>4*1024*1024)throw Error("JSONは4 MiB以下にしてください");
     const raw=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
-    const report=await inspectReferenceRoutePlan(base,JSON.parse(before),JSON.parse(raw));
+    const report=await inspectReferenceRoutePlan(base,JSON.parse(before),JSON.parse(raw),globalThis.crypto,baseFootprints);
     if(epoch!==referencePlanEpoch||before!==workspaceSnapshot()||base!==baseCatalog||recoveryRaw!==null)return;
     referencePlan=report;drawReferenceRoutePlan($("pcb-view"),report);
     message.textContent=report.planned+" ネットの参考配線候補 · 出典未認証・独立DRC未実施・保存/製造不可";

@@ -1,3 +1,4 @@
+import {referenceRouteFootprints} from "./draft-workspace.js";
 import {routeEndpoint} from "./route-geometry.js";
 
 // Revision binding is not authentication or DRC. This module only admits a
@@ -11,11 +12,13 @@ export async function referenceRevision(value,cryptoProvider=globalThis.crypto){
   const hash=await cryptoProvider.subtle.digest("SHA-256",bytes);
   return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
 }
-export async function inspectReferenceRoutePlan(base,doc,report,cryptoProvider=globalThis.crypto){
+export async function inspectReferenceRoutePlan(base,doc,report,cryptoProvider=globalThis.crypto,baseFootprints){
   const fail=m=>{throw Error("Reference route preview: "+m)};
-  if(!keys(report,"catalogSha256,clearanceMm,edgeClearanceMm,format,geometryReviewed,independentDrc,orderReady,paths,planned,requested,scope,units,version,workspaceSha256")||
-     report.format!=="pcbwb-reference-route-plan"||report.version!==1||report.units!=="mm"||
-     report.scope!=="untrusted-local-preview-only"||report.geometryReviewed!==false||
+  const mixed=report?.version===2;
+  const required="catalogSha256,clearanceMm,edgeClearanceMm,format,geometryReviewed,independentDrc,orderReady,paths,planned,"+(mixed?"registeredFootprintsSha256,":"")+"requested,scope,units,version,workspaceSha256";
+  if(!keys(report,required)||
+     report.format!=="pcbwb-reference-route-plan"||![1,2].includes(report.version)||report.units!=="mm"||
+     report.scope!==(mixed?"untrusted-mixed-preview-only":"untrusted-local-preview-only")||report.geometryReviewed!==false||
      report.independentDrc!==false||report.orderReady!==false||report.clearanceMm!==.22||report.edgeClearanceMm!==.5)
     fail("invalid report format or approval flags");
   const [catalogHash,workspaceHash]=await Promise.all([referenceRevision(base,cryptoProvider),referenceRevision(doc,cryptoProvider)]);
@@ -25,9 +28,9 @@ export async function inspectReferenceRoutePlan(base,doc,report,cryptoProvider=g
      p.components.length<2||p.components.length>16||p.nets.length<1||p.nets.length>8||
      p.nets.some(n=>n.pins.length!==2)||report.requested!==p.nets.length||report.planned!==p.nets.length||
      !Array.isArray(report.paths)||report.paths.length!==p.nets.length)fail("unsupported workspace or incomplete paths");
-  const parts=Object.create(null);
-  for(const item of doc.evidence)if(item.preview)parts[item.candidate.lcsc]={pads:item.preview.previewPads};
-  if(p.components.some(c=>!parts[c.lcsc]))fail("missing local preview");
+  const {parts,registeredCount}=referenceRouteFootprints(base,p,doc.evidence,baseFootprints);
+  if(mixed!==(registeredCount>0))fail("scope does not match workspace");
+  if(mixed&&report.registeredFootprintsSha256!==await referenceRevision(baseFootprints,cryptoProvider))fail("registered footprint revision mismatch");
   const fits=(q,w)=>Number.isFinite(q.x)&&Number.isFinite(q.y)&&Math.abs(q.x)+w/2+.5<=p.board.width/2+1e-6&&Math.abs(q.y)+w/2+.5<=p.board.height/2+1e-6;
   const seen=new Set();
   for(const path of report.paths){

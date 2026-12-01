@@ -1,25 +1,19 @@
 // Isolated, reference-only autorouting of a portable local-part workspace.
 // Never grants route or manufacturing admission to the original design model.
-import {resolveWorkspace} from "../site/draft-workspace.js";
+import {resolveWorkspace,referenceRouteFootprints} from "../site/draft-workspace.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {padObstacle} from "./autorouter-input.js";
 import {routeEndpoint,routeCopper} from "../site/route-geometry.js";
 import {appendCandidate,solveQualifiedMixedCandidates} from "./obstacle-solver.js";
 
-export function planReferenceRoutes(base,doc,Solver){
+export function planReferenceRoutes(base,doc,Solver,baseFootprints){
   const {project,catalog,evidence}=resolveWorkspace(base,doc,importReviewedPart);
   const fail=m=>{throw Error("Reference routing: "+m)};
   if(project.routes?.length||project.zones?.length)fail("existing copper is unsupported");
   if(project.components.length<2||project.components.length>16||
      project.nets.length<1||project.nets.length>8||project.nets.some(n=>n.pins.length!==2))
-    fail("requires 2–16 local components and 1–8 two-terminal nets");
-  const byId=new Map(evidence.map(e=>[e.candidate.lcsc,e.preview]));
-  const parts=Object.create(null);
-  for(const c of project.components){
-    const preview=byId.get(c.lcsc);
-    if(!preview)fail("missing local reference footprint: "+c.ref);
-    parts[c.lcsc]={pads:preview.previewPads};
-  }
+    fail("requires 2–16 components and 1–8 two-terminal nets");
+  const {parts,registeredCount}=referenceRouteFootprints(base,project,evidence,baseFootprints);
   const footprints={parts};
   const pinKey=p=>p.ref+":"+p.pin;
   const owners=new Map(project.nets.flatMap(n=>n.pins.map(p=>[pinKey(p),n.name])));
@@ -60,7 +54,7 @@ export function planReferenceRoutes(base,doc,Solver){
   const paths=routed.routes.map(r=>({net:r.net,from:r.from,to:r.to,width:r.width,...routeCopper(routed,footprints,r)}));
   // No schemaVersion, project, route IDs or approval flags that could make
   // this a writable design. Only detached geometry for review and future UI.
-  return {format:"pcbwb-reference-route-plan",version:1,units:"mm",scope:"untrusted-local-preview-only",
+  return {format:"pcbwb-reference-route-plan",version:registeredCount?2:1,units:"mm",scope:registeredCount?"untrusted-mixed-preview-only":"untrusted-local-preview-only",
     requested:project.nets.length,planned:paths.length,clearanceMm:clearance,edgeClearanceMm:edge,
     paths,independentDrc:false,geometryReviewed:false,orderReady:false};
 }

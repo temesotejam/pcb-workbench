@@ -235,7 +235,7 @@ def run():
                 wp.write_text(json.dumps(saved()))
                 raw = subprocess.run(["bun", "run", "scripts/workspace-reference-route.mjs", str(cp), str(wp)],
                                      cwd=ROOT, check=True, capture_output=True, timeout=100).stdout
-            review_page.get_by_text("ローカル部品の参考配線候補を表示", exact=True).click()
+            review_page.get_by_text("ローカル・登録済み混在部品の参考配線候補を表示", exact=True).click()
             def set_plan(data):
                 review_page.locator("#reference-route-file").set_input_files({
                     "name": "plan.json", "mimeType": "application/json", "buffer": data})
@@ -255,6 +255,33 @@ def run():
             expect(review_page.locator("#pcb-view [data-reference-route-plan]")).to_have_count(0)
             review_page.locator("#reference-route-submit").click()
             expect(review_page.locator("#reference-route-status")).to_contain_text("revision mismatch")
+            # Mixed actual LCSC geometry: one local IC and one registered passive.
+            fp_path = ROOT / "dist" / "footprint-preview.json"
+            registered = json.loads(fp_path.read_text())["parts"]["C17414"]["pads"]
+            resistor_left = min(registered, key=lambda p: p["x"])
+            mixed = json.loads(json.dumps(placed))
+            mixed["project"]["components"][1] = dict(ref="R1", lcsc="C17414",
+                pcb=pos(10, right["y"]-resistor_left["y"]), schematic=pos(10, 0))
+            mixed["project"]["nets"][0]["pins"][1] = dict(ref="R1", pin=resistor_left["pin"])
+            load_workspace(mixed)
+            expect(review_page.locator('#pcb-view [data-ref="R1"] [data-pad]')).to_have_count(2)
+            with tempfile.TemporaryDirectory() as tmp:
+                cp, wp = Path(tmp)/"catalog.json", Path(tmp)/"workspace.json"
+                cp.write_text(json.dumps(base_catalog))
+                wp.write_text(json.dumps(saved()))
+                mixed_raw = subprocess.run(["bun", "run", "scripts/workspace-reference-route.mjs",
+                    str(cp), str(wp), str(fp_path)], cwd=ROOT, check=True, capture_output=True, timeout=100).stdout
+            mixed_report = json.loads(mixed_raw)
+            assert mixed_report["version"] == 2
+            set_plan(json.dumps(dict(mixed_report, registeredFootprintsSha256="0"*64)).encode())
+            review_page.locator("#reference-route-submit").click()
+            expect(review_page.locator("#reference-route-status")).to_contain_text("footprint revision mismatch")
+            set_plan(mixed_raw)
+            review_page.locator("#reference-route-submit").click()
+            expect(review_page.locator("#reference-route-status")).to_contain_text("1 ネットの参考配線候補")
+            expect(review_page.locator("#pcb-view [data-reference-segment]")).not_to_have_count(0)
+            assert saved() == mixed
+            expect(review_page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
             load_workspace(workspace)
             expect(review_page.locator('#pcb-view [data-ref="U2"]')).to_have_count(0)
             assert saved() == workspace
