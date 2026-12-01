@@ -235,7 +235,7 @@ def run():
                 wp.write_text(json.dumps(saved()))
                 raw = subprocess.run(["bun", "run", "scripts/workspace-reference-route.mjs", str(cp), str(wp)],
                                      cwd=ROOT, check=True, capture_output=True, timeout=100).stdout
-            review_page.get_by_text("ローカル・登録済み混在部品の参考配線候補を表示", exact=True).click()
+            review_page.locator("#reference-route-panel > summary").click()
             def set_plan(data):
                 review_page.locator("#reference-route-file").set_input_files({
                     "name": "plan.json", "mimeType": "application/json", "buffer": data})
@@ -326,6 +326,44 @@ def run():
             expect(review_page.locator("#pcb-view [data-reference-segment]")).not_to_have_count(0)
             assert saved() == mixed
             expect(review_page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
+            expect(review_page.locator("#reference-route-adopt")).to_be_disabled()
+            # Registered-only route planning and explicit browser adoption, with
+            # actual built footprint geometry on two independent generic boards.
+            for fixture in ("native-resistors-manual", "native-rc-manual"):
+                original = json.loads((ROOT / "projects" / fixture / "native.json").read_text())
+                original.pop("routes")
+                load_workspace(original)
+                expect(review_page.locator("#status")).to_contain_text("JSONを読み込みました")
+                assert saved() == original
+                with tempfile.TemporaryDirectory() as tmp:
+                    cp, wp, rp = (Path(tmp)/name for name in ("catalog.json", "project.json", "plan.json"))
+                    cp.write_text(json.dumps(base_catalog))
+                    wp.write_text(json.dumps(saved()))
+                    registered_raw = subprocess.run(["bun", "run", "scripts/workspace-reference-route.mjs",
+                        str(cp), str(wp), str(fp_path)], cwd=ROOT, check=True, capture_output=True, timeout=100).stdout
+                    rp.write_bytes(registered_raw)
+                    cli = json.loads(subprocess.run(["node", "scripts/workspace-adopt-route.mjs",
+                        str(cp), str(wp), str(rp), str(fp_path)], cwd=ROOT, check=True, capture_output=True, timeout=30).stdout)
+                set_plan(registered_raw)
+                review_page.locator("#reference-route-submit").click()
+                expect(review_page.locator("#reference-route-adopt")).to_be_enabled()
+                assert saved() == original
+                review_page.locator("#reference-route-adopt").click()
+                expect(review_page.locator("#status")).to_contain_text("仮配線に反映しました")
+                assert saved() == cli
+                assert len(cli["routes"]) == len(original["nets"])
+                expect(review_page.locator("#pcb-view [data-reference-route-plan]")).to_have_count(0)
+                expect(review_page.locator("#reference-route-adopt")).to_be_disabled()
+                review_page.reload()
+                expect(review_page.locator("#routes tbody tr")).to_have_count(len(cli["routes"]))
+                assert saved() == cli
+                with review_page.expect_download() as adopted_download:
+                    review_page.locator("#export").click()
+                assert json.loads(Path(adopted_download.value.path()).read_text()) == cli
+                review_page.locator("#routes").get_by_role("button", name="削除").first.click()
+                assert len(saved()["routes"]) == len(cli["routes"]) - 1
+                # Reload closes details; reopen for the next file import.
+                review_page.locator("#reference-route-panel > summary").click()
             load_workspace(workspace)
             expect(review_page.locator('#pcb-view [data-ref="U2"]')).to_have_count(0)
             assert saved() == workspace
