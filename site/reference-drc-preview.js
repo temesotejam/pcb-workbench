@@ -23,10 +23,11 @@ export async function inspectReferenceDrc(base,doc,plan,report,cryptoProvider=gl
   if(report.workspaceSha256!==plan.workspaceSha256||report.catalogSha256!==plan.catalogSha256||
      (plan.version===2?report.registeredFootprintsSha256!==plan.registeredFootprintsSha256:
        Object.hasOwn(report,"registeredFootprintsSha256")))fail("input revision mismatch");
-  const {parts}=referenceRouteFootprints(base,doc.project,doc.evidence,footprints);
+  const project=doc.schemaVersion===1?doc:doc.project;
+  const {parts}=referenceRouteFootprints(base,project,doc.schemaVersion===1?[]:doc.evidence,footprints);
   const [planHash,boardHash,rulesHash]=await Promise.all([
     referenceRevision(plan,cryptoProvider),
-    shaText(serializeReferenceBoard(doc.project,parts,plan),cryptoProvider),
+    shaText(serializeReferenceBoard(project,parts,plan),cryptoProvider),
     shaText(referenceReviewRules,cryptoProvider)]);
   if(report.planSha256!==planHash||report.boardSha256!==boardHash||report.rulesSha256!==rulesHash)
     fail("plan/board/rules revision mismatch");
