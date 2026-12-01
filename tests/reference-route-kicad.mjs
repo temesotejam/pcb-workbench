@@ -6,6 +6,8 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {searchResults,partReviewRequest} from "../site/live-part-search.js";
 import {routeEndpoint} from "../site/route-geometry.js";
+import {webcrypto} from "node:crypto";
+import {inspectReferenceDrc} from "../site/reference-drc-preview.js";
 
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const full=read("dist/catalog.json"),fp=read("dist/footprint-preview.json");
@@ -44,6 +46,18 @@ try{
     const result=run();
     assert.equal(result.independentDrcExecuted,true);assert.equal(result.orderReady,false);
     assert.equal(result.geometryReviewed,false);
+    const inspect=r=>inspectReferenceDrc(base,doc,plan,r,webcrypto,mixed?fp:undefined);
+    const summary=await inspect(result);
+    assert.equal(summary.violations,result.drc.violations.length);
+    assert.equal(summary.unconnected,0);
+    assert.equal(summary.authenticated,false);
+    assert.equal(summary.orderReady,false);
+    for(const field of ["workspaceSha256","catalogSha256","planSha256","boardSha256","rulesSha256",...(mixed?["registeredFootprintsSha256"]:[])]){
+      await assert.rejects(inspect({...result,[field]:"0".repeat(64)}),/revision mismatch/);
+    }
+    await assert.rejects(inspect({...result,findings:result.findings+1}),/summary/);
+    await assert.rejects(inspect({...result,orderReady:true}),/approval flags/);
+    await assert.rejects(inspect({...result,drc:{...result.drc,unconnected_items:null}}),/arrays/);
     assert.equal(result.drc.unconnected_items.length,0,JSON.stringify(result.drc.unconnected_items));
     assert.deepEqual(result.drc.violations.filter(v=>physical.has(v.type)),[],JSON.stringify(result.drc.violations));
     console.log(JSON.stringify({mixed,kicadVersion:result.kicadVersion,findings:result.findings,types:result.drc.violations.map(v=>v.type)}));
@@ -54,6 +68,9 @@ try{
         {from:target,to:path.segments.at(-1).to,width:path.width,layer:"top"}];path.vias=[];
       writeFileSync(rp,JSON.stringify(bad));
       const rejected=run();
+      const badSummary=await inspectReferenceDrc(base,doc,bad,rejected,webcrypto);
+      assert.ok(badSummary.rows.some(v=>["shorting_items","clearance","tracks_crossing"].includes(v.type)));
+      await assert.rejects(inspect(rejected),/revision mismatch/);
       assert.ok(rejected.drc.violations.some(v=>["shorting_items","clearance","tracks_crossing"].includes(v.type)),JSON.stringify(rejected.drc));
       console.log("Independent DRC detected intentional foreign-net copper collision");
     }
