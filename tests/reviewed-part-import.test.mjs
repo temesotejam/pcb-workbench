@@ -100,6 +100,9 @@ test("logical workspace CLI preserves evidence and refuses stale or physical edi
     assert.deepEqual(template.baseWorkspace,doc);
     const edits=[{type:"add-component",lcsc:"C5423"},{type:"add-net",name:"OUT"},{type:"assign-pin",ref:"U1",pin:"1",name:"OUT"}];
     const apply=t=>{writeFileSync(tp,JSON.stringify(t));return run("apply",tp)};
+    writeFileSync(cp,JSON.stringify({...base,parts:[{lcsc:"C17414",value:"changed"}]}));
+    assert.match(failure(apply({...template,edits})),/Stale/);
+    writeFileSync(cp,JSON.stringify(base));
     const next=success(apply({...template,edits}));
     assert.deepEqual(next.evidence,doc.evidence);
     assert.equal(next.project.components[0].lcsc,"C5423");
