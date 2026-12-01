@@ -10,13 +10,21 @@ function copperClearance(input){
 }
 const near=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)<=eps;
 const fail=m=>{throw new Error("Obstacle router: "+m)};
-function rectangle(o){
+function rectangle(o,preserveRotation=false){
   if(o.type!=="rect"||![o.center?.x,o.center?.y,o.width,o.height,o.ccwRotationDegrees??0].every(Number.isFinite)||o.width<=0||o.height<=0)fail("invalid rectangle");
+  if(preserveRotation===true)return {...o,ccwRotationDegrees:o.ccwRotationDegrees??0};
   const t=(o.ccwRotationDegrees??0)*Math.PI/180,c=Math.abs(Math.cos(t)),s=Math.abs(Math.sin(t));
   return {...o,width:o.width*c+o.height*s,height:o.width*s+o.height*c,ccwRotationDegrees:0};
 }
-// Segment intersects a closed rectangle (conservative even at corners).
+// Segment intersects a closed rectangle expanded by the requested clearance.
+// Rotation into the local axes preserves distances; square corner expansion
+// still conservatively contains the Euclidean clearance envelope.
 function hits(a,b,o,pad){
+  if(o.ccwRotationDegrees){
+    const t=o.ccwRotationDegrees*Math.PI/180,c=Math.cos(t),s=Math.sin(t);
+    const local=p=>{const x=p.x-o.center.x,y=p.y-o.center.y;return {x:o.center.x+x*c+y*s,y:o.center.y-x*s+y*c}};
+    a=local(a);b=local(b);
+  }
   let lo=0,hi=1;
   for(const [axis,size] of [["x",o.width],["y",o.height]]){
     const min=o.center[axis]-size/2-pad,max=o.center[axis]+size/2+pad,d=b[axis]-a[axis];
@@ -69,7 +77,7 @@ export function validateTopResult(input,output){
   if(Math.hypot(points[0].x-a.x,points[0].y-a.y)<=resolution)points[0]=xy(a);else points.unshift(xy(a));
   if(Math.hypot(points.at(-1).x-b.x,points.at(-1).y-b.y)<=resolution)points[points.length-1]=xy(b);else points.push(xy(b));
   if(points.length>102)fail("too many waypoints after terminal attachment");
-  const obstacles=input.obstacles.filter(o=>o.layers.includes("top")&&!o.connectedTo.includes(connection.name)).map(rectangle);
+  const obstacles=input.obstacles.filter(o=>o.layers.includes("top")&&!o.connectedTo.includes(connection.name)).map(o=>rectangle(o,input.experimentalFastPaths===true));
   for(const p of points)if(p.x-width/2<prepared.bounds.minX||p.x+width/2>prepared.bounds.maxX||p.y-width/2<prepared.bounds.minY||p.y+width/2>prepared.bounds.maxY)fail("board-edge clearance");
   for(let i=1;i<points.length;i++){
     if(near(points[i-1],points[i]))fail("zero-length segment");
@@ -103,7 +111,7 @@ export function tryAuditedVisibilityPath(input,{twoLayer=false,deadline=Date.now
   const width=input.minTraceWidth, clearance=copperClearance(input);
   if(!Number.isFinite(width)||width<=0||width>5)fail("invalid minimum trace width");
   if(![a.x,a.y,b.x,b.y].every(Number.isFinite)||near(a,b))return null;
-  const obstacles=input.obstacles.filter(o=>o.layers.includes("top")&&!o.connectedTo.includes(name)).map(rectangle);
+  const obstacles=input.obstacles.filter(o=>o.layers.includes("top")&&!o.connectedTo.includes(name)).map(o=>rectangle(o,input.experimentalFastPaths===true));
   const points=boundedVisibilityPoints(a,b,obstacles,prepared.bounds,width,clearance,deadline);
   if(!points)return null;
   const output={traces:[{type:"pcb_trace",route:points.map(p=>({route_type:"wire",layer:"top",x:p.x,y:p.y,width}))}]};
@@ -124,7 +132,9 @@ export function boundedVisibilityPoints(a,b,obstacles,bounds,width,clearance,dea
   for(const o of obstacles){
     if(Date.now()>deadline)return null;
     for(const sx of [-1,1])for(const sy of [-1,1]){
-      const p={x:o.center.x+sx*(o.width/2+padding+margin),y:o.center.y+sy*(o.height/2+padding+margin)};
+      const t=(o.ccwRotationDegrees??0)*Math.PI/180,c=Math.cos(t),s=Math.sin(t);
+      const x=sx*(o.width/2+padding+margin),y=sy*(o.height/2+padding+margin);
+      const p={x:o.center.x+x*c-y*s,y:o.center.y+x*s+y*c};
       if(free(p)&&!nodes.some(q=>near(q,p)))nodes.push(p);
       if(nodes.length>256)return null;
     }
@@ -293,7 +303,7 @@ export function validateTwoLayerResult(input,output){
     points[points.length-1]=xy(b);
   }else points.push(xy(b));
   if(points.length>102)fail("too many two-layer waypoints");
-  const obstacles=input.obstacles.map(rectangle),foreign=obstacles.filter(o=>!o.connectedTo.includes(connection.name));
+  const obstacles=input.obstacles.map(o=>rectangle(o,input.experimentalFastPaths===true)),foreign=obstacles.filter(o=>!o.connectedTo.includes(connection.name));
   const inBounds=(p,r)=>p.x-r>=prepared.bounds.minX&&p.x+r<=prepared.bounds.maxX&&p.y-r>=prepared.bounds.minY&&p.y+r<=prepared.bounds.maxY;
   const vias=[];
   layer="top";
@@ -323,7 +333,7 @@ export function tryAuditedViaEscape(input,{deadline=Date.now()+30000}={}){
   const width=input.minTraceWidth, [a,b]=input.connections[0].pointsToConnect;
   if(!Number.isFinite(width)||width<=0||width>5)fail("invalid minimum trace width");
   if(width>viaProfile.diameter||near(a,b)||Date.now()>deadline||input.obstacles.length>1024)return null;
-  const name=input.connections[0].name, obstacles=input.obstacles.map(rectangle);
+  const name=input.connections[0].name, obstacles=input.obstacles.map(o=>rectangle(o,input.experimentalFastPaths===true));
   const foreign=obstacles.filter(o=>!o.connectedTo.includes(name));
   const top=foreign.filter(o=>o.layers.includes("top")), bottom=foreign.filter(o=>o.layers.includes("bottom"));
   const distance=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y);
