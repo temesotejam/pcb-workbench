@@ -7,7 +7,7 @@ import {execFileSync} from "node:child_process";
 import {searchResults,partReviewRequest} from "../site/live-part-search.js";
 import {routeEndpoint} from "../site/route-geometry.js";
 import {webcrypto} from "node:crypto";
-import {inspectReferenceDrc} from "../site/reference-drc-preview.js";
+import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle} from "../site/reference-drc-preview.js";
 
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const full=read("dist/catalog.json"),fp=read("dist/footprint-preview.json");
@@ -58,6 +58,26 @@ try{
     assert.equal(summary.unconnected,0);
     assert.equal(summary.authenticated,false);
     assert.equal(summary.orderReady,false);
+    // Actual KiCad diagnostics must survive detached save/restore without
+    // converting the input design into editable copper or dropping findings.
+    const before=JSON.stringify(doc);
+    const dp=join(dir,"drc.json");writeFileSync(dp,JSON.stringify(result));
+    const bundleArgs=["scripts/workspace-reference-review.mjs",cp,wp,rp,dp,...(mixed?[fpp]:[])];
+    const bundle=invoke("node",bundleArgs);
+    assert.deepEqual(bundle,referenceReviewBundle(plan,result));
+    const restore=b=>inspectReferenceReviewBundle(base,doc,b,webcrypto,mixed?fp:undefined);
+    assert.deepEqual((await restore(bundle)).diagnostic,summary);
+    const planOnly=invoke("node",["scripts/workspace-reference-review.mjs",cp,wp,rp,"-",...(mixed?[fpp]:[])]);
+    assert.equal((await restore(planOnly)).diagnostic,null);
+    assert.equal(JSON.stringify(doc),before);
+    for(const altered of [{...bundle,orderReady:true},{...bundle,workspace:doc},
+      {...bundle,drcReport:{...result,findings:result.findings+1}},
+      {...bundle,plan:{...plan,workspaceSha256:"0".repeat(64)}}])
+      await assert.rejects(restore(altered));
+    writeFileSync(dp,JSON.stringify({...result,planSha256:"0".repeat(64)}));
+    assert.throws(()=>invoke("node",bundleArgs));
+    assert.throws(()=>referenceReviewBundle(plan,{extra:"x".repeat(4*1024*1024)}),/4 MiB/);
+
     for(const field of ["workspaceSha256","catalogSha256","planSha256","boardSha256","rulesSha256",...(mixed?["registeredFootprintsSha256"]:[])]){
       await assert.rejects(inspect({...result,[field]:"0".repeat(64)}),/revision mismatch/);
     }

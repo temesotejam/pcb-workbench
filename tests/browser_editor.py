@@ -272,6 +272,23 @@ def run():
             expect(review_page.locator("#reference-drc-status")).to_contain_text("出典未認証")
             expect(review_page.locator("#reference-drc-results")).to_contain_text("Synthetic browser diagnostic")
             assert saved() == placed
+            with review_page.expect_download() as download_info:
+                review_page.locator("#reference-review-export").click()
+            bundle_raw = Path(download_info.value.path()).read_bytes()
+            bundle = json.loads(bundle_raw)
+            assert bundle["plan"] == json.loads(raw) and bundle["drcReport"] == drc
+            assert bundle["orderReady"] is False
+            review_page.locator("#reference-route-clear").click()
+            expect(review_page.locator("#reference-review-export")).to_be_disabled()
+            set_plan(json.dumps(dict(bundle, orderReady=True)).encode())
+            review_page.locator("#reference-route-submit").click()
+            expect(review_page.locator("#reference-route-status")).to_contain_text("取込拒否")
+            expect(review_page.locator("#pcb-view [data-reference-route-plan]")).to_have_count(0)
+            set_plan(bundle_raw)
+            review_page.locator("#reference-route-submit").click()
+            expect(review_page.locator("#reference-drc-results")).to_contain_text("Synthetic browser diagnostic")
+            expect(review_page.locator("#reference-review-export")).to_be_enabled()
+            assert saved() == placed
             review_page.locator("#route-mode").check()
             expect(review_page.locator("#pcb-view [data-reference-route-plan]")).to_have_count(1)
             review_page.locator("#route-mode").uncheck()

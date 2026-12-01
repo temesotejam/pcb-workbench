@@ -41,3 +41,24 @@ export async function inspectReferenceDrc(base,doc,plan,report,cryptoProvider=gl
       type:o.type,severity:o.severity,description:o.description.slice(0,1000)})),omitted:Math.max(0,rows.length-200),
     authenticated:false,geometryReviewed:false,orderReady:false};
 }
+
+
+// A detached handoff is not a workspace and cannot be used as editable copper.
+// On restore, always re-run the plan and (if present) report validators.
+export function referenceReviewBundle(plan,drcReport=null){
+  const bundle={format:"pcbwb-reference-review-bundle",version:1,orderReady:false,plan,drcReport};
+  if(new TextEncoder().encode(JSON.stringify(bundle)).length>4*1024*1024)
+    throw Error("Reference review bundle exceeds 4 MiB");
+  return bundle;
+}
+export async function inspectReferenceReviewBundle(base,doc,bundle,cryptoProvider=globalThis.crypto,footprints){
+  if(!record(bundle)||Object.keys(bundle).sort().join(",")!=="drcReport,format,orderReady,plan,version"||
+     bundle.format!=="pcbwb-reference-review-bundle"||bundle.version!==1||bundle.orderReady!==false||
+     !record(bundle.plan)||(bundle.drcReport!==null&&!record(bundle.drcReport)))
+    throw Error("Invalid reference review bundle");
+  referenceReviewBundle(bundle.plan,bundle.drcReport);
+  const plan=await inspectReferenceRoutePlan(base,doc,bundle.plan,cryptoProvider,footprints);
+  const diagnostic=bundle.drcReport===null?null:
+    await inspectReferenceDrc(base,doc,plan,bundle.drcReport,cryptoProvider,footprints);
+  return {plan,drcReport:bundle.drcReport,diagnostic};
+}

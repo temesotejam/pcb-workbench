@@ -8,11 +8,11 @@ import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan} from "./reference-route-preview.js";
-import {inspectReferenceDrc} from "./reference-drc-preview.js";
+import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle} from "./reference-drc-preview.js";
 const $=id=>document.getElementById(id);
 const key="pcb-workbench.native-project.v1";
 let catalog,project,footprints,baseCatalog,baseFootprints,evidence=[],recoveryRaw=null,pendingTransaction=null;
-let referencePlan=null,referencePlanEpoch=0,referenceDrcEpoch=0;
+let referencePlan=null,referenceDrcReport=null,referencePlanEpoch=0,referenceDrcEpoch=0;
 const workspaceSnapshot=()=>JSON.stringify(workspaceDocument(project,evidence));
 async function resolveDocument(data){
   const importer=data?.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
@@ -52,13 +52,14 @@ const renderPcbGraphic=attachGraphicEditor($("pcb-view"),"pcb",action,status,{
 });
 function renderPcb(...args){renderPcbGraphic(...args);drawReferenceRoutePlan($("pcb-view"),referencePlan)}
 function clearReferenceDrc(){
-  referenceDrcEpoch++;
+  referenceDrcEpoch++;referenceDrcReport=null;
   $("reference-drc-status").textContent="";
   $("reference-drc-results").replaceChildren();
 }
 function clearReferencePlan(){
   clearReferenceDrc();
   referencePlanEpoch++;referencePlan=null;
+  $("reference-review-export").disabled=true;
   drawReferenceRoutePlan($("pcb-view"),null);
   $("reference-route-status").textContent="";
 }
@@ -420,18 +421,42 @@ $("reference-route-form").onsubmit=async e=>{
   const submit=$("reference-route-submit");
   if(submit.disabled)return;
   clearReferencePlan();
-  const epoch=referencePlanEpoch,before=workspaceSnapshot(),file=$("reference-route-file").files[0],base=baseCatalog;
+  const epoch=referencePlanEpoch,drcEpoch=referenceDrcEpoch,before=workspaceSnapshot(),file=$("reference-route-file").files[0],base=baseCatalog,fp=baseFootprints;
   const message=$("reference-route-status");
   submit.disabled=true;message.textContent="照合中…";
   try{
     if(!file||file.size<1||file.size>4*1024*1024)throw Error("JSONは4 MiB以下にしてください");
     const raw=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
-    const report=await inspectReferenceRoutePlan(base,JSON.parse(before),JSON.parse(raw),globalThis.crypto,baseFootprints);
-    if(epoch!==referencePlanEpoch||before!==workspaceSnapshot()||base!==baseCatalog||recoveryRaw!==null)return;
-    referencePlan=report;drawReferenceRoutePlan($("pcb-view"),report);
-    message.textContent=report.planned+" ネットの参考配線候補 · 出典未認証・独立DRC未実施・保存/製造不可";
+    const parsed=JSON.parse(raw),doc=JSON.parse(before);
+    const review=parsed?.format==="pcbwb-reference-review-bundle"?
+      await inspectReferenceReviewBundle(base,doc,parsed,globalThis.crypto,fp):
+      {plan:await inspectReferenceRoutePlan(base,doc,parsed,globalThis.crypto,fp),drcReport:null,diagnostic:null};
+    if(epoch!==referencePlanEpoch||drcEpoch!==referenceDrcEpoch||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
+    referencePlan=review.plan;referenceDrcReport=review.drcReport;
+    drawReferenceRoutePlan($("pcb-view"),referencePlan);
+    $("reference-review-export").disabled=false;
+    message.textContent=referencePlan.planned+" ネットの参考配線候補 · 出典未認証・設計銅箔/製造不可";
+    if(review.diagnostic)renderReferenceDrc(review.diagnostic);
   }catch(err){if(epoch===referencePlanEpoch)message.textContent="取込拒否: "+err.message}
   finally{submit.disabled=false}
+};
+function renderReferenceDrc(result){
+    const body=table($("reference-drc-results"),["種類","重要度","詳細"]);
+    for(const row of result.rows){
+      const tr=el("tr",null,body);
+      el("td",row.type,tr);el("td",row.severity,tr);el("td",row.description,tr);
+    }
+    $("reference-drc-status").textContent="KiCad "+result.kicadVersion+" / 報告された違反 "+result.violations+" 件・未接続 "+result.unconnected+" 件"+
+      (result.omitted?" / 表示省略 "+result.omitted+" 件":"")+" · 入力ハッシュ一致・出典未認証・製造承認ではありません";
+}
+$("reference-review-export").onclick=()=>{
+  if(!referencePlan||recoveryRaw!==null)return;
+  try{
+    const bundle=referenceReviewBundle(referencePlan,referenceDrcReport);
+    const url=URL.createObjectURL(new Blob([JSON.stringify(bundle)],{type:"application/json"})),a=el("a",null,document.body);
+    a.href=url;a.download="pcb-workbench-reference-review.json";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    status("参考レビューを別ファイルに保存しました（設計・製造承認ではありません）");
+  }catch(err){status("参考レビュー保存失敗: "+err.message)}
 };
 $("reference-drc-file").onchange=clearReferenceDrc;
 $("reference-drc-form").onsubmit=async e=>{
@@ -446,15 +471,10 @@ $("reference-drc-form").onsubmit=async e=>{
   try{
     if(!file||file.size<1||file.size>4*1024*1024)throw Error("JSONは4 MiB以下にしてください");
     const raw=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
-    const result=await inspectReferenceDrc(base,JSON.parse(before),plan,JSON.parse(raw),globalThis.crypto,fp);
+    const parsed=JSON.parse(raw);
+    const result=await inspectReferenceDrc(base,JSON.parse(before),plan,parsed,globalThis.crypto,fp);
     if(epoch!==referenceDrcEpoch||plan!==referencePlan||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
-    const body=table($("reference-drc-results"),["種類","重要度","詳細"]);
-    for(const row of result.rows){
-      const tr=el("tr",null,body);
-      el("td",row.type,tr);el("td",row.severity,tr);el("td",row.description,tr);
-    }
-    message.textContent="KiCad "+result.kicadVersion+" / 報告された違反 "+result.violations+" 件・未接続 "+result.unconnected+" 件"+
-      (result.omitted?" / 表示省略 "+result.omitted+" 件":"")+" · 入力ハッシュ一致・出典未認証・製造承認ではありません";
+    referenceDrcReport=parsed;renderReferenceDrc(result);
   }catch(err){if(epoch===referenceDrcEpoch)message.textContent="取込拒否: "+err.message}
   finally{submit.disabled=false}
 };
