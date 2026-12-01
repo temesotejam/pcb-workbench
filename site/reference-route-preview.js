@@ -1,5 +1,6 @@
 import {referenceRouteFootprints} from "./draft-workspace.js";
-import {routeEndpoint} from "./route-geometry.js";
+import {routeEndpoint,routeCopper} from "./route-geometry.js";
+import {validateProject,applyEdit} from "./project-model.js";
 
 // Revision binding is not authentication or DRC. This module only admits a
 // detached, structurally checked visualization; never a project copper edit.
@@ -15,21 +16,22 @@ export async function referenceRevision(value,cryptoProvider=globalThis.crypto){
 export async function inspectReferenceRoutePlan(base,doc,report,cryptoProvider=globalThis.crypto,baseFootprints){
   const fail=m=>{throw Error("Reference route preview: "+m)};
   const mixed=report?.version===2;
+  const registered=doc?.schemaVersion===1;
   const required="catalogSha256,clearanceMm,edgeClearanceMm,format,geometryReviewed,independentDrc,orderReady,paths,planned,"+(mixed?"registeredFootprintsSha256,":"")+"requested,scope,units,version,workspaceSha256";
   if(!keys(report,required)||
      report.format!=="pcbwb-reference-route-plan"||![1,2].includes(report.version)||report.units!=="mm"||
-     report.scope!==(mixed?"untrusted-mixed-preview-only":"untrusted-local-preview-only")||report.geometryReviewed!==false||
+     report.scope!==(mixed?(registered?"untrusted-registered-preview-only":"untrusted-mixed-preview-only"):"untrusted-local-preview-only")||report.geometryReviewed!==false||
      report.independentDrc!==false||report.orderReady!==false||report.clearanceMm!==.22||report.edgeClearanceMm!==.5)
     fail("invalid report format or approval flags");
   const [catalogHash,workspaceHash]=await Promise.all([referenceRevision(base,cryptoProvider),referenceRevision(doc,cryptoProvider)]);
   if(report.catalogSha256!==catalogHash||report.workspaceSha256!==workspaceHash)fail("catalog/workspace revision mismatch");
-  const p=doc.project;
-  if(doc.format!=="pcbwb-draft-workspace"||!p||!Array.isArray(doc.evidence)||p.routes?.length||p.zones?.length||
+  const p=registered?validateProject(doc,base):doc.project;
+  if((!registered&&(doc.format!=="pcbwb-draft-workspace"||!Array.isArray(doc.evidence)))||!p||p.routes?.length||p.zones?.length||
      p.components.length<2||p.components.length>16||p.nets.length<1||p.nets.length>8||
      p.nets.some(n=>n.pins.length<2||n.pins.length>8)||report.requested!==p.nets.length||report.planned!==p.nets.length||
      !Array.isArray(report.paths)||report.paths.length>16||report.paths.length!==p.nets.reduce((sum,n)=>sum+n.pins.length-1,0))fail("unsupported workspace or incomplete paths");
-  const {parts,registeredCount}=referenceRouteFootprints(base,p,doc.evidence,baseFootprints);
-  if(mixed!==(registeredCount>0))fail("scope does not match workspace");
+  const {parts,registeredCount}=referenceRouteFootprints(base,p,registered?[]:doc.evidence,baseFootprints);
+  if(mixed!==(registeredCount>0)||registered&&!mixed)fail("scope does not match workspace");
   if(mixed&&report.registeredFootprintsSha256!==await referenceRevision(baseFootprints,cryptoProvider))fail("registered footprint revision mismatch");
   const fits=(q,w)=>Number.isFinite(q.x)&&Number.isFinite(q.y)&&Math.abs(q.x)+w/2+.5<=p.board.width/2+1e-6&&Math.abs(q.y)+w/2+.5<=p.board.height/2+1e-6;
   const multi=p.nets.some(n=>n.pins.length>2);
@@ -69,6 +71,34 @@ export async function inspectReferenceRoutePlan(base,doc,report,cryptoProvider=g
   for(const parents of graphs.values())if(parents.some((_,i)=>root(parents,i)!==root(parents,0)))fail("incomplete net connectivity");
   return report;
 }
+// Adopt only fully registered, already draft-eligible projects. Imported plans
+// never grant qualification; normal model and manufacturing gates still apply.
+export async function adoptRegisteredRoutePlan(base,doc,report,cryptoProvider=globalThis.crypto,footprints){
+  if(doc?.schemaVersion!==1)throw Error("Only registered projects can adopt draft copper");
+  // Snapshot all caller inputs before the asynchronous digest checks.
+  const [catalog,project,plan,fp]=JSON.parse(JSON.stringify([base,doc,report,footprints]));
+  await inspectReferenceRoutePlan(catalog,project,plan,cryptoProvider,fp);
+  let next=project;
+  for(const path of plan.paths){
+    const waypoints=[];let vi=0;
+    for(let i=0;i<path.segments.length-1;i++){
+      const s=path.segments[i],following=path.segments[i+1];
+      const point={...s.to};
+      if(s.layer!==following.layer){const {diameter,drill}=path.vias[vi++];point.via={diameter,drill};}
+      waypoints.push(point);
+    }
+    const edit={type:"add-route",from:path.from,to:path.to,width:path.width,waypoints};
+    const copper=routeCopper(next,fp,edit);
+    // Allow only the endpoint precision already accepted by the plan inspector.
+    if(copper.segments.length!==path.segments.length||copper.vias.length!==path.vias.length||
+       copper.segments.some((s,i)=>s.layer!==path.segments[i].layer||s.width!==path.segments[i].width||!same(s.from,path.segments[i].from)||!same(s.to,path.segments[i].to))||
+       copper.vias.some((v,i)=>!same(v,path.vias[i])||v.diameter!==path.vias[i].diameter||v.drill!==path.vias[i].drill))
+      throw Error("Editable route geometry mismatch");
+    next=applyEdit(next,edit,catalog);
+  }
+  return next;
+}
+
 export function drawReferenceRoutePlan(svg,report){
   svg.querySelector("[data-reference-route-plan]")?.remove();
   if(!report)return;
