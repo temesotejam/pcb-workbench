@@ -79,3 +79,48 @@ test("portable workspace rederives local drafts and preserves logical pins",()=>
   assert.ok(fp.parts.C5423);
   assert.equal(base.parts.length,1);
 });
+
+import {mkdtempSync,writeFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {fileURLToPath} from "node:url";
+import {spawnSync} from "node:child_process";
+test("logical workspace CLI preserves evidence and refuses stale or physical edits",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-workspace-"));
+  try {
+    const cp=join(dir,"catalog.json"),wp=join(dir,"workspace.json"),tp=join(dir,"transaction.json");
+    const doc=workspaceDocument(createProject(),[{request,candidate}]);
+    const original=JSON.stringify(doc);
+    writeFileSync(cp,JSON.stringify(base));writeFileSync(wp,original);
+    const script=fileURLToPath(new URL("../scripts/workspace-logical.mjs",import.meta.url));
+    const run=(mode,...args)=>spawnSync(process.execPath,[script,mode,cp,wp,...args],{encoding:"utf8"});
+    const success=r=>{assert.equal(r.status,0,r.stderr);return JSON.parse(r.stdout)};
+    const failure=r=>{assert.equal(r.status,1,r.stderr);assert.equal(r.stdout,"");return r.stderr};
+    const template=success(run("template"));
+    assert.deepEqual(template.baseWorkspace,doc);
+    const edits=[{type:"add-component",lcsc:"C5423"},{type:"add-net",name:"OUT"},{type:"assign-pin",ref:"U1",pin:"1",name:"OUT"}];
+    const apply=t=>{writeFileSync(tp,JSON.stringify(t));return run("apply",tp)};
+    const next=success(apply({...template,edits}));
+    assert.deepEqual(next.evidence,doc.evidence);
+    assert.equal(next.project.components[0].lcsc,"C5423");
+    assert.equal(readFileSync(wp,"utf8"),original);
+    assert.match(failure(apply({...template,edits:[...edits,{type:"place",view:"pcb",ref:"U1",x:0,y:0,rotation:0}]})),/Only logical/);
+    assert.match(failure(apply({...template,edits:[...edits,{type:"assign-pin",ref:"U1",pin:"99",name:"OUT"}]})),/Edit 4/);
+    assert.match(failure(apply({...template,baseWorkspace:{...doc,evidence:[{request:{...request,observedAt:"2026-12-01T05:30:00.000Z"},candidate}]},edits})),/Stale/);
+    writeFileSync(wp,JSON.stringify(next));
+    const report=success(run("inspect"));
+    assert.equal(report.orderReady,false);
+    assert.deepEqual(report.localParts,["C5423"]);
+    assert.equal(report.netlist.components[0].pins.length,8);
+    assert.equal(report.netlist.components[0].pins[0].net,"OUT");
+    assert.match(failure(apply({...template,edits})),/Stale/);
+    const plain=createProject("Plain");
+    writeFileSync(wp,JSON.stringify(plain));
+    const legacy=success(run("template"));
+    assert.deepEqual(success(apply({...legacy,edits:[{type:"rename",name:"Legacy edited"}]})),{...plain,name:"Legacy edited"});
+    writeFileSync(wp,JSON.stringify({...doc,evidence:[{request,candidate:{...candidate,geometryReviewed:true}}]}));
+    failure(run("inspect"));
+    writeFileSync(wp,"x".repeat(4*1024*1024+1));
+    assert.match(failure(run("inspect")),/4 MiB/);
+  } finally {rmSync(dir,{recursive:true,force:true})}
+});
