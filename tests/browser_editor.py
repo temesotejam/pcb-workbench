@@ -176,6 +176,17 @@ def run():
             expect(review_page.locator("#part-audit-results")).to_contain_text("ピン一致: 8/8")
             expect(review_page.locator("#part-audit-status")).to_contain_text("配線/製造承認ではありません")
             assert saved() == workspace
+            # Synthetic contact rectangles exercise rendering, not manufacturer qualification.
+            terminal_ref = dict(format="pcbwb-terminal-contact-reference", version=1, units="mm",
+                                lcsc="C5423", manufacturerPart=land_ref["manufacturerPart"], package=land_ref["package"],
+                                source="https://example.invalid/terminal", drawing="synthetic",
+                                terminals=[dict(pin=p["pin"], x=p["x"], y=p["y"], width=0.1, height=0.1,
+                                                uncertaintyX=10, uncertaintyY=0) for p in land_ref["pads"]])
+            set_audit(dict(bundle, parts=[dict(bundle["parts"][0], terminalContact=terminal_ref)]))
+            review_page.locator("#part-audit-submit").click()
+            expect(review_page.locator("#part-audit-results")).to_contain_text("端子接触面積の保守的下限: 0.000000")
+            expect(review_page.locator("#part-audit-results")).to_contain_text("正の接触面積を保証できない")
+            assert saved() == workspace
             set_audit(dict(bundle, parts=[]))
             expect(review_page.locator("#part-audit-results")).to_be_empty()
             review_page.locator("#part-audit-submit").click()
