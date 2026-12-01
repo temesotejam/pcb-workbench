@@ -13,6 +13,36 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def summarize_findings(drc):
+    """Only known missing generated-library warnings are diagnostic-only.
+
+    Keep every finding visible; unknown warnings, exclusions, and unconnected
+    items are blockers. This does not grant manufacturing approval.
+    """
+    violations, unconnected = drc["violations"], drc["unconnected_items"]
+    if not isinstance(violations, list) or not isinstance(unconnected, list):
+        raise ValueError("Invalid DRC finding lists")
+    for finding in violations + unconnected:
+        if (not isinstance(finding, dict) or
+                finding.get("severity") not in ("error", "warning", "exclusion") or
+                not isinstance(finding.get("type"), str) or not finding["type"] or
+                not isinstance(finding.get("description"), str)):
+            raise ValueError("Unknown DRC finding format")
+    known = [v for v in violations if
+             v["severity"] == "warning" and v["type"] == "lib_footprint_issues" and
+             v["description"] == "The current configuration does not include the footprint library 'tscircuit'"]
+    blockers = [v for v in violations if v not in known] + unconnected
+    return {"violations": len(violations),
+            "errors": sum(v["severity"] == "error" for v in violations),
+            "warnings": sum(v["severity"] == "warning" for v in violations),
+            "exclusions": sum(v["severity"] == "exclusion" for v in violations),
+            "unconnected": len(unconnected),
+            "missingGeneratedLibraryWarnings": len(known),
+            "blockingFindings": len(blockers),
+            "findingDetails": violations + unconnected,
+            "clean": not violations and not unconnected}
+
+
 def check(root):
     report = read(root / "report.json")
     layouts = report["reports"]
@@ -38,21 +68,12 @@ def check(root):
         command = ["kicad-cli", "pcb", "drc", "--severity-all", "--format", "json", "-o", str(output), str(board)]
         subprocess.run(command, check=True, timeout=120)
         drc = read(output)
-        violations, unconnected = drc["violations"], drc["unconnected_items"]
-        if not isinstance(violations, list) or not isinstance(unconnected, list):
-            raise ValueError("Invalid DRC finding lists")
-        if any(not isinstance(v, dict) or v.get("severity") not in ("error", "warning", "exclusion") for v in violations + unconnected):
-            raise ValueError("Unknown DRC finding format")
-        results.append({"rotations": layout["rotations"], "violations": len(violations),
-                        "errors": sum(v["severity"] == "error" for v in violations),
-                        "warnings": sum(v["severity"] == "warning" for v in violations),
-                        "unconnected": len(unconnected),
-                        "clean": not violations and not unconnected,
+        results.append({"rotations": layout["rotations"], **summarize_findings(drc),
                         "orderReady": False})
     result = {"layouts": results, "pcbOnly": True, "orderReady": False}
     (root / "independent-drc-summary.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result))
-    return all(not r["errors"] and not r["unconnected"] for r in results)
+    return all(not r["blockingFindings"] for r in results)
 
 
 if __name__ == "__main__":
