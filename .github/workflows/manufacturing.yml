@@ -55,6 +55,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends kicad kicad-symbols kicad-footprints
           kicad-cli version
+      - name: Independently check detached reference routes on local and mixed boards
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: node tests/reference-route-kicad.mjs
       - name: Independently verify and generate draft JLCPCB files
         env:
           QT_QPA_PLATFORM: offscreen
