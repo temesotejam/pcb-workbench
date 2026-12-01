@@ -1,6 +1,9 @@
 import { Circuit } from "tscircuit"
-import { CircuitJsonToKicadPcbConverter } from "circuit-json-to-kicad"
-import { auditImportedKicadOutlines } from "./imported-kicad-outlines.js"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { CircuitJsonToKicadPcbConverter, CircuitJsonToKicadProConverter } from "circuit-json-to-kicad"
+import { injectManualRoutes, verifyKicadManualSegments } from "./manual-route-export.js"
+import { auditImportedKicadOutlines, requireCompleteCopperOutline, routedProbeCopper } from "./imported-kicad-outlines.js"
 import { buildMixedAutorouterInput } from "./autorouter-input.js"
 import { appendCandidate, solveQualifiedMixedCandidates } from "./obstacle-solver.js"
 import { routeCopper } from "../site/route-geometry.js"
@@ -17,7 +20,9 @@ export function NumberedChip({lcsc,...placement}:Placement){
   return <chip {...placement} {...numberedChipProps(part(lcsc))}/>
 }
 
-export async function probeNumberedChip(lcsc:string,{route=false}={}){
+export async function probeNumberedChip(lcsc:string,{route=false,routedExportDir}: {route?:boolean,routedExportDir?:string}={}){
+  if(routedExportDir&&!route)throw Error("Routed export requires routing")
+  if(routedExportDir)await mkdir(routedExportDir) // refuse stale or existing output
   const entry=part(lcsc)
   const props=numberedChipProps(entry)
   const pins=Object.keys(props.pinLabels).map(k=>k.slice(3))
@@ -64,7 +69,7 @@ export async function probeNumberedChip(lcsc:string,{route=false}={}){
     // Separate automatic-only experiment: no hypothetical manual copper.
     // Use the existing validated candidate pipeline and retain the complete
     // result only when every net is solved. This is not a fabrication gate.
-    let routingProbe
+    let routingProbe, routedSerialization
     if(route){
       const automaticDraft={...draft,routes:[] as typeof draft.routes}
       const footprints={parts:{[lcsc]:{pads:expected}}}
@@ -81,6 +86,25 @@ export async function probeNumberedChip(lcsc:string,{route=false}={}){
         const copper=routed.routes.map(r=>routeCopper(routed,footprints,r))
         routingProbe={...base,accepted:routed.routes.length,segments:copper.reduce((n,c)=>n+c.segments.length,0),
           vias:copper.reduce((n,c)=>n+c.vias.length,0),error:null}
+        if(routedExportDir){
+          const compiled=injectManualRoutes(json,routed,footprints,new Map(nets.map(n=>[n,n])))
+          const pcb=new CircuitJsonToKicadPcbConverter(compiled);pcb.runUntilFinished()
+          // Reuse the existing converter net naming convention for manual parity.
+          const pcbText=pcb.getOutputString().replace(/(\(net\s+\d+\s+)"([^"]+)"/g,(all,prefix,name)=>nets.includes(name)?prefix+'"/'+name+'"':all)
+          const outlines=requireCompleteCopperOutline(auditImportedKicadOutlines(pcbText,placements,expected),"routed numbered probe")
+          const blocks=routedProbeCopper(pcbText,routed)
+          const parity=verifyKicadManualSegments(pcbText,blocks.segments,compiled,routed,blocks.vias)
+          if(parity.routes!==base.requested||parity.segments!==routingProbe.segments||parity.vias!==routingProbe.vias||blocks.pins!==importedPadCenters)throw Error("Routed serialization coverage mismatch")
+          const proInput=compiled.map(e=>e.type==="pcb_board"?{...e,min_trace_to_pad_edge_clearance:.22,min_via_pad_diameter:.6,min_via_hole_diameter:.3}:e)
+          const pro=new CircuitJsonToKicadProConverter(proInput,{projectName:"board",schematicFilename:"board.kicad_sch",pcbFilename:"board.kicad_pcb"});pro.runUntilFinished()
+          const proText=pro.getOutputString(), classes=JSON.parse(proText)?.net_settings?.classes
+          if(!Array.isArray(classes)||classes.length!==1||classes[0].name!=="Default"||classes[0].clearance!==.22)throw Error("Unexpected routed probe KiCad clearance")
+          const dir=join(routedExportDir,rotations.join("-"));await mkdir(dir)
+          routedSerialization={...parity,pins:blocks.pins,outlines,clearanceMm:.22,orderReady:false}
+          await writeFile(join(dir,"board.kicad_pcb"),pcbText)
+          await writeFile(join(dir,"board.kicad_pro"),proText)
+          await writeFile(join(dir,"parity.json"),JSON.stringify(routedSerialization,null,2))
+        }
       }catch(error){
         // A genuine route failure is useful diagnostic evidence, not approval.
         // Unexpected programming/geometry errors remain hard failures.
@@ -89,16 +113,17 @@ export async function probeNumberedChip(lcsc:string,{route=false}={}){
       }
       if(JSON.stringify({automaticDraft,autoInput})!==before)throw Error("Automatic route probe mutated inputs")
     }
-    reports.push({rotations,...audit,importedPadCenters,importedPadGeometry,serializedPadGeometry,obstacleProbe,...(routingProbe?{routingProbe}:{})})
+    reports.push({rotations,...audit,importedPadCenters,importedPadGeometry,serializedPadGeometry,obstacleProbe,...(routingProbe?{routingProbe}:{}),...(routedSerialization?{routedSerialization}:{})})
   }
   return {lcsc,manufacturer:entry.manufacturer,manufacturerPart:entry.manufacturerPart,
     reports,scope:"Numbered structural probe only; no electrical pinout or manufacture approval",orderReady:false}
 }
 if(import.meta.main){
   const args=process.argv.slice(2)
-  if(args.length<1||args.length>2||(args.length===2&&!["--require-geometry","--require-kicad-geometry","--probe-routing","--require-routing"].includes(args[1])))
-    throw new Error("Usage: bun run scripts/probe-numbered-chip.tsx C-number [--require-geometry|--require-kicad-geometry|--probe-routing|--require-routing]")
-  const report=await probeNumberedChip(args[0],{route:["--probe-routing","--require-routing"].includes(args[1])})
+  const exportRouted=args[1]==="--export-routed-probe"
+  if(args.length<1||(exportRouted?args.length!==3:args.length>2||(args.length===2&&!["--require-geometry","--require-kicad-geometry","--probe-routing","--require-routing"].includes(args[1]))))
+    throw new Error("Usage: bun run scripts/probe-numbered-chip.tsx C-number [--require-geometry|--require-kicad-geometry|--probe-routing|--require-routing|--export-routed-probe NEW_DIRECTORY]")
+  const report=await probeNumberedChip(args[0],{route:exportRouted||["--probe-routing","--require-routing"].includes(args[1]),routedExportDir:exportRouted?args[2]:undefined})
   console.log(JSON.stringify(report,null,2))
   // Qualification tooling can require every outline match, without promoting
   // the catalog or altering the manufacturing gate.
@@ -113,7 +138,8 @@ if(import.meta.main){
     console.error("Serialized KiCad copper outline parity failed; candidate remains reference-only")
     process.exitCode=1
   }
-  if(args[1]==="--require-routing"&&report.reports.some(r=>!r.routingProbe||r.routingProbe.accepted!==r.routingProbe.requested||r.routingProbe.error!==null)){
+  if(exportRouted&&report.reports.every(r=>r.routedSerialization))await writeFile(join(args[2],"report.json"),JSON.stringify(report,null,2))
+  if((args[1]==="--require-routing"||exportRouted)&&report.reports.some(r=>!r.routingProbe||r.routingProbe.accepted!==r.routingProbe.requested||r.routingProbe.error!==null)){
     console.error("Automatic-only routing probe incomplete; candidate remains reference-only")
     process.exitCode=1
   }

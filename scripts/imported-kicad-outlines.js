@@ -114,3 +114,37 @@ export function requireCompleteCopperOutline(report,label){
     throw Error("Qualified copper outline parity failed "+label+": "+JSON.stringify(report));
   return report;
 }
+
+
+// Read the exact top-level copper expressions for the existing manual-route
+// parity verifier, and ensure every numbered pad has its intended net.
+export function routedProbeCopper(pcbText,project){
+  const board=parse(pcbText);
+  if(children(board,"zone").length||children(board,"arc").length)
+    throw Error("Unexpected routed probe zones or arc tracks");
+  const nets=children(board,"net"),ids=new Map();
+  for(const n of nets){
+    if(n.length!==3)throw Error("Invalid board net");
+    const id=num(n[1]),name=atom(n[2]);
+    if(!Number.isInteger(id)||id<0||typeof name!=="string"||ids.has(name)||[...ids.values()].includes(id))
+      throw Error("Ambiguous board net");
+    ids.set(name,id);
+  }
+  const fps=children(board,"footprint"),seen=new Set();
+  for(const n of project.nets){
+    const id=ids.get("/"+n.name);
+    if(!id)throw Error("Missing routed probe net "+n.name);
+    for(const p of n.pins){
+      const key=p.ref+":"+p.pin;
+      if(seen.has(key))throw Error("Duplicate routed probe pin "+key);
+      seen.add(key);
+      const fp=one(fps.filter(f=>children(f,"property").some(q=>atom(q[1])==="Reference"&&atom(q[2])===p.ref)),"routed probe footprint");
+      const pad=one(children(fp,"pad").filter(q=>atom(q[1])===String(p.pin)),"routed probe pad");
+      const pn=one(children(pad,"net"),"routed probe pad net");
+      if(pn.length!==3||num(pn[1])!==id||atom(pn[2])!=="/"+n.name)
+        throw Error("Wrong routed probe pad net "+key);
+    }
+  }
+  const serialize=node=>Array.isArray(node)?"("+node.map(serialize).join(" ")+")":node;
+  return {segments:children(board,"segment").map(serialize),vias:children(board,"via").map(serialize),pins:seen.size};
+}
