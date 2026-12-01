@@ -130,3 +130,42 @@ test("numbered pad outline audit accepts equivalent rotations but detects unchan
   }
   expect(auditNumberedPlacementGeometry(json,placement,pads).matched).toBe(3);
 });
+
+import {mkdtempSync,writeFileSync,readFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {spawnSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
+import {createProject} from "../site/project-model.js";
+import {workspaceDocument} from "../site/draft-workspace.js";
+import {partReviewRequest,searchResults} from "../site/live-part-search.js";
+import {reviewedDraftFootprintPreview} from "./footprints";
+
+test("workspace-local exact preview CLI retrieves eight pads, not routing or approval",async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-footprint-"));
+  try {
+    const [candidate]=JSON.parse(readFileSync(new URL("./candidates/lm358dr.json",import.meta.url),"utf8"));
+    const base={version:1,parts:[]};
+    const [hit]=searchResults({components:[{lcsc:5423,mfr:"LM358DR",package:"soic-8"}]},"C5423",base);
+    const request=partReviewRequest(hit,"C5423","2026-12-01T04:30:00.000Z");
+    const doc=workspaceDocument(createProject(),[{request,candidate}]);
+    const cp=join(dir,"catalog.json"),wp=join(dir,"workspace.json");
+    writeFileSync(cp,JSON.stringify(base));writeFileSync(wp,JSON.stringify(doc));
+    const run=(id:string)=>spawnSync(process.execPath,["run",fileURLToPath(new URL("../scripts/workspace-footprint.ts",import.meta.url)),cp,wp,id],{encoding:"utf8",timeout:60000});
+    const bad=run("C17414");expect(bad.status).toBe(1);expect(bad.stdout).toBe("");
+    const result=run("C5423");
+    if(result.status!==0)throw new Error(result.stderr||String(result.error));
+    const preview=JSON.parse(result.stdout);
+    expect(preview.lcsc).toBe("C5423");
+    expect(preview.manufacturerPart).toBe("LM358DR");
+    expect(preview.previewPads.map((p:any)=>p.pin)).toEqual(Array.from({length:8},(_,i)=>String(i+1)));
+    expect(preview.pads).toEqual([]);
+    expect(preview.orderReady).toBe(false);
+    expect(preview.geometryReviewed).toBe(false);
+    expect(preview.scope).toBe("reference-only");
+    expect(readFileSync(wp,"utf8")).toBe(JSON.stringify(doc));
+    expect(readFileSync(cp,"utf8")).toBe(JSON.stringify(base));
+    console.log("workspace draft preview",JSON.stringify(preview));
+    await expect(reviewedDraftFootprintPreview({...part("C5423"),geometryReviewed:true})).rejects.toThrow();
+  } finally {rmSync(dir,{recursive:true,force:true})}
+},150000);
