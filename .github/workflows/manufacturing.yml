@@ -55,6 +55,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends kicad kicad-symbols kicad-footprints
           kicad-cli version
+      - name: Independently check routed numbered IC probe (PCB only)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          bun run scripts/probe-numbered-chip.tsx C5423 --export-routed-probe routed-numbered-probe
+          python3 scripts/check_routed_probe.py routed-numbered-probe
+      - name: Upload routed probe diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: routed-numbered-probe
+          path: routed-numbered-probe
+          if-no-files-found: ignore
       - name: Independently verify and generate draft JLCPCB files
         env:
           QT_QPA_PLATFORM: offscreen
