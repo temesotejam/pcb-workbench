@@ -121,6 +121,41 @@ def run():
             review_page.locator("#part-query").fill("C5423")
             expect(review_page.locator("#part option")).to_have_count(0)
             assert saved() == before_search
+            review_page.on("dialog", lambda dialog: dialog.accept())
+            review_page.locator("#review-import-add").click()
+            expect(review_page.locator("#review-import-status")).to_contain_text("論理設計用部品を追加しました")
+            expect(review_page.locator("#part")).to_have_value("C5423")
+            review_page.locator("#add-component button").click()
+            expect(review_page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(8)
+            expect(review_page.locator("#footprint-status")).to_contain_text("実パッド未取得")
+            review_page.locator("#manufacture").click()
+            expect(review_page.locator("#manufacture-status")).to_contain_text("ローカル論理設計用部品")
+            workspace = saved()
+            assert workspace["format"] == "pcbwb-draft-workspace"
+            assert workspace["project"]["components"][0]["lcsc"] == "C5423"
+            review_page.reload()
+            expect(review_page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(8)
+            assert saved() == workspace
+            with review_page.expect_download() as workspace_download:
+                review_page.locator("#export").click()
+            review_page.locator("#new").click()
+            assert saved()["components"] == []
+            review_page.locator("#import").set_input_files(workspace_download.value.path())
+            expect(review_page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(8)
+            assert saved() == workspace
+            # Catalog collision on a later deployment must retain the raw original.
+            review_page.unroute("**/catalog.json")
+            review_page.reload()
+            expect(review_page.locator("#status")).to_contain_text("保存データを復元できません")
+            assert saved() == workspace
+            with review_page.expect_download() as recovery_download:
+                review_page.locator("#export").click()
+            assert recovery_download.value.suggested_filename == "pcb-workbench-recovery.json"
+            assert json.loads(Path(recovery_download.value.path()).read_text()) == workspace
+            if before_search is None:
+                page.evaluate("(key) => localStorage.removeItem(key)", KEY)
+            else:
+                page.evaluate("([key, data]) => localStorage.setItem(key, JSON.stringify(data))", [KEY, before_search])
             review_page.close()
 
             page.locator("#part-kind").select_option("ic")
