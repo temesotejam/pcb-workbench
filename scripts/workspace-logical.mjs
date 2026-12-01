@@ -1,4 +1,5 @@
-import { openSync, closeSync, fstatSync, readSync } from "node:fs";
+import { openSync, closeSync, fstatSync, readSync, constants } from "node:fs";
+import { createHash } from "node:crypto";
 import { resolveWorkspace, workspaceDocument } from "../site/draft-workspace.js";
 import { importReviewedPart } from "../library/reviewed-part-import.js";
 import { applyTransaction, exportLogicalNetlist, inspectProject } from "../site/project-model.js";
@@ -6,7 +7,7 @@ import { applyTransaction, exportLogicalNetlist, inspectProject } from "../site/
 // AI handoff only. No physical editing or manufacturing approval.
 const LIMIT = 4 * 1024 * 1024;
 function readJson(path) {
-  const fd = openSync(path, "r");
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size > LIMIT) throw Error("Expected a regular JSON file of at most 4 MiB");
@@ -29,6 +30,7 @@ try {
       extra.length || (mode === "apply") !== Boolean(transactionPath)) throw Error(usage);
   const base = readJson(catalogPath);
   if (base?.version !== 1 || !Array.isArray(base.parts)) throw Error("Invalid base catalog");
+  const baseCatalogSha256 = createHash("sha256").update(JSON.stringify(base)).digest("hex");
   const data = readJson(workspacePath);
   const {project, catalog, evidence} = resolveWorkspace(base, data, importReviewedPart);
   const snapshot = workspaceDocument(project, evidence);
@@ -41,11 +43,11 @@ try {
       netlist: exportLogicalNetlist(project, catalog)
     };
   } else if (mode === "template") {
-    output = {format:"pcbwb-logical-workspace-transaction",version:1,baseWorkspace:snapshot,edits:[]};
+    output = {format:"pcbwb-logical-workspace-transaction",version:1,baseWorkspace:snapshot,baseCatalogSha256,edits:[]};
   } else {
     const transaction = readJson(transactionPath);
     if (transaction?.format !== "pcbwb-logical-workspace-transaction" || transaction.version !== 1 ||
-        Object.keys(transaction).sort().join(",") !== "baseWorkspace,edits,format,version" ||
+        Object.keys(transaction).sort().join(",") !== "baseCatalogSha256,baseWorkspace,edits,format,version" || transaction.baseCatalogSha256 !== baseCatalogSha256 ||
         JSON.stringify(transaction.baseWorkspace) !== JSON.stringify(snapshot))
       throw Error("Stale or invalid base workspace");
     if (!Array.isArray(transaction.edits) || transaction.edits.some(e => !logicalEdits.has(e?.type) || (e.type === "place" && e.view !== "schematic")))
