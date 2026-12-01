@@ -1,0 +1,79 @@
+import {routeEndpoint} from "./route-geometry.js";
+
+// Revision binding is not authentication or DRC. This module only admits a
+// detached, structurally checked visualization; never a project copper edit.
+const keys=(o,k)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join(",")===k;
+const samePin=(a,b)=>a?.ref===b.ref&&a?.pin===b.pin;
+const same=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)<1e-6;
+const point=p=>keys(p,"x,y")&&Number.isFinite(p.x)&&Number.isFinite(p.y);
+export async function referenceRevision(value,cryptoProvider=globalThis.crypto){
+  const bytes=new TextEncoder().encode(JSON.stringify(value));
+  const hash=await cryptoProvider.subtle.digest("SHA-256",bytes);
+  return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
+}
+export async function inspectReferenceRoutePlan(base,doc,report,cryptoProvider=globalThis.crypto){
+  const fail=m=>{throw Error("Reference route preview: "+m)};
+  if(!keys(report,"catalogSha256,clearanceMm,edgeClearanceMm,format,geometryReviewed,independentDrc,orderReady,paths,planned,requested,scope,units,version,workspaceSha256")||
+     report.format!=="pcbwb-reference-route-plan"||report.version!==1||report.units!=="mm"||
+     report.scope!=="untrusted-local-preview-only"||report.geometryReviewed!==false||
+     report.independentDrc!==false||report.orderReady!==false||report.clearanceMm!==.22||report.edgeClearanceMm!==.5)
+    fail("invalid report format or approval flags");
+  const [catalogHash,workspaceHash]=await Promise.all([referenceRevision(base,cryptoProvider),referenceRevision(doc,cryptoProvider)]);
+  if(report.catalogSha256!==catalogHash||report.workspaceSha256!==workspaceHash)fail("catalog/workspace revision mismatch");
+  const p=doc.project;
+  if(doc.format!=="pcbwb-draft-workspace"||!p||!Array.isArray(doc.evidence)||p.routes?.length||p.zones?.length||
+     p.components.length<2||p.components.length>16||p.nets.length<1||p.nets.length>8||
+     p.nets.some(n=>n.pins.length!==2)||report.requested!==p.nets.length||report.planned!==p.nets.length||
+     !Array.isArray(report.paths)||report.paths.length!==p.nets.length)fail("unsupported workspace or incomplete paths");
+  const parts=Object.create(null);
+  for(const item of doc.evidence)if(item.preview)parts[item.candidate.lcsc]={pads:item.preview.previewPads};
+  if(p.components.some(c=>!parts[c.lcsc]))fail("missing local preview");
+  const fits=(q,w)=>Number.isFinite(q.x)&&Number.isFinite(q.y)&&Math.abs(q.x)+w/2+.5<=p.board.width/2+1e-6&&Math.abs(q.y)+w/2+.5<=p.board.height/2+1e-6;
+  const seen=new Set();
+  for(const path of report.paths){
+    if(!keys(path,"from,net,segments,to,vias,width")||seen.has(path.net))fail("invalid or duplicate path");
+    seen.add(path.net);
+    const n=p.nets.find(n=>n.name===path.net);
+    if(!n||!keys(path.from,"pin,ref")||!keys(path.to,"pin,ref")||samePin(path.from,path.to)||
+       !n.pins.some(q=>samePin(q,path.from))||!n.pins.some(q=>samePin(q,path.to))||
+       !Number.isFinite(path.width)||path.width<.2||path.width>5||
+       !Array.isArray(path.segments)||path.segments.length<1||path.segments.length>101||
+       !Array.isArray(path.vias)||path.vias.length>100)fail("invalid path endpoints or geometry count");
+    const start=routeEndpoint(p,{parts},path.from),end=routeEndpoint(p,{parts},path.to);
+    let prior=start,layer="top",vi=0;
+    for(const s of path.segments){
+      if(!keys(s,"from,layer,to,width")||!point(s.from)||!point(s.to)||s.width!==path.width||
+         !fits(s.from,s.width)||!fits(s.to,s.width)||same(s.from,s.to)||!same(prior,s.from)||
+         !["top","bottom"].includes(s.layer))fail("invalid/discontinuous segment");
+      if(s.layer!==layer){
+        const v=path.vias[vi++];
+        if(!keys(v,"diameter,drill,x,y")||!same(v,s.from)||!Number.isFinite(v.diameter)||!Number.isFinite(v.drill)||
+           v.drill<.1||v.diameter>5||v.diameter<path.width||v.diameter-v.drill<.1-1e-9||!fits(v,v.diameter))
+          fail("invalid layer transition or via");
+        layer=s.layer;
+      }
+      prior=s.to;
+    }
+    if(layer!=="top"||vi!==path.vias.length||!same(prior,end))fail("invalid terminal or via coverage");
+  }
+  return report;
+}
+export function drawReferenceRoutePlan(svg,report){
+  svg.querySelector("[data-reference-route-plan]")?.remove();
+  if(!report)return;
+  const ns="http://www.w3.org/2000/svg";
+  const node=(tag,attrs,parent)=>{
+    const e=svg.ownerDocument.createElementNS(ns,tag);
+    for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));
+    parent.append(e);return e;
+  };
+  const group=node("g",{"data-reference-route-plan":"","pointer-events":"none","aria-label":"Reference-only routing candidates"},svg);
+  for(const path of report.paths){
+    for(const s of path.segments){
+      const line=node("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:s.layer==="top"?"#e879f9":"#22d3ee",
+        "stroke-width":s.width,"stroke-dasharray":".7 .35","stroke-linecap":"round","data-reference-segment":s.layer},group);
+      node("title",{},line).textContent=path.net+" / reference only / "+s.layer;
+    }
+    for(const v of path.vias)node("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"none",stroke:"#e879f9","stroke-width":.12,"data-reference-via":""},group);
+  }
+}
