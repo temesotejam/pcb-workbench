@@ -26,22 +26,29 @@ export async function inspectReferenceRoutePlan(base,doc,report,cryptoProvider=g
   const p=doc.project;
   if(doc.format!=="pcbwb-draft-workspace"||!p||!Array.isArray(doc.evidence)||p.routes?.length||p.zones?.length||
      p.components.length<2||p.components.length>16||p.nets.length<1||p.nets.length>8||
-     p.nets.some(n=>n.pins.length!==2)||report.requested!==p.nets.length||report.planned!==p.nets.length||
-     !Array.isArray(report.paths)||report.paths.length!==p.nets.length)fail("unsupported workspace or incomplete paths");
+     p.nets.some(n=>n.pins.length<2||n.pins.length>8)||report.requested!==p.nets.length||report.planned!==p.nets.length||
+     !Array.isArray(report.paths)||report.paths.length>16||report.paths.length!==p.nets.reduce((sum,n)=>sum+n.pins.length-1,0))fail("unsupported workspace or incomplete paths");
   const {parts,registeredCount}=referenceRouteFootprints(base,p,doc.evidence,baseFootprints);
   if(mixed!==(registeredCount>0))fail("scope does not match workspace");
   if(mixed&&report.registeredFootprintsSha256!==await referenceRevision(baseFootprints,cryptoProvider))fail("registered footprint revision mismatch");
   const fits=(q,w)=>Number.isFinite(q.x)&&Number.isFinite(q.y)&&Math.abs(q.x)+w/2+.5<=p.board.width/2+1e-6&&Math.abs(q.y)+w/2+.5<=p.board.height/2+1e-6;
-  const seen=new Set();
+  const multi=p.nets.some(n=>n.pins.length>2);
+  // Independent endpoint graph check: every net must be a spanning tree.
+  // Counting branches alone could admit a disconnected cycle.
+  const graphs=new Map(p.nets.map(n=>[n.name,n.pins.map((_,i)=>i)]));
+  const root=(parents,i)=>{while(parents[i]!==i)i=parents[i];return i};
   for(const path of report.paths){
-    if(!keys(path,"from,net,segments,to,vias,width")||seen.has(path.net))fail("invalid or duplicate path");
-    seen.add(path.net);
+    if(!keys(path,"from,net,segments,to,vias,width"))fail("invalid path");
     const n=p.nets.find(n=>n.name===path.net);
     if(!n||!keys(path.from,"pin,ref")||!keys(path.to,"pin,ref")||samePin(path.from,path.to)||
        !n.pins.some(q=>samePin(q,path.from))||!n.pins.some(q=>samePin(q,path.to))||
        !Number.isFinite(path.width)||path.width<.2||path.width>5||
        !Array.isArray(path.segments)||path.segments.length<1||path.segments.length>101||
        !Array.isArray(path.vias)||path.vias.length>100)fail("invalid path endpoints or geometry count");
+    const parents=graphs.get(path.net),a=root(parents,n.pins.findIndex(q=>samePin(q,path.from))),b=root(parents,n.pins.findIndex(q=>samePin(q,path.to)));
+    if(a===b)fail("duplicate or cyclic net branch");
+    parents[b]=a;
+    if(multi&&(path.vias.length||path.segments.some(s=>s?.layer!=="top")))fail("multi-terminal workspace requires top-only paths");
     const start=routeEndpoint(p,{parts},path.from),end=routeEndpoint(p,{parts},path.to);
     let prior=start,layer="top",vi=0;
     for(const s of path.segments){
@@ -59,6 +66,7 @@ export async function inspectReferenceRoutePlan(base,doc,report,cryptoProvider=g
     }
     if(layer!=="top"||vi!==path.vias.length||!same(prior,end))fail("invalid terminal or via coverage");
   }
+  for(const parents of graphs.values())if(parents.some((_,i)=>root(parents,i)!==root(parents,0)))fail("incomplete net connectivity");
   return report;
 }
 export function drawReferenceRoutePlan(svg,report){

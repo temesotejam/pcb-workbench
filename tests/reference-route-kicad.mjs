@@ -30,17 +30,23 @@ try{
   const cp=join(dir,"catalog.json"),wp=join(dir,"workspace.json"),rp=join(dir,"plan.json"),fpp=join(dir,"footprints.json");
   writeFileSync(cp,JSON.stringify(base));writeFileSync(fpp,JSON.stringify(fp));
   const invoke=(exe,args)=>JSON.parse(execFileSync(exe,args,{encoding:"utf8",timeout:150000,maxBuffer:8*1024*1024}));
-  for(const mixed of [false,true]){
+  for(const scenario of ["local","mixed","multi"]){
+    const mixed=scenario!=="local",multi=scenario==="multi";
     const target=mixed?[...fp.parts.C17414.pads].sort((a,b)=>a.x-b.x)[0]:left[0];
     const ref=mixed?"R1":"U2";
     const project={schemaVersion:1,name:"Reference DRC coupon",board:{width:50,height:40},
       components:[{ref:"U1",lcsc:"C5423",pcb:pos(-10,0),schematic:pos(-10,0)},
         {ref,lcsc:mixed?"C17414":"C5423",pcb:pos(10,right[0].y-target.y),schematic:pos(10,0)}],
       nets:[{name:"LINK",pins:[{ref:"U1",pin:right[0].pin},{ref,pin:target.pin}]}]};
+    if(multi){
+      project.components.push({ref:"R2",lcsc:"C17414",pcb:pos(10,right[0].y-target.y+5),schematic:pos(10,5)});
+      project.nets[0].pins.push({ref:"R2",pin:target.pin});
+    }
     if(!mixed)project.nets.push({name:"OTHER",pins:[{ref:"U1",pin:right[1].pin},{ref,pin:left[1].pin}]});
     const doc={format:"pcbwb-draft-workspace",version:1,project,evidence:[{request,candidate,preview}]};
     writeFileSync(wp,JSON.stringify(doc));
     const plan=invoke("bun",["run","scripts/workspace-reference-route.mjs",cp,wp,...(mixed?[fpp]:[])]);
+    if(multi){assert.equal(plan.paths.length,2);assert.equal(plan.planned,1);assert.ok(plan.paths.every(p=>!p.vias.length));}
     writeFileSync(rp,JSON.stringify(plan));
     const run=()=>invoke("node",["scripts/workspace-reference-drc.mjs",cp,wp,rp,...(mixed?[fpp]:[])]);
     const result=run();
@@ -60,7 +66,7 @@ try{
     await assert.rejects(inspect({...result,drc:{...result.drc,unconnected_items:null}}),/arrays/);
     assert.equal(result.drc.unconnected_items.length,0,JSON.stringify(result.drc.unconnected_items));
     assert.deepEqual(result.drc.violations.filter(v=>physical.has(v.type)),[],JSON.stringify(result.drc.violations));
-    console.log(JSON.stringify({mixed,kicadVersion:result.kicadVersion,findings:result.findings,types:result.drc.violations.map(v=>v.type)}));
+    console.log(JSON.stringify({mixed,multi,kicadVersion:result.kicadVersion,findings:result.findings,types:result.drc.violations.map(v=>v.type)}));
     if(!mixed){
       const bad=structuredClone(plan),path=bad.paths.find(p=>p.net==="LINK");
       const target=routeEndpoint(project,{parts:{C5423:{pads}}},project.nets[1].pins[0]);
