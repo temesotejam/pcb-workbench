@@ -312,7 +312,7 @@ test("terminal contact bounds are conservative under offset and rounded copper",
 });
 
 import {planReferenceRoutes,referenceTreeEdges} from "../scripts/reference-route-plan.js";
-import {inspectReferenceRoutePlan,referenceRevision} from "../site/reference-route-preview.js";
+import {inspectReferenceRoutePlan,referenceRevision,adoptRegisteredRoutePlan} from "../site/reference-route-preview.js";
 import {createHash,webcrypto} from "node:crypto";
 test("reference-only autorouter plans detached copper on local workspace geometry",async()=>{
   const land=JSON.parse(readFileSync(new URL("./fixtures/ti-d0008a-land-example.json",import.meta.url),"utf8"));
@@ -437,4 +437,49 @@ test("multi-terminal reference tree retains complete net coverage and rejects cy
   await assert.rejects(inspect({...report,paths:[report.paths[0]]}),/incomplete paths/);
   assert.equal(JSON.stringify([mixedBase,doc,fp]),before);
   assert.equal(canDraftRoute(resolveWorkspace(mixedBase,doc,importReviewedPart).catalog.parts.at(-1)),false);
+});
+
+import {routeCopper} from "../site/route-geometry.js";
+
+test("registered route plans become atomic editable drafts without qualifying local parts",async()=>{
+  const base={version:1,parts:[{lcsc:"C17414",kind:"resistor"}]};
+  const pos=(x,y)=>({x,y,rotation:0});
+  const fp={version:1,parts:{C17414:{source:"exact LCSC footprint resolver",
+    pads:[{pin:"1",x:-1,y:0,shape:"rect",rotation:0,width:1,height:1},{pin:"2",x:1,y:0,shape:"rect",rotation:0,width:1,height:1}]}}};
+  const hash=o=>createHash("sha256").update(JSON.stringify(o)).digest("hex");
+  const bind=(project,plan)=>({...plan,catalogSha256:hash(base),workspaceSha256:hash(project),registeredFootprintsSha256:hash(fp)});
+  class NoSolver {constructor(){throw Error("direct path should not call external solver")}}
+  for(const count of [2,3]){
+    const project={schemaVersion:1,name:"Registered draft",board:{width:40,height:30},
+      components:Array.from({length:count},(_,i)=>({ref:"R"+(i+1),lcsc:"C17414",pcb:pos(i===0?-8:8,i===2?5:0),schematic:pos(i*5,0)})),
+      nets:[{name:"LINK",pins:Array.from({length:count},(_,i)=>({ref:"R"+(i+1),pin:i===0?"2":"1"}))}]};
+    const before=JSON.stringify(project),plan=planReferenceRoutes(base,project,NoSolver,fp),report=bind(project,plan);
+    assert.equal(plan.scope,"untrusted-registered-preview-only");
+    assert.equal(plan.paths.length,count-1);
+    const next=await adoptRegisteredRoutePlan(base,project,report,webcrypto,fp);
+    assert.equal(next.routes.length,count-1);
+    assert.equal(JSON.stringify(project),before);
+    assert.deepEqual(next.nets,project.nets);
+    assert.deepEqual(next.components,project.components);
+    for(let i=0;i<next.routes.length;i++){
+      const path=plan.paths[i];
+      assert.deepEqual(routeCopper(next,fp,next.routes[i]),{segments:path.segments,vias:path.vias});
+    }
+    const removed=applyEdit(next,{type:"remove-route",id:next.routes[0].id},base);
+    assert.equal(removed.routes.length,count-2);
+    await assert.rejects(adoptRegisteredRoutePlan(base,{...project,name:"Changed"},report,webcrypto,fp),/revision mismatch/);
+    await assert.rejects(adoptRegisteredRoutePlan(base,next,bind(next,plan),webcrypto,fp),/existing|unsupported/);
+    await assert.rejects(adoptRegisteredRoutePlan(base,workspaceDocument(project,[{request,candidate}]),report,webcrypto,fp),/Only registered/);
+    await assert.rejects(adoptRegisteredRoutePlan(base,project,report,webcrypto,{...fp,version:2}),/registered footprint/);
+    if(count===2){
+      const p=plan.paths[0],start=p.segments[0].from,end=p.segments.at(-1).to;
+      const a={x:-3,y:0},b={x:3,y:0},width=p.width;
+      const viaPlan={...plan,paths:[{...p,segments:[{from:start,to:a,layer:"top",width},{from:a,to:b,layer:"bottom",width},{from:b,to:end,layer:"top",width}],
+        vias:[{...a,diameter:.8,drill:.4},{...b,diameter:.8,drill:.4}]}]};
+      const two=await adoptRegisteredRoutePlan(base,project,bind(project,viaPlan),webcrypto,fp);
+      assert.deepEqual(routeCopper(two,fp,two.routes[0]),{segments:viaPlan.paths[0].segments,vias:viaPlan.paths[0].vias});
+      assert.equal(two.routes[0].waypoints.filter(q=>q.via).length,2);
+      assert.equal(JSON.stringify(project),before);
+    }
+  }
 });
