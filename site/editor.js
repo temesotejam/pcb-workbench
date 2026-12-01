@@ -30,6 +30,7 @@ function setProject(next,message){
   if(recoveryRaw!==null)throw Error("保存データを先にJSON保存し、新規作成またはJSON読込で置換してください");
   validateProject(next,catalog);
   project=next;
+  clearPartAudit();
   clearTransactionPreview();
   try{localStorage.setItem(key,workspaceSnapshot());status(message+" · ブラウザ保存済み")}
   catch{status(message+" · 自動保存不可。JSON保存してください")}
@@ -345,6 +346,50 @@ $("draft-preview-form").onsubmit=async e=>{
     replaceWorkspace(next,"参考パッドを取り込みました（配線・製造不可）");
     $("draft-preview-status").textContent="参考パッドを取り込みました（出典未認証・配線・製造不可）";
   }catch(err){$("draft-preview-status").textContent="取込失敗: "+err.message}
+  finally{submit.disabled=false}
+};
+// Ephemeral diagnostic: never store or promote the supplied reference evidence.
+let partAuditEpoch=0;
+function clearPartAudit(){
+  partAuditEpoch++;
+  $("part-audit-status").textContent="";
+  $("part-audit-results").replaceChildren();
+}
+$("part-audit-file").onchange=clearPartAudit;
+$("part-audit-form").onsubmit=async e=>{
+  e.preventDefault();
+  if(!project||!baseCatalog||recoveryRaw!==null)return status("保存データの退避・置換が必要です");
+  const submit=$("part-audit-submit");
+  if(submit.disabled)return;
+  clearPartAudit();
+  const epoch=partAuditEpoch,before=workspaceSnapshot(),file=$("part-audit-file").files[0];
+  const message=$("part-audit-status");
+  submit.disabled=true;
+  message.textContent="照合中…";
+  try{
+    if(!file||file.size<1||file.size>128*1024)throw Error("JSONは128 KiB以下にしてください");
+    const raw=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
+    if(new TextEncoder().encode(raw).length>128*1024)throw Error("JSONは128 KiB以下にしてください");
+    const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
+    const {inspectWorkspaceParts}=await import("./part-diagnostics.js");
+    if(epoch!==partAuditEpoch||workspaceSnapshot()!==before||recoveryRaw!==null)return;
+    const result=inspectWorkspaceParts(baseCatalog,JSON.parse(before),JSON.parse(raw),importReviewedPart);
+    const rows=table($("part-audit-results"),["部品 / 使用箇所","公称値照合","詳細"]);
+    for(const row of result.rows){
+      const tr=el("tr",null,rows);
+      el("td",row.lcsc+" / "+row.manufacturerPart+" / "+(row.usedBy.join(", ")||"未配置"),tr);
+      el("td",{"nominal-match":"公称値一致","differences":"差異あり","incomplete":"資料不足"}[row.status],tr);
+      const cell=el("td",null,tr);
+      if(row.missing.length)el("div","不足: "+row.missing.join(", "),cell);
+      if(row.differences.length)el("div","差異: "+row.differences.join(", "),cell);
+      if(row.pinout){
+        el("div","ピン一致: "+row.pinout.matchedCount+"/"+row.pinout.rows.length,cell);
+        for(const p of row.pinout.rows.filter(p=>!p.matches))el("div","Pin "+p.pin+": "+p.actual+" ≠ "+p.expected,cell);
+      }
+      if(row.landPattern)el("div","最大中心差 "+row.landPattern.maxCenterErrorMm.toFixed(4)+" mm / 最大寸法差 "+row.landPattern.maxDimensionErrorMm.toFixed(4)+" mm",cell);
+    }
+    message.textContent=(result.rows.length?(result.allNominalMatch?"全ローカル部品の公称値一致":"差異または資料不足あり"):"ローカル部品なし")+" · 出典未認証・配線/製造承認ではありません";
+  }catch(err){if(epoch===partAuditEpoch)message.textContent="照合失敗: "+err.message}
   finally{submit.disabled=false}
 };
 $("add-component").onsubmit=e=>{e.preventDefault();action({type:"add-component",lcsc:$("part").value})};

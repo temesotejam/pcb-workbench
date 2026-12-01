@@ -157,9 +157,40 @@ def run():
             assert workspace["evidence"][0]["preview"] == preview
             assert workspace["format"] == "pcbwb-draft-workspace"
             assert workspace["project"]["components"][0]["lcsc"] == "C5423"
+            # Read-only shared browser diagnostics using independently transcribed references.
+            review_page.get_by_text("ローカル部品の独立資料照合", exact=True).click()
+            pin_ref = json.loads((ROOT / "tests/fixtures/ti-lm358dr-pinout.json").read_text())
+            land_ref = json.loads((ROOT / "tests/fixtures/ti-d0008a-land-example.json").read_text())
+            bundle = dict(format="pcbwb-independent-part-references", version=1,
+                          parts=[dict(lcsc="C5423", pinout=pin_ref, landPattern=land_ref)])
+            def set_audit(data):
+                review_page.locator("#part-audit-file").set_input_files({
+                    "name": "reference.json", "mimeType": "application/json",
+                    "buffer": json.dumps(data).encode()})
+            set_audit(dict(bundle, orderReady=True))
+            review_page.locator("#part-audit-submit").click()
+            expect(review_page.locator("#part-audit-status")).to_contain_text("照合失敗")
+            set_audit(bundle)
+            review_page.locator("#part-audit-submit").click()
+            expect(review_page.locator("#part-audit-results")).to_contain_text("C5423 / LM358DR / U1")
+            expect(review_page.locator("#part-audit-results")).to_contain_text("ピン一致: 8/8")
+            expect(review_page.locator("#part-audit-status")).to_contain_text("配線/製造承認ではありません")
+            assert saved() == workspace
+            set_audit(dict(bundle, parts=[]))
+            expect(review_page.locator("#part-audit-results")).to_be_empty()
+            review_page.locator("#part-audit-submit").click()
+            expect(review_page.locator("#part-audit-results")).to_contain_text("資料不足")
+            review_page.locator("#project-name").fill("Audit invalidation test")
+            review_page.locator("#board-form button").first.click()
+            expect(review_page.locator("#part-audit-results")).to_be_empty()
+            review_page.locator("#project-name").fill(workspace["project"]["name"])
+            review_page.locator("#board-form button").first.click()
+            assert saved() == workspace
+            expect(review_page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
             review_page.reload()
             expect(review_page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(8)
             assert saved() == workspace
+            expect(review_page.locator("#part-audit-results")).to_be_empty()
             expect(review_page.locator('#pcb-view [data-ref="U1"] [data-preview-pad]')).to_have_count(8)
             expect(review_page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
             with review_page.expect_download() as workspace_download:
