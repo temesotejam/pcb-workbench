@@ -210,3 +210,62 @@ test("independent pinout CLI distinguishes mismatch, invalid data and exact matc
     assert.equal(dup.stdout,"");
   }finally{rmSync(dir,{recursive:true,force:true})}
 });
+
+import {auditWorkspaceParts} from "../scripts/workspace-part-audit.mjs";
+const landReference=JSON.parse(readFileSync(new URL("./fixtures/ti-d0008a-land-example.json",import.meta.url),"utf8"));
+test("combined workspace audit binds exact evidence and reports missing and mismatched comparisons",()=>{
+  const pair={request,candidate};
+  const initial=resolveWorkspace(base,workspaceDocument(createProject(),[pair]),importReviewedPart);
+  const project=applyEdit(initial.project,{type:"add-component",lcsc:"C5423"},initial.catalog);
+  const preview={format:"pcbwb-draft-footprint-preview",version:1,lcsc:candidate.lcsc,
+    manufacturerPart:candidate.manufacturerPart,package:candidate.package,pinCount:8,
+    source:"exact LCSC footprint resolver",scope:"reference-only",orderReady:false,geometryReviewed:false,pads:[],
+    previewPads:landReference.pads.map(p=>({...p,shape:"rect"}))};
+  // Synthetic matching shape for test only; real retrieved lands need their own review.
+  const doc=workspaceDocument(project,attachDraftPreview([pair],preview));
+  const entry={lcsc:"C5423",pinout:independentPinReference,landPattern:landReference};
+  const bundle={format:"pcbwb-independent-part-references",version:1,parts:[entry]};
+  const before=JSON.stringify([base,doc,bundle]);
+  const result=auditWorkspaceParts(base,doc,bundle);
+  assert.equal(result.allNominalMatch,true);
+  assert.equal(result.rows[0].status,"nominal-match");
+  assert.deepEqual(result.rows[0].usedBy,["U1"]);
+  assert.equal(result.rows[0].pinout.matchedCount,8);
+  assert.equal(result.rows[0].landPattern.withinExampleTolerance,true);
+  assert.equal(result.orderReady,false);
+  assert.equal(result.geometryReviewed,false);
+  assert.equal(result.sourceAuthenticated,false);
+  assert.match(result.workspaceSha256,/^[a-f0-9]{64}$/);
+  assert.equal(JSON.stringify([base,doc,bundle]),before);
+  assert.equal(canDraftRoute(resolveWorkspace(base,doc,importReviewedPart).catalog.parts.at(-1)),false);
+  const empty={...bundle,parts:[]};
+  const missing=auditWorkspaceParts(base,doc,empty);
+  assert.deepEqual(missing.rows[0].missing,["pinout-reference","land-pattern-reference"]);
+  assert.equal(missing.allNominalMatch,false);
+  assert.deepEqual(auditWorkspaceParts(base,workspaceDocument(project,[pair]),bundle).rows[0].missing,["footprint-preview"]);
+  assert.equal(auditWorkspaceParts(base,createProject(),empty).allNominalMatch,false);
+  const changed=structuredClone(doc);
+  changed.evidence[0].preview.previewPads[0].width+=0.4;
+  const different=auditWorkspaceParts(base,changed,bundle);
+  assert.deepEqual(different.rows[0].differences,["nominal-land-pattern"]);
+  assert.notEqual(different.workspaceSha256,result.workspaceSha256);
+  const swapped=structuredClone(bundle);
+  swapped.parts[0].pinout.pins["2"]="IN1_P";
+  assert.deepEqual(auditWorkspaceParts(base,doc,swapped).rows[0].differences,["pinout"]);
+  for(const invalid of [{...bundle,parts:[entry,entry]},{...bundle,parts:[{...entry,lcsc:"C999"}]},
+    {...bundle,parts:[{...entry,orderReady:true}]},{...bundle,parts:[{...entry,pinout:null}]},
+    {...bundle,orderReady:true}])assert.throws(()=>auditWorkspaceParts(base,doc,invalid));
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-combined-audit-"));
+  try{
+    const cp=join(dir,"catalog.json"),wp=join(dir,"workspace.json"),rp=join(dir,"references.json");
+    writeFileSync(cp,JSON.stringify(base));writeFileSync(wp,JSON.stringify(doc));
+    const run=b=>{
+      writeFileSync(rp,JSON.stringify(b));
+      return spawnSync(process.execPath,[fileURLToPath(new URL("../scripts/workspace-part-audit.mjs",import.meta.url)),cp,wp,rp],{encoding:"utf8"});
+    };
+    const ok=run(bundle);assert.equal(ok.status,0,ok.stderr);assert.deepEqual(JSON.parse(ok.stdout),result);
+    const incomplete=run(empty);assert.equal(incomplete.status,2,incomplete.stderr);
+    assert.equal(JSON.parse(incomplete.stdout).rows[0].status,"incomplete");
+    const invalid=run({...bundle,parts:[entry,entry]});assert.equal(invalid.status,1);assert.equal(invalid.stdout,"");
+  }finally{rmSync(dir,{recursive:true,force:true})}
+});
