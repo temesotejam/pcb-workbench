@@ -1,4 +1,5 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
+import {prepareReviewedCatalogFiles} from "./review-import-files.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
@@ -286,6 +287,23 @@ $("live-part-form").onsubmit=async e=>{
   }
  }catch(err){message.textContent="外部検索失敗: "+err.message+"。登録済み検索は引き続き使用できます。"}
  finally{submit.disabled=false}
+};
+$("review-import-form").onsubmit=async e=>{
+  e.preventDefault();
+  if(!catalog||!project)return;
+  const submit=$("review-import-submit"),message=$("review-import-status");
+  if(submit.disabled)return;
+  const request=$("review-import-request").files[0],candidate=$("review-import-candidate").files[0];
+  submit.disabled=true;message.textContent="候補を検査中…";
+  try{
+    const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
+    const result=await prepareReviewedCatalogFiles(catalog,request,candidate,importReviewedPart);
+    const url=URL.createObjectURL(new Blob([result.text],{type:"application/json"}));
+    const a=el("a",null,document.body);a.href=url;a.download=result.filename;a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    message.textContent="登録候補JSONを保存しました（論理設計用・ライブラリと基板は未変更）";
+  }catch(err){message.textContent="候補の作成失敗: "+err.message}
+  finally{submit.disabled=false}
 };
 $("add-component").onsubmit=e=>{e.preventDefault();action({type:"add-component",lcsc:$("part").value})};
 $("add-net").onsubmit=e=>{e.preventDefault();action({type:"add-net",name:$("net-name").value})};

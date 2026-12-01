@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { partReviewRequest, searchResults } from "../site/live-part-search.js";
 import { importReviewedPart } from "../library/reviewed-part-import.js";
+import { prepareReviewedCatalogFiles } from "../site/review-import-files.js";
 
 const [candidate] = JSON.parse(readFileSync(new URL("../library/candidates/lm358dr.json", import.meta.url), "utf8"));
 const base = {version:1, parts:[{lcsc:"C17414"}]};
@@ -38,4 +39,19 @@ test("reject stale, incomplete or conflicting identities and approval fields", (
   ]) assert.throws(()=>importReviewedPart(base,request,{...candidate,...patch}));
   const once = importReviewedPart(base,request,candidate);
   assert.throws(()=>importReviewedPart(once,request,candidate),/duplicate/);
+});
+
+test("browser file preparation uses the same guarded import and bounds input", async () => {
+  const file = data => new Blob([JSON.stringify(data)]);
+  const before=JSON.stringify(base);
+  const result=await prepareReviewedCatalogFiles(base,file(request),file(candidate),importReviewedPart);
+  assert.equal(result.filename,"pcbwb-proposed-catalog-C5423.json");
+  assert.deepEqual(JSON.parse(result.text),importReviewedPart(base,request,candidate));
+  assert.equal(JSON.stringify(base),before);
+  for(const invalid of [null,new Blob([]),new Blob(["x".repeat(131073)]),new Blob(["{"]),
+    {size:1,text:async()=>"あ".repeat(45000)}])
+    await assert.rejects(prepareReviewedCatalogFiles(base,invalid,file(candidate),importReviewedPart));
+  await assert.rejects(prepareReviewedCatalogFiles(base,file(request),new Blob(["{"]),importReviewedPart));
+  await assert.rejects(prepareReviewedCatalogFiles(base,file(request),file({...candidate,stock:100}),importReviewedPart));
+  await assert.rejects(prepareReviewedCatalogFiles(JSON.parse(result.text),file(request),file(candidate),importReviewedPart),/duplicate/);
 });

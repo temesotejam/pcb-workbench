@@ -83,6 +83,46 @@ def run():
             assert saved() == before_search
             page.unroute(search_url)
 
+            # Test-only catalog without the known LM358, no new real identity.
+            catalog = json.loads((ROOT / "dist" / "catalog.json").read_text())
+            base_catalog = dict(catalog, parts=[part for part in catalog["parts"] if part["lcsc"] != "C5423"])
+            candidate = json.loads((ROOT / "library" / "candidates" / "lm358dr.json").read_text())[0]
+            review_page = context.new_page()
+            review_page.on("pageerror", lambda error: errors.append(str(error)))
+            review_page.route("**/catalog.json", lambda route: route.fulfill(json=base_catalog))
+            review_page.route(search_url, lambda route: route.fulfill(
+                json={"components": [search_fixture["components"][0]]},
+                headers={"Access-Control-Allow-Origin": "*"}))
+            review_page.goto(f"http://127.0.0.1:{server.server_port}/editor.html")
+            expect(review_page.locator("#controls")).to_be_visible()
+            review_page.locator("#live-part-query").fill("C5423")
+            review_page.locator("#live-part-submit").click()
+            with review_page.expect_download() as request_download:
+                review_page.locator("#live-part-results").get_by_role("button", name="確認依頼JSON").click()
+            review_page.get_by_text("確認済み部品の登録候補を作成", exact=True).click()
+            review_page.locator("#review-import-request").set_input_files(request_download.value.path())
+            def set_candidate(data):
+                review_page.locator("#review-import-candidate").set_input_files({
+                    "name": "candidate.json", "mimeType": "application/json",
+                    "buffer": json.dumps(data).encode()})
+            set_candidate(dict(candidate, stock=100))
+            review_page.locator("#review-import-submit").click()
+            expect(review_page.locator("#review-import-status")).to_contain_text("候補の作成失敗")
+            set_candidate(candidate)
+            with review_page.expect_download() as proposed_download:
+                review_page.locator("#review-import-submit").click()
+            assert proposed_download.value.suggested_filename == "pcbwb-proposed-catalog-C5423.json"
+            proposed = json.loads(Path(proposed_download.value.path()).read_text())
+            assert proposed["parts"][:-1] == base_catalog["parts"]
+            assert proposed["parts"][-1]["lcsc"] == "C5423"
+            assert proposed["parts"][-1]["designOnly"] is True
+            assert proposed["parts"][-1]["geometryReviewed"] is False
+            assert proposed["parts"][-1]["stock"] is None
+            review_page.locator("#part-query").fill("C5423")
+            expect(review_page.locator("#part option")).to_have_count(0)
+            assert saved() == before_search
+            review_page.close()
+
             page.locator("#part-kind").select_option("ic")
             page.locator("#part-query").fill("SN74LVC1G125")
             expect(page.locator("#part")).to_have_value("C23654")
