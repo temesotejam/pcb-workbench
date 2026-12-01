@@ -573,3 +573,17 @@ test("experimental oriented copper envelopes preserve clearance without AABB ove
   }
   assert.equal(JSON.stringify(input),before);
 });
+
+
+import {routedProbeCopper} from "../scripts/imported-kicad-outlines.js";
+test("routed probe checks pad net identity and exact top-level copper",()=>{
+  const board='(kicad_pcb (net 1 "/N") (footprint "x" (property "Reference" "U1") (pad "1" smd rect (net 1 "/N"))) (footprint "x" (property "Reference" "U2") (pad "1" smd rect (net 1 "/N"))) (segment (net 1)) (via (net 1)))';
+  const project={nets:[{name:"N",pins:[{ref:"U1",pin:"1"},{ref:"U2",pin:"1"}]}]};
+  assert.deepEqual(routedProbeCopper(board,project),{segments:["(segment (net 1))"],vias:["(via (net 1))"],pins:2});
+  for(const bad of [
+    board.replace('(net 1 "/N"))) (segment','(net 2 "/N"))) (segment'),
+    board.replace('(via (net 1))','(arc (net 1))'),
+    board.replace('(net 1 "/N") (footprint','(net 1 "/N") (net 2 "/N") (footprint'),
+    board.replace('(pad "1" smd rect','(pad "2" smd rect')
+  ])assert.throws(()=>routedProbeCopper(bad,project));
+});
