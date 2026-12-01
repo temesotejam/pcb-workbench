@@ -16,5 +16,5 @@ export async function prepareReviewedCatalogFiles(catalog, requestFile, candidat
   const candidate = await readEvidence(candidateFile, "Part candidate");
   // Shared CLI validator is the only authority for deriving draft entries.
   const proposed = importer(catalog, request, candidate);
-  return { filename: "pcbwb-proposed-catalog-" + candidate.lcsc + ".json", text: JSON.stringify(proposed, null, 2) };
+  return { filename: "pcbwb-proposed-catalog-" + candidate.lcsc + ".json", text: JSON.stringify(proposed, null, 2), evidence: {request,candidate} };
 }
