@@ -23,8 +23,7 @@ async function fetchExact(lcsc:string):Promise<Footprint>{
 export function jlcpcbFootprintResolver(name:string):Promise<Footprint>{
   const id=name.trim().toUpperCase()
   if(!/^C\d+$/.test(id))throw new Error("Bad JLCPCB footprint reference: "+name)
-  part(id)
-  if(!cache.has(id))cache.set(id,fetchExact(id))
+  if(!cache.has(id))cache.set(id,(async()=>{part(id);return fetchExact(id)})())
   return cache.get(id)!
 }
 
