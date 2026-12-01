@@ -176,6 +176,16 @@ def run():
             expect(review_page.locator("#part-audit-results")).to_contain_text("ピン一致: 8/8")
             expect(review_page.locator("#part-audit-status")).to_contain_text("配線/製造承認ではありません")
             assert saved() == workspace
+            set_audit(dict(bundle, parts=[]))
+            expect(review_page.locator("#part-audit-results")).to_be_empty()
+            review_page.locator("#part-audit-submit").click()
+            expect(review_page.locator("#part-audit-results")).to_contain_text("資料不足")
+            review_page.locator("#project-name").fill("Audit invalidation test")
+            review_page.locator("#board-form button").first.click()
+            expect(review_page.locator("#part-audit-results")).to_be_empty()
+            review_page.locator("#project-name").fill(workspace["project"]["name"])
+            review_page.locator("#board-form button").first.click()
+            assert saved() == workspace
             expect(review_page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
             review_page.reload()
             expect(review_page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(8)
