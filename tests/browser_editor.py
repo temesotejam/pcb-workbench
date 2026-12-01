@@ -247,12 +247,39 @@ def run():
             expect(review_page.locator("#reference-route-status")).to_contain_text("1 ネットの参考配線候補")
             expect(review_page.locator("#pcb-view [data-reference-segment]")).not_to_have_count(0)
             assert saved() == placed
+            # Synthetic report for browser-only rendering; manufacturing CI separately
+            # checks actual KiCad output and Node/browser serializer parity.
+            drc = review_page.evaluate("""async ({base, doc, plan}) => {
+              const {referenceRouteFootprints} = await import('./draft-workspace.js');
+              const {serializeReferenceBoard,referenceReviewRules} = await import('./reference-review-board.js');
+              const sha = async text => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',
+                new TextEncoder().encode(text))), n=>n.toString(16).padStart(2,'0')).join('');
+              const {parts} = referenceRouteFootprints(base,doc.project,doc.evidence);
+              return {format:'pcbwb-reference-drc-report',version:1,scope:'untrusted-reference-geometry-only',
+                workspaceSha256:plan.workspaceSha256,catalogSha256:plan.catalogSha256,
+                planSha256:await sha(JSON.stringify(plan)),boardSha256:await sha(serializeReferenceBoard(doc.project,parts,plan)),
+                rulesSha256:await sha(referenceReviewRules),kicadVersion:'test-only',
+                findings:1,status:'findings',independentDrcExecuted:true,geometryReviewed:false,orderReady:false,
+                drc:{violations:[{type:'clearance',severity:'error',description:'Synthetic browser diagnostic'}],unconnected_items:[]}};
+            }""", {"base":base_catalog,"doc":saved(),"plan":json.loads(raw)})
+            def set_drc(report):
+                review_page.locator("#reference-drc-file").set_input_files({
+                    "name":"drc.json","mimeType":"application/json","buffer":json.dumps(report).encode()})
+                review_page.locator("#reference-drc-submit").click()
+            set_drc(dict(drc, boardSha256="0"*64))
+            expect(review_page.locator("#reference-drc-status")).to_contain_text("取込拒否")
+            set_drc(drc)
+            expect(review_page.locator("#reference-drc-status")).to_contain_text("出典未認証")
+            expect(review_page.locator("#reference-drc-results")).to_contain_text("Synthetic browser diagnostic")
+            assert saved() == placed
             review_page.locator("#route-mode").check()
             expect(review_page.locator("#pcb-view [data-reference-route-plan]")).to_have_count(1)
             review_page.locator("#route-mode").uncheck()
             review_page.locator("#project-name").fill("Stale plan")
             review_page.locator("#board-form button").first.click()
             expect(review_page.locator("#pcb-view [data-reference-route-plan]")).to_have_count(0)
+            expect(review_page.locator("#reference-drc-status")).to_have_text("")
+            expect(review_page.locator("#reference-drc-results")).to_have_text("")
             review_page.locator("#reference-route-submit").click()
             expect(review_page.locator("#reference-route-status")).to_contain_text("revision mismatch")
             # Mixed actual LCSC geometry: one local IC and one registered passive.

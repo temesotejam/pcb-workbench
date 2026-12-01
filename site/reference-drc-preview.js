@@ -1,0 +1,43 @@
+import {referenceRouteFootprints} from "./draft-workspace.js";
+import {inspectReferenceRoutePlan,referenceRevision} from "./reference-route-preview.js";
+import {serializeReferenceBoard,referenceReviewRules} from "./reference-review-board.js";
+
+const shaText=async (value,cryptoProvider)=>{
+  const digest=await cryptoProvider.subtle.digest("SHA-256",new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
+};
+const record=o=>o!==null&&typeof o==="object"&&!Array.isArray(o);
+const finding=o=>record(o)&&typeof o.type==="string"&&o.type.length>0&&
+  typeof o.severity==="string"&&o.severity.length>0&&typeof o.description==="string";
+
+// Hashes bind the exact inputs, NOT the authenticity or execution of KiCad.
+// Imported reports can be forged. Never change project or fabrication flags.
+export async function inspectReferenceDrc(base,doc,plan,report,cryptoProvider=globalThis.crypto,footprints){
+  const fail=m=>{throw Error("Reference DRC report: "+m)};
+  if(!record(report)||report.format!=="pcbwb-reference-drc-report"||report.version!==1||
+     report.scope!=="untrusted-reference-geometry-only"||report.independentDrcExecuted!==true||
+     report.geometryReviewed!==false||report.orderReady!==false||
+     typeof report.kicadVersion!=="string"||!report.kicadVersion.trim()||report.kicadVersion.length>100)
+    fail("invalid format or approval flags");
+  await inspectReferenceRoutePlan(base,doc,plan,cryptoProvider,footprints);
+  if(report.workspaceSha256!==plan.workspaceSha256||report.catalogSha256!==plan.catalogSha256||
+     (plan.version===2?report.registeredFootprintsSha256!==plan.registeredFootprintsSha256:
+       Object.hasOwn(report,"registeredFootprintsSha256")))fail("input revision mismatch");
+  const {parts}=referenceRouteFootprints(base,doc.project,doc.evidence,footprints);
+  const [planHash,boardHash,rulesHash]=await Promise.all([
+    referenceRevision(plan,cryptoProvider),
+    shaText(serializeReferenceBoard(doc.project,parts,plan),cryptoProvider),
+    shaText(referenceReviewRules,cryptoProvider)]);
+  if(report.planSha256!==planHash||report.boardSha256!==boardHash||report.rulesSha256!==rulesHash)
+    fail("plan/board/rules revision mismatch");
+  const drc=report.drc;
+  if(!record(drc)||!Array.isArray(drc.violations)||!Array.isArray(drc.unconnected_items))
+    fail("missing findings arrays");
+  const rows=[...drc.violations,...drc.unconnected_items];
+  if(rows.length>10000||rows.some(o=>!finding(o))||report.findings!==rows.length||
+     report.status!==(rows.length?"findings":"no-reported-findings"))fail("invalid findings or summary");
+  return {kicadVersion:report.kicadVersion,violations:drc.violations.length,
+    unconnected:drc.unconnected_items.length,rows:rows.slice(0,200).map(o=>({
+      type:o.type,severity:o.severity,description:o.description.slice(0,1000)})),omitted:Math.max(0,rows.length-200),
+    authenticated:false,geometryReviewed:false,orderReady:false};
+}

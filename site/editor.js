@@ -8,10 +8,11 @@ import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan} from "./reference-route-preview.js";
+import {inspectReferenceDrc} from "./reference-drc-preview.js";
 const $=id=>document.getElementById(id);
 const key="pcb-workbench.native-project.v1";
 let catalog,project,footprints,baseCatalog,baseFootprints,evidence=[],recoveryRaw=null,pendingTransaction=null;
-let referencePlan=null,referencePlanEpoch=0;
+let referencePlan=null,referencePlanEpoch=0,referenceDrcEpoch=0;
 const workspaceSnapshot=()=>JSON.stringify(workspaceDocument(project,evidence));
 async function resolveDocument(data){
   const importer=data?.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
@@ -50,7 +51,13 @@ const renderPcbGraphic=attachGraphicEditor($("pcb-view"),"pcb",action,status,{
   commit:addRoute
 });
 function renderPcb(...args){renderPcbGraphic(...args);drawReferenceRoutePlan($("pcb-view"),referencePlan)}
+function clearReferenceDrc(){
+  referenceDrcEpoch++;
+  $("reference-drc-status").textContent="";
+  $("reference-drc-results").replaceChildren();
+}
 function clearReferencePlan(){
+  clearReferenceDrc();
   referencePlanEpoch++;referencePlan=null;
   drawReferenceRoutePlan($("pcb-view"),null);
   $("reference-route-status").textContent="";
@@ -424,6 +431,31 @@ $("reference-route-form").onsubmit=async e=>{
     referencePlan=report;drawReferenceRoutePlan($("pcb-view"),report);
     message.textContent=report.planned+" ネットの参考配線候補 · 出典未認証・独立DRC未実施・保存/製造不可";
   }catch(err){if(epoch===referencePlanEpoch)message.textContent="取込拒否: "+err.message}
+  finally{submit.disabled=false}
+};
+$("reference-drc-file").onchange=clearReferenceDrc;
+$("reference-drc-form").onsubmit=async e=>{
+  e.preventDefault();
+  clearReferenceDrc();
+  const message=$("reference-drc-status"),submit=$("reference-drc-submit");
+  if(!referencePlan||!project||recoveryRaw!==null){message.textContent="先に現在の参考配線を表示してください";return}
+  if(submit.disabled)return;
+  const epoch=referenceDrcEpoch,plan=referencePlan,before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints;
+  const file=$("reference-drc-file").files[0];
+  submit.disabled=true;message.textContent="照合中…";
+  try{
+    if(!file||file.size<1||file.size>4*1024*1024)throw Error("JSONは4 MiB以下にしてください");
+    const raw=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
+    const result=await inspectReferenceDrc(base,JSON.parse(before),plan,JSON.parse(raw),globalThis.crypto,fp);
+    if(epoch!==referenceDrcEpoch||plan!==referencePlan||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
+    const body=table($("reference-drc-results"),["種類","重要度","詳細"]);
+    for(const row of result.rows){
+      const tr=el("tr",null,body);
+      el("td",row.type,tr);el("td",row.severity,tr);el("td",row.description,tr);
+    }
+    message.textContent="KiCad "+result.kicadVersion+" / 報告された違反 "+result.violations+" 件・未接続 "+result.unconnected+" 件"+
+      (result.omitted?" / 表示省略 "+result.omitted+" 件":"")+" · 入力ハッシュ一致・出典未認証・製造承認ではありません";
+  }catch(err){if(epoch===referenceDrcEpoch)message.textContent="取込拒否: "+err.message}
   finally{submit.disabled=false}
 };
 $("add-component").onsubmit=e=>{e.preventDefault();action({type:"add-component",lcsc:$("part").value})};
