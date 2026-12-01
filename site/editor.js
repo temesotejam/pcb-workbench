@@ -1,6 +1,6 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
-import {workspaceDocument,resolveWorkspace,workspaceFootprints} from "./draft-workspace.js";
+import {workspaceDocument,resolveWorkspace,workspaceFootprints,attachDraftPreview} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
@@ -328,6 +328,24 @@ $("review-import-form").onsubmit=async e=>{
     message.textContent="登録候補JSONを保存しました（論理設計用・ライブラリと基板は未変更）";
   }catch(err){message.textContent="候補の作成失敗: "+err.message}
   finally{submit.disabled=false;addButton.disabled=false}
+};
+$("draft-preview-form").onsubmit=async e=>{
+  e.preventDefault();
+  if(!project||!catalog||recoveryRaw!==null)return status("保存データの退避・置換が必要です");
+  const before=workspaceSnapshot(),file=$("draft-preview-file").files[0],submit=$("draft-preview-submit");
+  if(submit.disabled)return;
+  submit.disabled=true;
+  try{
+    if(!file||file.size<1||file.size>128*1024)throw Error("JSONは128 KiB以下にしてください");
+    const raw=await file.text();
+    if(new TextEncoder().encode(raw).length>128*1024)throw Error("JSONは128 KiB以下にしてください");
+    const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
+    if(workspaceSnapshot()!==before||recoveryRaw!==null)throw Error("読込中に設計が変更されました");
+    const next=resolveWorkspace(baseCatalog,workspaceDocument(project,attachDraftPreview(evidence,JSON.parse(raw))),importReviewedPart);
+    replaceWorkspace(next,"参考パッドを取り込みました（配線・製造不可）");
+    $("draft-preview-status").textContent="参考パッドを取り込みました（出典未認証・配線・製造不可）";
+  }catch(err){$("draft-preview-status").textContent="取込失敗: "+err.message}
+  finally{submit.disabled=false}
 };
 $("add-component").onsubmit=e=>{e.preventDefault();action({type:"add-component",lcsc:$("part").value})};
 $("add-net").onsubmit=e=>{e.preventDefault();action({type:"add-net",name:$("net-name").value})};

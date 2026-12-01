@@ -56,7 +56,7 @@ test("browser file preparation uses the same guarded import and bounds input", a
   await assert.rejects(prepareReviewedCatalogFiles(JSON.parse(result.text),file(request),file(candidate),importReviewedPart),/duplicate/);
 });
 
-import {resolveWorkspace,workspaceDocument,workspaceFootprints} from "../site/draft-workspace.js";
+import {resolveWorkspace,workspaceDocument,workspaceFootprints,attachDraftPreview} from "../site/draft-workspace.js";
 import {createProject,applyEdit,canDraftRoute} from "../site/project-model.js";
 test("portable workspace rederives local drafts and preserves logical pins",()=>{
   const pair={request,candidate};
@@ -126,4 +126,35 @@ test("logical workspace CLI preserves evidence and refuses stale or physical edi
     writeFileSync(wp,"x".repeat(4*1024*1024+1));
     assert.match(failure(run("inspect")),/4 MiB/);
   } finally {rmSync(dir,{recursive:true,force:true})}
+});
+
+test("portable reference pads roundtrip without routing or manufacturing admission",()=>{
+  const pair={request,candidate};
+  const preview={format:"pcbwb-draft-footprint-preview",version:1,lcsc:candidate.lcsc,manufacturerPart:candidate.manufacturerPart,
+    package:candidate.package,pinCount:8,source:"exact LCSC footprint resolver",scope:"reference-only",orderReady:false,geometryReviewed:false,pads:[],
+    previewPads:Array.from({length:8},(_,i)=>({pin:String(i+1),x:i<4?-2:2,y:i%4,shape:"pill",width:1,height:.5,radius:.25,rotation:0}))};
+  const initial=resolveWorkspace(base,workspaceDocument(createProject(),[pair]),importReviewedPart);
+  const project=applyEdit(initial.project,{type:"add-component",lcsc:"C5423"},initial.catalog);
+  const attached=attachDraftPreview([pair],preview);
+  assert.equal(pair.preview,undefined);
+  const doc=JSON.parse(JSON.stringify(workspaceDocument(project,attached)));
+  const restored=resolveWorkspace(base,doc,importReviewedPart);
+  assert.deepEqual(restored.project,project);
+  assert.equal(canDraftRoute(restored.catalog.parts.at(-1)),false);
+  const fp={version:1,parts:{C5423:{pads:[{}]},C17414:{pads:[]}}};
+  assert.deepEqual(workspaceFootprints(fp,restored.evidence).parts.C5423,{pads:[],previewPads:preview.previewPads});
+  assert.deepEqual(workspaceFootprints(null,restored.evidence).parts.C5423.previewPads,preview.previewPads);
+  assert.equal(fp.parts.C5423.pads.length,1);
+  for(const invalid of [
+    {...preview,lcsc:"C999"},{...preview,manufacturerPart:"wrong"},{...preview,package:"DIP-8"},
+    {...preview,pinCount:7},{...preview,orderReady:true},{...preview,geometryReviewed:true},
+    {...preview,pads:[{}]},{...preview,extra:true},{...preview,previewPads:preview.previewPads.slice(1)},
+    {...preview,previewPads:preview.previewPads.map(p=>({...p,pin:"1"}))},
+    {...preview,previewPads:preview.previewPads.map(p=>({...p,x:1000000}))},
+    {...preview,previewPads:preview.previewPads.map(p=>({...p,layer:"bottom"}))}
+  ]){
+    assert.throws(()=>attachDraftPreview([pair],invalid));
+    assert.throws(()=>resolveWorkspace(base,{...doc,evidence:[{...pair,preview:invalid}]},importReviewedPart));
+  }
+  assert.throws(()=>resolveWorkspace(base,{...doc,evidence:[{...pair,preview:null}]},importReviewedPart));
 });

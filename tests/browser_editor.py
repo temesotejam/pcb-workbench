@@ -130,12 +130,38 @@ def run():
             expect(review_page.locator("#footprint-status")).to_contain_text("実パッド未取得")
             review_page.locator("#manufacture").click()
             expect(review_page.locator("#manufacture-status")).to_contain_text("ローカル論理設計用部品")
+            # Use the actual build-time exact reference geometry, not synthetic coordinates.
+            actual = json.loads((ROOT / "dist" / "footprint-preview.json").read_text())["parts"]["C5423"]
+            preview = dict(format="pcbwb-draft-footprint-preview", version=1, lcsc="C5423",
+                           manufacturerPart=candidate["manufacturerPart"], package=candidate["package"],
+                           pinCount=8, source="exact LCSC footprint resolver", scope="reference-only",
+                           orderReady=False, geometryReviewed=False, pads=[], previewPads=actual["previewPads"])
+            review_page.get_by_text("ローカル部品の参考パッドを取り込む", exact=True).click()
+            def set_preview(data):
+                review_page.locator("#draft-preview-file").set_input_files({
+                    "name": "preview.json", "mimeType": "application/json",
+                    "buffer": json.dumps(data).encode()})
+            before_preview = saved()
+            set_preview(dict(preview, orderReady=True))
+            review_page.locator("#draft-preview-submit").click()
+            expect(review_page.locator("#draft-preview-status")).to_contain_text("取込失敗")
+            assert saved() == before_preview
+            set_preview(preview)
+            review_page.locator("#draft-preview-submit").click()
+            expect(review_page.locator("#draft-preview-status")).to_contain_text("参考パッドを取り込みました")
+            expect(review_page.locator('#pcb-view [data-ref="U1"] [data-preview-pad]')).to_have_count(8)
+            expect(review_page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
+            review_page.locator("#manufacture").click()
+            expect(review_page.locator("#manufacture-status")).to_contain_text("ローカル論理設計用部品")
             workspace = saved()
+            assert workspace["evidence"][0]["preview"] == preview
             assert workspace["format"] == "pcbwb-draft-workspace"
             assert workspace["project"]["components"][0]["lcsc"] == "C5423"
             review_page.reload()
             expect(review_page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(8)
             assert saved() == workspace
+            expect(review_page.locator('#pcb-view [data-ref="U1"] [data-preview-pad]')).to_have_count(8)
+            expect(review_page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
             with review_page.expect_download() as workspace_download:
                 review_page.locator("#export").click()
             review_page.locator("#new").click()
