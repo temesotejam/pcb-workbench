@@ -1,0 +1,76 @@
+{
+  "format": "pcbwb-land-pattern-reference",
+  "version": 1,
+  "units": "mm",
+  "source": "https://www.ti.com/lit/ml/msoi002k/msoi002k.pdf",
+  "drawing": "TI D0008A 4214825/C 2019-02, p.2 example board layout; nominal metric dimensions",
+  "lcsc": "C5423",
+  "manufacturerPart": "LM358DR",
+  "package": "SOIC-8",
+  "pads": [
+    {
+      "pin": "1",
+      "x": -2.7,
+      "y": 1.905,
+      "width": 1.55,
+      "height": 0.6,
+      "rotation": 0
+    },
+    {
+      "pin": "2",
+      "x": -2.7,
+      "y": 0.635,
+      "width": 1.55,
+      "height": 0.6,
+      "rotation": 0
+    },
+    {
+      "pin": "3",
+      "x": -2.7,
+      "y": -0.635,
+      "width": 1.55,
+      "height": 0.6,
+      "rotation": 0
+    },
+    {
+      "pin": "4",
+      "x": -2.7,
+      "y": -1.905,
+      "width": 1.55,
+      "height": 0.6,
+      "rotation": 0
+    },
+    {
+      "pin": "5",
+      "x": 2.7,
+      "y": -1.905,
+      "width": 1.55,
+      "height": 0.6,
+      "rotation": 0
+    },
+    {
+      "pin": "6",
+      "x": 2.7,
+      "y": -0.635,
+      "width": 1.55,
+      "height": 0.6,
+      "rotation": 0
+    },
+    {
+      "pin": "7",
+      "x": 2.7,
+      "y": 0.635,
+      "width": 1.55,
+      "height": 0.6,
+      "rotation": 0
+    },
+    {
+      "pin": "8",
+      "x": 2.7,
+      "y": 1.905,
+      "width": 1.55,
+      "height": 0.6,
+      "rotation": 0
+    }
+  ]
+}
