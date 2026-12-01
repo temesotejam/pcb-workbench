@@ -310,3 +310,38 @@ test("terminal contact bounds are conservative under offset and rounded copper",
     {...ref,terminals:ref.terminals.map(t=>({...t,uncertaintyY:-1}))}])assert.throws(()=>run(preview,invalid));
   assert.equal(JSON.stringify([land,preview,ref]),before);
 });
+
+import {planReferenceRoutes} from "../scripts/reference-route-plan.js";
+test("reference-only autorouter plans detached copper on local workspace geometry",()=>{
+  const land=JSON.parse(readFileSync(new URL("./fixtures/ti-d0008a-land-example.json",import.meta.url),"utf8"));
+  const preview={format:"pcbwb-draft-footprint-preview",version:1,lcsc:candidate.lcsc,manufacturerPart:candidate.manufacturerPart,
+    package:candidate.package,pinCount:8,source:"exact LCSC footprint resolver",scope:"reference-only",
+    geometryReviewed:false,orderReady:false,pads:[],previewPads:land.pads.map(p=>({...p,shape:"rect"}))};
+  const position=(x,y,rotation=0)=>({x,y,rotation});
+  const project={schemaVersion:1,name:"Reference route",board:{width:40,height:30},
+    components:[{ref:"U1",lcsc:"C5423",pcb:position(-8,0),schematic:position(-8,0)},
+      {ref:"U2",lcsc:"C5423",pcb:position(8,0),schematic:position(8,0)}],
+    nets:[{name:"LINK",pins:[{ref:"U1",pin:"8"},{ref:"U2",pin:"1"}]}]};
+  const doc=workspaceDocument(project,[{request,candidate,preview}]);
+  const before=JSON.stringify([base,doc]);
+  class NoSolver {constructor(){throw Error("direct path should not call external solver")}}
+  const report=planReferenceRoutes(base,doc,NoSolver);
+  assert.equal(report.planned,1);
+  assert.equal(report.requested,1);
+  assert.equal(report.paths[0].segments.length,1);
+  assert.equal(report.paths[0].vias.length,0);
+  assert.equal(report.paths[0].net,"LINK");
+  assert.equal(report.orderReady,false);
+  assert.equal(report.independentDrc,false);
+  assert.equal(report.schemaVersion,undefined);
+  assert.equal(JSON.stringify([base,doc]),before);
+  assert.throws(()=>resolveWorkspace(base,report,importReviewedPart));
+  const overlap=structuredClone(doc);overlap.project.components[1].pcb=position(-8,0);
+  assert.throws(()=>planReferenceRoutes(base,overlap,NoSolver),/overlapping pad envelopes/);
+  const edge=structuredClone(doc);edge.project.components[1].pcb=position(19,0);
+  assert.throws(()=>planReferenceRoutes(base,edge,NoSolver),/edge clearance/);
+  const missing=structuredClone(doc);delete missing.evidence[0].preview;
+  assert.throws(()=>planReferenceRoutes(base,missing,NoSolver),/missing local reference/);
+  const extra=structuredClone(doc);extra.project.nets[0].pins.push({ref:"U1",pin:"7"});
+  assert.throws(()=>planReferenceRoutes(base,extra,NoSolver),/two-terminal/);
+});
