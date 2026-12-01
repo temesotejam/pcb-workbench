@@ -55,3 +55,27 @@ test("browser file preparation uses the same guarded import and bounds input", a
   await assert.rejects(prepareReviewedCatalogFiles(base,file(request),file({...candidate,stock:100}),importReviewedPart));
   await assert.rejects(prepareReviewedCatalogFiles(JSON.parse(result.text),file(request),file(candidate),importReviewedPart),/duplicate/);
 });
+
+import {resolveWorkspace,workspaceDocument,workspaceFootprints} from "../site/draft-workspace.js";
+import {createProject,applyEdit,canDraftRoute} from "../site/project-model.js";
+test("portable workspace rederives local drafts and preserves logical pins",()=>{
+  const pair={request,candidate};
+  const initial=resolveWorkspace(base,workspaceDocument(createProject(),[pair]),importReviewedPart);
+  assert.equal(canDraftRoute(initial.catalog.parts.at(-1)),false);
+  let project=applyEdit(initial.project,{type:"add-component",lcsc:"C5423"},initial.catalog);
+  project=applyEdit(project,{type:"add-net",name:"OUT"},initial.catalog);
+  project=applyEdit(project,{type:"assign-pin",ref:"U1",pin:"1",name:"OUT"},initial.catalog);
+  const doc=JSON.parse(JSON.stringify(workspaceDocument(project,[pair])));
+  assert.deepEqual(resolveWorkspace(base,doc,importReviewedPart).project,project);
+  assert.throws(()=>resolveWorkspace(base,project,importReviewedPart),/unregistered/);
+  assert.throws(()=>resolveWorkspace(initial.catalog,doc,importReviewedPart),/duplicate/);
+  assert.throws(()=>resolveWorkspace(base,{...doc,evidence:[{request,candidate:{...candidate,geometryReviewed:true}}]},importReviewedPart));
+  assert.throws(()=>resolveWorkspace(base,{...doc,evidence:[pair,pair]},importReviewedPart),/duplicate/);
+  assert.throws(()=>resolveWorkspace(base,{...doc,catalog:initial.catalog},importReviewedPart));
+  assert.throws(()=>resolveWorkspace(base,{...doc,evidence:Array(17).fill(pair)},importReviewedPart));
+  assert.throws(()=>resolveWorkspace(base,{...doc,evidence:[{request:{...request,extra:"x".repeat(524289)},candidate}]},importReviewedPart),/512 KiB/);
+  const fp={version:1,parts:{C5423:{pads:[{}]},C17414:{pads:[]}}};
+  assert.deepEqual(workspaceFootprints(fp,[pair]).parts,{C17414:{pads:[]}});
+  assert.ok(fp.parts.C5423);
+  assert.equal(base.parts.length,1);
+});
