@@ -238,6 +238,15 @@ test("combined workspace audit binds exact evidence and reports missing and mism
   assert.match(result.workspaceSha256,/^[a-f0-9]{64}$/);
   assert.equal(JSON.stringify([base,doc,bundle]),before);
   assert.equal(canDraftRoute(resolveWorkspace(base,doc,importReviewedPart).catalog.parts.at(-1)),false);
+  const terminalContact={format:"pcbwb-terminal-contact-reference",version:1,units:"mm",lcsc:entry.lcsc,
+    manufacturerPart:landReference.manufacturerPart,package:landReference.package,source:"https://example.invalid/terminal",drawing:"synthetic",
+    terminals:landReference.pads.map(({rotation,...p})=>({...p,width:.1,height:.1,uncertaintyX:0,uncertaintyY:0}))};
+  const withContact={...bundle,parts:[{...entry,terminalContact}]};
+  assert.equal(auditWorkspaceParts(base,doc,withContact).rows[0].terminalContact.allPositive,true);
+  const contactBad=structuredClone(withContact);
+  contactBad.parts[0].terminalContact.terminals[0].uncertaintyX=10;
+  assert.deepEqual(auditWorkspaceParts(base,doc,contactBad).rows[0].differences,["terminal-contact-not-established"]);
+  assert.throws(()=>auditWorkspaceParts(base,doc,{...bundle,parts:[{lcsc:entry.lcsc,terminalContact}]}));
   const empty={...bundle,parts:[]};
   const missing=auditWorkspaceParts(base,doc,empty);
   assert.deepEqual(missing.rows[0].missing,["pinout-reference","land-pattern-reference"]);
@@ -268,4 +277,36 @@ test("combined workspace audit binds exact evidence and reports missing and mism
     assert.equal(JSON.parse(incomplete.stdout).rows[0].status,"incomplete");
     const invalid=run({...bundle,parts:[entry,entry]});assert.equal(invalid.status,1);assert.equal(invalid.stdout,"");
   }finally{rmSync(dir,{recursive:true,force:true})}
+});
+
+import {auditTerminalContact} from "../site/part-diagnostics.js";
+test("terminal contact bounds are conservative under offset and rounded copper",()=>{
+  const land={format:"pcbwb-land-pattern-reference",version:1,units:"mm",lcsc:"C5423",
+    manufacturerPart:"LM358DR",package:"SOIC-8",source:"https://example.invalid/land",drawing:"synthetic",
+    pads:[{pin:"1",x:-2,y:0,width:2,height:1,rotation:0},{pin:"2",x:2,y:0,width:2,height:1,rotation:0}]};
+  const preview={format:"pcbwb-draft-footprint-preview",version:1,lcsc:land.lcsc,manufacturerPart:land.manufacturerPart,
+    package:land.package,pinCount:2,source:"exact LCSC footprint resolver",scope:"reference-only",orderReady:false,
+    geometryReviewed:false,pads:[],previewPads:land.pads.map(p=>({...p,shape:"rect"}))};
+  const ref={format:"pcbwb-terminal-contact-reference",version:1,units:"mm",lcsc:land.lcsc,
+    manufacturerPart:land.manufacturerPart,package:land.package,source:"https://example.invalid/terminal",drawing:"synthetic",
+    terminals:land.pads.map(({rotation,...p})=>({...p,width:1,height:.5,uncertaintyX:0,uncertaintyY:0}))};
+  const before=JSON.stringify([land,preview,ref]);
+  const run=(p=preview,t=ref)=>auditTerminalContact(p,land,t);
+  assert.equal(run().minimumContactAreaLowerBoundMm2,.5);
+  assert.equal(run().allPositive,true);
+  assert.equal(run().orderReady,false);
+  assert.equal(run().sourceAuthenticated,false);
+  const uncertain={...ref,terminals:ref.terminals.map(t=>({...t,uncertaintyX:1.25}))};
+  assert.equal(run(preview,uncertain).minimumContactAreaLowerBoundMm2,.125);
+  assert.equal(run(preview,{...ref,terminals:ref.terminals.map(t=>({...t,uncertaintyY:1}))}).allPositive,false);
+  const pill={...preview,previewPads:preview.previewPads.map(p=>({...p,shape:"pill",radius:.5}))};
+  assert.equal(run(pill).minimumContactAreaLowerBoundMm2,.5);
+  const rotate={...preview,previewPads:preview.previewPads.map(p=>({...p,x:10-p.y,y:20+p.x,rotation:90}))};
+  assert.equal(run(rotate).minimumContactAreaLowerBoundMm2,.5);
+  const displaced={...preview,previewPads:preview.previewPads.map((p,i)=>({...p,x:p.x+i*.2}))};
+  assert.throws(()=>run(displaced),/datum mismatch/);
+  for(const invalid of [{...ref,orderReady:true},{...ref,package:"other"},
+    {...ref,terminals:[ref.terminals[0],ref.terminals[0]]},
+    {...ref,terminals:ref.terminals.map(t=>({...t,uncertaintyY:-1}))}])assert.throws(()=>run(preview,invalid));
+  assert.equal(JSON.stringify([land,preview,ref]),before);
 });
