@@ -7,6 +7,7 @@ import http.server
 import json
 from pathlib import Path
 import tempfile
+import subprocess
 import threading
 from playwright.sync_api import sync_playwright, expect
 
@@ -210,6 +211,52 @@ def run():
             assert saved()["components"] == []
             review_page.locator("#import").set_input_files(workspace_download.value.path())
             expect(review_page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(8)
+            assert saved() == workspace
+            # Actual CLI reference plan, using live-resolved preview pads and a test catalog.
+            pads = preview["previewPads"]
+            right = sorted(pads, key=lambda p: (-p["x"], p["y"]))[0]
+            left = sorted(pads, key=lambda p: (p["x"], p["y"]))[0]
+            pos = lambda x, y: dict(x=x, y=y, rotation=0)
+            placed = dict(workspace, project=dict(schemaVersion=1, name="Route preview",
+                board=dict(width=50, height=40),
+                components=[dict(ref="U1", lcsc="C5423", pcb=pos(-10, 0), schematic=pos(-10, 0)),
+                            dict(ref="U2", lcsc="C5423", pcb=pos(10, right["y"]-left["y"]), schematic=pos(10, 0))],
+                nets=[dict(name="LINK", pins=[dict(ref="U1", pin=right["pin"]), dict(ref="U2", pin=left["pin"])])]))
+            def load_workspace(data):
+                review_page.locator("#import").set_input_files({
+                    "name": "workspace.json", "mimeType": "application/json",
+                    "buffer": json.dumps(data).encode()})
+            load_workspace(placed)
+            expect(review_page.locator('#pcb-view [data-ref="U2"] [data-preview-pad]')).to_have_count(8)
+            assert saved() == placed
+            with tempfile.TemporaryDirectory() as tmp:
+                cp, wp = Path(tmp)/"catalog.json", Path(tmp)/"workspace.json"
+                cp.write_text(json.dumps(base_catalog))
+                wp.write_text(json.dumps(saved()))
+                raw = subprocess.run(["bun", "run", "scripts/workspace-reference-route.mjs", str(cp), str(wp)],
+                                     cwd=ROOT, check=True, capture_output=True, timeout=100).stdout
+            review_page.get_by_text("ローカル部品の参考配線候補を表示", exact=True).click()
+            def set_plan(data):
+                review_page.locator("#reference-route-file").set_input_files({
+                    "name": "plan.json", "mimeType": "application/json", "buffer": data})
+            set_plan(json.dumps(dict(json.loads(raw), orderReady=True)).encode())
+            review_page.locator("#reference-route-submit").click()
+            expect(review_page.locator("#reference-route-status")).to_contain_text("取込拒否")
+            set_plan(raw)
+            review_page.locator("#reference-route-submit").click()
+            expect(review_page.locator("#reference-route-status")).to_contain_text("1 ネットの参考配線候補")
+            expect(review_page.locator("#pcb-view [data-reference-segment]")).not_to_have_count(0)
+            assert saved() == placed
+            review_page.locator("#route-mode").check()
+            expect(review_page.locator("#pcb-view [data-reference-route-plan]")).to_have_count(1)
+            review_page.locator("#route-mode").uncheck()
+            review_page.locator("#project-name").fill("Stale plan")
+            review_page.locator("#board-form button").first.click()
+            expect(review_page.locator("#pcb-view [data-reference-route-plan]")).to_have_count(0)
+            review_page.locator("#reference-route-submit").click()
+            expect(review_page.locator("#reference-route-status")).to_contain_text("revision mismatch")
+            load_workspace(workspace)
+            expect(review_page.locator('#pcb-view [data-ref="U2"]')).to_have_count(0)
             assert saved() == workspace
             # Catalog collision on a later deployment must retain the raw original.
             review_page.unroute("**/catalog.json")

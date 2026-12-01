@@ -312,7 +312,9 @@ test("terminal contact bounds are conservative under offset and rounded copper",
 });
 
 import {planReferenceRoutes} from "../scripts/reference-route-plan.js";
-test("reference-only autorouter plans detached copper on local workspace geometry",()=>{
+import {inspectReferenceRoutePlan,referenceRevision} from "../site/reference-route-preview.js";
+import {createHash,webcrypto} from "node:crypto";
+test("reference-only autorouter plans detached copper on local workspace geometry",async()=>{
   const land=JSON.parse(readFileSync(new URL("./fixtures/ti-d0008a-land-example.json",import.meta.url),"utf8"));
   const preview={format:"pcbwb-draft-footprint-preview",version:1,lcsc:candidate.lcsc,manufacturerPart:candidate.manufacturerPart,
     package:candidate.package,pinCount:8,source:"exact LCSC footprint resolver",scope:"reference-only",
@@ -334,6 +336,26 @@ test("reference-only autorouter plans detached copper on local workspace geometr
   assert.equal(report.orderReady,false);
   assert.equal(report.independentDrc,false);
   assert.equal(report.schemaVersion,undefined);
+  const hash=o=>createHash("sha256").update(JSON.stringify(o)).digest("hex");
+  const bound={...report,catalogSha256:hash(base),workspaceSha256:hash(doc)};
+  assert.equal(await referenceRevision(doc,webcrypto),hash(doc));
+  assert.equal(await inspectReferenceRoutePlan(base,doc,bound,webcrypto),bound);
+  for(const patch of [{orderReady:true},{catalogSha256:"0".repeat(64)},{planned:0},{paths:[]}])
+    await assert.rejects(inspectReferenceRoutePlan(base,doc,{...bound,...patch},webcrypto));
+  const moved=structuredClone(doc);moved.project.components[0].pcb.x+=1;
+  await assert.rejects(inspectReferenceRoutePlan(base,moved,bound,webcrypto),/revision mismatch/);
+  const bad=structuredClone(bound);bad.paths[0].segments[0].to.x+=.1;
+  await assert.rejects(inspectReferenceRoutePlan(base,doc,bad,webcrypto),/terminal/);
+  const wrong=structuredClone(bound);wrong.paths[0].segments[0].layer="bottom";
+  await assert.rejects(inspectReferenceRoutePlan(base,doc,wrong,webcrypto),/transition/);
+  const split=structuredClone(bound),path=split.paths[0],seg=path.segments[0];
+  const a={x:seg.from.x+(seg.to.x-seg.from.x)/3,y:seg.from.y+(seg.to.y-seg.from.y)/3};
+  const b={x:seg.from.x+2*(seg.to.x-seg.from.x)/3,y:seg.from.y+2*(seg.to.y-seg.from.y)/3};
+  path.segments=[{...seg,to:a},{...seg,from:a,to:b,layer:"bottom"},{...seg,from:b}];
+  path.vias=[a,b].map(q=>({...q,diameter:.6,drill:.3}));
+  await inspectReferenceRoutePlan(base,doc,split,webcrypto);
+  path.vias.reverse();
+  await assert.rejects(inspectReferenceRoutePlan(base,doc,split,webcrypto),/transition/);
   assert.equal(JSON.stringify([base,doc]),before);
   assert.throws(()=>resolveWorkspace(base,report,importReviewedPart));
   const overlap=structuredClone(doc);overlap.project.components[1].pcb=position(-8,0);

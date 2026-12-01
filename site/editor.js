@@ -7,9 +7,11 @@ import {attachGraphicEditor} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
+import {inspectReferenceRoutePlan,drawReferenceRoutePlan} from "./reference-route-preview.js";
 const $=id=>document.getElementById(id);
 const key="pcb-workbench.native-project.v1";
 let catalog,project,footprints,baseCatalog,baseFootprints,evidence=[],recoveryRaw=null,pendingTransaction=null;
+let referencePlan=null,referencePlanEpoch=0;
 const workspaceSnapshot=()=>JSON.stringify(workspaceDocument(project,evidence));
 async function resolveDocument(data){
   const importer=data?.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
@@ -31,6 +33,7 @@ function setProject(next,message){
   validateProject(next,catalog);
   project=next;
   clearPartAudit();
+  clearReferencePlan();
   clearTransactionPreview();
   try{localStorage.setItem(key,workspaceSnapshot());status(message+" · ブラウザ保存済み")}
   catch{status(message+" · 自動保存不可。JSON保存してください")}
@@ -38,7 +41,7 @@ function setProject(next,message){
 }
 function action(edit){try{setProject(applyEdit(project,edit,catalog),"変更を反映しました")}catch(e){status(e.message)}}
 const renderSchematic=attachGraphicEditor($("schematic-view"),"schematic",action,status);
-const renderPcb=attachGraphicEditor($("pcb-view"),"pcb",action,status,{
+const renderPcbGraphic=attachGraphicEditor($("pcb-view"),"pcb",action,status,{
   enabled:()=>$("route-mode").checked,
   width:()=>$("route-width").valueAsNumber,
   viaEnabled:()=>$("route-via-next").checked,
@@ -46,6 +49,12 @@ const renderPcb=attachGraphicEditor($("pcb-view"),"pcb",action,status,{
   clearVia:()=>{$("route-via-next").checked=false},
   commit:addRoute
 });
+function renderPcb(...args){renderPcbGraphic(...args);drawReferenceRoutePlan($("pcb-view"),referencePlan)}
+function clearReferencePlan(){
+  referencePlanEpoch++;referencePlan=null;
+  drawReferenceRoutePlan($("pcb-view"),null);
+  $("reference-route-status").textContent="";
+}
 $("route-mode").onchange=()=>{
   if(!project)return;
   renderPcb(project,catalog,footprints);
@@ -394,6 +403,27 @@ $("part-audit-form").onsubmit=async e=>{
     }
     message.textContent=(result.rows.length?(result.allNominalMatch?"全ローカル部品の公称値一致":"差異または資料不足あり"):"ローカル部品なし")+" · 出典未認証・配線/製造承認ではありません";
   }catch(err){if(epoch===partAuditEpoch)message.textContent="照合失敗: "+err.message}
+  finally{submit.disabled=false}
+};
+$("reference-route-file").onchange=clearReferencePlan;
+$("reference-route-clear").onclick=clearReferencePlan;
+$("reference-route-form").onsubmit=async e=>{
+  e.preventDefault();
+  if(!project||!baseCatalog||recoveryRaw!==null)return status("保存データの退避・置換が必要です");
+  const submit=$("reference-route-submit");
+  if(submit.disabled)return;
+  clearReferencePlan();
+  const epoch=referencePlanEpoch,before=workspaceSnapshot(),file=$("reference-route-file").files[0],base=baseCatalog;
+  const message=$("reference-route-status");
+  submit.disabled=true;message.textContent="照合中…";
+  try{
+    if(!file||file.size<1||file.size>4*1024*1024)throw Error("JSONは4 MiB以下にしてください");
+    const raw=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
+    const report=await inspectReferenceRoutePlan(base,JSON.parse(before),JSON.parse(raw));
+    if(epoch!==referencePlanEpoch||before!==workspaceSnapshot()||base!==baseCatalog||recoveryRaw!==null)return;
+    referencePlan=report;drawReferenceRoutePlan($("pcb-view"),report);
+    message.textContent=report.planned+" ネットの参考配線候補 · 出典未認証・独立DRC未実施・保存/製造不可";
+  }catch(err){if(epoch===referencePlanEpoch)message.textContent="取込拒否: "+err.message}
   finally{submit.disabled=false}
 };
 $("add-component").onsubmit=e=>{e.preventDefault();action({type:"add-component",lcsc:$("part").value})};
