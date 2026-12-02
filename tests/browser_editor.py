@@ -382,6 +382,39 @@ def run():
                 review_page.reload()
                 expect(review_page.locator("#routes")).to_contain_text("T1 / LINK")
                 assert saved() == cli
+                # Synthetic diagnostic; actual KiCad output is tested in manufacturing CI.
+                review_page.locator("#saved-drc-panel > summary").click()
+                diagnostic = review_page.evaluate("""async ({base,doc,fp}) => {
+                  const {savedWorkspaceReviewBoard} = await import('./saved-workspace-review.js');
+                  const {referenceReviewRules} = await import('./reference-review-board.js');
+                  const {importReviewedPart} = await import('./browser-reviewed-part-import.js');
+                  const hash = async text => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),x=>x.toString(16).padStart(2,'0')).join('');
+                  const review=savedWorkspaceReviewBoard(base,doc,fp,importReviewedPart);
+                  return {format:'pcbwb-saved-workspace-drc-report',version:1,scope:'untrusted-saved-copper-geometry-only',
+                    workspaceSha256:await hash(JSON.stringify(doc)),catalogSha256:await hash(JSON.stringify(base)),
+                    ...(review.registeredCount?{registeredFootprintsSha256:await hash(JSON.stringify(fp))}:{}),
+                    boardSha256:await hash(review.source),rulesSha256:await hash(referenceReviewRules),
+                    routes:review.routes,segments:review.segments,vias:review.vias,kicadVersion:'Synthetic test',
+                    findings:1,status:'findings',independentDrcExecuted:true,geometryReviewed:false,orderReady:false,
+                    drc:{violations:[],unconnected_items:[{type:'unconnected_items',severity:'error',description:'Synthetic saved copper diagnostic'}]}};
+                }""", {"base":base_catalog,"doc":cli,"fp":json.loads(fp_path.read_text())})
+                def set_saved_drc(report):
+                    review_page.locator("#saved-drc-file").set_input_files({
+                        "name":"saved-drc.json","mimeType":"application/json","buffer":json.dumps(report).encode()})
+                    review_page.locator("#saved-drc-submit").click()
+                set_saved_drc({**diagnostic,"boardSha256":"0"*64})
+                expect(review_page.locator("#saved-drc-status")).to_contain_text("取込拒否")
+                set_saved_drc(diagnostic)
+                expect(review_page.locator("#saved-drc-status")).to_contain_text("出典未認証")
+                expect(review_page.locator("#saved-drc-results")).to_contain_text("Synthetic saved copper diagnostic")
+                assert saved() == cli
+                review_page.locator("#project-name").fill(cli["project"]["name"]+" changed")
+                review_page.locator("#board-form button").click()
+                expect(review_page.locator("#saved-drc-status")).to_have_text("")
+                expect(review_page.locator("#saved-drc-results")).to_have_text("")
+                set_saved_drc(diagnostic)
+                expect(review_page.locator("#saved-drc-status")).to_contain_text("取込拒否")
+                load_workspace(cli)
                 review_page.locator("#manufacture").click()
                 expect(review_page.locator("#manufacture-status")).to_contain_text("ローカル論理設計用部品")
                 if not review_page.locator("#reference-route-form").is_visible():

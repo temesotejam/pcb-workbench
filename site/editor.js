@@ -8,11 +8,12 @@ import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan} from "./reference-route-preview.js";
-import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle} from "./reference-drc-preview.js";
+import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc} from "./reference-drc-preview.js";
 const $=id=>document.getElementById(id);
 const key="pcb-workbench.native-project.v1";
 let catalog,project,footprints,baseCatalog,baseFootprints,evidence=[],recoveryRaw=null,pendingTransaction=null;
 let referencePlan=null,referenceDrcReport=null,referencePlanEpoch=0,referenceDrcEpoch=0;
+let savedDrcEpoch=0;
 const workspaceSnapshot=()=>JSON.stringify(workspaceDocument(project,evidence));
 async function resolveDocument(data){
   const importer=data?.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
@@ -41,6 +42,7 @@ function setProject(next,message){
   project=next;
   clearPartAudit();
   clearReferencePlan();
+  clearSavedDrc();
   clearTransactionPreview();
   try{localStorage.setItem(key,workspaceSnapshot());status(message+" · ブラウザ保存済み")}
   catch{status(message+" · 自動保存不可。JSON保存してください")}
@@ -473,13 +475,18 @@ $("reference-route-form").onsubmit=async e=>{
   }catch(err){if(epoch===referencePlanEpoch)message.textContent="取込拒否: "+err.message}
   finally{submit.disabled=false}
 };
-function renderReferenceDrc(result){
-    const body=table($("reference-drc-results"),["種類","重要度","詳細"]);
+function clearSavedDrc(){
+  savedDrcEpoch++;
+  $("saved-drc-status").textContent="";
+  $("saved-drc-results").replaceChildren();
+}
+function renderReferenceDrc(result,prefix="reference"){
+    const body=table($(prefix+"-drc-results"),["種類","重要度","詳細"]);
     for(const row of result.rows){
       const tr=el("tr",null,body);
       el("td",row.type,tr);el("td",row.severity,tr);el("td",row.description,tr);
     }
-    $("reference-drc-status").textContent="KiCad "+result.kicadVersion+" / 報告された違反 "+result.violations+" 件・未接続 "+result.unconnected+" 件"+
+    $(prefix+"-drc-status").textContent=(prefix==="saved"?"保存済み銅箔 "+result.routes+" 配線・"+result.segments+" 区間・"+result.vias+" ビア / ":"")+"KiCad "+result.kicadVersion+" / 報告された違反 "+result.violations+" 件・未接続 "+result.unconnected+" 件"+
       (result.omitted?" / 表示省略 "+result.omitted+" 件":"")+" · 入力ハッシュ一致・出典未認証・製造承認ではありません";
 }
 $("reference-route-adopt").onclick=async()=>{
@@ -522,6 +529,28 @@ $("reference-drc-form").onsubmit=async e=>{
     if(epoch!==referenceDrcEpoch||plan!==referencePlan||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
     referenceDrcReport=parsed;renderReferenceDrc(result);
   }catch(err){if(epoch===referenceDrcEpoch)message.textContent="取込拒否: "+err.message}
+  finally{submit.disabled=false}
+};
+$("saved-drc-file").onchange=clearSavedDrc;
+$("saved-drc-clear").onclick=clearSavedDrc;
+$("saved-drc-form").onsubmit=async e=>{
+  e.preventDefault();
+  const message=$("saved-drc-status"),submit=$("saved-drc-submit");
+  if(submit.disabled)return;
+  clearSavedDrc();
+  if(!project||!baseCatalog||recoveryRaw!==null){message.textContent="有効な設計を開いてください";return}
+  const epoch=savedDrcEpoch,before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints;
+  const file=$("saved-drc-file").files[0];
+  submit.disabled=true;message.textContent="照合中…";
+  try{
+    if(!file||file.size<1||file.size>4*1024*1024)throw Error("JSONは4 MiB以下にしてください");
+    const raw=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
+    const parsed=JSON.parse(raw),doc=JSON.parse(before);
+    const importer=doc.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
+    const result=await inspectSavedWorkspaceDrc(base,doc,parsed,globalThis.crypto,fp,importer);
+    if(epoch!==savedDrcEpoch||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
+    renderReferenceDrc(result,"saved");
+  }catch(err){if(epoch===savedDrcEpoch)message.textContent="取込拒否: "+err.message}
   finally{submit.disabled=false}
 };
 $("add-component").onsubmit=e=>{e.preventDefault();action({type:"add-component",lcsc:$("part").value})};

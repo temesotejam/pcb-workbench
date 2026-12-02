@@ -1,3 +1,4 @@
+import {savedWorkspaceReviewBoard} from "./saved-workspace-review.js";
 import {referenceRouteFootprints} from "./draft-workspace.js";
 import {inspectReferenceRoutePlan,referenceRevision} from "./reference-route-preview.js";
 import {serializeReferenceBoard,referenceReviewRules} from "./reference-review-board.js";
@@ -31,6 +32,10 @@ export async function inspectReferenceDrc(base,doc,plan,report,cryptoProvider=gl
     shaText(referenceReviewRules,cryptoProvider)]);
   if(report.planSha256!==planHash||report.boardSha256!==boardHash||report.rulesSha256!==rulesHash)
     fail("plan/board/rules revision mismatch");
+  return diagnosticSummary(report,fail);
+}
+
+function diagnosticSummary(report,fail){
   const drc=report.drc;
   if(!record(drc)||!Array.isArray(drc.violations)||!Array.isArray(drc.unconnected_items))
     fail("missing findings arrays");
@@ -43,6 +48,27 @@ export async function inspectReferenceDrc(base,doc,plan,report,cryptoProvider=gl
     authenticated:false,geometryReviewed:false,orderReady:false};
 }
 
+// The saved copper report is independent of reference route candidates.
+export async function inspectSavedWorkspaceDrc(base,doc,report,cryptoProvider=globalThis.crypto,footprints,importer){
+  const fail=m=>{throw Error("Saved workspace DRC report: "+m)};
+  if(!record(report)||report.format!=="pcbwb-saved-workspace-drc-report"||report.version!==1||
+     report.scope!=="untrusted-saved-copper-geometry-only"||report.independentDrcExecuted!==true||
+     report.geometryReviewed!==false||report.orderReady!==false||Object.hasOwn(report,"planSha256")||
+     typeof report.kicadVersion!=="string"||!report.kicadVersion.trim()||report.kicadVersion.length>100)
+    fail("invalid format or approval flags");
+  const review=savedWorkspaceReviewBoard(base,doc,footprints,importer);
+  const [workspaceHash,catalogHash,boardHash,rulesHash,fpHash]=await Promise.all([
+    referenceRevision(doc,cryptoProvider),referenceRevision(base,cryptoProvider),
+    shaText(review.source,cryptoProvider),shaText(referenceReviewRules,cryptoProvider),
+    review.registeredCount?referenceRevision(footprints,cryptoProvider):null]);
+  if(report.workspaceSha256!==workspaceHash||report.catalogSha256!==catalogHash||
+     report.boardSha256!==boardHash||report.rulesSha256!==rulesHash||
+     (review.registeredCount?report.registeredFootprintsSha256!==fpHash:Object.hasOwn(report,"registeredFootprintsSha256")))
+    fail("input/board/rules revision mismatch");
+  if(report.routes!==review.routes||report.segments!==review.segments||report.vias!==review.vias)
+    fail("copper count mismatch");
+  return {...diagnosticSummary(report,fail),routes:review.routes,segments:review.segments,vias:review.vias};
+}
 
 // A detached handoff is not a workspace and cannot be used as editable copper.
 // On restore, always re-run the plan and (if present) report validators.
