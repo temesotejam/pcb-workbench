@@ -113,6 +113,24 @@ try{
     assert.equal(saved.geometryReviewed,false);
     assert.equal(saved.drc.unconnected_items.length,0);
     assert.deepEqual(saved.drc.violations.filter(v=>physical.has(v.type)),[]);
+    // Offline export must be byte-identical to the independent DRC input,
+    // including rounded-pad geometry and the matching custom rules.
+    const exportedPath=join(dir,"export-"+scenario);
+    const exportArgs=["scripts/workspace-review-export.mjs",cp,savedPath,exportedPath,...(mixed?[fpp]:[])];
+    const exported=invoke("node",exportArgs);
+    assert.deepEqual(exported,read(join(exportedPath,"review-manifest.json")));
+    assert.equal(exported.format,"pcbwb-saved-workspace-review-export");
+    assert.equal(exported.independentDrcExecuted,false);
+    assert.equal(exported.geometryReviewed,false);
+    assert.equal(exported.orderReady,false);
+    for(const field of ["workspaceSha256","catalogSha256","boardSha256","rulesSha256","routes","segments","vias",...(mixed?["registeredFootprintsSha256"]:[])])
+      assert.equal(exported[field],saved[field],field);
+    const exportedBoard=readFileSync(join(exportedPath,"reference.kicad_pcb"),"utf8");
+    assert.equal(sha(exportedBoard),saved.boardSha256);
+    assert.equal(sha(readFileSync(join(exportedPath,"reference.kicad_dru"))),saved.rulesSha256);
+    assert.throws(()=>invoke("node",exportArgs));
+    assert.equal(readFileSync(join(exportedPath,"reference.kicad_pcb"),"utf8"),exportedBoard);
+    assert.deepEqual(read(savedPath),adopted);
     const checkSaved=(doc,report)=>inspectSavedWorkspaceDrc(base,doc,report,webcrypto,mixed?fp:undefined,importReviewedPart);
     const diagnostic=await checkSaved(adopted,saved);
     assert.equal(diagnostic.routes,saved.routes);
@@ -136,6 +154,10 @@ try{
     assert.notEqual(missing.boardSha256,saved.boardSha256);
     assert.ok(missing.drc.unconnected_items.length>0,JSON.stringify(missing.drc));
     assert.equal((await checkSaved(deleted,missing)).unconnected,missing.drc.unconnected_items.length);
+    const emptyExport=invoke("node",["scripts/workspace-review-export.mjs",cp,savedPath,join(dir,"empty-"+scenario),...(mixed?[fpp]:[])]);
+    assert.equal(emptyExport.routes,0);
+    assert.equal(emptyExport.boardSha256,missing.boardSha256);
+
     assert.throws(()=>savedWorkspaceReviewBoard(base,{...adopted,project:{...adopted.project,zones:[{}]}},mixed?fp:undefined,importReviewedPart));
     console.log(JSON.stringify({scenario,savedRoutes:saved.routes,missingAfterDelete:missing.drc.unconnected_items.length}));
     writeFileSync(wp,JSON.stringify(doc));
