@@ -134,6 +134,14 @@ function applyEdit(project,edit,catalog){
       check(Array.isArray(edit.waypoints),"Invalid route waypoints");
       routes.push({id:"T"+i,net:n.name,layer:"top",width:edit.width,from,to,waypoints:edit.waypoints.map(q=>({x:q?.x,y:q?.y,...(q?.via!==undefined?{via:{diameter:q.via?.diameter,drill:q.via?.drill}}:{})}))});break;
     }
+    case "update-route":{
+      const route=(p.routes??[]).find(t=>t.id===edit.id);
+      check(route,"Unknown route");
+      check(Array.isArray(edit.waypoints),"Invalid route waypoints");
+      route.width=edit.width;
+      route.waypoints=edit.waypoints.map(q=>({x:q?.x,y:q?.y,...(q?.via!==undefined?{via:{diameter:q.via?.diameter,drill:q.via?.drill}}:{})}));
+      break;
+    }
     case "remove-route":
       check((p.routes??[]).some(t=>t.id===edit.id),"Unknown route");
       p.routes=p.routes.filter(t=>t.id!==edit.id);break;
