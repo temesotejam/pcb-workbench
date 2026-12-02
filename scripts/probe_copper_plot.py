@@ -21,10 +21,16 @@ def audit_plot_files(paths):
     expected = {"top": r"Copper,L1,Top(?:,[^*]*)?",
                 "bottom": r"Copper,L2,Bot(?:,[^*]*)?",
                 "outline": r"Profile,(?:NP|P)"}
+    # KiCad defaults to Protel extensions for these three layers.
+    # Still require the independent X2 function; never infer layer from suffix alone.
+    protel = {".gtl": "top", ".gbl": "bottom", ".gm1": "outline"}
     found = {}
     for p in paths:
-        if p.suffix.lower() != ".gbr":
+        suffix = p.suffix.lower()
+        if suffix in (".drl", ".gbrjob"):
             continue
+        if suffix != ".gbr" and suffix not in protel:
+            raise ValueError("Unexpected review plot output: " + p.name)
         data = p.read_text(encoding="ascii")
         tags = re.findall(r"TF\.FileFunction,([^*]+)\*", data)
         if len(tags) != 1 or not data.rstrip().endswith("M02*"):
@@ -32,6 +38,8 @@ def audit_plot_files(paths):
         keys = [k for k, v in expected.items() if re.fullmatch(v, tags[0])]
         if len(keys) != 1 or keys[0] in found:
             raise ValueError("Unexpected or duplicate review Gerber: " + p.name)
+        if suffix in protel and protel[suffix] != keys[0]:
+            raise ValueError("Gerber suffix/function mismatch: " + p.name)
         found[keys[0]] = {"file": p.name, "sha256": sha(p)}
     if set(found) != set(expected):
         raise ValueError("Incomplete copper/outline Gerber set")
