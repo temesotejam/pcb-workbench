@@ -906,7 +906,9 @@ def run():
             page.evaluate("([key, p]) => localStorage.setItem(key, JSON.stringify(p))", [KEY, with_zone])
             page.reload()
             assert saved() == with_zone
-            page.locator("#nets tr").filter(has_text="A").get_by_role("button",name="削除").click()
+            net_a_row = page.locator("#nets tr").filter(has=page.get_by_label("A ネット名", exact=True))
+            expect(net_a_row).to_have_count(1)
+            net_a_row.get_by_role("button",name="削除", exact=True).click()
             assert saved() == with_zone
             page.reload()
             expect(zone).to_have_attribute("data-zone-layer","top")
