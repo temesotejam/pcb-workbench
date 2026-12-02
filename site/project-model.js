@@ -171,6 +171,16 @@ function applyEdit(project,edit,catalog){
       p.zones=p.zones.filter(z=>z.id!==edit.id);break;
     case "add-net":p.nets.push({name:edit.name,pins:[]});break;
     case "rename-net":renameNet(p,edit.name,edit.newName);break;
+    // Deliberate logical merge, not automatic routing or a physical connectivity claim.
+    case "merge-net":{
+      const source=net(),target=p.nets.find(n=>n.name===edit.target);
+      check(target&&target!==source,"Choose a different existing target net");
+      target.pins.push(...source.pins);
+      for(const route of p.routes??[])if(route.net===source.name)route.net=target.name;
+      for(const zone of p.zones??[])if(zone.net===source.name)zone.net=target.name;
+      p.nets=p.nets.filter(n=>n!==source);
+      break;
+    }
     case "remove-net":net();p.nets=p.nets.filter(n=>n.name!==edit.name);break;
     case "connect-pins":{
       const endpoints=[edit.from,edit.to];

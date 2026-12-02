@@ -1,0 +1,7 @@
+# Explicit net merge (2026-12-03 JST)
+
+PR #104 passed build/Chromium and independent manufacturing CI and merged at 1c99830. PR #103's independent mask/paste work remains separate; its branch was updated with both histories and its existing Node regression is now included in CI.
+
+New candidate: browser selects an existing destination net and confirms the electrical intent, or AI supplies a versioned transaction edit `{type:"merge-net",name:"A",target:"B"}`. The shared validated immutable model moves all source pins and existing route/zone net labels to the destination, deletes the source net, preserves all positions, route and zone IDs, and copper/via geometry. No automatic connection is created; existing physical DRC/ERC and fabrication gates are unchanged. Missing/self targets and invalid transactions fail without committing changes. Pin-click never implicitly merges existing nets. The logical CLI admits this explicit edit without lifting its other physical-edit restrictions.
+
+Local exact-source model test: 24 assertions passed for resistor/resistor and resistor/capacitor designs using the fetched real catalog and actual model/pin/rename code in a V8 isolate (only ESM wrappers removed). Added normal Node test, Chromium confirmation/cancel/reload, and CLI local-evidence regressions. Full CI and actual manufacture not yet verified for this candidate. DNS unavailable in local runtime; Bun and KiCad not installed. No ordering or production approval.

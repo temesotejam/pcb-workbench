@@ -878,6 +878,26 @@ def run():
             rename_id("SUPPLY ネット名", "A")
             rename_id("RETURN ネット名", "B")
             assert saved() == with_zone
+            merge_target = page.get_by_label("A 統合先", exact=True)
+            merge_target.select_option("B")
+            merge_button = merge_target.locator("..").get_by_role("button", name="ネット統合")
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            merge_button.click()
+            assert saved() == with_zone
+            page.once("dialog", lambda dialog: dialog.accept())
+            merge_button.click()
+            merged = saved()
+            assert len(merged["nets"]) == 1 and merged["nets"][0]["name"] == "B"
+            assert len(merged["nets"][0]["pins"]) == 4
+            assert merged["routes"] == with_zone["routes"]
+            assert merged["zones"][0]["net"] == "B"
+            assert merged["zones"][0]["bounds"] == with_zone["zones"][0]["bounds"]
+            page.reload()
+            assert saved() == merged
+            # Restore the original fixture to exercise the following deletion test.
+            page.evaluate("([key, p]) => localStorage.setItem(key, JSON.stringify(p))", [KEY, with_zone])
+            page.reload()
+            assert saved() == with_zone
             page.locator("#nets tr").filter(has_text="A").get_by_role("button",name="削除").click()
             assert saved() == with_zone
             page.reload()

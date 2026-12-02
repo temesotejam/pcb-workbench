@@ -110,6 +110,9 @@ test("logical workspace CLI preserves evidence and refuses stale or physical edi
     assert.deepEqual(renamed.evidence,doc.evidence);
     assert.equal(renamed.project.components[0].ref,"U8");
     assert.deepEqual(renamed.project.nets,[{name:"OUTPUT",pins:[{ref:"U8",pin:"1"}]}]);
+    const merged=success(apply({...template,edits:[...edits,{type:"add-net",name:"OTHER"},{type:"assign-pin",ref:"U1",pin:"2",name:"OTHER"},{type:"merge-net",name:"OTHER",target:"OUT"}]}));
+    assert.deepEqual(merged.evidence,doc.evidence);
+    assert.deepEqual(merged.project.nets,[{name:"OUT",pins:[{ref:"U1",pin:"1"},{ref:"U1",pin:"2"}]}]);
     assert.equal(readFileSync(wp,"utf8"),original);
     assert.match(failure(apply({...template,edits:[...edits,{type:"place",view:"pcb",ref:"U1",x:0,y:0,rotation:0}]})),/Only logical/);
     assert.match(failure(apply({...template,edits:[...edits,{type:"assign-pin",ref:"U1",pin:"99",name:"OUT"}]})),/Edit 4/);

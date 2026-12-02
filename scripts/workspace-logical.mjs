@@ -5,7 +5,7 @@ import { importReviewedPart } from "../library/reviewed-part-import.js";
 import { applyTransaction, exportLogicalNetlist, inspectProject } from "../site/project-model.js";
 
 // AI handoff only. No physical editing or manufacturing approval.
-const logicalEdits = new Set(["rename", "add-component", "rename-component", "remove-component", "add-net", "rename-net", "remove-net", "assign-pin", "connect-pins", "place"]);
+const logicalEdits = new Set(["rename", "add-component", "rename-component", "remove-component", "add-net", "rename-net", "merge-net", "remove-net", "assign-pin", "connect-pins", "place"]);
 const usage = "Usage: node scripts/workspace-logical.mjs inspect|template|apply CATALOG.json WORKSPACE.json [TRANSACTION.json]";
 try {
   const [mode, catalogPath, workspacePath, transactionPath, ...extra] = process.argv.slice(2);
