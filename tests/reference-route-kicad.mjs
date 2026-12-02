@@ -147,6 +147,23 @@ try{
     assert.throws(()=>invoke("node",plotArgs));
     assert.deepEqual(read(savedPath),adopted);
     const checkSaved=(doc,report)=>inspectSavedWorkspaceDrc(base,doc,report,webcrypto,mixed?fp:undefined,importReviewedPart);
+    const processPlotDir=join(dir,"mask-paste-"+scenario);
+    const processArgs=["scripts/workspace-reference-drc.mjs","--saved-workspace","--plot-mask-paste",processPlotDir,cp,savedPath,...(mixed?[fpp]:[])];
+    const processPlot=invoke("node",processArgs);
+    assert.deepEqual(processPlot,read(join(processPlotDir,"manifest.json")));
+    assert.equal(processPlot.format,"pcbwb-saved-workspace-mask-paste-review");
+    assert.equal(processPlot.boardSha256,saved.boardSha256);
+    assert.equal(processPlot.workspaceSha256,saved.workspaceSha256);
+    assert.equal(processPlot.drillParity.platedViaHoles,saved.vias);
+    assert.equal(processPlot.maskPasteGeometryVerified,false);
+    assert.equal(processPlot.silkscreenIncluded,false);
+    assert.equal(processPlot.assemblyVerified,false);
+    assert.equal(processPlot.orderReady,false);
+    assert.deepEqual(Object.keys(processPlot.layers).sort(),["bottom","bottomMask","outline","top","topMask","topPaste"]);
+    for(const [name,digest] of Object.entries(processPlot.files))assert.equal(sha(readFileSync(join(processPlotDir,name))),digest,name);
+    assert.throws(()=>invoke("node",processArgs));
+    assert.deepEqual(read(savedPath),adopted);
+
     const diagnostic=await checkSaved(adopted,saved);
     assert.equal(diagnostic.routes,saved.routes);
     assert.equal(diagnostic.unconnected,0);
@@ -201,5 +218,11 @@ try{
   assert.equal(viaPlot.drillParity.platedViaHoles,2);
   assert.equal(viaPlot.orderReady,false);
   assert.deepEqual(read(viaPath),viaProject);
-  console.log(JSON.stringify({savedCopperPlots:3,registeredViaDrills:viaPlot.drillParity}));
+  const maskViaDir=join(dir,"registered-mask-paste");
+  const maskVia=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace","--plot-mask-paste",maskViaDir,cp,viaPath,fpp]);
+  assert.deepEqual(maskVia.drillParity,viaPlot.drillParity);
+  assert.equal(maskVia.boardSha256,viaPlot.boardSha256);
+  assert.deepEqual(Object.keys(maskVia.layers).sort(),["bottom","bottomMask","outline","top","topMask","topPaste"]);
+  assert.equal(maskVia.orderReady,false);
+  console.log(JSON.stringify({savedCopperPlots:3,savedMaskPastePlots:4,registeredViaDrills:viaPlot.drillParity}));
 }finally{rmSync(dir,{recursive:true,force:true});}
