@@ -30,11 +30,14 @@ export function verifyPlotIntegrity(root,expected){
   if(!lstatSync(root).isDirectory())reject("Expected non-symlink review directory");
   const m=json(boundedRead(join(root,"manifest.json"),JSON_MAX));
   const mask=m?.format==="pcbwb-saved-workspace-mask-paste-review";
+  const explicit=expected.maskPasteSettingsSha256!==undefined;
   if(!obj(m)||(!mask&&m.format!=="pcbwb-saved-workspace-copper-review")||m.version!==1||
     m.scope!==(mask?"copper-outline-drill-mask-paste-review-only":"copper-outline-drill-review-only")||
     m.orderReady!==false||m.assemblyVerified!==false||m.geometryReviewed!==false||m.independentDrcExecuted!==true||
-    (mask&&(m.maskPasteGeometryVerified!==false||m.maskPasteSource!=="synthetic-reference-pad-defaults"||m.silkscreenIncluded!==false)))
+    (mask&&(m.maskPasteGeometryVerified!==false||m.maskPasteSource!==(explicit?"explicit-reference-pad-margins":"synthetic-reference-pad-defaults")||m.silkscreenIncluded!==false)))
     reject("Unsupported or unsafe review manifest");
+  if((explicit&&!mask)||m.maskPasteSettingsSha256!==expected.maskPasteSettingsSha256||
+    !isDeepStrictEqual(m.maskPasteSettings,expected.maskPasteSettings))reject("Review mask/paste settings mismatch");
   for(const k of ["workspaceSha256","catalogSha256","registeredFootprintsSha256","boardSha256","rulesSha256","routes","segments","vias"])
     if(m[k]!==expected[k])reject("Review source mismatch: "+k);
   if(!obj(m.files)||!obj(m.layers)||!obj(m.drillParity))reject("Missing review file metadata");
