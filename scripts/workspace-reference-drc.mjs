@@ -4,7 +4,8 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {spawnSync} from "node:child_process";
 import {createHash,webcrypto} from "node:crypto";
-import {readJson} from "./workspace-json.mjs";
+import {readJson,LIMIT} from "./workspace-json.mjs";
+import {savedWorkspaceReviewBoard} from "../site/saved-workspace-review.js";
 import {resolveWorkspace,referenceRouteFootprints} from "../site/draft-workspace.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {inspectReferenceRoutePlan} from "../site/reference-route-preview.js";
@@ -12,14 +13,32 @@ import {serializeReferenceBoard,referenceReviewRules} from "./reference-review-b
 
 const sha=v=>createHash("sha256").update(v).digest("hex");
 try{
-  const [cp,wp,rp,fp,...extra]=process.argv.slice(2);
-  if(!cp||!wp||!rp||extra.length)throw Error("Usage: node scripts/workspace-reference-drc.mjs CATALOG.json WORKSPACE.json PLAN.json [FOOTPRINTS.json]");
-  const base=readJson(cp),doc=readJson(wp),report=readJson(rp),footprints=fp?readJson(fp):undefined;
+  const args=process.argv.slice(2),saved=args[0]==="--saved-workspace";
+  if(saved)args.shift();
+  const [cp,wp,third,fourth,...extra]=args;
+  if(!cp||!wp||(!saved&&!third)||(saved&&fourth)||extra.length)
+    throw Error("Usage: node scripts/workspace-reference-drc.mjs CATALOG.json WORKSPACE.json PLAN.json [FOOTPRINTS.json] | --saved-workspace CATALOG.json WORKSPACE.json [FOOTPRINTS.json]");
+  const base=readJson(cp),doc=readJson(wp),fp=saved?third:fourth,footprints=fp?readJson(fp):undefined;
   if(base?.version!==1||!Array.isArray(base.parts))throw Error("Invalid base catalog");
-  const {project,evidence}=resolveWorkspace(base,doc,importReviewedPart);
-  await inspectReferenceRoutePlan(base,doc,report,webcrypto,footprints);
-  const {parts}=referenceRouteFootprints(base,project,evidence,footprints);
-  const source=serializeReferenceBoard(project,parts,report);
+  let source,metadata;
+  if(saved){
+    const review=savedWorkspaceReviewBoard(base,doc,footprints,importReviewedPart);
+    source=review.source;
+    metadata={format:"pcbwb-saved-workspace-drc-report",version:1,scope:"untrusted-saved-copper-geometry-only",
+      workspaceSha256:sha(JSON.stringify(doc)),catalogSha256:sha(JSON.stringify(base)),
+      ...(review.registeredCount?{registeredFootprintsSha256:sha(JSON.stringify(footprints))}:{}),
+      routes:review.routes,segments:review.segments,vias:review.vias};
+  }else{
+    const report=readJson(third);
+    const {project,evidence}=resolveWorkspace(base,doc,importReviewedPart);
+    await inspectReferenceRoutePlan(base,doc,report,webcrypto,footprints);
+    const {parts}=referenceRouteFootprints(base,project,evidence,footprints);
+    source=serializeReferenceBoard(project,parts,report);
+    metadata={format:"pcbwb-reference-drc-report",version:1,scope:"untrusted-reference-geometry-only",
+      workspaceSha256:report.workspaceSha256,catalogSha256:report.catalogSha256,
+      ...(report.version===2?{registeredFootprintsSha256:report.registeredFootprintsSha256}:{}),
+      planSha256:sha(JSON.stringify(report))};
+  }
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-reference-"));
   try{
     const pcb=join(dir,"reference.kicad_pcb"),result=join(dir,"drc.json");
@@ -38,11 +57,10 @@ try{
     // Unconnected items and warnings are preserved, never suppressed. Exit zero
     // means the check executed, not that geometry or manufacturing is approved.
     const findings=drc.violations.length+drc.unconnected_items.length;
-    console.log(JSON.stringify({format:"pcbwb-reference-drc-report",version:1,scope:"untrusted-reference-geometry-only",
-      workspaceSha256:report.workspaceSha256,catalogSha256:report.catalogSha256,
-      ...(report.version===2?{registeredFootprintsSha256:report.registeredFootprintsSha256}:{}),
-      planSha256:sha(JSON.stringify(report)),boardSha256:sha(source),rulesSha256:sha(referenceReviewRules),
+    const out=JSON.stringify({...metadata,boardSha256:sha(source),rulesSha256:sha(referenceReviewRules),
       kicadVersion:version,findings,status:findings?"findings":"no-reported-findings",
-      independentDrcExecuted:true,geometryReviewed:false,orderReady:false,drc},null,2));
+      independentDrcExecuted:true,geometryReviewed:false,orderReady:false,drc},null,2);
+    if(Buffer.byteLength(out)>LIMIT)throw Error("DRC report exceeds 4 MiB");
+    console.log(out);
   }finally{rmSync(dir,{recursive:true,force:true});}
 }catch(e){console.error(e.message);process.exitCode=1;}
