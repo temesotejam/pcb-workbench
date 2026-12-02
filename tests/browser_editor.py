@@ -409,7 +409,7 @@ def run():
                 expect(review_page.locator("#saved-drc-results")).to_contain_text("Synthetic saved copper diagnostic")
                 assert saved() == cli
                 review_page.locator("#project-name").fill(cli["project"]["name"]+" changed")
-                review_page.locator("#board-form button").click()
+                review_page.locator("#board-form button").first.click()
                 expect(review_page.locator("#saved-drc-status")).to_have_text("")
                 expect(review_page.locator("#saved-drc-results")).to_have_text("")
                 set_saved_drc(diagnostic)
