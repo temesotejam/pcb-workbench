@@ -1,5 +1,6 @@
 import {validateProject,canDraftRoute,designPartSpec,withLocalDraftRoutes} from "./project-model.js";
 import {completePinPads} from "./footprint-preview.js";
+import {documentedPinFunctions,qualifiedManualDraftPart} from "./pin-functions.js";
 import {routeCopper} from "./route-geometry.js";
 const FORMAT="pcbwb-draft-workspace";
 export function workspaceDocument(project,evidence){
@@ -109,4 +110,53 @@ export function referenceRouteFootprints(base,project,evidence,baseFootprints){
   }
   if(!localCount&&evidence.length)throw Error("Reference routing: at least one local component is required");
   return {parts,registeredCount,localCount};
+}
+
+// Explicit file-import migration, not startup recovery or manufacturing approval.
+// The published registered footprint snapshot must match the old local pad datum
+// exactly. All evidence must migrate together; never silently discard unknown parts.
+export function migrateRegisteredWorkspace(base,doc,importer,baseFootprints){
+  const fail=m=>{throw Error("Workspace migration: "+m)};
+  if(base?.version!==1||!Array.isArray(base.parts)||doc?.format!==FORMAT||doc.version!==1||
+     Object.keys(doc).sort().join(",")!=="evidence,format,project,version"||
+     !Array.isArray(doc.evidence)||doc.evidence.length<1||doc.evidence.length>16)
+    fail("invalid workspace");
+  if(new TextEncoder().encode(JSON.stringify(doc.evidence)).length>512*1024)fail("evidence limit");
+  if(baseFootprints?.version!==1||!baseFootprints.parts)fail("registered footprint snapshot unavailable");
+  const p=validateProject(doc.project,base);
+  const byRef=new Map(p.components.map(c=>[c.ref,c.lcsc])), seen=new Set();
+  const canonical=pads=>JSON.stringify(pads.slice().sort((a,b)=>Number(a.pin)-Number(b.pin)).map(q=>
+    [q.pin,q.x,q.y,q.shape,q.rotation,q.width??null,q.height??null,q.radius??null]));
+  for(const item of doc.evidence){
+    const keys=Object.keys(item??{}).sort().join(",");
+    if(!["candidate,preview,request","candidate,editableDraft,preview,request"].includes(keys)||
+       (Object.hasOwn(item,"editableDraft")&&item.editableDraft!==true))fail("reference footprint evidence required");
+    const id=item.candidate?.lcsc;
+    if(seen.has(id))fail("duplicate evidence: "+id);
+    seen.add(id);
+    const registered=base.parts.filter(part=>part.lcsc===id);
+    if(registered.length!==1||!qualifiedManualDraftPart(registered[0]))fail("no qualified registered candidate: "+id);
+    const part=registered[0],derived=importer({version:1,parts:[]},item.request,item.candidate).parts[0];
+    if(!["lcsc","manufacturer","manufacturerPart","package","kind","pinCount","value"].every(k=>part[k]===derived[k])||
+       JSON.stringify(documentedPinFunctions(part))!==JSON.stringify(documentedPinFunctions(derived)))
+      fail("registered identity or pinout mismatch: "+id);
+    const preview=validateDraftPreview(item.preview,derived),entry=baseFootprints.parts[id];
+    if(entry?.source!=="exact LCSC footprint resolver"||!completePinPads(entry.pads,designPartSpec(part).pins)||
+       canonical(entry.pads)!==canonical(preview.previewPads))fail("registered footprint differs from saved geometry: "+id);
+    if((p.routes??[]).some(t=>[t.from,t.to].some(q=>byRef.get(q.ref)===id))&&item.editableDraft!==true)
+      fail("saved copper lacks explicit local routing opt-in: "+id);
+  }
+  // Even incomplete boards may migrate; validate every saved route without
+  // regenerating any copper. The original JSON and input objects stay untouched.
+  const oldFootprints=workspaceEditingFootprints(baseFootprints,doc.evidence);
+  for(const t of p.routes??[]){
+    for(const q of [t.from,t.to]){
+      const id=byRef.get(q.ref),part=base.parts.find(x=>x.lcsc===id),entry=baseFootprints.parts[id];
+      if(entry?.source!=="exact LCSC footprint resolver"||!completePinPads(entry.pads,designPartSpec(part).pins))
+        fail("missing registered route endpoint: "+q.ref);
+    }
+    if(JSON.stringify(routeCopper(p,oldFootprints,t))!==JSON.stringify(routeCopper(p,baseFootprints,t)))
+      fail("saved copper changed: "+t.id);
+  }
+  return {project:JSON.parse(JSON.stringify(p)),catalog:base,evidence:[]};
 }
