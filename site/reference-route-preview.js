@@ -1,9 +1,9 @@
-import {referenceRouteFootprints} from "./draft-workspace.js";
+import {referenceRouteFootprints,resolveWorkspace,workspaceDocument,workspaceEditingFootprints} from "./draft-workspace.js";
 import {routeEndpoint,routeCopper} from "./route-geometry.js";
-import {validateProject,applyEdit} from "./project-model.js";
+import {validateProject,applyEdit,canEditDraftRoute} from "./project-model.js";
 
-// Revision binding is not authentication or DRC. This module only admits a
-// detached, structurally checked visualization; never a project copper edit.
+// Revision binding is not authentication or DRC. Adoption is an explicit,
+// draft-only edit, separate from detached plan visualization and fabrication.
 const keys=(o,k)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join(",")===k;
 const samePin=(a,b)=>a?.ref===b.ref&&a?.pin===b.pin;
 const same=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)<1e-6;
@@ -71,13 +71,23 @@ export async function inspectReferenceRoutePlan(base,doc,report,cryptoProvider=g
   for(const parents of graphs.values())if(parents.some((_,i)=>root(parents,i)!==root(parents,0)))fail("incomplete net connectivity");
   return report;
 }
-// Adopt only fully registered, already draft-eligible projects. Imported plans
-// never grant qualification; normal model and manufacturing gates still apply.
+// All placed local parts must explicitly opt in before any plan is adopted.
+export function canAdoptWorkspacePlan(project,evidence){
+  const local=new Map(evidence.map(e=>[e.candidate.lcsc,e]));
+  return project.components.every(c=>!local.has(c.lcsc)||local.get(c.lcsc).editableDraft===true);
+}
 export async function adoptRegisteredRoutePlan(base,doc,report,cryptoProvider=globalThis.crypto,footprints){
   if(doc?.schemaVersion!==1)throw Error("Only registered projects can adopt draft copper");
-  // Snapshot all caller inputs before the asynchronous digest checks.
-  const [catalog,project,plan,fp]=JSON.parse(JSON.stringify([base,doc,report,footprints]));
-  await inspectReferenceRoutePlan(catalog,project,plan,cryptoProvider,fp);
+  return adoptWorkspaceRoutePlan(base,doc,report,cryptoProvider,footprints,null);
+}
+export async function adoptWorkspaceRoutePlan(base,doc,report,cryptoProvider=globalThis.crypto,footprints,importer){
+  // Snapshot caller inputs before asynchronous digest checks and rederive capabilities.
+  const [snapshot,document,plan,registeredFp]=JSON.parse(JSON.stringify([base,doc,report,footprints]));
+  const {project,catalog,evidence}=resolveWorkspace(snapshot,document,importer);
+  if(!canAdoptWorkspacePlan(project,evidence)||project.components.some(c=>!canEditDraftRoute(catalog.parts.find(p=>p.lcsc===c.lcsc),catalog)))
+    throw Error("All placed parts must explicitly permit draft copper");
+  await inspectReferenceRoutePlan(snapshot,document,plan,cryptoProvider,registeredFp);
+  const fp=workspaceEditingFootprints(registeredFp,evidence);
   let next=project;
   for(const path of plan.paths){
     const waypoints=[];let vi=0;
@@ -96,7 +106,7 @@ export async function adoptRegisteredRoutePlan(base,doc,report,cryptoProvider=gl
       throw Error("Editable route geometry mismatch");
     next=applyEdit(next,edit,catalog);
   }
-  return next;
+  return workspaceDocument(next,evidence);
 }
 
 export function drawReferenceRoutePlan(svg,report){
