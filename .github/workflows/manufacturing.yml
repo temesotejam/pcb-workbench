@@ -364,7 +364,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           bun run scripts/probe-numbered-chip.tsx C5423 --export-routed-probe routed-numbered-probe
-          python3 scripts/check_routed_probe.py routed-numbered-probe
+          python3 scripts/check_routed_probe.py routed-numbered-probe --plot-copper
       - name: Upload routed probe diagnostic evidence
         if: always()
         uses: actions/upload-artifact@v4
