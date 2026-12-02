@@ -546,16 +546,22 @@ $("manufacture").onclick=async()=>{
   }catch(e){report.textContent="取得不可: "+e.message}
   finally{button.disabled=false}
 };
+let importEpoch=0;
 $("import").onchange=async e=>{
   const file=e.target.files[0];if(!file)return;
+  const epoch=++importEpoch;
   try{
     if(file.size>2000000)throw Error("JSONが大きすぎます");
-    const before=workspaceSnapshot(),data=JSON.parse(await file.text());
+    const before=workspaceSnapshot(),raw=await file.text();
+    if(epoch!==importEpoch)return;
+    const data=JSON.parse(raw);
     const logical=data?.format==="pcbwb-logical-netlist";
     const next=logical?{project:importLogicalNetlist(data,catalog),catalog,evidence}:await resolveDocument(data);
+    if(epoch!==importEpoch)return;
     if(workspaceSnapshot()!==before)throw Error("読込中に設計が変更されました");
     if(confirm(logical?"論理ネットリストから新規設計を作成します。配置は仮のグリッド、配線・銅箔なしです。現在のプロジェクトを置換しますか？":"現在のプロジェクトを置換しますか？")){
       resetZoneEdit();replaceWorkspace(next,logical?"論理ネットリストを読み込みました（仮配置・配線なし）":"JSONを読み込みました");
     }
-  }catch(err){status("読込失敗: "+err.message)}finally{e.target.value=""}
+  }catch(err){if(epoch===importEpoch)status("読込失敗: "+err.message)}
+  finally{if(epoch===importEpoch)e.target.value=""}
 };
