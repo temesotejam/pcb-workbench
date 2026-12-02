@@ -243,6 +243,15 @@ test("combined workspace audit binds exact evidence and reports missing and mism
     terminals:landReference.pads.map(({rotation,...p})=>({...p,width:.1,height:.1,uncertaintyX:0,uncertaintyY:0}))};
   const withContact={...bundle,parts:[{...entry,terminalContact}]};
   assert.equal(auditWorkspaceParts(base,doc,withContact).rows[0].terminalContact.allPositive,true);
+  const outer=structuredClone(withContact),ot=outer.parts[0].terminalContact;
+  ot.version=2;ot.terminals=ot.terminals.map(t=>({...t,maxWidth:.1,maxHeight:.1}));
+  assert.deepEqual(auditWorkspaceParts(base,doc,outer).rows[0].terminalContact.isolation.possibleContacts,[]);
+  const risky=structuredClone(outer);risky.parts[0].terminalContact.terminals[0].maxWidth=20;
+  risky.parts[0].terminalContact.terminals[0].maxHeight=20;
+  const riskReport=auditWorkspaceParts(base,doc,risky);
+  assert.equal(riskReport.rows[0].terminalContact.allPositive,true);
+  assert.deepEqual(riskReport.rows[0].differences,["foreign-pad-contact-possible"]);
+  assert.equal(riskReport.allNominalMatch,false);assert.equal(riskReport.orderReady,false);
   const contactBad=structuredClone(withContact);
   contactBad.parts[0].terminalContact.terminals[0].uncertaintyX=10;
   assert.deepEqual(auditWorkspaceParts(base,doc,contactBad).rows[0].differences,["terminal-contact-not-established"]);
@@ -308,6 +317,20 @@ test("terminal contact bounds are conservative under offset and rounded copper",
   assert.equal(run(pill,{...toe,terminals:toe.terminals.map(t=>({...t,uncertaintyX:2}))}).allPositive,false);
   const rotate={...preview,previewPads:preview.previewPads.map(p=>({...p,x:10-p.y,y:20+p.x,rotation:90}))};
   assert.equal(run(rotate).minimumContactAreaLowerBoundMm2,.5);
+  assert.equal(run().isolation,null);
+  const v2={...ref,version:2,terminals:ref.terminals.map(t=>({...t,maxWidth:1.5,maxHeight:.8}))};
+  assert.deepEqual(run(pill,v2).isolation.possibleContacts,[]);
+  assert.deepEqual(run(rotate,v2).isolation,run(pill,v2).isolation);
+  const wide={...v2,terminals:v2.terminals.map((t,i)=>i===0?{...t,maxWidth:6}:t)};
+  assert.deepEqual(run(pill,wide).isolation.possibleContacts,[{terminalPin:"1",padPin:"2"}]);
+  assert.equal(run(pill,wide).allPositive,true);
+  assert.deepEqual(run(rotate,wide).isolation,run(pill,wide).isolation);
+  const small={...v2,terminals:v2.terminals.map(t=>({...t,maxWidth:.1}))};
+  assert.throws(()=>run(pill,small),/invalid terminal rectangle/);
+  assert.throws(()=>run(pill,{...v2,version:1}),/invalid terminal rectangle/);
+  assert.throws(()=>run(pill,{...ref,version:2}),/invalid terminal rectangle/);
+  assert.equal(run(pill,v2).sourceAuthenticated,false);
+  assert.equal(run(pill,v2).orderReady,false);
   const displaced={...preview,previewPads:preview.previewPads.map((p,i)=>({...p,x:p.x+i*.2}))};
   assert.throws(()=>run(displaced),/datum mismatch/);
   for(const invalid of [{...ref,orderReady:true},{...ref,package:"other"},
