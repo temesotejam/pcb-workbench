@@ -4,8 +4,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from probe_copper_plot import audit_plot_files, validate_vias, sha
-from drill_audit import audit_manual_via_drills
+if __package__:
+    from .probe_copper_plot import audit_plot_files, validate_vias, sha
+    from .drill_audit import audit_manual_via_drills
+else:
+    from probe_copper_plot import audit_plot_files, validate_vias, sha
+    from drill_audit import audit_manual_via_drills
 
 
 def check_findings(drc):
