@@ -1,6 +1,6 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
-import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview} from "./draft-workspace.js";
+import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,migrateRegisteredWorkspace} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
@@ -638,11 +638,16 @@ $("import").onchange=async e=>{
     if(epoch!==importEpoch)return;
     const data=JSON.parse(raw);
     const logical=data?.format==="pcbwb-logical-netlist";
-    const next=logical?{project:importLogicalNetlist(data,catalog),catalog,evidence}:await resolveDocument(data);
+    const migration=data?.format==="pcbwb-draft-workspace"&&Array.isArray(data.evidence)&&
+      data.evidence.some(item=>baseCatalog.parts.some(part=>part.lcsc===item?.candidate?.lcsc));
+    const next=migration?migrateRegisteredWorkspace(baseCatalog,data,(await import("./browser-reviewed-part-import.js")).importReviewedPart,baseFootprints):
+      logical?{project:importLogicalNetlist(data,catalog),catalog,evidence}:await resolveDocument(data);
     if(epoch!==importEpoch)return;
     if(workspaceSnapshot()!==before)throw Error("読込中に設計が変更されました");
-    if(confirm(logical?"論理ネットリストから新規設計を作成します。配置は仮のグリッド、配線・銅箔なしです。現在のプロジェクトを置換しますか？":"現在のプロジェクトを置換しますか？")){
-      resetZoneEdit();replaceWorkspace(next,logical?"論理ネットリストを読み込みました（仮配置・配線なし）":"JSONを読み込みました");
+    const prompt=migration?"保存済みローカル部品を現在の登録部品に移行します。元ファイルは変更せず、移行後の設計では旧資料を除外します。製造未承認です。現在のプロジェクトを置換しますか？":
+      logical?"論理ネットリストから新規設計を作成します。配置は仮のグリッド、配線・銅箔なしです。現在のプロジェクトを置換しますか？":"現在のプロジェクトを置換しますか？";
+    if(confirm(prompt)){
+      resetZoneEdit();replaceWorkspace(next,migration?"登録部品へ移行しました（製造未承認）":logical?"論理ネットリストを読み込みました（仮配置・配線なし）":"JSONを読み込みました");
     }
   }catch(err){if(epoch===importEpoch)status("読込失敗: "+err.message)}
   finally{if(epoch===importEpoch)e.target.value=""}
