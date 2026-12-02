@@ -16,7 +16,7 @@ export async function qualifiedWorkspaceProject(catalog,doc,resolvePads){
     fail("invalid workspace");
   if(new TextEncoder().encode(JSON.stringify(doc.evidence)).length>512*1024)fail("evidence limit");
   const p=validateProject(doc.project,catalog);
-  if(!p.components.length||!p.routes?.length||p.zones?.length)fail("complete explicit routes without zones required");
+  if(!p.components.length||!p.nets.length||p.nets.some(n=>n.pins.length<2)||!p.routes?.length||p.zones?.length)fail("complete explicit routes without zones required");
   requireCompleteManualRoutes(p);
   const seen=new Set(),checks=[];
   for(const item of doc.evidence){
