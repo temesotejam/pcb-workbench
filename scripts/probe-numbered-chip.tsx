@@ -100,7 +100,8 @@ export async function probeNumberedChip(lcsc:string,{route=false,routedExportDir
           const proText=pro.getOutputString(), classes=JSON.parse(proText)?.net_settings?.classes
           if(!Array.isArray(classes)||classes.length!==1||classes[0].name!=="Default"||classes[0].clearance!==.22)throw Error("Unexpected routed probe KiCad clearance")
           const dir=join(routedExportDir,rotations.join("-"));await mkdir(dir)
-          routedSerialization={...parity,pins:blocks.pins,outlines,clearanceMm:.22,orderReady:false}
+          routedSerialization={...parity,pins:blocks.pins,outlines,clearanceMm:.22,
+            expectedViaDrills:copper.flatMap(c=>c.vias.map(({x,y,drill})=>({x,y,drill}))),orderReady:false}
           await writeFile(join(dir,"board.kicad_pcb"),pcbText)
           await writeFile(join(dir,"board.kicad_pro"),proText)
           await writeFile(join(dir,"parity.json"),JSON.stringify(routedSerialization,null,2))
