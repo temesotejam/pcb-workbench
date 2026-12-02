@@ -7,7 +7,10 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from drill_audit import audit_manual_via_drills
+if __package__:
+    from .drill_audit import audit_manual_via_drills
+else:
+    from drill_audit import audit_manual_via_drills
 
 
 def sha(path):
