@@ -7,10 +7,25 @@ export const referenceReviewRules = `(version 1)
 (rule "Reference track width" (constraint track_width (min 0.2mm)))
 `;
 
+// Explicit experiment parameters, never inferred fabrication settings.
+export function normalizeReferenceMaskPaste(settings){
+  if(settings===undefined)return undefined;
+  if(!settings||typeof settings!=="object"||Array.isArray(settings)||
+    Object.keys(settings).sort().join(",")!=="maskExpansionMm,pasteExpansionMm")
+    throw Error("Expected maskExpansionMm and pasteExpansionMm only");
+  const {maskExpansionMm,pasteExpansionMm}=settings;
+  const valid=v=>typeof v==="number"&&Number.isFinite(v)&&Math.round(v*1000)/1000===v;
+  if(!valid(maskExpansionMm)||maskExpansionMm<0||maskExpansionMm>.25||
+    !valid(pasteExpansionMm)||Math.abs(pasteExpansionMm)>.25)
+    throw Error("Reference mask expansion 0–0.25 mm and paste expansion ±0.25 mm, at 1 µm resolution");
+  return {maskExpansionMm:maskExpansionMm||0,pasteExpansionMm:pasteExpansionMm||0};
+}
+
 // Caller must first resolve the workspace and validate the revision-bound report.
 // KiCad uses +Y down and positive angles counterclockwise. Flatten component
 // rotation into each pad's local offset and absolute angle, avoiding double rotation.
-export function serializeReferenceBoard(project,parts,report){
+export function serializeReferenceBoard(project,parts,report,settings){
+  const process=normalizeReferenceMaskPaste(settings);
   const q=v=>JSON.stringify(String(v));
   const f=v=>{
     if(!Number.isFinite(v)||Math.abs(v)>10000)throw Error("Invalid review coordinate/dimension");
@@ -38,10 +53,13 @@ export function serializeReferenceBoard(project,parts,report){
       if(!["circle","pill","rect","rotated_rect"].includes(p.shape))throw Error("Unsupported review pad");
       const w=p.shape==="circle"?2*p.radius:p.width,h=p.shape==="circle"?2*p.radius:p.height;
       if(!(w>=.000001&&h>=.000001))throw Error("Review pad below serialization resolution");
+      if(process&&Math.min(w,h)+2*process.pasteExpansionMm<.001)
+        throw Error("Reference paste opening too small: "+c.ref+":"+p.pin);
+      const margins=process?' (solder_mask_margin '+f(process.maskExpansionMm)+') (solder_paste_margin '+f(process.pasteExpansionMm)+')':'';
       const net=owners.get(c.ref+":"+p.pin);
       out.push('(pad '+q(p.pin)+' smd '+shape+' (at '+xy(a.x,a.y)+' '+f(angle)+') (size '+xy(w,h)+') (layers "F.Cu" "F.Paste" "F.Mask")'+
         (shape==="roundrect"?' (roundrect_rratio '+f(Math.min(.5,p.radius/Math.min(w,h)))+')':'')+
-        (net?' (net '+ids.get(net)+' '+q(net)+')':'')+' '+uuid()+')');
+        margins+(net?' (net '+ids.get(net)+' '+q(net)+')':'')+' '+uuid()+')');
     }
     out.push(')');
   }
