@@ -43,7 +43,7 @@ def summarize_findings(drc):
             "clean": not violations and not unconnected}
 
 
-def check(root):
+def check(root, plot=False):
     report = read(root / "report.json")
     layouts = report["reports"]
     if report.get("orderReady") is not False or [x["rotations"] for x in layouts] != [[0, 0], [90, 180]]:
@@ -72,11 +72,15 @@ def check(root):
                         "orderReady": False})
     result = {"layouts": results, "pcbOnly": True, "orderReady": False}
     (root / "independent-drc-summary.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    passed = all(not r["blockingFindings"] for r in results)
+    if plot and passed:
+        from probe_copper_plot import plot_review
+        result["copperReview"] = plot_review(root, results)
     print(json.dumps(result))
-    return all(not r["blockingFindings"] for r in results)
+    return passed
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 scripts/check_routed_probe.py PROBE_DIRECTORY")
-    raise SystemExit(0 if check(Path(sys.argv[1]).resolve()) else 1)
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--plot-copper"):
+        raise SystemExit("Usage: python3 scripts/check_routed_probe.py PROBE_DIRECTORY [--plot-copper]")
+    raise SystemExit(0 if check(Path(sys.argv[1]).resolve(), plot=len(sys.argv) == 3) else 1)
