@@ -1,4 +1,5 @@
 import {qualifiedManualDraftPart} from "./pin-functions.js";
+import {renameComponentReference,renameNet} from "./rename-identifiers.mjs";
 
 function check(condition,message){if(!condition)throw new Error(message)}
 
@@ -120,6 +121,7 @@ function applyEdit(project,edit,catalog){
       let i=1;while(p.components.some(c=>c.ref===prefix+i))i++;
       p.components.push({ref:prefix+i,lcsc:part.lcsc,schematic:{x:0,y:0,rotation:0},pcb:{x:0,y:0,rotation:0}});break;
     }
+    case "rename-component":renameComponentReference(p,edit.ref,edit.newRef);break;
     case "remove-component":
       component();p.components=p.components.filter(c=>c.ref!==edit.ref);
       for(const n of p.nets)n.pins=n.pins.filter(pin=>pin.ref!==edit.ref);break;
@@ -168,6 +170,7 @@ function applyEdit(project,edit,catalog){
       check((p.zones??[]).some(z=>z.id===edit.id),"Unknown zone");
       p.zones=p.zones.filter(z=>z.id!==edit.id);break;
     case "add-net":p.nets.push({name:edit.name,pins:[]});break;
+    case "rename-net":renameNet(p,edit.name,edit.newName);break;
     case "remove-net":net();p.nets=p.nets.filter(n=>n.name!==edit.name);break;
     case "connect-pins":{
       const endpoints=[edit.from,edit.to];
