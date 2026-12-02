@@ -178,6 +178,14 @@ try{
     const settings={maskExpansionMm:.01,pasteExpansionMm:-.02};
     writeFileSync(settingsPath,JSON.stringify(settings));
     const custom=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace","--plot-mask-paste",customDir,"--mask-paste-settings",settingsPath,cp,savedPath,...(mixed?[fpp]:[])]);
+    const marginDrc=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace","--mask-paste-settings",settingsPath,cp,savedPath,...(mixed?[fpp]:[])]);
+    assert.equal(marginDrc.boardSha256,custom.boardSha256);
+    assert.equal(marginDrc.orderReady,false);
+    const inspectMargin=(report,process)=>inspectSavedWorkspaceDrc(base,adopted,report,webcrypto,mixed?fp:undefined,importReviewedPart,process);
+    assert.equal((await inspectMargin(marginDrc,settings)).authenticated,false);
+    await assert.rejects(inspectMargin(marginDrc,undefined),/revision mismatch/);
+    await assert.rejects(inspectMargin(saved,settings),/revision mismatch/);
+    await assert.rejects(inspectMargin(marginDrc,{...settings,pasteExpansionMm:0}),/revision mismatch/);
     assert.deepEqual(custom.maskPasteSettings,settings);
     assert.equal(custom.maskPasteSource,"explicit-reference-pad-margins");
     assert.equal(custom.orderReady,false);
