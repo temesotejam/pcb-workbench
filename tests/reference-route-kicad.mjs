@@ -10,7 +10,7 @@ import {webcrypto,createHash} from "node:crypto";
 import {adoptWorkspaceRoutePlan} from "../site/reference-route-preview.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {savedWorkspaceReviewBoard} from "../site/saved-workspace-review.js";
-import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle} from "../site/reference-drc-preview.js";
+import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc} from "../site/reference-drc-preview.js";
 
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const full=read("dist/catalog.json"),fp=read("dist/footprint-preview.json");
@@ -113,12 +113,29 @@ try{
     assert.equal(saved.geometryReviewed,false);
     assert.equal(saved.drc.unconnected_items.length,0);
     assert.deepEqual(saved.drc.violations.filter(v=>physical.has(v.type)),[]);
+    const checkSaved=(doc,report)=>inspectSavedWorkspaceDrc(base,doc,report,webcrypto,mixed?fp:undefined,importReviewedPart);
+    const diagnostic=await checkSaved(adopted,saved);
+    assert.equal(diagnostic.routes,saved.routes);
+    assert.equal(diagnostic.unconnected,0);
+    assert.equal(diagnostic.authenticated,false);
+    assert.equal(diagnostic.orderReady,false);
+    for(const field of ["workspaceSha256","catalogSha256","boardSha256","rulesSha256",...(mixed?["registeredFootprintsSha256"]:[])]){
+      await assert.rejects(checkSaved(adopted,{...saved,[field]:"0".repeat(64)}),/revision mismatch/);
+    }
+    for(const field of ["routes","segments","vias"]){
+      await assert.rejects(checkSaved(adopted,{...saved,[field]:saved[field]+1}),/copper count/);
+    }
+    await assert.rejects(checkSaved(adopted,{...saved,orderReady:true}),/approval flags/);
+    await assert.rejects(checkSaved(adopted,{...saved,findings:saved.findings+1}),/summary/);
+    await assert.rejects(checkSaved(adopted,result),/format/);
     const deleted=structuredClone(adopted);deleted.project.routes=[];
+    await assert.rejects(checkSaved(deleted,saved),/revision mismatch/);
     const missing=savedRun(deleted);
     assert.equal(missing.routes,0);
     assert.notEqual(missing.workspaceSha256,saved.workspaceSha256);
     assert.notEqual(missing.boardSha256,saved.boardSha256);
     assert.ok(missing.drc.unconnected_items.length>0,JSON.stringify(missing.drc));
+    assert.equal((await checkSaved(deleted,missing)).unconnected,missing.drc.unconnected_items.length);
     assert.throws(()=>savedWorkspaceReviewBoard(base,{...adopted,project:{...adopted.project,zones:[{}]}},mixed?fp:undefined,importReviewedPart));
     console.log(JSON.stringify({scenario,savedRoutes:saved.routes,missingAfterDelete:missing.drc.unconnected_items.length}));
     writeFileSync(wp,JSON.stringify(doc));
