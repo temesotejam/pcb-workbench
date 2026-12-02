@@ -9,6 +9,8 @@ import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan} from "./reference-route-preview.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc} from "./reference-drc-preview.js";
+import {savedWorkspaceReviewBoard} from "./saved-workspace-review.js";
+import {referenceReviewRules} from "./reference-review-board.js";
 const $=id=>document.getElementById(id);
 const key="pcb-workbench.native-project.v1";
 let catalog,project,footprints,baseCatalog,baseFootprints,evidence=[],recoveryRaw=null,pendingTransaction=null;
@@ -479,6 +481,7 @@ function clearSavedDrc(){
   savedDrcEpoch++;
   $("saved-drc-status").textContent="";
   $("saved-drc-results").replaceChildren();
+  $("saved-review-export-status").textContent="";
 }
 function renderReferenceDrc(result,prefix="reference"){
     const body=table($(prefix+"-drc-results"),["種類","重要度","詳細"]);
@@ -529,6 +532,30 @@ $("reference-drc-form").onsubmit=async e=>{
     if(epoch!==referenceDrcEpoch||plan!==referencePlan||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
     referenceDrcReport=parsed;renderReferenceDrc(result);
   }catch(err){if(epoch===referenceDrcEpoch)message.textContent="取込拒否: "+err.message}
+  finally{submit.disabled=false}
+};
+// Local-only review downloads: exact saved copper, no cloud call or router.
+function downloadSavedReviewText(name,text){
+  const url=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));
+  const a=el("a",null,document.body);a.href=url;a.download=name;a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+$("saved-review-rules-export").onclick=()=>downloadSavedReviewText("reference.kicad_dru",referenceReviewRules);
+$("saved-review-board-export").onclick=async()=>{
+  const message=$("saved-review-export-status"),submit=$("saved-review-board-export");
+  if(submit.disabled)return;
+  if(!project||!baseCatalog||recoveryRaw!==null){message.textContent="有効な設計を開いてください";return;}
+  const epoch=savedDrcEpoch,before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints;
+  submit.disabled=true;
+  try{
+    const doc=JSON.parse(before);
+    const importer=doc.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
+    const review=savedWorkspaceReviewBoard(base,doc,fp,importer);
+    if(epoch!==savedDrcEpoch||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
+    if(new TextEncoder().encode(review.source).length>4*1024*1024)throw Error("参考基板は4 MiB以下にしてください");
+    downloadSavedReviewText("reference.kicad_pcb",review.source);
+    message.textContent=review.routes+" 配線 / "+review.segments+" 区間 / "+review.vias+" ビア · 参考形状のみ、製造不可";
+  }catch(err){if(epoch===savedDrcEpoch)message.textContent="出力拒否: "+err.message}
   finally{submit.disabled=false}
 };
 $("saved-drc-file").onchange=clearSavedDrc;
