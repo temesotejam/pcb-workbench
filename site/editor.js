@@ -7,7 +7,7 @@ import {attachGraphicEditor} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
-import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptRegisteredRoutePlan} from "./reference-route-preview.js";
+import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan} from "./reference-route-preview.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle} from "./reference-drc-preview.js";
 const $=id=>document.getElementById(id);
 const key="pcb-workbench.native-project.v1";
@@ -467,7 +467,7 @@ $("reference-route-form").onsubmit=async e=>{
     referencePlan=review.plan;referenceDrcReport=review.drcReport;
     drawReferenceRoutePlan($("pcb-view"),referencePlan);
     $("reference-review-export").disabled=false;
-    $("reference-route-adopt").disabled=referencePlan.scope!=="untrusted-registered-preview-only";
+    $("reference-route-adopt").disabled=!canAdoptWorkspacePlan(project,evidence);
     message.textContent=referencePlan.planned+" ネットの参考配線候補 · 出典未認証・製造未承認";
     if(review.diagnostic)renderReferenceDrc(review.diagnostic);
   }catch(err){if(epoch===referencePlanEpoch)message.textContent="取込拒否: "+err.message}
@@ -483,15 +483,17 @@ function renderReferenceDrc(result){
       (result.omitted?" / 表示省略 "+result.omitted+" 件":"")+" · 入力ハッシュ一致・出典未認証・製造承認ではありません";
 }
 $("reference-route-adopt").onclick=async()=>{
-  if(!referencePlan||referencePlan.scope!=="untrusted-registered-preview-only"||evidence.length||recoveryRaw!==null)return;
+  if(!referencePlan||!canAdoptWorkspacePlan(project,evidence)||recoveryRaw!==null)return;
   const button=$("reference-route-adopt"),epoch=referencePlanEpoch,plan=referencePlan,before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints;
   button.disabled=true;
   try{
-    const next=await adoptRegisteredRoutePlan(base,JSON.parse(before),plan,globalThis.crypto,fp);
+    const doc=JSON.parse(before);
+    const importer=doc.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
+    const next=await adoptWorkspaceRoutePlan(base,doc,plan,globalThis.crypto,fp,importer);
     if(epoch!==referencePlanEpoch||plan!==referencePlan||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
-    setProject(next,"登録済み部品の参考配線を仮配線に反映しました（独立製造検証が必要）");
+    setProject(next.format==="pcbwb-draft-workspace"?next.project:next,"参考配線を仮配線に反映しました（製造未承認）");
   }catch(err){if(epoch===referencePlanEpoch)status("仮配線への反映失敗: "+err.message)}
-  finally{button.disabled=!referencePlan||referencePlan.scope!=="untrusted-registered-preview-only"}
+  finally{button.disabled=!referencePlan||!canAdoptWorkspacePlan(project,evidence)}
 };
 $("reference-review-export").onclick=()=>{
   if(!referencePlan||recoveryRaw!==null)return;
