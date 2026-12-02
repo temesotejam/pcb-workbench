@@ -417,6 +417,33 @@ def run():
                     assert hashlib.sha256(Path(download.path()).read_bytes()).hexdigest() == diagnostic[field]
                 expect(review_page.locator("#saved-review-export-status")).to_contain_text("製造不可")
                 assert saved() == cli
+                # The same explicit margin experiment on each local/mixed fixture.
+                review_page.locator("#saved-review-custom-margins").check()
+                review_page.locator("#saved-review-mask-margin").fill("0.01")
+                review_page.locator("#saved-review-paste-margin").fill("-0.02")
+                with review_page.expect_download() as settings_download:
+                    review_page.locator("#saved-review-settings-export").click()
+                settings_file = settings_download.value
+                assert settings_file.suggested_filename == "reference-mask-paste-settings.json"
+                assert json.loads(Path(settings_file.path()).read_text()) == {
+                    "maskExpansionMm":0.01,"pasteExpansionMm":-0.02}
+                with review_page.expect_download() as margin_download:
+                    review_page.locator("#saved-review-board-export").click()
+                adjusted = Path(margin_download.value.path()).read_bytes()
+                assert b"(solder_mask_margin 0.01) (solder_paste_margin -0.02)" in adjusted
+                unchanged = adjusted.replace(b" (solder_mask_margin 0.01) (solder_paste_margin -0.02)",b"")
+                assert hashlib.sha256(unchanged).hexdigest() == diagnostic["boardSha256"]
+                assert saved() == cli
+                review_page.locator("#saved-review-mask-margin").fill("0.0005")
+                review_page.locator("#saved-review-board-export").click()
+                expect(review_page.locator("#saved-review-export-status")).to_contain_text("出力拒否")
+                assert saved() == cli
+                review_page.locator("#saved-review-custom-margins").uncheck()
+                expect(review_page.locator("#saved-review-settings-export")).to_be_disabled()
+                with review_page.expect_download() as default_download:
+                    review_page.locator("#saved-review-board-export").click()
+                assert hashlib.sha256(Path(default_download.value.path()).read_bytes()).hexdigest() == diagnostic["boardSha256"]
+                assert saved() == cli
                 def set_saved_drc(report):
                     review_page.locator("#saved-drc-file").set_input_files({
                         "name":"saved-drc.json","mimeType":"application/json","buffer":json.dumps(report).encode()})
