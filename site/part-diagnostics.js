@@ -1,6 +1,7 @@
 // Shared, read-only nominal diagnostics. No source authentication or manufacturing admission.
 import {documentedPinFunctions} from "./pin-functions.js";
 import {resolveWorkspace} from "./draft-workspace.js";
+import {roundedContactLowerBound} from "./rounded-contact.js";
 
 export function auditLandPattern(preview,reference){
   const fail=msg=>{throw Error("Land pattern audit: "+msg)};
@@ -115,19 +116,14 @@ export function auditTerminalContact(preview,landReference,reference){
   const centroid=ps=>["x","y"].map(k=>ps.reduce((s,p)=>s+p[k],0)/ps.length);
   const [ax,ay]=centroid(preview.previewPads),[bx,by]=centroid(landReference.pads);
   const k=alignment.rotationDegrees/90;
-  const overlap=(a,b,d,u)=>Math.max(0,Math.min(a,b,(a+b)/2-Math.abs(d)-u));
+
   const rows=preview.previewPads.map(p=>{
     const t=byPin.get(p.pin),dx=p.x-ax,dy=p.y-ay;
     const [x,y]=[[dx,dy],[-dy,dx],[-dx,-dy],[dy,-dx]][k];
     const swap=((Math.round(p.rotation/90)+k)%2+2)%2;
     const [w,h]=swap?[p.height,p.width]:[p.width,p.height];
     const radius=p.shape==="pill"?p.radius:0;
-    // Both centered rectangles are subsets of the rounded pad. The larger
-    // of their guaranteed overlap areas is conservative; do not sum them.
-    const rects=[[w,Math.max(0,h-2*radius)],[Math.max(0,w-2*radius),h]];
-    const area=Math.max(...rects.map(([rw,rh])=>
-      overlap(rw,t.width,x-(t.x-bx),t.uncertaintyX)*
-      overlap(rh,t.height,y-(t.y-by),t.uncertaintyY)));
+    const area=roundedContactLowerBound(w,h,radius,t.width,t.height,x-(t.x-bx),y-(t.y-by),t.uncertaintyX,t.uncertaintyY);
     return {pin:p.pin,minimumContactAreaLowerBoundMm2:area};
   });
   return {format:"pcbwb-terminal-contact-diagnostic",version:1,lcsc:reference.lcsc,
