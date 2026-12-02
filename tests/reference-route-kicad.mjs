@@ -1,6 +1,6 @@
 // CI integration: exact live-resolved pads from the normal build, not nominal geometry.
 import assert from "node:assert/strict";
-import {readFileSync,writeFileSync,mkdtempSync,rmSync} from "node:fs";
+import {readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {execFileSync} from "node:child_process";
@@ -131,6 +131,21 @@ try{
     assert.throws(()=>invoke("node",exportArgs));
     assert.equal(readFileSync(join(exportedPath,"reference.kicad_pcb"),"utf8"),exportedBoard);
     assert.deepEqual(read(savedPath),adopted);
+    // Fresh plot from the same saved routes, including zero-via Excellon.
+    const plotDir=join(dir,"plot-"+scenario);
+    const plotArgs=["scripts/workspace-reference-drc.mjs","--saved-workspace","--plot-copper",plotDir,cp,savedPath,...(mixed?[fpp]:[])];
+    const plot=invoke("node",plotArgs);
+    assert.deepEqual(plot,read(join(plotDir,"manifest.json")));
+    assert.equal(plot.boardSha256,saved.boardSha256);
+    assert.equal(plot.workspaceSha256,saved.workspaceSha256);
+    assert.equal(plot.rulesSha256,saved.rulesSha256);
+    assert.equal(plot.orderReady,false);
+    assert.equal(plot.assemblyVerified,false);
+    assert.equal(plot.drillParity.platedViaHoles,saved.vias);
+    assert.deepEqual(Object.keys(plot.layers).sort(),["bottom","outline","top"]);
+    for(const [name,digest] of Object.entries(plot.files))assert.equal(sha(readFileSync(join(plotDir,name))),digest,name);
+    assert.throws(()=>invoke("node",plotArgs));
+    assert.deepEqual(read(savedPath),adopted);
     const checkSaved=(doc,report)=>inspectSavedWorkspaceDrc(base,doc,report,webcrypto,mixed?fp:undefined,importReviewedPart);
     const diagnostic=await checkSaved(adopted,saved);
     assert.equal(diagnostic.routes,saved.routes);
@@ -154,6 +169,9 @@ try{
     assert.notEqual(missing.boardSha256,saved.boardSha256);
     assert.ok(missing.drc.unconnected_items.length>0,JSON.stringify(missing.drc));
     assert.equal((await checkSaved(deleted,missing)).unconnected,missing.drc.unconnected_items.length);
+    const blockedPlot=join(dir,"blocked-"+scenario);
+    assert.throws(()=>invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace","--plot-copper",blockedPlot,cp,savedPath,...(mixed?[fpp]:[])]));
+    assert.equal(existsSync(blockedPlot),false);
     const emptyExport=invoke("node",["scripts/workspace-review-export.mjs",cp,savedPath,join(dir,"empty-"+scenario),...(mixed?[fpp]:[])]);
     assert.equal(emptyExport.routes,0);
     assert.equal(emptyExport.boardSha256,missing.boardSha256);
@@ -175,4 +193,13 @@ try{
       console.log("Independent DRC detected intentional foreign-net copper collision");
     }
   }
+  // Separate registered two-layer manual fixture has two unequal drill sizes.
+  const viaPath="projects/native-resistors-vias/native.json",viaProject=read(viaPath);
+  const viaOut=join(dir,"registered-vias");
+  const viaPlot=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace","--plot-copper",viaOut,cp,viaPath,fpp]);
+  assert.equal(viaPlot.vias,2);
+  assert.equal(viaPlot.drillParity.platedViaHoles,2);
+  assert.equal(viaPlot.orderReady,false);
+  assert.deepEqual(read(viaPath),viaProject);
+  console.log(JSON.stringify({savedCopperPlots:3,registeredViaDrills:viaPlot.drillParity}));
 }finally{rmSync(dir,{recursive:true,force:true});}
