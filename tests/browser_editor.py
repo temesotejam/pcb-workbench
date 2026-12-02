@@ -353,6 +353,39 @@ def run():
             assert saved() == mixed
             expect(review_page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
             expect(review_page.locator("#reference-route-adopt")).to_be_disabled()
+            # Local and mixed opt-in plans are adopted atomically, without fabrication admission.
+            for original in (placed, mixed):
+                opted = json.loads(json.dumps(original))
+                opted["evidence"][0]["editableDraft"] = True
+                load_workspace(opted)
+                if not review_page.locator("#reference-route-form").is_visible():
+                    review_page.locator("#reference-route-panel > summary").click()
+                with tempfile.TemporaryDirectory() as tmp:
+                    cp, wp, rp = (Path(tmp)/name for name in ("catalog.json", "workspace.json", "plan.json"))
+                    cp.write_text(json.dumps(base_catalog))
+                    wp.write_text(json.dumps(saved()))
+                    extra = [str(fp_path)] if original is mixed else []
+                    adopted_raw = subprocess.run(["bun", "run", "scripts/workspace-reference-route.mjs",
+                        str(cp), str(wp), *extra], cwd=ROOT, check=True, capture_output=True, timeout=100).stdout
+                    rp.write_bytes(adopted_raw)
+                    cli = json.loads(subprocess.run(["node", "scripts/workspace-adopt-route.mjs",
+                        str(cp), str(wp), str(rp), *extra], cwd=ROOT, check=True, capture_output=True, timeout=30).stdout)
+                set_plan(adopted_raw)
+                review_page.locator("#reference-route-submit").click()
+                expect(review_page.locator("#reference-route-adopt")).to_be_enabled()
+                assert saved() == opted
+                review_page.locator("#reference-route-adopt").click()
+                expect(review_page.locator("#status")).to_contain_text("仮配線に反映しました")
+                assert saved() == cli
+                assert cli["evidence"] == opted["evidence"]
+                assert len(cli["project"]["routes"]) == 1
+                review_page.reload()
+                expect(review_page.locator("#routes")).to_contain_text("T1 / LINK")
+                assert saved() == cli
+                review_page.locator("#manufacture").click()
+                expect(review_page.locator("#manufacture-status")).to_contain_text("ローカル論理設計用部品")
+                if not review_page.locator("#reference-route-form").is_visible():
+                    review_page.locator("#reference-route-panel > summary").click()
             # Registered-only route planning and explicit browser adoption, with
             # actual built footprint geometry on two independent generic boards.
             for fixture in ("native-resistors-manual", "native-rc-manual"):
