@@ -1,7 +1,8 @@
 // Run independent KiCad PCB DRC on a temporary reference board, never export manufacturing files.
-import {mkdtempSync,writeFileSync,rmSync} from "node:fs";
+import {mkdtempSync,writeFileSync,rmSync,readFileSync,mkdirSync,copyFileSync,constants,existsSync} from "node:fs";
 import {tmpdir} from "node:os";
-import {join} from "node:path";
+import {join,resolve} from "node:path";
+import {fileURLToPath} from "node:url";
 import {spawnSync} from "node:child_process";
 import {createHash,webcrypto} from "node:crypto";
 import {readJson,LIMIT} from "./workspace-json.mjs";
@@ -15,15 +16,23 @@ const sha=v=>createHash("sha256").update(v).digest("hex");
 try{
   const args=process.argv.slice(2),saved=args[0]==="--saved-workspace";
   if(saved)args.shift();
+  let plotDir;
+  if(saved&&args[0]==="--plot-copper"){
+    args.shift();const destination=args.shift();
+    if(!destination)throw Error("Missing plot directory");
+    plotDir=resolve(destination);
+    if(existsSync(plotDir))throw Error("Refusing existing review directory");
+  }
   const [cp,wp,third,fourth,...extra]=args;
   if(!cp||!wp||(!saved&&!third)||(saved&&fourth)||extra.length)
-    throw Error("Usage: node scripts/workspace-reference-drc.mjs CATALOG.json WORKSPACE.json PLAN.json [FOOTPRINTS.json] | --saved-workspace CATALOG.json WORKSPACE.json [FOOTPRINTS.json]");
+    throw Error("Usage: node scripts/workspace-reference-drc.mjs CATALOG.json WORKSPACE.json PLAN.json [FOOTPRINTS.json] | --saved-workspace [--plot-copper NEW_DIRECTORY] CATALOG.json WORKSPACE.json [FOOTPRINTS.json]");
   const base=readJson(cp),doc=readJson(wp),fp=saved?third:fourth,footprints=fp?readJson(fp):undefined;
   if(base?.version!==1||!Array.isArray(base.parts))throw Error("Invalid base catalog");
-  let source,metadata;
+  let source,metadata,expectedViaDrills;
   if(saved){
     const review=savedWorkspaceReviewBoard(base,doc,footprints,importReviewedPart);
     source=review.source;
+    expectedViaDrills=review.expectedViaDrills;
     metadata={format:"pcbwb-saved-workspace-drc-report",version:1,scope:"untrusted-saved-copper-geometry-only",
       workspaceSha256:sha(JSON.stringify(doc)),catalogSha256:sha(JSON.stringify(base)),
       ...(review.registeredCount?{registeredFootprintsSha256:sha(JSON.stringify(footprints))}:{}),
@@ -61,6 +70,35 @@ try{
       kicadVersion:version,findings,status:findings?"findings":"no-reported-findings",
       independentDrcExecuted:true,geometryReviewed:false,orderReady:false,drc},null,2);
     if(Buffer.byteLength(out)>LIMIT)throw Error("DRC report exceeds 4 MiB");
-    console.log(out);
+    if(plotDir){
+      const report=JSON.parse(out),rules=join(dir,"reference.kicad_dru");
+      if(sha(readFileSync(pcb))!==report.boardSha256||sha(readFileSync(rules))!==report.rulesSha256)
+        throw Error("Reference source changed during DRC");
+      const request={boardSha256:report.boardSha256,rulesSha256:report.rulesSha256,
+        drcSha256:sha(readFileSync(result)),vias:report.vias,expectedViaDrills};
+      writeFileSync(join(dir,"plot-request.json"),JSON.stringify(request));
+      const helper=fileURLToPath(new URL("./workspace_copper_plot.py",import.meta.url));
+      const p=spawnSync("python3",[helper,dir],{encoding:"utf8",timeout:150000,maxBuffer:4*1024*1024,
+        cwd:dir,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
+      if(p.error||p.status!==0)throw Error("Copper review rejected: "+(p.error?.message??p.stderr??p.stdout));
+      const plots=JSON.parse(p.stdout),manifest={...metadata,
+        format:"pcbwb-saved-workspace-copper-review",scope:"copper-outline-drill-review-only",
+        boardSha256:request.boardSha256,rulesSha256:request.rulesSha256,drcSha256:request.drcSha256,
+        kicadVersion:version,independentDrcExecuted:true,findings,
+        layers:plots.layers,drillParity:plots.drillParity,
+        files:{"reference.kicad_pcb":request.boardSha256,"reference.kicad_dru":request.rulesSha256,
+          "drc.json":request.drcSha256,...plots.files},
+        geometryReviewed:false,assemblyVerified:false,orderReady:false};
+      // Publish only after fresh DRC and both plot audits. Exclusive creation,
+      // manifest last: interruption cannot look like a complete review.
+      mkdirSync(plotDir);
+      for(const name of ["reference.kicad_pcb","reference.kicad_dru","drc.json"])
+        copyFileSync(join(dir,name),join(plotDir,name),constants.COPYFILE_EXCL);
+      for(const name of Object.keys(plots.files))
+        copyFileSync(join(dir,"plots",name),join(plotDir,name),constants.COPYFILE_EXCL);
+      writeFileSync(join(plotDir,"DO_NOT_ORDER.txt"),"REVIEW ONLY. No ERC, solder mask, paste or assembly approval.\n",{flag:"wx"});
+      writeFileSync(join(plotDir,"manifest.json"),JSON.stringify(manifest,null,2)+"\n",{flag:"wx"});
+      console.log(JSON.stringify(manifest));
+    }else console.log(out);
   }finally{rmSync(dir,{recursive:true,force:true});}
 }catch(e){console.error(e.message);process.exitCode=1;}

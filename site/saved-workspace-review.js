@@ -12,16 +12,17 @@ export function savedWorkspaceReviewBoard(base,doc,footprints,importer){
   if(!project.components.length||project.components.length>100||project.nets.length>200)
     throw Error("Saved workspace DRC requires 1–100 components and at most 200 nets");
   const {parts,registeredCount}=referenceRouteFootprints(base,project,evidence,footprints);
-  const paths=[];
+  const paths=[],expectedViaDrills=[];
   let segments=0,vias=0;
   for(const t of project.routes??[]){
     const copper=routeCopper(project,{parts},t);
     segments+=copper.segments.length;vias+=copper.vias.length;
     if(segments+vias>10000)throw Error("Saved workspace review copper limit exceeded");
     paths.push({net:t.net,...copper});
+    expectedViaDrills.push(...copper.vias.map(({x,y,drill})=>({x,y,drill})));
   }
   // Incomplete connectivity is intentional: independent KiCad DRC must
   // report missing connections, not require a complete graph or auto-fill it.
   return {source:serializeReferenceBoard(project,parts,{paths}),registeredCount,
-    routes:paths.length,segments,vias};
+    routes:paths.length,segments,vias,expectedViaDrills};
 }
