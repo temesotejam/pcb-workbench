@@ -301,6 +301,11 @@ test("terminal contact bounds are conservative under offset and rounded copper",
   assert.equal(run(preview,{...ref,terminals:ref.terminals.map(t=>({...t,uncertaintyY:1}))}).allPositive,false);
   const pill={...preview,previewPads:preview.previewPads.map(p=>({...p,shape:"pill",radius:.5}))};
   assert.equal(run(pill).minimumContactAreaLowerBoundMm2,.5);
+  // A short lead near the rounded toe intersects real copper outside the
+  // old centered cross rectangles. Uncertainty still cannot imply contact.
+  const toe={...ref,terminals:ref.terminals.map(t=>({...t,x:t.x+.94,width:.1,height:.2}))};
+  assert.ok(run(pill,toe).minimumContactAreaLowerBoundMm2>.01);
+  assert.equal(run(pill,{...toe,terminals:toe.terminals.map(t=>({...t,uncertaintyX:2}))}).allPositive,false);
   const rotate={...preview,previewPads:preview.previewPads.map(p=>({...p,x:10-p.y,y:20+p.x,rotation:90}))};
   assert.equal(run(rotate).minimumContactAreaLowerBoundMm2,.5);
   const displaced={...preview,previewPads:preview.previewPads.map((p,i)=>({...p,x:p.x+i*.2}))};
@@ -612,4 +617,32 @@ test("qualified workspace preserves explicit copper only after current catalog a
     await assert.rejects(qualifiedWorkspaceProject(catalog,doc,async()=>[]),/live footprint differs/);
     await assert.rejects(qualifiedWorkspaceProject({...catalog,parts:catalog.parts.filter(p=>p.lcsc!==id)},doc,resolve));
   }
+});
+
+import {roundedContactLowerBound} from "../site/rounded-contact.js";
+test("rounded contact partitions give bounded nonzero overlap outside the old cross",()=>{
+  const f=roundedContactLowerBound;
+  assert.equal(f(2,1,0,1,.5,0,0,0,0),.5);
+  assert.equal(f(2,1,0,1,.5,0,0,1.25,0),.125);
+  assert.equal(f(2,1,.5,1,.5,0,0,0,0),.5);
+  assert.ok(f(1,1,.5,.2,.2,0,0,0,0)>.03999);
+  assert.ok(f(2,1,.5,.1,.2,.94,0,0,0)>.01);
+  assert.equal(f(1,1,.5,.05,.05,.45,.45,0,0),0);
+  assert.equal(f(1,1,.5,.2,.2,0,0,2,0),0);
+  for(const [w,h,r,tw,th,dx,dy,ux,uy] of [[2,1,.5,.4,.3,.65,.12,.08,.06],[1,1,.5,.4,.4,.2,.2,.1,.1],[.6,2,.3,.2,.4,.12,.65,.05,.1],[1.2,.8,.2,.5,.3,.3,.2,.1,.03]]){
+    const bound=f(w,h,r,tw,th,dx,dy,ux,uy);
+    assert.ok(Math.abs(bound-f(h,w,r,th,tw,dy,dx,uy,ux))<1e-12);
+    assert.ok(f(w,h,r,tw,th,dx,dy,ux+.1,uy+.1)<=bound+1e-12);
+    for(const i of [-1,0,1])for(const j of [-1,0,1]){
+      let inside=0;const N=180;
+      for(let a=0;a<N;a++)for(let b=0;b<N;b++){
+        const x=dx+i*ux+tw*((a+.5)/N-.5),y=dy+j*uy+th*((b+.5)/N-.5);
+        const qx=Math.max(0,Math.abs(x)-(w/2-r)),qy=Math.max(0,Math.abs(y)-(h/2-r));
+        if(qx*qx+qy*qy<=r*r)inside++;
+      }
+      assert.ok(bound<=inside*tw*th/(N*N)+.002);
+    }
+  }
+  for(const args of [[1,1,.6,1,1,0,0,0,0],[1,1,0,1,1,0,0,-1,0],[0,1,0,1,1,0,0,0,0]])
+    assert.throws(()=>f(...args),/Invalid rounded contact geometry/);
 });
