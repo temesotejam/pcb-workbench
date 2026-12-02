@@ -18,9 +18,12 @@ async function resolveDocument(data){
   const importer=data?.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
   return resolveWorkspace(baseCatalog,data,importer);
 }
+function validateLocalRouteGeometry(project,fp){
+  for(const t of project.routes??[])if([t.from,t.to].some(p=>fp?.parts?.[project.components.find(c=>c.ref===p.ref)?.lcsc]?.localDraftOnly))routeCopper(project,fp,t);
+}
 function activateWorkspace(next){
   const fp=workspaceEditingFootprints(baseFootprints,next.evidence);
-  for(const t of next.project.routes??[])if([t.from,t.to].some(p=>fp?.parts?.[next.project.components.find(c=>c.ref===p.ref)?.lcsc]?.localDraftOnly))routeCopper(next.project,fp,t);
+  validateLocalRouteGeometry(next.project,fp);
   catalog=next.catalog;evidence=next.evidence;footprints=fp;
   $("part-query").dispatchEvent(new Event("input"));
 }
@@ -34,6 +37,7 @@ function status(message){$("status").textContent=message}
 function setProject(next,message){
   if(recoveryRaw!==null)throw Error("保存データを先にJSON保存し、新規作成またはJSON読込で置換してください");
   validateProject(next,catalog);
+  validateLocalRouteGeometry(next,footprints);
   project=next;
   clearPartAudit();
   clearReferencePlan();
@@ -91,7 +95,7 @@ function renderPinInspector(parent,c,p){
     li.dataset.inspectionPin=row.pin;
     li.dataset.geometryStatus=row.status;
     if(row.status==="unavailable"){li.append("実パッド未取得・不完全");continue}
-    li.append((row.status==="preview-only"?"参考形状・配線/製造不可":"取得済み形状・製造未承認")+
+    li.append((row.status==="preview-only"?(footprints?.parts?.[c.lcsc]?.localDraftOnly?"参考形状・仮配線編集可・製造不可":"参考形状・配線/製造不可"):"取得済み形状・製造未承認")+
       " / 部品内 ("+xy(row.local)+") / PCB ("+xy(row.board)+") / "+
       (row.diameter!==undefined?"φ"+row.diameter.toFixed(3):row.width.toFixed(3)+"×"+row.height.toFixed(3))+" mm / "+row.rotation+"°");
   }
@@ -307,7 +311,7 @@ try{
   $("part-kind").onchange=refreshParts;
   refreshParts();
   project=createProject();let message="新規プロジェクト";
-  try{const stored=localStorage.getItem(key);if(stored){recoveryRaw=stored;const next=await resolveDocument(JSON.parse(stored));project=next.project;activateWorkspace(next);recoveryRaw=null;message="保存済みプロジェクトを復元しました"}}
+  try{const stored=localStorage.getItem(key);if(stored){recoveryRaw=stored;const next=await resolveDocument(JSON.parse(stored));activateWorkspace(next);project=next.project;recoveryRaw=null;message="保存済みプロジェクトを復元しました"}}
   catch(e){message="保存データを復元できません: "+e.message+"。JSON保存で原本を退避し、新規作成または読込で置換してください。既存データは変更していません";}
   $("controls").hidden=false;status(message);render();
 }catch(e){status("初期化失敗: "+e.message)}
