@@ -17,13 +17,17 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def audit_plot_files(paths):
+def audit_plot_files(paths, *, mask_paste=False):
     expected = {"top": r"Copper,L1,Top(?:,[^*]*)?",
                 "bottom": r"Copper,L2,Bot(?:,[^*]*)?",
                 "outline": r"Profile,(?:NP|P)"}
     # KiCad defaults to Protel extensions for these three layers.
     # Still require the independent X2 function; never infer layer from suffix alone.
     protel = {".gtl": "top", ".gbl": "bottom", ".gm1": "outline"}
+    if mask_paste:
+        expected.update({"topMask": r"Soldermask,Top", "bottomMask": r"Soldermask,Bot",
+                         "topPaste": r"Paste,Top"})
+        protel.update({".gts": "topMask", ".gbs": "bottomMask", ".gtp": "topPaste"})
     found = {}
     for p in paths:
         suffix = p.suffix.lower()
@@ -42,7 +46,8 @@ def audit_plot_files(paths):
             raise ValueError("Gerber suffix/function mismatch: " + p.name)
         found[keys[0]] = {"file": p.name, "sha256": sha(p)}
     if set(found) != set(expected):
-        raise ValueError("Incomplete copper/outline Gerber set")
+        raise ValueError("Incomplete copper/outline Gerber set" if not mask_paste else
+                         "Incomplete copper/outline/mask/paste Gerber set")
     return found
 
 
