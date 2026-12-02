@@ -296,3 +296,10 @@
 - v0.5 CLI bridge prototype (superseded by reuse of the user's existing API Gateway / Bridge Server).
 - v0.6 local Bridge discovery, board attachment, DRC and manufacturing export.
 - v0.7 guarded live native patch, source-hash preflight, backup and rollback.
+
+
+### Identifier renames (2026-12-03 JST)
+
+- Independent browser editor: rename a component reference within its existing kind prefix and rename a net without merging it. Existing model validation runs before and after the immutable edit. Update schematic/logical pin references, both route endpoints, route net labels and zone net labels together; preserve component identity, placements, route IDs, waypoints, via dimensions and zone geometry. Existing schema unchanged. Browser controls and AI logical workspace transaction support `{type:"rename-component",ref:"R1",newRef:"R99"}` and `{type:"rename-net",name:"A",newName:"SIGNAL"}`. Duplicate/invalid identifiers fail closed; stale review and transaction data invalidated through existing editor path. The CLI retains its other physical-edit restrictions.
+- Local Node 22 tests on the exact new rename helper (Git blob 37cbc1ded0c55966f7aef956a363a3931643d2ca): 17/17 passed using synthetic inputs; added actual shared-model tests on resistor/resistor and resistor/capacitor designs with routes, vias and a zone, CLI local-evidence test and Chromium persistence/collision regression. Full CI pending; GitHub DNS unavailable in local runtime, Bun and KiCad absent. No changed production gates or order approval.
+- Separate branch from main while PR #103 remains unmerged with no workflow runs returned at initial check. Next: inspect both CI results; retain focus on actual mask/paste process settings, silk, assembly output, hosted manufacturing and multilayer rather than further review-only flags.
