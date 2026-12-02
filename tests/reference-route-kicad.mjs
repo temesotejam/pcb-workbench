@@ -6,7 +6,10 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {searchResults,partReviewRequest} from "../site/live-part-search.js";
 import {routeEndpoint} from "../site/route-geometry.js";
-import {webcrypto} from "node:crypto";
+import {webcrypto,createHash} from "node:crypto";
+import {adoptWorkspaceRoutePlan} from "../site/reference-route-preview.js";
+import {importReviewedPart} from "../library/reviewed-part-import.js";
+import {savedWorkspaceReviewBoard} from "../site/saved-workspace-review.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle} from "../site/reference-drc-preview.js";
 
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
@@ -87,6 +90,38 @@ try{
     assert.equal(result.drc.unconnected_items.length,0,JSON.stringify(result.drc.unconnected_items));
     assert.deepEqual(result.drc.violations.filter(v=>physical.has(v.type)),[],JSON.stringify(result.drc.violations));
     console.log(JSON.stringify({mixed,multi,kicadVersion:result.kicadVersion,findings:result.findings,types:result.drc.violations.map(v=>v.type)}));
+    // DRC must examine the persisted, editable geometry rather than the old plan.
+    const opted={...doc,evidence:[{request,candidate,preview,editableDraft:true}]};
+    writeFileSync(wp,JSON.stringify(opted));
+    const optedPlan=invoke("bun",["run","scripts/workspace-reference-route.mjs",cp,wp,...(mixed?[fpp]:[])]);
+    const adopted=await adoptWorkspaceRoutePlan(base,opted,optedPlan,webcrypto,mixed?fp:undefined,importReviewedPart);
+    const savedPath=join(dir,"adopted.json");
+    const savedRun=d=>{
+      writeFileSync(savedPath,JSON.stringify(d));
+      return invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace",cp,savedPath,...(mixed?[fpp]:[])]);
+    };
+    const saved=savedRun(adopted),sha=value=>createHash("sha256").update(value).digest("hex");
+    assert.equal(saved.format,"pcbwb-saved-workspace-drc-report");
+    assert.equal(saved.scope,"untrusted-saved-copper-geometry-only");
+    assert.equal(saved.workspaceSha256,sha(JSON.stringify(adopted)));
+    assert.equal(saved.catalogSha256,sha(JSON.stringify(base)));
+    if(mixed)assert.equal(saved.registeredFootprintsSha256,sha(JSON.stringify(fp)));
+    assert.equal(saved.routes,adopted.project.routes.length);
+    assert.equal(saved.segments,optedPlan.paths.reduce((n,p)=>n+p.segments.length,0));
+    assert.equal(saved.vias,optedPlan.paths.reduce((n,p)=>n+p.vias.length,0));
+    assert.equal(saved.orderReady,false);
+    assert.equal(saved.geometryReviewed,false);
+    assert.equal(saved.drc.unconnected_items.length,0);
+    assert.deepEqual(saved.drc.violations.filter(v=>physical.has(v.type)),[]);
+    const deleted=structuredClone(adopted);deleted.project.routes=[];
+    const missing=savedRun(deleted);
+    assert.equal(missing.routes,0);
+    assert.notEqual(missing.workspaceSha256,saved.workspaceSha256);
+    assert.notEqual(missing.boardSha256,saved.boardSha256);
+    assert.ok(missing.drc.unconnected_items.length>0,JSON.stringify(missing.drc));
+    assert.throws(()=>savedWorkspaceReviewBoard(base,{...adopted,project:{...adopted.project,zones:[{}]}},mixed?fp:undefined,importReviewedPart));
+    console.log(JSON.stringify({scenario,savedRoutes:saved.routes,missingAfterDelete:missing.drc.unconnected_items.length}));
+    writeFileSync(wp,JSON.stringify(doc));
     if(!mixed){
       const bad=structuredClone(plan),path=bad.paths.find(p=>p.net==="LINK");
       const target=routeEndpoint(project,{parts:{C5423:{pads}}},project.nets[1].pins[0]);
