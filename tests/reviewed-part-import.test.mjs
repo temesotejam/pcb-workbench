@@ -466,6 +466,7 @@ test("multi-terminal reference tree retains complete net coverage and rejects cy
 });
 
 import {routeCopper} from "../site/route-geometry.js";
+import {savedWorkspaceReviewBoard} from "../site/saved-workspace-review.js";
 
 test("registered route plans become atomic editable drafts without qualifying local parts",async()=>{
   const base={version:1,parts:[{lcsc:"C17414",kind:"resistor"}]};
@@ -538,4 +539,14 @@ test("explicit local draft copper persists without catalog or fabrication promot
   assert.equal(updated.routes[0].width,.3);
   assert.equal(applyEdit(updated,{type:"remove-route",id:"T1"},catalog).routes.length,0);
   assert.equal(project.routes[0].width,.2);
+  const original=savedWorkspaceReviewBoard(base,doc,undefined,importReviewedPart);
+  const changed=savedWorkspaceReviewBoard(base,workspaceDocument(updated,evidence),undefined,importReviewedPart);
+  assert.equal(original.routes,1);
+  assert.equal(original.segments,1);
+  assert.equal(changed.segments,2);
+  assert.notEqual(changed.source,original.source);
+  const removed=savedWorkspaceReviewBoard(base,workspaceDocument(applyEdit(updated,{type:"remove-route",id:"T1"},catalog),evidence),undefined,importReviewedPart);
+  assert.equal(removed.routes,0);
+  assert.equal(removed.segments,0);
+  assert.ok(!removed.source.includes("(segment "));
 });

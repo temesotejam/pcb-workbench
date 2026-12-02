@@ -1,0 +1,27 @@
+// Reconstruct the *stored* editable copper, never a detached routing proposal.
+// No fill engine: refuse zones rather than silently omit them. All outputs
+// are untrusted geometry diagnostics, not manufacturing approval.
+import {resolveWorkspace,referenceRouteFootprints} from "./draft-workspace.js";
+import {routeCopper} from "./route-geometry.js";
+import {serializeReferenceBoard} from "./reference-review-board.js";
+
+export function savedWorkspaceReviewBoard(base,doc,footprints,importer){
+  if(base?.version!==1||!Array.isArray(base.parts))throw Error("Invalid base catalog");
+  const {project,evidence}=resolveWorkspace(base,doc,importer);
+  if(project.zones?.length)throw Error("Saved workspace DRC does not support copper zones");
+  if(!project.components.length||project.components.length>100||project.nets.length>200)
+    throw Error("Saved workspace DRC requires 1–100 components and at most 200 nets");
+  const {parts,registeredCount}=referenceRouteFootprints(base,project,evidence,footprints);
+  const paths=[];
+  let segments=0,vias=0;
+  for(const t of project.routes??[]){
+    const copper=routeCopper(project,{parts},t);
+    segments+=copper.segments.length;vias+=copper.vias.length;
+    if(segments+vias>10000)throw Error("Saved workspace review copper limit exceeded");
+    paths.push({net:t.net,...copper});
+  }
+  // Incomplete connectivity is intentional: independent KiCad DRC must
+  // report missing connections, not require a complete graph or auto-fill it.
+  return {source:serializeReferenceBoard(project,parts,{paths}),registeredCount,
+    routes:paths.length,segments,vias};
+}
