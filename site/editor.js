@@ -443,6 +443,12 @@ $("part-audit-form").onsubmit=async e=>{
       if(row.terminalContact){
         el("div","端子接触面積の保守的下限: "+row.terminalContact.minimumContactAreaLowerBoundMm2.toFixed(6)+" mm²（実装適合性判定ではない）",cell);
         for(const p of row.terminalContact.rows.filter(p=>p.minimumContactAreaLowerBoundMm2===0))el("div","Pin "+p.pin+": 正の接触面積を保証できない",cell);
+        const isolation=row.terminalContact.isolation;
+        if(!isolation)el("div","端子外形の最大寸法未入力：他パッドとの接触可能性は未評価",cell);
+        else {
+          el("div","他パッド接触候補: "+isolation.possibleContacts.length+" 件（申告された外形・外接矩形の比較のみ）",cell);
+          for(const p of isolation.possibleContacts)el("div","端子 "+p.terminalPin+" → 他パッド "+p.padPin+": 接触可能性を除外できない",cell);
+        }
       }
     }
     message.textContent=(result.rows.length?(result.allNominalMatch?"全ローカル部品の公称値一致":"差異または資料不足あり"):"ローカル部品なし")+" · 出典未認証・配線/製造承認ではありません";

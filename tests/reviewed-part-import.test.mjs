@@ -243,6 +243,15 @@ test("combined workspace audit binds exact evidence and reports missing and mism
     terminals:landReference.pads.map(({rotation,...p})=>({...p,width:.1,height:.1,uncertaintyX:0,uncertaintyY:0}))};
   const withContact={...bundle,parts:[{...entry,terminalContact}]};
   assert.equal(auditWorkspaceParts(base,doc,withContact).rows[0].terminalContact.allPositive,true);
+  const outer=structuredClone(withContact),ot=outer.parts[0].terminalContact;
+  ot.version=2;ot.terminals=ot.terminals.map(t=>({...t,maxWidth:.1,maxHeight:.1}));
+  assert.deepEqual(auditWorkspaceParts(base,doc,outer).rows[0].terminalContact.isolation.possibleContacts,[]);
+  const risky=structuredClone(outer);risky.parts[0].terminalContact.terminals[0].maxWidth=20;
+  risky.parts[0].terminalContact.terminals[0].maxHeight=20;
+  const riskReport=auditWorkspaceParts(base,doc,risky);
+  assert.equal(riskReport.rows[0].terminalContact.allPositive,true);
+  assert.deepEqual(riskReport.rows[0].differences,["foreign-pad-contact-possible"]);
+  assert.equal(riskReport.allNominalMatch,false);assert.equal(riskReport.orderReady,false);
   const contactBad=structuredClone(withContact);
   contactBad.parts[0].terminalContact.terminals[0].uncertaintyX=10;
   assert.deepEqual(auditWorkspaceParts(base,doc,contactBad).rows[0].differences,["terminal-contact-not-established"]);
@@ -301,8 +310,27 @@ test("terminal contact bounds are conservative under offset and rounded copper",
   assert.equal(run(preview,{...ref,terminals:ref.terminals.map(t=>({...t,uncertaintyY:1}))}).allPositive,false);
   const pill={...preview,previewPads:preview.previewPads.map(p=>({...p,shape:"pill",radius:.5}))};
   assert.equal(run(pill).minimumContactAreaLowerBoundMm2,.5);
+  // A short lead near the rounded toe intersects real copper outside the
+  // old centered cross rectangles. Uncertainty still cannot imply contact.
+  const toe={...ref,terminals:ref.terminals.map(t=>({...t,x:t.x+.94,width:.1,height:.2}))};
+  assert.ok(run(pill,toe).minimumContactAreaLowerBoundMm2>.01);
+  assert.equal(run(pill,{...toe,terminals:toe.terminals.map(t=>({...t,uncertaintyX:2}))}).allPositive,false);
   const rotate={...preview,previewPads:preview.previewPads.map(p=>({...p,x:10-p.y,y:20+p.x,rotation:90}))};
   assert.equal(run(rotate).minimumContactAreaLowerBoundMm2,.5);
+  assert.equal(run().isolation,null);
+  const v2={...ref,version:2,terminals:ref.terminals.map(t=>({...t,maxWidth:1.5,maxHeight:.8}))};
+  assert.deepEqual(run(pill,v2).isolation.possibleContacts,[]);
+  assert.deepEqual(run(rotate,v2).isolation,run(pill,v2).isolation);
+  const wide={...v2,terminals:v2.terminals.map((t,i)=>i===0?{...t,maxWidth:6}:t)};
+  assert.deepEqual(run(pill,wide).isolation.possibleContacts,[{terminalPin:"1",padPin:"2"}]);
+  assert.equal(run(pill,wide).allPositive,true);
+  assert.deepEqual(run(rotate,wide).isolation,run(pill,wide).isolation);
+  const small={...v2,terminals:v2.terminals.map(t=>({...t,maxWidth:.1}))};
+  assert.throws(()=>run(pill,small),/invalid terminal rectangle/);
+  assert.throws(()=>run(pill,{...v2,version:1}),/invalid terminal rectangle/);
+  assert.throws(()=>run(pill,{...ref,version:2}),/invalid terminal rectangle/);
+  assert.equal(run(pill,v2).sourceAuthenticated,false);
+  assert.equal(run(pill,v2).orderReady,false);
   const displaced={...preview,previewPads:preview.previewPads.map((p,i)=>({...p,x:p.x+i*.2}))};
   assert.throws(()=>run(displaced),/datum mismatch/);
   for(const invalid of [{...ref,orderReady:true},{...ref,package:"other"},
@@ -612,4 +640,32 @@ test("qualified workspace preserves explicit copper only after current catalog a
     await assert.rejects(qualifiedWorkspaceProject(catalog,doc,async()=>[]),/live footprint differs/);
     await assert.rejects(qualifiedWorkspaceProject({...catalog,parts:catalog.parts.filter(p=>p.lcsc!==id)},doc,resolve));
   }
+});
+
+import {roundedContactLowerBound} from "../site/rounded-contact.js";
+test("rounded contact partitions give bounded nonzero overlap outside the old cross",()=>{
+  const f=roundedContactLowerBound;
+  assert.equal(f(2,1,0,1,.5,0,0,0,0),.5);
+  assert.equal(f(2,1,0,1,.5,0,0,1.25,0),.125);
+  assert.equal(f(2,1,.5,1,.5,0,0,0,0),.5);
+  assert.ok(f(1,1,.5,.2,.2,0,0,0,0)>.03999);
+  assert.ok(f(2,1,.5,.1,.2,.94,0,0,0)>.01);
+  assert.equal(f(1,1,.5,.05,.05,.45,.45,0,0),0);
+  assert.equal(f(1,1,.5,.2,.2,0,0,2,0),0);
+  for(const [w,h,r,tw,th,dx,dy,ux,uy] of [[2,1,.5,.4,.3,.65,.12,.08,.06],[1,1,.5,.4,.4,.2,.2,.1,.1],[.6,2,.3,.2,.4,.12,.65,.05,.1],[1.2,.8,.2,.5,.3,.3,.2,.1,.03]]){
+    const bound=f(w,h,r,tw,th,dx,dy,ux,uy);
+    assert.ok(Math.abs(bound-f(h,w,r,th,tw,dy,dx,uy,ux))<1e-12);
+    assert.ok(f(w,h,r,tw,th,dx,dy,ux+.1,uy+.1)<=bound+1e-12);
+    for(const i of [-1,0,1])for(const j of [-1,0,1]){
+      let inside=0;const N=180;
+      for(let a=0;a<N;a++)for(let b=0;b<N;b++){
+        const x=dx+i*ux+tw*((a+.5)/N-.5),y=dy+j*uy+th*((b+.5)/N-.5);
+        const qx=Math.max(0,Math.abs(x)-(w/2-r)),qy=Math.max(0,Math.abs(y)-(h/2-r));
+        if(qx*qx+qy*qy<=r*r)inside++;
+      }
+      assert.ok(bound<=inside*tw*th/(N*N)+.002);
+    }
+  }
+  for(const args of [[1,1,.6,1,1,0,0,0,0],[1,1,0,1,1,0,0,-1,0],[0,1,0,1,1,0,0,0,0]])
+    assert.throws(()=>f(...args),/Invalid rounded contact geometry/);
 });
