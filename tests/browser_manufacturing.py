@@ -115,6 +115,37 @@ def run():
                     expect(button).to_be_enabled()
                     print("Live Chromium manufacturing download verified:", project["name"], flush=True)
 
+                # Exercise the same authenticated service with historical workspace
+                # bytes directly (AI/API path); never send evidence to a third party.
+                ic_manual = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-ic-manual-coupons.mjs")], cwd=ROOT))
+                capability = context.request.get(origin + API)
+                assert capability.ok and capability.json()["qualifiedWorkspace"] is True
+                for coupon in (manual[0]["project"], ic_manual[0]["project"]):
+                    path = Path(directory) / "workspace-project.json"
+                    path.write_text(json.dumps(coupon), encoding="utf-8")
+                    source = subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-workspace-coupon.mjs"), str(path)], cwd=ROOT)
+                    response = context.request.post(origin + API, data=source,
+                        headers={"Origin":origin,"Content-Type":"application/json"}, timeout=390000)
+                    assert response.ok, response.text() if not response.ok else ""
+                    body = response.body()
+                    assert response.headers["x-pcbwb-source-sha256"] == hashlib.sha256(source).hexdigest()
+                    assert response.headers["x-pcbwb-bundle-sha256"] == hashlib.sha256(body).hexdigest()
+                    target = Path(directory) / "workspace-result.zip"
+                    target.write_bytes(body)
+                    with zipfile.ZipFile(target) as archive:
+                        assert archive.testzip() is None
+                        assert set(archive.namelist()) == set(FILES) | {"source-project.json","source-workspace.json","source-sha256.txt"}
+                        assert archive.read("source-workspace.json") == source
+                        assert json.loads(archive.read("source-project.json")) == coupon
+                        assert archive.read("source-sha256.txt").decode().strip() == hashlib.sha256(source).hexdigest()
+                        assert json.loads(archive.read("validation.json"))["orderReady"] is False
+                    bad = json.loads(source)
+                    bad["evidence"][0]["preview"]["previewPads"][0]["x"] += .1
+                    rejected = context.request.post(origin + API, data=json.dumps(bad),
+                        headers={"Origin":origin,"Content-Type":"application/json"}, timeout=390000)
+                    assert rejected.status == 422 and rejected.json()["orderReady"] is False
+                    print("Live authenticated workspace API verified:", coupon["name"], flush=True)
+
                 # Empty model is valid as a draft, not as a manufactured board.
                 page.locator("#new").click()
                 button.click()
