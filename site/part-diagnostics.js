@@ -2,6 +2,7 @@
 import {documentedPinFunctions} from "./pin-functions.js";
 import {resolveWorkspace} from "./draft-workspace.js";
 import {roundedContactLowerBound} from "./rounded-contact.js";
+import {possibleForeignPadContacts} from "./terminal-isolation.js";
 
 export function auditLandPattern(preview,reference){
   const fail=msg=>{throw Error("Land pattern audit: "+msg)};
@@ -100,36 +101,44 @@ export function auditTerminalContact(preview,landReference,reference){
   if(alignment.maxCenterErrorMm>alignment.comparisonToleranceMm)fail("land datum mismatch");
   const finite=n=>Number.isFinite(n)&&Math.abs(n)<=100;
   if(!reference||Object.keys(reference).sort().join(",")!=="drawing,format,lcsc,manufacturerPart,package,source,terminals,units,version"||
-    reference.format!=="pcbwb-terminal-contact-reference"||reference.version!==1||reference.units!=="mm"||
+    reference.format!=="pcbwb-terminal-contact-reference"||![1,2].includes(reference.version)||reference.units!=="mm"||
     !["lcsc","manufacturerPart","package"].every(k=>reference[k]===landReference[k])||
     typeof reference.source!=="string"||!/^https:\/\/[^\s]+$/.test(reference.source)||
     typeof reference.drawing!=="string"||!reference.drawing.trim()||
     !Array.isArray(reference.terminals)||reference.terminals.length!==preview.pinCount)fail("invalid terminal reference");
+  // v2 explicitly supplies outer bounds sharing the minimum rectangle datum and offsets.
+  const outer=reference.version===2;
   const byPin=new Map();
   for(const t of reference.terminals){
-    if(!t||Object.keys(t).sort().join(",")!=="height,pin,uncertaintyX,uncertaintyY,width,x,y"||
+    if(!t||Object.keys(t).sort().join(",")!==(outer?"height,maxHeight,maxWidth,pin,uncertaintyX,uncertaintyY,width,x,y":"height,pin,uncertaintyX,uncertaintyY,width,x,y")||
       !landReference.pads.some(p=>p.pin===t.pin)||byPin.has(t.pin)||
       !["x","y","width","height","uncertaintyX","uncertaintyY"].every(k=>finite(t[k]))||
-      t.width<=0||t.height<=0||t.uncertaintyX<0||t.uncertaintyY<0)fail("invalid terminal rectangle");
+      t.width<=0||t.height<=0||t.uncertaintyX<0||t.uncertaintyY<0||
+      (outer&&(!finite(t.maxWidth)||!finite(t.maxHeight)||t.maxWidth<t.width||t.maxHeight<t.height)))fail("invalid terminal rectangle");
     byPin.set(t.pin,t);
   }
   const centroid=ps=>["x","y"].map(k=>ps.reduce((s,p)=>s+p[k],0)/ps.length);
   const [ax,ay]=centroid(preview.previewPads),[bx,by]=centroid(landReference.pads);
   const k=alignment.rotationDegrees/90;
 
-  const rows=preview.previewPads.map(p=>{
-    const t=byPin.get(p.pin),dx=p.x-ax,dy=p.y-ay;
+  const aligned=preview.previewPads.map(p=>{
+    const dx=p.x-ax,dy=p.y-ay;
     const [x,y]=[[dx,dy],[-dy,dx],[-dx,-dy],[dy,-dx]][k];
     const swap=((Math.round(p.rotation/90)+k)%2+2)%2;
     const [w,h]=swap?[p.height,p.width]:[p.width,p.height];
-    const radius=p.shape==="pill"?p.radius:0;
-    const area=roundedContactLowerBound(w,h,radius,t.width,t.height,x-(t.x-bx),y-(t.y-by),t.uncertaintyX,t.uncertaintyY);
+    return {pin:p.pin,x,y,width:w,height:h,radius:p.shape==="pill"?p.radius:0};
+  });
+  const rows=aligned.map(p=>{
+    const t=byPin.get(p.pin);
+    const area=roundedContactLowerBound(p.width,p.height,p.radius,t.width,t.height,p.x-(t.x-bx),p.y-(t.y-by),t.uncertaintyX,t.uncertaintyY);
     return {pin:p.pin,minimumContactAreaLowerBoundMm2:area};
   });
+  const isolation=outer?{scope:"asserted-outer-terminal-vs-copper-bounding-box-only",
+    possibleContacts:possibleForeignPadContacts(aligned,reference.terminals.map(t=>({...t,x:t.x-bx,y:t.y-by})))}:null;
   return {format:"pcbwb-terminal-contact-diagnostic",version:1,lcsc:reference.lcsc,
     source:reference.source,drawing:reference.drawing,rows,
     minimumContactAreaLowerBoundMm2:Math.min(...rows.map(p=>p.minimumContactAreaLowerBoundMm2)),
-    allPositive:rows.every(p=>p.minimumContactAreaLowerBoundMm2>0),
+    allPositive:rows.every(p=>p.minimumContactAreaLowerBoundMm2>0),isolation,
     scope:"rectangular-minimum-contact-lower-bound-only",sourceAuthenticated:false,geometryReviewed:false,orderReady:false};
 }
 
@@ -165,6 +174,7 @@ export function inspectWorkspaceParts(base,data,references,importer){
     if(!e.preview)missing.push("footprint-preview");
     const differences=[];
     if(terminalContact&&!terminalContact.allPositive)differences.push("terminal-contact-not-established");
+    if(terminalContact?.isolation?.possibleContacts.length)differences.push("foreign-pad-contact-possible");
     if(pinout&&!pinout.allMatch)differences.push("pinout");
     if(landPattern&&!landPattern.withinExampleTolerance)differences.push("nominal-land-pattern");
     return {lcsc,manufacturerPart:part.manufacturerPart,
