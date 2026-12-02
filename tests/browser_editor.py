@@ -29,7 +29,13 @@ def run():
             page = context.new_page()
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
-            page.on("dialog", lambda dialog: dialog.accept())
+            dialog_policy = {"accept": True}
+            def handle_dialog(dialog):
+                if dialog_policy["accept"]:
+                    dialog.accept()
+                else:
+                    dialog.dismiss()
+            page.on("dialog", handle_dialog)
             page.goto(f"http://127.0.0.1:{server.server_port}/editor.html")
             expect(page.locator("#controls")).to_be_visible()
 
@@ -881,10 +887,12 @@ def run():
             merge_target = page.get_by_label("A 統合先", exact=True)
             merge_target.select_option("B")
             merge_button = merge_target.locator("..").get_by_role("button", name="ネット統合")
-            page.once("dialog", lambda dialog: dialog.dismiss())
-            merge_button.click()
-            assert saved() == with_zone
-            page.once("dialog", lambda dialog: dialog.accept())
+            dialog_policy["accept"] = False
+            try:
+                merge_button.click()
+                assert saved() == with_zone
+            finally:
+                dialog_policy["accept"] = True
             merge_button.click()
             merged = saved()
             assert len(merged["nets"]) == 1 and merged["nets"][0]["name"] == "B"
