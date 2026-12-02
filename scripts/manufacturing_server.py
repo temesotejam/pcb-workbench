@@ -108,9 +108,35 @@ def audit_gerber_archive(path):
         raise Rejected("Invalid Gerber ZIP") from exc
 
 
+def manufacturing_input(source):
+    """Select a fixed CLI mode; the JS engine still validates all evidence."""
+    try:
+        doc = json.loads(source)
+        if not isinstance(doc, dict):
+            raise ValueError()
+        if doc.get("format") == "pcbwb-draft-workspace":
+            if (set(doc) != {"format", "version", "project", "evidence"}
+                    or type(doc["version"]) is not int or doc["version"] != 1
+                    or not isinstance(doc["evidence"], list)
+                    or not 1 <= len(doc["evidence"]) <= 16):
+                raise ValueError()
+            mode, project = "--qualified-workspace-json", doc["project"]
+        else:
+            if "format" in doc or "evidence" in doc or "project" in doc:
+                raise ValueError()
+            mode, project = "--qualified-project-json", doc
+        if (not isinstance(project, dict) or type(project.get("schemaVersion")) is not int
+                or project["schemaVersion"] != 1):
+            raise ValueError()
+        return mode, project
+    except (ValueError, UnicodeError, RecursionError):
+        raise Rejected("Invalid schema-v1 project or workspace JSON")
+
+
 def audit_assembly_delivery(draft, source):
     """Require exact source reference parity in each delivered assembly CSV."""
-    parts = json.loads(source).get("components")
+    _, project = manufacturing_input(source)
+    parts = project.get("components")
     if not isinstance(parts, list) or not parts:
         raise Rejected("Missing source components")
     refs = [part.get("ref") for part in parts if isinstance(part, dict)]
@@ -150,7 +176,13 @@ def bundle(board, source):
     paths = [board / "draft" / name for name in FILES]
     if any(not p.is_file() or p.is_symlink() or not p.stat().st_size for p in paths):
         raise Rejected("Incomplete draft")
-    if sum(p.stat().st_size for p in paths) + len(source) > MAX_RESULT:
+    mode, project = manufacturing_input(source)
+    workspace = mode == "--qualified-workspace-json"
+    project_source = (json.dumps(project, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+                      if workspace else source)
+    if workspace and read_json(board / "imported-project.json") != project:
+        raise Rejected("Converted project differs from submitted workspace")
+    if sum(p.stat().st_size for p in paths) + len(source) + (len(project_source) if workspace else 0) > MAX_RESULT:
         raise Rejected("Draft exceeds size limit")
     audit_gerber_archive(board / "draft" / "Gerber.zip")
     audit_assembly_delivery(board / "draft", source)
@@ -158,18 +190,15 @@ def bundle(board, source):
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in paths:
             archive.write(path, path.name)
-        archive.writestr("source-project.json", source)
+        archive.writestr("source-project.json", project_source)
+        if workspace:
+            archive.writestr("source-workspace.json", source)
         archive.writestr("source-sha256.txt", hashlib.sha256(source).hexdigest() + "\n")
     return output.getvalue()
 
 
 def manufacture(source):
-    try:
-        project = json.loads(source)
-        if not isinstance(project, dict) or project.get("schemaVersion") != 1:
-            raise ValueError()
-    except (ValueError, UnicodeError, RecursionError):
-        raise Rejected("Invalid schema-v1 JSON")
+    mode, _ = manufacturing_input(source)
     with tempfile.TemporaryDirectory(prefix="pcbwb-job-") as directory:
         work = Path(directory)
         input_path = work / "input.json"
@@ -181,7 +210,7 @@ def manufacture(source):
         # A browser request explicitly asks for a review-only build. The same
         # exact catalog allowlist, manual two-layer and audited automatic mixed checks as the qualified CLI apply;
         # ordinary passive/manual/zone builds retain the existing routing policy.
-        if run_stage(["bun", "run", str(ROOT / "scripts/build.tsx"), "--qualified-project-json", str(input_path)],
+        if run_stage(["bun", "run", str(ROOT / "scripts/build.tsx"), mode, str(input_path)],
                      ROOT, env):
             detail = stage_diagnostic(board / "project.json", "errors", work)
             raise Rejected("Design conversion failed (unsupported or incomplete design)" + (": " + detail if detail else ""))
@@ -260,14 +289,14 @@ def make_handler(origin, static, runner=manufacture, password=None):
             if not self.authorized():
                 return
             if self.path == API:
-                return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false}')
+                return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
             return super().do_GET()
 
         def do_HEAD(self):
             if not self.authorized():
                 return
             if self.path == API:
-                return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false}')
+                return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
             return super().do_HEAD()
 
         def do_POST(self):
