@@ -565,23 +565,43 @@ $("export-netlist").onclick=()=>{
     status("論理ネットリストを保存しました（ERC/DRC・製造未検証）");
   }catch(e){status("ネットリスト保存失敗: "+e.message)}
 };
-$("manufacture").onclick=async()=>{
-  const button=$("manufacture"), report=$("manufacture-status");
-  if(!project||button.disabled)return;
-  if(recoveryRaw!==null||project.components.some(c=>evidence.some(e=>e.candidate.lcsc===c.lcsc))){report.textContent="取得不可: ローカル論理設計用部品または未復元データが含まれています";return;}
-  const snapshot=JSON.stringify(project);
-  button.disabled=true;report.textContent="製造サービスを確認中…";
+// Historical files are submitted without importing into (or replacing) the
+// active editor: their former local IDs may now be in the registered catalog.
+$("manufacture").onclick=()=>{
+  if(!project||$("manufacture").disabled)return;
+  if(recoveryRaw!==null||project.components.some(c=>evidence.some(e=>e.candidate.lcsc===c.lcsc))){$("manufacture-status").textContent="取得不可: ローカル論理設計用部品または未復元データが含まれています";return;}
+  return manufactureSnapshot(JSON.stringify(project),false);
+};
+$("manufacture-workspace-submit").onclick=()=>{
+  const file=$("manufacture-workspace-file").files[0];
+  if(!file){$("manufacture-status").textContent="取得不可: 保存済みワークスペースJSONを選択してください";return;}
+  return manufactureSnapshot(file,true);
+};
+async function manufactureSnapshot(snapshot,historical){
+  const button=$("manufacture"), upload=$("manufacture-workspace-submit"), input=$("manufacture-workspace-file"), report=$("manufacture-status");
+  if(button.disabled||upload.disabled)return;
+  button.disabled=upload.disabled=input.disabled=true;
+  report.textContent="製造サービスを確認中…";
   try{
     if(!globalThis.crypto?.subtle)throw Error("製造ZIPの照合にはHTTPSまたはlocalhostが必要です");
     const sha256=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
-    const sourceHash=await sha256(new TextEncoder().encode(snapshot));
+    let source;
+    if(historical){
+      if(!snapshot.size||snapshot.size>2000000)throw Error("ワークスペースJSONは1～2000000バイトにしてください");
+      source=new Uint8Array(await snapshot.arrayBuffer());
+      if(source.length!==snapshot.size)throw Error("ワークスペースの読込サイズが一致しません");
+      const doc=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(source));
+      if(doc?.format!=="pcbwb-draft-workspace"||doc.version!==1||!doc.project||!Array.isArray(doc.evidence)||!doc.evidence.length)throw Error("保存済みワークスペース形式が必要です");
+    }else source=new TextEncoder().encode(snapshot);
+    const sourceHash=await sha256(source);
     const endpoint=new URL("/api/manufacture",location.origin);
     const probe=await fetch(endpoint,{cache:"no-store",redirect:"error"});
     if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("製造サービス未接続（GitHub Pages単体では利用不可）");
     const info=await probe.json();
     if(info.service!=="pcbwb-manufacturing-v1"||info.orderReady!==false)throw Error("未対応の製造サービス");
-    report.textContent="独立検証中…（登録済み多ピン候補：自動配線、手動両面配線、未配線2端子ネットの両面自動補完。銅箔ゾーンは未対応）";
-    const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:snapshot,cache:"no-store",redirect:"error"});
+    if(historical&&info.qualifiedWorkspace!==true)throw Error("保存済みワークスペース対応の製造サービスが必要です");
+    report.textContent=historical?"独立検証中…（保存済み配線・部品の再照合。未適格部品、未完配線、銅箔ゾーンは拒否）":"独立検証中…（登録済み設計）";
+    const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
     if(!response.ok){
       let message="製造検証失敗 (HTTP "+response.status+")";
       if(response.headers.get("content-type")?.includes("application/json"))message=(await response.json()).error||message;
@@ -604,10 +624,10 @@ $("manufacture").onclick=async()=>{
     if(size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||await sha256(bytes)!==bundleHash)throw Error("製造ZIPの内容が一致しません");
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=el("a",null,document.body);
     a.href=url;a.download="PCBWB-DRAFT-DO-NOT-ORDER.zip";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    report.textContent="レビュー用ZIP取得（発注不可）"+(snapshot!==JSON.stringify(project)?"。クリック時点の設計です。現在の編集内容とは異なります。":"");
+    report.textContent="レビュー用ZIP取得（発注不可）"+(historical?"。選択した保存済みワークスペースです。現在の設計は変更していません。":snapshot!==JSON.stringify(project)?"。クリック時点の設計です。現在の編集内容とは異なります。":"");
   }catch(e){report.textContent="取得不可: "+e.message}
-  finally{button.disabled=false}
-};
+  finally{button.disabled=upload.disabled=input.disabled=false}
+}
 let importEpoch=0;
 $("import").onchange=async e=>{
   const file=e.target.files[0];if(!file)return;
