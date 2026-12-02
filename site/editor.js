@@ -526,7 +526,6 @@ $("reference-route-adopt").onclick=async()=>{
   const button=$("reference-route-adopt"),epoch=referencePlanEpoch,plan=referencePlan,before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints;
   button.disabled=true;
   try{
-    const settings=savedReviewSettings();
     const doc=JSON.parse(before);
     const importer=doc.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
     const next=await adoptWorkspaceRoutePlan(base,doc,plan,globalThis.crypto,fp,importer);
@@ -604,6 +603,8 @@ $("saved-review-board-export").onclick=async()=>{
   try{
     const doc=JSON.parse(before);
     const importer=doc.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
+    if(epoch!==savedDrcEpoch||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
+    const settings=savedReviewSettings();
     const review=savedWorkspaceReviewBoard(base,doc,fp,importer,settings);
     if(epoch!==savedDrcEpoch||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
     if(new TextEncoder().encode(review.source).length>4*1024*1024)throw Error("参考基板は4 MiB以下にしてください");
