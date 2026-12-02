@@ -538,6 +538,33 @@ def run():
             expect(page.locator("#routes")).to_contain_text("U1:4")
             expect(page.locator("#routes")).to_contain_text("U2:2")
             assert saved() == ic_project
+            # Explicit import migrates historical local identities only after
+            # exact pad/identity parity with the published registered snapshot.
+            mos = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs")], cwd=ROOT))[0]["project"]
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "migration-project.json"
+                workspace_path = Path(directory) / "migration-workspace.json"
+                for coupon in (ic_project, mos):
+                    path.write_text(json.dumps(coupon), encoding="utf-8")
+                    source = subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-workspace-coupon.mjs"), str(path)], cwd=ROOT)
+                    workspace_path.write_bytes(source)
+                    page.locator("#import").set_input_files(workspace_path)
+                    expect(page.locator("#status")).to_contain_text("登録部品へ移行しました")
+                    assert saved() == coupon
+                    assert workspace_path.read_bytes() == source
+                    page.reload()
+                    expect(page.locator("#status")).to_contain_text("保存済みプロジェクトを復元しました")
+                    assert saved() == coupon
+                    bad = json.loads(source)
+                    bad["evidence"][0]["preview"]["previewPads"][0]["x"] += .1
+                    workspace_path.write_text(json.dumps(bad), encoding="utf-8")
+                    page.locator("#import").set_input_files(workspace_path)
+                    expect(page.locator("#status")).to_contain_text("registered footprint differs")
+                    assert saved() == coupon
+                path.write_text(json.dumps(ic_project), encoding="utf-8")
+                page.locator("#import").set_input_files(path)
+                expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
+                assert saved() == ic_project
             expect(page.locator("#diagnostics")).to_contain_text("部分配線ネット・全自動配線時のゾーン・発注は不可")
             page.locator("#new").click()
             assert saved()["components"] == []
