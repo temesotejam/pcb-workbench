@@ -2,7 +2,7 @@ import {pinDisplay} from "./pin-functions.js";
 import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks} from "./editor-geometry.js";
 import {padPoint,pcbPadLinks,completePinPads} from "./footprint-preview.js";
 import {routeCopper,beginRouteDraft,appendRouteWaypoint,finishRouteDraft,snapRoutePoint,routeDraftCopper} from "./route-geometry.js";
-import {designPartSpec,canDraftRoute} from "./project-model.js";
+import {designPartSpec,canEditDraftRoute} from "./project-model.js";
 const NS="http://www.w3.org/2000/svg";
 function node(tag,attrs,parent,content){
   const e=document.createElementNS(NS,tag);
@@ -16,7 +16,7 @@ function label(parent,x,y,text,size=1.4,anchor="middle"){
 }
 function transform(p){const {x,y}=modelToSvg(p);return "translate("+x+" "+y+")"}
 function short(s){return s.length>14?s.slice(0,13)+"…":s}
-function drawComponent(parent,c,p,view,netNames,footprint){
+function drawComponent(parent,c,p,view,netNames,footprint,catalog){
   const pos=c[view],g=node("g",{transform:transform(pos),"data-ref":c.ref,tabindex:0,role:"button","aria-label":c.ref+" "+p.value+" "+view+" placement"},parent);
   node("title",{},g,c.ref+" / "+p.lcsc+" / "+p.value);
   const body=node("g",{transform:"rotate("+(-pos.rotation)+")"},g);
@@ -39,8 +39,8 @@ function drawComponent(parent,c,p,view,netNames,footprint){
     }else{
       // Only explicitly qualified draft parts may use real pad route targets.
       // No nominal package body or guessed land pattern.
-      const routable=canDraftRoute(p);
-      const pads=completePinPads(routable?footprint?.pads:footprint?.previewPads,spec.pins,!routable);
+      const routable=canEditDraftRoute(p,catalog);
+      const pads=completePinPads(routable?footprint?.pads:footprint?.previewPads,spec.pins,!routable||Boolean(footprint?.localDraftOnly));
       if(pads){
         for(const pad of pads){
           const attrs={fill:routable?"#d3a552":"#a98a56",stroke:"#ffe0a0","stroke-width":.06,...(routable?{"data-pad":pad.pin,tabindex:0,role:"button","aria-label":c.ref+" pad "+pad.pin+" "+netNames[Number(pad.pin)-1]}:{"data-preview-pad":pad.pin})};
@@ -280,7 +280,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
         }catch{/* unavailable route is reported in the route table */}
       }
       const byRef=new Map(project.components.map(c=>[c.ref,c]));
-      const previewPins=new Map(project.components.flatMap(c=>!canDraftRoute(catalog.parts.find(p=>p.lcsc===c.lcsc))?[[c.ref,pinsByRef.get(c.ref)]]:[]));
+      const previewPins=new Map(project.components.flatMap(c=>!canEditDraftRoute(catalog.parts.find(p=>p.lcsc===c.lcsc),catalog)?[[c.ref,pinsByRef.get(c.ref)]]:[]));
       for(const link of pcbPadLinks(project,footprints,renderedRoutes,previewPins)){
         const a=padPoint(byRef.get(link.from.ref).pcb,link.from.pad),b=padPoint(byRef.get(link.to.ref).pcb,link.to.pad);
         const line=node("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,[link.preview?"data-preview-ratline":"data-ratline"]:link.name,stroke:link.preview?"#b8a9f1":"#f0c780","stroke-width":.12,"stroke-dasharray":link.preview?".18 .35":".45 .3","pointer-events":"none"},svg);
@@ -303,7 +303,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     const netByPin=new Map(project.nets.flatMap(n=>n.pins.map(p=>[p.ref+":"+p.pin,n.name])));
     for(const c of project.components){
       const names=pinsByRef.get(c.ref).map(pin=>netByPin.get(c.ref+":"+pin)??"NC");
-      groups.set(c.ref,drawComponent(svg,c,partById.get(c.lcsc),view,names,footprints?.parts?.[c.lcsc]));
+      groups.set(c.ref,drawComponent(svg,c,partById.get(c.lcsc),view,names,footprints?.parts?.[c.lcsc],catalog));
     }
   }
 }
