@@ -63,6 +63,24 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python3 scripts/fabricate.py dist
+      - name: Verify adopted registered routes through independent manufacturing on two generic boards
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          mkdir -p adoption-verification
+          for id in native-resistors-manual native-rc-manual; do
+            out="adoption-verification/$id"
+            mkdir -p "$out"
+            node --input-type=module -e 'import fs from "node:fs";const p=JSON.parse(fs.readFileSync(process.argv[1]));delete p.routes;fs.writeFileSync(process.argv[2],JSON.stringify(p));' "projects/$id/native.json" "$out/input.json"
+            bun run scripts/workspace-reference-route.mjs dist/catalog.json "$out/input.json" dist/footprint-preview.json > "$out/plan.json"
+            node scripts/workspace-adopt-route.mjs dist/catalog.json "$out/input.json" "$out/plan.json" dist/footprint-preview.json > "$out/adopted.json"
+            node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";import {routeCopper} from "./site/route-geometry.js";const read=p=>JSON.parse(fs.readFileSync(p));const b=process.argv[1]+"/",p=read(b+"input.json"),n=read(b+"adopted.json"),plan=read(b+"plan.json"),fp=read("dist/footprint-preview.json");assert.equal(n.routes.length,plan.paths.length);assert.equal(plan.planned,p.nets.length);assert.deepEqual(n.components,p.components);assert.deepEqual(n.nets,p.nets);n.routes.forEach((r,i)=>{assert.equal(r.net,plan.paths[i].net);assert.deepEqual(routeCopper(n,fp,r),{segments:plan.paths[i].segments,vias:plan.paths[i].vias})});' "$out"
+            bun run build --project-json "$out/adopted.json"
+            python3 scripts/fabricate.py dist-native dist-native/input-projects
+            node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const b="dist-native/projects/native/",read=p=>JSON.parse(fs.readFileSync(p));const p=read(process.argv[1]),s=read(b+"project.json"),a=read(b+"manual-route-parity.json");assert.equal(s.status,"draft");assert.equal(s.orderReady,false);assert.equal(a.routes,p.routes.length);assert.equal(a.segments,p.routes.reduce((n,r)=>n+r.waypoints.length+1,0));assert.equal(a.vias,p.routes.flatMap(r=>r.waypoints.filter(w=>w.via)).length);for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(b+"draft/"+f).size>0);console.log(JSON.stringify({name:p.name,parity:a,orderReady:s.orderReady}));' "$out/adopted.json"
+            cp -r dist-native/projects/native "$out/manufacturing"
+          done
       - name: Verify independent DRC rejects intentionally invalid copies
         env:
           QT_QPA_PLATFORM: offscreen
@@ -356,5 +374,6 @@ jobs:
             obstacle-verification/**
             zone-verification/**
             logical-verification/**
+            adoption-verification/**
             dist-native/projects/native/**
           if-no-files-found: warn

@@ -14,7 +14,7 @@ export function planReferenceRoutes(base,doc,Solver,baseFootprints){
      project.nets.length<1||project.nets.length>8||project.nets.some(n=>n.pins.length<2||n.pins.length>8)||
      project.nets.reduce((sum,n)=>sum+n.pins.length-1,0)>16)
     fail("requires 2–16 components, 1–8 nets, 2–8 terminals per net and at most 16 branches");
-  const {parts,registeredCount}=referenceRouteFootprints(base,project,evidence,baseFootprints);
+  const {parts,registeredCount,localCount}=referenceRouteFootprints(base,project,evidence,baseFootprints);
   const footprints={parts};
   const pinKey=p=>p.ref+":"+p.pin;
   const owners=new Map(project.nets.flatMap(n=>n.pins.map(p=>[pinKey(p),n.name])));
@@ -77,7 +77,7 @@ export function planReferenceRoutes(base,doc,Solver,baseFootprints){
   }
   // No schemaVersion, project, route IDs or approval flags that could make
   // this a writable design. Only detached geometry for review and future UI.
-  return {format:"pcbwb-reference-route-plan",version:registeredCount?2:1,units:"mm",scope:registeredCount?"untrusted-mixed-preview-only":"untrusted-local-preview-only",
+  return {format:"pcbwb-reference-route-plan",version:registeredCount?2:1,units:"mm",scope:registeredCount?(localCount?"untrusted-mixed-preview-only":"untrusted-registered-preview-only"):"untrusted-local-preview-only",
     requested:project.nets.length,planned:project.nets.length,clearanceMm:clearance,edgeClearanceMm:edge,
     paths,independentDrc:false,geometryReviewed:false,orderReady:false};
 }

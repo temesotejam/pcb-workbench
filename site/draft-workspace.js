@@ -85,6 +85,6 @@ export function referenceRouteFootprints(base,project,evidence,baseFootprints){
       registeredCount++;
     }
   }
-  if(!localCount)throw Error("Reference routing: at least one local component is required");
-  return {parts,registeredCount};
+  if(!localCount&&evidence.length)throw Error("Reference routing: at least one local component is required");
+  return {parts,registeredCount,localCount};
 }
