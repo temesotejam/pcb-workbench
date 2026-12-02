@@ -11,6 +11,7 @@ import {resolveWorkspace,referenceRouteFootprints} from "../site/draft-workspace
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {inspectReferenceRoutePlan} from "../site/reference-route-preview.js";
 import {serializeReferenceBoard,referenceReviewRules} from "./reference-review-board.js";
+import {normalizeReferenceMaskPaste} from "../site/reference-review-board.js";
 
 const sha=v=>createHash("sha256").update(v).digest("hex");
 try{
@@ -24,14 +25,20 @@ try{
     plotDir=resolve(destination);
     if(existsSync(plotDir))throw Error("Refusing existing review directory");
   }
+  let settings;
+  if(args[0]==="--mask-paste-settings"){
+    args.shift();const path=args.shift();
+    if(!maskPaste||!path)throw Error("Mask/paste settings require --plot-mask-paste and a JSON file");
+    settings=normalizeReferenceMaskPaste(readJson(path));
+  }
   const [cp,wp,third,fourth,...extra]=args;
   if(!cp||!wp||(!saved&&!third)||(saved&&fourth)||extra.length)
-    throw Error("Usage: node scripts/workspace-reference-drc.mjs CATALOG.json WORKSPACE.json PLAN.json [FOOTPRINTS.json] | --saved-workspace [--plot-copper NEW_DIRECTORY | --plot-mask-paste NEW_DIRECTORY] CATALOG.json WORKSPACE.json [FOOTPRINTS.json]");
+    throw Error("Usage: node scripts/workspace-reference-drc.mjs CATALOG.json WORKSPACE.json PLAN.json [FOOTPRINTS.json] | --saved-workspace [--plot-copper NEW_DIRECTORY | --plot-mask-paste NEW_DIRECTORY [--mask-paste-settings SETTINGS.json]] CATALOG.json WORKSPACE.json [FOOTPRINTS.json]");
   const base=readJson(cp),doc=readJson(wp),fp=saved?third:fourth,footprints=fp?readJson(fp):undefined;
   if(base?.version!==1||!Array.isArray(base.parts))throw Error("Invalid base catalog");
   let source,metadata,expectedViaDrills;
   if(saved){
-    const review=savedWorkspaceReviewBoard(base,doc,footprints,importReviewedPart);
+    const review=savedWorkspaceReviewBoard(base,doc,footprints,importReviewedPart,settings);
     source=review.source;
     expectedViaDrills=review.expectedViaDrills;
     metadata={format:"pcbwb-saved-workspace-drc-report",version:1,scope:"untrusted-saved-copper-geometry-only",
@@ -85,7 +92,7 @@ try{
       const plots=JSON.parse(p.stdout),manifest={...metadata,
         format:maskPaste?"pcbwb-saved-workspace-mask-paste-review":"pcbwb-saved-workspace-copper-review",
         scope:maskPaste?"copper-outline-drill-mask-paste-review-only":"copper-outline-drill-review-only",
-        ...(maskPaste?{maskPasteGeometryVerified:false,maskPasteSource:"synthetic-reference-pad-defaults",silkscreenIncluded:false}:{}),
+        ...(maskPaste?{maskPasteGeometryVerified:false,maskPasteSource:settings?"explicit-reference-pad-margins":"synthetic-reference-pad-defaults",...(settings?{maskPasteSettings:settings,maskPasteSettingsSha256:sha(JSON.stringify(settings))}:{}),silkscreenIncluded:false}:{}),
         boardSha256:request.boardSha256,rulesSha256:request.rulesSha256,drcSha256:request.drcSha256,
         kicadVersion:version,independentDrcExecuted:true,findings,
         layers:plots.layers,drillParity:plots.drillParity,
@@ -99,7 +106,7 @@ try{
         copyFileSync(join(dir,name),join(plotDir,name),constants.COPYFILE_EXCL);
       for(const name of Object.keys(plots.files))
         copyFileSync(join(dir,"plots",name),join(plotDir,name),constants.COPYFILE_EXCL);
-      writeFileSync(join(plotDir,"DO_NOT_ORDER.txt"),maskPaste?"REVIEW ONLY. Mask/paste use synthetic reference pad defaults, not approved process data. No silkscreen, ERC or assembly approval.\n":"REVIEW ONLY. No ERC, solder mask, paste or assembly approval.\n",{flag:"wx"});
+      writeFileSync(join(plotDir,"DO_NOT_ORDER.txt"),maskPaste?"REVIEW ONLY. Mask/paste use synthetic reference pads and "+(settings?"explicit experimental margins":"default margins")+", not approved process data. No silkscreen, ERC or assembly approval.\n":"REVIEW ONLY. No ERC, solder mask, paste or assembly approval.\n",{flag:"wx"});
       writeFileSync(join(plotDir,"manifest.json"),JSON.stringify(manifest,null,2)+"\n",{flag:"wx"});
       console.log(JSON.stringify(manifest));
     }else console.log(out);

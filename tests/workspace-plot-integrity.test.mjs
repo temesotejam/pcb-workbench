@@ -41,3 +41,14 @@ const cases=[
   ["mask approval claimed",({m,save})=>{m.maskPasteGeometryVerified=true;save();},/unsafe review/],
 ];
 for(const [name,change,error] of cases)test(name,()=>fixture(true,f=>{change(f);assert.throws(()=>verifyPlotIntegrity(f.root,f.expected),error);}));
+
+test("explicit mask/paste review requires the exact independently supplied settings",()=>fixture(true,({root,m,expected,save})=>{
+  const settings={maskExpansionMm:.05,pasteExpansionMm:-.025};
+  const digest=sha(JSON.stringify(settings));
+  Object.assign(m,{maskPasteSource:"explicit-reference-pad-margins",maskPasteSettings:settings,maskPasteSettingsSha256:digest});save();
+  assert.throws(()=>verifyPlotIntegrity(root,expected),/unsafe review/);
+  const explicit={...expected,maskPasteSettings:settings,maskPasteSettingsSha256:digest};
+  assert.equal(verifyPlotIntegrity(root,explicit).layers,6);
+  m.maskPasteSettings={...settings,pasteExpansionMm:0};save();
+  assert.throws(()=>verifyPlotIntegrity(root,explicit),/settings mismatch/);
+}));

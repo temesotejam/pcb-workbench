@@ -5,16 +5,23 @@ import {fileURLToPath} from "node:url";
 import {resolve} from "node:path";
 import {readJson} from "./workspace-json.mjs";
 import {savedWorkspaceReviewBoard} from "../site/saved-workspace-review.js";
-import {referenceReviewRules} from "../site/reference-review-board.js";
+import {referenceReviewRules,normalizeReferenceMaskPaste} from "../site/reference-review-board.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {verifyPlotIntegrity} from "./workspace-plot-integrity.mjs";
 const sha=x=>createHash("sha256").update(x).digest("hex");
 try{
-  const [cp,wp,dir,fp,...extra]=process.argv.slice(2);
-  if(!cp||!wp||!dir||extra.length)throw Error("Usage: node scripts/workspace-verify-plots.mjs CATALOG.json WORKSPACE.json REVIEW_DIRECTORY [FOOTPRINTS.json]");
+  const args=process.argv.slice(2);
+  let settings;
+  if(args[0]==="--mask-paste-settings"){
+    args.shift();const path=args.shift();
+    if(!path)throw Error("Missing mask/paste settings JSON file");
+    settings=normalizeReferenceMaskPaste(readJson(path));
+  }
+  const [cp,wp,dir,fp,...extra]=args;
+  if(!cp||!wp||!dir||extra.length)throw Error("Usage: node scripts/workspace-verify-plots.mjs [--mask-paste-settings SETTINGS.json] CATALOG.json WORKSPACE.json REVIEW_DIRECTORY [FOOTPRINTS.json]");
   const base=readJson(cp),doc=readJson(wp),footprints=fp?readJson(fp):undefined;
-  const review=savedWorkspaceReviewBoard(base,doc,footprints,importReviewedPart);
-  const expected={workspaceSha256:sha(JSON.stringify(doc)),catalogSha256:sha(JSON.stringify(base)),
+  const review=savedWorkspaceReviewBoard(base,doc,footprints,importReviewedPart,settings);
+  const expected={...(settings?{maskPasteSettings:settings,maskPasteSettingsSha256:sha(JSON.stringify(settings))}:{}),workspaceSha256:sha(JSON.stringify(doc)),catalogSha256:sha(JSON.stringify(base)),
     ...(review.registeredCount?{registeredFootprintsSha256:sha(JSON.stringify(footprints))}:{}),
     boardSha256:sha(review.source),rulesSha256:sha(referenceReviewRules),routes:review.routes,segments:review.segments,vias:review.vias};
   const root=resolve(dir),result=verifyPlotIntegrity(root,expected);

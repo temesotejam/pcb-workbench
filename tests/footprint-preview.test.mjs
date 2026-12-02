@@ -155,3 +155,22 @@ test("land pattern comparison rejects malformed or unsupported data",()=>{
     assert.throws(()=>auditLandPattern(bad,tiExample),/Land pattern audit/);
   assert.throws(()=>auditLandPattern(p,{...tiExample,orderReady:true}));
 });
+
+import {serializeReferenceBoard,normalizeReferenceMaskPaste} from "../site/reference-review-board.js";
+test("reference mask/paste settings are explicit and do not change copper",()=>{
+  const project={components:[{ref:"R1",lcsc:"C1",pcb:{x:0,y:0,rotation:0}}],nets:[],board:{width:20,height:20}};
+  const parts={C1:{pads:[{pin:"1",shape:"rect",x:0,y:0,width:.6,height:.8,rotation:0},{pin:"2",shape:"pill",x:2,y:0,width:1,height:.6,radius:.3,rotation:0}]}};
+  const report={paths:[]},before=JSON.stringify({project,parts,report});
+  const plain=serializeReferenceBoard(project,parts,report);
+  const settings={pasteExpansionMm:-.025,maskExpansionMm:.05};
+  const adjusted=serializeReferenceBoard(project,parts,report,settings);
+  assert.equal((adjusted.match(/\(solder_mask_margin 0\.05\)/g)||[]).length,2);
+  assert.equal((adjusted.match(/\(solder_paste_margin -0\.025\)/g)||[]).length,2);
+  assert.equal(adjusted.replaceAll(" (solder_mask_margin 0.05) (solder_paste_margin -0.025)",""),plain);
+  assert.equal(JSON.stringify({project,parts,report}),before);
+  assert.deepEqual(normalizeReferenceMaskPaste(settings),{maskExpansionMm:.05,pasteExpansionMm:-.025});
+  for(const invalid of [null,{},[],{...settings,x:1},{...settings,maskExpansionMm:-.01},{...settings,maskExpansionMm:.251},{...settings,pasteExpansionMm:-.251},{...settings,pasteExpansionMm:"0"},{...settings,pasteExpansionMm:.0001},{...settings,pasteExpansionMm:Infinity}])
+    assert.throws(()=>serializeReferenceBoard(project,parts,report,invalid));
+  const tiny={C1:{pads:[{...parts.C1.pads[0],width:.04}]}};
+  assert.throws(()=>serializeReferenceBoard(project,tiny,report,settings),/paste opening too small/);
+});
