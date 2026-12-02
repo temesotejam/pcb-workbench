@@ -550,3 +550,42 @@ test("explicit local draft copper persists without catalog or fabrication promot
   assert.equal(removed.segments,0);
   assert.ok(!removed.source.includes("(segment "));
 });
+
+import {qualifiedWorkspaceProject} from "../scripts/qualified-workspace.js";
+test("qualified workspace preserves explicit copper only after current catalog and fresh pad match",async()=>{
+  const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
+  for(const id of ["C65189","C23654"]){
+    const part=catalog.parts.find(p=>p.lcsc===id);
+    const candidate=Object.fromEntries(["lcsc","manufacturer","manufacturerPart","kind","value","package","tier","description","identityChecked","pinCount","pinoutEvidence"].map(k=>[k,part[k]]));
+    const request={format:"pcbwb-part-review-request",version:1,orderReady:false,reason:"not-registered",
+      source:"https://jlcsearch.tscircuit.com/api/search",observedAt:"2026-12-01T04:30:00.000Z",
+      candidate:{lcsc:id,manufacturerPart:part.manufacturerPart,package:part.package,officialUrl:part.officialUrl}};
+    const pads=Array.from({length:part.pinCount},(_,i)=>({pin:String(i+1),x:0,y:i*2,shape:"rect",rotation:0,width:1,height:.5}));
+    const preview={format:"pcbwb-draft-footprint-preview",version:1,lcsc:id,manufacturerPart:part.manufacturerPart,
+      package:part.package,pinCount:part.pinCount,source:"exact LCSC footprint resolver",scope:"reference-only",
+      geometryReviewed:false,orderReady:false,pads:[],previewPads:pads};
+    const prefix=part.kind==="ic"?"U":"Q",pos=x=>({x,y:0,rotation:0});
+    const project={schemaVersion:1,name:"Workspace qualification",board:{width:40,height:40},
+      components:[-8,8].map((x,i)=>({ref:prefix+(i+1),lcsc:id,pcb:pos(x),schematic:pos(x)})),
+      nets:pads.map(p=>({name:"N"+p.pin,pins:[{ref:prefix+"1",pin:p.pin},{ref:prefix+"2",pin:p.pin}]}))};
+    project.routes=project.nets.map((n,i)=>({id:"T"+(i+1),net:n.name,layer:"top",width:.2,from:n.pins[0],to:n.pins[1],waypoints:[]}));
+    const doc=workspaceDocument(project,[{request,candidate,preview,editableDraft:true}]);
+    const before=JSON.stringify(doc),resolve=async (i,count)=>{assert.equal(i,id);assert.equal(count,part.pinCount);return pads.slice().reverse()};
+    const restored=await qualifiedWorkspaceProject(catalog,doc,resolve);
+    assert.deepEqual(restored,project);assert.notEqual(restored,project);
+    assert.equal(JSON.stringify(doc),before);
+    for(const mutate of [
+      d=>{d.evidence[0].editableDraft=false},
+      d=>{d.evidence[0].candidate.pinoutEvidence.pins["1"]="WRONG"},
+      d=>{d.evidence[0].preview.previewPads[0].x+=.1},
+      d=>{d.project.routes.pop()},
+      d=>{d.evidence[0].candidate.orderReady=true},
+      d=>{d.evidence.push(structuredClone(d.evidence[0]))}
+    ]){
+      const bad=structuredClone(doc);mutate(bad);
+      await assert.rejects(qualifiedWorkspaceProject(catalog,bad,resolve));
+    }
+    await assert.rejects(qualifiedWorkspaceProject(catalog,doc,async()=>[]),/live footprint differs/);
+    await assert.rejects(qualifiedWorkspaceProject({...catalog,parts:catalog.parts.filter(p=>p.lcsc!==id)},doc,resolve));
+  }
+});
