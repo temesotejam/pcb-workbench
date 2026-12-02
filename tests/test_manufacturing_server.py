@@ -115,7 +115,7 @@ class ManufacturingServerTests(unittest.TestCase):
                 bundle(board, source)
 
     def test_assembly_delivery_rejects_missing_extra_duplicate_refs(self):
-        source = b'{"components":[{"ref":"R1"},{"ref":"R2"}]}'
+        source = b'{"schemaVersion":1,"components":[{"ref":"R1"},{"ref":"R2"}]}'
         with tempfile.TemporaryDirectory() as directory:
             draft = Path(directory)
             for name in ("BOM.csv", "CPL.csv"):
