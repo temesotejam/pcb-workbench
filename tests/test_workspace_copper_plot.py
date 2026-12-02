@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from scripts.workspace_copper_plot import check_findings, plot, sha
+from scripts.probe_copper_plot import audit_plot_files
 
 
 WARNING = {"severity": "warning", "type": "lib_footprint_issues",
@@ -24,8 +25,8 @@ class WorkspaceCopperPlotTest(unittest.TestCase):
                 check_findings(drc)
 
     def test_plot_transaction(self):
-        for count in (0, 1):
-            with self.subTest(count=count), TemporaryDirectory() as tmp:
+        for count, mask_paste in ((0, False), (1, False), (0, True), (1, True)):
+            with self.subTest(count=count, mask_paste=mask_paste), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 board = root / "reference.kicad_pcb"
                 rules = root / "reference.kicad_dru"
@@ -34,15 +35,23 @@ class WorkspaceCopperPlotTest(unittest.TestCase):
                 rules.write_text("rules")
                 drc.write_text(json.dumps({"violations": [WARNING], "unconnected_items": []}))
                 request = {"boardSha256": sha(board), "rulesSha256": sha(rules),
-                           "drcSha256": sha(drc), "vias": count,
+                           "drcSha256": sha(drc), "vias": count, "maskPaste": mask_paste,
                            "expectedViaDrills": [{"x": 1, "y": 2, "drill": .3}] if count else []}
                 (root / "plot-request.json").write_text(json.dumps(request))
                 def fake_run(args, **kwargs):
                     out = Path(args[args.index("-o") + 1])
                     if "gerbers" in args:
-                        for name, function in (("reference-F_Cu.gtl", "Copper,L1,Top"),
-                                               ("reference-B_Cu.gbl", "Copper,L2,Bot"),
-                                               ("reference-Edge_Cuts.gm1", "Profile,NP")):
+                        layers = [("reference-F_Cu.gtl", "Copper,L1,Top"),
+                                  ("reference-B_Cu.gbl", "Copper,L2,Bot"),
+                                  ("reference-Edge_Cuts.gm1", "Profile,NP")]
+                        expected = "F.Cu,B.Cu,Edge.Cuts"
+                        if mask_paste:
+                            layers += [("reference-F_Mask.gts", "Soldermask,Top"),
+                                       ("reference-B_Mask.gbs", "Soldermask,Bot"),
+                                       ("reference-F_Paste.gtp", "Paste,Top")]
+                            expected += ",F.Mask,B.Mask,F.Paste"
+                        self.assertEqual(args[args.index("--layers") + 1], expected)
+                        for name, function in layers:
                             (out / name).write_text("%TF.FileFunction," + function + "*%\nM02*\n")
                     else:
                         text = ("M48\n; FORMAT={-:-/ absolute / metric / decimal}\n"
@@ -57,7 +66,10 @@ class WorkspaceCopperPlotTest(unittest.TestCase):
                     result = plot(root)
                     self.assertEqual(run.call_count, 2)
                     self.assertEqual(result["drillParity"]["platedViaHoles"], count)
-                    self.assertEqual(set(result["layers"]), {"top", "bottom", "outline"})
+                    keys = {"top", "bottom", "outline"}
+                    if mask_paste:
+                        keys.update({"topMask", "bottomMask", "topPaste"})
+                    self.assertEqual(set(result["layers"]), keys)
                     for name, digest in result["files"].items():
                         self.assertEqual(sha(root / "plots" / name), digest)
                 board.write_text("tampered")
@@ -65,3 +77,32 @@ class WorkspaceCopperPlotTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "changed after DRC"):
                         plot(root)
                     run.assert_not_called()
+
+    def test_mask_paste_layer_rejections(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            names = {"top.gtl": "Copper,L1,Top", "bottom.gbl": "Copper,L2,Bot",
+                     "outline.gm1": "Profile,NP", "top.gts": "Soldermask,Top",
+                     "bottom.gbs": "Soldermask,Bot", "top.gtp": "Paste,Top"}
+            def write(name, function):
+                (root / name).write_text("%TF.FileFunction," + function + "*%\nM02*\n")
+            for name, function in names.items():
+                write(name, function)
+            paths = sorted(root.iterdir())
+            self.assertEqual(len(audit_plot_files(paths, mask_paste=True)), 6)
+            with self.assertRaises(ValueError):
+                audit_plot_files(paths)
+            for name in ("top.gts", "bottom.gbs", "top.gtp"):
+                with self.subTest(missing=name), self.assertRaises(ValueError):
+                    audit_plot_files([p for p in paths if p.name != name], mask_paste=True)
+            write("top.gts", "Soldermask,Bot")
+            with self.assertRaises(ValueError):
+                audit_plot_files(paths, mask_paste=True)
+            write("top.gts", names["top.gts"])
+            write("duplicate.gbr", "Paste,Top")
+            with self.assertRaises(ValueError):
+                audit_plot_files(sorted(root.iterdir()), mask_paste=True)
+            (root / "duplicate.gbr").unlink()
+            (root / "top.gtp").write_text("%TF.FileFunction,Paste,Top*%\n")
+            with self.assertRaises(ValueError):
+                audit_plot_files(paths, mask_paste=True)
