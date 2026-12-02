@@ -23,6 +23,37 @@ class ProbeCopperPlotTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit_plot_files(files)
 
+    def test_kicad_protel_outputs(self):
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            files = [root / name for name in ("board-F_Cu.gtl", "board-B_Cu.gbl",
+                                              "board-Edge_Cuts.gm1")]
+            for p, function in zip(files, ("Copper,L1,Top", "Copper,L2,Bot", "Profile,NP")):
+                p.write_text("%TF.FileFunction," + function + "*%\nM02*\n", encoding="ascii")
+            ancillary = [root / "board.drl", root / "board-job.gbrjob"]
+            for p in ancillary:
+                p.write_text("fixture", encoding="ascii")
+            result = audit_plot_files(files + ancillary)
+            self.assertEqual({key: value["file"] for key, value in result.items()},
+                             dict(zip(("top", "bottom", "outline"), (p.name for p in files))))
+            self.assertEqual(len(result["top"]["sha256"]), 64)
+            with self.assertRaisesRegex(ValueError, "Incomplete"):
+                audit_plot_files(files[:2] + ancillary)
+            with self.assertRaisesRegex(ValueError, "suffix/function mismatch"):
+                audit_plot_files([files[0].rename(root / "wrong.gbl"), *files[1:]])
+            files[0] = (root / "wrong.gbl").rename(files[0])
+            extra = root / "duplicate.gbr"
+            extra.write_bytes(files[0].read_bytes())
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                audit_plot_files(files + [extra])
+            extra = root / "unexpected.gts"
+            extra.write_bytes(files[0].read_bytes())
+            with self.assertRaisesRegex(ValueError, "Unexpected review plot output"):
+                audit_plot_files(files + [extra])
+            files[0].write_text("M02*\n", encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "Missing Gerber function"):
+                audit_plot_files(files)
+
     def test_via_expectations(self):
         via = {"x": 1, "y": -2, "drill": .3}
         self.assertEqual(validate_vias({"vias": 1, "expectedViaDrills": [via]}), [via])
