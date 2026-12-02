@@ -174,6 +174,23 @@ try{
       assert.equal(verified.freshDrcExecuted,false);
       assert.equal(verified.orderReady,false);
     }
+    const settingsPath=join(dir,"process-settings-"+scenario+".json"),customDir=join(dir,"explicit-process-"+scenario);
+    const settings={maskExpansionMm:.01,pasteExpansionMm:-.02};
+    writeFileSync(settingsPath,JSON.stringify(settings));
+    const custom=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace","--plot-mask-paste",customDir,"--mask-paste-settings",settingsPath,cp,savedPath,...(mixed?[fpp]:[])]);
+    assert.deepEqual(custom.maskPasteSettings,settings);
+    assert.equal(custom.maskPasteSource,"explicit-reference-pad-margins");
+    assert.equal(custom.orderReady,false);
+    assert.notEqual(custom.boardSha256,saved.boardSha256);
+    assert.deepEqual(custom.drillParity,processPlot.drillParity);
+    const customBoard=readFileSync(join(customDir,"reference.kicad_pcb"),"utf8");
+    assert.ok(customBoard.includes("(solder_mask_margin 0.01) (solder_paste_margin -0.02)"));
+    const customVerify=["scripts/workspace-verify-plots.mjs","--mask-paste-settings",settingsPath,cp,savedPath,customDir,...(mixed?[fpp]:[])];
+    assert.equal(invoke("node",customVerify).layers,6);
+    assert.throws(()=>invoke("node",["scripts/workspace-verify-plots.mjs",cp,savedPath,customDir,...(mixed?[fpp]:[])]));
+    writeFileSync(settingsPath,JSON.stringify({...settings,pasteExpansionMm:0}));
+    assert.throws(()=>invoke("node",customVerify));
+    assert.deepEqual(read(savedPath),adopted);
     const diagnostic=await checkSaved(adopted,saved);
     assert.equal(diagnostic.routes,saved.routes);
     assert.equal(diagnostic.unconnected,0);
