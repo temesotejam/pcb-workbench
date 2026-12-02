@@ -31,7 +31,7 @@ export function attachDraftPreview(evidence,raw,editable=false,project=null){
   validateDraftPreview(raw,item.candidate);
   if(project?.routes?.some(t=>[t.from,t.to].some(p=>project.components.some(c=>c.ref===p.ref&&c.lcsc===raw.lcsc)))&&
      (!editable||JSON.stringify(item.preview)!==JSON.stringify(raw)))throw Error("Delete attached routes before changing the local footprint");
-  return evidence.map(e=>e===item?{candidate:e.candidate,request:e.request,preview:raw,...(editable?{editableDraft:true}:{})}:e);
+  return evidence.map(e=>{if(e!==item)return e;const {editableDraft,...rest}=e;return {...rest,preview:raw,...(editable?{editableDraft:true}:{})}});
 }
 // Re-derive local parts from bounded evidence; never trust an imported catalog.
 export function resolveWorkspace(base,data,importer){
