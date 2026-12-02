@@ -30,6 +30,7 @@ const pos=(x,y)=>({x,y,rotation:0});
 const physical=new Set(["shorting_items","clearance","copper_edge_clearance","track_width","tracks_crossing","hole_clearance"]);
 const dir=mkdtempSync(join(tmpdir(),"pcbwb-drc-fixtures-"));
 try{
+  execFileSync("node",["--test","tests/workspace-plot-integrity.test.mjs"],{stdio:"inherit",timeout:30000});
   const cp=join(dir,"catalog.json"),wp=join(dir,"workspace.json"),rp=join(dir,"plan.json"),fpp=join(dir,"footprints.json");
   writeFileSync(cp,JSON.stringify(base));writeFileSync(fpp,JSON.stringify(fp));
   const invoke=(exe,args)=>JSON.parse(execFileSync(exe,args,{encoding:"utf8",timeout:150000,maxBuffer:8*1024*1024}));
@@ -164,6 +165,15 @@ try{
     assert.throws(()=>invoke("node",processArgs));
     assert.deepEqual(read(savedPath),adopted);
 
+    for(const [out,count] of [[plotDir,3],[processPlotDir,6]]){
+      const verified=invoke("node",["scripts/workspace-verify-plots.mjs",cp,savedPath,out,...(mixed?[fpp]:[])]);
+      assert.equal(verified.layers,count);
+      assert.equal(verified.sourceMatched,true);
+      assert.equal(verified.drillParityRechecked,true);
+      assert.equal(verified.vias,saved.vias);
+      assert.equal(verified.freshDrcExecuted,false);
+      assert.equal(verified.orderReady,false);
+    }
     const diagnostic=await checkSaved(adopted,saved);
     assert.equal(diagnostic.routes,saved.routes);
     assert.equal(diagnostic.unconnected,0);
@@ -181,6 +191,7 @@ try{
     const deleted=structuredClone(adopted);deleted.project.routes=[];
     await assert.rejects(checkSaved(deleted,saved),/revision mismatch/);
     const missing=savedRun(deleted);
+    assert.throws(()=>invoke("node",["scripts/workspace-verify-plots.mjs",cp,savedPath,processPlotDir,...(mixed?[fpp]:[])]));
     assert.equal(missing.routes,0);
     assert.notEqual(missing.workspaceSha256,saved.workspaceSha256);
     assert.notEqual(missing.boardSha256,saved.boardSha256);
@@ -224,5 +235,20 @@ try{
   assert.equal(maskVia.boardSha256,viaPlot.boardSha256);
   assert.deepEqual(Object.keys(maskVia.layers).sort(),["bottom","bottomMask","outline","top","topMask","topPaste"]);
   assert.equal(maskVia.orderReady,false);
-  console.log(JSON.stringify({savedCopperPlots:3,savedMaskPastePlots:4,registeredViaDrills:viaPlot.drillParity}));
+  const verifyArgs=["scripts/workspace-verify-plots.mjs",cp,viaPath,maskViaDir,fpp];
+  const verified=invoke("node",verifyArgs);
+  assert.equal(verified.vias,2);
+  assert.deepEqual(verified.drillParity,maskVia.drillParity);
+  const drillFile=maskVia.drillParity.file,drillPath=join(maskViaDir,drillFile);
+  const original=readFileSync(drillPath,"ascii");
+  const altered=original.replace(/^X([+-]?\d+(?:\.\d+)?)Y([+-]?\d+(?:\.\d+)?)/m,(_,x,y)=>"X"+(Number(x)+1).toFixed(3)+"Y"+y);
+  assert.notEqual(altered,original);
+  const manifestPath=join(maskViaDir,"manifest.json"),originalManifest=readFileSync(manifestPath);
+  writeFileSync(drillPath,altered);
+  const fake=structuredClone(maskVia);fake.files[drillFile]=createHash("sha256").update(altered).digest("hex");
+  writeFileSync(manifestPath,JSON.stringify(fake));
+  assert.throws(()=>invoke("node",verifyArgs));
+  writeFileSync(drillPath,original);writeFileSync(manifestPath,originalManifest);
+  assert.equal(invoke("node",verifyArgs).drillParityRechecked,true);
+  console.log(JSON.stringify({savedCopperPlots:3,savedMaskPastePlots:4,registeredViaDrills:viaPlot.drillParity,offlineReviewRechecks:7}));
 }finally{rmSync(dir,{recursive:true,force:true});}
