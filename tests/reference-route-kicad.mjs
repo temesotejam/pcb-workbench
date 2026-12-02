@@ -185,6 +185,17 @@ try{
     assert.deepEqual(custom.drillParity,processPlot.drillParity);
     const customBoard=readFileSync(join(customDir,"reference.kicad_pcb"),"utf8");
     assert.ok(customBoard.includes("(solder_mask_margin 0.01) (solder_paste_margin -0.02)"));
+    // Compare actual exported aperture parameters, not timestamp-sensitive hashes.
+    // This is a process-effect regression, not a full flash/contour geometry audit.
+    const apertures=(root,manifest,layer)=>{
+      const raw=readFileSync(join(root,manifest.layers[layer].file),"ascii");
+      const defs=[...raw.matchAll(/%ADD\d+([^*]+)\*%/g)].map(m=>m[1]).sort();
+      assert.ok(defs.length>0,"Expected apertures for "+layer);
+      return defs;
+    };
+    assert.notDeepEqual(apertures(customDir,custom,"topMask"),apertures(processPlotDir,processPlot,"topMask"));
+    assert.notDeepEqual(apertures(customDir,custom,"topPaste"),apertures(processPlotDir,processPlot,"topPaste"));
+    assert.deepEqual(apertures(customDir,custom,"top"),apertures(processPlotDir,processPlot,"top"));
     const customVerify=["scripts/workspace-verify-plots.mjs","--mask-paste-settings",settingsPath,cp,savedPath,customDir,...(mixed?[fpp]:[])];
     assert.equal(invoke("node",customVerify).layers,6);
     assert.throws(()=>invoke("node",["scripts/workspace-verify-plots.mjs",cp,savedPath,customDir,...(mixed?[fpp]:[])]));
