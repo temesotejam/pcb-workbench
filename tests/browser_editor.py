@@ -226,6 +226,11 @@ def run():
                 review_page.locator("#import").set_input_files({
                     "name": "workspace.json", "mimeType": "application/json",
                     "buffer": json.dumps(data).encode()})
+                # File reads and the confirmation dialog are asynchronous.
+                # The input clears only after the import handler completes.
+                expect(review_page.locator("#import")).to_have_value("")
+                expect(review_page.locator("#status")).to_contain_text("JSONを読み込みました")
+                assert saved() == data
             load_workspace(placed)
             expect(review_page.locator('#pcb-view [data-ref="U2"] [data-preview-pad]')).to_have_count(8)
             assert saved() == placed
@@ -367,6 +372,21 @@ def run():
             load_workspace(workspace)
             expect(review_page.locator('#pcb-view [data-ref="U2"]')).to_have_count(0)
             assert saved() == workspace
+            # Two overlapping reads, with the newer one restoring the exact
+            # current snapshot: a snapshot-only guard cannot detect this race.
+            # Exercise the actual browser handler with a controllable file read.
+            review_page.evaluate("""async doc => {
+              const input=document.getElementById("import");
+              const stale=structuredClone(doc);stale.project.name="Superseded import";
+              let release;
+              const target={files:[{size:1,text:()=>new Promise(r=>{release=r})}],value:"older"};
+              const first=input.onchange({target});
+              target.files=[{size:1,text:async()=>JSON.stringify(doc)}];target.value="newer";
+              await input.onchange({target});
+              release(JSON.stringify(stale));await first;
+            }""", workspace)
+            assert saved() == workspace
+            expect(review_page.locator("#status")).to_contain_text("JSONを読み込みました")
             # Catalog collision on a later deployment must retain the raw original.
             review_page.unroute("**/catalog.json")
             review_page.reload()
