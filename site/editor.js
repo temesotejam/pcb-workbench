@@ -629,9 +629,11 @@ $("saved-drc-form").onsubmit=async e=>{
     const raw=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
     const parsed=JSON.parse(raw),doc=JSON.parse(before);
     const importer=doc.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
-    const result=await inspectSavedWorkspaceDrc(base,doc,parsed,globalThis.crypto,fp,importer);
+    const settings=savedReviewSettings();
+    const result=await inspectSavedWorkspaceDrc(base,doc,parsed,globalThis.crypto,fp,importer,settings);
     if(epoch!==savedDrcEpoch||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
     renderReferenceDrc(result,"saved");
+    if(settings)message.textContent+=" · 指定開口との照合 (mask "+settings.maskExpansionMm+" mm / paste "+settings.pasteExpansionMm+" mm)";
   }catch(err){if(epoch===savedDrcEpoch)message.textContent="取込拒否: "+err.message}
   finally{submit.disabled=false}
 };
