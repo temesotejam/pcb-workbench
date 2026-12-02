@@ -339,3 +339,39 @@ test("atomic component and net renames preserve routes, vias, zone geometry and 
     assert.equal(JSON.stringify(p),before);
   }
 });
+
+test("explicit net merge preserves physical geometry and changes only logical membership",()=>{
+  for(const lcsc of ["C17414","C14663"]){
+    let p=createProject("Merge routed fixture");
+    for(const id of ["C17414",lcsc])p=edit(p,{type:"add-component",lcsc:id});
+    const target=p.components[1].ref;
+    for(const [name,pin] of [["A","1"],["B","2"]]){
+      p=edit(p,{type:"add-net",name});
+      for(const ref of ["R1",target])p=edit(p,{type:"assign-pin",ref,pin,name});
+    }
+    p=edit(p,{type:"place",ref:"R1",view:"pcb",x:-5,y:0,rotation:90});
+    p=edit(p,{type:"place",ref:target,view:"pcb",x:5,y:0,rotation:0});
+    p=edit(p,{type:"add-route",from:{ref:"R1",pin:"1"},to:{ref:target,pin:"1"},width:.25,waypoints:[{x:-2,y:0,via:{diameter:.6,drill:.3}},{x:2,y:0,via:{diameter:.6,drill:.3}}]});
+    p=edit(p,{type:"add-route",from:{ref:"R1",pin:"2"},to:{ref:target,pin:"2"},width:.25,waypoints:[]});
+    for(const net of ["A","B"])p=edit(p,{...zoneEdit,net});
+    const before=JSON.stringify(p), op={type:"merge-net",name:"A",target:"B"};
+    const q=applyTransaction(p,tx(p,[op]),catalog),expected=JSON.parse(before);
+    expected.nets[1].pins.push(...expected.nets[0].pins);
+    expected.nets.shift();
+    expected.routes[0].net="B";expected.zones[0].net="B";
+    assert.deepEqual(q,expected);
+    assert.deepEqual(validateProject(JSON.parse(JSON.stringify(q)),catalog),q);
+    const logical=exportLogicalNetlist(q,catalog);
+    assert.equal(logical.nets.length,1);
+    assert.equal(logical.nets[0].pins.length,4);
+    assert.equal(logical.orderReady,false);
+    assert.throws(()=>edit(p,{...op,target:"A"}),/different existing/);
+    assert.throws(()=>edit(p,{...op,target:"MISSING"}),/different existing/);
+    assert.throws(()=>edit(p,{...op,name:"MISSING"}),/Unknown net/);
+    assert.throws(()=>edit(p,{type:"connect-pins",from:{ref:"R1",pin:"1"},to:{ref:"R1",pin:"2"}}),/different nets/);
+    assert.throws(()=>applyTransaction(p,tx(p,[op,op]),catalog),/Edit 2/);
+    assert.equal(JSON.stringify(p),before);
+    let empty=edit(p,{type:"add-net",name:"EMPTY"});
+    assert.deepEqual(edit(empty,{type:"merge-net",name:"EMPTY",target:"A"}),p);
+  }
+});

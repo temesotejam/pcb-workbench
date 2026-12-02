@@ -133,6 +133,17 @@ function render(){
   for(const n of project.nets){const row=el("tr",null,nets);el("td",n.name,row);el("td",n.pins.map(p=>p.ref+":"+p.pin).join(", ")||"未接続",row);
     const operations=el("td",null,row);
     identifierForm(operations,n.name+" ネット名",n.name,64,newName=>action({type:"rename-net",name:n.name,newName}));
+    if(project.nets.length>1){
+      const merge=el("form",null,operations),target=el("select",null,merge);
+      target.required=true;target.setAttribute("aria-label",n.name+" 統合先");
+      option(target,"","統合先を選択");
+      for(const other of project.nets)if(other!==n)option(target,other.name,other.name);
+      el("button","ネット統合",merge);
+      merge.onsubmit=e=>{e.preventDefault();
+        if(target.value&&window.confirm(n.name+" → "+target.value+" に統合します。全接続ピン・既存配線・銅箔ゾーンの所属ネットが変わります。物理的な接続は追加されません。続行しますか？"))
+          action({type:"merge-net",name:n.name,target:target.value});
+      };
+    }
     button(operations,"削除",()=>action({type:"remove-net",name:n.name}))}
   renderRoutes();
   renderZones();
