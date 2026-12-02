@@ -398,6 +398,19 @@ def run():
                     findings:1,status:'findings',independentDrcExecuted:true,geometryReviewed:false,orderReady:false,
                     drc:{violations:[],unconnected_items:[{type:'unconnected_items',severity:'error',description:'Synthetic saved copper diagnostic'}]}};
                 }""", {"base":base_catalog,"doc":cli,"fp":json.loads(fp_path.read_text())})
+                # Actual browser downloads must match the exact review DRC inputs.
+                import hashlib
+                for control, filename, field in (
+                    ("#saved-review-board-export", "reference.kicad_pcb", "boardSha256"),
+                    ("#saved-review-rules-export", "reference.kicad_dru", "rulesSha256"),
+                ):
+                    with review_page.expect_download() as review_download:
+                        review_page.locator(control).click()
+                    download = review_download.value
+                    assert download.suggested_filename == filename
+                    assert hashlib.sha256(Path(download.path()).read_bytes()).hexdigest() == diagnostic[field]
+                expect(review_page.locator("#saved-review-export-status")).to_contain_text("製造不可")
+                assert saved() == cli
                 def set_saved_drc(report):
                     review_page.locator("#saved-drc-file").set_input_files({
                         "name":"saved-drc.json","mimeType":"application/json","buffer":json.dumps(report).encode()})
