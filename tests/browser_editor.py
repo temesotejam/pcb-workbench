@@ -365,6 +365,26 @@ def run():
                 with review_page.expect_download() as adopted_download:
                     review_page.locator("#export").click()
                 assert json.loads(Path(adopted_download.value.path()).read_text()) == cli
+                # Edit an adopted track in place, without changing its logical identity.
+                route = cli["routes"][0]
+                form = review_page.locator(f'[data-route-edit="{route["id"]}"]')
+                form.locator("..").locator("summary").click()
+                form.get_by_label(f'{route["id"]} 幅 mm', exact=True).fill("0.31")
+                point_input = form.get_by_label(f'{route["id"]} 経由点', exact=True)
+                original_points = point_input.input_value()
+                point_input.fill("1000,0")
+                form.get_by_role("button", name="更新").click()
+                expect(review_page.locator("#status")).to_contain_text("outside board")
+                assert saved() == cli
+                point_input.fill(original_points)
+                form.get_by_role("button", name="更新").click()
+                expect(review_page.locator("#status")).to_contain_text("仮配線を更新しました")
+                edited = json.loads(json.dumps(cli))
+                edited["routes"][0]["width"] = 0.31
+                assert saved() == edited
+                review_page.reload()
+                expect(review_page.locator("#routes tbody tr")).to_have_count(len(cli["routes"]))
+                assert saved() == edited
                 review_page.locator("#routes").get_by_role("button", name="削除").first.click()
                 assert len(saved()["routes"]) == len(cli["routes"]) - 1
                 # Reload closes details; reopen for the next file import.
