@@ -856,6 +856,28 @@ def run():
             page.locator("#zone-submit").click()
             expect(zone).to_have_attribute("data-zone-layer","top")
             with_zone = saved()
+            # Rename across both views, logical pins, saved routes and zone metadata.
+            def rename_id(label, value):
+                field = page.get_by_label(label, exact=True)
+                field.fill(value)
+                field.locator("..").get_by_role("button", name="名前変更").click()
+            rename_id("R1 参照名", "R2")
+            assert saved() == with_zone
+            rename_id("R1 参照名", "R99")
+            expect(pcb.locator('[data-ref="R99"]')).to_have_count(1)
+            rename_id("A ネット名", "SUPPLY")
+            rename_id("B ネット名", "RETURN")
+            renamed = saved()
+            assert renamed["zones"][0]["net"] == "SUPPLY"
+            assert renamed["routes"][0]["net"] == "RETURN"
+            assert renamed["routes"][0]["from"]["ref"] == "R99"
+            assert renamed["routes"][0]["waypoints"] == with_zone["routes"][0]["waypoints"]
+            page.reload()
+            assert saved() == renamed
+            rename_id("R99 参照名", "R1")
+            rename_id("SUPPLY ネット名", "A")
+            rename_id("RETURN ネット名", "B")
+            assert saved() == with_zone
             page.locator("#nets tr").filter(has_text="A").get_by_role("button",name="削除").click()
             assert saved() == with_zone
             page.reload()

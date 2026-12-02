@@ -304,3 +304,38 @@ test("registered draft manifest parity detects drift without granting fabricatio
   assert.equal(JSON.stringify(catalog),before);
   assert.equal(JSON.stringify(lmEvidence),evidenceBefore);
 });
+
+test("atomic component and net renames preserve routes, vias, zone geometry and logical identity",()=>{
+  for(const lcsc of ["C17414","C14663"]){
+    let p=createProject("Rename routed fixture");
+    for(const id of ["C17414",lcsc])p=edit(p,{type:"add-component",lcsc:id});
+    const target=p.components[1].ref;
+    p=edit(p,{type:"place",ref:"R1",view:"pcb",x:-5,y:0,rotation:90});
+    p=edit(p,{type:"place",ref:target,view:"pcb",x:5,y:0,rotation:0});
+    for(const [name,pin] of [["A","1"],["B","2"]]){
+      p=edit(p,{type:"add-net",name});
+      for(const ref of ["R1",target])p=edit(p,{type:"assign-pin",ref,pin,name});
+    }
+    p=edit(p,{type:"add-route",from:{ref:"R1",pin:"1"},to:{ref:target,pin:"1"},width:.25,waypoints:[{x:-2,y:0,via:{diameter:.6,drill:.3}},{x:2,y:0,via:{diameter:.6,drill:.3}}]});
+    p=edit(p,{type:"add-route",from:{ref:target,pin:"2"},to:{ref:"R1",pin:"2"},width:.25,waypoints:[]});
+    p=edit(p,{...zoneEdit,net:"A"});
+    const before=JSON.stringify(p);
+    const edits=[{type:"rename-component",ref:"R1",newRef:"R99"},{type:"rename-net",name:"A",newName:"SIGNAL"}];
+    const q=applyTransaction(p,tx(p,edits),catalog);
+    const expected=JSON.parse(before);
+    expected.components[0].ref="R99";
+    for(const n of expected.nets)for(const pin of n.pins)if(pin.ref==="R1")pin.ref="R99";
+    expected.nets[0].name="SIGNAL";
+    expected.routes[0].from.ref="R99";expected.routes[0].net="SIGNAL";
+    expected.routes[1].to.ref="R99";expected.zones[0].net="SIGNAL";
+    assert.deepEqual(q,expected);
+    assert.deepEqual(validateProject(JSON.parse(JSON.stringify(q)),catalog),q);
+    const netlist=exportLogicalNetlist(q,catalog);
+    assert.equal(netlist.components.find(c=>c.ref==="R99").pins[0].net,"SIGNAL");
+    assert.equal(netlist.orderReady,false);
+    for(const invalid of [{type:"rename-component",ref:"R1",newRef:target},{type:"rename-component",ref:"R1",newRef:"U1"},{type:"rename-net",name:"A",newName:"B"},{type:"rename-net",name:"A",newName:"bad name"}])
+      assert.throws(()=>edit(p,invalid));
+    assert.throws(()=>applyTransaction(p,tx(p,[...edits,{type:"rename-net",name:"SIGNAL",newName:"B"}]),catalog),/Edit 3/);
+    assert.equal(JSON.stringify(p),before);
+  }
+});

@@ -87,6 +87,13 @@ function placement(parent,c,view){
   for(const deg of [0,90,180,270])option(rot,String(deg),deg+"°");rot.value=String(c[view].rotation);
   el("button","適用",f);f.onsubmit=e=>{e.preventDefault();action({type:"place",ref:c.ref,view,x:inputs[0].valueAsNumber,y:inputs[1].valueAsNumber,rotation:Number(rot.value)})};
 }
+function identifierForm(parent,label,value,maxLength,apply){
+  const form=el("form",null,parent),input=el("input",null,form);
+  input.value=value;input.required=true;input.maxLength=maxLength;input.size=Math.min(maxLength,12);
+  input.setAttribute("aria-label",label);
+  el("button","名前変更",form);
+  form.onsubmit=e=>{e.preventDefault();apply(input.value)};
+}
 function renderPinInspector(parent,c,p){
   const spec=designPartSpec(p),rows=inspectPinGeometry(c,spec.pins,project.nets,footprints?.parts?.[c.lcsc],!canDraftRoute(p));
   const details=el("details",null,parent);details.dataset.pinInspector=c.ref;
@@ -118,10 +125,15 @@ function render(){
       select.onchange=()=>action({type:"assign-pin",ref:c.ref,pin,name:select.value||null});
     }
     renderPinInspector(cell,c,p);
-    button(el("td",null,row),"削除",()=>action({type:"remove-component",ref:c.ref}));
+    const operations=el("td",null,row);
+    identifierForm(operations,c.ref+" 参照名",c.ref,7,newRef=>action({type:"rename-component",ref:c.ref,newRef}));
+    button(operations,"削除",()=>action({type:"remove-component",ref:c.ref}));
   }
   const nets=table($("nets"),["ネット","接続ピン","操作"]);
-  for(const n of project.nets){const row=el("tr",null,nets);el("td",n.name,row);el("td",n.pins.map(p=>p.ref+":"+p.pin).join(", ")||"未接続",row);button(el("td",null,row),"削除",()=>action({type:"remove-net",name:n.name}))}
+  for(const n of project.nets){const row=el("tr",null,nets);el("td",n.name,row);el("td",n.pins.map(p=>p.ref+":"+p.pin).join(", ")||"未接続",row);
+    const operations=el("td",null,row);
+    identifierForm(operations,n.name+" ネット名",n.name,64,newName=>action({type:"rename-net",name:n.name,newName}));
+    button(operations,"削除",()=>action({type:"remove-net",name:n.name}))}
   renderRoutes();
   renderZones();
   renderClearance();
