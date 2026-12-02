@@ -41,9 +41,15 @@ def plot(root):
         raise ValueError("Invalid via count")
     if request["vias"] or vias != []:
         vias = validate_vias(request)
+    mask_paste = request.get("maskPaste", False)
+    if type(mask_paste) is not bool:
+        raise ValueError("Invalid mask/paste plot flag")
+    layers_requested = "F.Cu,B.Cu,Edge.Cuts"
+    if mask_paste:
+        layers_requested += ",F.Mask,B.Mask,F.Paste"
     out = root / "plots"
     out.mkdir()
-    for args in (["gerbers", "--layers", "F.Cu,B.Cu,Edge.Cuts"],
+    for args in (["gerbers", "--layers", layers_requested],
                  ["drill", "--format", "excellon"]):
         subprocess.run(["kicad-cli", "pcb", "export", *args,
                         "-o", str(out) + "/", str(board)],
@@ -52,7 +58,7 @@ def plot(root):
     if any(not p.is_file() or p.is_symlink() or not 0 < p.stat().st_size <= 32 * 1024 * 1024
            for p in paths):
         raise ValueError("Invalid plot output")
-    layers = audit_plot_files(paths)
+    layers = audit_plot_files(paths, mask_paste=mask_paste)
     drills = audit_manual_via_drills(paths, vias)
     if any(sha(p) != request[k] for p, k in
            ((board, "boardSha256"), (rules, "rulesSha256"), (drc, "drcSha256"))):

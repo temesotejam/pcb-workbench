@@ -1,4 +1,4 @@
-// Run independent KiCad PCB DRC on a temporary reference board, never export manufacturing files.
+// Run independent KiCad PCB DRC and optional review-only plots from a temporary board.
 import {mkdtempSync,writeFileSync,rmSync,readFileSync,mkdirSync,copyFileSync,constants,existsSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
@@ -17,7 +17,8 @@ try{
   const args=process.argv.slice(2),saved=args[0]==="--saved-workspace";
   if(saved)args.shift();
   let plotDir;
-  if(saved&&args[0]==="--plot-copper"){
+  const maskPaste=saved&&args[0]==="--plot-mask-paste";
+  if(saved&&(args[0]==="--plot-copper"||maskPaste)){
     args.shift();const destination=args.shift();
     if(!destination)throw Error("Missing plot directory");
     plotDir=resolve(destination);
@@ -25,7 +26,7 @@ try{
   }
   const [cp,wp,third,fourth,...extra]=args;
   if(!cp||!wp||(!saved&&!third)||(saved&&fourth)||extra.length)
-    throw Error("Usage: node scripts/workspace-reference-drc.mjs CATALOG.json WORKSPACE.json PLAN.json [FOOTPRINTS.json] | --saved-workspace [--plot-copper NEW_DIRECTORY] CATALOG.json WORKSPACE.json [FOOTPRINTS.json]");
+    throw Error("Usage: node scripts/workspace-reference-drc.mjs CATALOG.json WORKSPACE.json PLAN.json [FOOTPRINTS.json] | --saved-workspace [--plot-copper NEW_DIRECTORY | --plot-mask-paste NEW_DIRECTORY] CATALOG.json WORKSPACE.json [FOOTPRINTS.json]");
   const base=readJson(cp),doc=readJson(wp),fp=saved?third:fourth,footprints=fp?readJson(fp):undefined;
   if(base?.version!==1||!Array.isArray(base.parts))throw Error("Invalid base catalog");
   let source,metadata,expectedViaDrills;
@@ -75,14 +76,16 @@ try{
       if(sha(readFileSync(pcb))!==report.boardSha256||sha(readFileSync(rules))!==report.rulesSha256)
         throw Error("Reference source changed during DRC");
       const request={boardSha256:report.boardSha256,rulesSha256:report.rulesSha256,
-        drcSha256:sha(readFileSync(result)),vias:report.vias,expectedViaDrills};
+        drcSha256:sha(readFileSync(result)),vias:report.vias,expectedViaDrills,...(maskPaste?{maskPaste:true}:{})};
       writeFileSync(join(dir,"plot-request.json"),JSON.stringify(request));
       const helper=fileURLToPath(new URL("./workspace_copper_plot.py",import.meta.url));
       const p=spawnSync("python3",[helper,dir],{encoding:"utf8",timeout:150000,maxBuffer:4*1024*1024,
         cwd:dir,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
       if(p.error||p.status!==0)throw Error("Copper review rejected: "+(p.error?.message??p.stderr??p.stdout));
       const plots=JSON.parse(p.stdout),manifest={...metadata,
-        format:"pcbwb-saved-workspace-copper-review",scope:"copper-outline-drill-review-only",
+        format:maskPaste?"pcbwb-saved-workspace-mask-paste-review":"pcbwb-saved-workspace-copper-review",
+        scope:maskPaste?"copper-outline-drill-mask-paste-review-only":"copper-outline-drill-review-only",
+        ...(maskPaste?{maskPasteGeometryVerified:false,maskPasteSource:"synthetic-reference-pad-defaults",silkscreenIncluded:false}:{}),
         boardSha256:request.boardSha256,rulesSha256:request.rulesSha256,drcSha256:request.drcSha256,
         kicadVersion:version,independentDrcExecuted:true,findings,
         layers:plots.layers,drillParity:plots.drillParity,
@@ -96,7 +99,7 @@ try{
         copyFileSync(join(dir,name),join(plotDir,name),constants.COPYFILE_EXCL);
       for(const name of Object.keys(plots.files))
         copyFileSync(join(dir,"plots",name),join(plotDir,name),constants.COPYFILE_EXCL);
-      writeFileSync(join(plotDir,"DO_NOT_ORDER.txt"),"REVIEW ONLY. No ERC, solder mask, paste or assembly approval.\n",{flag:"wx"});
+      writeFileSync(join(plotDir,"DO_NOT_ORDER.txt"),maskPaste?"REVIEW ONLY. Mask/paste use synthetic reference pad defaults, not approved process data. No silkscreen, ERC or assembly approval.\n":"REVIEW ONLY. No ERC, solder mask, paste or assembly approval.\n",{flag:"wx"});
       writeFileSync(join(plotDir,"manifest.json"),JSON.stringify(manifest,null,2)+"\n",{flag:"wx"});
       console.log(JSON.stringify(manifest));
     }else console.log(out);
