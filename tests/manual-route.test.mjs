@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {applyEdit,validateProject,inspectProject} from "../site/project-model.js";
+import {applyEdit,validateProject,inspectProject,applyTransaction} from "../site/project-model.js";
 import {projectToCircuitPlan} from "../scripts/project-adapter.js";
 import {routePoints,routeCopper,parseWaypoints,beginRouteDraft,appendRouteWaypoint,finishRouteDraft,snapRoutePoint,routeDraftCopper} from "../site/route-geometry.js";
 const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8"));
@@ -586,4 +586,20 @@ test("routed probe checks pad net identity and exact top-level copper",()=>{
     board.replace('(net 1 "/N") (footprint','(net 1 "/N") (net 2 "/N") (footprint'),
     board.replace('(pad "1" smd rect','(pad "2" smd rect')
   ])assert.throws(()=>routedProbeCopper(bad,project));
+});
+
+test("update adopted/manual route geometry atomically without changing identity or eligibility",()=>{
+  const p=fixture(),q=edit(p,draft(p)),original=JSON.stringify(q),id=q.routes[0].id;
+  const update={type:"update-route",id,width:.3,waypoints:[{x:-2,y:4,via:{diameter:.8,drill:.4}},{x:2,y:4,via:{diameter:.8,drill:.4}}]};
+  const next=edit(q,update),route=next.routes[0];
+  assert.deepEqual(route,{...q.routes[0],width:update.width,waypoints:update.waypoints});
+  assert.deepEqual(applyTransaction(q,{version:1,baseProject:q,edits:[update]},catalog),next);
+  assert.deepEqual(validateProject(JSON.parse(JSON.stringify(next)),catalog),next);
+  assert.equal(routeCopper(next,syntheticGeometry(next),route).vias.length,2);
+  assert.equal(inspectProject(next,catalog).orderReady,false);
+  for(const patch of [{id:"T999"},{width:0},{waypoints:[] ,width:6},{waypoints:[{x:1000,y:0}]},{waypoints:[update.waypoints[0]]},{waypoints:null}])
+    assert.throws(()=>edit(q,{...update,...patch}));
+  assert.equal(JSON.stringify(q),original);
+  assert.deepEqual(next.nets,q.nets);
+  assert.deepEqual(next.components,q.components);
 });

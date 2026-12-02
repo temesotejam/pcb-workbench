@@ -166,7 +166,29 @@ function renderRoutes(){
     el("td",String(route.width),row);el("td",route.waypoints.map(p=>[p.x,p.y,...(p.via?[p.via.diameter,p.via.drill]:[])].join(",")).join(" / ")||"直線",row);
     let note="仮配線・DRC未実施";
     try{routeCopper(project,footprints,route);if(route.waypoints.some(p=>p.via))note="両面仮配線・独立製造検証が必要"}catch(e){note="表示不可: "+e.message}
-    el("td",note,row);button(el("td",null,row),"削除",()=>action({type:"remove-route",id:route.id}));
+    el("td",note,row);
+    const cell=el("td",null,row),details=el("details",null,cell);
+    el("summary","配線編集",details);
+    const form=el("form",null,details);
+    form.dataset.routeEdit=route.id;
+    const label=el("label","幅 mm",form),width=el("input",null,label);
+    width.type="number";width.min=".05";width.max="5";width.step="any";width.required=true;width.value=route.width;
+    width.setAttribute("aria-label",route.id+" 幅 mm");
+    const pointLabel=el("label","経由点（mm、1行1点）",form),points=el("textarea",null,pointLabel);
+    points.rows=3;points.value=route.waypoints.map(p=>[p.x,p.y,...(p.via?[p.via.diameter,p.via.drill]:[])].join(",")).join("\n");
+    points.setAttribute("aria-label",route.id+" 経由点");
+    el("button","更新",form);
+    button(form,"取消",()=>{width.value=route.width;points.value=route.waypoints.map(p=>[p.x,p.y,...(p.via?[p.via.diameter,p.via.drill]:[])].join(",")).join("\n");details.open=false});
+    form.onsubmit=ev=>{
+      ev.preventDefault();
+      try{
+        if(project.routes?.find(t=>t.id===route.id)!==route)throw Error("設計が変更されました。再編集してください");
+        const next=applyEdit(project,{type:"update-route",id:route.id,width:width.valueAsNumber,waypoints:parseWaypoints(points.value)},catalog);
+        routeCopper(next,footprints,next.routes.find(t=>t.id===route.id));
+        setProject(next,"仮配線を更新しました（独立製造検証が必要）");
+      }catch(err){status(err.message)}
+    };
+    button(cell,"削除",()=>action({type:"remove-route",id:route.id}));
   }
 }
 function renderZones(){
