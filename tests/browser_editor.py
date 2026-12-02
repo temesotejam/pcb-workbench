@@ -232,6 +232,27 @@ def run():
                 expect(review_page.locator("#status")).to_contain_text("JSONを読み込みました")
                 assert saved() == data
             load_workspace(placed)
+            # Explicit opt-in for local copper, still not eligible for manufacturing.
+            if not review_page.locator("#draft-preview-form").is_visible():
+                review_page.get_by_text("ローカル部品の参考パッドを取り込む", exact=True).click()
+            review_page.locator("#draft-preview-editable").check()
+            set_preview(preview)
+            review_page.locator("#draft-preview-submit").click()
+            expect(review_page.locator("#draft-preview-status")).to_contain_text("仮配線編集可")
+            expect(review_page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
+            review_page.locator("#route-from").select_option("U1:"+right["pin"])
+            review_page.locator("#route-to").select_option("U2:"+left["pin"])
+            review_page.locator("#route-form button").click()
+            expect(review_page.locator("#routes")).to_contain_text("T1 / LINK")
+            routed_local = saved()
+            assert routed_local["evidence"][0]["editableDraft"] is True
+            assert len(routed_local["project"]["routes"]) == 1
+            review_page.reload()
+            expect(review_page.locator("#routes")).to_contain_text("T1 / LINK")
+            assert saved() == routed_local
+            review_page.locator("#manufacture").click()
+            expect(review_page.locator("#manufacture-status")).to_contain_text("ローカル論理設計用部品")
+            load_workspace(placed)
             expect(review_page.locator('#pcb-view [data-ref="U2"] [data-preview-pad]')).to_have_count(8)
             assert saved() == placed
             with tempfile.TemporaryDirectory() as tmp:

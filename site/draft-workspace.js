@@ -1,5 +1,6 @@
-import {validateProject,canDraftRoute,designPartSpec} from "./project-model.js";
+import {validateProject,canDraftRoute,designPartSpec,withLocalDraftRoutes} from "./project-model.js";
 import {completePinPads} from "./footprint-preview.js";
+import {routeCopper} from "./route-geometry.js";
 const FORMAT="pcbwb-draft-workspace";
 export function workspaceDocument(project,evidence){
   return evidence.length ? {format:FORMAT,version:1,project,evidence} : project;
@@ -24,11 +25,13 @@ export function validateDraftPreview(raw,part){
   }
   return raw;
 }
-export function attachDraftPreview(evidence,raw){
+export function attachDraftPreview(evidence,raw,editable=false,project=null){
   const item=evidence.find(e=>e.candidate.lcsc===raw?.lcsc);
   if(!item)throw Error("Footprint must belong to a local draft");
   validateDraftPreview(raw,item.candidate);
-  return evidence.map(e=>e===item?{...e,preview:raw}:e);
+  if(project?.routes?.some(t=>[t.from,t.to].some(p=>project.components.some(c=>c.ref===p.ref&&c.lcsc===raw.lcsc)))&&
+     (!editable||JSON.stringify(item.preview)!==JSON.stringify(raw)))throw Error("Delete attached routes before changing the local footprint");
+  return evidence.map(e=>{if(e!==item)return e;const {editableDraft,...rest}=e;return {...rest,preview:raw,...(editable?{editableDraft:true}:{})}});
 }
 // Re-derive local parts from bounded evidence; never trust an imported catalog.
 export function resolveWorkspace(base,data,importer){
@@ -38,15 +41,22 @@ export function resolveWorkspace(base,data,importer){
     throw Error("Invalid draft workspace");
   if(new TextEncoder().encode(JSON.stringify(data.evidence)).length>512*1024)
     throw Error("Draft workspace evidence exceeds 512 KiB");
-  let catalog=base;
+  let catalog=base;const editableIds=[];
   for(const item of data.evidence){
-    if(!item||typeof item!=="object"||Array.isArray(item)||!["candidate,request","candidate,preview,request"].includes(Object.keys(item).sort().join(",")))
+    if(!item||typeof item!=="object"||Array.isArray(item)||!["candidate,request","candidate,preview,request","candidate,editableDraft,preview,request"].includes(Object.keys(item).sort().join(",")))
       throw Error("Invalid draft evidence pair");
     catalog=importer(catalog,item.request,item.candidate);
     if(canDraftRoute(catalog.parts.at(-1)))throw Error("Local draft cannot acquire routing qualification");
     if(Object.hasOwn(item,"preview"))validateDraftPreview(item.preview,catalog.parts.at(-1));
+    if(Object.hasOwn(item,"editableDraft")){if(item.editableDraft!==true||!item.preview)throw Error("Invalid local draft routing opt-in");editableIds.push(item.candidate.lcsc)}
   }
-  return {project:validateProject(data.project,catalog),catalog,evidence:data.evidence};
+  if(editableIds.length)catalog=withLocalDraftRoutes(catalog,editableIds);
+  const project=validateProject(data.project,catalog);
+  // Validate local-only routes on load; mixed geometry is checked by the editor
+  // with its separate registered footprint snapshot.
+  const localGeometry=workspaceEditingFootprints(null,data.evidence);
+  for(const t of project.routes??[])if([t.from,t.to].every(p=>editableIds.includes(project.components.find(c=>c.ref===p.ref).lcsc)))routeCopper(project,localGeometry,t);
+  return {project,catalog,evidence:data.evidence};
 }
 export function workspaceFootprints(base,evidence){
   if(!evidence.length)return base;
@@ -60,6 +70,18 @@ export function workspaceFootprints(base,evidence){
   return {...(base??{version:1}),parts};
 }
 
+
+// Editor-only projection; never use this map for fabrication or qualification.
+export function workspaceEditingFootprints(base,evidence){
+  const fp=workspaceFootprints(base,evidence);
+  if(!evidence.some(e=>e.editableDraft===true))return fp;
+  const parts={...fp.parts};
+  for(const item of evidence)if(item.editableDraft===true){
+    const raw=validateDraftPreview(item.preview,item.candidate);
+    parts[raw.lcsc]={pads:raw.previewPads,previewPads:raw.previewPads,localDraftOnly:true};
+  }
+  return {...fp,parts};
+}
 
 // Ephemeral geometry for detached routing only; never feed this map back to
 // workspaceFootprints or the editable project. Registered pads must already

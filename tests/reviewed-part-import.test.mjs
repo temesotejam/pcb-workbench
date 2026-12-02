@@ -56,8 +56,8 @@ test("browser file preparation uses the same guarded import and bounds input", a
   await assert.rejects(prepareReviewedCatalogFiles(JSON.parse(result.text),file(request),file(candidate),importReviewedPart),/duplicate/);
 });
 
-import {resolveWorkspace,workspaceDocument,workspaceFootprints,attachDraftPreview} from "../site/draft-workspace.js";
-import {createProject,applyEdit,canDraftRoute} from "../site/project-model.js";
+import {resolveWorkspace,workspaceDocument,workspaceFootprints,workspaceEditingFootprints,attachDraftPreview} from "../site/draft-workspace.js";
+import {createProject,applyEdit,canDraftRoute,canEditDraftRoute,inspectProject} from "../site/project-model.js";
 test("portable workspace rederives local drafts and preserves logical pins",()=>{
   const pair={request,candidate};
   const initial=resolveWorkspace(base,workspaceDocument(createProject(),[pair]),importReviewedPart);
@@ -482,4 +482,34 @@ test("registered route plans become atomic editable drafts without qualifying lo
       assert.equal(JSON.stringify(project),before);
     }
   }
+});
+
+test("explicit local draft copper persists without catalog or fabrication promotion",()=>{
+  const pair={request,candidate};
+  const preview={format:"pcbwb-draft-footprint-preview",version:1,lcsc:candidate.lcsc,manufacturerPart:candidate.manufacturerPart,
+    package:candidate.package,pinCount:8,source:"exact LCSC footprint resolver",scope:"reference-only",orderReady:false,geometryReviewed:false,pads:[],
+    previewPads:Array.from({length:8},(_,i)=>({pin:String(i+1),x:i<4?-2:2,y:i%4,shape:"pill",width:1,height:.5,radius:.25,rotation:0}))};
+  const evidence=attachDraftPreview([pair],preview,true);
+  let {project,catalog}=resolveWorkspace(base,workspaceDocument(createProject(),evidence),importReviewedPart);
+  const part=catalog.parts.at(-1);
+  assert.equal(canDraftRoute(part),false);
+  assert.equal(canEditDraftRoute(part,catalog),true);
+  assert.equal(canEditDraftRoute(part,JSON.parse(JSON.stringify(catalog))),false);
+  for(const edit of [{type:"add-component",lcsc:"C5423"},{type:"add-component",lcsc:"C5423"},
+    {type:"place",view:"pcb",ref:"U1",x:-10,y:0,rotation:0},{type:"place",view:"pcb",ref:"U2",x:10,y:0,rotation:0},
+    {type:"add-net",name:"LINK"},{type:"assign-pin",ref:"U1",pin:"5",name:"LINK"},{type:"assign-pin",ref:"U2",pin:"1",name:"LINK"},
+    {type:"add-route",from:{ref:"U1",pin:"5"},to:{ref:"U2",pin:"1"},width:.2,waypoints:[]}])project=applyEdit(project,edit,catalog);
+  const doc=workspaceDocument(project,evidence);
+  assert.deepEqual(resolveWorkspace(base,JSON.parse(JSON.stringify(doc)),importReviewedPart).project,project);
+  assert.equal(workspaceFootprints(null,evidence).parts.C5423.pads.length,0);
+  assert.equal(workspaceEditingFootprints(null,evidence).parts.C5423.pads.length,8);
+  assert.equal(inspectProject(project,catalog).orderReady,false);
+  assert.throws(()=>resolveWorkspace(base,workspaceDocument(project,attachDraftPreview([pair],preview)),importReviewedPart));
+  assert.throws(()=>resolveWorkspace(base,workspaceDocument(project,[{...pair,editableDraft:true}]),importReviewedPart));
+  assert.throws(()=>attachDraftPreview(evidence,preview,false,project));
+  assert.throws(()=>attachDraftPreview(evidence,{...preview,previewPads:preview.previewPads.map(p=>({...p,x:p.x+1}))},true,project));
+  const updated=applyEdit(project,{type:"update-route",id:"T1",width:.3,waypoints:[{x:0,y:2}]},catalog);
+  assert.equal(updated.routes[0].width,.3);
+  assert.equal(applyEdit(updated,{type:"remove-route",id:"T1"},catalog).routes.length,0);
+  assert.equal(project.routes[0].width,.2);
 });
