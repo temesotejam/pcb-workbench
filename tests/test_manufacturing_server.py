@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from http.server import HTTPServer
 import zipfile
-from scripts.manufacturing_server import API, FILES, Rejected, audit_gerber_archive, audit_assembly_delivery, stage_diagnostic, bundle, make_handler, hosted_password, BoundedHTTPServer
+from scripts.manufacturing_server import API, FILES, Rejected, audit_gerber_archive, audit_assembly_delivery, stage_diagnostic, bundle, manufacturing_input, manufacture, make_handler, hosted_password, BoundedHTTPServer
 
 
 def gerber_zip(entries):
@@ -67,8 +67,55 @@ class ManufacturingServerTests(unittest.TestCase):
             with self.assertRaises(Rejected):
                 bundle(board, source)
 
+    def test_workspace_snapshot_and_fixed_cli_mode(self):
+        project = {"schemaVersion":1,"components":[{"ref":"R1"}]}
+        workspace = {"format":"pcbwb-draft-workspace","version":1,"project":project,"evidence":[{}]}
+        source = json.dumps(workspace, indent=2).encode()
+        self.assertEqual(manufacturing_input(source), ("--qualified-workspace-json",project))
+        self.assertEqual(manufacturing_input(json.dumps(project)), ("--qualified-project-json",project))
+        for bad in ([], dict(workspace, version=True), dict(workspace, evidence=[]),
+                    dict(workspace, project=[]), dict(workspace, orderReady=True),
+                    dict(project, evidence=[{}]), dict(project, schemaVersion=True)):
+            with self.subTest(bad=bad), self.assertRaises(Rejected):
+                manufacturing_input(json.dumps(bad))
+        from unittest.mock import patch
+        with patch("scripts.manufacturing_server.run_stage", return_value=1) as stage:
+            with self.assertRaisesRegex(Rejected, "Design conversion failed"):
+                manufacture(source)
+            self.assertEqual(stage.call_args.args[0][-2], "--qualified-workspace-json")
+            stage.reset_mock()
+            with self.assertRaises(Rejected):
+                manufacture(b'{}')
+            stage.assert_not_called()
+        with tempfile.TemporaryDirectory() as directory:
+            board = Path(directory)
+            draft = board / "draft"
+            draft.mkdir()
+            (board / "project.json").write_text('{"status":"draft","orderReady":false}')
+            (board / "validation.json").write_text('{"orderReady":false}')
+            (board / "imported-project.json").write_text(json.dumps(project))
+            for name in FILES:
+                (draft / name).write_text(name)
+            (draft / "Gerber.zip").write_bytes(gerber_zip([
+                ("board.gtl",b"%TF.FileFunction,Copper,L1,Top*%"),("board.gko",b"outline")]).getvalue())
+            for name in ("BOM.csv","CPL.csv"):
+                (draft / name).write_text("Designator\nR1\n")
+            with zipfile.ZipFile(io.BytesIO(bundle(board, source))) as archive:
+                self.assertEqual(set(archive.namelist()), set(FILES) | {
+                    "source-workspace.json","source-project.json","source-sha256.txt"})
+                self.assertEqual(archive.read("source-workspace.json"),source)
+                self.assertEqual(json.loads(archive.read("source-project.json")),project)
+                self.assertEqual(archive.read("source-sha256.txt").decode().strip(),hashlib.sha256(source).hexdigest())
+            (board / "imported-project.json").write_text(json.dumps(dict(project, name="changed")))
+            with self.assertRaisesRegex(Rejected, "differs"):
+                bundle(board, source)
+            (board / "imported-project.json").write_text(json.dumps(project))
+            (draft / "CPL.csv").write_text("Designator\nR2\n")
+            with self.assertRaisesRegex(Rejected, "reference mismatch"):
+                bundle(board, source)
+
     def test_assembly_delivery_rejects_missing_extra_duplicate_refs(self):
-        source = b'{"components":[{"ref":"R1"},{"ref":"R2"}]}'
+        source = b'{"schemaVersion":1,"components":[{"ref":"R1"},{"ref":"R2"}]}'
         with tempfile.TemporaryDirectory() as directory:
             draft = Path(directory)
             for name in ("BOM.csv", "CPL.csv"):
