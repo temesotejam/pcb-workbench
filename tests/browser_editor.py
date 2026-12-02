@@ -448,6 +448,22 @@ def run():
                     review_page.locator("#saved-drc-file").set_input_files({
                         "name":"saved-drc.json","mimeType":"application/json","buffer":json.dumps(report).encode()})
                     review_page.locator("#saved-drc-submit").click()
+                adjusted_diagnostic = {**diagnostic,"boardSha256":hashlib.sha256(adjusted).hexdigest()}
+                set_saved_drc(adjusted_diagnostic)
+                expect(review_page.locator("#saved-drc-status")).to_contain_text("取込拒否")
+                review_page.locator("#saved-review-custom-margins").check()
+                review_page.locator("#saved-review-mask-margin").fill("0.01")
+                set_saved_drc(diagnostic)
+                expect(review_page.locator("#saved-drc-status")).to_contain_text("取込拒否")
+                set_saved_drc(adjusted_diagnostic)
+                expect(review_page.locator("#saved-drc-status")).to_contain_text("指定開口との照合")
+                expect(review_page.locator("#saved-drc-results")).to_contain_text("Synthetic saved copper diagnostic")
+                review_page.locator("#saved-review-paste-margin").fill("0")
+                expect(review_page.locator("#saved-drc-status")).to_have_text("")
+                set_saved_drc(adjusted_diagnostic)
+                expect(review_page.locator("#saved-drc-status")).to_contain_text("取込拒否")
+                review_page.locator("#saved-review-custom-margins").uncheck()
+                assert saved() == cli
                 set_saved_drc({**diagnostic,"boardSha256":"0"*64})
                 expect(review_page.locator("#saved-drc-status")).to_contain_text("取込拒否")
                 set_saved_drc(diagnostic)
