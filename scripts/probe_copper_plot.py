@@ -1,0 +1,104 @@
+"""Copper/outline and via-drill review plots, never a manufacturing bundle."""
+import hashlib
+import json
+import math
+import re
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+if __package__:
+    from .drill_audit import audit_manual_via_drills
+else:
+    from drill_audit import audit_manual_via_drills
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def audit_plot_files(paths):
+    expected = {"top": r"Copper,L1,Top(?:,[^*]*)?",
+                "bottom": r"Copper,L2,Bot(?:,[^*]*)?",
+                "outline": r"Profile,(?:NP|P)"}
+    # KiCad defaults to Protel extensions for these three layers.
+    # Still require the independent X2 function; never infer layer from suffix alone.
+    protel = {".gtl": "top", ".gbl": "bottom", ".gm1": "outline"}
+    found = {}
+    for p in paths:
+        suffix = p.suffix.lower()
+        if suffix in (".drl", ".gbrjob"):
+            continue
+        if suffix != ".gbr" and suffix not in protel:
+            raise ValueError("Unexpected review plot output: " + p.name)
+        data = p.read_text(encoding="ascii")
+        tags = re.findall(r"TF\.FileFunction,([^*]+)\*", data)
+        if len(tags) != 1 or not data.rstrip().endswith("M02*"):
+            raise ValueError("Missing Gerber function or terminator: " + p.name)
+        keys = [k for k, v in expected.items() if re.fullmatch(v, tags[0])]
+        if len(keys) != 1 or keys[0] in found:
+            raise ValueError("Unexpected or duplicate review Gerber: " + p.name)
+        if suffix in protel and protel[suffix] != keys[0]:
+            raise ValueError("Gerber suffix/function mismatch: " + p.name)
+        found[keys[0]] = {"file": p.name, "sha256": sha(p)}
+    if set(found) != set(expected):
+        raise ValueError("Incomplete copper/outline Gerber set")
+    return found
+
+
+def validate_vias(parity):
+    vias = parity["expectedViaDrills"]
+    if not isinstance(vias, list) or len(vias) != parity["vias"] or not vias:
+        raise ValueError("Missing model via expectations")
+    for v in vias:
+        if (not isinstance(v, dict) or set(v) != {"x", "y", "drill"} or
+                any(type(n) not in (int, float) or not math.isfinite(n) for n in v.values()) or
+                v["drill"] <= 0):
+            raise ValueError("Invalid model via expectation")
+    return vias
+
+
+def plot_review(root, layouts):
+    """Run only after all independent DRC reports have passed the existing gate."""
+    dest = root / "COPPER-REVIEW-NOT-FOR-ORDER"
+    if dest.exists():
+        raise ValueError("Refusing existing review plots")
+    if not layouts or any(x["blockingFindings"] for x in layouts):
+        raise ValueError("Blocking DRC findings; no review plots")
+    with TemporaryDirectory(prefix=".probe-plot-", dir=root) as temp:
+        stage = Path(temp) / "review"
+        stage.mkdir()
+        reports = []
+        for result in layouts:
+            name = "-".join(map(str, result["rotations"]))
+            source = root / name
+            board = source / "board.kicad_pcb"
+            parity = json.loads((source / "parity.json").read_text(encoding="utf-8"))
+            vias = validate_vias(parity)
+            before = sha(board)
+            out = stage / name
+            out.mkdir()
+            for args in (["gerbers", "--layers", "F.Cu,B.Cu,Edge.Cuts"],
+                         ["drill", "--format", "excellon"]):
+                subprocess.run(["kicad-cli", "pcb", "export", *args,
+                                "-o", str(out) + "/", str(board)], check=True, timeout=120)
+            paths = sorted(out.iterdir())
+            if any(not p.is_file() or not p.stat().st_size for p in paths):
+                raise ValueError("Empty or unexpected plot output")
+            layers = audit_plot_files(paths)
+            drills = audit_manual_via_drills(paths, vias)
+            if sha(board) != before:
+                raise ValueError("Source board changed during plotting")
+            reports.append({"rotations": result["rotations"], "boardSha256": before,
+                            "drcSha256": sha(source / "drc.json"), "layers": layers,
+                            "drillParity": drills,
+                            "files": {p.name: sha(p) for p in paths},
+                            "orderReady": False})
+        manifest = {"scope": "PCB copper and outline plotting review only",
+                    "layouts": reports, "assemblyVerified": False, "orderReady": False}
+        (stage / "DO_NOT_ORDER.txt").write_text(
+            "REVIEW ONLY. No solder mask, paste, assembly BOM/CPL or ERC approval.\n",
+            encoding="utf-8")
+        (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        stage.rename(dest)
+    return manifest
