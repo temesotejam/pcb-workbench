@@ -312,7 +312,7 @@ test("terminal contact bounds are conservative under offset and rounded copper",
 });
 
 import {planReferenceRoutes,referenceTreeEdges} from "../scripts/reference-route-plan.js";
-import {inspectReferenceRoutePlan,referenceRevision,adoptRegisteredRoutePlan} from "../site/reference-route-preview.js";
+import {inspectReferenceRoutePlan,referenceRevision,adoptRegisteredRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan} from "../site/reference-route-preview.js";
 import {createHash,webcrypto} from "node:crypto";
 test("reference-only autorouter plans detached copper on local workspace geometry",async()=>{
   const land=JSON.parse(readFileSync(new URL("./fixtures/ti-d0008a-land-example.json",import.meta.url),"utf8"));
@@ -340,6 +340,21 @@ test("reference-only autorouter plans detached copper on local workspace geometr
   const bound={...report,catalogSha256:hash(base),workspaceSha256:hash(doc)};
   assert.equal(await referenceRevision(doc,webcrypto),hash(doc));
   assert.equal(await inspectReferenceRoutePlan(base,doc,bound,webcrypto),bound);
+  assert.equal(canAdoptWorkspacePlan(project,doc.evidence),false);
+  await assert.rejects(adoptWorkspaceRoutePlan(base,doc,bound,webcrypto,undefined,importReviewedPart),/explicitly permit/);
+  const opted=workspaceDocument(project,attachDraftPreview(doc.evidence,preview,true));
+  const optedBefore=JSON.stringify(opted);
+  const optedReport={...bound,workspaceSha256:hash(opted)};
+  await assert.rejects(adoptWorkspaceRoutePlan(base,opted,bound,webcrypto,undefined,importReviewedPart),/revision mismatch/);
+  const adopted=await adoptWorkspaceRoutePlan(base,opted,optedReport,webcrypto,undefined,importReviewedPart);
+  assert.deepEqual(adopted.evidence,opted.evidence);
+  assert.equal(adopted.project.routes.length,1);
+  const resolved=resolveWorkspace(base,adopted,importReviewedPart);
+  assert.equal(canDraftRoute(resolved.catalog.parts.at(-1)),false);
+  assert.equal(inspectProject(resolved.project,resolved.catalog).orderReady,false);
+  assert.deepEqual(routeCopper(resolved.project,workspaceEditingFootprints(null,resolved.evidence),resolved.project.routes[0]),
+    {segments:report.paths[0].segments,vias:report.paths[0].vias});
+  assert.equal(JSON.stringify(opted),optedBefore);
   for(const patch of [{orderReady:true},{catalogSha256:"0".repeat(64)},{planned:0},{paths:[]}])
     await assert.rejects(inspectReferenceRoutePlan(base,doc,{...bound,...patch},webcrypto));
   const moved=structuredClone(doc);moved.project.components[0].pcb.x+=1;
@@ -393,6 +408,17 @@ test("mixed registered/local reference plans bind exact footprint revisions with
   const hash=o=>createHash("sha256").update(JSON.stringify(o)).digest("hex");
   const report={...plan,catalogSha256:hash(mixedBase),workspaceSha256:hash(doc),registeredFootprintsSha256:hash(fp)};
   assert.equal(await inspectReferenceRoutePlan(mixedBase,doc,report,webcrypto,fp),report);
+  await assert.rejects(adoptWorkspaceRoutePlan(mixedBase,doc,report,webcrypto,fp,importReviewedPart),/explicitly permit/);
+  const opted=workspaceDocument(project,attachDraftPreview(doc.evidence,preview,true));
+  const optedReport={...report,workspaceSha256:hash(opted)};
+  const adopted=await adoptWorkspaceRoutePlan(mixedBase,opted,optedReport,webcrypto,fp,importReviewedPart);
+  const resolved=resolveWorkspace(mixedBase,adopted,importReviewedPart);
+  assert.deepEqual(adopted.evidence,opted.evidence);
+  assert.equal(inspectProject(resolved.project,resolved.catalog).orderReady,false);
+  assert.deepEqual(routeCopper(resolved.project,workspaceEditingFootprints(fp,resolved.evidence),resolved.project.routes[0]),
+    {segments:plan.paths[0].segments,vias:plan.paths[0].vias});
+  assert.equal(workspaceFootprints(fp,resolved.evidence).parts.C5423.pads.length,0);
+  await assert.rejects(adoptWorkspaceRoutePlan(mixedBase,opted,optedReport,webcrypto,undefined,importReviewedPart),/registered footprint/);
   const stale=structuredClone(fp);stale.parts.C17414.pads[0].width+=.01;
   await assert.rejects(inspectReferenceRoutePlan(mixedBase,doc,report,webcrypto,stale),/footprint revision mismatch/);
   await assert.rejects(inspectReferenceRoutePlan(mixedBase,doc,report,webcrypto),/registered footprint/);
