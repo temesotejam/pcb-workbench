@@ -115,8 +115,12 @@ def run():
                     expect(button).to_be_enabled()
                     print("Live Chromium manufacturing download verified:", project["name"], flush=True)
 
-                # Exercise the same authenticated service with historical workspace
-                # bytes directly (AI/API path); never send evidence to a third party.
+                # Historical workspaces may contain IDs now registered in the
+                # editor catalog. Submit their original bytes without replacing
+                # the active design or stripping evidence.
+                active_before = page.evaluate("(key)=>localStorage.getItem(key)", KEY)
+                upload_file = page.locator("#manufacture-workspace-file")
+                upload = page.locator("#manufacture-workspace-submit")
                 ic_manual = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-ic-manual-coupons.mjs")], cwd=ROOT))
                 capability = context.request.get(origin + API)
                 assert capability.ok and capability.json()["qualifiedWorkspace"] is True
@@ -124,14 +128,20 @@ def run():
                     path = Path(directory) / "workspace-project.json"
                     path.write_text(json.dumps(coupon), encoding="utf-8")
                     source = subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-workspace-coupon.mjs"), str(path)], cwd=ROOT)
-                    response = context.request.post(origin + API, data=source,
-                        headers={"Origin":origin,"Content-Type":"application/json"}, timeout=390000)
-                    assert response.ok, response.text() if not response.ok else ""
-                    body = response.body()
-                    assert response.headers["x-pcbwb-source-sha256"] == hashlib.sha256(source).hexdigest()
-                    assert response.headers["x-pcbwb-bundle-sha256"] == hashlib.sha256(body).hexdigest()
+                    workspace_path = Path(directory) / "historical-workspace.json"
+                    workspace_path.write_bytes(source)
+                    upload_file.set_input_files(workspace_path)
+                    count = len(downloads)
+                    with page.expect_download(timeout=390000) as event:
+                        upload.click()
+                    assert len(downloads) == count + 1
+                    assert event.value.suggested_filename == "PCBWB-DRAFT-DO-NOT-ORDER.zip"
                     target = Path(directory) / "workspace-result.zip"
-                    target.write_bytes(body)
+                    event.value.save_as(target)
+                    expect(status).to_contain_text("選択した保存済みワークスペース")
+                    expect(button).to_be_enabled()
+                    expect(upload).to_be_enabled()
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == active_before
                     with zipfile.ZipFile(target) as archive:
                         assert archive.testzip() is None
                         assert set(archive.namelist()) == set(FILES) | {"source-project.json","source-workspace.json","source-sha256.txt"}
@@ -141,17 +151,31 @@ def run():
                         assert json.loads(archive.read("validation.json"))["orderReady"] is False
                     bad = json.loads(source)
                     bad["evidence"][0]["preview"]["previewPads"][0]["x"] += .1
-                    rejected = context.request.post(origin + API, data=json.dumps(bad),
-                        headers={"Origin":origin,"Content-Type":"application/json"}, timeout=390000)
-                    assert rejected.status == 422 and rejected.json()["orderReady"] is False
-                    print("Live authenticated workspace API verified:", coupon["name"], flush=True)
+                    workspace_path.write_text(json.dumps(bad), encoding="utf-8")
+                    upload_file.set_input_files(workspace_path)
+                    upload.click()
+                    expect(status).to_contain_text("取得不可", timeout=390000)
+                    expect(upload).to_be_enabled()
+                    assert len(downloads) == count + 1
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == active_before
+                    print("Live Chromium workspace manufacturing verified:", coupon["name"], flush=True)
+
+                expected_downloads = len(cases) + 2
+                assert len(downloads) == expected_downloads
+                # The file picker is not a general project import or migration.
+                path.write_text(json.dumps(simple), encoding="utf-8")
+                upload_file.set_input_files(path)
+                upload.click()
+                expect(status).to_contain_text("保存済みワークスペース形式")
+                assert len(downloads) == expected_downloads
+                assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == active_before
 
                 # Empty model is valid as a draft, not as a manufactured board.
                 page.locator("#new").click()
                 button.click()
                 expect(status).to_contain_text("取得不可", timeout=390000)
                 expect(button).to_be_enabled()
-                assert len(downloads) == len(cases), "Rejected request must not download a bundle"
+                assert len(downloads) == expected_downloads, "Rejected request must not download a bundle"
 
                 # Isolate a corrupted response; capability GET still uses the real server.
                 source = load(simple)
@@ -166,7 +190,7 @@ def run():
                 button.click()
                 expect(status).to_contain_text("製造ZIPの内容が一致しません")
                 expect(button).to_be_enabled()
-                assert len(downloads) == len(cases), "Rejected request must not download a bundle"
+                assert len(downloads) == expected_downloads, "Rejected request must not download a bundle"
                 assert not errors, errors
                 context.close()
                 browser.close()
