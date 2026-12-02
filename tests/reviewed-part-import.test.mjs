@@ -552,6 +552,7 @@ test("explicit local draft copper persists without catalog or fabrication promot
 });
 
 import {qualifiedWorkspaceProject} from "../scripts/qualified-workspace.js";
+import {migrateRegisteredWorkspace} from "../site/draft-workspace.js";
 test("qualified workspace preserves explicit copper only after current catalog and fresh pad match",async()=>{
   const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
   for(const id of ["C65189","C23654"]){
@@ -571,6 +572,29 @@ test("qualified workspace preserves explicit copper only after current catalog a
     project.routes=project.nets.map((n,i)=>({id:"T"+(i+1),net:n.name,layer:"top",width:.2,from:n.pins[0],to:n.pins[1],waypoints:[]}));
     const doc=workspaceDocument(project,[{request,candidate,preview,editableDraft:true}]);
     const before=JSON.stringify(doc),resolve=async (i,count)=>{assert.equal(i,id);assert.equal(count,part.pinCount);return pads.slice().reverse()};
+    const fp={version:1,parts:{[id]:{source:"exact LCSC footprint resolver",pads:pads.slice().reverse()}}};
+    const migrated=migrateRegisteredWorkspace(catalog,doc,importReviewedPart,fp);
+    assert.deepEqual(migrated.project,project);
+    assert.notEqual(migrated.project,project);
+    assert.deepEqual(migrated.evidence,[]);
+    assert.equal(migrated.catalog,catalog);
+    assert.equal(JSON.stringify(doc),before);
+    const incomplete=structuredClone(doc);incomplete.project.routes.pop();
+    assert.deepEqual(migrateRegisteredWorkspace(catalog,incomplete,importReviewedPart,fp).project,incomplete.project);
+    const logicalOnly=structuredClone(doc);logicalOnly.project.routes=[];delete logicalOnly.evidence[0].editableDraft;
+    assert.deepEqual(migrateRegisteredWorkspace(catalog,logicalOnly,importReviewedPart,fp).project,logicalOnly.project);
+    for(const mutate of [
+      d=>{delete d.evidence[0].editableDraft},
+      d=>{d.evidence[0].candidate.pinoutEvidence.pins["1"]="WRONG"},
+      d=>{d.evidence[0].preview.previewPads[0].x+=.1},
+      d=>{d.evidence.push(structuredClone(d.evidence[0]))}
+    ]){
+      const bad=structuredClone(doc);mutate(bad);
+      assert.throws(()=>migrateRegisteredWorkspace(catalog,bad,importReviewedPart,fp));
+    }
+    assert.throws(()=>migrateRegisteredWorkspace(catalog,doc,importReviewedPart,null),/snapshot unavailable/);
+    assert.throws(()=>migrateRegisteredWorkspace(catalog,doc,importReviewedPart,{...fp,parts:{}}),/footprint differs/);
+    assert.throws(()=>migrateRegisteredWorkspace({...catalog,parts:catalog.parts.filter(p=>p.lcsc!==id)},doc,importReviewedPart,fp));
     const restored=await qualifiedWorkspaceProject(catalog,doc,resolve);
     assert.deepEqual(restored,project);assert.notEqual(restored,project);
     assert.equal(JSON.stringify(doc),before);
