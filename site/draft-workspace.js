@@ -1,7 +1,7 @@
 import {validateProject,canDraftRoute,designPartSpec,withLocalDraftRoutes} from "./project-model.js";
-import {completePinPads} from "./footprint-preview.js";
+import {completePinPads,padObstacle} from "./footprint-preview.js";
 import {documentedPinFunctions,qualifiedManualDraftPart} from "./pin-functions.js";
-import {routeCopper} from "./route-geometry.js";
+import {routeCopper,routeEndpoint} from "./route-geometry.js";
 const FORMAT="pcbwb-draft-workspace";
 export function workspaceDocument(project,evidence){
   return evidence.length ? {format:FORMAT,version:1,project,evidence} : project;
@@ -187,4 +187,49 @@ export function migrateRegisteredWorkspace(base,doc,importer,baseFootprints){
       fail("saved copper changed: "+t.id);
   }
   return {project:JSON.parse(JSON.stringify(p)),catalog:base,evidence:[]};
+}
+
+// Pure shared preflight: identical conservative pad envelopes and limits in the browser and solver.
+// This is not physical DRC or a guarantee that a route exists.
+export function referenceRouteInput(base,project,evidence,baseFootprints){
+  const fail=m=>{throw Error("Reference routing: "+m)};
+  if(project.routes?.length||project.zones?.length)fail("existing copper is unsupported");
+  if(project.components.length<2||project.components.length>16||
+     project.nets.length<1||project.nets.length>8||project.nets.some(n=>n.pins.length<2||n.pins.length>8)||
+     project.nets.reduce((sum,n)=>sum+n.pins.length-1,0)>16)
+    fail("requires 2–16 components, 1–8 nets, 2–8 terminals per net and at most 16 branches");
+  const {parts,registeredCount,localCount}=referenceRouteFootprints(base,project,evidence,baseFootprints);
+  const footprints={parts};
+  const pinKey=p=>p.ref+":"+p.pin;
+  const owners=new Map(project.nets.flatMap(n=>n.pins.map(p=>[pinKey(p),n.name])));
+  const points=new Map(),obstacles=[],boxes=[];
+  const clearance=.22,edge=.5;
+  for(const c of project.components){
+    for(const pad of parts[c.lcsc].pads){
+      const pin={ref:c.ref,pin:pad.pin},key=pinKey(pin);
+      const point=routeEndpoint(project,footprints,pin);
+      const name=owners.get(key);
+      const obstacle=padObstacle(pad,point,c.pcb.rotation,name?[name]:[],{allowPill:true});
+      // Reject overlapping conservative envelopes and foreign-pad clearances
+      // before solving, including unconnected pins. May reject valid rotated pads.
+      const t=obstacle.ccwRotationDegrees*Math.PI/180;
+      const hx=(Math.abs(Math.cos(t))*obstacle.width+Math.abs(Math.sin(t))*obstacle.height)/2;
+      const hy=(Math.abs(Math.sin(t))*obstacle.width+Math.abs(Math.cos(t))*obstacle.height)/2;
+      if(Math.abs(point.x)+hx+edge>project.board.width/2||
+         Math.abs(point.y)+hy+edge>project.board.height/2)fail("pad outside edge clearance: "+key);
+      for(const b of boxes){
+        const dx=Math.abs(point.x-b.x)-hx-b.hx,dy=Math.abs(point.y-b.y)-hy-b.hy;
+        if(dx<=0&&dy<=0)fail("overlapping pad envelopes: "+key+" / "+b.key);
+        if((!name||name!==b.name)&&Math.hypot(Math.max(0,dx),Math.max(0,dy))<clearance-1e-9)
+          fail("foreign pad clearance: "+key+" / "+b.key);
+      }
+      boxes.push({...point,hx,hy,key,name});
+      points.set(key,{...point,layer:"top"});
+      obstacles.push(obstacle);
+    }
+  }
+  const input={layerCount:2,minTraceWidth:.2,minCopperClearance:clearance,experimentalFastPaths:true,
+    bounds:{minX:-project.board.width/2,maxX:project.board.width/2,minY:-project.board.height/2,maxY:project.board.height/2},
+    obstacles,connections:project.nets.map(n=>({name:n.name,pointsToConnect:n.pins.map(p=>points.get(pinKey(p)))}))};
+  return {input,points,footprints,registeredCount,localCount,clearance,edge};
 }

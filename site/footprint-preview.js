@@ -110,3 +110,23 @@ export function inspectPinGeometry(component,pins,nets,footprint,designOnly){
       shape:pad.shape,...(pad.shape==="circle"?{diameter:2*pad.radius}:{width:pad.width,height:pad.height,...(pad.shape==="pill"?{radius:pad.radius}:{})})};
   });
 }
+
+const positiveRoutingDimension=n=>Number.isFinite(n)&&n>0;
+// The pinned rectangle-only solver uses an oriented OUTER bound, not a
+// substitute copper pad. Its centered inscribed disk remains inside every
+// supported rounded rectangle. Never shrink the bound to gain routability.
+export function padObstacle(pad,center,componentRotation,connectedTo=[],{allowPill=false}={}){
+  if(!pad||![center?.x,center?.y,componentRotation].every(Number.isFinite)||
+     !Array.isArray(connectedTo))throw Error("Invalid routing pad geometry");
+  let width,height,rotation;
+  if(pad.shape==="circle"&&positiveRoutingDimension(pad.radius)){
+    width=height=2*pad.radius;rotation=0;
+  }else if((["rect","rotated_rect"].includes(pad.shape)||(allowPill&&pad.shape==="pill"))&&
+      positiveRoutingDimension(pad.width)&&positiveRoutingDimension(pad.height)&&Number.isFinite(pad.rotation)){
+    if(pad.shape==="pill"&&(!positiveRoutingDimension(pad.radius)||pad.radius>Math.min(pad.width,pad.height)/2+1e-8))
+      throw Error("Invalid rounded routing pad radius");
+    width=pad.width;height=pad.height;rotation=componentRotation+pad.rotation;
+  }else throw Error("Unsupported routing pad geometry");
+  if(![width,height,rotation].every(Number.isFinite))throw Error("Invalid routing pad geometry");
+  return {type:"rect",layers:["top"],center:{x:center.x,y:center.y},width,height,ccwRotationDegrees:rotation,connectedTo:[...connectedTo]};
+}

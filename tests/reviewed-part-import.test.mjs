@@ -1,4 +1,4 @@
-import {referenceRouteReadiness} from "../site/draft-workspace.js";
+import {referenceRouteReadiness,referenceRouteInput} from "../site/draft-workspace.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -698,6 +698,17 @@ test("registered documented preview pads support detached routing but never edit
         {ref,lcsc:second,pcb:pos(8,right.y-target.y),schematic:pos(8,0)}],
       nets:[{name:"LINK",pins:[{ref:"U1",pin:right.pin},{ref,pin:target.pin}]}]};
     const before=JSON.stringify([full,project,fp]);
+    const prepared=referenceRouteInput(full,project,[],fp);
+    assert.equal(prepared.input.obstacles.length,second==="C5423"?16:10);
+    assert.equal(prepared.input.connections.length,1);
+    assert.equal(prepared.registeredCount,2);
+    assert.throws(()=>referenceRouteInput(full,{...project,routes:[{}]},[],fp),/existing copper/);
+    assert.throws(()=>referenceRouteInput(full,{...project,nets:[]},[],fp),/requires 2/);
+    const outside={...project,components:project.components.map((c,i)=>i?c:{...c,pcb:pos(-20,0)})};
+    assert.throws(()=>referenceRouteInput(full,outside,[],fp),/pad outside edge clearance/);
+    assert.throws(()=>planReferenceRoutes(full,outside,NoSolver,fp),/pad outside edge clearance/);
+    const overlap={...project,components:project.components.map(c=>({...c,pcb:pos(0,0)}))};
+    assert.throws(()=>referenceRouteInput(full,overlap,[],fp),/overlapping pad envelopes|foreign pad clearance/);
     const plan=planReferenceRoutes(full,project,NoSolver,fp);
     assert.equal(plan.version,2);
     assert.equal(plan.scope,"untrusted-registered-preview-only");

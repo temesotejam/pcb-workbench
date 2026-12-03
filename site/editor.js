@@ -1,6 +1,6 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
-import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,migrateRegisteredWorkspace,referenceRouteReadiness} from "./draft-workspace.js";
+import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
@@ -577,6 +577,8 @@ $("reference-route-run").onclick=async()=>{
   submit.disabled=true;message.textContent="参考配線サービスを確認中…";
   try{
     const doc=JSON.parse(before),source=JSON.stringify({workspace:doc});
+    // Fail locally before disclosing a design or consuming a server job slot.
+    referenceRouteInput(base,project,evidence,fp);
     if(new TextEncoder().encode(source).length>2000000)throw Error("送信JSONは2 MB以下にしてください");
     const endpoint=new URL("/api/reference-route",location.origin);
     const probe=await fetch(endpoint,{cache:"no-store",redirect:"error"});

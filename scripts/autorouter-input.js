@@ -1,3 +1,5 @@
+import {padObstacle} from "../site/footprint-preview.js";
+export {padObstacle};
 import {routeCopper,routeEndpoint} from "../site/route-geometry.js";
 import {splitManualProject} from "./mixed-route-export.js";
 import {auditNumberedPlacementGeometry} from "../library/numbered-chip.js";
@@ -30,26 +32,6 @@ const one=(items,label)=>{
   return items[0];
 };
 const finitePositive=n=>Number.isFinite(n)&&n>0;
-
-// The pinned rectangle-only solver uses an oriented OUTER bound, not a
-// substitute copper pad. Its centered inscribed disk remains inside every
-// supported rounded rectangle. Never shrink the bound to gain routability.
-export function padObstacle(pad,center,componentRotation,connectedTo=[],{allowPill=false}={}){
-  if(!pad||![center?.x,center?.y,componentRotation].every(Number.isFinite)||
-     !Array.isArray(connectedTo))throw Error("Invalid routing pad geometry");
-  let width,height,rotation;
-  if(pad.shape==="circle"&&finitePositive(pad.radius)){
-    width=height=2*pad.radius;rotation=0;
-  }else if((["rect","rotated_rect"].includes(pad.shape)||(allowPill&&pad.shape==="pill"))&&
-      finitePositive(pad.width)&&finitePositive(pad.height)&&Number.isFinite(pad.rotation)){
-    if(pad.shape==="pill"&&(!finitePositive(pad.radius)||pad.radius>Math.min(pad.width,pad.height)/2+1e-8))
-      throw Error("Invalid rounded routing pad radius");
-    width=pad.width;height=pad.height;rotation=componentRotation+pad.rotation;
-  }else throw Error("Unsupported routing pad geometry");
-  if(![width,height,rotation].every(Number.isFinite))throw Error("Invalid routing pad geometry");
-  return {type:"rect",layers:["top"],center:{x:center.x,y:center.y},width,height,ccwRotationDegrees:rotation,connectedTo:[...connectedTo]};
-}
-
 
 // Whole manual nets are excluded from routing. All placed pads remain obstacles;
 // only pads of an automatic connection receive its connectedTo exemption.
