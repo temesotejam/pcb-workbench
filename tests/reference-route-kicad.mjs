@@ -183,6 +183,23 @@ try{
     assert.throws(()=>invoke("node",exportArgs));
     assert.equal(readFileSync(join(exportedPath,"reference.kicad_pcb"),"utf8"),exportedBoard);
     assert.deepEqual(read(savedPath),adopted);
+    const assemblyDir=join(dir,"assembly-"+scenario);
+    const assemblyArgs=["scripts/workspace-review-export.mjs","--assembly-review",cp,savedPath,assemblyDir,...(mixed?[fpp]:[])];
+    const assembly=invoke("node",assemblyArgs);
+    assert.equal(assembly.boardSha256,saved.boardSha256);
+    assert.equal(assembly.orderReady,false);
+    assert.equal(assembly.assemblyReview.centroidVerified,false);
+    assert.equal(assembly.assemblyReview.rotationVerified,false);
+    assert.equal(assembly.assemblyReview.assemblyVerified,false);
+    assert.equal(assembly.assemblyReview.count,adopted.project.components.length);
+    for(const [name,digest] of Object.entries(assembly.assemblyReview.files)){
+      const bytes=readFileSync(join(assemblyDir,name));
+      assert.equal(sha(bytes),digest);
+      assert.ok(bytes.toString().includes(assembly.assemblyReview.revisionSha256));
+      assert.ok(bytes.toString().includes("REVIEW_ONLY_DO_NOT_ORDER"));
+    }
+    assert.throws(()=>invoke("node",assemblyArgs));
+    assert.deepEqual(read(savedPath),adopted);
     // Fresh plot from the same saved routes, including zero-via Excellon.
     const plotDir=join(dir,"plot-"+scenario);
     const plotArgs=["scripts/workspace-reference-drc.mjs","--saved-workspace","--plot-copper",plotDir,cp,savedPath,...(mixed?[fpp]:[])];
