@@ -174,3 +174,39 @@ test("reference mask/paste settings are explicit and do not change copper",()=>{
   const tiny={C1:{pads:[{...parts.C1.pads[0],width:.04}]}};
   assert.throws(()=>serializeReferenceBoard(project,tiny,report,settings),/paste opening too small/);
 });
+
+
+test("reference footprint rotation preserves board-space pads and their absolute angles",()=>{
+  const pads=[
+    {pin:"1",shape:"pill",x:-2.125,y:.625,width:1.1,height:.4,radius:.2,rotation:30},
+    {pin:"2",shape:"rotated_rect",x:.75,y:-.125,width:.7,height:1.2,rotation:45},
+    {pin:"3",shape:"circle",x:.5,y:1.25,radius:.3,rotation:0}
+  ];
+  const parts={C1:{pads},C2:{pads:pads.slice(1)}};
+  for(const ids of [["C1","C1"],["C1","C2"]])for(const rotation of [0,90,180,270]){
+    const project={board:{width:30,height:20},components:ids.map((lcsc,i)=>({ref:"U"+(i+1),lcsc,pcb:{x:8*i-4,y:2+i,rotation}})),nets:[]};
+    const report={paths:[]},before=JSON.stringify({project,parts,report});
+    const source=serializeReferenceBoard(project,parts,report);
+    const blocks=source.split('(footprint "PCBWB:ReferenceOnly"').slice(1);
+    assert.equal(blocks.length,2);
+    for(const [i,c] of project.components.entries()){
+      const block=blocks[i],anchor=block.match(/\(at ([^ ]+) ([^ )]+)(?: ([^)]+))?\)/);
+      assert.deepEqual(anchor.slice(1,3).map(Number),[100+c.pcb.x,100-c.pcb.y]);
+      assert.equal(Number(anchor[3]??0),rotation);
+      const lines=[...block.matchAll(/\(pad "(\d+)" smd (\w+) \(at ([^ ]+) ([^ ]+) ([^)]+)\)/g)];
+      assert.equal(lines.length,parts[c.lcsc].pads.length);
+      for(const [j,p] of parts[c.lcsc].pads.entries()){
+        const [,pin,,rawX,rawY,rawAngle]=lines[j],x=Number(rawX),y=Number(rawY);
+        assert.equal(pin,p.pin);
+        assert.equal(x,p.x);
+        assert.equal(y,-p.y);
+        const rad=rotation*Math.PI/180;
+        const px=x*Math.cos(rad)+y*Math.sin(rad),py=-x*Math.sin(rad)+y*Math.cos(rad);
+        const expected=padPoint({x:0,y:0,rotation},p);
+        assert.ok(Math.abs(px-expected.x)<1e-6&&Math.abs(py-expected.y)<1e-6);
+        assert.equal(Number(rawAngle),(rotation+p.rotation)%360);
+      }
+    }
+    assert.equal(JSON.stringify({project,parts,report}),before);
+  }
+});

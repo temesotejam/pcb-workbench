@@ -189,6 +189,7 @@ try{
     assert.equal(assembly.boardSha256,saved.boardSha256);
     assert.equal(assembly.orderReady,false);
     assert.equal(assembly.assemblyReview.centroidVerified,false);
+    assert.equal(assembly.assemblyReview.rotationEncoding,"native-footprint-v1");
     assert.equal(assembly.assemblyReview.rotationVerified,false);
     assert.equal(assembly.assemblyReview.assemblyVerified,false);
     assert.equal(assembly.assemblyReview.count,adopted.project.components.length);
@@ -199,20 +200,22 @@ try{
       assert.ok(bytes.toString().includes("REVIEW_ONLY_DO_NOT_ORDER"));
     }
     // KiCad itself must export the same anchors from the exact saved board.
-    // The reference serializer bakes rotation into pads, so its POS angle
-    // cannot be treated as a JLCPCB placement angle.
+    // Model rotation must survive native footprint serialization, but the
+    // POS angle still cannot be treated as a JLCPCB placement angle.
     const auditArgs=["scripts/workspace_assembly_position.py",assemblyDir];
     const anchor=invoke("python3",auditArgs);
     assert.equal(anchor.anchorParity,true);
     assert.equal(anchor.boardSha256,saved.boardSha256);
     assert.equal(anchor.placements.length,adopted.project.components.length);
+    assert.equal(anchor.modelAngleParity,true);
+    assert.equal(anchor.rotationFlattened,false);
     assert.equal(anchor.rotationVerified,false);
     assert.equal(anchor.centroidVerified,false);
     assert.equal(anchor.orderReady,false);
     for(const c of adopted.project.components){
       const row=anchor.placements.find(p=>p.ref===c.ref);
       assert.equal(row.modelRotationDeg,c.pcb.rotation);
-      assert.equal(row.kiCadRotationDeg,0);
+      assert.equal((row.kiCadRotationDeg%360+360)%360,c.pcb.rotation);
       assert.ok(Math.abs(row.kiCadXmm-(100+c.pcb.x))<=.000002);
       assert.ok(Math.abs(row.kiCadYmm-(c.pcb.y-100))<=.000002);
     }
@@ -228,8 +231,21 @@ try{
       invoke("node",["scripts/workspace-review-export.mjs","--assembly-review",cp,rotatedPath,rotatedDir,...(mixed?[fpp]:[])]);
       const rotatedAudit=invoke("python3",["scripts/workspace_assembly_position.py",rotatedDir]);
       assert.deepEqual(rotatedAudit.placements.map(p=>p.modelRotationDeg).sort(),[270,90]);
-      assert.ok(rotatedAudit.placements.every(p=>p.kiCadRotationDeg===0));
+      assert.ok(rotatedAudit.placements.every(p=>(p.kiCadRotationDeg%360+360)%360===p.modelRotationDeg));
+      assert.equal(rotatedAudit.modelAngleParity,true);
+      assert.equal(rotatedAudit.rotationFlattened,false);
       assert.equal(rotatedAudit.rotationVerified,false);
+      // Verify actual rotated pad connections with fresh KiCad DRC, not
+      // just a placement CSV; the normal solver uses model pad positions.
+      const rotatedPlanPath=join(dir,"assembly-rotated-plan-"+scenario+".json");
+      const rotatedPlan=invoke("bun",["run","scripts/workspace-reference-route.mjs",cp,rotatedPath,...(mixed?[fpp]:[])]);
+      assert.equal(rotatedPlan.planned,rotated.project.nets.length);
+      writeFileSync(rotatedPlanPath,JSON.stringify(rotatedPlan));
+      const rotatedDrc=invoke("node",["scripts/workspace-reference-drc.mjs",cp,rotatedPath,rotatedPlanPath,...(mixed?[fpp]:[])]);
+      assert.equal(rotatedDrc.drc.unconnected_items.length,0,JSON.stringify(rotatedDrc.drc.unconnected_items));
+      assert.deepEqual(rotatedDrc.drc.violations.filter(v=>physical.has(v.type)),[],JSON.stringify(rotatedDrc.drc.violations));
+      assert.equal(rotatedDrc.orderReady,false);
+      assert.deepEqual(read(rotatedPath),rotated);
     }
     const placementFile=join(assemblyDir,"REVIEW_ONLY-placement.csv");
     const placementBytes=readFileSync(placementFile);

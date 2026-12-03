@@ -22,8 +22,9 @@ export function normalizeReferenceMaskPaste(settings){
 }
 
 // Caller must first resolve the workspace and validate the revision-bound report.
-// KiCad uses +Y down and positive angles counterclockwise. Flatten component
-// rotation into each pad's local offset and absolute angle, avoiding double rotation.
+// KiCad uses +Y down and positive angles counterclockwise. Preserve the
+// footprint angle, local pad offsets, and board-absolute pad angle. KiCad 10
+// parses pad (at x y angle) with SetFPRelativePosition and SetOrientation.
 export function serializeReferenceBoard(project,parts,report,settings){
   const process=normalizeReferenceMaskPaste(settings);
   const q=v=>JSON.stringify(String(v));
@@ -43,11 +44,11 @@ export function serializeReferenceBoard(project,parts,report,settings){
     '(setup (pad_to_mask_clearance 0))'];
   for(const [name,id] of ids)out.push('(net '+id+' '+q(name)+')');
   for(const c of project.components){
-    out.push('(footprint "PCBWB:ReferenceOnly" (layer "F.Cu") (at '+boardXY(c.pcb)+') '+uuid()+' (attr smd)',
+    out.push('(footprint "PCBWB:ReferenceOnly" (layer "F.Cu") (at '+boardXY(c.pcb)+(c.pcb.rotation?' '+f(c.pcb.rotation):'')+') '+uuid()+' (attr smd)',
       '(fp_text reference '+q(c.ref)+' (at 0 0) (layer "F.SilkS") hide (effects (font (size 1 1) (thickness 0.15))) '+uuid()+')',
       '(fp_text value "REFERENCE ONLY" (at 0 0) (layer "F.SilkS") hide (effects (font (size 1 1) (thickness 0.15))) '+uuid()+')');
     for(const p of parts[c.lcsc].pads){
-      const a=padPoint({x:0,y:0,rotation:c.pcb.rotation},p);
+      const a=padPoint({x:0,y:0,rotation:0},p);
       const angle=((c.pcb.rotation+p.rotation)%360+360)%360;
       const shape=p.shape==="circle"?"circle":p.shape==="pill"?"roundrect":"rect";
       if(!["circle","pill","rect","rotated_rect"].includes(p.shape))throw Error("Unsupported review pad");
