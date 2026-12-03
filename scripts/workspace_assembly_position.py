@@ -1,7 +1,7 @@
-"""Independent anchor parity for review-only saved-workspace bundles.
+"""Independent anchor and model-angle parity for review-only bundles.
 
-Reference-board serialization flattens rotation into pad geometry. KiCad's
-placement angle is therefore zero, not the model or JLCPCB angle.
+Legacy bundles flattened rotation. Native footprint angle parity is not a
+component centroid or JLCPCB assembly rotation qualification.
 """
 import csv
 import hashlib
@@ -63,7 +63,9 @@ def number(value):
     return n
 
 
-def audit(model_data, pos_data, revision, count):
+def audit(model_data, pos_data, revision, count, rotation_encoding="flattened-v1"):
+    if rotation_encoding not in ("flattened-v1", "native-footprint-v1"):
+        raise ValueError("Unsupported footprint rotation encoding")
     model, pos = rows(model_data, HEADER), rows(pos_data, POS_HEADER)
     if set(model) != set(pos) or type(count) is not int or len(model) != count:
         raise ValueError('Placement reference/count mismatch')
@@ -81,8 +83,10 @@ def audit(model_data, pos_data, revision, count):
         # Serializer uses x=100+x, y=100-y, KiCad pos CSV flips Y.
         if abs(px - (100+x)) > 0.000002 or abs(py - (y-100)) > 0.000002:
             raise ValueError('KiCad anchor mismatch: ' + ref)
-        if min(pa % 360, (-pa) % 360) > 0.000002:
-            raise ValueError('Unexpected non-flattened KiCad angle: ' + ref)
+        expected = angle if rotation_encoding == 'native-footprint-v1' else 0
+        delta = pa - expected
+        if min(delta % 360, (-delta) % 360) > 0.000002:
+            raise ValueError('KiCad model angle mismatch: ' + ref)
         result.append({'ref': ref, 'modelRotationDeg': angle, 'kiCadRotationDeg': pa,
                        'modelXmm': x, 'modelYmm': y, 'kiCadXmm': px, 'kiCadYmm': py})
     return result
@@ -93,6 +97,9 @@ def run(bundle):
     manifest = json.loads(raw)
     assembly = manifest['assemblyReview']
     revision = assembly['revisionSha256']
+    encoding = assembly.get('rotationEncoding', 'flattened-v1')
+    if encoding not in ('flattened-v1', 'native-footprint-v1'):
+        raise ValueError('Unsupported footprint rotation encoding')
     if (manifest.get('format') != 'pcbwb-saved-workspace-review-export'
             or manifest.get('version') != 1 or manifest.get('orderReady') is not False
             or assembly.get('scope') != 'model-datum-only-not-jlcpcb-cpl'
@@ -115,12 +122,14 @@ def run(bundle):
                         '--side', 'both', '--exclude-dnp', '-o', str(output), str(source)],
                        check=True, capture_output=True, timeout=60)
         actual = read_bounded(output)
-    placements = audit(placement, actual, revision, assembly['count'])
+    placements = audit(placement, actual, revision, assembly['count'], encoding)
     return {'format': 'pcbwb-review-anchor-audit', 'version': 1,
             'manifestSha256': digest(raw), 'boardSha256': digest(board),
             'placementSha256': digest(placement), 'kiCadPositionsSha256': digest(actual),
             'kiCadVersion': version, 'anchorParity': True, 'placements': placements,
-            'rotationFlattened': True, 'centroidVerified': False, 'rotationVerified': False,
+            'rotationFlattened': encoding == 'flattened-v1',
+            'modelAngleParity': encoding == 'native-footprint-v1',
+            'centroidVerified': False, 'rotationVerified': False,
             'assemblyVerified': False, 'orderReady': False}
 
 
