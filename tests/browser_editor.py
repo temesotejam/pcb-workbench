@@ -959,6 +959,27 @@ def run():
             page.locator("#zones").get_by_role("button",name="削除").click()
             expect(zone).to_have_count(0)
             assert saved()["zones"] == []
+            # Label uses exact editable line geometry and persists after reload.
+            before_label = saved()
+            page.locator("#silk-text-value").fill("R1")
+            page.locator("#silk-text-layer").select_option("bottom")
+            page.locator("#silk-text-x").fill("0")
+            page.locator("#silk-text-y").fill("0")
+            page.locator("#silk-text-form button").click()
+            label = saved()
+            assert len(label["silkscreen"]) > 2
+            assert all(line["layer"] == "bottom" and line["from"]["x"] <= 0 and line["to"]["x"] <= 0 for line in label["silkscreen"])
+            expect(page.locator("[data-silk-layer=bottom]")).to_have_count(len(label["silkscreen"]))
+            page.reload()
+            assert saved() == label
+            page.locator("#silk-text-value").fill("INVALID?")
+            page.locator("#silk-text-x").fill("0")
+            page.locator("#silk-text-y").fill("0")
+            page.locator("#silk-text-form button").click()
+            assert saved() == label
+            page.evaluate("([key, p]) => localStorage.setItem(key, JSON.stringify(p))", [KEY, before_label])
+            page.reload()
+            assert saved() == before_label
             # Transaction preview must not mutate the saved design; explicit apply is required.
             before = saved()
             page.locator("#transaction-template").click()
