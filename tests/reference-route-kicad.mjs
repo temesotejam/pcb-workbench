@@ -198,6 +198,44 @@ try{
       assert.ok(bytes.toString().includes(assembly.assemblyReview.revisionSha256));
       assert.ok(bytes.toString().includes("REVIEW_ONLY_DO_NOT_ORDER"));
     }
+    // KiCad itself must export the same anchors from the exact saved board.
+    // The reference serializer bakes rotation into pads, so its POS angle
+    // cannot be treated as a JLCPCB placement angle.
+    const auditArgs=["scripts/workspace_assembly_position.py",assemblyDir];
+    const anchor=invoke("python3",auditArgs);
+    assert.equal(anchor.anchorParity,true);
+    assert.equal(anchor.boardSha256,saved.boardSha256);
+    assert.equal(anchor.placements.length,adopted.project.components.length);
+    assert.equal(anchor.rotationVerified,false);
+    assert.equal(anchor.centroidVerified,false);
+    assert.equal(anchor.orderReady,false);
+    for(const c of adopted.project.components){
+      const row=anchor.placements.find(p=>p.ref===c.ref);
+      assert.equal(row.modelRotationDeg,c.pcb.rotation);
+      assert.equal(row.kiCadRotationDeg,0);
+      assert.ok(Math.abs(row.kiCadXmm-(100+c.pcb.x))<=.000002);
+      assert.ok(Math.abs(row.kiCadYmm-(c.pcb.y-100))<=.000002);
+    }
+    // Also exercise nonzero angles using actual IC/IC and IC/passive pads.
+    // No routes are copied when rotating a part in this disposable coupon.
+    if(!multi){
+      const rotated=structuredClone(doc);
+      rotated.project.components[0].pcb.rotation=90;
+      rotated.project.components[1].pcb.rotation=270;
+      const rotatedPath=join(dir,"assembly-rotated-"+scenario+".json");
+      const rotatedDir=join(dir,"assembly-rotated-"+scenario);
+      writeFileSync(rotatedPath,JSON.stringify(rotated));
+      invoke("node",["scripts/workspace-review-export.mjs","--assembly-review",cp,rotatedPath,rotatedDir,...(mixed?[fpp]:[])]);
+      const rotatedAudit=invoke("python3",["scripts/workspace_assembly_position.py",rotatedDir]);
+      assert.deepEqual(rotatedAudit.placements.map(p=>p.modelRotationDeg).sort(),[270,90]);
+      assert.ok(rotatedAudit.placements.every(p=>p.kiCadRotationDeg===0));
+      assert.equal(rotatedAudit.rotationVerified,false);
+    }
+    const placementFile=join(assemblyDir,"REVIEW_ONLY-placement.csv");
+    const placementBytes=readFileSync(placementFile);
+    writeFileSync(placementFile,Buffer.concat([placementBytes,Buffer.from("\n")]));
+    assert.throws(()=>invoke("python3",auditArgs));
+    writeFileSync(placementFile,placementBytes);
     assert.throws(()=>invoke("node",assemblyArgs));
     assert.deepEqual(read(savedPath),adopted);
     // Fresh plot from the same saved routes, including zero-via Excellon.
