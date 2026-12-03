@@ -760,6 +760,23 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 page.reload()
                 expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
                 assert saved() == edited
+                # Export the actual portable document and restore into a blank workspace.
+                with page.expect_download() as workspace_download:
+                    page.locator("#export").click()
+                payload = Path(workspace_download.value.path()).read_bytes()
+                assert json.loads(payload) == edited
+                page.locator("#new").click()
+                assert saved()["components"] == []
+                page.locator("#import").set_input_files(dict(name="registered-draft.json", mimeType="application/json", buffer=payload))
+                expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
+                expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
+                assert saved() == edited
+                # Malformed explicit opt-in is rejected; it cannot fall back to migration.
+                bad = json.loads(payload)
+                bad["evidence"][0]["registeredDraft"] = False
+                page.locator("#import").set_input_files(dict(name="invalid.json", mimeType="application/json", buffer=json.dumps(bad).encode()))
+                expect(page.locator("#status")).to_contain_text("読込失敗")
+                assert saved() == edited
             page.locator("#new").click()
             assert saved()["components"] == []
             page.locator("#part-kind").select_option("")
