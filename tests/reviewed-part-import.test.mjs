@@ -1,4 +1,4 @@
-import {referenceRouteReadiness,referenceRouteInput} from "../site/draft-workspace.js";
+import {referenceRouteReadiness,referenceRouteInput,enableRegisteredDraft} from "../site/draft-workspace.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -763,4 +763,50 @@ test("registered preview-only IC audit uses published geometry without permittin
     assert.equal(JSON.stringify([catalog,project,fp,bundle]),before);
   }
   assert.throws(()=>auditWorkspaceParts(catalog,createProject(),bundle,fp),/Unknown/);
+});
+
+test("explicit registered preview opt-in freezes draft copper without catalog promotion",()=>{
+  const base=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
+  const part=base.parts.find(p=>p.lcsc==="C5423");
+  const pads=landReference.pads.map(p=>({...p,shape:"pill",radius:.15}));
+  const entry={source:"exact LCSC footprint resolver",geometryReviewed:false,pads:[],previewPads:pads};
+  const fp={version:1,parts:{C5423:entry,C17414:{source:"exact LCSC footprint resolver",pads:[
+    {pin:"1",x:-1,y:0,shape:"rect",rotation:0,width:1,height:1},
+    {pin:"2",x:1,y:0,shape:"rect",rotation:0,width:1,height:1}]}}};
+  const pos=(x,y)=>({x,y,rotation:0});
+  for(const second of ["C5423","C17414"]){
+    const ref=second==="C5423"?"U2":"R1";
+    const project={schemaVersion:1,name:"Registered editable",board:{width:50,height:40},
+      components:[{ref:"U1",lcsc:"C5423",pcb:pos(-10,0),schematic:pos(-10,0)},
+        {ref,lcsc:second,pcb:pos(10,0),schematic:pos(10,0)}],
+      nets:[{name:"LINK",pins:[{ref:"U1",pin:"1"},{ref,pin:"1"}]}]};
+    const edit={type:"add-route",from:{ref:"U1",pin:"1"},to:{ref,pin:"1"},width:.2,waypoints:[]};
+    const before=JSON.stringify([base,project,fp]);
+    assert.throws(()=>applyEdit(project,edit,base));
+    const evidence=enableRegisteredDraft(base,project,[],fp,"C5423");
+    const resolved=resolveWorkspace(base,workspaceDocument(project,evidence),importReviewedPart);
+    assert.equal(canDraftRoute(part),false);
+    assert.equal(canEditDraftRoute(part,resolved.catalog),true);
+    assert.equal(canEditDraftRoute(part,base),false);
+    assert.equal(evidence[0].preview.geometryReviewed,false);
+    assert.equal(evidence[0].preview.orderReady,false);
+    const routed=applyEdit(resolved.project,edit,resolved.catalog);
+    const saved=JSON.parse(JSON.stringify(workspaceDocument(routed,evidence)));
+    const reload=resolveWorkspace(base,saved,importReviewedPart);
+    assert.deepEqual(reload.project,routed);
+    const frozen=workspaceEditingFootprints({version:1,parts:{...fp.parts,C5423:{...entry,previewPads:[]}}},reload.evidence);
+    assert.deepEqual(frozen.parts.C5423.pads,pads);
+    assert.deepEqual(workspaceFootprints(fp,evidence).parts.C5423.pads,[]);
+    const review=savedWorkspaceReviewBoard(base,saved,fp,importReviewedPart);
+    assert.equal(review.routes,1);
+    assert.match(review.source,/roundrect/);
+    assert.throws(()=>resolveWorkspace(base,routed,importReviewedPart));
+    assert.throws(()=>enableRegisteredDraft(base,project,evidence,fp,"C5423"));
+    assert.throws(()=>enableRegisteredDraft(base,project,[],{version:1,parts:{C5423:{...entry,geometryReviewed:true}}},"C5423"));
+    assert.throws(()=>resolveWorkspace(base,{...saved,evidence:[{...evidence[0],candidate:{...evidence[0].candidate,manufacturerPart:"wrong"}}]},importReviewedPart));
+    assert.throws(()=>resolveWorkspace(base,{...saved,evidence:[{...evidence[0],preview:{...evidence[0].preview,orderReady:true}}]},importReviewedPart));
+    assert.throws(()=>attachDraftPreview(evidence,evidence[0].preview,true,routed),/frozen/);
+    assert.equal(applyEdit(reload.project,{type:"remove-route",id:routed.routes[0].id},reload.catalog).routes.length,0);
+    assert.equal(JSON.stringify([base,project,fp]),before);
+  }
 });
