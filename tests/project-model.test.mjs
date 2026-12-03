@@ -375,3 +375,22 @@ test("explicit net merge preserves physical geometry and changes only logical me
     assert.deepEqual(edit(empty,{type:"merge-net",name:"EMPTY",target:"A"}),p);
   }
 });
+
+test("editable silkscreen lines preserve logical model and roundtrip",()=>{
+  for(const p of [rc(),createProject("Silk only",20,20)]){
+    const before=JSON.stringify(p),e={type:"add-silk-line",layer:"top",width:.15,from:{x:-2,y:3},to:{x:4,y:3}};
+    const q=edit(p,e),t=edit(q,{...e,type:"update-silk-line",id:"S1",layer:"bottom",width:.2});
+    assert.equal(JSON.stringify(p),before);
+    assert.deepEqual(q.silkscreen,[{id:"S1",layer:"top",width:.15,from:e.from,to:e.to}]);
+    assert.deepEqual(t.silkscreen,[{...q.silkscreen[0],layer:"bottom",width:.2}]);
+    assert.deepEqual(t.nets,p.nets);assert.deepEqual(t.components,p.components);
+    assert.deepEqual(validateProject(JSON.parse(JSON.stringify(t)),catalog),t);
+    assert.deepEqual(edit(t,{type:"remove-silk-line",id:"S1"}).silkscreen,[]);
+    assert.throws(()=>edit(t,{type:"board",width:8,height:20}),/outside board/);
+    assert.throws(()=>validateProject({...t,silkscreen:[t.silkscreen[0],t.silkscreen[0]]},catalog),/duplicate/);
+    for(const patch of [{layer:"inner"},{width:.05},{width:.1501},{from:{x:NaN,y:0}},{to:e.from},{to:{x:1000,y:0}}])
+      assert.throws(()=>edit(p,{...e,...patch}));
+    assert.throws(()=>edit(t,{type:"remove-silk-line",id:"S9"}),/Unknown/);
+    assert.deepEqual(applyTransaction(p,{version:1,baseProject:p,edits:[e]},catalog),q);
+  }
+});
