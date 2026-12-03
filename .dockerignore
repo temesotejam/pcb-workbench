@@ -1,0 +1,12 @@
+.git
+node_modules
+dist
+dist-native
+**/__pycache__
+**/.env
+**/.env.*
+**/*.zip
+**/*.pem
+**/*.key
+**/*.pfx
+**/*.p12
