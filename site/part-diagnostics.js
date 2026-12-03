@@ -1,6 +1,7 @@
 // Shared, read-only nominal diagnostics. No source authentication or manufacturing admission.
 import {documentedPinFunctions} from "./pin-functions.js";
-import {resolveWorkspace} from "./draft-workspace.js";
+import {resolveWorkspace,validateDraftPreview} from "./draft-workspace.js";
+import {designPartSpec,canDraftRoute} from "./project-model.js";
 import {roundedContactLowerBound} from "./rounded-contact.js";
 import {possibleForeignPadContacts} from "./terminal-isolation.js";
 
@@ -142,7 +143,18 @@ export function auditTerminalContact(preview,landReference,reference){
     scope:"rectangular-minimum-contact-lower-bound-only",sourceAuthenticated:false,geometryReviewed:false,orderReady:false};
 }
 
-export function inspectWorkspaceParts(base,data,references,importer){
+// Diagnostic-only adapter for catalog parts which are not yet editable.
+// Do not mutate or promote the published geometry; absent data stays incomplete.
+function registeredPreview(part,footprints){
+  const e=footprints?.parts?.[part.lcsc];
+  if(!e||footprints.version!==1||!e.previewPads)return null;
+  if(e.source!=="exact LCSC footprint resolver"||e.geometryReviewed!==false||
+     !Array.isArray(e.pads)||e.pads.length)throw Error("Invalid registered reference footprint");
+  return validateDraftPreview({format:"pcbwb-draft-footprint-preview",version:1,
+    lcsc:part.lcsc,manufacturerPart:part.manufacturerPart,package:part.package,pinCount:part.pinCount,
+    source:e.source,scope:"reference-only",orderReady:false,geometryReviewed:false,pads:[],previewPads:e.previewPads},part);
+}
+export function inspectWorkspaceParts(base,data,references,importer,footprints){
   if(base?.version!==1||!Array.isArray(base.parts))throw Error("Invalid base catalog");
   const {project,catalog,evidence}=resolveWorkspace(base,data,importer);
   if(references?.format!=="pcbwb-independent-part-references"||references.version!==1||
@@ -150,11 +162,20 @@ export function inspectWorkspaceParts(base,data,references,importer){
      !Array.isArray(references.parts)||references.parts.length>16)
     throw Error("Invalid reference bundle");
   const local=new Set(evidence.map(e=>e.candidate.lcsc));
+  // Explicitly referenced, placed registered numbered preview-only parts are
+  // audited alongside the original local evidence list. Unrelated parts stay out.
+  const registered=new Map();
+  for(const c of project.components){
+    if(local.has(c.lcsc))continue;
+    const part=base.parts.find(p=>p.lcsc===c.lcsc);
+    if(designPartSpec(part)?.designOnly&&!canDraftRoute(part)&&part.assembly==="smd"&&
+       part.footprint==="jlcpcb:"+part.lcsc&&documentedPinFunctions(part))registered.set(c.lcsc,part);
+  }
   const byId=new Map();
   for(const r of references.parts){
     if(!r||typeof r!=="object"||Array.isArray(r)||
        Object.keys(r).some(k=>!["lcsc","pinout","landPattern","terminalContact"].includes(k))||
-       !local.has(r.lcsc)||byId.has(r.lcsc)||
+       (!local.has(r.lcsc)&&!registered.has(r.lcsc))||byId.has(r.lcsc)||
        (!Object.hasOwn(r,"pinout")&&!Object.hasOwn(r,"landPattern"))||
        (Object.hasOwn(r,"pinout")&&r.pinout?.lcsc!==r.lcsc)||
        (Object.hasOwn(r,"landPattern")&&r.landPattern?.lcsc!==r.lcsc)||
@@ -162,7 +183,11 @@ export function inspectWorkspaceParts(base,data,references,importer){
       throw Error("Unknown, duplicate or conflicting reference identity");
     byId.set(r.lcsc,r);
   }
-  const rows=evidence.map(e=>{
+  const selected=[...evidence,...Array.from(byId.keys()).filter(id=>registered.has(id)).map(id=>{
+    const part=registered.get(id);
+    return {candidate:part,preview:registeredPreview(part,footprints)};
+  })];
+  const rows=selected.map(e=>{
     const lcsc=e.candidate.lcsc, refs=byId.get(lcsc)??{};
     const part=catalog.parts.find(p=>p.lcsc===lcsc);
     const pinout=refs.pinout?auditPinout(part,refs.pinout):null;
@@ -183,7 +208,7 @@ export function inspectWorkspaceParts(base,data,references,importer){
       missing,differences,pinout,landPattern,terminalContact,geometryReviewed:false,orderReady:false};
   });
   return {format:"pcbwb-workspace-part-diagnostic",version:1,
-    scope:"local-drafts-nominal-comparisons-only",rows,
+    scope:selected.length>evidence.length?"local-and-registered-drafts-nominal-comparisons-only":"local-drafts-nominal-comparisons-only",rows,
     allNominalMatch:rows.length>0&&rows.every(r=>r.status==="nominal-match"),
     sourceAuthenticated:false,geometryReviewed:false,orderReady:false};
 }
