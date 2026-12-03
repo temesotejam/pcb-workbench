@@ -742,6 +742,24 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 page.locator("#reference-route-clear").click()
                 expect(page.locator("#reference-plan-board-export")).to_be_disabled()
                 expect(page.locator("#reference-plan-rules-export")).to_be_disabled()
+                # Explicitly enable and save real published rounded-pad geometry.
+                page.get_by_text("登録済み参考パッドで仮配線を編集（実験用）", exact=True).click()
+                page.locator("#registered-draft-id").fill("C5423")
+                page.locator("#registered-draft-consent").check()
+                page.locator("#registered-draft-form button").click()
+                expect(page.locator("#registered-draft-status")).to_contain_text("仮配線編集可")
+                expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
+                page.locator("#route-from").select_option("U1:"+right["pin"])
+                page.locator("#route-to").select_option(ref+":"+target["pin"])
+                page.locator("#route-form button").click()
+                expect(page.locator("#status")).to_contain_text("ブラウザ保存済み")
+                edited = saved()
+                assert edited["evidence"][0]["registeredDraft"] is True
+                assert edited["evidence"][0]["preview"]["previewPads"] == lm_geometry["previewPads"]
+                assert len(edited["project"]["routes"]) == 1
+                page.reload()
+                expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
+                assert saved() == edited
             page.locator("#new").click()
             assert saved()["components"] == []
             page.locator("#part-kind").select_option("")
