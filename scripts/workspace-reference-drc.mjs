@@ -28,12 +28,12 @@ try{
   let settings;
   if(args[0]==="--mask-paste-settings"){
     args.shift();const path=args.shift();
-    if(!maskPaste||!path)throw Error("Mask/paste settings require --plot-mask-paste and a JSON file");
+    if(!saved||(plotDir&&!maskPaste)||!path)throw Error("Mask/paste settings require saved-workspace DRC or --plot-mask-paste and a JSON file");
     settings=normalizeReferenceMaskPaste(readJson(path));
   }
   const [cp,wp,third,fourth,...extra]=args;
   if(!cp||!wp||(!saved&&!third)||(saved&&fourth)||extra.length)
-    throw Error("Usage: node scripts/workspace-reference-drc.mjs CATALOG.json WORKSPACE.json PLAN.json [FOOTPRINTS.json] | --saved-workspace [--plot-copper NEW_DIRECTORY | --plot-mask-paste NEW_DIRECTORY [--mask-paste-settings SETTINGS.json]] CATALOG.json WORKSPACE.json [FOOTPRINTS.json]");
+    throw Error("Usage: node scripts/workspace-reference-drc.mjs CATALOG.json WORKSPACE.json PLAN.json [FOOTPRINTS.json] | --saved-workspace [--plot-copper NEW_DIRECTORY | --plot-mask-paste NEW_DIRECTORY] [--mask-paste-settings SETTINGS.json] CATALOG.json WORKSPACE.json [FOOTPRINTS.json]");
   const base=readJson(cp),doc=readJson(wp),fp=saved?third:fourth,footprints=fp?readJson(fp):undefined;
   if(base?.version!==1||!Array.isArray(base.parts))throw Error("Invalid base catalog");
   let source,metadata,expectedViaDrills;

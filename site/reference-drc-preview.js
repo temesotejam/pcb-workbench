@@ -49,14 +49,14 @@ function diagnosticSummary(report,fail){
 }
 
 // The saved copper report is independent of reference route candidates.
-export async function inspectSavedWorkspaceDrc(base,doc,report,cryptoProvider=globalThis.crypto,footprints,importer){
+export async function inspectSavedWorkspaceDrc(base,doc,report,cryptoProvider=globalThis.crypto,footprints,importer,settings){
   const fail=m=>{throw Error("Saved workspace DRC report: "+m)};
   if(!record(report)||report.format!=="pcbwb-saved-workspace-drc-report"||report.version!==1||
      report.scope!=="untrusted-saved-copper-geometry-only"||report.independentDrcExecuted!==true||
      report.geometryReviewed!==false||report.orderReady!==false||Object.hasOwn(report,"planSha256")||
      typeof report.kicadVersion!=="string"||!report.kicadVersion.trim()||report.kicadVersion.length>100)
     fail("invalid format or approval flags");
-  const review=savedWorkspaceReviewBoard(base,doc,footprints,importer);
+  const review=savedWorkspaceReviewBoard(base,doc,footprints,importer,settings);
   const [workspaceHash,catalogHash,boardHash,rulesHash,fpHash]=await Promise.all([
     referenceRevision(doc,cryptoProvider),referenceRevision(base,cryptoProvider),
     shaText(review.source,cryptoProvider),shaText(referenceReviewRules,cryptoProvider),

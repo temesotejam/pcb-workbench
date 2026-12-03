@@ -10,7 +10,7 @@ import {inspectDraftClearance} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan} from "./reference-route-preview.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc} from "./reference-drc-preview.js";
 import {savedWorkspaceReviewBoard} from "./saved-workspace-review.js";
-import {referenceReviewRules} from "./reference-review-board.js";
+import {referenceReviewRules,normalizeReferenceMaskPaste} from "./reference-review-board.js";
 const $=id=>document.getElementById(id);
 const key="pcb-workbench.native-project.v1";
 let catalog,project,footprints,baseCatalog,baseFootprints,evidence=[],recoveryRaw=null,pendingTransaction=null;
@@ -569,6 +569,30 @@ function downloadSavedReviewText(name,text){
   const a=el("a",null,document.body);a.href=url;a.download=name;a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+// Share the same strict settings validator as the CLI, never modify the saved project.
+function savedReviewSettings(){
+  if(!$("saved-review-custom-margins").checked)return undefined;
+  return normalizeReferenceMaskPaste({
+    maskExpansionMm:$("saved-review-mask-margin").valueAsNumber,
+    pasteExpansionMm:$("saved-review-paste-margin").valueAsNumber
+  });
+}
+function refreshSavedReviewSettings(){
+  $("saved-review-margin-fields").disabled=!$("saved-review-custom-margins").checked;
+  clearSavedDrc(); // invalidate an in-flight download as well as stale status
+}
+for(const id of ["saved-review-custom-margins","saved-review-mask-margin","saved-review-paste-margin"])
+  $(id).oninput=refreshSavedReviewSettings;
+$("saved-review-margin-fields").disabled=!$("saved-review-custom-margins").checked;
+$("saved-review-settings-export").onclick=()=>{
+  const message=$("saved-review-export-status");
+  try{
+    const settings=savedReviewSettings();
+    if(!settings)throw Error("開口マージンを有効にしてください");
+    downloadSavedReviewText("reference-mask-paste-settings.json",JSON.stringify(settings,null,2)+"\n");
+    message.textContent="開口設定を保存しました（実験用・製造不可）";
+  }catch(err){message.textContent="出力拒否: "+err.message}
+};
 $("saved-review-rules-export").onclick=()=>downloadSavedReviewText("reference.kicad_dru",referenceReviewRules);
 $("saved-review-board-export").onclick=async()=>{
   const message=$("saved-review-export-status"),submit=$("saved-review-board-export");
@@ -579,11 +603,13 @@ $("saved-review-board-export").onclick=async()=>{
   try{
     const doc=JSON.parse(before);
     const importer=doc.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
-    const review=savedWorkspaceReviewBoard(base,doc,fp,importer);
+    if(epoch!==savedDrcEpoch||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
+    const settings=savedReviewSettings();
+    const review=savedWorkspaceReviewBoard(base,doc,fp,importer,settings);
     if(epoch!==savedDrcEpoch||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
     if(new TextEncoder().encode(review.source).length>4*1024*1024)throw Error("参考基板は4 MiB以下にしてください");
     downloadSavedReviewText("reference.kicad_pcb",review.source);
-    message.textContent=review.routes+" 配線 / "+review.segments+" 区間 / "+review.vias+" ビア · 参考形状のみ、製造不可";
+    message.textContent=review.routes+" 配線 / "+review.segments+" 区間 / "+review.vias+" ビア · "+(settings?"開口設定付き · ":"")+"参考形状のみ、製造不可";
   }catch(err){if(epoch===savedDrcEpoch)message.textContent="出力拒否: "+err.message}
   finally{submit.disabled=false}
 };
@@ -603,9 +629,11 @@ $("saved-drc-form").onsubmit=async e=>{
     const raw=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
     const parsed=JSON.parse(raw),doc=JSON.parse(before);
     const importer=doc.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
-    const result=await inspectSavedWorkspaceDrc(base,doc,parsed,globalThis.crypto,fp,importer);
+    const settings=savedReviewSettings();
+    const result=await inspectSavedWorkspaceDrc(base,doc,parsed,globalThis.crypto,fp,importer,settings);
     if(epoch!==savedDrcEpoch||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
     renderReferenceDrc(result,"saved");
+    if(settings)message.textContent+=" · 指定開口との照合 (mask "+settings.maskExpansionMm+" mm / paste "+settings.pasteExpansionMm+" mm)";
   }catch(err){if(epoch===savedDrcEpoch)message.textContent="取込拒否: "+err.message}
   finally{submit.disabled=false}
 };
