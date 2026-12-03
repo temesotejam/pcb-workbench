@@ -676,3 +676,43 @@ test("rounded contact partitions give bounded nonzero overlap outside the old cr
   for(const args of [[1,1,.6,1,1,0,0,0,0],[1,1,0,1,1,0,0,-1,0],[0,1,0,1,1,0,0,0,0]])
     assert.throws(()=>f(...args),/Invalid rounded contact geometry/);
 });
+
+
+test("registered documented preview pads support detached routing but never editable adoption",async()=>{
+  const full=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
+  const pos=(x,y)=>({x,y,rotation:0});
+  const previewPads=landReference.pads.map(p=>({...p,shape:"pill",radius:.2}));
+  const entry={source:"exact LCSC footprint resolver",geometryReviewed:false,pads:[],previewPads};
+  const passive={source:"exact LCSC footprint resolver",pads:[
+    {pin:"1",x:-1,y:0,shape:"rect",rotation:0,width:1,height:1},
+    {pin:"2",x:1,y:0,shape:"rect",rotation:0,width:1,height:1}]};
+  const fp={version:1,parts:{C5423:entry,C17414:passive}};
+  const right=previewPads.find(p=>p.x>0),left=previewPads.find(p=>p.x<0&&p.y===right.y);
+  const hash=o=>createHash("sha256").update(JSON.stringify(o)).digest("hex");
+  class NoSolver {constructor(){throw Error("direct path should not call external solver")}}
+  for(const second of ["C5423","C17414"]){
+    const ref=second==="C5423"?"U2":"R1",target=second==="C5423"?left:passive.pads[0];
+    const project={schemaVersion:1,name:"Registered reference",board:{width:40,height:30},
+      components:[{ref:"U1",lcsc:"C5423",pcb:pos(-8,0),schematic:pos(-8,0)},
+        {ref,lcsc:second,pcb:pos(8,right.y-target.y),schematic:pos(8,0)}],
+      nets:[{name:"LINK",pins:[{ref:"U1",pin:right.pin},{ref,pin:target.pin}]}]};
+    const before=JSON.stringify([full,project,fp]);
+    const plan=planReferenceRoutes(full,project,NoSolver,fp);
+    assert.equal(plan.version,2);
+    assert.equal(plan.scope,"untrusted-registered-preview-only");
+    assert.equal(plan.paths[0].segments.length,1);
+    const report={...plan,catalogSha256:hash(full),workspaceSha256:hash(project),registeredFootprintsSha256:hash(fp)};
+    await inspectReferenceRoutePlan(full,project,report,webcrypto,fp);
+    assert.equal(canAdoptWorkspacePlan(project,[],full),false);
+    await assert.rejects(adoptRegisteredRoutePlan(full,project,report,webcrypto,fp),/explicitly permit/);
+    assert.equal(savedWorkspaceReviewBoard(full,project,fp,importReviewedPart).routes,0);
+    assert.equal(canDraftRoute(full.parts.find(p=>p.lcsc==="C5423")),false);
+    for(const patch of [{source:"unknown"},{geometryReviewed:true},{pads:[previewPads[0]]},
+      {previewPads:previewPads.slice(1)},{previewPads:previewPads.map(p=>({...p,radius:10}))}]){
+      assert.throws(()=>planReferenceRoutes(full,project,NoSolver,{...fp,parts:{...fp.parts,C5423:{...entry,...patch}}}));
+    }
+    const undocumented={...full,parts:full.parts.map(p=>p.lcsc==="C5423"?{...p,pinoutEvidence:undefined}:p)};
+    assert.throws(()=>planReferenceRoutes(undocumented,project,NoSolver,fp),/registered footprint/);
+    assert.equal(JSON.stringify([full,project,fp]),before);
+  }
+});
