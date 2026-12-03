@@ -683,15 +683,16 @@ def run():
                 expect(page.locator("#pcb-view [data-reference-segment]")).not_to_have_count(0)
                 expect(page.locator("#reference-route-adopt")).to_be_disabled()
                 # Audit actual published registered pads in each generic layout.
-                if second == "C5423":
+                if not page.locator("#part-audit-form").is_visible():
                     page.get_by_text("部品の独立資料照合", exact=True).click()
-                page.locator("#part-audit-file").set_input_files(dict(name="reference.json", mimeType="application/json", buffer=json.dumps(bundle).encode()))
+                audit_bundle = dict(format="pcbwb-independent-part-references", version=1,
+                    parts=[dict(lcsc="C5423", pinout=pin_ref, landPattern=land_ref)])
+                page.locator("#part-audit-file").set_input_files(dict(name="reference.json", mimeType="application/json", buffer=json.dumps(audit_bundle).encode()))
                 page.locator("#part-audit-submit").click()
                 expect(page.locator("#part-audit-results")).to_contain_text("C5423 / LM358DR / U1"+(", U2" if second == "C5423" else ""))
                 expect(page.locator("#part-audit-results")).to_contain_text("ピン一致: 8/8")
                 expect(page.locator("#part-audit-results")).to_contain_text("最大中心差")
                 expect(page.locator("#part-audit-status")).to_contain_text("配線/製造承認ではありません")
-                assert saved() == original
                 assert saved() == original
             page.locator("#new").click()
             assert saved()["components"] == []
