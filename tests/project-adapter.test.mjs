@@ -354,3 +354,11 @@ test("unqualified eight-pin catalog draft cannot enter any manufacturing mode",(
   assert.throws(()=>projectToCircuitPlan(p,catalog,{allowManual:true,allowZones:true,allowQualifiedAuto:true,allowQualifiedManual:true}),/no qualified/);
   assert.equal(JSON.stringify(p),before);
 });
+
+test("native manufacturing refuses to silently omit silkscreen on two generic boards",()=>{
+  for(const id of ["native-resistors","native-rc"]){
+    const p=read("../projects/"+id+"/native.json");
+    p.silkscreen=[{id:"S1",layer:"top",width:.15,from:{x:-1,y:3},to:{x:1,y:3}}];
+    assert.throws(()=>projectToCircuitPlan(p,catalog),/Silkscreen manufacturing export unsupported/);
+  }
+});
