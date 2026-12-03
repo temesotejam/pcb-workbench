@@ -1,7 +1,8 @@
-"""Test the packaged service via loopback with the exact external Host/Origin.
+"""Test the packaged service directly or through the real TLS proxy.
 
-Does not claim that DNS, TLS issuance or a public reverse proxy was tested.
+The TLS mode trusts only the supplied CI local CA; no public DNS or issuance.
 """
+import argparse
 import base64
 import hashlib
 import http.client
@@ -9,6 +10,8 @@ import io
 import json
 import os
 from pathlib import Path
+import socket
+import ssl
 import time
 import zipfile
 
@@ -17,7 +20,21 @@ HOST = "pcbwb.example.test"
 ORIGIN = "https://" + HOST
 
 
-def run():
+class LoopbackTLS(http.client.HTTPSConnection):
+    """Connect to the local published port but verify the real hostname/SNI."""
+    def connect(self):
+        raw = socket.create_connection(("127.0.0.1", 443), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(raw, server_hostname=HOST)
+        except BaseException:
+            raw.close()
+            raise
+
+
+def run(tls_ca=None):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT) if tls_ca else None
+    if context:
+        context.load_verify_locations(cafile=tls_ca)
     auth = "Basic " + base64.b64encode(
         ("pcbwb:" + os.environ["PCBWB_HOSTED_PASSWORD"]).encode("ascii")
     ).decode("ascii")
@@ -28,7 +45,8 @@ def run():
             headers["Authorization"] = auth
         if body is not None:
             headers.update({"Origin": origin, "Content-Type": "application/json"})
-        conn = http.client.HTTPConnection("127.0.0.1", 8765, timeout=400)
+        conn = (LoopbackTLS(HOST, timeout=400, context=context) if context
+                else http.client.HTTPConnection("127.0.0.1", 8765, timeout=400))
         try:
             conn.request("GET" if body is None else "POST", path, body, headers)
             res = conn.getresponse()
@@ -48,8 +66,21 @@ def run():
         raise AssertionError("Packaged server did not become ready")
 
     assert request("/editor.html", authorized=False)[0] == 401
-    assert request("/editor.html", host="wrong.example.test")[0] == 403
-    assert request("/editor.html")[0] == 200
+    if not context:
+        assert request("/editor.html", host="wrong.example.test")[0] == 403
+    status, headers, _ = request("/editor.html")
+    assert status == 200
+    if context:
+        assert headers.get("Strict-Transport-Security") == "max-age=31536000"
+        # Plain HTTP must redirect without supplying any credentials.
+        conn = http.client.HTTPConnection("127.0.0.1", 80, timeout=5)
+        try:
+            conn.request("GET", "/editor.html", headers={"Host": HOST})
+            res = conn.getresponse()
+            assert res.status in (301, 308)
+            assert res.getheader("Location") == ORIGIN + "/editor.html"
+        finally:
+            conn.close()
     assert request("/api/reference-drc", b"{}", origin="https://wrong.example.test")[0] == 403
     assert request("/api/reference-drc", b"{}")[0] == 422
     for name, vias in (("native-resistors-manual", 0), ("native-resistors-vias", 2)):
@@ -78,4 +109,6 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--tls-ca", help="Local CI certificate authority PEM")
+    run(parser.parse_args().tls_ca)
