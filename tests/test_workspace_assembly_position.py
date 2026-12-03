@@ -37,6 +37,20 @@ class AnchorTest(unittest.TestCase):
                     self.check()
                 self.pos[0][col] = original
 
+    def test_native_angles(self):
+        self.pos[0][5], self.pos[1][5] = '-90', '90'
+        report = audit(data(HEADER, self.model), data(POS_HEADER, self.pos),
+                       REV, 2, 'native-footprint-v1')
+        self.assertEqual([p['kiCadRotationDeg'] for p in report], [-90, 90])
+        self.pos[0][5] = '90'
+        with self.assertRaisesRegex(ValueError, 'angle mismatch'):
+            audit(data(HEADER, self.model), data(POS_HEADER, self.pos),
+                  REV, 2, 'native-footprint-v1')
+
+    def test_unknown_encoding(self):
+        with self.assertRaisesRegex(ValueError, 'encoding'):
+            audit(data(HEADER, self.model), data(POS_HEADER, self.pos), REV, 2, 'other')
+
     def test_missing(self):
         self.pos.pop()
         with self.assertRaises(ValueError):
