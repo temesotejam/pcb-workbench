@@ -50,6 +50,39 @@ def run():
                     expect(page.locator("#project-name")).to_have_value(project["name"])
                     return page.evaluate("(key)=>JSON.stringify(JSON.parse(localStorage.getItem(key)))", KEY).encode("utf-8")
 
+                # Direct routing of two registered designs using the real solver.
+                for name in ("native-resistors-manual", "native-rc-manual"):
+                    candidate = json.loads((ROOT / "projects" / name / "native.json").read_text())
+                    candidate.pop("routes", None)
+                    source = load(candidate)
+                    if not page.locator("#reference-route-panel").evaluate("(e)=>e.open"):
+                        page.locator("#reference-route-panel summary").click()
+                    page.locator("#reference-route-run").click()
+                    expect(page.locator("#reference-route-status")).to_contain_text(
+                        str(len(candidate["nets"])) + " ネットの参考配線候補", timeout=180000)
+                    expect(page.locator("#reference-route-adopt")).to_be_enabled()
+                    assert page.locator("[data-reference-segment]").count() > 0
+                    assert page.evaluate("(key)=>JSON.stringify(JSON.parse(localStorage.getItem(key)))",KEY).encode() == source
+                    page.locator("#reference-route-adopt").click()
+                    expect(page.locator("#reference-route-adopt")).to_be_disabled()
+                    page.wait_for_function("(key)=>JSON.parse(localStorage.getItem(key)).routes?.length > 0", arg=KEY)
+                    assert len(page.evaluate("(key)=>JSON.parse(localStorage.getItem(key)).routes",KEY)) >= len(candidate["nets"])
+                # Invalid preflight must not transmit a design or even probe the route service.
+                route_requests = []
+                page.on("request", lambda req: route_requests.append(req.url) if "/api/reference-route" in req.url else None)
+                page.locator("#reference-route-run").click()
+                expect(page.locator("#reference-route-status")).to_contain_text("existing copper", timeout=10000)
+                expect(page.locator("#reference-route-adopt")).to_be_disabled()
+                assert not route_requests
+                invalid = json.loads((ROOT / "projects/native-resistors-manual/native.json").read_text())
+                invalid.pop("routes", None)
+                invalid["components"][0]["pcb"]["x"] = -invalid["board"]["width"]/2
+                source = load(invalid)
+                page.locator("#reference-route-run").click()
+                expect(page.locator("#reference-route-status")).to_contain_text("pad outside edge clearance", timeout=10000)
+                assert not route_requests
+                assert page.evaluate("(key)=>JSON.stringify(JSON.parse(localStorage.getItem(key)))",KEY).encode() == source
+
                 # Direct DRC in authenticated Chromium, without a CLI download/import.
                 for name in ("native-resistors-manual","native-rc-manual"):
                     reference_project = json.loads((ROOT / "projects" / name / "native.json").read_text())
