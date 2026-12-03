@@ -10,6 +10,7 @@ import {webcrypto,createHash} from "node:crypto";
 import {adoptWorkspaceRoutePlan} from "../site/reference-route-preview.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {savedWorkspaceReviewBoard} from "../site/saved-workspace-review.js";
+import {createProject,applyEdit} from "../site/project-model.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc} from "../site/reference-drc-preview.js";
 
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
@@ -170,6 +171,10 @@ try{
       {id:"S1",layer:"top",width:.15,from:{x:-1,y:12},to:{x:1,y:12}},
       {id:"S2",layer:"bottom",width:.2,from:{x:0,y:-12},to:{x:0,y:-10}}
     ];
+    const blank=createProject("Labels",silkProject.board.width,silkProject.board.height);
+    const labelEdit={type:"add-silk-text",text:"R1",height:1.2,width:.15,at:{x:-2,y:10},layer:"top"};
+    const labels=applyEdit(applyEdit(blank,labelEdit,base),{...labelEdit,layer:"bottom",at:{x:2,y:-12}},base).silkscreen;
+    silkProject.silkscreen.push(...labels.map((l,i)=>({...l,id:"S"+(i+3)})));
     writeFileSync(silkPath,JSON.stringify(silkDoc));
     const silkDir=join(dir,"silk-plots-"+scenario);
     const silkPlot=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace","--plot-silkscreen",silkDir,cp,silkPath,...(mixed?[fpp]:[])]);

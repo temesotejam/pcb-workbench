@@ -121,6 +121,48 @@ function createProject(name="Untitled",width=40,height=30){
   return validateProject(p,{parts:[]});
 }
 
+// Original simple 4×6 stroke alphabet; no browser font metrics or third-party font.
+// Coordinates are digit pairs, +Y up. Each whitespace-separated path is a polyline.
+const silkGlyphs=Object.freeze({
+  A:"00 06 46 40  02 42", B:"00 06 36 45 44 33 03  33 42 41 30 00",
+  C:"46 16 05 01 10 40", D:"00 06 26 45 41 20 00",
+  E:"46 06 00 40  03 33", F:"00 06 46  03 33",
+  G:"46 16 05 01 10 40 43 23", H:"00 06  40 46  03 43",
+  I:"06 46  26 20  00 40", J:"06 46  36 31 20 10 01",
+  K:"00 06  03 46  03 40", L:"06 00 40",
+  M:"00 06 23 46 40", N:"00 06 40 46",
+  O:"10 01 05 16 36 45 41 30 10", P:"00 06 36 45 44 33 03",
+  Q:"10 01 05 16 36 45 41 30 10  22 40", R:"00 06 36 45 44 33 03  23 40",
+  S:"46 16 05 04 13 33 42 41 30 00", T:"06 46  26 20",
+  U:"06 01 10 30 41 46", V:"06 20 46",
+  W:"06 00 23 40 46", X:"06 40  00 46",
+  Y:"06 23 46  23 20", Z:"06 46 00 40",
+  0:"10 01 05 16 36 45 41 30 10  01 45", 1:"15 26 20  00 40",
+  2:"05 16 36 45 44 00 40", 3:"06 36 45 44 33 13  33 42 41 30 00",
+  4:"06 03 43  46 40", 5:"46 06 03 33 42 41 30 00",
+  6:"46 16 05 01 10 30 41 42 33 03", 7:"06 46 20",
+  8:"13 04 05 16 36 45 44 33 13 02 01 10 30 41 42 33",
+  9:"43 13 04 05 16 36 45 41 30 00",
+  "-":"03 43", "+":"03 43  21 25", ".":"20 21", "/":"00 46", "_":"00 40", " ":""
+});
+// Expand labels into the already-supported exact line model, atomically.
+// Bottom labels are mirrored in the top-view coordinate system around their anchor.
+function silkTextLines(edit){
+  check(typeof edit.text==="string"&&/^[A-Z0-9 +.\/_-]{1,24}$/.test(edit.text)&&edit.text.trim(),"Use 1–24 uppercase ASCII label characters");
+  const {height,width,layer,at}=edit,grid=v=>coord(v)&&Math.round(v*1000)/1000===v;
+  check(["top","bottom"].includes(layer)&&isObject(at)&&grid(at.x)&&grid(at.y),"Invalid label anchor or layer");
+  check(grid(height)&&height>=.8&&height<=10&&grid(width)&&width>=.1&&width<=2&&width<=height/3,"Invalid label height or stroke width");
+  const dir=layer==="top"?1:-1,round=v=>Math.round(v*1000)/1000,lines=[];
+  for(const [i,ch] of Array.from(edit.text).entries()){
+    const point=p=>({x:round(at.x+dir*(i*5+Number(p[0]))*height/6),y:round(at.y+Number(p[1])*height/6)});
+    for(const path of silkGlyphs[ch].split("  ").filter(Boolean)){
+      const pts=path.split(" ").map(point);
+      for(let j=1;j<pts.length;j++)lines.push({layer,width,from:pts[j-1],to:pts[j]});
+    }
+  }
+  return lines;
+}
+
 function applyEdit(project,edit,catalog){
   validateProject(project,catalog);
   check(isObject(edit),"Invalid edit");
@@ -167,6 +209,13 @@ function applyEdit(project,edit,catalog){
     case "remove-route":
       check((p.routes??[]).some(t=>t.id===edit.id),"Unknown route");
       p.routes=p.routes.filter(t=>t.id!==edit.id);break;
+    case "add-silk-text":{
+      const lines=p.silkscreen??(p.silkscreen=[]),added=silkTextLines(edit);
+      check(lines.length+added.length<=500,"Invalid silkscreen collection: label exceeds 500 lines");
+      const ids=new Set(lines.map(l=>l.id));let i=1;
+      for(const line of added){while(ids.has("S"+i))i++;const id="S"+i++;ids.add(id);lines.push({id,...line});}
+      break;
+    }
     case "add-silk-line":
     case "update-silk-line":{
       const lines=p.silkscreen??(p.silkscreen=[]);

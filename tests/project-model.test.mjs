@@ -394,3 +394,34 @@ test("editable silkscreen lines preserve logical model and roundtrip",()=>{
     assert.deepEqual(applyTransaction(p,{version:1,baseProject:p,edits:[e]},catalog),q);
   }
 });
+
+test("stroke labels are atomic editable line geometry on both sides",()=>{
+  const a={type:"add-silk-text",text:"R1 + GND",at:{x:-4,y:4},layer:"top",height:1.2,width:.15};
+  for(const p of [rc(),createProject("Labels",20,20)]){
+    const before=JSON.stringify(p),top=edit(p,a),bottom=edit(p,{...a,layer:"bottom",at:{x:4,y:4}});
+    assert.ok(top.silkscreen.length>10);
+    assert.equal(top.silkscreen.length,bottom.silkscreen.length);
+    for(const [i,l] of top.silkscreen.entries()){
+      const b=bottom.silkscreen[i];
+      assert.equal(b.layer,"bottom");
+      for(const k of ["from","to"]){assert.equal(b[k].x,-l[k].x||0);assert.equal(b[k].y,l[k].y)}
+    }
+    assert.equal(JSON.stringify(p),before);
+    assert.deepEqual(top.components,p.components);assert.deepEqual(top.nets,p.nets);
+    assert.deepEqual(validateProject(JSON.parse(JSON.stringify(top)),catalog),top);
+    assert.deepEqual(applyTransaction(p,{version:1,baseProject:p,edits:[a]},catalog),top);
+    assert.equal(edit(top,{type:"remove-silk-line",id:"S1"}).silkscreen.length,top.silkscreen.length-1);
+    assert.equal(new Set(edit(top,a).silkscreen.map(l=>l.id)).size,2*top.silkscreen.length);
+    for(const patch of [{text:""},{text:"   "},{text:"a"},{text:"A\\nB"},{text:"A".repeat(25)},{height:.7},{width:.5},{layer:"inner"},{at:{x:1000,y:0}},{at:{x:.0001,y:0}}])
+      assert.throws(()=>edit(p,{...a,...patch}));
+    assert.equal(JSON.stringify(p),before);
+  }
+  const p=createProject("Alphabet",100,100);
+  for(const c of "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-/_"){
+    const q=edit(p,{...a,text:c});
+    assert.ok(q.silkscreen.length>0,c);
+    assert.ok(q.silkscreen.every(l=>l.from.x!==l.to.x||l.from.y!==l.to.y),c);
+  }
+  const full={...p,silkscreen:Array.from({length:500},(_,i)=>({id:"S"+(i+1),layer:"top",width:.15,from:{x:0,y:0},to:{x:1,y:0}}))};
+  assert.throws(()=>edit(full,a),/500 lines/);
+});

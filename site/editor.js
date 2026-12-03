@@ -255,6 +255,14 @@ $("silk-form").onsubmit=e=>{
     resetSilkEdit();setProject(next,"シルク線を保存しました（参考KiCad基板・CLI参考Gerber対応、発注不可）");
   }catch(err){status(err.message)}
 };
+$("silk-text-form").onsubmit=e=>{
+  e.preventDefault();
+  try{
+    const next=applyEdit(project,{type:"add-silk-text",text:$("silk-text-value").value,layer:$("silk-text-layer").value,
+      at:{x:$("silk-text-x").valueAsNumber,y:$("silk-text-y").valueAsNumber},height:$("silk-text-height").valueAsNumber,width:$("silk-text-width").valueAsNumber},catalog);
+    resetSilkEdit();setProject(next,"文字をシルク直線に変換しました（参考出力・発注不可）");
+  }catch(err){status(err.message)}
+};
 function renderZones(){
   const select=$("zone-net"),previous=select.value;
   select.replaceChildren();option(select,"","選択");
