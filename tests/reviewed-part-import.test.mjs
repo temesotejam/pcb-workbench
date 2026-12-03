@@ -1,4 +1,4 @@
-import {referenceRouteReadiness,referenceRouteInput,enableRegisteredDraft} from "../site/draft-workspace.js";
+import {referenceRouteReadiness,referenceRouteInput,enableRegisteredDraft,needsRegisteredWorkspaceMigration} from "../site/draft-workspace.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -70,6 +70,8 @@ test("portable workspace rederives local drafts and preserves logical pins",()=>
   assert.deepEqual(resolveWorkspace(base,doc,importReviewedPart).project,project);
   assert.throws(()=>resolveWorkspace(base,project,importReviewedPart),/unregistered/);
   assert.throws(()=>resolveWorkspace(initial.catalog,doc,importReviewedPart),/duplicate/);
+  assert.equal(needsRegisteredWorkspaceMigration(base,doc),false);
+  assert.equal(needsRegisteredWorkspaceMigration(initial.catalog,doc),true);
   assert.throws(()=>resolveWorkspace(base,{...doc,evidence:[{request,candidate:{...candidate,geometryReviewed:true}}]},importReviewedPart));
   assert.throws(()=>resolveWorkspace(base,{...doc,evidence:[pair,pair]},importReviewedPart),/duplicate/);
   assert.throws(()=>resolveWorkspace(base,{...doc,catalog:initial.catalog},importReviewedPart));
@@ -792,6 +794,10 @@ test("explicit registered preview opt-in freezes draft copper without catalog pr
     assert.equal(evidence[0].preview.orderReady,false);
     const routed=applyEdit(resolved.project,edit,resolved.catalog);
     const saved=JSON.parse(JSON.stringify(workspaceDocument(routed,evidence)));
+    assert.equal(needsRegisteredWorkspaceMigration(base,saved),false);
+    assert.equal(needsRegisteredWorkspaceMigration(base,{...saved,evidence:[{...evidence[0],registeredDraft:false}]}),false);
+    assert.throws(()=>resolveWorkspace(base,{...saved,evidence:[{...evidence[0],registeredDraft:false}]},importReviewedPart));
+    assert.throws(()=>resolveWorkspace(base,{...saved,evidence:[...evidence,...evidence]},importReviewedPart),/duplicate/);
     const reload=resolveWorkspace(base,saved,importReviewedPart);
     assert.deepEqual(reload.project,routed);
     const frozen=workspaceEditingFootprints({version:1,parts:{...fp.parts,C5423:{...entry,previewPads:[]}}},reload.evidence);
