@@ -148,6 +148,23 @@ try{
     assert.throws(()=>invoke("node",plotArgs));
     assert.deepEqual(read(savedPath),adopted);
     const checkSaved=(doc,report)=>inspectSavedWorkspaceDrc(base,doc,report,webcrypto,mixed?fp:undefined,importReviewedPart);
+    // Explicit front/back silk: KiCad must parse, old plot modes must refuse.
+    const silkDoc=structuredClone(adopted);
+    const silkProject=silkDoc.format==="pcbwb-draft-workspace"?silkDoc.project:silkDoc;
+    silkProject.silkscreen=[
+      {id:"S1",layer:"top",width:.15,from:{x:-1,y:0},to:{x:1,y:0}},
+      {id:"S2",layer:"bottom",width:.2,from:{x:0,y:-1},to:{x:0,y:1}}
+    ];
+    const silkPath=join(dir,"silk-"+scenario+".json");writeFileSync(silkPath,JSON.stringify(silkDoc));
+    const silkReview=savedWorkspaceReviewBoard(base,silkDoc,mixed?fp:undefined,importReviewedPart);
+    assert.match(silkReview.source,/\(gr_line \(start 99 100\) \(end 101 100\) \(stroke \(width 0\.15\) \(type default\)\) \(layer "F\.SilkS"\)/);
+    assert.match(silkReview.source,/\(gr_line \(start 100 101\) \(end 100 99\) \(stroke \(width 0\.2\) \(type default\)\) \(layer "B\.SilkS"\)/);
+    const silkDrc=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace",cp,silkPath,...(mixed?[fpp]:[])]);
+    assert.equal(silkDrc.boardSha256,sha(silkReview.source));
+    assert.equal(silkDrc.orderReady,false);
+    assert.equal(silkDrc.segments,saved.segments);
+    for(const mode of ["--plot-copper","--plot-mask-paste"])
+      assert.throws(()=>invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace",mode,join(dir,"refused-"+mode+"-"+scenario),cp,silkPath,...(mixed?[fpp]:[])]));
     const processPlotDir=join(dir,"mask-paste-"+scenario);
     const processArgs=["scripts/workspace-reference-drc.mjs","--saved-workspace","--plot-mask-paste",processPlotDir,cp,savedPath,...(mixed?[fpp]:[])];
     const processPlot=invoke("node",processArgs);
