@@ -7,7 +7,7 @@ import {attachGraphicEditor} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
-import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan} from "./reference-route-preview.js";
+import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision} from "./reference-route-preview.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc} from "./reference-drc-preview.js";
 import {savedWorkspaceReviewBoard} from "./saved-workspace-review.js";
 import {referenceReviewRules,normalizeReferenceMaskPaste} from "./reference-review-board.js";
@@ -485,9 +485,10 @@ $("draft-preview-form").onsubmit=async e=>{
   finally{submit.disabled=false}
 };
 // Ephemeral diagnostic: never store or promote the supplied reference evidence.
-let partAuditEpoch=0;
+let partAuditEpoch=0,partAuditReport=null;
 function clearPartAudit(){
-  partAuditEpoch++;
+  partAuditEpoch++;partAuditReport=null;
+  $("part-audit-export").disabled=true;
   $("part-audit-status").textContent="";
   $("part-audit-results").replaceChildren();
 }
@@ -499,6 +500,8 @@ $("part-audit-form").onsubmit=async e=>{
   if(submit.disabled)return;
   clearPartAudit();
   const epoch=partAuditEpoch,before=workspaceSnapshot(),file=$("part-audit-file").files[0];
+  const base=baseCatalog,fp=baseFootprints;
+  const current=()=>epoch===partAuditEpoch&&workspaceSnapshot()===before&&base===baseCatalog&&fp===baseFootprints&&recoveryRaw===null;
   const message=$("part-audit-status");
   submit.disabled=true;
   message.textContent="照合中…";
@@ -508,8 +511,15 @@ $("part-audit-form").onsubmit=async e=>{
     if(new TextEncoder().encode(raw).length>128*1024)throw Error("JSONは128 KiB以下にしてください");
     const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
     const {inspectWorkspaceParts}=await import("./part-diagnostics.js");
-    if(epoch!==partAuditEpoch||workspaceSnapshot()!==before||recoveryRaw!==null)return;
-    const result=inspectWorkspaceParts(baseCatalog,JSON.parse(before),JSON.parse(raw),importReviewedPart,baseFootprints);
+    if(!current())return;
+    const doc=JSON.parse(before),refs=JSON.parse(raw);
+    const result=inspectWorkspaceParts(base,doc,refs,importReviewedPart,fp);
+    const [workspaceSha256,baseCatalogSha256,referencesSha256,registeredFootprintsSha256]=await Promise.all([
+      referenceRevision(doc),referenceRevision(base),referenceRevision(refs),fp===undefined?undefined:referenceRevision(fp)]);
+    if(!current())return;
+    const report=JSON.stringify({...result,workspaceSha256,baseCatalogSha256,referencesSha256,
+      ...(fp===undefined?{}:{registeredFootprintsSha256})},null,2);
+    if(new TextEncoder().encode(report).length>4*1024*1024)throw Error("照合結果は4 MiB以下にしてください");
     const rows=table($("part-audit-results"),["部品 / 使用箇所","公称値照合","詳細"]);
     for(const row of result.rows){
       const tr=el("tr",null,rows);
@@ -535,8 +545,14 @@ $("part-audit-form").onsubmit=async e=>{
       }
     }
     message.textContent=(result.rows.length?(result.allNominalMatch?"照合対象部品の公称値一致":"差異または資料不足あり"):"照合対象部品なし")+" · 出典未認証・配線/製造承認ではありません";
-  }catch(err){if(epoch===partAuditEpoch)message.textContent="照合失敗: "+err.message}
+    partAuditReport=report;
+    $("part-audit-export").disabled=false;
+  }catch(err){if(current())message.textContent="照合失敗: "+err.message}
   finally{submit.disabled=false}
+};
+$("part-audit-export").onclick=()=>{
+  if(!partAuditReport||recoveryRaw!==null)return;
+  downloadSavedReviewText("pcb-workbench-part-audit.json",partAuditReport);
 };
 $("reference-route-file").onchange=clearReferencePlan;
 $("reference-route-clear").onclick=clearReferencePlan;
