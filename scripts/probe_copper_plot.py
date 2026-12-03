@@ -17,7 +17,9 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def audit_plot_files(paths, *, mask_paste=False):
+def audit_plot_files(paths, *, mask_paste=False, silkscreen=False):
+    if silkscreen and not mask_paste:
+        raise ValueError("Silkscreen requires mask/paste mode")
     expected = {"top": r"Copper,L1,Top(?:,[^*]*)?",
                 "bottom": r"Copper,L2,Bot(?:,[^*]*)?",
                 "outline": r"Profile,(?:NP|P)"}
@@ -28,6 +30,9 @@ def audit_plot_files(paths, *, mask_paste=False):
         expected.update({"topMask": r"Soldermask,Top", "bottomMask": r"Soldermask,Bot",
                          "topPaste": r"Paste,Top"})
         protel.update({".gts": "topMask", ".gbs": "bottomMask", ".gtp": "topPaste"})
+    if silkscreen:
+        expected.update({"topSilk": r"Legend,Top", "bottomSilk": r"Legend,Bot"})
+        protel.update({".gto": "topSilk", ".gbo": "bottomSilk"})
     found = {}
     for p in paths:
         suffix = p.suffix.lower()
