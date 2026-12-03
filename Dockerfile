@@ -11,6 +11,7 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin pcbwb
 WORKDIR /app
+RUN chown 10001:10001 /app
 COPY --chown=10001:10001 . .
 USER 10001:10001
 RUN bun install && bun run build \
