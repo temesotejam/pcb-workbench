@@ -39,6 +39,8 @@ try{
   let source,metadata,expectedViaDrills;
   if(saved){
     const review=savedWorkspaceReviewBoard(base,doc,footprints,importReviewedPart,settings);
+    if(plotDir&&(doc.format==="pcbwb-draft-workspace"?doc.project:doc).silkscreen?.length)
+      throw Error("Silkscreen plot export unsupported; refusing to omit lines");
     source=review.source;
     expectedViaDrills=review.expectedViaDrills;
     metadata={format:"pcbwb-saved-workspace-drc-report",version:1,scope:"untrusted-saved-copper-geometry-only",
