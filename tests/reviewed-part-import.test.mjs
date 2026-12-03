@@ -707,7 +707,8 @@ test("registered documented preview pads support detached routing but never edit
     const outside={...project,components:project.components.map((c,i)=>i?c:{...c,pcb:pos(-20,0)})};
     assert.throws(()=>referenceRouteInput(full,outside,[],fp),/pad outside edge clearance/);
     assert.throws(()=>planReferenceRoutes(full,outside,NoSolver,fp),/pad outside edge clearance/);
-    const overlap={...project,components:project.components.map(c=>({...c,pcb:pos(0,0)}))};
+    // Force the two selected pad centers to coincide, independent of package pitch.
+    const overlap={...project,components:project.components.map((c,i)=>i?{...c,pcb:pos(-8+right.x-target.x,right.y-target.y)}:c)};
     assert.throws(()=>referenceRouteInput(full,overlap,[],fp),/overlapping pad envelopes|foreign pad clearance/);
     const plan=planReferenceRoutes(full,project,NoSolver,fp);
     assert.equal(plan.version,2);
