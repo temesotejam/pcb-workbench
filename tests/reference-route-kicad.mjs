@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {searchResults,partReviewRequest} from "../site/live-part-search.js";
 import {routeEndpoint} from "../site/route-geometry.js";
-import {enableRegisteredDraft,workspaceDocument} from "../site/draft-workspace.js";
+import {enableRegisteredDraft,disableRegisteredDraft,workspaceDocument,resolveWorkspace} from "../site/draft-workspace.js";
 import {webcrypto,createHash} from "node:crypto";
 import {adoptWorkspaceRoutePlan} from "../site/reference-route-preview.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
@@ -89,6 +89,21 @@ try{
       assert.equal(pinnedDrc.drc.unconnected_items.length,0);
       assert.equal(pinnedDrc.orderReady,false);
       assert.deepEqual(read(registeredPath),pinnedSaved);
+      // Explicitly revoke only after deleting all attached traces. Independent
+      // KiCad must examine the ordinary, unrouted registered board again.
+      assert.throws(()=>disableRegisteredDraft(pinnedSaved.project,pinnedSaved.evidence,"C5423"),/attached routes/);
+      let cleared=pinnedSaved.project;
+      // Remove through the existing validated model/capability, not by mutating arrays.
+      const {catalog:editingCatalog}=resolveWorkspace(full,pinnedSaved,importReviewedPart);
+      for(const t of pinnedSaved.project.routes)cleared=applyEdit(cleared,{type:"remove-route",id:t.id},editingCatalog);
+      const revoked=workspaceDocument(cleared,disableRegisteredDraft(cleared,pinnedSaved.evidence,"C5423"));
+      writeFileSync(registeredPath,JSON.stringify(revoked));
+      const revokedDrc=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace",fullPath,registeredPath,fpp]);
+      assert.equal(revokedDrc.routes,0);
+      assert.equal(revokedDrc.boardSha256,unrouted.boardSha256);
+      assert.equal(revokedDrc.orderReady,false);
+      assert.deepEqual(revoked.components,project.components);
+      assert.deepEqual(revoked.nets,project.nets);
     }
     assert.equal(result.independentDrcExecuted,true);assert.equal(result.orderReady,false);
     assert.equal(result.geometryReviewed,false);
