@@ -21,6 +21,8 @@ try{
   if(!cp||!wp||!dir||extra.length)throw Error("Usage: node scripts/workspace-verify-plots.mjs [--mask-paste-settings SETTINGS.json] CATALOG.json WORKSPACE.json REVIEW_DIRECTORY [FOOTPRINTS.json]");
   const base=readJson(cp),doc=readJson(wp),footprints=fp?readJson(fp):undefined;
   const review=savedWorkspaceReviewBoard(base,doc,footprints,importReviewedPart,settings);
+  if((doc.format==="pcbwb-draft-workspace"?doc.project:doc).silkscreen?.length)
+    throw Error("Silkscreen plot verification unsupported");
   const expected={...(settings?{maskPasteSettings:settings,maskPasteSettingsSha256:sha(JSON.stringify(settings))}:{}),workspaceSha256:sha(JSON.stringify(doc)),catalogSha256:sha(JSON.stringify(base)),
     ...(review.registeredCount?{registeredFootprintsSha256:sha(JSON.stringify(footprints))}:{}),
     boardSha256:sha(review.source),rulesSha256:sha(referenceReviewRules),routes:review.routes,segments:review.segments,vias:review.vias};
