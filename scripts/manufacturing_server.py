@@ -21,6 +21,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 API = "/api/manufacture"
 REFERENCE_API = "/api/reference-drc"
+PLOT_API = "/api/reference-plots"
+PLOT_FILENAME = "PCBWB-REFERENCE-PLOTS-DO-NOT-ORDER.zip"
 MAX_REPORT = 4 * 1024 * 1024
 MAX_INPUT = 2_000_000
 MAX_RESULT = 32 * 1024 * 1024
@@ -226,8 +228,8 @@ def manufacture(source):
         return bundle(board, source)
 
 
-def reference_drc(source):
-    """Run the existing saved-workspace CLI, with server-owned library inputs."""
+def reference_request(source):
+    """Accept only a saved snapshot and optional experimental aperture settings."""
     try:
         request = json.loads(source)
         if not isinstance(request, dict) or set(request) not in (
@@ -239,19 +241,32 @@ def reference_drc(source):
             raise ValueError()
     except (ValueError, UnicodeError, RecursionError):
         raise Rejected("Invalid reference DRC request")
+    return request
+
+
+def reference_inputs(request, work):
+    input_path = work / "workspace.json"
+    input_path.write_text(json.dumps(request["workspace"], ensure_ascii=True), encoding="utf-8")
+    settings_args = []
+    if "settings" in request:
+        settings = work / "settings.json"
+        settings.write_text(json.dumps(request["settings"], ensure_ascii=True), encoding="utf-8")
+        settings_args = ["--mask-paste-settings", str(settings)]
+    catalog = str(ROOT / "dist/catalog.json")
+    footprints = str(ROOT / "dist/footprint-preview.json")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+    env["QT_QPA_PLATFORM"] = "offscreen"
+    return settings_args, catalog, str(input_path), footprints, env
+
+
+def reference_drc(source):
+    """Run the existing saved-workspace CLI, with server-owned library inputs."""
+    request = reference_request(source)
     with tempfile.TemporaryDirectory(prefix="pcbwb-reference-job-") as directory:
         work = Path(directory)
-        input_path = work / "workspace.json"
-        input_path.write_text(json.dumps(workspace, ensure_ascii=True), encoding="utf-8")
-        command = ["node", str(ROOT / "scripts/workspace-reference-drc.mjs"), "--saved-workspace"]
-        if "settings" in request:
-            settings = work / "settings.json"
-            settings.write_text(json.dumps(request["settings"], ensure_ascii=True), encoding="utf-8")
-            command.extend(["--mask-paste-settings", str(settings)])
-        command.extend([str(ROOT / "dist/catalog.json"), str(input_path),
-                        str(ROOT / "dist/footprint-preview.json")])
-        env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
-        env["QT_QPA_PLATFORM"] = "offscreen"
+        settings, catalog, snapshot, footprints, env = reference_inputs(request, work)
+        command = ["node", str(ROOT / "scripts/workspace-reference-drc.mjs"), "--saved-workspace",
+                   *settings, catalog, snapshot, footprints]
         report_path = work / "report.json"
         with report_path.open("wb") as output:
             if run_stage(command, work, env, stdout=output):
@@ -270,6 +285,66 @@ def reference_drc(source):
         return result
 
 
+def reference_plots(source):
+    """Generate eight review layers, then re-audit the exact saved-model output."""
+    request = reference_request(source)
+    with tempfile.TemporaryDirectory(prefix="pcbwb-plot-job-") as directory:
+        work = Path(directory)
+        settings, catalog, snapshot, footprints, env = reference_inputs(request, work)
+        review = work / "review"
+        generate = ["node", str(ROOT / "scripts/workspace-reference-drc.mjs"), "--saved-workspace",
+                    "--plot-silkscreen", str(review), *settings, catalog, snapshot, footprints]
+        if run_stage(generate, work, env):
+            raise Rejected("Reference plot rejected (unsupported geometry or blocking DRC)")
+        verify = ["node", str(ROOT / "scripts/workspace-verify-plots.mjs"),
+                  *settings, catalog, snapshot, str(review), footprints]
+        verification = work / "verification.json"
+        with verification.open("wb") as output:
+            if run_stage(verify, work, env, stdout=output):
+                raise Rejected("Independent plot re-audit failed")
+        if not 0 < verification.stat().st_size <= MAX_REPORT:
+            raise Rejected("Invalid plot re-audit size")
+        result = read_json(verification)
+        manifest_path = review / "manifest.json"
+        if not 0 < manifest_path.stat().st_size <= MAX_REPORT:
+            raise Rejected("Invalid plot manifest size")
+        manifest = read_json(manifest_path)
+        if (result.get("format") != "pcbwb-saved-workspace-silkscreen-review"
+                or result.get("layers") != 8 or result.get("orderReady") is not False
+                or result.get("sourceMatched") is not True or result.get("hashesMatched") is not True
+                or result.get("drillParityRechecked") is not True
+                or result.get("gerberGeometryVerified") is not False
+                or manifest.get("orderReady") is not False
+                or manifest.get("assemblyVerified") is not False):
+            raise Rejected("Unexpected or unsafe plot re-audit")
+        # Preserve the verifier's exact flat review directory inside the ZIP.
+        # The original request and audit result are outside it so offline CLI
+        # verification still rejects extra files within review/.
+        names = manifest.get("files")
+        if not isinstance(names, dict) or not 12 <= len(names) <= 14:
+            raise Rejected("Invalid plot file table")
+        expected = set(names) | {"manifest.json", "DO_NOT_ORDER.txt"}
+        if (review.is_symlink() or {p.name for p in review.iterdir()} != expected
+                or any(not name.isascii() or not name[0:1].isalnum()
+                       or any(not (c.isalnum() or c in "_.-") for c in name)
+                       or len(name) > 180 for name in expected)):
+            raise Rejected("Unexpected plot files")
+        paths = [review / name for name in sorted(expected)]
+        if (any(not p.is_file() or p.is_symlink() or not p.stat().st_size for p in paths)
+                or sum(p.stat().st_size for p in paths) + len(source)
+                   + verification.stat().st_size > MAX_RESULT):
+            raise Rejected("Invalid or oversized plot bundle")
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path in paths:
+                archive.write(path, "review/" + path.name)
+            archive.writestr("source-request.json", source)
+            archive.write(verification, "verification.json")
+        if output.tell() > MAX_RESULT:
+            raise Rejected("Plot ZIP exceeds size limit")
+        return output.getvalue()
+
+
 def hosted_password(origin, port, password):
     """Fail closed for external origins; TLS terminates at a trusted proxy."""
     if password is not None and (len(password) < 32 or len(password) > 256
@@ -281,7 +356,8 @@ def hosted_password(origin, port, password):
     return password
 
 
-def make_handler(origin, static, runner=manufacture, password=None, reference_runner=reference_drc):
+def make_handler(origin, static, runner=manufacture, password=None, reference_runner=reference_drc,
+                 plot_runner=reference_plots):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -316,12 +392,13 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
             self.end_headers()
             return False
 
-        def reply(self, status, body, kind="application/json", attachment=False, source=None):
+        def reply(self, status, body, kind="application/json", attachment=False, source=None,
+                  filename="PCBWB-DRAFT-DO-NOT-ORDER.zip"):
             self.send_response(status)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
             if attachment:
-                self.send_header("Content-Disposition", 'attachment; filename="PCBWB-DRAFT-DO-NOT-ORDER.zip"')
+                self.send_header("Content-Disposition", 'attachment; filename="' + filename + '"')
                 self.send_header("X-PCBWB-Source-SHA256", hashlib.sha256(source).hexdigest())
                 self.send_header("X-PCBWB-Bundle-SHA256", hashlib.sha256(body).hexdigest())
             self.end_headers()
@@ -338,6 +415,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
             if self.path == REFERENCE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
+            if self.path == PLOT_API:
+                return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
             return super().do_GET()
 
         def do_HEAD(self):
@@ -347,12 +426,14 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
             if self.path == REFERENCE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
+            if self.path == PLOT_API:
+                return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
             return super().do_HEAD()
 
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, REFERENCE_API):
+            if self.path not in (API, REFERENCE_API, PLOT_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -371,7 +452,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = (reference_runner if self.path == REFERENCE_API else runner)(source)
+                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
@@ -380,6 +461,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
             if self.path == REFERENCE_API:
                 return self.reply(200, result)
+            if self.path == PLOT_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=PLOT_FILENAME)
             return self.reply(200, result, "application/zip", attachment=True, source=source)
 
     return Handler
