@@ -28,6 +28,7 @@ export function buildProjectInput(mode,data,catalog){
 // Whitelist the fields consumed by the renderer; never execute imported text.
 export function projectToCircuitPlan(project,catalog,{allowManual=false,allowZones=false,allowQualifiedAuto=false,allowQualifiedManual=false}={}){
   validateProject(project,catalog);
+  if(project.silkscreen?.length)throw new Error("Silkscreen manufacturing export unsupported; refusing to omit lines");
   const qualifiedChips=[];
   for(const c of project.components){
     const part=catalog.parts.find(p=>p.lcsc===c.lcsc);
