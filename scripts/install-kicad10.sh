@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Shared CI/container installer. Never silently fall back to Ubuntu's older KiCad.
+set -euo pipefail
+export LC_ALL=C
+apt_options=(-o Acquire::Retries=3 -o Acquire::Languages=none)
+apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update
+packages=()
+for package in kicad kicad-symbols kicad-footprints; do
+  candidate=$(apt-cache policy "$package" | awk '$1 == "Candidate:" {print $2}')
+  case "${candidate#*:}" in
+    10.*) packages+=("$package=$candidate") ;;
+    *) printf 'KiCad 10 required: %s candidate is %s\n' "$package" "${candidate:-missing}" >&2; exit 1 ;;
+  esac
+done
+apt-get "${apt_options[@]}" install -y --no-install-recommends "${packages[@]}"
+version=$(kicad-cli version)
+printf '%s\n' "$version"
+case "$version" in
+  10.*) ;;
+  *) printf 'KiCad CLI major version must be 10\n' >&2; exit 1 ;;
+esac
