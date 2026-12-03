@@ -1,6 +1,6 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
-import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
+import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableRegisteredDraft,disableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
@@ -114,6 +114,7 @@ function renderPinInspector(parent,c,p){
   }
 }
 function render(){
+  $("registered-draft-active").textContent=evidence.filter(e=>e.registeredDraft===true).map(e=>e.candidate.lcsc).join(", ")||"なし";
   $("project-name").value=project.name;$("width").value=project.board.width;$("height").value=project.board.height;
   const parts=table($("components"),["Ref / LCSC","値 / Package","回路図 x,y,角度","PCB x,y,角度","論理ピン / ネット","操作"]);
   for(const c of project.components){
@@ -501,6 +502,21 @@ $("registered-draft-form").onsubmit=async e=>{
     $("registered-draft-consent").checked=false;
     message.textContent=id+" 仮配線編集可（出典未認証・製造不可）";
   }catch(err){message.textContent="許可拒否: "+err.message}
+};
+$("registered-draft-disable").onclick=async()=>{
+  const message=$("registered-draft-status");
+  if(!project||recoveryRaw!==null)return;
+  const before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints,id=$("registered-draft-id").value.trim();
+  try{
+    const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
+    if(before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)
+      throw Error("検査中に設計が変更されました");
+    const nextEvidence=disableRegisteredDraft(project,evidence,id);
+    const next=resolveWorkspace(base,workspaceDocument(project,nextEvidence),importReviewedPart);
+    replaceWorkspace(next,"仮配線編集の許可を解除しました（既存銅箔は変更しません）");
+    $("registered-draft-consent").checked=false;
+    message.textContent=id+" 解除済み";
+  }catch(err){message.textContent="解除拒否: "+err.message}
 };
 // Ephemeral diagnostic: never store or promote the supplied reference evidence.
 let partAuditEpoch=0,partAuditReport=null;
