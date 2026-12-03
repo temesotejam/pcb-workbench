@@ -44,9 +44,14 @@ def plot(root):
     mask_paste = request.get("maskPaste", False)
     if type(mask_paste) is not bool:
         raise ValueError("Invalid mask/paste plot flag")
+    silk = request.get("silkscreen", False)
+    if type(silk) is not bool or (silk and not mask_paste):
+        raise ValueError("Invalid silkscreen plot flag")
     layers_requested = "F.Cu,B.Cu,Edge.Cuts"
     if mask_paste:
         layers_requested += ",F.Mask,B.Mask,F.Paste"
+    if silk:
+        layers_requested += ",F.SilkS,B.SilkS"
     out = root / "plots"
     out.mkdir()
     for args in (["gerbers", "--layers", layers_requested],
@@ -58,7 +63,7 @@ def plot(root):
     if any(not p.is_file() or p.is_symlink() or not 0 < p.stat().st_size <= 32 * 1024 * 1024
            for p in paths):
         raise ValueError("Invalid plot output")
-    layers = audit_plot_files(paths, mask_paste=mask_paste)
+    layers = audit_plot_files(paths, mask_paste=mask_paste, silkscreen=silk)
     drills = audit_manual_via_drills(paths, vias)
     if any(sha(p) != request[k] for p, k in
            ((board, "boardSha256"), (rules, "rulesSha256"), (drc, "drcSha256"))):
