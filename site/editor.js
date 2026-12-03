@@ -1,6 +1,6 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
-import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableRegisteredDraft,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
+import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
@@ -968,8 +968,7 @@ $("import").onchange=async e=>{
     if(epoch!==importEpoch)return;
     const data=JSON.parse(raw);
     const logical=data?.format==="pcbwb-logical-netlist";
-    const migration=data?.format==="pcbwb-draft-workspace"&&Array.isArray(data.evidence)&&
-      data.evidence.some(item=>baseCatalog.parts.some(part=>part.lcsc===item?.candidate?.lcsc));
+    const migration=needsRegisteredWorkspaceMigration(baseCatalog,data);
     const next=migration?migrateRegisteredWorkspace(baseCatalog,data,(await import("./browser-reviewed-part-import.js")).importReviewedPart,baseFootprints):
       logical?{project:importLogicalNetlist(data,catalog),catalog,evidence}:await resolveDocument(data);
     if(epoch!==importEpoch)return;
