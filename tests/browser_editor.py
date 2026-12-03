@@ -742,6 +742,62 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 page.locator("#reference-route-clear").click()
                 expect(page.locator("#reference-plan-board-export")).to_be_disabled()
                 expect(page.locator("#reference-plan-rules-export")).to_be_disabled()
+                # Explicitly enable and save real published rounded-pad geometry.
+                page.get_by_text("登録済み参考パッドで仮配線を編集（実験用）", exact=True).click()
+                page.locator("#registered-draft-id").fill("C5423")
+                page.locator("#registered-draft-consent").check()
+                page.locator("#registered-draft-form button").click()
+                expect(page.locator("#registered-draft-status")).to_contain_text("仮配線編集可")
+                expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
+                page.locator("#route-from").select_option("U1:"+right["pin"])
+                page.locator("#route-to").select_option(ref+":"+target["pin"])
+                page.locator("#route-form button").click()
+                expect(page.locator("#status")).to_contain_text("ブラウザ保存済み")
+                edited = saved()
+                assert edited["evidence"][0]["registeredDraft"] is True
+                assert edited["evidence"][0]["preview"]["previewPads"] == lm_geometry["previewPads"]
+                assert len(edited["project"]["routes"]) == 1
+                page.reload()
+                expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
+                assert saved() == edited
+                # Export the actual portable document and restore into a blank workspace.
+                with page.expect_download() as workspace_download:
+                    page.locator("#export").click()
+                payload = Path(workspace_download.value.path()).read_bytes()
+                assert json.loads(payload) == edited
+                page.locator("#new").click()
+                assert saved()["components"] == []
+                page.locator("#import").set_input_files(dict(name="registered-draft.json", mimeType="application/json", buffer=payload))
+                expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
+                expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
+                assert saved() == edited
+                # Malformed explicit opt-in is rejected; it cannot fall back to migration.
+                bad = json.loads(payload)
+                bad["evidence"][0]["registeredDraft"] = False
+                page.locator("#import").set_input_files(dict(name="invalid.json", mimeType="application/json", buffer=json.dumps(bad).encode()))
+                expect(page.locator("#status")).to_contain_text("読込失敗")
+                assert saved() == edited
+                # Revoke only after removing attached copper, then reload as ordinary JSON.
+                details = page.locator("#registered-draft-form").locator("..")
+                if details.get_attribute("open") is None:
+                    details.locator("summary").click()
+                page.locator("#registered-draft-id").fill("C5423")
+                expect(page.locator("#registered-draft-active")).to_have_text("C5423")
+                page.locator("#registered-draft-disable").click()
+                expect(page.locator("#registered-draft-status")).to_contain_text("解除拒否")
+                assert saved() == edited
+                page.locator("#routes").get_by_role("button", name="削除").click()
+                page.locator("#registered-draft-disable").click()
+                expect(page.locator("#registered-draft-status")).to_contain_text("解除済み")
+                expect(page.locator("#registered-draft-active")).to_have_text("なし")
+                plain = saved()
+                assert "evidence" not in plain and not plain.get("routes")
+                assert plain["components"] == edited["project"]["components"]
+                assert plain["nets"] == edited["project"]["nets"]
+                page.reload()
+                assert saved() == plain
+                expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
+                expect(page.locator('#pcb-view [data-ref="U1"] [data-preview-pad]')).to_have_count(8)
             page.locator("#new").click()
             assert saved()["components"] == []
             page.locator("#part-kind").select_option("")

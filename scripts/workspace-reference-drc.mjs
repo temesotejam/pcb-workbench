@@ -67,7 +67,7 @@ try{
     const run=args=>{
       const p=spawnSync("kicad-cli",args,{encoding:"utf8",timeout:60000,maxBuffer:4*1024*1024,
         cwd:dir,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
-      if(p.error||p.status!==0)throw Error("KiCad failed: "+(p.error?.message??p.stderr??p.stdout));
+      if(p.error||p.status!==0)throw Error("KiCad failed ("+args.slice(0,2).join(" ")+", exit="+p.status+", signal="+p.signal+"): "+[p.error?.message,p.stderr?.trim(),p.stdout?.trim()].filter(Boolean).join("\n").slice(0,8192));
       return p.stdout.trim();
     };
     const version=run(["version"]);

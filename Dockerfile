@@ -3,10 +3,10 @@ FROM node:22-bookworm-slim AS node
 FROM oven/bun:1.3.0 AS bun
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates software-properties-common \
-    && add-apt-repository --yes ppa:kicad/kicad-10.0-releases \
-    && apt-get update && apt-get install -y --no-install-recommends python3 kicad kicad-symbols kicad-footprints \
-    && kicad-cli version && rm -rf /var/lib/apt/lists/*
+COPY scripts/install-kicad10.sh /tmp/install-kicad10.sh
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates software-properties-common python3 \
+    && add-apt-repository --yes --no-update ppa:kicad/kicad-10.0-releases \
+    && bash /tmp/install-kicad10.sh && rm -f /tmp/install-kicad10.sh && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin pcbwb

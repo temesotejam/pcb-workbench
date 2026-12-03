@@ -6,6 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {searchResults,partReviewRequest} from "../site/live-part-search.js";
 import {routeEndpoint} from "../site/route-geometry.js";
+import {enableRegisteredDraft,disableRegisteredDraft,workspaceDocument,resolveWorkspace} from "../site/draft-workspace.js";
 import {webcrypto,createHash} from "node:crypto";
 import {adoptWorkspaceRoutePlan} from "../site/reference-route-preview.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
@@ -74,6 +75,35 @@ try{
       assert.ok(unrouted.drc.unconnected_items.length>0);
       assert.equal(unrouted.routes,0);
       assert.deepEqual(read(registeredPath),project);
+      // Explicitly pin the registered reference pads, regenerate the plan for
+      // the new revision, adopt it and independently check the saved copper.
+      const pinned=workspaceDocument(project,enableRegisteredDraft(full,project,[],fp,"C5423"));
+      writeFileSync(registeredPath,JSON.stringify(pinned));
+      const pinnedPlan=invoke("bun",["run","scripts/workspace-reference-route.mjs",fullPath,registeredPath,fpp]);
+      const pinnedSaved=await adoptWorkspaceRoutePlan(full,pinned,pinnedPlan,webcrypto,fp,importReviewedPart);
+      assert.equal(pinnedSaved.evidence[0].registeredDraft,true);
+      assert.ok(pinnedSaved.project.routes.length>0);
+      writeFileSync(registeredPath,JSON.stringify(pinnedSaved));
+      const pinnedDrc=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace",fullPath,registeredPath,fpp]);
+      assert.equal(pinnedDrc.boardSha256,registeredDrc.boardSha256);
+      assert.equal(pinnedDrc.drc.unconnected_items.length,0);
+      assert.equal(pinnedDrc.orderReady,false);
+      assert.deepEqual(read(registeredPath),pinnedSaved);
+      // Explicitly revoke only after deleting all attached traces. Independent
+      // KiCad must examine the ordinary, unrouted registered board again.
+      assert.throws(()=>disableRegisteredDraft(pinnedSaved.project,pinnedSaved.evidence,"C5423"),/attached routes/);
+      let cleared=pinnedSaved.project;
+      // Remove through the existing validated model/capability, not by mutating arrays.
+      const {catalog:editingCatalog}=resolveWorkspace(full,pinnedSaved,importReviewedPart);
+      for(const t of pinnedSaved.project.routes)cleared=applyEdit(cleared,{type:"remove-route",id:t.id},editingCatalog);
+      const revoked=workspaceDocument(cleared,disableRegisteredDraft(cleared,pinnedSaved.evidence,"C5423"));
+      writeFileSync(registeredPath,JSON.stringify(revoked));
+      const revokedDrc=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace",fullPath,registeredPath,fpp]);
+      assert.equal(revokedDrc.routes,0);
+      assert.equal(revokedDrc.boardSha256,unrouted.boardSha256);
+      assert.equal(revokedDrc.orderReady,false);
+      assert.deepEqual(revoked.components,project.components);
+      assert.deepEqual(revoked.nets,project.nets);
     }
     assert.equal(result.independentDrcExecuted,true);assert.equal(result.orderReady,false);
     assert.equal(result.geometryReviewed,false);
