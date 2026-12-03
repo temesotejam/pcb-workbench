@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {createHash} from "node:crypto";
 import {verifyPlotIntegrity} from "../scripts/workspace-plot-integrity.mjs";
 const sha=b=>createHash("sha256").update(b).digest("hex");
-function fixture(mask,fn){
+function fixture(mask,fn,silk=false){
   const root=mkdtempSync(join(tmpdir(),"pcbwb-verify-"));
   try{
     const files={},put=(n,v)=>{writeFileSync(join(root,n),v);files[n]=sha(v);};
@@ -15,10 +15,12 @@ function fixture(mask,fn){
     const expected={workspaceSha256:sha("workspace"),catalogSha256:sha("catalog"),boardSha256:files["reference.kicad_pcb"],rulesSha256:files["reference.kicad_dru"],routes:2,segments:4,vias:0};
     const defs={top:["t.gtl","Copper,L1,Top"],bottom:["b.gbl","Copper,L2,Bot"],outline:["e.gm1","Profile,NP"]};
     if(mask)Object.assign(defs,{topMask:["t.gts","Soldermask,Top"],bottomMask:["b.gbs","Soldermask,Bot"],topPaste:["t.gtp","Paste,Top"]});
+    if(silk)Object.assign(defs,{topSilk:["t.gto","Legend,Top"],bottomSilk:["b.gbo","Legend,Bot"]});
     const layers={};for(const [k,[n,f]] of Object.entries(defs)){put(n,`%TF.FileFunction,${f}*%\nM02*\n`);layers[k]={file:n,sha256:files[n]};}
     put("board.drl","M48\nM30\n");put("board.gbrjob","{}");
     writeFileSync(join(root,"DO_NOT_ORDER.txt"),"REVIEW ONLY.\n");
     const m={...expected,version:1,format:mask?"pcbwb-saved-workspace-mask-paste-review":"pcbwb-saved-workspace-copper-review",scope:mask?"copper-outline-drill-mask-paste-review-only":"copper-outline-drill-review-only",...(mask?{maskPasteGeometryVerified:false,maskPasteSource:"synthetic-reference-pad-defaults",silkscreenIncluded:false}:{}),drcSha256:files["drc.json"],files,layers,drillParity:{file:"board.drl",platedViaHoles:0,resolutionMm:.001},findings:0,independentDrcExecuted:true,geometryReviewed:false,assemblyVerified:false,orderReady:false};
+    if(silk){Object.assign(m,{format:"pcbwb-saved-workspace-silkscreen-review",scope:"copper-outline-drill-mask-paste-silkscreen-review-only",silkscreenIncluded:true,silkscreenGeometryVerified:false});expected.hasSilkscreen=true;}
     const save=()=>writeFileSync(join(root,"manifest.json"),JSON.stringify(m));save();fn({root,m,expected,save,put});
   }finally{rmSync(root,{recursive:true,force:true});}
 }
@@ -51,4 +53,22 @@ test("explicit mask/paste review requires the exact independently supplied setti
   assert.equal(verifyPlotIntegrity(root,explicit).layers,6);
   m.maskPasteSettings={...settings,pasteExpansionMm:0};save();
   assert.throws(()=>verifyPlotIntegrity(root,explicit),/settings mismatch/);
+}));
+
+test("silkscreen review requires both legend layers, correct side and safe flags",()=>fixture(true,({root,m,expected,save,put})=>{
+  assert.equal(verifyPlotIntegrity(root,expected).layers,8);
+  m.silkscreenGeometryVerified=true;save();
+  assert.throws(()=>verifyPlotIntegrity(root,expected),/silkscreen/);
+  m.silkscreenGeometryVerified=false;save();
+  put("t.gto","%TF.FileFunction,Legend,Bot*%\nM02*\n");
+  m.layers.topSilk.sha256=m.files["t.gto"];save();
+  assert.throws(()=>verifyPlotIntegrity(root,expected),/Invalid Gerber/);
+  put("t.gto","%TF.FileFunction,Legend,Top*%\nM02*\n");
+  m.layers.topSilk.sha256=m.files["t.gto"];save();
+  delete m.layers.bottomSilk;save();
+  assert.throws(()=>verifyPlotIntegrity(root,expected),/Incomplete review layers/);
+},true));
+test("silkscreen source rejects a legacy plot bundle",()=>fixture(true,({root,expected})=>{
+  expected.hasSilkscreen=true;
+  assert.throws(()=>verifyPlotIntegrity(root,expected),/silkscreen/);
 }));
