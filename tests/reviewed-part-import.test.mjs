@@ -1,4 +1,4 @@
-import {referenceRouteReadiness,referenceRouteInput,enableRegisteredDraft,needsRegisteredWorkspaceMigration} from "../site/draft-workspace.js";
+import {referenceRouteReadiness,referenceRouteInput,enableRegisteredDraft,disableRegisteredDraft,needsRegisteredWorkspaceMigration} from "../site/draft-workspace.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -812,7 +812,23 @@ test("explicit registered preview opt-in freezes draft copper without catalog pr
     assert.throws(()=>resolveWorkspace(base,{...saved,evidence:[{...evidence[0],candidate:{...evidence[0].candidate,manufacturerPart:"wrong"}}]},importReviewedPart));
     assert.throws(()=>resolveWorkspace(base,{...saved,evidence:[{...evidence[0],preview:{...evidence[0].preview,orderReady:true}}]},importReviewedPart));
     assert.throws(()=>attachDraftPreview(evidence,evidence[0].preview,true,routed),/frozen/);
-    assert.equal(applyEdit(reload.project,{type:"remove-route",id:routed.routes[0].id},reload.catalog).routes.length,0);
+    assert.throws(()=>disableRegisteredDraft(routed,evidence,"C5423"),/attached routes/);
+    assert.throws(()=>disableRegisteredDraft({...project,zones:[{}]},evidence,"C5423"),/copper zones/);
+    const unrouted=applyEdit(reload.project,{type:"remove-route",id:routed.routes[0].id},reload.catalog);
+    assert.equal(unrouted.routes.length,0);
+    const revoked=disableRegisteredDraft(unrouted,evidence,"C5423");
+    assert.deepEqual(revoked,[]);
+    const plain=resolveWorkspace(base,workspaceDocument(unrouted,revoked),importReviewedPart);
+    assert.deepEqual(plain.project,unrouted);
+    assert.equal(canEditDraftRoute(part,plain.catalog),false);
+    assert.deepEqual(workspaceEditingFootprints(fp,plain.evidence).parts.C5423.pads,[]);
+    assert.throws(()=>applyEdit(plain.project,edit,plain.catalog));
+    assert.deepEqual(enableRegisteredDraft(base,plain.project,[],fp,"C5423"),evidence);
+    assert.throws(()=>disableRegisteredDraft(project,revoked,"C5423"),/No registered/);
+    const other={candidate:{lcsc:"C99999"},editableDraft:true};
+    assert.deepEqual(disableRegisteredDraft({components:[],zones:[{}]},[other,...evidence],"C5423"),[other]);
+    assert.throws(()=>disableRegisteredDraft(project,[other],"C99999"),/No registered/);
+    assert.equal(evidence.length,1);
     assert.equal(JSON.stringify([base,project,fp]),before);
   }
 });
