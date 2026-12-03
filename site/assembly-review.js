@@ -1,0 +1,34 @@
+// Review tables only. The model datum is NOT a verified component centroid
+// and the model angle is NOT a JLCPCB placement angle. Never upload these files.
+const quote=v=>'"'+String(v).replaceAll('"','""')+'"';
+const textCell=v=>{
+  if(typeof v!=="string"||!v.trim()||v.length>256||/[\u0000-\u001f\u007f]/.test(v)||/^\s*[=+@-]/u.test(v))
+    throw Error("Invalid or spreadsheet-unsafe part text");
+  return v;
+};
+const csv=(header,rows)=>[header,...rows].map(row=>row.map(quote).join(",")).join("\r\n")+"\r\n";
+export function assemblyReviewTables(project,catalog,revision){
+  if(!/^[0-9a-f]{64}$/.test(revision)||!Array.isArray(project?.components)||
+     !project.components.length||project.components.length>100||!Array.isArray(catalog?.parts))
+    throw Error("Assembly review requires 1–100 placed components and a revision");
+  const bom=[],placement=[],refs=new Set(),scope="REVIEW_ONLY_DO_NOT_ORDER";
+  for(const c of [...project.components].sort((a,b)=>a.ref<b.ref?-1:a.ref>b.ref?1:0)){
+    if(typeof c.ref!=="string"||! /^[A-Za-z]+[0-9]+$/.test(c.ref)||refs.has(c.ref))
+      throw Error("Invalid or duplicate assembly reference");
+    refs.add(c.ref);
+    const matches=catalog.parts.filter(p=>p.lcsc===c.lcsc);
+    const p=matches[0];
+    if(matches.length!==1||!/^C[1-9][0-9]{0,11}$/.test(c.lcsc)||p.assembly!=="smd")
+      throw Error("Missing or unsupported assembly identity: "+c.ref);
+    const {x,y,rotation}=c.pcb??{};
+    if(![x,y].every(v=>Number.isFinite(v)&&Math.abs(v)<=10000)||![0,90,180,270].includes(rotation))
+      throw Error("Invalid model placement: "+c.ref);
+    bom.push([scope,revision,c.ref,c.lcsc,textCell(p.manufacturerPart),textCell(p.value),textCell(p.package),1]);
+    placement.push([scope,revision,c.ref,c.lcsc,x,y,rotation,"Top"]);
+  }
+  return {
+    bom:csv(["Status","Revision SHA-256","Reference","LCSC","Manufacturer part","Value","Package","Quantity"],bom),
+    placement:csv(["Status","Revision SHA-256","Reference","LCSC","Model X mm (board center)","Model Y mm (up)","Model rotation deg (NOT JLCPCB)","Model side"],placement),
+    count:refs.size
+  };
+}
