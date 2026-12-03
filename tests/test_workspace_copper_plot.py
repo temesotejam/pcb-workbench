@@ -25,8 +25,8 @@ class WorkspaceCopperPlotTest(unittest.TestCase):
                 check_findings(drc)
 
     def test_plot_transaction(self):
-        for count, mask_paste in ((0, False), (1, False), (0, True), (1, True)):
-            with self.subTest(count=count, mask_paste=mask_paste), TemporaryDirectory() as tmp:
+        for count, mask_paste, silk in ((0, False, False), (1, False, False), (0, True, False), (1, True, False), (0, True, True), (1, True, True)):
+            with self.subTest(count=count, mask_paste=mask_paste, silk=silk), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 board = root / "reference.kicad_pcb"
                 rules = root / "reference.kicad_dru"
@@ -35,7 +35,7 @@ class WorkspaceCopperPlotTest(unittest.TestCase):
                 rules.write_text("rules")
                 drc.write_text(json.dumps({"violations": [WARNING], "unconnected_items": []}))
                 request = {"boardSha256": sha(board), "rulesSha256": sha(rules),
-                           "drcSha256": sha(drc), "vias": count, "maskPaste": mask_paste,
+                           "drcSha256": sha(drc), "vias": count, "maskPaste": mask_paste, "silkscreen": silk,
                            "expectedViaDrills": [{"x": 1, "y": 2, "drill": .3}] if count else []}
                 (root / "plot-request.json").write_text(json.dumps(request))
                 def fake_run(args, **kwargs):
@@ -50,6 +50,10 @@ class WorkspaceCopperPlotTest(unittest.TestCase):
                                        ("reference-B_Mask.gbs", "Soldermask,Bot"),
                                        ("reference-F_Paste.gtp", "Paste,Top")]
                             expected += ",F.Mask,B.Mask,F.Paste"
+                        if silk:
+                            layers += [("reference-F_Silkscreen.gto", "Legend,Top"),
+                                       ("reference-B_Silkscreen.gbo", "Legend,Bot")]
+                            expected += ",F.SilkS,B.SilkS"
                         self.assertEqual(args[args.index("--layers") + 1], expected)
                         for name, function in layers:
                             (out / name).write_text("%TF.FileFunction," + function + "*%\nM02*\n")
@@ -69,6 +73,8 @@ class WorkspaceCopperPlotTest(unittest.TestCase):
                     keys = {"top", "bottom", "outline"}
                     if mask_paste:
                         keys.update({"topMask", "bottomMask", "topPaste"})
+                    if silk:
+                        keys.update({"topSilk", "bottomSilk"})
                     self.assertEqual(set(result["layers"]), keys)
                     for name, digest in result["files"].items():
                         self.assertEqual(sha(root / "plots" / name), digest)

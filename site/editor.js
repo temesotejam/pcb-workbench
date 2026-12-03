@@ -252,7 +252,7 @@ $("silk-form").onsubmit=e=>{
   try{
     const id=$("silk-id").value,[x1,y1,x2,y2]=silkFields.map(k=>$("silk-"+k).valueAsNumber);
     const next=applyEdit(project,{type:id?"update-silk-line":"add-silk-line",id,layer:$("silk-layer").value,width:$("silk-width").valueAsNumber,from:{x:x1,y:y1},to:{x:x2,y:y2}},catalog);
-    resetSilkEdit();setProject(next,"シルク線を保存しました（参考KiCad基板のみ、製造出力不可）");
+    resetSilkEdit();setProject(next,"シルク線を保存しました（参考KiCad基板・CLI参考Gerber対応、発注不可）");
   }catch(err){status(err.message)}
 };
 function renderZones(){

@@ -165,6 +165,22 @@ try{
     assert.equal(silkDrc.segments,saved.segments);
     for(const mode of ["--plot-copper","--plot-mask-paste"])
       assert.throws(()=>invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace",mode,join(dir,"refused-"+mode+"-"+scenario),cp,silkPath,...(mixed?[fpp]:[])]));
+    // Draw the actual plot regression away from pads and routes.
+    silkProject.silkscreen=[
+      {id:"S1",layer:"top",width:.15,from:{x:-1,y:12},to:{x:1,y:12}},
+      {id:"S2",layer:"bottom",width:.2,from:{x:0,y:-12},to:{x:0,y:-10}}
+    ];
+    writeFileSync(silkPath,JSON.stringify(silkDoc));
+    const silkDir=join(dir,"silk-plots-"+scenario);
+    const silkPlot=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace","--plot-silkscreen",silkDir,cp,silkPath,...(mixed?[fpp]:[])]);
+    assert.equal(silkPlot.silkscreenIncluded,true);
+    assert.equal(silkPlot.silkscreenGeometryVerified,false);
+    assert.equal(silkPlot.orderReady,false);
+    assert.deepEqual(Object.keys(silkPlot.layers).sort(),["bottom","bottomMask","bottomSilk","outline","top","topMask","topPaste","topSilk"]);
+    for(const key of ["topSilk","bottomSilk"])
+      assert.match(readFileSync(join(silkDir,silkPlot.layers[key].file),"ascii"),/D01\*/);
+    assert.equal(invoke("node",["scripts/workspace-verify-plots.mjs",cp,silkPath,silkDir,...(mixed?[fpp]:[])]).layers,8);
+    assert.deepEqual(read(silkPath),silkDoc);
     const processPlotDir=join(dir,"mask-paste-"+scenario);
     const processArgs=["scripts/workspace-reference-drc.mjs","--saved-workspace","--plot-mask-paste",processPlotDir,cp,savedPath,...(mixed?[fpp]:[])];
     const processPlot=invoke("node",processArgs);
