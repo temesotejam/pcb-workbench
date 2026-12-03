@@ -67,7 +67,7 @@ class DrillAuditTest(unittest.TestCase):
                 "expectedViaDrills": EXPECTED, "draftFiles": ["draft/Gerber.zip"]
             }))
             meta = root / "meta.json"
-            meta.write_text(json.dumps({"id": "sample", "layers": ["F.Cu", "Edge.Cuts"]}))
+            meta.write_text(json.dumps({"id": "sample", "layers": ["F.Cu", "B.Cu", "Edge.Cuts"]}))
             def fake_run(cmd, log):
                 target = pathlib.Path(cmd[cmd.index("-o")+1])
                 if cmd[1] == "erc":
@@ -75,8 +75,10 @@ class DrillAuditTest(unittest.TestCase):
                 elif cmd[1] == "drc":
                     target.write_text('{"violations":[]}')
                 elif cmd[2] == "gerbers":
-                    (target / "board-F_Cu.gbr").write_text("copper")
-                    (target / "board-Edge_Cuts.gbr").write_text("outline")
+                    for name, tag in [("board-F_Cu.gbr", "Copper,L1,Top,Signal"),
+                                      ("board-B_Cu.gbr", "Copper,L2,Bot,Signal"),
+                                      ("board-Edge_Cuts.gbr", "Profile,NP")]:
+                        (target / name).write_text("%TF.FileFunction," + tag + "*%\nM02*\n")
                 elif cmd[2] == "drill":
                     (target / "board.drl").write_text(DRILL.replace("0.350", "0.351"))
                 return 0
