@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 API = "/api/manufacture"
 REFERENCE_API = "/api/reference-drc"
 PLOT_API = "/api/reference-plots"
+ROUTE_API = "/api/reference-route"
 PLOT_FILENAME = "PCBWB-REFERENCE-PLOTS-DO-NOT-ORDER.zip"
 MAX_REPORT = 4 * 1024 * 1024
 MAX_INPUT = 2_000_000
@@ -285,6 +286,38 @@ def reference_drc(source):
         return result
 
 
+def reference_route(source):
+    """Generate detached candidates only, using server-owned catalog and pads."""
+    request = reference_request(source)
+    if set(request) != {"workspace"}:
+        raise Rejected("Reference routing accepts only a workspace")
+    with tempfile.TemporaryDirectory(prefix="pcbwb-route-job-") as directory:
+        work = Path(directory)
+        _, catalog, snapshot, footprints, env = reference_inputs(request, work)
+        command = ["bun", "run", str(ROOT / "scripts/workspace-reference-route.mjs"),
+                   catalog, snapshot, footprints]
+        report_path = work / "route.json"
+        with report_path.open("wb") as output:
+            if run_stage(command, ROOT, env, stdout=output):
+                raise Rejected("Reference routing failed (unsupported geometry or no complete candidate)")
+        if not 0 < report_path.stat().st_size <= MAX_REPORT:
+            raise Rejected("Reference route report outside size limit")
+        result = report_path.read_bytes()
+        report = json.loads(result)
+        if (not isinstance(report, dict)
+                or report.get("format") != "pcbwb-reference-route-plan"
+                or type(report.get("version")) is not int
+                or report["version"] not in (1, 2)
+                or report.get("scope") not in ("untrusted-local-preview-only",
+                                               "untrusted-mixed-preview-only",
+                                               "untrusted-registered-preview-only")
+                or report.get("geometryReviewed") is not False
+                or report.get("independentDrc") is not False
+                or report.get("orderReady") is not False):
+            raise Rejected("Invalid reference route report")
+        return result
+
+
 def reference_plots(source):
     """Generate eight review layers, then re-audit the exact saved-model output."""
     request = reference_request(source)
@@ -358,7 +391,7 @@ def hosted_password(origin, port, password):
 
 
 def make_handler(origin, static, runner=manufacture, password=None, reference_runner=reference_drc,
-                 plot_runner=reference_plots):
+                 plot_runner=reference_plots, route_runner=reference_route):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -418,6 +451,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
             if self.path == PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
+            if self.path == ROUTE_API:
+                return self.reply(200, b'{"service":"pcbwb-reference-route-v1","orderReady":false}')
             return super().do_GET()
 
         def do_HEAD(self):
@@ -429,12 +464,14 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
             if self.path == PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
+            if self.path == ROUTE_API:
+                return self.reply(200, b'{"service":"pcbwb-reference-route-v1","orderReady":false}')
             return super().do_HEAD()
 
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, REFERENCE_API, PLOT_API):
+            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -453,14 +490,14 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner}[self.path](source)
+                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
                 return self.error_json(422, str(exc))
             except (OSError, ValueError, KeyError, TypeError):
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
-            if self.path == REFERENCE_API:
+            if self.path in (REFERENCE_API, ROUTE_API):
                 return self.reply(200, result)
             if self.path == PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=PLOT_FILENAME)
