@@ -63,6 +63,18 @@ export function enableRegisteredDraft(base,project,evidence,baseFootprints,id){
   return [...evidence,{candidate,editableDraft:true,registeredDraft:true,preview:JSON.parse(JSON.stringify(preview))}];
 }
 
+// Revoke only the registered preview opt-in. Never delete copper implicitly.
+export function disableRegisteredDraft(project,evidence,id){
+  const item=evidence.find(e=>e.candidate.lcsc===id&&e.registeredDraft===true);
+  if(!item)throw Error("No registered draft editing opt-in");
+  const refs=new Set(project.components.filter(c=>c.lcsc===id).map(c=>c.ref));
+  if(project.routes?.some(t=>refs.has(t.from.ref)||refs.has(t.to.ref)))
+    throw Error("Delete attached routes before disabling registered draft editing");
+  if(refs.size&&project.zones?.length)
+    throw Error("Delete copper zones before disabling registered draft editing");
+  return evidence.filter(e=>e!==item);
+}
+
 // Re-derive local parts from bounded evidence; never trust an imported catalog.
 export function resolveWorkspace(base,data,importer){
   if(data?.format!==FORMAT) return {project:validateProject(data,base),catalog:base,evidence:[]};
