@@ -165,7 +165,7 @@ def run():
             assert workspace["format"] == "pcbwb-draft-workspace"
             assert workspace["project"]["components"][0]["lcsc"] == "C5423"
             # Read-only shared browser diagnostics using independently transcribed references.
-            review_page.get_by_text("ローカル部品の独立資料照合", exact=True).click()
+            review_page.get_by_text("部品の独立資料照合", exact=True).click()
             pin_ref = json.loads((ROOT / "tests/fixtures/ti-lm358dr-pinout.json").read_text())
             land_ref = json.loads((ROOT / "tests/fixtures/ti-d0008a-land-example.json").read_text())
             bundle = dict(format="pcbwb-independent-part-references", version=1,
@@ -682,6 +682,16 @@ def run():
                 expect(page.locator("#reference-route-status")).to_contain_text("仮配線反映不可: U1"+(", U2" if second == "C5423" else ""))
                 expect(page.locator("#pcb-view [data-reference-segment]")).not_to_have_count(0)
                 expect(page.locator("#reference-route-adopt")).to_be_disabled()
+                # Audit actual published registered pads in each generic layout.
+                if second == "C5423":
+                    page.get_by_text("部品の独立資料照合", exact=True).click()
+                page.locator("#part-audit-file").set_input_files(dict(name="reference.json", mimeType="application/json", buffer=json.dumps(bundle).encode()))
+                page.locator("#part-audit-submit").click()
+                expect(page.locator("#part-audit-results")).to_contain_text("C5423 / LM358DR / U1"+(", U2" if second == "C5423" else ""))
+                expect(page.locator("#part-audit-results")).to_contain_text("ピン一致: 8/8")
+                expect(page.locator("#part-audit-results")).to_contain_text("最大中心差")
+                expect(page.locator("#part-audit-status")).to_contain_text("配線/製造承認ではありません")
+                assert saved() == original
                 assert saved() == original
             page.locator("#new").click()
             assert saved()["components"] == []

@@ -732,3 +732,35 @@ test("registered documented preview pads support detached routing but never edit
     assert.equal(JSON.stringify([full,project,fp]),before);
   }
 });
+
+test("registered preview-only IC audit uses published geometry without permitting copper",()=>{
+  const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
+  const part=catalog.parts.find(p=>p.lcsc==="C5423");
+  const pos=(x,y)=>({x,y,rotation:0});
+  const pads=landReference.pads.map(p=>({...p,shape:"pill",radius:.15}));
+  const entry={pads:[],previewPads:pads,geometryReviewed:false,source:"exact LCSC footprint resolver"};
+  const fp={version:1,parts:{C5423:entry}};
+  const bundle={format:"pcbwb-independent-part-references",version:1,parts:[{lcsc:"C5423",pinout:independentPinReference,landPattern:landReference}]};
+  for(const second of ["C5423","C17414"]){
+    const ref=second==="C5423"?"U2":"R1";
+    const project={schemaVersion:1,name:"Registered audit",board:{width:50,height:40},components:[
+      {ref:"U1",lcsc:part.lcsc,pcb:pos(-10,0),schematic:pos(-10,0)},
+      {ref,lcsc:second,pcb:pos(10,0),schematic:pos(10,0)}],
+      nets:[{name:"LINK",pins:[{ref:"U1",pin:"1"},{ref,pin:"1"}]}]};
+    const before=JSON.stringify([catalog,project,fp,bundle]);
+    const report=auditWorkspaceParts(catalog,project,bundle,fp);
+    assert.equal(report.allNominalMatch,true);
+    assert.equal(report.rows[0].pinout.matchedCount,8);
+    assert.deepEqual(report.rows[0].usedBy,second==="C5423"?["U1","U2"]:["U1"]);
+    assert.equal(report.rows[0].orderReady,false);
+    assert.match(report.registeredFootprintsSha256,/^[a-f0-9]{64}$/);
+    assert.equal(auditWorkspaceParts(catalog,project,bundle).rows[0].status,"incomplete");
+    assert.equal(auditWorkspaceParts(catalog,project,bundle,{version:1,parts:{C5423:{...entry,previewPads:pads.map(p=>({...p,width:p.width+.1}))}}}).rows[0].status,"differences");
+    for(const patch of [{geometryReviewed:true},{pads},{source:"wrong"},{previewPads:pads.slice(1)}])
+      assert.throws(()=>auditWorkspaceParts(catalog,project,bundle,{version:1,parts:{C5423:{...entry,...patch}}}));
+    assert.equal(canDraftRoute(part),false);
+    assert.throws(()=>applyEdit(project,{type:"add-route",from:{ref:"U1",pin:"1"},to:{ref,pin:"1"},width:.2,waypoints:[]},catalog));
+    assert.equal(JSON.stringify([catalog,project,fp,bundle]),before);
+  }
+  assert.throws(()=>auditWorkspaceParts(catalog,createProject(),bundle,fp),/Unknown/);
+});

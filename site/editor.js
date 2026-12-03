@@ -509,7 +509,7 @@ $("part-audit-form").onsubmit=async e=>{
     const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
     const {inspectWorkspaceParts}=await import("./part-diagnostics.js");
     if(epoch!==partAuditEpoch||workspaceSnapshot()!==before||recoveryRaw!==null)return;
-    const result=inspectWorkspaceParts(baseCatalog,JSON.parse(before),JSON.parse(raw),importReviewedPart);
+    const result=inspectWorkspaceParts(baseCatalog,JSON.parse(before),JSON.parse(raw),importReviewedPart,baseFootprints);
     const rows=table($("part-audit-results"),["部品 / 使用箇所","公称値照合","詳細"]);
     for(const row of result.rows){
       const tr=el("tr",null,rows);
@@ -534,7 +534,7 @@ $("part-audit-form").onsubmit=async e=>{
         }
       }
     }
-    message.textContent=(result.rows.length?(result.allNominalMatch?"全ローカル部品の公称値一致":"差異または資料不足あり"):"ローカル部品なし")+" · 出典未認証・配線/製造承認ではありません";
+    message.textContent=(result.rows.length?(result.allNominalMatch?"照合対象部品の公称値一致":"差異または資料不足あり"):"照合対象部品なし")+" · 出典未認証・配線/製造承認ではありません";
   }catch(err){if(epoch===partAuditEpoch)message.textContent="照合失敗: "+err.message}
   finally{submit.disabled=false}
 };
