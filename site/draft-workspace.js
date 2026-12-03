@@ -75,7 +75,7 @@ export function resolveWorkspace(base,data,importer){
   for(const item of data.evidence){
     if(!item||typeof item!=="object"||Array.isArray(item))throw Error("Invalid draft evidence pair");
     const id=item.candidate?.lcsc;
-    if(seen.has(id))throw Error("Duplicate draft evidence");
+    if(seen.has(id))throw Error("duplicate draft evidence");
     seen.add(id);
     if(item.registeredDraft===true){
       if(Object.keys(item).sort().join(",")!=="candidate,editableDraft,preview,registeredDraft"||item.editableDraft!==true)throw Error("Invalid registered draft evidence");
@@ -179,6 +179,14 @@ export function referenceRouteReadiness(base,project,evidence,baseFootprints){
     }catch{blocked.push(c.ref)}
   }
   return {ready,blocked};
+}
+
+// Only historical local evidence can require migration. A registered draft
+// is an ordinary portable workspace, not an old local catalog collision.
+export function needsRegisteredWorkspaceMigration(base,data){
+  return data?.format===FORMAT&&Array.isArray(data.evidence)&&
+    data.evidence.some(item=>item&&typeof item==="object"&&!Object.hasOwn(item,"registeredDraft")&&
+      base.parts.some(part=>part.lcsc===item.candidate?.lcsc));
 }
 
 // Explicit file-import migration, not startup recovery or manufacturing approval.
