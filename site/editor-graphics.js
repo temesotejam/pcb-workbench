@@ -261,6 +261,11 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
         node("title",{},outline,z.id+" / "+z.net+" / unfilled "+z.layer+" zone");
         label(svg,(b.xMin+b.xMax)/2,-b.yMax+.9,z.id+" "+z.net+" (未充填)",.8);
       }
+      for(const l of project.silkscreen??[]){
+        const a=modelToSvg(l.from),b=modelToSvg(l.to);
+        const line=node("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:l.layer==="top"?"#ffffff":"#c4b5fd","stroke-width":l.width,"stroke-linecap":"round","pointer-events":"none","data-silk-line":l.id,"data-silk-layer":l.layer},svg);
+        node("title",{},line,l.id+" / "+l.layer+" silkscreen");
+      }
       const renderedRoutes=[];
       for(const route of project.routes??[]){
         try{
