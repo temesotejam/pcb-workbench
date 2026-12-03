@@ -567,6 +567,48 @@ $("reference-route-form").onsubmit=async e=>{
   }catch(err){if(epoch===referencePlanEpoch)message.textContent="取込拒否: "+err.message}
   finally{submit.disabled=false}
 };
+$("reference-route-run").onclick=async()=>{
+  const submit=$("reference-route-run"),message=$("reference-route-status");
+  if(submit.disabled)return;
+  clearReferencePlan();
+  if(!project||!baseCatalog||recoveryRaw!==null){message.textContent="有効な設計を開いてください";return}
+  const epoch=referencePlanEpoch,drcEpoch=referenceDrcEpoch,before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints;
+  const current=()=>epoch===referencePlanEpoch&&drcEpoch===referenceDrcEpoch&&before===workspaceSnapshot()&&base===baseCatalog&&fp===baseFootprints&&recoveryRaw===null;
+  submit.disabled=true;message.textContent="参考配線サービスを確認中…";
+  try{
+    const doc=JSON.parse(before),source=JSON.stringify({workspace:doc});
+    if(new TextEncoder().encode(source).length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+    const endpoint=new URL("/api/reference-route",location.origin);
+    const probe=await fetch(endpoint,{cache:"no-store",redirect:"error"});
+    if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("参考配線サービス未接続（GitHub Pages単体では利用不可）");
+    const info=await probe.json();
+    if(info.service!=="pcbwb-reference-route-v1"||info.orderReady!==false)throw Error("未対応の参考配線サービス");
+    if(!current())return;
+    message.textContent="参考配線候補を生成中…";
+    const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
+    if(!response.headers.get("content-type")?.includes("application/json"))throw Error("不正な参考配線レスポンス");
+    const max=4*1024*1024,declared=response.headers.get("Content-Length");
+    if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max))throw Error("参考配線レポートのサイズが不正です");
+    if(!response.body)throw Error("参考配線レポートがありません");
+    const reader=response.body.getReader(),chunks=[];let size=0;
+    try{
+      for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Error("参考配線レポートが大きすぎます")}chunks.push(value)}
+    }finally{reader.releaseLock()}
+    const bytes=new Uint8Array(size);let offset=0;
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
+    const parsed=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+    if(!response.ok)throw Error(parsed.error||("HTTP "+response.status));
+    const plan=await inspectReferenceRoutePlan(base,doc,parsed,globalThis.crypto,fp);
+    if(!current())return;
+    referencePlan=plan;
+    drawReferenceRoutePlan($("pcb-view"),plan);
+    $("reference-review-export").disabled=false;
+    $("reference-route-adopt").disabled=!canAdoptWorkspacePlan(project,evidence,catalog);
+    const blocked=project.components.filter(c=>!canEditDraftRoute(catalog.parts.find(p=>p.lcsc===c.lcsc),catalog)).map(c=>c.ref);
+    message.textContent=plan.planned+" ネットの参考配線候補 · 出典未認証・製造未承認"+(blocked.length?" · 仮配線反映不可: "+blocked.join(", "):"");
+  }catch(err){if(current())message.textContent="生成拒否: "+err.message}
+  finally{submit.disabled=false}
+};
 function clearSavedDrc(){
   savedDrcEpoch++;
   $("saved-drc-status").textContent="";
