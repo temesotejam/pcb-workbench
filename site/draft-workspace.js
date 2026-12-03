@@ -29,11 +29,40 @@ export function validateDraftPreview(raw,part){
 export function attachDraftPreview(evidence,raw,editable=false,project=null){
   const item=evidence.find(e=>e.candidate.lcsc===raw?.lcsc);
   if(!item)throw Error("Footprint must belong to a local draft");
+  if(item.registeredDraft===true)throw Error("Registered draft geometry is frozen; create a new workspace to replace it");
   validateDraftPreview(raw,item.candidate);
   if(project?.routes?.some(t=>[t.from,t.to].some(p=>project.components.some(c=>c.ref===p.ref&&c.lcsc===raw.lcsc)))&&
      (!editable||JSON.stringify(item.preview)!==JSON.stringify(raw)))throw Error("Delete attached routes before changing the local footprint");
   return evidence.map(e=>{if(e!==item)return e;const {editableDraft,...rest}=e;return {...rest,preview:raw,...(editable?{editableDraft:true}:{})}});
 }
+// Explicit registered preview opt-in. This is a frozen, untrusted workspace
+// snapshot, not a catalog promotion, search observation or manufacturing proof.
+function registeredDraftIdentity(part){
+  const spec=designPartSpec(part);
+  if(!spec?.designOnly||canDraftRoute(part)||part.assembly!=="smd"||
+     part.footprint!=="jlcpcb:"+part.lcsc||!documentedPinFunctions(part))
+    throw Error("Registered part is not eligible for reference draft editing");
+  return {lcsc:part.lcsc,manufacturer:part.manufacturer,manufacturerPart:part.manufacturerPart,
+    package:part.package,pinCount:part.pinCount,kind:part.kind,pins:documentedPinFunctions(part)};
+}
+export function enableRegisteredDraft(base,project,evidence,baseFootprints,id){
+  const part=base.parts.find(p=>p.lcsc===id);
+  const candidate=registeredDraftIdentity(part);
+  if(!project.components.some(c=>c.lcsc===id)||evidence.some(e=>e.candidate.lcsc===id))
+    throw Error("Select a placed registered reference-only part not already enabled");
+  if(evidence.length>=16)throw Error("Draft workspace evidence limit");
+  const entry=baseFootprints?.parts?.[id];
+  if(baseFootprints?.version!==1||entry?.source!=="exact LCSC footprint resolver"||
+     entry.geometryReviewed!==false||!Array.isArray(entry.pads)||entry.pads.length)
+    throw Error("Registered reference footprint unavailable");
+  const preview={format:"pcbwb-draft-footprint-preview",version:1,scope:"reference-only",
+    source:entry.source,geometryReviewed:false,orderReady:false,lcsc:id,
+    manufacturerPart:part.manufacturerPart,package:part.package,pinCount:part.pinCount,
+    pads:[],previewPads:entry.previewPads};
+  validateDraftPreview(preview,part);
+  return [...evidence,{candidate,editableDraft:true,registeredDraft:true,preview:JSON.parse(JSON.stringify(preview))}];
+}
+
 // Re-derive local parts from bounded evidence; never trust an imported catalog.
 export function resolveWorkspace(base,data,importer){
   if(data?.format!==FORMAT) return {project:validateProject(data,base),catalog:base,evidence:[]};
@@ -42,9 +71,21 @@ export function resolveWorkspace(base,data,importer){
     throw Error("Invalid draft workspace");
   if(new TextEncoder().encode(JSON.stringify(data.evidence)).length>512*1024)
     throw Error("Draft workspace evidence exceeds 512 KiB");
-  let catalog=base;const editableIds=[];
+  let catalog=base;const editableIds=[],seen=new Set();
   for(const item of data.evidence){
-    if(!item||typeof item!=="object"||Array.isArray(item)||!["candidate,request","candidate,preview,request","candidate,editableDraft,preview,request"].includes(Object.keys(item).sort().join(",")))
+    if(!item||typeof item!=="object"||Array.isArray(item))throw Error("Invalid draft evidence pair");
+    const id=item.candidate?.lcsc;
+    if(seen.has(id))throw Error("Duplicate draft evidence");
+    seen.add(id);
+    if(item.registeredDraft===true){
+      if(Object.keys(item).sort().join(",")!=="candidate,editableDraft,preview,registeredDraft"||item.editableDraft!==true)throw Error("Invalid registered draft evidence");
+      const part=base.parts.find(p=>p.lcsc===id);
+      if(JSON.stringify(item.candidate)!==JSON.stringify(registeredDraftIdentity(part)))throw Error("Registered draft identity changed");
+      validateDraftPreview(item.preview,part);
+      editableIds.push(id);
+      continue;
+    }
+    if(!["candidate,request","candidate,preview,request","candidate,editableDraft,preview,request"].includes(Object.keys(item).sort().join(",")))
       throw Error("Invalid draft evidence pair");
     catalog=importer(catalog,item.request,item.candidate);
     if(canDraftRoute(catalog.parts.at(-1)))throw Error("Local draft cannot acquire routing qualification");
