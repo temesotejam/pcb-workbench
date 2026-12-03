@@ -40,7 +40,7 @@ try{
     const reviewFiles=[["REVIEW_ONLY-parts.csv",tables.bom],["REVIEW_ONLY-placement.csv",tables.placement]];
     files.push(...reviewFiles);
     manifest.assemblyReview={revisionSha256:revision,count:tables.count,
-      scope:"model-datum-only-not-jlcpcb-cpl",centroidVerified:false,rotationVerified:false,assemblyVerified:false,
+      scope:"model-datum-only-not-jlcpcb-cpl",rotationEncoding:"native-footprint-v1",centroidVerified:false,rotationVerified:false,assemblyVerified:false,
       files:Object.fromEntries(reviewFiles.map(([name,data])=>[name,sha(data)]))};
   }
   files.push(["review-manifest.json",JSON.stringify(manifest,null,2)+"\n"]);
