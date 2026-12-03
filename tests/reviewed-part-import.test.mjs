@@ -1,3 +1,4 @@
+import {referenceRouteReadiness} from "../site/draft-workspace.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -704,6 +705,9 @@ test("registered documented preview pads support detached routing but never edit
     const report={...plan,catalogSha256:hash(full),workspaceSha256:hash(project),registeredFootprintsSha256:hash(fp)};
     await inspectReferenceRoutePlan(full,project,report,webcrypto,fp);
     assert.equal(canAdoptWorkspacePlan(project,[],full),false);
+    assert.deepEqual(referenceRouteReadiness(full,project,[],fp),{ready:["U1",ref],blocked:[]});
+    const broken={...fp,parts:{...fp.parts,C5423:{...entry,previewPads:[]}}};
+    assert.deepEqual(referenceRouteReadiness(full,project,[],broken),second==="C5423"?{ready:[],blocked:["U1","U2"]}:{ready:["R1"],blocked:["U1"]});
     await assert.rejects(adoptRegisteredRoutePlan(full,project,report,webcrypto,fp),/explicitly permit/);
     assert.equal(savedWorkspaceReviewBoard(full,project,fp,importReviewedPart).routes,0);
     assert.equal(canDraftRoute(full.parts.find(p=>p.lcsc==="C5423")),false);
