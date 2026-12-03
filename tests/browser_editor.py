@@ -649,10 +649,40 @@ def run():
                 assert abs(float(actual_pad.get_attribute("rx")) - pad["radius"]) < 1e-8
                 assert abs(float(actual_pad.get_attribute("ry")) - pad["radius"]) < 1e-8
             expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
+            expect(page.locator("#footprint-status")).to_contain_text("参考配線用形状あり: U1")
             lm_project = saved()
             page.reload()
             expect(page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(8)
             assert saved() == lm_project
+            # Actual registered geometry, ordinary catalog, no local opt-in.
+            right = sorted((p for p in lm_geometry["previewPads"] if p["x"] > 0), key=lambda p: p["y"])[0]
+            all_fp = json.loads((ROOT / "dist" / "footprint-preview.json").read_text())
+            for second in ("C5423", "C17414"):
+                target = sorted((p for p in lm_geometry["previewPads"] if p["x"] < 0), key=lambda p: p["y"])[0] if second == "C5423" else min(all_fp["parts"][second]["pads"], key=lambda p: p["x"])
+                ref = "U2" if second == "C5423" else "R1"
+                pos = lambda x, y: dict(x=x, y=y, rotation=0)
+                original = dict(schemaVersion=1, name="Registered reference", board=dict(width=50, height=40),
+                    components=[dict(ref="U1", lcsc="C5423", pcb=pos(-10, 0), schematic=pos(-10, 0)),
+                                dict(ref=ref, lcsc=second, pcb=pos(10, right["y"]-target["y"]), schematic=pos(10, 0))],
+                    nets=[dict(name="LINK", pins=[dict(ref="U1", pin=right["pin"]), dict(ref=ref, pin=target["pin"])])])
+                with tempfile.TemporaryDirectory() as tmp:
+                    wp = Path(tmp)/"registered.json"
+                    wp.write_text(json.dumps(original))
+                    page.locator("#import").set_input_files(wp)
+                    expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
+                    assert saved() == original
+                    wp.write_text(json.dumps(saved()))
+                    raw = subprocess.run(["bun", "run", "scripts/workspace-reference-route.mjs",
+                        str(ROOT/"dist"/"catalog.json"), str(wp), str(ROOT/"dist"/"footprint-preview.json")],
+                        cwd=ROOT, check=True, capture_output=True, timeout=100).stdout
+                if not page.locator("#reference-route-form").is_visible():
+                    page.locator("#reference-route-panel > summary").click()
+                page.locator("#reference-route-file").set_input_files(dict(name="plan.json", mimeType="application/json", buffer=raw))
+                page.locator("#reference-route-submit").click()
+                expect(page.locator("#reference-route-status")).to_contain_text("仮配線反映不可: U1"+(", U2" if second == "C5423" else ""))
+                expect(page.locator("#pcb-view [data-reference-segment]")).not_to_have_count(0)
+                expect(page.locator("#reference-route-adopt")).to_be_disabled()
+                assert saved() == original
             page.locator("#new").click()
             assert saved()["components"] == []
             page.locator("#part-kind").select_option("")
@@ -686,7 +716,8 @@ def run():
             page.reload()
             expect(preview).to_have_count(3)
             expect(page.locator('#pcb-view [data-ref="Q1"] [data-pad]')).to_have_count(0)
-            expect(page.locator("#footprint-status")).to_contain_text("配線/製造不可")
+            expect(page.locator("#footprint-status")).to_contain_text("仮配線編集/製造不可")
+            expect(page.locator("#footprint-status")).to_contain_text("参考配線用形状または根拠不足: Q1")
             inspector.locator("summary").click()
             expect(inspector.locator('[data-inspection-pin="1"]')).to_contain_text("配線/製造不可")
             expect(inspector.locator('[data-inspection-pin="1"]')).to_contain_text("0.500×0.700 mm")

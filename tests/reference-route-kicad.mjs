@@ -55,6 +55,26 @@ try{
     writeFileSync(rp,JSON.stringify(plan));
     const run=()=>invoke("node",["scripts/workspace-reference-drc.mjs",cp,wp,rp,...(mixed?[fpp]:[])]);
     const result=run();
+    if(!multi){
+      // Same real supplier pad geometry, now using the ordinary registered
+      // catalog directly rather than constructing historical local evidence.
+      const fullPath=join(dir,"registered-catalog.json"),registeredPath=join(dir,"registered-"+scenario+".json"),registeredPlanPath=join(dir,"registered-plan-"+scenario+".json");
+      writeFileSync(fullPath,JSON.stringify(full));writeFileSync(registeredPath,JSON.stringify(project));
+      const registeredPlan=invoke("bun",["run","scripts/workspace-reference-route.mjs",fullPath,registeredPath,fpp]);
+      assert.equal(registeredPlan.scope,"untrusted-registered-preview-only");
+      assert.deepEqual(registeredPlan.paths,plan.paths);
+      writeFileSync(registeredPlanPath,JSON.stringify(registeredPlan));
+      const registeredDrc=invoke("node",["scripts/workspace-reference-drc.mjs",fullPath,registeredPath,registeredPlanPath,fpp]);
+      assert.equal(registeredDrc.boardSha256,result.boardSha256);
+      assert.equal(registeredDrc.drc.unconnected_items.length,0);
+      assert.equal(registeredDrc.orderReady,false);
+      await inspectReferenceDrc(full,project,registeredPlan,registeredDrc,webcrypto,fp);
+      await assert.rejects(adoptWorkspaceRoutePlan(full,project,registeredPlan,webcrypto,fp,importReviewedPart),/explicitly permit/);
+      const unrouted=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace",fullPath,registeredPath,fpp]);
+      assert.ok(unrouted.drc.unconnected_items.length>0);
+      assert.equal(unrouted.routes,0);
+      assert.deepEqual(read(registeredPath),project);
+    }
     assert.equal(result.independentDrcExecuted,true);assert.equal(result.orderReady,false);
     assert.equal(result.geometryReviewed,false);
     const inspect=r=>inspectReferenceDrc(base,doc,plan,r,webcrypto,mixed?fp:undefined);

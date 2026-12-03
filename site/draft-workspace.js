@@ -85,8 +85,9 @@ export function workspaceEditingFootprints(base,evidence){
 }
 
 // Ephemeral geometry for detached routing only; never feed this map back to
-// workspaceFootprints or the editable project. Registered pads must already
-// be eligible for draft routing; local pads remain explicitly reference-only.
+// workspaceFootprints or the editable project. A documented registered part
+// may also use complete reference-only geometry, without gaining route-edit
+// or fabrication eligibility. Missing or ambiguous pads still fail closed.
 export function referenceRouteFootprints(base,project,evidence,baseFootprints){
   const local=new Map(evidence.map(e=>[e.candidate.lcsc,e]));
   const parts=Object.create(null);
@@ -100,16 +101,43 @@ export function referenceRouteFootprints(base,project,evidence,baseFootprints){
     }else{
       const part=base.parts.find(p=>p.lcsc===c.lcsc);
       const entry=baseFootprints?.parts?.[c.lcsc];
-      if(baseFootprints?.version!==1||!canDraftRoute(part)||
-         entry?.source!=="exact LCSC footprint resolver"||
-         !completePinPads(entry.pads,designPartSpec(part).pins))
-        throw Error("Reference routing: missing eligible registered footprint: "+c.ref);
-      parts[c.lcsc]={pads:entry.pads};
+      const spec=designPartSpec(part);
+      const fail=()=>{throw Error("Reference routing: missing eligible registered footprint: "+c.ref)};
+      if(baseFootprints?.version!==1||entry?.source!=="exact LCSC footprint resolver"||!spec)fail();
+      if(canDraftRoute(part)){
+        if(!completePinPads(entry.pads,spec.pins))fail();
+        parts[c.lcsc]={pads:entry.pads};
+      }else{
+        // Only exact documented numbered SMD parts with a complete preview
+        // are admitted to this detached projection. Never fall back from a
+        // malformed routable footprint, or accept a claimed promoted pad set.
+        if(!spec.designOnly||part.assembly!=="smd"||part.footprint!=="jlcpcb:"+part.lcsc||
+           !documentedPinFunctions(part)||entry.geometryReviewed!==false||
+           !Array.isArray(entry.pads)||entry.pads.length!==0)fail();
+        const preview={format:"pcbwb-draft-footprint-preview",version:1,
+          lcsc:part.lcsc,manufacturerPart:part.manufacturerPart,package:part.package,
+          pinCount:part.pinCount,source:entry.source,scope:"reference-only",
+          geometryReviewed:false,orderReady:false,pads:[],previewPads:entry.previewPads};
+        parts[c.lcsc]={pads:validateDraftPreview(preview,part).previewPads};
+      }
       registeredCount++;
     }
   }
   if(!localCount&&evidence.length)throw Error("Reference routing: at least one local component is required");
   return {parts,registeredCount,localCount};
+}
+
+// Per-component geometry readiness, using the same projection as the CLI.
+// This is not a guarantee that a complete route exists.
+export function referenceRouteReadiness(base,project,evidence,baseFootprints){
+  const ready=[],blocked=[];
+  for(const c of project.components){
+    try{
+      referenceRouteFootprints(base,{components:[c]},evidence.filter(e=>e.candidate.lcsc===c.lcsc),baseFootprints);
+      ready.push(c.ref);
+    }catch{blocked.push(c.ref)}
+  }
+  return {ready,blocked};
 }
 
 // Explicit file-import migration, not startup recovery or manufacturing approval.
