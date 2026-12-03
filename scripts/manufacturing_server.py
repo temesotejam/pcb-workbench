@@ -309,7 +309,8 @@ def reference_plots(source):
         if not 0 < manifest_path.stat().st_size <= MAX_REPORT:
             raise Rejected("Invalid plot manifest size")
         manifest = read_json(manifest_path)
-        if (result.get("format") != "pcbwb-saved-workspace-silkscreen-review"
+        if (not isinstance(result, dict) or not isinstance(manifest, dict)
+                or result.get("format") != "pcbwb-saved-workspace-silkscreen-review"
                 or result.get("layers") != 8 or result.get("orderReady") is not False
                 or result.get("sourceMatched") is not True or result.get("hashesMatched") is not True
                 or result.get("drillParityRechecked") is not True
