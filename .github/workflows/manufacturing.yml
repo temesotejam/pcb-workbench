@@ -7,6 +7,7 @@ on:
       - 'library/**'
       - 'scripts/**'
       - 'tests/fixtures/**'
+      - 'tests/test-install-kicad10.sh'
       - 'site/route-geometry.js'
       - 'site/footprint-preview.js'
       - 'site/project-model.js'
@@ -23,6 +24,7 @@ on:
       - 'library/**'
       - 'scripts/**'
       - 'tests/fixtures/**'
+      - 'tests/test-install-kicad10.sh'
       - 'site/route-geometry.js'
       - 'site/footprint-preview.js'
       - 'site/project-model.js'
@@ -51,10 +53,9 @@ jobs:
         run: bun run build
       - name: Install official KiCad 10 stable packages
         run: |
-          sudo add-apt-repository --yes ppa:kicad/kicad-10.0-releases
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends kicad kicad-symbols kicad-footprints
-          kicad-cli version
+          bash tests/test-install-kicad10.sh
+          sudo add-apt-repository --yes --no-update ppa:kicad/kicad-10.0-releases
+          sudo bash scripts/install-kicad10.sh
       - name: Independently check detached reference routes on local and mixed boards
         env:
           QT_QPA_PLATFORM: offscreen
