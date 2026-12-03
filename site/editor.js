@@ -9,6 +9,7 @@ import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision} from "./reference-route-preview.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc,referencePlanReviewBoard} from "./reference-drc-preview.js";
+import {assemblyReviewTables} from "./assembly-review.js";
 import {savedWorkspaceReviewBoard} from "./saved-workspace-review.js";
 import {referenceReviewRules,normalizeReferenceMaskPaste} from "./reference-review-board.js";
 const $=id=>document.getElementById(id);
@@ -770,6 +771,26 @@ $("saved-review-settings-export").onclick=()=>{
     message.textContent="開口設定を保存しました（実験用・製造不可）";
   }catch(err){message.textContent="出力拒否: "+err.message}
 };
+for(const [id,field,name] of [
+  ["assembly-review-bom","bom","REVIEW_ONLY-parts.csv"],
+  ["assembly-review-placement","placement","REVIEW_ONLY-placement.csv"]
+]){
+  $(id).onclick=async()=>{
+    const message=$("assembly-review-status"),submit=$(id);
+    if(submit.disabled||!project||!baseCatalog||!catalog||recoveryRaw!==null)return;
+    const epoch=savedDrcEpoch,before=workspaceSnapshot(),base=baseCatalog,active=catalog;
+    const current=()=>epoch===savedDrcEpoch&&before===workspaceSnapshot()&&base===baseCatalog&&active===catalog&&recoveryRaw===null;
+    submit.disabled=true;
+    try{
+      const revision=await referenceRevision({workspace:JSON.parse(before),catalog:active});
+      if(!current())return;
+      const tables=assemblyReviewTables(project,active,revision);
+      downloadSavedReviewText(name,tables[field]);
+      message.textContent=tables.count+" 部品 · 確認用のみ、発注不可";
+    }catch(err){if(current())message.textContent="出力拒否: "+err.message}
+    finally{submit.disabled=false}
+  };
+}
 $("saved-review-rules-export").onclick=()=>downloadSavedReviewText("reference.kicad_dru",referenceReviewRules);
 $("saved-review-board-export").onclick=async()=>{
   const message=$("saved-review-export-status"),submit=$("saved-review-board-export");
