@@ -160,7 +160,7 @@ function render(){
   }
   $("footprint-status").textContent=[
     missing.length?"実パッド未取得: "+missing.join(", ")+"。":"",
-    previewOnly.length?"取得済み番号付きパッド（形状参考のみ・配線/製造不可）: "+previewOnly.join(", ")+"。紫の点線は論理接続の参考表示（銅箔ではない）。":"",
+    previewOnly.length?"取得済み番号付きパッド（形状参考のみ・仮配線編集/製造不可）: "+previewOnly.join(", ")+"。紫の点線は論理接続の参考表示（銅箔ではない）。":"",
     localDraft.length?"ローカル参考形状で仮配線編集可・出典未認証・製造不可: "+localDraft.join(", ")+"。":"",
     editorOnly.length?"実パッドで手動仮配線可（全手動・未配線2端子ネットの自動補完は製造試験候補）: "+editorOnly.join(", ")+"。":"",
     qualifiedDraft.length?"多ピン仮配線可（手動両面配線・未配線2端子ネットの両面自動補完は製造試験候補）: "+qualifiedDraft.join(", ")+"。":"",
@@ -557,7 +557,7 @@ $("reference-route-form").onsubmit=async e=>{
     referencePlan=review.plan;referenceDrcReport=review.drcReport;
     drawReferenceRoutePlan($("pcb-view"),referencePlan);
     $("reference-review-export").disabled=false;
-    $("reference-route-adopt").disabled=!canAdoptWorkspacePlan(project,evidence);
+    $("reference-route-adopt").disabled=!canAdoptWorkspacePlan(project,evidence,catalog);
     message.textContent=referencePlan.planned+" ネットの参考配線候補 · 出典未認証・製造未承認";
     if(review.diagnostic)renderReferenceDrc(review.diagnostic);
   }catch(err){if(epoch===referencePlanEpoch)message.textContent="取込拒否: "+err.message}
@@ -579,7 +579,7 @@ function renderReferenceDrc(result,prefix="reference"){
       (result.omitted?" / 表示省略 "+result.omitted+" 件":"")+" · 入力ハッシュ一致・出典未認証・製造承認ではありません";
 }
 $("reference-route-adopt").onclick=async()=>{
-  if(!referencePlan||!canAdoptWorkspacePlan(project,evidence)||recoveryRaw!==null)return;
+  if(!referencePlan||!canAdoptWorkspacePlan(project,evidence,catalog)||recoveryRaw!==null)return;
   const button=$("reference-route-adopt"),epoch=referencePlanEpoch,plan=referencePlan,before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints;
   button.disabled=true;
   try{
@@ -589,7 +589,7 @@ $("reference-route-adopt").onclick=async()=>{
     if(epoch!==referencePlanEpoch||plan!==referencePlan||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
     setProject(next.format==="pcbwb-draft-workspace"?next.project:next,"参考配線を仮配線に反映しました（製造未承認）");
   }catch(err){if(epoch===referencePlanEpoch)status("仮配線への反映失敗: "+err.message)}
-  finally{button.disabled=!referencePlan||!canAdoptWorkspacePlan(project,evidence)}
+  finally{button.disabled=!referencePlan||!canAdoptWorkspacePlan(project,evidence,catalog)}
 };
 $("reference-review-export").onclick=()=>{
   if(!referencePlan||recoveryRaw!==null)return;
