@@ -977,6 +977,21 @@ def run():
             page.locator("#silk-text-y").fill("0")
             page.locator("#silk-text-form button").click()
             assert saved() == label
+            assert label["silkLabels"][0]["text"] == "R1"
+            page.locator("#silk-labels").get_by_role("button",name="編集",exact=True).click()
+            expect(page.locator("#silk-text-value")).to_have_value("R1")
+            page.locator("#silk-text-value").fill("GND")
+            page.locator("#silk-text-layer").select_option("top")
+            page.locator("#silk-label-submit").click()
+            updated_label = saved()
+            assert updated_label["silkLabels"][0]["id"] == label["silkLabels"][0]["id"]
+            assert updated_label["silkLabels"][0]["text"] == "GND"
+            expect(page.locator("[data-silk-layer=bottom]")).to_have_count(0)
+            expect(page.locator("[data-silk-layer=top]")).to_have_count(len(updated_label["silkscreen"]))
+            page.reload()
+            assert saved() == updated_label
+            page.locator("#silk-labels").get_by_role("button",name="削除",exact=True).click()
+            assert saved()["silkscreen"] == [] and saved()["silkLabels"] == []
             page.evaluate("([key, p]) => localStorage.setItem(key, JSON.stringify(p))", [KEY, before_label])
             page.reload()
             assert saved() == before_label

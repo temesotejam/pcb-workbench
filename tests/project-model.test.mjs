@@ -425,3 +425,34 @@ test("stroke labels are atomic editable line geometry on both sides",()=>{
   const full={...p,silkscreen:Array.from({length:500},(_,i)=>({id:"S"+(i+1),layer:"top",width:.15,from:{x:0,y:0},to:{x:1,y:0}}))};
   assert.throws(()=>edit(full,a),/500 lines/);
 });
+
+test("editable silk labels retain exact strokes and reject corrupt metadata",()=>{
+  for(const p of [rc(),createProject("Label coupon",20,20)]){
+    const original=edit(p,{type:"add-silk-line",layer:"top",width:.15,from:{x:-2,y:-2},to:{x:-1,y:-2}});
+    const a={type:"add-silk-label",text:"R1",layer:"top",at:{x:0,y:0},height:1.2,width:.15};
+    const q=edit(edit(original,a),a),first=q.silkLabels[0],second=q.silkLabels[1];
+    assert.deepEqual(validateProject(JSON.parse(JSON.stringify(q)),catalog),q);
+    const next=edit(q,{...a,type:"update-silk-label",id:first.id,text:"GND",layer:"bottom"});
+    assert.equal(next.silkLabels[0].id,first.id);
+    assert.equal(next.silkLabels[0].text,"GND");
+    assert.deepEqual(next.silkLabels[1],second);
+    assert.deepEqual(next.silkscreen[0],original.silkscreen[0]);
+    assert.deepEqual(next.components,p.components);assert.deepEqual(next.nets,p.nets);
+    assert.ok(next.silkscreen.filter(l=>next.silkLabels[0].lineIds.includes(l.id)).every(l=>l.layer==="bottom"&&l.from.x<=0&&l.to.x<=0));
+    assert.throws(()=>edit(q,{type:"remove-silk-line",id:first.lineIds[0]}),/owning silk label/);
+    assert.throws(()=>edit(q,{...q.silkscreen[1],type:"update-silk-line"}),/owning silk label/);
+    assert.throws(()=>edit(q,{...a,type:"update-silk-label",id:first.id,at:{x:p.board.width/2,y:0}}),/outside board/);
+    assert.throws(()=>edit(q,{type:"remove-silk-label",id:"L99"}),/Unknown/);
+    const bad=structuredClone(q);bad.silkscreen[1].width=.2;
+    assert.throws(()=>validateProject(bad,catalog),/stroke mismatch/);
+    const duplicate=structuredClone(q);duplicate.silkLabels[1].lineIds=first.lineIds;
+    assert.throws(()=>validateProject(duplicate,catalog),/stroke mismatch/);
+    const removed=edit(edit(next,{type:"remove-silk-label",id:first.id}),{type:"remove-silk-label",id:second.id});
+    assert.deepEqual(removed.silkscreen,original.silkscreen);
+    assert.deepEqual(removed.silkLabels,[]);
+    assert.equal(q.silkLabels[0].text,"R1");
+    assert.equal(edit(original,{...a,type:"add-silk-text"}).silkLabels,undefined);
+    const full={...original,silkscreen:Array.from({length:500},(_,i)=>({...original.silkscreen[0],id:"S"+(i+1)}))};
+    assert.throws(()=>edit(full,a),/500 lines/);
+  }
+});

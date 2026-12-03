@@ -99,6 +99,23 @@ function validateProject(p,catalog){
       check(line.from.x!==line.to.x||line.from.y!==line.to.y,"Silkscreen line needs distinct endpoints");
     }
   }
+  // Label metadata is optional; old schema-v1 stroke-only designs remain valid.
+  // All generated strokes remain in the existing geometry collection for exporters.
+  if(p.silkLabels!==undefined){
+    check(Array.isArray(p.silkLabels)&&p.silkLabels.length<=500,"Invalid silk label collection");
+    const ids=new Set(),claimed=new Set(),byId=new Map((p.silkscreen??[]).map(l=>[l.id,l]));
+    for(const label of p.silkLabels){
+      check(isObject(label)&&typeof label.id==="string"&&/^L[1-9][0-9]{0,5}$/.test(label.id)&&!ids.has(label.id),"Invalid or duplicate silk label ID");
+      ids.add(label.id);
+      const expected=silkTextLines(label);
+      check(Array.isArray(label.lineIds)&&label.lineIds.length===expected.length,"Invalid silk label stroke count");
+      for(const [i,id] of label.lineIds.entries()){
+        const line=byId.get(id),e=expected[i];
+        check(line&&!claimed.has(id)&&line.layer===e.layer&&line.width===e.width&&line.from.x===e.from.x&&line.from.y===e.from.y&&line.to.x===e.to.x&&line.to.y===e.to.y,"Silk label stroke mismatch");
+        claimed.add(id);
+      }
+    }
+  }
   if(p.zones!==undefined){
     check(Array.isArray(p.zones)&&p.zones.length<=100,"Invalid zone collection");
     const ids=new Set();
@@ -216,13 +233,41 @@ function applyEdit(project,edit,catalog){
       for(const line of added){while(ids.has("S"+i))i++;const id="S"+i++;ids.add(id);lines.push({id,...line});}
       break;
     }
+    case "add-silk-label":
+    case "update-silk-label":{
+      const labels=p.silkLabels??(p.silkLabels=[]);
+      let id=edit.id;
+      const old=labels.find(l=>l.id===id);
+      if(edit.type==="update-silk-label")check(old,"Unknown silk label");
+      else{let i=1;while(labels.some(l=>l.id==="L"+i))i++;id="L"+i;}
+      const {text,layer,height,width}=edit,at={x:edit.at?.x,y:edit.at?.y};
+      const added=silkTextLines({text,layer,height,width,at});
+      const owned=new Set(edit.type==="update-silk-label"?old.lineIds:[]);
+      const lines=(p.silkscreen??[]).filter(l=>!owned.has(l.id));
+      check(lines.length+added.length<=500,"Invalid silkscreen collection: label exceeds 500 lines");
+      const used=new Set(lines.map(l=>l.id)),lineIds=[];let i=1;
+      for(const line of added){while(used.has("S"+i))i++;const id="S"+i++;used.add(id);lineIds.push(id);lines.push({id,...line});}
+      const label={id,text,layer,height,width,at,lineIds};
+      if(edit.type==="update-silk-label")labels[labels.indexOf(old)]=label;else labels.push(label);
+      p.silkscreen=lines;break;
+    }
+    case "remove-silk-label":{
+      const label=(p.silkLabels??[]).find(l=>l.id===edit.id);
+      check(label,"Unknown silk label");
+      const owned=new Set(label.lineIds);
+      p.silkscreen=p.silkscreen.filter(l=>!owned.has(l.id));
+      p.silkLabels=p.silkLabels.filter(l=>l.id!==edit.id);break;
+    }
     case "add-silk-line":
     case "update-silk-line":{
       const lines=p.silkscreen??(p.silkscreen=[]);
       let id=edit.id;
       if(edit.type==="add-silk-line"){
         let i=1;while(lines.some(l=>l.id==="S"+i))i++;id="S"+i;
-      }else check(lines.some(l=>l.id===id),"Unknown silkscreen line");
+      }else{
+        check(lines.some(l=>l.id===id),"Unknown silkscreen line");
+        check(!(p.silkLabels??[]).some(l=>l.lineIds.includes(id)),"Edit the owning silk label instead");
+      }
       const point=q=>({x:q?.x,y:q?.y});
       const line={id,layer:edit.layer,width:edit.width,from:point(edit.from),to:point(edit.to)};
       if(edit.type==="add-silk-line")lines.push(line);
@@ -231,6 +276,7 @@ function applyEdit(project,edit,catalog){
     }
     case "remove-silk-line":
       check((p.silkscreen??[]).some(l=>l.id===edit.id),"Unknown silkscreen line");
+      check(!(p.silkLabels??[]).some(l=>l.lineIds.includes(edit.id)),"Edit the owning silk label instead");
       p.silkscreen=p.silkscreen.filter(l=>l.id!==edit.id);break;
     case "add-zone":
     case "update-zone":{

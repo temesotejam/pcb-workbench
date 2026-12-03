@@ -229,9 +229,27 @@ function renderRoutes(){
 }
 const silkFields=["x1","y1","x2","y2"];
 function resetSilkEdit(){$("silk-id").value="";$("silk-submit").textContent="線を追加"}
+function resetSilkLabelEdit(){$("silk-label-id").value="";$("silk-label-submit").textContent="文字を追加"}
 function renderSilkscreen(){
+  const labels=project.silkLabels??[],owned=new Set(labels.flatMap(l=>l.lineIds));
+  const labelRows=table($("silk-labels"),["ID / 層","文字","原点 / 高さ / 線幅 mm","操作"]);
+  resetSilkLabelEdit();
+  for(const l of labels){
+    const row=el("tr",null,labelRows);
+    el("td",l.id+" / "+(l.layer==="top"?"F.SilkS":"B.SilkS"),row);
+    el("td",l.text,row);
+    el("td",l.at.x+","+l.at.y+" / "+l.height+" / "+l.width,row);
+    const cell=el("td",null,row);
+    button(cell,"編集",()=>{
+      $("silk-label-id").value=l.id;$("silk-text-value").value=l.text;$("silk-text-layer").value=l.layer;
+      $("silk-text-x").value=l.at.x;$("silk-text-y").value=l.at.y;$("silk-text-height").value=l.height;$("silk-text-width").value=l.width;
+      $("silk-label-submit").textContent=l.id+" 更新";
+    });
+    button(cell,"削除",()=>action({type:"remove-silk-label",id:l.id}));
+  }
   const rows=table($("silk-lines"),["ID / 層","始点 → 終点 mm","線幅 mm","操作"]);
   for(const l of project.silkscreen??[]){
+    if(owned.has(l.id))continue;
     const row=el("tr",null,rows);
     el("td",l.id+" / "+(l.layer==="top"?"F.SilkS":"B.SilkS"),row);
     el("td",l.from.x+","+l.from.y+" → "+l.to.x+","+l.to.y,row);
@@ -244,7 +262,7 @@ function renderSilkscreen(){
     });
     button(cell,"削除",()=>{resetSilkEdit();action({type:"remove-silk-line",id:l.id})});
   }
-  if(!project.silkscreen?.some(l=>l.id===$("silk-id").value))resetSilkEdit();
+  if(owned.has($("silk-id").value)||!project.silkscreen?.some(l=>l.id===$("silk-id").value))resetSilkEdit();
 }
 $("silk-cancel").onclick=resetSilkEdit;
 $("silk-form").onsubmit=e=>{
@@ -255,12 +273,14 @@ $("silk-form").onsubmit=e=>{
     resetSilkEdit();setProject(next,"シルク線を保存しました（参考KiCad基板・CLI参考Gerber対応、発注不可）");
   }catch(err){status(err.message)}
 };
+$("silk-label-cancel").onclick=resetSilkLabelEdit;
 $("silk-text-form").onsubmit=e=>{
   e.preventDefault();
   try{
-    const next=applyEdit(project,{type:"add-silk-text",text:$("silk-text-value").value,layer:$("silk-text-layer").value,
+    const id=$("silk-label-id").value;
+    const next=applyEdit(project,{type:id?"update-silk-label":"add-silk-label",id,text:$("silk-text-value").value,layer:$("silk-text-layer").value,
       at:{x:$("silk-text-x").valueAsNumber,y:$("silk-text-y").valueAsNumber},height:$("silk-text-height").valueAsNumber,width:$("silk-text-width").valueAsNumber},catalog);
-    resetSilkEdit();setProject(next,"文字をシルク直線に変換しました（参考出力・発注不可）");
+    resetSilkEdit();setProject(next,"シルク文字を保存しました（参考出力・発注不可）");
   }catch(err){status(err.message)}
 };
 function renderZones(){
