@@ -50,7 +50,7 @@ def run(tls_ca=None):
         try:
             conn.request("GET" if body is None else "POST", path, body, headers)
             res = conn.getresponse()
-            return res.status, dict(res.getheaders()), res.read()
+            return res.status, {key.lower(): value for key, value in res.getheaders()}, res.read()
         finally:
             conn.close()
 
@@ -71,7 +71,7 @@ def run(tls_ca=None):
     status, headers, _ = request("/editor.html")
     assert status == 200
     if context:
-        assert headers.get("Strict-Transport-Security") == "max-age=31536000"
+        assert headers.get("strict-transport-security") == "max-age=31536000"
         # Plain HTTP must redirect without supplying any credentials.
         conn = http.client.HTTPConnection("127.0.0.1", 80, timeout=5)
         try:
@@ -94,8 +94,8 @@ def run(tls_ca=None):
         assert report["vias"] == vias
         status, headers, data = request("/api/reference-plots", source)
         assert status == 200, (name, status, data[:1000])
-        assert headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(source).hexdigest()
-        assert headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(data).hexdigest()
+        assert headers["x-pcbwb-source-sha256"] == hashlib.sha256(source).hexdigest()
+        assert headers["x-pcbwb-bundle-sha256"] == hashlib.sha256(data).hexdigest()
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             assert archive.testzip() is None
             assert archive.read("source-request.json") == source
