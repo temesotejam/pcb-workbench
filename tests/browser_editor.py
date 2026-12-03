@@ -686,6 +686,33 @@ def run():
                 expect(page.locator("#reference-route-status")).to_contain_text("仮配線反映不可: U1"+(", U2" if second == "C5423" else ""))
                 expect(page.locator("#pcb-view [data-reference-segment]")).not_to_have_count(0)
                 expect(page.locator("#reference-route-adopt")).to_be_disabled()
+                # Offline export of the exact candidate, without allowing editable copper.
+                expect(page.locator("#reference-plan-board-export")).to_be_enabled()
+                with page.expect_download() as board_download:
+                    page.locator("#reference-plan-board-export").click()
+                candidate_board = Path(board_download.value.path()).read_bytes()
+                assert b"(kicad_pcb " in candidate_board and b"roundrect" in candidate_board
+                assert b"(segment " in candidate_board
+                with page.expect_download() as rules_download:
+                    page.locator("#reference-plan-rules-export").click()
+                candidate_rules = Path(rules_download.value.path()).read_bytes()
+                assert b"Reference copper clearance" in candidate_rules
+                with tempfile.TemporaryDirectory() as tmp:
+                    wp, pp = Path(tmp)/"workspace.json", Path(tmp)/"plan.json"
+                    wp.write_text(json.dumps(saved()))
+                    pp.write_bytes(raw)
+                    # Use the same serializer as the independent CLI, not the browser UI.
+                    script = """import {readFileSync} from 'node:fs';
+import {referenceRouteFootprints} from './site/draft-workspace.js';
+import {serializeReferenceBoard} from './site/reference-review-board.js';
+const [cp,wp,pp,fp]=process.argv.slice(1).map(p=>JSON.parse(readFileSync(p,'utf8')));
+const {parts}=referenceRouteFootprints(cp,wp,[],fp);
+process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
+                    expected = subprocess.run(["node", "--input-type=module", "-e", script,
+                        str(ROOT/"dist"/"catalog.json"), str(wp), str(pp), str(ROOT/"dist"/"footprint-preview.json")],
+                        cwd=ROOT, check=True, capture_output=True, timeout=30).stdout
+                    assert candidate_board == expected
+                assert saved() == original
                 # Audit actual published registered pads in each generic layout.
                 if not page.locator("#part-audit-form").is_visible():
                     page.get_by_text("部品の独立資料照合", exact=True).click()
@@ -712,6 +739,9 @@ def run():
                     assert browser_report == json.loads(cli.stdout)
                 assert browser_report["orderReady"] is False and browser_report["sourceAuthenticated"] is False
                 assert saved() == original
+                page.locator("#reference-route-clear").click()
+                expect(page.locator("#reference-plan-board-export")).to_be_disabled()
+                expect(page.locator("#reference-plan-rules-export")).to_be_disabled()
             page.locator("#new").click()
             assert saved()["components"] == []
             page.locator("#part-kind").select_option("")
