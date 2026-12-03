@@ -29,20 +29,22 @@ const ascii=b=>{if(b.some(x=>x>127))reject("Non-ASCII plot");return b.toString("
 export function verifyPlotIntegrity(root,expected){
   if(!lstatSync(root).isDirectory())reject("Expected non-symlink review directory");
   const m=json(boundedRead(join(root,"manifest.json"),JSON_MAX));
-  const mask=m?.format==="pcbwb-saved-workspace-mask-paste-review";
+  const silk=m?.format==="pcbwb-saved-workspace-silkscreen-review";
+  const mask=silk||m?.format==="pcbwb-saved-workspace-mask-paste-review";
   const explicit=expected.maskPasteSettingsSha256!==undefined;
   if(!obj(m)||(!mask&&m.format!=="pcbwb-saved-workspace-copper-review")||m.version!==1||
-    m.scope!==(mask?"copper-outline-drill-mask-paste-review-only":"copper-outline-drill-review-only")||
+    m.scope!==(silk?"copper-outline-drill-mask-paste-silkscreen-review-only":mask?"copper-outline-drill-mask-paste-review-only":"copper-outline-drill-review-only")||
     m.orderReady!==false||m.assemblyVerified!==false||m.geometryReviewed!==false||m.independentDrcExecuted!==true||
-    (mask&&(m.maskPasteGeometryVerified!==false||m.maskPasteSource!==(explicit?"explicit-reference-pad-margins":"synthetic-reference-pad-defaults")||m.silkscreenIncluded!==false)))
+    (mask&&(m.maskPasteGeometryVerified!==false||m.maskPasteSource!==(explicit?"explicit-reference-pad-margins":"synthetic-reference-pad-defaults")||m.silkscreenIncluded!==silk)))
     reject("Unsupported or unsafe review manifest");
+  if((expected.hasSilkscreen&&!silk)||(silk?m.silkscreenGeometryVerified!==false:m.silkscreenGeometryVerified!==undefined))reject("Invalid silkscreen review manifest");
   if((explicit&&!mask)||m.maskPasteSettingsSha256!==expected.maskPasteSettingsSha256||
     !isDeepStrictEqual(m.maskPasteSettings,expected.maskPasteSettings))reject("Review mask/paste settings mismatch");
   for(const k of ["workspaceSha256","catalogSha256","registeredFootprintsSha256","boardSha256","rulesSha256","routes","segments","vias"])
     if(m[k]!==expected[k])reject("Review source mismatch: "+k);
   if(!obj(m.files)||!obj(m.layers)||!obj(m.drillParity))reject("Missing review file metadata");
   const names=Object.keys(m.files);
-  if(names.length>12||names.some(n=>!nameOK(n)||!hex(m.files[n]))||required.some(n=>!names.includes(n))||
+  if(names.length>(silk?14:12)||names.some(n=>!nameOK(n)||!hex(m.files[n]))||required.some(n=>!names.includes(n))||
     names.some(n=>["manifest.json","DO_NOT_ORDER.txt"].includes(n)))reject("Invalid review file table");
   const actual=readdirSync(root).sort(), declared=[...names,"manifest.json","DO_NOT_ORDER.txt"].sort();
   if(!isDeepStrictEqual(actual,declared))reject("Unexpected or missing review files");
@@ -50,6 +52,7 @@ export function verifyPlotIntegrity(root,expected){
   if(!marker.startsWith("REVIEW ONLY."))reject("Missing review-only warning");
   const functions={top:[/^Copper,L1,Top(?:,[^*]*)?$/,".gtl"],bottom:[/^Copper,L2,Bot(?:,[^*]*)?$/,".gbl"],outline:[/^Profile,(?:NP|P)$/,".gm1"]};
   if(mask)Object.assign(functions,{topMask:[/^Soldermask,Top$/,".gts"],bottomMask:[/^Soldermask,Bot$/,".gbs"],topPaste:[/^Paste,Top$/,".gtp"]});
+  if(silk)Object.assign(functions,{topSilk:[/^Legend,Top$/,".gto"],bottomSilk:[/^Legend,Bot$/,".gbo"]});
   if(!isDeepStrictEqual(Object.keys(m.layers).sort(),Object.keys(functions).sort()))reject("Incomplete review layers");
   const layerNames=new Set();
   for(const [key,layer] of Object.entries(m.layers)){
