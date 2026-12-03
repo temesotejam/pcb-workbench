@@ -1,6 +1,6 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
-import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,migrateRegisteredWorkspace} from "./draft-workspace.js";
+import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,migrateRegisteredWorkspace,referenceRouteReadiness} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
@@ -158,13 +158,16 @@ function render(){
     else if(!canDraftRoute(part)||!completePinPads(geometry?.pads,spec.pins))missing.push(c.ref);
     else if(spec.designOnly)(qualifiedManualManufacturingPart(part)?qualifiedDraft:editorOnly).push(c.ref);
   }
+  const readiness=referenceRouteReadiness(baseCatalog,project,evidence,baseFootprints);
   $("footprint-status").textContent=[
     missing.length?"実パッド未取得: "+missing.join(", ")+"。":"",
     previewOnly.length?"取得済み番号付きパッド（形状参考のみ・仮配線編集/製造不可）: "+previewOnly.join(", ")+"。紫の点線は論理接続の参考表示（銅箔ではない）。":"",
     localDraft.length?"ローカル参考形状で仮配線編集可・出典未認証・製造不可: "+localDraft.join(", ")+"。":"",
     editorOnly.length?"実パッドで手動仮配線可（全手動・未配線2端子ネットの自動補完は製造試験候補）: "+editorOnly.join(", ")+"。":"",
     qualifiedDraft.length?"多ピン仮配線可（手動両面配線・未配線2端子ネットの両面自動補完は製造試験候補）: "+qualifiedDraft.join(", ")+"。":"",
-    missing.length?"実形状が不足するネットの接続線は表示しません。":!previewOnly.length?"登録部品の取得済み実パッドを表示（製造承認なし）。":""
+    missing.length?"実形状が不足するネットの接続線は表示しません。":!previewOnly.length?"登録部品の取得済み実パッドを表示（製造承認なし）。":"",
+    readiness.ready.length?"参考配線用形状あり: "+readiness.ready.join(", ")+"（配線成功・製造の保証なし）。":"",
+    readiness.blocked.length?"参考配線用形状または根拠不足: "+readiness.blocked.join(", ")+"。":""
   ].filter(Boolean).join(" ");
   const report=inspectProject(project,catalog);$("diagnostics").textContent=report.issues.length?report.issues.join("\n"):"論理検査の指摘なし（製造可否は未確認）";
   if(project.components.some(c=>c.lcsc==="C23654"))$("diagnostics").textContent+="\nC23654（SN74LVC1G125DBVR）は全自動配線のレビュー用製造試験候補。実パッドを使用した手動仮配線の編集・保存は可能。全手動配線と、完全な手動ネット・未配線2端子ネットの両面自動補完はレビュー用製造試験候補。手動配線を含む基板の矩形銅箔ゾーンは配線完了後の独立充填・検証候補。部分配線ネット・全自動配線時のゾーン・発注は不可。独立検証が必須。";
@@ -558,7 +561,8 @@ $("reference-route-form").onsubmit=async e=>{
     drawReferenceRoutePlan($("pcb-view"),referencePlan);
     $("reference-review-export").disabled=false;
     $("reference-route-adopt").disabled=!canAdoptWorkspacePlan(project,evidence,catalog);
-    message.textContent=referencePlan.planned+" ネットの参考配線候補 · 出典未認証・製造未承認";
+    const blocked=project.components.filter(c=>!canEditDraftRoute(catalog.parts.find(p=>p.lcsc===c.lcsc),catalog)).map(c=>c.ref);
+    message.textContent=referencePlan.planned+" ネットの参考配線候補 · 出典未認証・製造未承認"+(blocked.length?" · 仮配線反映不可: "+blocked.join(", "):"");
     if(review.diagnostic)renderReferenceDrc(review.diagnostic);
   }catch(err){if(epoch===referencePlanEpoch)message.textContent="取込拒否: "+err.message}
   finally{submit.disabled=false}
