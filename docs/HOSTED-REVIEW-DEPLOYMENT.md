@@ -26,7 +26,7 @@ shell. Then:
 
 ```sh
 docker compose config --quiet
-docker compose up -d --build
+docker compose up -d --build --wait --wait-timeout 120
 docker compose ps
 ```
 
@@ -46,16 +46,14 @@ no Linux capabilities and no privilege escalation. Compose sets 4 GiB RAM,
 2 CPUs, and 256 PIDs for the backend (initial test limits, not capacity
 guarantees). The existing server allows one job at a time and rejects
 oversized input, wrong Host/Origin, invalid Basic credentials and stale or
-invalid results. The TLS proxy is separately configured; add appropriate
+invalid results. The backend health check authenticates to all three capability endpoints and checks the editor file; the TLS proxy starts only after the backend is healthy. This checks readiness, not the actual KiCad engine or public TLS certificate. Inspect `docker compose ps` and `docker compose logs` for problems; an unhealthy status alone does not restart a container. The TLS proxy is separately configured; add appropriate
 edge rate limiting and network restrictions for an internet-facing host.
 Do not treat containers alone as a security audit.
 
 The hosted-container workflow builds the candidate, validates Compose and
 Caddy configuration, and uses real KiCad in the constrained container for
 both a plain resistor board and a two-via board, checking authenticated
-DRC, eight Gerber layers, ZIP/source hashes and drill parity. It tests the
-backend via loopback with the configured HTTPS origin; it does not test
-public DNS, certificate issuance or production deployment.
+DRC, eight Gerber layers, ZIP/source hashes and drill parity. The new CI candidate also starts the actual Compose stack and uses Caddy's internal CA (CI only) to repeat both fixtures over verified HTTPS, checks HTTP redirect and HSTS, authentication and Origin rejection. The public configuration still uses the normal trusted public issuer. This does not test public DNS, public certificate issuance or production deployment.
 
 All existing production gates remain in force. Reference plots are
 review-only, do not include ERC or assembly qualification, and are not
