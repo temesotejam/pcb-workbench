@@ -4,6 +4,7 @@ services:
     build: .
     command: ["--origin", "https://${PCBWB_DOMAIN:?Set a DNS hostname}"]
     environment:
+      PCBWB_DOMAIN: "${PCBWB_DOMAIN:?Set a DNS hostname}"
       PCBWB_HOSTED_PASSWORD: "${PCBWB_HOSTED_PASSWORD:?Set a strong password}"
     ports:
       - "80:80"
@@ -17,13 +18,21 @@ services:
     mem_limit: 4g
     cpus: 2
     pids_limit: 256
+    healthcheck:
+      test: ["CMD", "python3", "scripts/hosted_readiness.py"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 15s
     restart: unless-stopped
   tls:
     image: caddy:2.10.2-alpine
     # The Python backend remains bound to loopback in this shared namespace;
     # port 8765 is never published on the host or container network.
     network_mode: "service:workbench"
-    depends_on: [workbench]
+    depends_on:
+      workbench:
+        condition: service_healthy
     environment:
       PCBWB_DOMAIN: "${PCBWB_DOMAIN:?Set a DNS hostname}"
     volumes:
