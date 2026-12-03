@@ -11,6 +11,16 @@ const record=o=>o!==null&&typeof o==="object"&&!Array.isArray(o);
 const finding=o=>record(o)&&typeof o.type==="string"&&o.type.length>0&&
   typeof o.severity==="string"&&o.severity.length>0&&typeof o.description==="string";
 
+// Same detached board as the independent CLI. A valid plan is not editable copper.
+export async function referencePlanReviewBoard(base,doc,plan,cryptoProvider=globalThis.crypto,footprints){
+  await inspectReferenceRoutePlan(base,doc,plan,cryptoProvider,footprints);
+  const project=doc.schemaVersion===1?doc:doc.project;
+  const {parts}=referenceRouteFootprints(base,project,doc.schemaVersion===1?[]:doc.evidence,footprints);
+  const source=serializeReferenceBoard(project,parts,plan);
+  if(new TextEncoder().encode(source).length>4*1024*1024)throw Error("Reference board exceeds 4 MiB");
+  return source;
+}
+
 // Hashes bind the exact inputs, NOT the authenticity or execution of KiCad.
 // Imported reports can be forged. Never change project or fabrication flags.
 export async function inspectReferenceDrc(base,doc,plan,report,cryptoProvider=globalThis.crypto,footprints){

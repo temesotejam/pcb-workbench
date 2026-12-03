@@ -174,9 +174,11 @@ def run():
                 review_page.locator("#part-audit-file").set_input_files({
                     "name": "reference.json", "mimeType": "application/json",
                     "buffer": json.dumps(data).encode()})
+            expect(review_page.locator("#part-audit-export")).to_be_disabled()
             set_audit(dict(bundle, orderReady=True))
             review_page.locator("#part-audit-submit").click()
             expect(review_page.locator("#part-audit-status")).to_contain_text("照合失敗")
+            expect(review_page.locator("#part-audit-export")).to_be_disabled()
             set_audit(bundle)
             review_page.locator("#part-audit-submit").click()
             expect(review_page.locator("#part-audit-results")).to_contain_text("C5423 / LM358DR / U1")
@@ -195,12 +197,14 @@ def run():
             expect(review_page.locator("#part-audit-results")).to_contain_text("正の接触面積を保証できない")
             assert saved() == workspace
             set_audit(dict(bundle, parts=[]))
+            expect(review_page.locator("#part-audit-export")).to_be_disabled()
             expect(review_page.locator("#part-audit-results")).to_be_empty()
             review_page.locator("#part-audit-submit").click()
             expect(review_page.locator("#part-audit-results")).to_contain_text("資料不足")
             review_page.locator("#project-name").fill("Audit invalidation test")
             review_page.locator("#board-form button").first.click()
             expect(review_page.locator("#part-audit-results")).to_be_empty()
+            expect(review_page.locator("#part-audit-export")).to_be_disabled()
             review_page.locator("#project-name").fill(workspace["project"]["name"])
             review_page.locator("#board-form button").first.click()
             assert saved() == workspace
@@ -682,6 +686,33 @@ def run():
                 expect(page.locator("#reference-route-status")).to_contain_text("仮配線反映不可: U1"+(", U2" if second == "C5423" else ""))
                 expect(page.locator("#pcb-view [data-reference-segment]")).not_to_have_count(0)
                 expect(page.locator("#reference-route-adopt")).to_be_disabled()
+                # Offline export of the exact candidate, without allowing editable copper.
+                expect(page.locator("#reference-plan-board-export")).to_be_enabled()
+                with page.expect_download() as board_download:
+                    page.locator("#reference-plan-board-export").click()
+                candidate_board = Path(board_download.value.path()).read_bytes()
+                assert b"(kicad_pcb " in candidate_board and b"roundrect" in candidate_board
+                assert b"(segment " in candidate_board
+                with page.expect_download() as rules_download:
+                    page.locator("#reference-plan-rules-export").click()
+                candidate_rules = Path(rules_download.value.path()).read_bytes()
+                assert b"Reference copper clearance" in candidate_rules
+                with tempfile.TemporaryDirectory() as tmp:
+                    wp, pp = Path(tmp)/"workspace.json", Path(tmp)/"plan.json"
+                    wp.write_text(json.dumps(saved()))
+                    pp.write_bytes(raw)
+                    # Use the same serializer as the independent CLI, not the browser UI.
+                    script = """import {readFileSync} from 'node:fs';
+import {referenceRouteFootprints} from './site/draft-workspace.js';
+import {serializeReferenceBoard} from './site/reference-review-board.js';
+const [cp,wp,pp,fp]=process.argv.slice(1).map(p=>JSON.parse(readFileSync(p,'utf8')));
+const {parts}=referenceRouteFootprints(cp,wp,[],fp);
+process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
+                    expected = subprocess.run(["node", "--input-type=module", "-e", script,
+                        str(ROOT/"dist"/"catalog.json"), str(wp), str(pp), str(ROOT/"dist"/"footprint-preview.json")],
+                        cwd=ROOT, check=True, capture_output=True, timeout=30).stdout
+                    assert candidate_board == expected
+                assert saved() == original
                 # Audit actual published registered pads in each generic layout.
                 if not page.locator("#part-audit-form").is_visible():
                     page.get_by_text("部品の独立資料照合", exact=True).click()
@@ -693,7 +724,24 @@ def run():
                 expect(page.locator("#part-audit-results")).to_contain_text("ピン一致: 8/8")
                 expect(page.locator("#part-audit-results")).to_contain_text("最大中心差")
                 expect(page.locator("#part-audit-status")).to_contain_text("配線/製造承認ではありません")
+                expect(page.locator("#part-audit-export")).to_be_enabled()
+                with page.expect_download() as audit_download:
+                    page.locator("#part-audit-export").click()
+                browser_report = json.loads(Path(audit_download.value.path()).read_text())
+                with tempfile.TemporaryDirectory() as tmp:
+                    wp, rp = Path(tmp)/"workspace.json", Path(tmp)/"refs.json"
+                    wp.write_text(json.dumps(saved()))
+                    rp.write_text(json.dumps(audit_bundle))
+                    cli = subprocess.run(["node", "scripts/workspace-part-audit.mjs",
+                        str(ROOT/"dist"/"catalog.json"), str(wp), str(rp), str(ROOT/"dist"/"footprint-preview.json")],
+                        cwd=ROOT, capture_output=True, timeout=30)
+                    assert cli.returncode in (0, 2), cli.stderr.decode()
+                    assert browser_report == json.loads(cli.stdout)
+                assert browser_report["orderReady"] is False and browser_report["sourceAuthenticated"] is False
                 assert saved() == original
+                page.locator("#reference-route-clear").click()
+                expect(page.locator("#reference-plan-board-export")).to_be_disabled()
+                expect(page.locator("#reference-plan-rules-export")).to_be_disabled()
             page.locator("#new").click()
             assert saved()["components"] == []
             page.locator("#part-kind").select_option("")
