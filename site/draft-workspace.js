@@ -127,6 +127,19 @@ export function referenceRouteFootprints(base,project,evidence,baseFootprints){
   return {parts,registeredCount,localCount};
 }
 
+// Per-component geometry readiness, using the same projection as the CLI.
+// This is not a guarantee that a complete route exists.
+export function referenceRouteReadiness(base,project,evidence,baseFootprints){
+  const ready=[],blocked=[];
+  for(const c of project.components){
+    try{
+      referenceRouteFootprints(base,{components:[c]},evidence.filter(e=>e.candidate.lcsc===c.lcsc),baseFootprints);
+      ready.push(c.ref);
+    }catch{blocked.push(c.ref)}
+  }
+  return {ready,blocked};
+}
+
 // Explicit file-import migration, not startup recovery or manufacturing approval.
 // The published registered footprint snapshot must match the old local pad datum
 // exactly. All evidence must migrate together; never silently discard unknown parts.
