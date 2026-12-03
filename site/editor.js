@@ -1,6 +1,6 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
-import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
+import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableRegisteredDraft,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
@@ -485,6 +485,22 @@ $("draft-preview-form").onsubmit=async e=>{
     $("draft-preview-status").textContent=editable?"仮配線編集可（出典未認証・製造不可）":"参考パッドを取り込みました（出典未認証・配線・製造不可）";
   }catch(err){$("draft-preview-status").textContent="取込失敗: "+err.message}
   finally{submit.disabled=false}
+};
+$("registered-draft-form").onsubmit=async e=>{
+  e.preventDefault();
+  const message=$("registered-draft-status");
+  if(!project||recoveryRaw!==null||!$("registered-draft-consent").checked)return;
+  const before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints,id=$("registered-draft-id").value.trim();
+  try{
+    const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
+    if(before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)
+      throw Error("検査中に設計が変更されました");
+    const nextEvidence=enableRegisteredDraft(base,project,evidence,fp,id);
+    const next=resolveWorkspace(base,workspaceDocument(project,nextEvidence),importReviewedPart);
+    replaceWorkspace(next,"登録部品の参考形状を固定し仮配線編集を許可しました（製造不可）");
+    $("registered-draft-consent").checked=false;
+    message.textContent=id+" 仮配線編集可（出典未認証・製造不可）";
+  }catch(err){message.textContent="許可拒否: "+err.message}
 };
 // Ephemeral diagnostic: never store or promote the supplied reference evidence.
 let partAuditEpoch=0,partAuditReport=null;
