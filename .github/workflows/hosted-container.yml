@@ -1,0 +1,42 @@
+name: Hosted review container verification
+on:
+  pull_request:
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'compose.yaml'
+      - 'deploy/**'
+      - 'tests/hosted_container_smoke.py'
+      - '.github/workflows/hosted-container.yml'
+      - 'scripts/**'
+      - 'site/**'
+      - 'library/**'
+      - 'projects/**'
+      - 'package.json'
+      - 'bun.lock'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  packaged-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build candidate image
+        run: docker build -t pcbwb-review:ci .
+      - name: Validate deployment configuration
+        env:
+          PCBWB_DOMAIN: pcbwb.example.test
+          PCBWB_HOSTED_PASSWORD: ci-only-not-a-real-deployment-password
+        run: |
+          docker compose config --quiet
+          docker run --rm -e PCBWB_DOMAIN -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10.2-alpine caddy adapt --config /etc/caddy/Caddyfile --validate
+      - name: Run isolated non-root packaged backend and real KiCad smoke
+        env:
+          PCBWB_HOSTED_PASSWORD: ci-only-not-a-real-deployment-password
+        run: |
+          set -euo pipefail
+          docker run -d --name pcbwb-review-ci --read-only --tmpfs /tmp:rw,nosuid,nodev,size=1g,mode=1777 --cap-drop ALL --security-opt no-new-privileges --memory 4g --cpus 2 --pids-limit 256 -e PCBWB_HOSTED_PASSWORD pcbwb-review:ci --origin https://pcbwb.example.test
+          trap 'docker logs pcbwb-review-ci; docker rm -f pcbwb-review-ci' EXIT
+          docker exec pcbwb-review-ci python3 tests/hosted_container_smoke.py
