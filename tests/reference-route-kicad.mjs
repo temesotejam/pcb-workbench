@@ -172,9 +172,12 @@ try{
       {id:"S2",layer:"bottom",width:.2,from:{x:0,y:-12},to:{x:0,y:-10}}
     ];
     const blank=createProject("Labels",silkProject.board.width,silkProject.board.height);
-    const labelEdit={type:"add-silk-text",text:"R1",height:1.2,width:.15,at:{x:-2,y:10},layer:"top"};
-    const labels=applyEdit(applyEdit(blank,labelEdit,base),{...labelEdit,layer:"bottom",at:{x:2,y:-12}},base).silkscreen;
-    silkProject.silkscreen.push(...labels.map((l,i)=>({...l,id:"S"+(i+3)})));
+    const labelEdit={type:"add-silk-label",text:"R1",height:1.2,width:.15,at:{x:-2,y:10},layer:"top"};
+    const labelProject=applyEdit(applyEdit(blank,labelEdit,base),{...labelEdit,layer:"bottom",at:{x:2,y:-12}},base);
+    const editedLabels=applyEdit(labelProject,{...labelEdit,type:"update-silk-label",id:"L1",text:"R2"},base);
+    const remap=new Map(editedLabels.silkscreen.map((l,i)=>[l.id,"S"+(i+3)]));
+    silkProject.silkscreen.push(...editedLabels.silkscreen.map(l=>({...l,id:remap.get(l.id)})));
+    silkProject.silkLabels=editedLabels.silkLabels.map(l=>({...l,lineIds:l.lineIds.map(id=>remap.get(id))}));
     writeFileSync(silkPath,JSON.stringify(silkDoc));
     const silkDir=join(dir,"silk-plots-"+scenario);
     const silkPlot=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace","--plot-silkscreen",silkDir,cp,silkPath,...(mixed?[fpp]:[])]);
