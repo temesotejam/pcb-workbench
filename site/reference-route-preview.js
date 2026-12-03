@@ -71,10 +71,12 @@ export async function inspectReferenceRoutePlan(base,doc,report,cryptoProvider=g
   for(const parents of graphs.values())if(parents.some((_,i)=>root(parents,i)!==root(parents,0)))fail("incomplete net connectivity");
   return report;
 }
-// All placed local parts must explicitly opt in before any plan is adopted.
-export function canAdoptWorkspacePlan(project,evidence){
+// All placed parts must explicitly permit editing; detached registered
+// previews must not enable the adoption button.
+export function canAdoptWorkspacePlan(project,evidence,catalog){
   const local=new Map(evidence.map(e=>[e.candidate.lcsc,e]));
-  return project.components.every(c=>!local.has(c.lcsc)||local.get(c.lcsc).editableDraft===true);
+  return project.components.every(c=>(!local.has(c.lcsc)||local.get(c.lcsc).editableDraft===true)&&
+    (!catalog||canEditDraftRoute(catalog.parts.find(p=>p.lcsc===c.lcsc),catalog)));
 }
 export async function adoptRegisteredRoutePlan(base,doc,report,cryptoProvider=globalThis.crypto,footprints){
   if(doc?.schemaVersion!==1)throw Error("Only registered projects can adopt draft copper");
@@ -84,7 +86,7 @@ export async function adoptWorkspaceRoutePlan(base,doc,report,cryptoProvider=glo
   // Snapshot caller inputs before asynchronous digest checks and rederive capabilities.
   const [snapshot,document,plan,registeredFp]=JSON.parse(JSON.stringify([base,doc,report,footprints]));
   const {project,catalog,evidence}=resolveWorkspace(snapshot,document,importer);
-  if(!canAdoptWorkspacePlan(project,evidence)||project.components.some(c=>!canEditDraftRoute(catalog.parts.find(p=>p.lcsc===c.lcsc),catalog)))
+  if(!canAdoptWorkspacePlan(project,evidence,catalog))
     throw Error("All placed parts must explicitly permit draft copper");
   await inspectReferenceRoutePlan(snapshot,document,plan,cryptoProvider,registeredFp);
   const fp=workspaceEditingFootprints(registeredFp,evidence);
