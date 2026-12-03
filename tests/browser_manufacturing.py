@@ -50,6 +50,28 @@ def run():
                     expect(page.locator("#project-name")).to_have_value(project["name"])
                     return page.evaluate("(key)=>JSON.stringify(JSON.parse(localStorage.getItem(key)))", KEY).encode("utf-8")
 
+                # Direct routing of two registered designs using the real solver.
+                for name in ("native-resistors-manual", "native-rc-manual"):
+                    candidate = json.loads((ROOT / "projects" / name / "native.json").read_text())
+                    candidate.pop("routes", None)
+                    source = load(candidate)
+                    if not page.locator("#reference-route-panel").evaluate("(e)=>e.open"):
+                        page.locator("#reference-route-panel summary").click()
+                    page.locator("#reference-route-run").click()
+                    expect(page.locator("#reference-route-status")).to_contain_text(
+                        str(len(candidate["nets"])) + " ネットの参考配線候補", timeout=180000)
+                    expect(page.locator("#reference-route-adopt")).to_be_enabled()
+                    assert page.locator("[data-reference-segment]").count() > 0
+                    assert page.evaluate("(key)=>JSON.stringify(JSON.parse(localStorage.getItem(key)))",KEY).encode() == source
+                    page.locator("#reference-route-adopt").click()
+                    expect(page.locator("#reference-route-adopt")).to_be_disabled()
+                    page.wait_for_function("(key)=>JSON.parse(localStorage.getItem(key)).routes?.length > 0", arg=KEY)
+                    assert len(page.evaluate("(key)=>JSON.parse(localStorage.getItem(key)).routes",KEY)) >= len(candidate["nets"])
+                # Saved copper cannot be silently replaced by a new plan.
+                page.locator("#reference-route-run").click()
+                expect(page.locator("#reference-route-status")).to_contain_text("生成拒否", timeout=180000)
+                expect(page.locator("#reference-route-adopt")).to_be_disabled()
+
                 # Direct DRC in authenticated Chromium, without a CLI download/import.
                 for name in ("native-resistors-manual","native-rc-manual"):
                     reference_project = json.loads((ROOT / "projects" / name / "native.json").read_text())
