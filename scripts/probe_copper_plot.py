@@ -33,6 +33,36 @@ def audit_plot_files(paths, *, mask_paste=False, silkscreen=False):
     if silkscreen:
         expected.update({"topSilk": r"Legend,Top", "bottomSilk": r"Legend,Bot"})
         protel.update({".gto": "topSilk", ".gbo": "bottomSilk"})
+    return _audit_plot_functions(paths, expected, protel, "Incomplete copper/outline Gerber set" if not mask_paste else
+                                 "Incomplete copper/outline/mask/paste Gerber set")
+
+
+def audit_fabrication_plot_files(paths, layers):
+    """Verify every requested layer of the supported two-copper-layer profile.
+    FileFunction is independent of the filename; hashes describe plotted bytes.
+    Reject unknown stackups until their layer mapping is independently verified.
+    """
+    spec = {
+        "F.Cu": (r"Copper,L1,Top(?:,[^*]*)?", ".gtl"),
+        "B.Cu": (r"Copper,L2,Bot(?:,[^*]*)?", ".gbl"),
+        "F.Mask": (r"Soldermask,Top", ".gts"),
+        "B.Mask": (r"Soldermask,Bot", ".gbs"),
+        "F.Paste": (r"Paste,Top", ".gtp"),
+        "B.Paste": (r"Paste,Bot", ".gbp"),
+        "F.SilkS": (r"Legend,Top", ".gto"),
+        "B.SilkS": (r"Legend,Bot", ".gbo"),
+        "Edge.Cuts": (r"Profile,(?:NP|P)", ".gm1"),
+    }
+    if (not isinstance(layers, list) or any(not isinstance(k, str) or k not in spec for k in layers)
+            or len(set(layers)) != len(layers)
+            or not {"F.Cu", "B.Cu", "Edge.Cuts"}.issubset(layers)):
+        raise ValueError("Unsupported fabrication plot layer profile")
+    expected = {k: spec[k][0] for k in layers}
+    protel = {spec[k][1]: k for k in layers}
+    return _audit_plot_functions(paths, expected, protel, "Incomplete fabrication Gerber layer set")
+
+
+def _audit_plot_functions(paths, expected, protel, incomplete_message):
     found = {}
     for p in paths:
         suffix = p.suffix.lower()
@@ -51,8 +81,7 @@ def audit_plot_files(paths, *, mask_paste=False, silkscreen=False):
             raise ValueError("Gerber suffix/function mismatch: " + p.name)
         found[keys[0]] = {"file": p.name, "sha256": sha(p)}
     if set(found) != set(expected):
-        raise ValueError("Incomplete copper/outline Gerber set" if not mask_paste else
-                         "Incomplete copper/outline/mask/paste Gerber set")
+        raise ValueError(incomplete_message)
     return found
 
 

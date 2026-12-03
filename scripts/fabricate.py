@@ -13,9 +13,11 @@ import zipfile
 
 if __package__:
     from .drill_audit import audit_manual_via_drills
+    from .probe_copper_plot import audit_fabrication_plot_files
     from .zone_fill import inject_zones, audit_filled_zones, audit_zone_gerbers
 else:
     from drill_audit import audit_manual_via_drills
+    from probe_copper_plot import audit_fabrication_plot_files
     from zone_fill import inject_zones, audit_filled_zones, audit_zone_gerbers
 
 def csv_write(path, fields, rows):
@@ -98,6 +100,7 @@ def process(root, meta_path):
     summary.pop("draftFiles", None)
     summary.pop("drillParity", None)
     summary.pop("zoneParity", None)
+    summary.pop("gerberLayerParity", None)
     summary["files"] = [n for n in summary["files"] if n not in ("erc.json", "drc.json", "validation.json")]
     warnings = []
 
@@ -108,7 +111,7 @@ def process(root, meta_path):
             summary.pop("draftFiles", None)
         blockers.append("Production release gate disabled; manual JLCPCB preview and engineering review not implemented.")
         summary.update(status="draft" if ok else "blocked", blockers=blockers, orderReady=False)
-        validation_text = json.dumps({"blockers":blockers,"warnings":warnings,"commands":log,"orderReady":False, "drillParity":summary.get("drillParity"),"zoneParity":summary.get("zoneParity")},indent=2)
+        validation_text = json.dumps({"blockers":blockers,"warnings":warnings,"commands":log,"orderReady":False, "drillParity":summary.get("drillParity"),"zoneParity":summary.get("zoneParity"),"gerberLayerParity":summary.get("gerberLayerParity")},indent=2)
         (dest/"validation.json").write_text(validation_text)
         if ok:
             (draft/"validation.json").write_text(validation_text)
@@ -227,11 +230,10 @@ def process(root, meta_path):
         ok = all(run(cmd,log) == 0 for cmd in commands)
         if not ok:
             raise ValueError("KiCad export failed")
-        plotted = sorted(p for p in gerber.iterdir() if p.is_file() and p.stat().st_size)
-        if not any(p.suffix.lower() in (".gbr",".gtl") for p in plotted):
-            raise ValueError("No Gerber copper files")
-        if not any(p.suffix.lower()==".gko" or "edge_cuts" in p.name.lower() or "edge.cuts" in p.name.lower() for p in plotted):
-            raise ValueError("No identifiable board-outline output")
+        plotted = sorted(gerber.iterdir())
+        if any(not p.is_file() or p.is_symlink() or not 0 < p.stat().st_size <= 32 * 1024 * 1024 for p in plotted):
+            raise ValueError("Invalid fabrication plot output")
+        summary["gerberLayerParity"] = audit_fabrication_plot_files(plotted, layers)
         if zones is not None:
             audit_zone_gerbers(plotted, summary["zoneParity"])
         if "expectedViaDrills" in summary:
