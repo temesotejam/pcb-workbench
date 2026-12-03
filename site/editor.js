@@ -8,7 +8,7 @@ import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision} from "./reference-route-preview.js";
-import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc} from "./reference-drc-preview.js";
+import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc,referencePlanReviewBoard} from "./reference-drc-preview.js";
 import {savedWorkspaceReviewBoard} from "./saved-workspace-review.js";
 import {referenceReviewRules,normalizeReferenceMaskPaste} from "./reference-review-board.js";
 const $=id=>document.getElementById(id);
@@ -70,6 +70,8 @@ function clearReferencePlan(){
   clearReferenceDrc();
   referencePlanEpoch++;referencePlan=null;
   $("reference-review-export").disabled=true;
+  $("reference-plan-board-export").disabled=true;
+  $("reference-plan-rules-export").disabled=true;
   $("reference-route-adopt").disabled=true;
   drawReferenceRoutePlan($("pcb-view"),null);
   $("reference-route-status").textContent="";
@@ -576,6 +578,8 @@ $("reference-route-form").onsubmit=async e=>{
     referencePlan=review.plan;referenceDrcReport=review.drcReport;
     drawReferenceRoutePlan($("pcb-view"),referencePlan);
     $("reference-review-export").disabled=false;
+    $("reference-plan-board-export").disabled=false;
+    $("reference-plan-rules-export").disabled=false;
     $("reference-route-adopt").disabled=!canAdoptWorkspacePlan(project,evidence,catalog);
     const blocked=project.components.filter(c=>!canEditDraftRoute(catalog.parts.find(p=>p.lcsc===c.lcsc),catalog)).map(c=>c.ref);
     message.textContent=referencePlan.planned+" ネットの参考配線候補 · 出典未認証・製造未承認"+(blocked.length?" · 仮配線反映不可: "+blocked.join(", "):"");
@@ -621,6 +625,8 @@ $("reference-route-run").onclick=async()=>{
     referencePlan=plan;
     drawReferenceRoutePlan($("pcb-view"),plan);
     $("reference-review-export").disabled=false;
+    $("reference-plan-board-export").disabled=false;
+    $("reference-plan-rules-export").disabled=false;
     $("reference-route-adopt").disabled=!canAdoptWorkspacePlan(project,evidence,catalog);
     const blocked=project.components.filter(c=>!canEditDraftRoute(catalog.parts.find(p=>p.lcsc===c.lcsc),catalog)).map(c=>c.ref);
     message.textContent=plan.planned+" ネットの参考配線候補 · 出典未認証・製造未承認"+(blocked.length?" · 仮配線反映不可: "+blocked.join(", "):"");
@@ -663,6 +669,24 @@ $("reference-review-export").onclick=()=>{
     a.href=url;a.download="pcb-workbench-reference-review.json";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     status("参考レビューを別ファイルに保存しました（設計・製造承認ではありません）");
   }catch(err){status("参考レビュー保存失敗: "+err.message)}
+};
+// Export detached plan geometry without adopting it or calling a server.
+$("reference-plan-board-export").onclick=async()=>{
+  const button=$("reference-plan-board-export");
+  if(button.disabled||!referencePlan||recoveryRaw!==null)return;
+  const epoch=referencePlanEpoch,plan=referencePlan,before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints;
+  const current=()=>epoch===referencePlanEpoch&&plan===referencePlan&&before===workspaceSnapshot()&&base===baseCatalog&&fp===baseFootprints&&recoveryRaw===null;
+  button.disabled=true;
+  try{
+    const source=await referencePlanReviewBoard(base,JSON.parse(before),plan,globalThis.crypto,fp);
+    if(!current())return;
+    downloadSavedReviewText("reference.kicad_pcb",source);
+    status("参考配線のKiCad基板を保存しました（設計未変更・製造不可）");
+  }catch(err){if(current())status("参考基板出力拒否: "+err.message)}
+  finally{if(current())button.disabled=false}
+};
+$("reference-plan-rules-export").onclick=()=>{
+  if(referencePlan&&recoveryRaw===null)downloadSavedReviewText("reference.kicad_dru",referenceReviewRules);
 };
 $("reference-drc-file").onchange=clearReferenceDrc;
 $("reference-drc-form").onsubmit=async e=>{
