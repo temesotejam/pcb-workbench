@@ -710,6 +710,51 @@ $("saved-drc-run").onclick=async()=>{
   }catch(err){if(current())message.textContent="検証失敗: "+err.message}
   finally{submit.disabled=false}
 };
+$("saved-plots-run").onclick=async()=>{
+  const message=$("saved-drc-status"),submit=$("saved-plots-run");
+  if(submit.disabled)return;
+  clearSavedDrc();
+  if(!project||!baseCatalog||recoveryRaw!==null){message.textContent="有効な設計を開いてください";return}
+  const epoch=savedDrcEpoch,before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints;
+  const current=()=>epoch===savedDrcEpoch&&before===workspaceSnapshot()&&base===baseCatalog&&fp===baseFootprints&&recoveryRaw===null;
+  submit.disabled=true;message.textContent="参考Gerberサービスを確認中…";
+  try{
+    if(!globalThis.crypto?.subtle)throw Error("ZIP照合にはHTTPSまたはlocalhostが必要です");
+    const sha256=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+    const settings=savedReviewSettings(),source=new TextEncoder().encode(JSON.stringify({workspace:JSON.parse(before),...(settings?{settings}:{})}));
+    if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+    const sourceHash=await sha256(source);
+    const endpoint=new URL("/api/reference-plots",location.origin);
+    const probe=await fetch(endpoint,{cache:"no-store",redirect:"error"});
+    if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("参考Gerberサービス未接続（GitHub Pages単体では利用不可）");
+    const info=await probe.json();
+    if(info.service!=="pcbwb-reference-plots-v1"||info.orderReady!==false||info.layers!==8)throw Error("未対応の参考Gerberサービス");
+    if(!current())return;
+    message.textContent="独立DRC・8レイヤーGerber出力・再照合中…";
+    const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
+    const max=32*1024*1024,declared=response.headers.get("Content-Length");
+    if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max))throw Error("レスポンスサイズが不正です");
+    if(!response.body)throw Error("レスポンスがありません");
+    const reader=response.body.getReader(),chunks=[];let size=0;
+    try{
+      for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Error("レスポンスが大きすぎます")}chunks.push(value)}
+    }finally{reader.releaseLock()}
+    const bytes=new Uint8Array(size);let offset=0;
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
+    if(!response.ok){
+      const error=response.headers.get("content-type")?.includes("application/json")&&size<=4096?JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)).error:null;
+      throw Error(error||("HTTP "+response.status));
+    }
+    if(!response.headers.get("content-type")?.startsWith("application/zip")||response.headers.get("X-PCBWB-Source-SHA256")!==sourceHash)throw Error("参考ZIPの入力照合に失敗しました");
+    const bundleHash=response.headers.get("X-PCBWB-Bundle-SHA256");
+    if(!bundleHash||!/^[0-9a-f]{64}$/.test(bundleHash)||size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||await sha256(bytes)!==bundleHash)throw Error("参考ZIPの内容が一致しません");
+    if(!current())return;
+    const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=el("a",null,document.body);
+    a.href=url;a.download="PCBWB-REFERENCE-PLOTS-DO-NOT-ORDER.zip";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    message.textContent="参考Gerber ZIP取得（8レイヤー・ドリル、サーバー再照合済み、発注不可）";
+  }catch(err){if(current())message.textContent="取得不可: "+err.message}
+  finally{submit.disabled=false}
+};
 $("saved-drc-file").onchange=clearSavedDrc;
 $("saved-drc-clear").onclick=clearSavedDrc;
 $("saved-drc-form").onsubmit=async e=>{
