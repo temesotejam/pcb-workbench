@@ -670,6 +670,46 @@ $("saved-review-board-export").onclick=async()=>{
   }catch(err){if(epoch===savedDrcEpoch)message.textContent="出力拒否: "+err.message}
   finally{submit.disabled=false}
 };
+$("saved-drc-run").onclick=async()=>{
+  const message=$("saved-drc-status"),submit=$("saved-drc-run");
+  if(submit.disabled)return;
+  clearSavedDrc();
+  if(!project||!baseCatalog||recoveryRaw!==null){message.textContent="有効な設計を開いてください";return}
+  const epoch=savedDrcEpoch,before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints;
+  const current=()=>epoch===savedDrcEpoch&&before===workspaceSnapshot()&&base===baseCatalog&&fp===baseFootprints&&recoveryRaw===null;
+  submit.disabled=true;message.textContent="独立DRCサービスを確認中…";
+  try{
+    const doc=JSON.parse(before),settings=savedReviewSettings();
+    const source=JSON.stringify({workspace:doc,...(settings?{settings}:{})});
+    if(new TextEncoder().encode(source).length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+    const endpoint=new URL("/api/reference-drc",location.origin);
+    const probe=await fetch(endpoint,{cache:"no-store",redirect:"error"});
+    if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("独立DRCサービス未接続（GitHub Pages単体では利用不可）");
+    const info=await probe.json();
+    if(info.service!=="pcbwb-reference-drc-v1"||info.orderReady!==false)throw Error("未対応の独立DRCサービス");
+    if(!current())return;
+    message.textContent="独立KiCad DRC実行中…";
+    const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
+    if(!response.headers.get("content-type")?.includes("application/json"))throw Error("不正なDRCレスポンス");
+    const max=4*1024*1024,declared=response.headers.get("Content-Length");
+    if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max))throw Error("DRCレポートのサイズが不正です");
+    if(!response.body)throw Error("DRCレポートがありません");
+    const reader=response.body.getReader(),chunks=[];let size=0;
+    try{
+      for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Error("DRCレポートが大きすぎます")}chunks.push(value)}
+    }finally{reader.releaseLock()}
+    const bytes=new Uint8Array(size);let offset=0;
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
+    const parsed=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+    if(!response.ok)throw Error(parsed.error||("HTTP "+response.status));
+    const importer=doc.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
+    const result=await inspectSavedWorkspaceDrc(base,doc,parsed,globalThis.crypto,fp,importer,settings);
+    if(!current())return;
+    renderReferenceDrc(result,"saved");
+    if(settings)message.textContent+=" · 指定開口との照合 (mask "+settings.maskExpansionMm+" mm / paste "+settings.pasteExpansionMm+" mm)";
+  }catch(err){if(current())message.textContent="検証失敗: "+err.message}
+  finally{submit.disabled=false}
+};
 $("saved-drc-file").onchange=clearSavedDrc;
 $("saved-drc-clear").onclick=clearSavedDrc;
 $("saved-drc-form").onsubmit=async e=>{
