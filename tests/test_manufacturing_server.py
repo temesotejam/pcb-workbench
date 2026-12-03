@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from http.server import HTTPServer
 import zipfile
-from scripts.manufacturing_server import API, FILES, Rejected, audit_gerber_archive, audit_assembly_delivery, stage_diagnostic, bundle, manufacturing_input, manufacture, make_handler, hosted_password, BoundedHTTPServer
+from scripts.manufacturing_server import API, REFERENCE_API, reference_drc, FILES, Rejected, audit_gerber_archive, audit_assembly_delivery, stage_diagnostic, bundle, manufacturing_input, manufacture, make_handler, hosted_password, BoundedHTTPServer
 
 
 def gerber_zip(entries):
@@ -325,6 +325,80 @@ class ManufacturingServerTests(unittest.TestCase):
                         self.assertEqual(calls, [b"{}"])
                         release.set()
                         self.assertEqual(first.result(timeout=3), b"zip")
+                    finally:
+                        release.set()
+                        server.shutdown()
+                        thread.join()
+
+    def test_reference_drc_fixed_inputs_and_report_gate(self):
+        from unittest.mock import patch
+        source = b'{"workspace":{"schemaVersion":1},"settings":{"maskExpansionMm":0.01,"pasteExpansionMm":-0.02}}'
+        report = {"format":"pcbwb-saved-workspace-drc-report","version":1,
+                  "independentDrcExecuted":True,"geometryReviewed":False,"orderReady":False}
+        def run(command, cwd, env, stdout):
+            self.assertEqual(command[:3], ["node", str(Path(__file__).resolve().parents[1] / "scripts/workspace-reference-drc.mjs"), "--saved-workspace"])
+            self.assertEqual(command[3], "--mask-paste-settings")
+            self.assertEqual(json.loads(Path(command[4]).read_text()), {"maskExpansionMm":.01,"pasteExpansionMm":-.02})
+            self.assertEqual(json.loads(Path(command[-2]).read_text()), {"schemaVersion":1})
+            self.assertTrue(command[-3].endswith("/dist/catalog.json"))
+            self.assertTrue(command[-1].endswith("/dist/footprint-preview.json"))
+            self.assertNotIn("PCBWB_HOSTED_PASSWORD", env)
+            stdout.write(json.dumps(report).encode())
+            return 0
+        with patch("scripts.manufacturing_server.run_stage", side_effect=run) as stage:
+            self.assertEqual(json.loads(reference_drc(source)), report)
+            for bad in (b'{}', b'{"workspace":{"schemaVersion":1},"catalog":"evil"}',
+                        b'{"workspace":{"schemaVersion":1},"settings":null}', b'{"workspace":[]}',
+                        b'{"workspace":{"schemaVersion":true}}'):
+                with self.subTest(bad=bad), self.assertRaises(Rejected):
+                    reference_drc(bad)
+            self.assertEqual(stage.call_count, 1)
+            report["orderReady"] = True
+            with self.assertRaises(Rejected):
+                reference_drc(source)
+
+    def test_reference_drc_http_auth_origin_and_shared_slot(self):
+        from concurrent.futures import ThreadPoolExecutor
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+        password = "x"*32
+        auth = "Basic " + base64.b64encode(("pcbwb:"+password).encode()).decode()
+        def reference(source):
+            calls.append(source)
+            entered.set()
+            if not release.wait(10):
+                raise Rejected("Test wait expired")
+            return b'{"orderReady":false}'
+        with tempfile.TemporaryDirectory() as directory:
+            with BoundedHTTPServer(("127.0.0.1",0),make_handler("http://unused", directory)) as server:
+                origin = "http://127.0.0.1:" + str(server.server_port)
+                server.RequestHandlerClass = make_handler(origin,directory,lambda _: b"zip",
+                                                           password=password,reference_runner=reference)
+                thread = threading.Thread(target=server.serve_forever,daemon=True)
+                thread.start()
+                def post(path, sender=origin, credential=auth):
+                    headers = {"Origin":sender,"Content-Type":"application/json"}
+                    if credential:
+                        headers["Authorization"] = credential
+                    with urlopen(Request(origin+path,b"{}",headers),timeout=3) as response:
+                        return response.read()
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    try:
+                        for credential, sender, status in ((None,origin,401),(auth,"https://other.test",403)):
+                            with self.assertRaises(HTTPError) as error:
+                                post(REFERENCE_API,sender,credential)
+                            self.assertEqual(error.exception.code,status)
+                        with urlopen(Request(origin+REFERENCE_API,headers={"Authorization":auth})) as response:
+                            self.assertEqual(json.load(response)["service"],"pcbwb-reference-drc-v1")
+                        first = executor.submit(post,REFERENCE_API)
+                        self.assertTrue(entered.wait(2))
+                        with self.assertRaises(HTTPError) as error:
+                            post(API)
+                        self.assertEqual(error.exception.code,503)
+                        release.set()
+                        self.assertEqual(json.loads(first.result(timeout=3)),{"orderReady":False})
+                        self.assertEqual(post(API),b"zip")
+                        self.assertEqual(calls,[b"{}"])
                     finally:
                         release.set()
                         server.shutdown()

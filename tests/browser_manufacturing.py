@@ -50,6 +50,22 @@ def run():
                     expect(page.locator("#project-name")).to_have_value(project["name"])
                     return page.evaluate("(key)=>JSON.stringify(JSON.parse(localStorage.getItem(key)))", KEY).encode("utf-8")
 
+                # Direct DRC in authenticated Chromium, without a CLI download/import.
+                for name in ("native-resistors-manual","native-rc-manual"):
+                    reference_project = json.loads((ROOT / "projects" / name / "native.json").read_text())
+                    source = load(reference_project)
+                    page.locator("#saved-drc-panel summary").click() if not page.locator("#saved-drc-panel").evaluate("(e)=>e.open") else None
+                    page.locator("#saved-review-custom-margins").check()
+                    page.locator("#saved-review-mask-margin").fill("0.01")
+                    page.locator("#saved-review-paste-margin").fill("-0.02")
+                    page.locator("#saved-drc-run").click()
+                    expect(page.locator("#saved-drc-status")).to_contain_text("入力ハッシュ一致",timeout=180000)
+                    expect(page.locator("#saved-drc-status")).to_contain_text("指定開口との照合")
+                    assert page.evaluate("(key)=>JSON.stringify(JSON.parse(localStorage.getItem(key)))",KEY).encode() == source
+                    page.locator("#saved-review-custom-margins").uncheck()
+                    expect(page.locator("#saved-drc-status")).to_have_text("")
+                page.locator("#saved-drc-panel summary").click()
+
                 qualified = json.loads((ROOT / "tests/fixtures/qualified-chip-2.json").read_text())
                 manual = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs")], cwd=ROOT))
                 mixed = json.loads(json.dumps(manual[1]["project"]))

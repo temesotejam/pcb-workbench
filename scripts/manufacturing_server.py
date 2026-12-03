@@ -20,6 +20,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 API = "/api/manufacture"
+REFERENCE_API = "/api/reference-drc"
+MAX_REPORT = 4 * 1024 * 1024
 MAX_INPUT = 2_000_000
 MAX_RESULT = 32 * 1024 * 1024
 MAX_CONNECTIONS = 8
@@ -62,8 +64,8 @@ class Rejected(Exception):
     pass
 
 
-def run_stage(command, cwd, env):
-    with subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.DEVNULL,
+def run_stage(command, cwd, env, stdout=subprocess.DEVNULL):
+    with subprocess.Popen(command, cwd=cwd, env=env, stdout=stdout,
                           stderr=subprocess.DEVNULL, start_new_session=True) as proc:
         try:
             return proc.wait(timeout=180)
@@ -224,6 +226,50 @@ def manufacture(source):
         return bundle(board, source)
 
 
+def reference_drc(source):
+    """Run the existing saved-workspace CLI, with server-owned library inputs."""
+    try:
+        request = json.loads(source)
+        if not isinstance(request, dict) or set(request) not in (
+                {"workspace"}, {"workspace", "settings"}):
+            raise ValueError()
+        workspace = request["workspace"]
+        manufacturing_input(json.dumps(workspace))
+        if "settings" in request and not isinstance(request["settings"], dict):
+            raise ValueError()
+    except (ValueError, UnicodeError, RecursionError):
+        raise Rejected("Invalid reference DRC request")
+    with tempfile.TemporaryDirectory(prefix="pcbwb-reference-job-") as directory:
+        work = Path(directory)
+        input_path = work / "workspace.json"
+        input_path.write_text(json.dumps(workspace, ensure_ascii=True), encoding="utf-8")
+        command = ["node", str(ROOT / "scripts/workspace-reference-drc.mjs"), "--saved-workspace"]
+        if "settings" in request:
+            settings = work / "settings.json"
+            settings.write_text(json.dumps(request["settings"], ensure_ascii=True), encoding="utf-8")
+            command.extend(["--mask-paste-settings", str(settings)])
+        command.extend([str(ROOT / "dist/catalog.json"), str(input_path),
+                        str(ROOT / "dist/footprint-preview.json")])
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+        env["QT_QPA_PLATFORM"] = "offscreen"
+        report_path = work / "report.json"
+        with report_path.open("wb") as output:
+            if run_stage(command, work, env, stdout=output):
+                raise Rejected("Reference DRC failed (unsupported or invalid saved geometry)")
+        if not 0 < report_path.stat().st_size <= MAX_REPORT:
+            raise Rejected("Reference DRC report outside size limit")
+        result = report_path.read_bytes()
+        report = json.loads(result)
+        if (not isinstance(report, dict)
+                or report.get("format") != "pcbwb-saved-workspace-drc-report"
+                or report.get("version") != 1
+                or report.get("independentDrcExecuted") is not True
+                or report.get("geometryReviewed") is not False
+                or report.get("orderReady") is not False):
+            raise Rejected("Invalid reference DRC report")
+        return result
+
+
 def hosted_password(origin, port, password):
     """Fail closed for external origins; TLS terminates at a trusted proxy."""
     if password is not None and (len(password) < 32 or len(password) > 256
@@ -235,7 +281,7 @@ def hosted_password(origin, port, password):
     return password
 
 
-def make_handler(origin, static, runner=manufacture, password=None):
+def make_handler(origin, static, runner=manufacture, password=None, reference_runner=reference_drc):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -290,6 +336,8 @@ def make_handler(origin, static, runner=manufacture, password=None):
                 return
             if self.path == API:
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
+            if self.path == REFERENCE_API:
+                return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
             return super().do_GET()
 
         def do_HEAD(self):
@@ -297,12 +345,14 @@ def make_handler(origin, static, runner=manufacture, password=None):
                 return
             if self.path == API:
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
+            if self.path == REFERENCE_API:
+                return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
             return super().do_HEAD()
 
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path != API:
+            if self.path not in (API, REFERENCE_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -321,13 +371,15 @@ def make_handler(origin, static, runner=manufacture, password=None):
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = runner(source)
+                    result = (reference_runner if self.path == REFERENCE_API else runner)(source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
                 return self.error_json(422, str(exc))
             except (OSError, ValueError, KeyError, TypeError):
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
+            if self.path == REFERENCE_API:
+                return self.reply(200, result)
             return self.reply(200, result, "application/zip", attachment=True, source=source)
 
     return Handler
