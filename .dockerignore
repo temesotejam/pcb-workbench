@@ -1,7 +1,18 @@
-.git
-node_modules
-dist
-dist-native
+# Build from a clean checkout; include only required application source.
+**
+!package.json
+!bun.lock
+!bun.lockb
+!scripts/
+!scripts/**
+!library/
+!library/**
+!site/
+!site/**
+!projects/
+!projects/**
+!tests/
+!tests/**
 **/__pycache__
 **/.env
 **/.env.*
