@@ -69,6 +69,8 @@ export function serializeReferenceBoard(project,parts,report,settings){
     for(const s of path.segments)out.push('(segment (start '+boardXY(s.from)+') (end '+boardXY(s.to)+') (width '+f(s.width)+') (layer '+q(s.layer==="top"?"F.Cu":"B.Cu")+') (net '+net+') '+uuid()+')');
     for(const v of path.vias)out.push('(via (at '+boardXY(v)+') (size '+f(v.diameter)+') (drill '+f(v.drill)+') (layers "F.Cu" "B.Cu") (net '+net+') '+uuid()+')');
   }
+  for(const l of project.silkscreen??[])
+    out.push('(gr_line (start '+boardXY(l.from)+') (end '+boardXY(l.to)+') (stroke (width '+f(l.width)+') (type default)) (layer '+q(l.layer==="top"?"F.SilkS":"B.SilkS")+') '+uuid()+')');
   const {width,height}=project.board;
   out.push('(gr_rect (start '+xy(100-width/2,100-height/2)+') (end '+xy(100+width/2,100+height/2)+') (stroke (width 0.05) (type default)) (fill none) (layer "Edge.Cuts") '+uuid()+')',')');
   return out.join("\n")+"\n";
