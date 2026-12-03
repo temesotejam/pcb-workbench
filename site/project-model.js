@@ -85,6 +85,20 @@ function validateProject(p,catalog){
       check(transitions%2===0,"Top SMD endpoints require an even number of layer transitions");
     }
   }
+  if(p.silkscreen!==undefined){
+    check(Array.isArray(p.silkscreen)&&p.silkscreen.length<=500,"Invalid silkscreen collection");
+    const ids=new Set(),grid=v=>coord(v)&&Math.round(v*1000)/1000===v;
+    for(const line of p.silkscreen){
+      check(isObject(line)&&/^S[1-9][0-9]{0,5}$/.test(line.id)&&typeof line.id==="string"&&!ids.has(line.id),"Invalid or duplicate silkscreen ID");
+      ids.add(line.id);
+      check(["top","bottom"].includes(line.layer)&&grid(line.width)&&line.width>=.1&&line.width<=2,"Invalid silkscreen layer or width");
+      for(const pt of [line.from,line.to]){
+        check(isObject(pt)&&grid(pt.x)&&grid(pt.y),"Silkscreen coordinates require 1 µm resolution");
+        check(Math.abs(pt.x)+line.width/2<=p.board.width/2+1e-9&&Math.abs(pt.y)+line.width/2<=p.board.height/2+1e-9,"Silkscreen stroke outside board");
+      }
+      check(line.from.x!==line.to.x||line.from.y!==line.to.y,"Silkscreen line needs distinct endpoints");
+    }
+  }
   if(p.zones!==undefined){
     check(Array.isArray(p.zones)&&p.zones.length<=100,"Invalid zone collection");
     const ids=new Set();
@@ -153,6 +167,22 @@ function applyEdit(project,edit,catalog){
     case "remove-route":
       check((p.routes??[]).some(t=>t.id===edit.id),"Unknown route");
       p.routes=p.routes.filter(t=>t.id!==edit.id);break;
+    case "add-silk-line":
+    case "update-silk-line":{
+      const lines=p.silkscreen??(p.silkscreen=[]);
+      let id=edit.id;
+      if(edit.type==="add-silk-line"){
+        let i=1;while(lines.some(l=>l.id==="S"+i))i++;id="S"+i;
+      }else check(lines.some(l=>l.id===id),"Unknown silkscreen line");
+      const point=q=>({x:q?.x,y:q?.y});
+      const line={id,layer:edit.layer,width:edit.width,from:point(edit.from),to:point(edit.to)};
+      if(edit.type==="add-silk-line")lines.push(line);
+      else lines[lines.findIndex(l=>l.id===id)]=line;
+      break;
+    }
+    case "remove-silk-line":
+      check((p.silkscreen??[]).some(l=>l.id===edit.id),"Unknown silkscreen line");
+      p.silkscreen=p.silkscreen.filter(l=>l.id!==edit.id);break;
     case "add-zone":
     case "update-zone":{
       const zones=p.zones??(p.zones=[]);
@@ -219,6 +249,7 @@ function inspectProject(p,catalog){
     if(Math.abs(c.pcb.x)>p.board.width/2||Math.abs(c.pcb.y)>p.board.height/2)issues.push("Component center outside board: "+c.ref);
   }
   for(const n of p.nets)if(n.pins.length<2)issues.push("Net has fewer than two pins: "+n.name);
+  if(p.silkscreen?.length)issues.push("Silkscreen lines are review geometry; production export unsupported");
   if(p.zones?.length)issues.push("Copper zone outlines are unfilled drafts; independent fill and clearance verification required");
   if(p.routes?.length)issues.push("Manual routes require independent physical connectivity and clearance verification");
   if(p.routes?.some(t=>t.waypoints.some(q=>q.via!==undefined)))issues.push("Two-layer routes require serialized via parity and independent KiCad verification");

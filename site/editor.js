@@ -147,6 +147,7 @@ function render(){
     button(operations,"削除",()=>action({type:"remove-net",name:n.name}))}
   renderRoutes();
   renderZones();
+  renderSilkscreen();
   renderClearance();
   renderSchematic(project,catalog);renderPcb(project,catalog,footprints);
   const missing=[],previewOnly=[],qualifiedDraft=[],editorOnly=[],localDraft=[];
@@ -226,6 +227,34 @@ function renderRoutes(){
     button(cell,"削除",()=>action({type:"remove-route",id:route.id}));
   }
 }
+const silkFields=["x1","y1","x2","y2"];
+function resetSilkEdit(){$("silk-id").value="";$("silk-submit").textContent="線を追加"}
+function renderSilkscreen(){
+  const rows=table($("silk-lines"),["ID / 層","始点 → 終点 mm","線幅 mm","操作"]);
+  for(const l of project.silkscreen??[]){
+    const row=el("tr",null,rows);
+    el("td",l.id+" / "+(l.layer==="top"?"F.SilkS":"B.SilkS"),row);
+    el("td",l.from.x+","+l.from.y+" → "+l.to.x+","+l.to.y,row);
+    el("td",String(l.width),row);
+    const cell=el("td",null,row);
+    button(cell,"編集",()=>{
+      $("silk-id").value=l.id;$("silk-layer").value=l.layer;$("silk-width").value=l.width;
+      silkFields.forEach((k,i)=>{$("silk-"+k).value=[l.from.x,l.from.y,l.to.x,l.to.y][i]});
+      $("silk-submit").textContent=l.id+" 更新";
+    });
+    button(cell,"削除",()=>{resetSilkEdit();action({type:"remove-silk-line",id:l.id})});
+  }
+  if(!project.silkscreen?.some(l=>l.id===$("silk-id").value))resetSilkEdit();
+}
+$("silk-cancel").onclick=resetSilkEdit;
+$("silk-form").onsubmit=e=>{
+  e.preventDefault();
+  try{
+    const id=$("silk-id").value,[x1,y1,x2,y2]=silkFields.map(k=>$("silk-"+k).valueAsNumber);
+    const next=applyEdit(project,{type:id?"update-silk-line":"add-silk-line",id,layer:$("silk-layer").value,width:$("silk-width").valueAsNumber,from:{x:x1,y:y1},to:{x:x2,y:y2}},catalog);
+    resetSilkEdit();setProject(next,"シルク線を保存しました（参考KiCad基板のみ、製造出力不可）");
+  }catch(err){status(err.message)}
+};
 function renderZones(){
   const select=$("zone-net"),previous=select.value;
   select.replaceChildren();option(select,"","選択");
