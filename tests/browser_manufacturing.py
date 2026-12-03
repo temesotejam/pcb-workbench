@@ -64,6 +64,56 @@ def run():
                     assert page.evaluate("(key)=>JSON.stringify(JSON.parse(localStorage.getItem(key)))",KEY).encode() == source
                     page.locator("#saved-review-custom-margins").uncheck()
                     expect(page.locator("#saved-drc-status")).to_have_text("")
+                # Actual hosted eight-layer plots on two generic designs,
+                # including a known two-layer via fixture. Preserve design bytes.
+                for name, expected_vias in (("native-resistors-manual",0),("native-resistors-vias",2)):
+                    plot_project = json.loads((ROOT / "projects" / name / "native.json").read_text())
+                    plot_project["silkscreen"] = [
+                        {"id":"S1","layer":"top","width":.15,"from":{"x":-7,"y":5},"to":{"x":-5,"y":5}},
+                        {"id":"S2","layer":"bottom","width":.2,"from":{"x":5,"y":-5},"to":{"x":7,"y":-5}}
+                    ]
+                    source = load(plot_project)
+                    if not page.locator("#saved-drc-panel").evaluate("(e)=>e.open"):
+                        page.locator("#saved-drc-panel summary").click()
+                    page.locator("#saved-review-custom-margins").check()
+                    page.locator("#saved-review-mask-margin").fill("0.01")
+                    page.locator("#saved-review-paste-margin").fill("-0.02")
+                    with page.expect_download(timeout=390000) as event:
+                        page.locator("#saved-plots-run").click()
+                    result = event.value
+                    assert result.suggested_filename == "PCBWB-REFERENCE-PLOTS-DO-NOT-ORDER.zip"
+                    target = Path(directory) / (name+"-reference.zip")
+                    result.save_as(target)
+                    with zipfile.ZipFile(target) as archive:
+                        assert archive.testzip() is None
+                        request = json.loads(archive.read("source-request.json"))
+                        assert request["workspace"] == json.loads(source)
+                        assert request["settings"] == {"maskExpansionMm":.01,"pasteExpansionMm":-.02}
+                        manifest = json.loads(archive.read("review/manifest.json"))
+                        verification = json.loads(archive.read("verification.json"))
+                        assert manifest["orderReady"] is False and manifest["assemblyVerified"] is False
+                        assert manifest["silkscreenIncluded"] is True
+                        assert set(manifest["layers"]) == {"top","bottom","outline","topMask","bottomMask","topPaste","topSilk","bottomSilk"}
+                        assert manifest["drillParity"]["platedViaHoles"] == expected_vias
+                        assert verification["drillParityRechecked"] is True and verification["layers"] == 8
+                        assert verification["gerberGeometryVerified"] is False
+                        for filename, digest in manifest["files"].items():
+                            assert hashlib.sha256(archive.read("review/"+filename)).hexdigest() == digest
+                        for layer in ("topSilk","bottomSilk"):
+                            assert b"D01*" in archive.read("review/"+manifest["layers"][layer]["file"])
+                    expect(page.locator("#saved-drc-status")).to_contain_text("参考Gerber ZIP取得")
+                    assert page.evaluate("(key)=>JSON.stringify(JSON.parse(localStorage.getItem(key)))",KEY).encode() == source
+                    page.locator("#saved-review-custom-margins").uncheck()
+                assert len(downloads) == 2
+                broken = json.loads(json.dumps(plot_project))
+                broken["routes"] = []
+                load(broken)
+                if not page.locator("#saved-drc-panel").evaluate("(e)=>e.open"):
+                    page.locator("#saved-drc-panel summary").click()
+                page.locator("#saved-plots-run").click()
+                expect(page.locator("#saved-drc-status")).to_contain_text("取得不可",timeout=390000)
+                assert len(downloads) == 2
+                downloads.clear()  # legacy manufacturing assertions count their own downloads
                 page.locator("#saved-drc-panel summary").click()
 
                 qualified = json.loads((ROOT / "tests/fixtures/qualified-chip-2.json").read_text())

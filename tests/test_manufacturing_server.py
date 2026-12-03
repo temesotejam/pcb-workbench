@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from http.server import HTTPServer
 import zipfile
-from scripts.manufacturing_server import API, REFERENCE_API, reference_drc, FILES, Rejected, audit_gerber_archive, audit_assembly_delivery, stage_diagnostic, bundle, manufacturing_input, manufacture, make_handler, hosted_password, BoundedHTTPServer
+from scripts.manufacturing_server import API, REFERENCE_API, PLOT_API, PLOT_FILENAME, reference_drc, reference_plots, FILES, Rejected, audit_gerber_archive, audit_assembly_delivery, stage_diagnostic, bundle, manufacturing_input, manufacture, make_handler, hosted_password, BoundedHTTPServer
 
 
 def gerber_zip(entries):
@@ -357,6 +357,61 @@ class ManufacturingServerTests(unittest.TestCase):
             with self.assertRaises(Rejected):
                 reference_drc(source)
 
+    def test_reference_plot_fixed_inputs_reaudit_and_zip(self):
+        from unittest.mock import patch
+        source = b'{"workspace":{"schemaVersion":1},"settings":{"maskExpansionMm":0.01,"pasteExpansionMm":-0.02}}'
+        manifest = {"orderReady":False,"assemblyVerified":False,
+                    "files":{f"file-{i}.gbr":"hash" for i in range(12)}}
+        verdict = {"format":"pcbwb-saved-workspace-silkscreen-review","layers":8,
+                   "orderReady":False,"sourceMatched":True,"hashesMatched":True,
+                   "drillParityRechecked":True,"gerberGeometryVerified":False}
+        calls = []
+        def run(command, cwd, env, stdout=None):
+            calls.append(command)
+            self.assertNotIn("PCBWB_HOSTED_PASSWORD", env)
+            if command[1].endswith("workspace-reference-drc.mjs"):
+                self.assertEqual(command[2:4],["--saved-workspace","--plot-silkscreen"])
+                self.assertEqual(command[5],"--mask-paste-settings")
+                self.assertEqual(json.loads(Path(command[6]).read_text()),json.loads(source)["settings"])
+                self.assertEqual(json.loads(Path(command[-2]).read_text()),{"schemaVersion":1})
+                self.assertTrue(command[-3].endswith("/dist/catalog.json"))
+                self.assertTrue(command[-1].endswith("/dist/footprint-preview.json"))
+                review = Path(command[4])
+                self.assertFalse(review.exists())
+                review.mkdir()
+                for name in manifest["files"]:
+                    (review/name).write_bytes(b"data")
+                (review/"manifest.json").write_text(json.dumps(manifest))
+                (review/"DO_NOT_ORDER.txt").write_text("REVIEW ONLY.")
+            else:
+                self.assertTrue(command[1].endswith("workspace-verify-plots.mjs"))
+                self.assertEqual(command[2:5],calls[-2][5:8])
+                self.assertEqual(command[5],calls[-2][-2])
+                self.assertEqual(command[6],calls[-2][4])
+                self.assertEqual(command[7],calls[-2][-1])
+                stdout.write(json.dumps(verdict).encode())
+            return 0
+        with patch("scripts.manufacturing_server.run_stage",side_effect=run):
+            result = reference_plots(source)
+            with zipfile.ZipFile(io.BytesIO(result)) as archive:
+                self.assertIsNone(archive.testzip())
+                self.assertEqual(archive.read("source-request.json"),source)
+                self.assertEqual(json.loads(archive.read("verification.json")),verdict)
+                self.assertEqual(set(archive.namelist()),{"source-request.json","verification.json",
+                    "review/manifest.json","review/DO_NOT_ORDER.txt"}|{"review/"+name for name in manifest["files"]})
+            self.assertEqual(len(calls),2)
+            for bad in (b'{}',b'{"workspace":{"schemaVersion":1},"output":"../other"}'):
+                with self.assertRaises(Rejected):
+                    reference_plots(bad)
+            self.assertEqual(len(calls),2)
+            verdict["orderReady"] = True
+            with self.assertRaises(Rejected):
+                reference_plots(source)
+        with patch("scripts.manufacturing_server.run_stage",return_value=1) as stage:
+            with self.assertRaises(Rejected):
+                reference_plots(source)
+            self.assertEqual(stage.call_count,1)
+
     def test_reference_drc_http_auth_origin_and_shared_slot(self):
         from concurrent.futures import ThreadPoolExecutor
         entered, release = threading.Event(), threading.Event()
@@ -373,7 +428,7 @@ class ManufacturingServerTests(unittest.TestCase):
             with BoundedHTTPServer(("127.0.0.1",0),make_handler("http://unused", directory)) as server:
                 origin = "http://127.0.0.1:" + str(server.server_port)
                 server.RequestHandlerClass = make_handler(origin,directory,lambda _: b"zip",
-                                                           password=password,reference_runner=reference)
+                                                           password=password,reference_runner=reference,plot_runner=lambda _: b"plot")
                 thread = threading.Thread(target=server.serve_forever,daemon=True)
                 thread.start()
                 def post(path, sender=origin, credential=auth):
@@ -390,10 +445,19 @@ class ManufacturingServerTests(unittest.TestCase):
                             self.assertEqual(error.exception.code,status)
                         with urlopen(Request(origin+REFERENCE_API,headers={"Authorization":auth})) as response:
                             self.assertEqual(json.load(response)["service"],"pcbwb-reference-drc-v1")
+                        with urlopen(Request(origin+PLOT_API,headers={"Authorization":auth})) as response:
+                            self.assertEqual(json.load(response),{"service":"pcbwb-reference-plots-v1","orderReady":False,"layers":8})
+                        with urlopen(Request(origin+PLOT_API,b"{}",{"Authorization":auth,"Origin":origin,"Content-Type":"application/json"})) as response:
+                            self.assertEqual(response.read(),b"plot")
+                            self.assertEqual(response.headers["Content-Disposition"],'attachment; filename="'+PLOT_FILENAME+'"')
+                            self.assertEqual(response.headers["X-PCBWB-Source-SHA256"],hashlib.sha256(b"{}").hexdigest())
                         first = executor.submit(post,REFERENCE_API)
                         self.assertTrue(entered.wait(2))
                         with self.assertRaises(HTTPError) as error:
                             post(API)
+                        self.assertEqual(error.exception.code,503)
+                        with self.assertRaises(HTTPError) as error:
+                            post(PLOT_API)
                         self.assertEqual(error.exception.code,503)
                         release.set()
                         self.assertEqual(json.loads(first.result(timeout=3)),{"orderReady":False})
