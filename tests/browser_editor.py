@@ -686,6 +686,25 @@ def run():
                 expect(page.locator("#reference-route-status")).to_contain_text("仮配線反映不可: U1"+(", U2" if second == "C5423" else ""))
                 expect(page.locator("#pcb-view [data-reference-segment]")).not_to_have_count(0)
                 expect(page.locator("#reference-route-adopt")).to_be_disabled()
+                # Browser assembly tables match the offline CLI on the same
+                # placed registered IC/IC and IC/passive model, not a centroid.
+                if not page.locator("#assembly-review-bom").is_visible():
+                    page.locator("#assembly-review-bom").locator("..").locator("summary").click()
+                with page.expect_download() as bom_download:
+                    page.locator("#assembly-review-bom").click()
+                with page.expect_download() as placement_download:
+                    page.locator("#assembly-review-placement").click()
+                assert bom_download.value.suggested_filename == "REVIEW_ONLY-parts.csv"
+                assert placement_download.value.suggested_filename == "REVIEW_ONLY-placement.csv"
+                with tempfile.TemporaryDirectory() as tmp:
+                    wp, out = Path(tmp)/"workspace.json", Path(tmp)/"review"
+                    wp.write_text(json.dumps(saved()))
+                    subprocess.run(["node", "scripts/workspace-review-export.mjs", "--assembly-review",
+                        str(ROOT/"dist"/"catalog.json"), str(wp), str(out), str(ROOT/"dist"/"footprint-preview.json")],
+                        cwd=ROOT, check=True, capture_output=True, timeout=30)
+                    assert Path(bom_download.value.path()).read_bytes() == (out/"REVIEW_ONLY-parts.csv").read_bytes()
+                    assert Path(placement_download.value.path()).read_bytes() == (out/"REVIEW_ONLY-placement.csv").read_bytes()
+                assert saved() == original
                 # Offline export of the exact candidate, without allowing editable copper.
                 expect(page.locator("#reference-plan-board-export")).to_be_enabled()
                 with page.expect_download() as board_download:

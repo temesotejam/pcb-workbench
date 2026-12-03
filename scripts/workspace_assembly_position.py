@@ -1,0 +1,134 @@
+"""Independent anchor parity for review-only saved-workspace bundles.
+
+Reference-board serialization flattens rotation into pad geometry. KiCad's
+placement angle is therefore zero, not the model or JLCPCB angle.
+"""
+import csv
+import hashlib
+import io
+import json
+import math
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+LIMIT = 4 * 1024 * 1024
+PLACEMENT = 'REVIEW_ONLY-placement.csv'
+HEADER = ['Status', 'Revision SHA-256', 'Reference', 'LCSC',
+          'Model X mm (board center)', 'Model Y mm (up)',
+          'Model rotation deg (NOT JLCPCB)', 'Model side']
+POS_HEADER = ['Ref', 'Val', 'Package', 'PosX', 'PosY', 'Rot', 'Side']
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_bounded(path):
+    if not path.is_file() or path.is_symlink():
+        raise ValueError('Missing or unsafe file: ' + path.name)
+    with path.open('rb') as f:
+        data = f.read(LIMIT + 1)
+    if not 0 < len(data) <= LIMIT:
+        raise ValueError('Invalid file size: ' + path.name)
+    return data
+
+
+def rows(data, header):
+    reader = csv.reader(io.StringIO(data.decode('utf-8-sig'), newline=''), strict=True)
+    if next(reader, None) != header:
+        raise ValueError('Unexpected CSV header')
+    result = {}
+    for row in reader:
+        if len(row) != len(header):
+            raise ValueError('Invalid CSV row')
+        value = dict(zip(header, row))
+        ref = value.get('Reference', value.get('Ref'))
+        if not re.fullmatch(r'[A-Za-z]+[0-9]+', ref) or ref in result:
+            raise ValueError('Invalid or duplicate reference: ' + ref)
+        result[ref] = value
+        if len(result) > 100:
+            raise ValueError('Too many placements')
+    if not result:
+        raise ValueError('No placements')
+    return result
+
+
+def number(value):
+    n = float(value)
+    if not math.isfinite(n) or abs(n) > 10100:
+        raise ValueError('Invalid placement number')
+    return n
+
+
+def audit(model_data, pos_data, revision, count):
+    model, pos = rows(model_data, HEADER), rows(pos_data, POS_HEADER)
+    if set(model) != set(pos) or type(count) is not int or len(model) != count:
+        raise ValueError('Placement reference/count mismatch')
+    result = []
+    for ref in sorted(model):
+        m, p = model[ref], pos[ref]
+        if (m['Status'] != 'REVIEW_ONLY_DO_NOT_ORDER' or m['Revision SHA-256'] != revision
+                or m['Model side'] != 'Top' or p['Side'].lower() not in ('top', 'front')
+                or not re.fullmatch(r'C[1-9][0-9]{0,11}', m['LCSC'])):
+            raise ValueError('Placement scope/side mismatch: ' + ref)
+        x, y, angle = (number(m[k]) for k in HEADER[4:7])
+        px, py, pa = (number(p[k]) for k in ('PosX', 'PosY', 'Rot'))
+        if angle not in (0, 90, 180, 270):
+            raise ValueError('Invalid model rotation: ' + ref)
+        # Serializer uses x=100+x, y=100-y, KiCad pos CSV flips Y.
+        if abs(px - (100+x)) > 0.000002 or abs(py - (y-100)) > 0.000002:
+            raise ValueError('KiCad anchor mismatch: ' + ref)
+        if min(pa % 360, (-pa) % 360) > 0.000002:
+            raise ValueError('Unexpected non-flattened KiCad angle: ' + ref)
+        result.append({'ref': ref, 'modelRotationDeg': angle, 'kiCadRotationDeg': pa,
+                       'modelXmm': x, 'modelYmm': y, 'kiCadXmm': px, 'kiCadYmm': py})
+    return result
+
+
+def run(bundle):
+    raw = read_bounded(bundle / 'review-manifest.json')
+    manifest = json.loads(raw)
+    assembly = manifest['assemblyReview']
+    revision = assembly['revisionSha256']
+    if (manifest.get('format') != 'pcbwb-saved-workspace-review-export'
+            or manifest.get('version') != 1 or manifest.get('orderReady') is not False
+            or assembly.get('scope') != 'model-datum-only-not-jlcpcb-cpl'
+            or not isinstance(revision, str) or not re.fullmatch(r'[0-9a-f]{64}', revision)
+            or any(assembly.get(k) is not False for k in
+                   ('centroidVerified', 'rotationVerified', 'assemblyVerified'))):
+        raise ValueError('Unsupported review manifest')
+    board = read_bounded(bundle / 'reference.kicad_pcb')
+    placement = read_bounded(bundle / PLACEMENT)
+    if digest(board) != manifest['boardSha256'] or digest(placement) != assembly['files'][PLACEMENT]:
+        raise ValueError('Bundle hash mismatch')
+    version = subprocess.check_output(['kicad-cli', 'version'], text=True, timeout=15).strip()
+    if not re.match(r'^10\.', version):
+        raise ValueError('KiCad 10 required')
+    with tempfile.TemporaryDirectory(prefix='pcbwb-position-') as name:
+        root = pathlib.Path(name)
+        source, output = root / 'reference.kicad_pcb', root / 'positions.csv'
+        source.write_bytes(board)
+        subprocess.run(['kicad-cli', 'pcb', 'export', 'pos', '--format', 'csv', '--units', 'mm',
+                        '--side', 'both', '--exclude-dnp', '-o', str(output), str(source)],
+                       check=True, capture_output=True, timeout=60)
+        actual = read_bounded(output)
+    placements = audit(placement, actual, revision, assembly['count'])
+    return {'format': 'pcbwb-review-anchor-audit', 'version': 1,
+            'manifestSha256': digest(raw), 'boardSha256': digest(board),
+            'placementSha256': digest(placement), 'kiCadPositionsSha256': digest(actual),
+            'kiCadVersion': version, 'anchorParity': True, 'placements': placements,
+            'rotationFlattened': True, 'centroidVerified': False, 'rotationVerified': False,
+            'assemblyVerified': False, 'orderReady': False}
+
+
+if __name__ == '__main__':
+    try:
+        if len(sys.argv) != 2:
+            raise ValueError('Usage: python3 scripts/workspace_assembly_position.py REVIEW_DIRECTORY')
+        print(json.dumps(run(pathlib.Path(sys.argv[1])), indent=2))
+    except (ValueError, KeyError, TypeError, OSError, csv.Error, subprocess.SubprocessError) as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)

@@ -1,4 +1,5 @@
 import test from "node:test";
+import {assemblyReviewTables} from "../site/assembly-review.js";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute} from "../site/project-model.js";
@@ -455,4 +456,31 @@ test("editable silk labels retain exact strokes and reject corrupt metadata",()=
     const full={...original,silkscreen:Array.from({length:500},(_,i)=>({...original.silkscreen[0],id:"S"+(i+1)}))};
     assert.throws(()=>edit(full,a),/500 lines/);
   }
+});
+
+test("assembly review tables preserve registered IC and passive identities and model datum",()=>{
+  const rev="a".repeat(64);
+  for(const ids of [["C5423","C23654"],["C5423","C17414"]]){
+    let p=createProject("Assembly review");
+    for(const lcsc of ids)p=edit(p,{type:"add-component",lcsc});
+    const ref=p.components[0].ref;
+    p=edit(p,{type:"place",ref,view:"pcb",x:-4,y:5,rotation:90});
+    const before=JSON.stringify(p),tables=assemblyReviewTables(p,catalog,rev);
+    assert.equal(tables.count,2);
+    assert.ok(tables.bom.includes("LM358DR"));
+    assert.ok(tables.bom.includes('"'+ids[1]+'"'));
+    assert.ok(tables.bom.includes(rev));
+    assert.ok(tables.placement.includes(rev));
+    assert.ok(tables.placement.includes('"'+ref+'","C5423","-4","5","90","Top"'));
+    assert.ok(tables.placement.includes("NOT JLCPCB"));
+    assert.ok(tables.bom.includes("REVIEW_ONLY_DO_NOT_ORDER"));
+    assert.equal(tables.bom.split("\r\n").length,4);
+    assert.equal(tables.placement.split("\r\n").length,4);
+    assert.equal(JSON.stringify(p),before);
+    assert.throws(()=>assemblyReviewTables({...p,components:[p.components[0],p.components[0]]},catalog,rev),/duplicate/);
+    assert.throws(()=>assemblyReviewTables(p,{parts:[]},rev),/identity/);
+    const unsafe={parts:catalog.parts.map(v=>v.lcsc==="C5423"?{...v,value:" =CMD()"}:v)};
+    assert.throws(()=>assemblyReviewTables(p,unsafe,rev),/spreadsheet-unsafe/);
+  }
+  assert.throws(()=>assemblyReviewTables(createProject(),catalog,rev),/placed components/);
 });
