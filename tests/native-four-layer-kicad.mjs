@@ -38,6 +38,11 @@ try{
     assert.equal(plotted.drillParity.platedViaHoles,3);
     for(const layer of ["In1.Cu","In2.Cu"])assert.deepEqual(plotted.innerCopperParity[layer],{tracks:bottom&&layer==="In1.Cu"?0:1,viaFlashes:3});
     assert.deepEqual(plotted.bottomCopperParity,{tracks:bottom?1:0,viaFlashes:3});
+    // Candidate top audit remains opt-in until the complete aperture subset is validated.
+    const topAudit=JSON.parse(execFileSync("python3",["-m","scripts.top_copper_audit",board,join(plotDir,"plots",plotted.layers["F.Cu"].file)],{encoding:"utf8",timeout:60000}));
+    assert.equal(topAudit.viaFlashes,3);
+    assert.equal(topAudit.padFlashes,4);
+    assert.equal(topAudit.tracks,3);
     assert.equal(plotted.orderReady,false);
     assert.equal(plotted.outlineParity.segments,4);
     assert.equal(Number(plotted.outlineParity.widthMm),q.board.width);
