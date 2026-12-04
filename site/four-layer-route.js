@@ -75,3 +75,26 @@ export function fourLayerView(geometry,layer="all"){
     segmentCount:paths.reduce((n,p)=>n+p.segments.length,0),
     viaCount:paths.reduce((n,p)=>n+p.vias.length,0)};
 }
+
+
+// Portable, explicitly four-layer reference workspace. A distinct envelope is
+// deliberately rejected by the ordinary schema-v1 two-layer editor/exporter.
+// Hashes bind the exact source document and external geometry snapshots.
+export function inspectFourLayerBundle(bundle,workspaceSha256,catalogSha256,footprintsSha256){
+  const fail=()=>{throw Error("Four-layer workspace: invalid or stale bundle")};
+  if(!bundle||Array.isArray(bundle)||Object.keys(bundle).sort().join(",")!=="catalogSha256,footprintsSha256,format,routeMap,version,workspace"||
+    bundle.format!=="pcbwb-four-layer-workspace"||bundle.version!==1||
+    !bundle.workspace||Array.isArray(bundle.workspace)||typeof bundle.workspace!=="object"||
+    !(bundle.workspace.schemaVersion===1||bundle.workspace.format==="pcbwb-draft-workspace")||
+    ![workspaceSha256,catalogSha256,footprintsSha256].every(h=>typeof h==="string"&&/^[0-9a-f]{64}$/.test(h))||
+    bundle.catalogSha256!==catalogSha256||bundle.footprintsSha256!==footprintsSha256||
+    bundle.routeMap?.format!=="pcbwb-four-layer-route-map"||bundle.routeMap.version!==1||
+    bundle.routeMap.workspaceSha256!==workspaceSha256)fail();
+  // The caller must reconstruct and remap actual saved copper before use.
+  return {workspace:bundle.workspace,routeMap:bundle.routeMap};
+}
+export function makeFourLayerBundle(workspace,routeMap,workspaceSha256,catalogSha256,footprintsSha256){
+  const bundle={format:"pcbwb-four-layer-workspace",version:1,workspace,routeMap,catalogSha256,footprintsSha256};
+  inspectFourLayerBundle(bundle,workspaceSha256,catalogSha256,footprintsSha256);
+  return JSON.parse(JSON.stringify(bundle));
+}
