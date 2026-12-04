@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {remapFourLayerPaths,initialFourLayerRows,fourLayerWorkspaceHash,makeFourLayerMap,fourLayerView} from "../site/four-layer-route.js";
+import {remapFourLayerPaths,initialFourLayerRows,fourLayerWorkspaceHash,makeFourLayerMap,fourLayerView,makeFourLayerBundle,inspectFourLayerBundle} from "../site/four-layer-route.js";
 import {createHash,webcrypto} from "node:crypto";
 import {serializeReferenceBoard} from "../site/reference-review-board.js";
 
@@ -80,4 +80,27 @@ test("view layer filtering preserves through-vias and does not alter export",()=
     }
   }
   assert.throws(()=>fourLayerView({paths:[]},"bad"),/Invalid preview copper layer/);
+});
+
+test("portable four-layer workspace roundtrips and binds external snapshots",async()=>{
+  const doc={schemaVersion:1,...project};
+  const h=await fourLayerWorkspaceHash(doc,webcrypto),cat=await fourLayerWorkspaceHash({parts:[]},webcrypto),fp=await fourLayerWorkspaceHash(null,webcrypto);
+  for(const layer of ["inner1","inner2"]){
+    const m={...map([layer,"top"]),workspaceSha256:h};
+    const bundle=makeFourLayerBundle(doc,m,h,cat,fp);
+    assert.notEqual(bundle.workspace,doc);
+    assert.notEqual(bundle.routeMap,m);
+    const copy=JSON.parse(JSON.stringify(bundle));
+    const restored=inspectFourLayerBundle(copy,h,cat,fp);
+    const direct=remapFourLayerPaths(doc,paths,m,h);
+    const fromBundle=remapFourLayerPaths(restored.workspace,paths,restored.routeMap,h);
+    assert.deepEqual(fromBundle,direct);
+    assert.equal(serializeReferenceBoard(doc,{},fromBundle,undefined,4),serializeReferenceBoard(doc,{},direct,undefined,4));
+    for(const bad of [{...copy,version:2},{...copy,orderReady:true},{...copy,workspace:{}},
+      {...copy,catalogSha256:h},{...copy,footprintsSha256:h},{...copy,routeMap:{...m,workspaceSha256:fp}}])
+      assert.throws(()=>inspectFourLayerBundle(bad,h,cat,fp),/invalid or stale/);
+    assert.throws(()=>inspectFourLayerBundle(copy,fp,cat,fp),/stale/);
+    assert.throws(()=>inspectFourLayerBundle(copy,h,fp,fp),/stale/);
+    assert.throws(()=>inspectFourLayerBundle(copy,h,cat,cat),/stale/);
+  }
 });

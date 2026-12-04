@@ -1077,6 +1077,18 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert '(layer "In1.Cu")' in board.read_text()
                 assert '(1 "In1.Cu" signal) (2 "In2.Cu" signal)' in board.read_text()
                 assert saved() == project
+                bundle = Path(directory) / "four-layer-workspace.json"
+                with page.expect_download() as bundle_download:
+                    page.locator("#four-layer-bundle-export").click()
+                bundle_download.value.save_as(bundle)
+                bundled = json.loads(bundle.read_text())
+                assert bundled["format"] == "pcbwb-four-layer-workspace"
+                assert bundled["workspace"] == project
+                assert bundled["routeMap"] == json.loads(route_map.read_text())
+                # The normal two-layer import must reject this envelope.
+                page.locator("#import").set_input_files(bundle)
+                expect(page.locator("#status")).to_contain_text("4層ワークスペース")
+                assert saved() == project
                 page.reload()
                 page.locator("#four-layer-panel summary").click()
                 page.locator("#four-layer-import").set_input_files(route_map)
@@ -1099,6 +1111,26 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(first).to_have_count(0)
                 expect(view).to_be_hidden()
                 expect(view.locator("[data-four-layer-segment]")).to_have_count(0)
+                active = saved()
+                assert active != project
+                page.locator("#four-layer-bundle-import").set_input_files(bundle)
+                page.locator("#four-layer-bundle-load").click()
+                expect(first).to_have_value("inner1")
+                expect(view).to_be_visible()
+                expect(page.locator("#four-layer-status")).to_contain_text("独立ワークスペース")
+                reopened = Path(directory) / "reopened.kicad_pcb"
+                with page.expect_download() as reopened_download:
+                    page.locator("#four-layer-board-export").click()
+                reopened_download.value.save_as(reopened)
+                assert reopened.read_bytes() == board.read_bytes()
+                assert saved() == active
+                bundled["footprintsSha256"] = "0"*64
+                bundle.write_text(json.dumps(bundled))
+                page.locator("#four-layer-bundle-import").set_input_files(bundle)
+                page.locator("#four-layer-bundle-load").click()
+                expect(page.locator("#four-layer-status")).to_contain_text("stale")
+                expect(page.locator("#four-layer-board-export")).to_be_disabled()
+                assert saved() == active
                 page.evaluate("([key, p]) => localStorage.setItem(key, JSON.stringify(p))", [KEY, project])
                 page.reload()
                 expect(page.locator("#controls")).to_be_visible()
