@@ -111,3 +111,27 @@ export function finishRouteDraft(project,footprints,draft,to){
   routeCopper(project,footprints,edit);
   return edit;
 }
+
+// Numeric editing of native v2 paths. Geometry/model validation is separate.
+export function parseNativeWaypoints(value){
+  if(typeof value!=="string"||value.length>20000)throw Error("Invalid native waypoint text");
+  if(!value.trim())return [];
+  const lines=value.trim().split(/\r?\n/);
+  if(lines.length>100)throw Error("Too many route waypoints");
+  const number=s=>{
+    if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)||!Number.isFinite(Number(s)))throw Error("Invalid waypoint number");
+    return Number(s);
+  };
+  return lines.map(line=>{
+    const f=line.split(",").map(s=>s.trim());
+    if(f.length!==2&&f.length!==5)throw Error("Native waypoint format: x,y or x,y,viaDiameter,viaDrill,toLayer");
+    const [x,y]=f.slice(0,2).map(number);
+    if(f.length===2)return {x,y};
+    const [diameter,drill]=f.slice(2,4).map(number),toLayer=f[4];
+    if(!["top","inner1","inner2","bottom"].includes(toLayer))throw Error("Invalid explicit through-via destination");
+    return {x,y,via:{diameter,drill,toLayer}};
+  });
+}
+export function formatNativeWaypoints(points){
+  return points.map(p=>[p.x,p.y,...(p.via?[p.via.diameter,p.via.drill,p.via.toLayer]:[])].join(",")).join("\n");
+}

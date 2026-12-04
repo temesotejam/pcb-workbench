@@ -624,3 +624,24 @@ test("native graphical draft preserves explicit destinations and rejects unsafe 
   assert.equal(JSON.stringify(p),before);
   assert.throws(()=>appendRouteWaypoint(fixture(),beginRouteDraft(fixture(),f,n.pins[0],.25),{x:0,y:-2},v("inner1")),/schema version 2/);
 });
+
+import {parseNativeWaypoints,formatNativeWaypoints} from "../site/route-geometry.js";
+test("native numeric route editing keeps explicit via layers and validates text",()=>{
+  const p=fixture();p.schemaVersion=2;p.board.copperLayerCount=4;
+  const f=syntheticGeometry(p),n=p.nets[0];
+  const points=parseNativeWaypoints("-2,3,.8,.4,inner1\n0,3,.8,.4,inner2\n2,3,.8,.4,top");
+  assert.deepEqual(parseNativeWaypoints(formatNativeWaypoints(points)),points);
+  assert.deepEqual(parseNativeWaypoints(""),[]);
+  const q=applyEdit(p,{type:"add-route",from:n.pins[0],to:n.pins[1],width:.25,waypoints:points},catalog,true);
+  const before=JSON.stringify(q),r=q.routes[0];
+  const changed=parseNativeWaypoints("-2,2.5,.8,.4,inner2\n0,2.5,.8,.4,inner1\n2,2.5,.8,.4,top");
+  const update={type:"update-route",id:r.id,width:.3,waypoints:changed};
+  const next=applyEdit(q,update,catalog,true);
+  assert.deepEqual(next.routes[0],{...r,width:.3,waypoints:changed});
+  assert.deepEqual(routeCopper(next,f,next.routes[0]).segments.map(s=>s.layer),["top","inner2","inner1","top"]);
+  assert.deepEqual(next.components,q.components);
+  assert.deepEqual(next.nets,q.nets);
+  for(const bad of ["1,2,.8,.4","NaN,2","0x12,2","1,2,.8,.4,unknown","1,2\n\n3,4"])assert.throws(()=>parseNativeWaypoints(bad));
+  assert.throws(()=>applyEdit(q,{...update,waypoints:changed.slice(0,2)},catalog,true));
+  assert.equal(JSON.stringify(q),before);
+});

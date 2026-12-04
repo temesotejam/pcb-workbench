@@ -2,7 +2,7 @@
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {validateProject} from "./project-model.js";
 import {upgradeFourLayerProject,editFourLayerProject,nativeFourLayerReview} from "./native-four-layer.js";
-import {routeCopper} from "./route-geometry.js";
+import {routeCopper,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
 import {referenceReviewRules} from "./reference-review-board.js";
 
 export function mountNativeRoutePanel(anchor,getSource,download){
@@ -64,6 +64,16 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     controls.hidden=false;renderGraphic(project,catalog,footprints);routes.replaceChildren();
     for(const r of project.routes??[]){
       const row=make("div",r.id+" / "+r.net+" / "+r.waypoints.filter(p=>p.via).map(p=>p.via.toLayer).join(" → "),routes);
+      const form=make("details","",row);
+      make("summary","配線幅・経由点を編集",form);
+      const wl=make("label","配線幅 mm",form),w=make("input","",wl);
+      w.type="number";w.min=".05";w.max="5";w.step="any";w.value=String(r.width);w.id="native-edit-width-"+r.id;
+      const pl=make("label","経由点（x,y または x,y,外径,穴径,移動先層、1行1点）",form);
+      const t=make("textarea","",pl);t.id="native-edit-points-"+r.id;t.rows=4;t.maxLength=20000;t.value=formatNativeWaypoints(r.waypoints);
+      button("native-edit-apply-"+r.id,"配線変更を確定",()=>{
+        try{change({type:"update-route",id:r.id,width:w.valueAsNumber,waypoints:parseNativeWaypoints(t.value)})}
+        catch(e){say(e.message)}
+      },form);
       button("native-delete-"+r.id,"削除",()=>change({type:"remove-route",id:r.id}),row);
     }
   }
