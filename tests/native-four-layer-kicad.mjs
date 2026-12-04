@@ -39,6 +39,21 @@ try{
     assert.equal(plotted.orderReady,false);
     assert.ok(existsSync(join(plotDir,"DO_NOT_ORDER.txt")));
     assert.deepEqual(read(plotDir+"/manifest.json"),plotted);
+    // Same two coupons through the hosted server's actual pipeline (no mocked engine).
+    const hosted=execFileSync("python3",["-c",`import sys,io,json,zipfile
+from scripts.manufacturing_server import native_four_layer_plots, Rejected
+source=sys.stdin.buffer.read()
+with zipfile.ZipFile(io.BytesIO(native_four_layer_plots(source))) as z:
+ assert z.testzip() is None
+ assert z.read("source-project.json")==source
+ assert z.read("reference/reference-4layer.kicad_pcb")
+ assert z.read("review/DO_NOT_ORDER.txt")
+ print(json.dumps(json.loads(z.read("review/manifest.json"))))
+`],{input:JSON.stringify(q),encoding:"utf8",timeout:240000});
+    const hostedReport=JSON.parse(hosted);
+    assert.equal(hostedReport.orderReady,false);
+    assert.equal(hostedReport.drillParity.platedViaHoles,3);
+    assert.deepEqual(hostedReport.innerCopperParity,plotted.innerCopperParity);
     assert.throws(()=>invoke(args)); // no overwrite
     const wrong=join(dir,label+"-legacy.json"),blocked=join(dir,label+"-blocked");
     writeFileSync(wrong,JSON.stringify(source));

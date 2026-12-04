@@ -23,6 +23,8 @@ API = "/api/manufacture"
 REFERENCE_API = "/api/reference-drc"
 PLOT_API = "/api/reference-plots"
 ROUTE_API = "/api/reference-route"
+NATIVE_PLOT_API = "/api/native-four-layer-plots"
+NATIVE_PLOT_FILENAME = "PCBWB-FOUR-LAYER-DO-NOT-ORDER.zip"
 PLOT_FILENAME = "PCBWB-REFERENCE-PLOTS-DO-NOT-ORDER.zip"
 MAX_REPORT = 4 * 1024 * 1024
 MAX_INPUT = 2_000_000
@@ -379,6 +381,73 @@ def reference_plots(source):
         return output.getvalue()
 
 
+def native_four_layer_plots(source):
+    """Run the existing native exporter and independent plot gate in a private job."""
+    try:
+        doc = json.loads(source)
+        if (not isinstance(doc, dict) or type(doc.get("schemaVersion")) is not int
+                or doc["schemaVersion"] != 2 or not isinstance(doc.get("board"), dict)
+                or type(doc["board"].get("copperLayerCount")) is not int
+                or doc["board"]["copperLayerCount"] != 4):
+            raise ValueError()
+    except (ValueError, UnicodeError, RecursionError):
+        raise Rejected("Native schema-v2 four-layer project required")
+    with tempfile.TemporaryDirectory(prefix="pcbwb-native-plot-") as directory:
+        work = Path(directory)
+        snapshot, reference, review = work / "source.json", work / "reference", work / "review"
+        snapshot.write_bytes(source)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+        env["QT_QPA_PLATFORM"] = "offscreen"
+        command = ["node", str(ROOT / "scripts/workspace-native-four-layer-export.mjs"),
+                   str(ROOT / "dist/catalog.json"), str(snapshot), str(reference),
+                   str(ROOT / "dist/footprint-preview.json")]
+        if run_stage(command, ROOT, env):
+            raise Rejected("Native four-layer conversion rejected")
+        if run_stage([sys.executable, "-m", "scripts.native_four_layer_plot",
+                      str(reference), str(review)], ROOT, env):
+            raise Rejected("Independent four-layer DRC or plot audit rejected")
+        report = read_json(review / "manifest.json")
+        if (not isinstance(report, dict) or report.get("orderReady") is not False
+                or report.get("assemblyVerified") is not False
+                or report.get("stackupQualified") is not False
+                or set(report.get("layers", {})) != {"F.Cu", "In1.Cu", "In2.Cu", "B.Cu", "Edge.Cuts"}
+                or set(report.get("innerCopperParity", {})) != {"In1.Cu", "In2.Cu"}):
+            raise Rejected("Unexpected four-layer review manifest")
+        names = report.get("files")
+        if not isinstance(names, dict) or not 6 <= len(names) <= 16:
+            raise Rejected("Invalid four-layer plot file table")
+        if any(not isinstance(n, str) or not n.isascii() or not n[0:1].isalnum()
+               or len(n) > 180 or any(not (c.isalnum() or c in "_.-") for c in n)
+               for n in names):
+            raise Rejected("Unsafe four-layer plot filename")
+        refnames = {"reference-4layer.kicad_pcb", "reference-4layer.kicad_dru", "review-manifest.json"}
+        if (reference.is_symlink() or review.is_symlink() or (review / "plots").is_symlink()
+                or {p.name for p in reference.iterdir()} != refnames
+                or {p.name for p in review.iterdir()} != {"manifest.json", "drc.json", "DO_NOT_ORDER.txt", "plots"}
+                or {p.name for p in (review / "plots").iterdir()} != set(names)):
+            raise Rejected("Unexpected four-layer output files")
+        paths = ([reference / n for n in sorted(refnames)]
+                 + [review / n for n in ("manifest.json", "drc.json", "DO_NOT_ORDER.txt")]
+                 + [review / "plots" / n for n in sorted(names)])
+        if (any(not p.is_file() or p.is_symlink() or not p.stat().st_size for p in paths)
+                or sum(p.stat().st_size for p in paths) + len(source) > MAX_RESULT):
+            raise Rejected("Invalid or oversized four-layer output")
+        digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+        if (report.get("inputSha256") != {n: digest(reference / n) for n in refnames}
+                or report.get("drcSha256") != digest(review / "drc.json")
+                or names != {n: digest(review / "plots" / n) for n in names}
+                or snapshot.read_bytes() != source):
+            raise Rejected("Four-layer review hash mismatch")
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("source-project.json", source)
+            for path in paths:
+                archive.write(path, path.relative_to(work).as_posix())
+        if output.tell() > MAX_RESULT:
+            raise Rejected("Four-layer ZIP exceeds size limit")
+        return output.getvalue()
+
+
 def hosted_password(origin, port, password):
     """Fail closed for external origins; TLS terminates at a trusted proxy."""
     if password is not None and (len(password) < 32 or len(password) > 256
@@ -391,7 +460,7 @@ def hosted_password(origin, port, password):
 
 
 def make_handler(origin, static, runner=manufacture, password=None, reference_runner=reference_drc,
-                 plot_runner=reference_plots, route_runner=reference_route):
+                 plot_runner=reference_plots, route_runner=reference_route, native_plot_runner=native_four_layer_plots):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -453,6 +522,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
             if self.path == ROUTE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-route-v1","orderReady":false}')
+            if self.path == NATIVE_PLOT_API:
+                return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4}')
             return super().do_GET()
 
         def do_HEAD(self):
@@ -466,12 +537,14 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
             if self.path == ROUTE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-route-v1","orderReady":false}')
+            if self.path == NATIVE_PLOT_API:
+                return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4}')
             return super().do_HEAD()
 
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API):
+            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -490,7 +563,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner}[self.path](source)
+                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
@@ -499,6 +572,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
             if self.path in (REFERENCE_API, ROUTE_API):
                 return self.reply(200, result)
+            if self.path == NATIVE_PLOT_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=NATIVE_PLOT_FILENAME)
             if self.path == PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=PLOT_FILENAME)
             return self.reply(200, result, "application/zip", attachment=True, source=source)
