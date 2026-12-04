@@ -30,8 +30,12 @@ function canEditDraftRoute(part,catalog){return canDraftRoute(part)||Boolean(des
 function partFor(catalog,lcsc){const p=catalog.parts.find(p=>p.lcsc===lcsc&&designPartSpec(p));check(p,"Unsupported or unregistered part: "+lcsc);return p}
 function pinExists(project,catalog,pin){const c=project.components.find(c=>c.ref===pin?.ref);return Boolean(c&&designPartSpec(partFor(catalog,c.lcsc)).pins.includes(pin.pin))}
 
-function validateProject(p,catalog){
-  check(isObject(p)&&p.schemaVersion===1,"Unsupported project schema");
+// Version 2 is explicitly opt-in: old consumers must never flatten inner copper.
+function validateProject(p,catalog,allowFourLayer=false){
+  const multi=p?.schemaVersion===2;
+  check(isObject(p)&&(p.schemaVersion===1||(allowFourLayer===true&&multi)),"Unsupported project schema");
+  check(multi?p.board?.copperLayerCount===4:p.board?.copperLayerCount===undefined,"Invalid or unsupported copper stack");
+  if(multi)check(!p.zones?.length,"Native four-layer zones are not supported yet");
   check(typeof p.name==="string"&&p.name.trim().length>0&&p.name.length<=100,"Invalid project name");
   check(dimensions(p.board),"Board dimensions must be 1–1000 mm");
   check(Array.isArray(p.components)&&Array.isArray(p.nets)&&p.components.length<=1000&&p.nets.length<=2000,"Invalid project collections");
@@ -71,7 +75,7 @@ function validateProject(p,catalog){
       const pair=[a,b].sort().join("|");
       check(!pairs.has(pair),"Duplicate pad pair");pairs.add(pair);
       check(Array.isArray(route.waypoints)&&route.waypoints.length<=100,"Invalid route waypoints");
-      let prev=null,transitions=0;
+      let prev=null,transitions=0,layer="top";
       for(const pt of route.waypoints){
         check(isObject(pt)&&coord(pt.x)&&coord(pt.y)&&Math.abs(pt.x)+route.width/2<=p.board.width/2&&Math.abs(pt.y)+route.width/2<=p.board.height/2,"Route waypoint outside board");
         check(!prev||prev.x!==pt.x||prev.y!==pt.y,"Repeated route waypoint");prev=pt;
@@ -79,10 +83,14 @@ function validateProject(p,catalog){
           const v=pt.via;
           check(isObject(v)&&Number.isFinite(v.diameter)&&Number.isFinite(v.drill)&&v.drill>=.1&&v.diameter<=5&&v.diameter>=route.width&&v.diameter-v.drill>=.1-1e-9,"Invalid through-via diameter, drill or annular ring");
           check(Math.abs(pt.x)+v.diameter/2<=p.board.width/2&&Math.abs(pt.y)+v.diameter/2<=p.board.height/2,"Via outside board");
+          if(multi){
+            check(["top","inner1","inner2","bottom"].includes(v.toLayer)&&v.toLayer!==layer,"Invalid explicit through-via destination");
+            layer=v.toLayer;
+          }else check(v.toLayer===undefined,"Explicit via layer requires schema version 2");
           transitions++;
         }
       }
-      check(transitions%2===0,"Top SMD endpoints require an even number of layer transitions");
+      check(multi?layer==="top":transitions%2===0,multi?"Top SMD endpoints require return to top copper":"Top SMD endpoints require an even number of layer transitions");
     }
   }
   if(p.silkscreen!==undefined){
@@ -180,14 +188,16 @@ function silkTextLines(edit){
   return lines;
 }
 
-function applyEdit(project,edit,catalog){
-  validateProject(project,catalog);
+function applyEdit(project,edit,catalog,allowFourLayer=false){
+  validateProject(project,catalog,allowFourLayer);
+  const multi=project.schemaVersion===2;
+  const waypoint=q=>({x:q?.x,y:q?.y,...(q?.via!==undefined?{via:{diameter:q.via?.diameter,drill:q.via?.drill,...(q.via?.toLayer!==undefined?{toLayer:q.via.toLayer}:{})}}:{})});
   check(isObject(edit),"Invalid edit");
   const p=JSON.parse(JSON.stringify(project));
   const component=()=>{const c=p.components.find(x=>x.ref===edit.ref);check(c,"Unknown component: "+edit.ref);return c};
   const net=()=>{const n=p.nets.find(x=>x.name===edit.name);check(n,"Unknown net: "+edit.name);return n};
   switch(edit.type){
-    case "board": p.board={width:edit.width,height:edit.height};break;
+    case "board": p.board={width:edit.width,height:edit.height,...(multi?{copperLayerCount:4}:{})};break;
     case "rename":p.name=edit.name;break;
     case "add-component":{
       const part=partFor(catalog,edit.lcsc),prefix=designPartSpec(part).prefix;
@@ -213,14 +223,14 @@ function applyEdit(project,edit,catalog){
       const n=p.nets.find(n=>[from,to].every(q=>n.pins.some(p=>p.ref===q.ref&&p.pin===q.pin)));
       check(n,"Route pads must be on the same logical net");
       check(Array.isArray(edit.waypoints),"Invalid route waypoints");
-      routes.push({id:"T"+i,net:n.name,layer:"top",width:edit.width,from,to,waypoints:edit.waypoints.map(q=>({x:q?.x,y:q?.y,...(q?.via!==undefined?{via:{diameter:q.via?.diameter,drill:q.via?.drill}}:{})}))});break;
+      routes.push({id:"T"+i,net:n.name,layer:"top",width:edit.width,from,to,waypoints:edit.waypoints.map(waypoint)});break;
     }
     case "update-route":{
       const route=(p.routes??[]).find(t=>t.id===edit.id);
       check(route,"Unknown route");
       check(Array.isArray(edit.waypoints),"Invalid route waypoints");
       route.width=edit.width;
-      route.waypoints=edit.waypoints.map(q=>({x:q?.x,y:q?.y,...(q?.via!==undefined?{via:{diameter:q.via?.diameter,drill:q.via?.drill}}:{})}));
+      route.waypoints=edit.waypoints.map(waypoint);
       break;
     }
     case "remove-route":
@@ -330,7 +340,7 @@ function applyEdit(project,edit,catalog){
     }
     default:throw new Error("Unsupported edit: "+edit.type);
   }
-  return validateProject(p,catalog);
+  return validateProject(p,catalog,allowFourLayer);
 }
 
 function inspectProject(p,catalog){
@@ -353,15 +363,15 @@ function inspectProject(p,catalog){
 
 // AI and human edits share the same immutable model and validation gates.
 // A transaction binds to an exact ordered JSON snapshot, not merely a project name.
-function applyTransaction(project,transaction,catalog){
-  validateProject(project,catalog);
+function applyTransaction(project,transaction,catalog,allowFourLayer=false){
+  validateProject(project,catalog,allowFourLayer);
   check(isObject(transaction)&&transaction.version===1,"Unsupported edit transaction version");
   check(isObject(transaction.baseProject)&&JSON.stringify(transaction.baseProject)===JSON.stringify(project),"Stale or different base project");
   check(Array.isArray(transaction.edits)&&transaction.edits.length>=1&&transaction.edits.length<=128,"Transaction requires 1–128 edits");
   check(JSON.stringify(transaction).length<=2000000,"Transaction exceeds size limit");
   let next=project;
   for(let i=0;i<transaction.edits.length;i++){
-    try{next=applyEdit(next,transaction.edits[i],catalog)}
+    try{next=applyEdit(next,transaction.edits[i],catalog,allowFourLayer)}
     catch(e){throw new Error("Edit "+(i+1)+": "+e.message)}
   }
   return next;
