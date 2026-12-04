@@ -1403,6 +1403,38 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 with page.expect_download() as removed_download:
                     page.locator("#native-four-layer-save").click()
                 assert json.loads(Path(removed_download.value.path()).read_text()) == updated
+                # Metadata edits are atomic and preserve routed geometry.
+                page.locator("#native-four-layer-name").fill("Renamed native")
+                page.locator("#native-four-layer-board-width").fill("1")
+                page.locator("#native-four-layer-properties").click()
+                with page.expect_download() as invalid_resize:
+                    page.locator("#native-four-layer-save").click()
+                assert json.loads(Path(invalid_resize.value.path()).read_text()) == updated
+                page.locator("#native-four-layer-board-width").fill(str(updated["board"]["width"] + 2))
+                page.locator("#native-four-layer-properties").click()
+                with page.expect_download() as resized:
+                    page.locator("#native-four-layer-save").click()
+                resized_project = json.loads(Path(resized.value.path()).read_text())
+                assert resized_project["name"] == "Renamed native"
+                assert resized_project["board"]["width"] == updated["board"]["width"] + 2
+                assert resized_project["board"]["copperLayerCount"] == 4
+                assert resized_project["routes"] == updated["routes"]
+                original_net = updated["routes"][0]["net"]
+                page.locator("#native-four-layer-net").select_option(original_net)
+                page.locator("#native-four-layer-net-name").fill("NativeSignal")
+                page.locator("#native-four-layer-rename-net").click()
+                page.locator("#native-four-layer-net-name").fill("SpareNet")
+                page.locator("#native-four-layer-add-net").click()
+                page.locator("#native-four-layer-pin").select_option(f'{a["ref"]}:{a["pin"]}')
+                page.locator("#native-four-layer-pin-target").select_option("SpareNet")
+                page.locator("#native-four-layer-assign-pin").click()
+                expect(page.locator("#native-four-layer-status")).to_contain_text("delete the route first")
+                with page.expect_download() as net_download:
+                    page.locator("#native-four-layer-save").click()
+                net_project = json.loads(Path(net_download.value.path()).read_text())
+                assert net_project["routes"][0] == dict(updated["routes"][0], net="NativeSignal")
+                assert {"name":"SpareNet","pins":[]} in net_project["nets"]
+                assert saved() == legacy_saved
                 page.locator("#native-four-layer-routing").check()
                 page.locator("#native-delete-T1").click()
                 expect(view.locator("[data-route-layer]")).to_have_count(0)
