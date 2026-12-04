@@ -4,6 +4,7 @@ import {validateProject,designPartSpec} from "./project-model.js";
 import {createFourLayerProject,upgradeFourLayerProject,editFourLayerProject,transactFourLayerProject,nativeFourLayerReview} from "./native-four-layer.js";
 import {routeCopper,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
 import {referenceReviewRules} from "./reference-review-board.js";
+import {createNativeDraftStore} from "./native-draft-storage.js";
 
 export function mountNativeRoutePanel(anchor,getSource,download){
   const panel=document.createElement("details");
@@ -14,19 +15,46 @@ export function mountNativeRoutePanel(anchor,getSource,download){
   function say(s){status.textContent=s}
   make("summary","ネイティブ4層設計編集（独立した設計コピー・試験版）");
   panel.prepend(panel.lastChild);
-  make("p","新規4層設計、現在の2層設計の複製、または保存したVersion 2 JSONを開きます。元の設計・自動保存は変更しません。登録部品のみ。変更後はJSONを手動保存してください。");
+  make("p","新規4層設計、現在の2層設計の複製、または保存したVersion 2 JSONを開きます。元の2層設計の保存先とは独立しています。登録部品のみ。4層の下書きを自動保存します（対応ブラウザのみ）。JSONの手動保存も利用できます。");
   let project=null,catalog=null,footprints=null;
+  const draft=createNativeDraftStore(()=>localStorage,navigator.locks);
+  const storageStatus=make("p","保存済み4層下書きは復元ボタンから開けます。");
+  storageStatus.id="native-four-layer-storage-status";storageStatus.setAttribute("role","status");
+  const storageSay=s=>{storageStatus.textContent=s};
+  function snapshot(){try{return draft.read()}catch{return undefined}}
+  function ensureIdle(){if(draft.pending)throw Error("4層下書き保存中です。保存状態を確認してください。")}
+  function allowReplace(raw){
+    ensureIdle();
+    return !(project||typeof raw==="string")||confirm("現在の4層設計・保存済み下書きを置換します。必要に応じて先にJSON保存してください。");
+  }
+  function autosave(){
+    storageSay("4層下書き保存中");
+    draft.save(project).then(()=>{
+      if(!draft.pending)storageSay("4層下書き保存済み");
+    }).catch(e=>storageSay("4層下書き未保存: "+e.message+"。JSON保存で退避してください。"));
+  }
+  button("native-four-layer-restore","保存済み4層下書きを復元",()=>{
+    try{
+      ensureIdle();const s=getSource();
+      if(s.evidence.length)throw Error("追加部品資料を含む設計は未対応");
+      const raw=draft.read();
+      if(raw===null)throw Error("保存済み4層下書きがありません");
+      if(raw.length>4*1024*1024)throw Error("JSONは4 MiB以下にしてください");
+      if(project&&!confirm("現在の4層設計を保存済み下書きで置換しますか？"))return;
+      open(JSON.parse(raw),s,raw,true);
+    }catch(e){say(e.message)}
+  });
   const create=button("native-four-layer-copy","現在の設計を4層コピー",()=>{
     try{const s=getSource();if(s.evidence.length)throw Error("追加部品資料を含む設計は未対応");
-      if(project&&!confirm("4層コピーを置換します。必要に応じて先にJSON保存してください。"))return;
-      const next=upgradeFourLayerProject(s.project,s.catalog);open(next,s);
+      const raw=snapshot();if(!allowReplace(raw))return;
+      const next=upgradeFourLayerProject(s.project,s.catalog);open(next,s,raw);
     }catch(e){say(e.message)}
   });
   button("native-four-layer-new","新規4層設計 (20 × 15 mm)",()=>{
     try{
       const s=getSource();if(s.evidence.length)throw Error("追加部品資料を含む設計は未対応");
-      if(project&&!confirm("4層コピーを置換します。必要に応じて先にJSON保存してください。"))return;
-      open(createFourLayerProject("New four-layer project",20,15),s);
+      const raw=snapshot();if(!allowReplace(raw))return;
+      open(createFourLayerProject("New four-layer project",20,15),s,raw);
     }catch(e){say(e.message)}
   });
   const fileLabel=make("label","Version 2 JSON");const file=make("input","",fileLabel);
@@ -38,11 +66,12 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     try{
       const s=getSource(),f=file.files[0];
       if(!f||f.size>4*1024*1024)throw Error("JSONは4 MiB以下にしてください");
-      if(project&&!confirm("4層コピーを置換しますか？"))return;
+      if(s.evidence.length)throw Error("追加部品資料を含む設計は未対応");
+      const raw=snapshot();if(!allowReplace(raw))return;
       const next=JSON.parse(await f.text());
       if(token!==epoch)return;
       if(next?.schemaVersion!==2)throw Error("Native schema version 2 required");
-      open(next,s);
+      open(next,s,raw);
     }catch(e){if(token===epoch)say(e.message)}
   });
   const controls=make("div","");controls.hidden=true;
@@ -162,16 +191,19 @@ export function mountNativeRoutePanel(anchor,getSource,download){
       button("native-delete-"+r.id,"削除",()=>change({type:"remove-route",id:r.id}),row);
     }
   }
-  function open(next,s){
+  function open(next,s,raw,restored=false){
+    if(next?.schemaVersion!==2||next.board?.copperLayerCount!==4)throw Error("Native schema version 2 required");
     validateProject(next,s.catalog,true);
     for(const r of next.routes??[])routeCopper(next,s.footprints,r);
+    draft.begin(raw);
     epoch++;project=next;catalog=s.catalog;footprints=s.footprints;render();say("4層設計を開きました。製造未承認。");
+    if(restored)storageSay("4層下書き復元済み");else autosave();
   }
   function change(edit){
     try{
       const next=Array.isArray(edit)?transactFourLayerProject(project,{version:1,baseProject:project,edits:edit},catalog):editFourLayerProject(project,edit,catalog);
       for(const r of next.routes??[])routeCopper(next,footprints,r);
-      project=next;epoch++;render();say((!Array.isArray(edit)&&edit.type.endsWith("-route")?"4層配線":"4層設計")+"を変更しました。JSON保存が必要です。");return true;
+      project=next;epoch++;render();say((!Array.isArray(edit)&&edit.type.endsWith("-route")?"4層配線":"4層設計")+"を変更しました。");autosave();return true;
     }catch(e){say(e.message);return false}
   }
   button("native-four-layer-save","4層設計JSON保存",()=>download("native-four-layer.json",JSON.stringify(project,null,2)+"\n"),controls);
