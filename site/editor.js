@@ -3,7 +3,7 @@ import {prepareReviewedCatalogFiles} from "./review-import-files.js";
 import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableRegisteredDraft,disableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute} from "./project-model.js";
-import {attachGraphicEditor} from "./editor-graphics.js";
+import {attachGraphicEditor,drawFourLayerPreview} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
@@ -11,7 +11,7 @@ import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc,referencePlanReviewBoard} from "./reference-drc-preview.js";
 import {assemblyReviewTables} from "./assembly-review.js";
 import {savedWorkspaceReviewBoard,savedWorkspaceReviewGeometry} from "./saved-workspace-review.js";
-import {initialFourLayerRows,fourLayerNames,fourLayerWorkspaceHash,makeFourLayerMap,remapFourLayerPaths} from "./four-layer-route.js";
+import {initialFourLayerRows,fourLayerNames,fourLayerWorkspaceHash,makeFourLayerMap,remapFourLayerPaths,fourLayerView} from "./four-layer-route.js";
 import {referenceReviewRules,normalizeReferenceMaskPaste,serializeReferenceBoard} from "./reference-review-board.js";
 const $=id=>document.getElementById(id);
 const key="pcb-workbench.native-project.v1";
@@ -756,11 +756,26 @@ function clearFourLayerPanel(){
   fourLayerEpoch++;fourLayerDraft=null;
   $("four-layer-rows").replaceChildren();
   $("four-layer-status").textContent="";
+  $("four-layer-view-select").value="all";
+  refreshFourLayerView();
   for(const id of fourLayerOutputIds)$(id).disabled=true;
 }
 function fourLayerCurrent(d){
   return d&&d===fourLayerDraft&&recoveryRaw===null&&d.before===workspaceSnapshot()&&d.base===baseCatalog&&d.fp===baseFootprints;
 }
+function refreshFourLayerView(){
+  const d=fourLayerDraft,select=$("four-layer-view-select"),svg=$("four-layer-view"),status=$("four-layer-view-status");
+  const valid=Boolean(fourLayerCurrent(d)&&d.geometry);
+  select.disabled=!valid;
+  svg.toggleAttribute("hidden",!valid);
+  svg.style.display=valid?"":"none";
+  status.textContent="";
+  if(!valid){drawFourLayerPreview(svg,null,null);return}
+  const view=fourLayerView(d.geometry,select.value);
+  drawFourLayerPreview(svg,d.g,view);
+  status.textContent=view.segmentCount+" 配線区間 / "+view.viaCount+" 貫通ビア · 参考形状";
+}
+$("four-layer-view-select").onchange=refreshFourLayerView;
 function updateFourLayerOutputs(){
   const d=fourLayerDraft,message=$("four-layer-status");
   for(const id of fourLayerOutputIds)$(id).disabled=true;
@@ -771,6 +786,7 @@ function updateFourLayerOutputs(){
     for(const id of fourLayerOutputIds)$(id).disabled=false;
     message.textContent=geometry.innerSegments+" 内部層配線区間 · 参考形状のみ、製造不可";
   }catch(e){d.map=null;d.geometry=null;message.textContent="層指定を確認: "+e.message}
+  refreshFourLayerView();
 }
 function renderFourLayerRows(d){
   const body=$("four-layer-rows");body.replaceChildren();

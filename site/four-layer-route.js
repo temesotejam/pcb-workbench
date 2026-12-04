@@ -66,3 +66,12 @@ export function makeFourLayerMap(project,paths,rows,workspaceSha256){
   const geometry=remapFourLayerPaths(project,paths,map,workspaceSha256);
   return {map,geometry};
 }
+
+// View-only filtering: through-vias remain visible on every copper layer.
+export function fourLayerView(geometry,layer="all"){
+  if(layer!=="all"&&!fourLayerNames.includes(layer))throw Error("Invalid preview copper layer");
+  const paths=geometry.paths.map(p=>({...p,segments:p.segments.filter(s=>layer==="all"||s.layer===layer)}));
+  return {paths,showTopPads:layer==="all"||layer==="top",
+    segmentCount:paths.reduce((n,p)=>n+p.segments.length,0),
+    viaCount:paths.reduce((n,p)=>n+p.vias.length,0)};
+}

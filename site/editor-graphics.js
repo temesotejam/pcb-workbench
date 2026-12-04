@@ -312,3 +312,37 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     }
   }
 }
+
+// Read-only view of the same remapped paths used by four-layer KiCad export.
+// No fabricated footprint bodies; actual top pads and through-vias only.
+export function drawFourLayerPreview(svg,g,view){
+  svg.replaceChildren();
+  if(!g||!view){svg.removeAttribute("viewBox");return}
+  const {width,height}=g.project.board;
+  const colors={top:"#db8251",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"};
+  svg.setAttribute("viewBox",[-width/2-1,-height/2-1,width+2,height+2].join(" "));
+  node("rect",{x:-width/2,y:-height/2,width,height,fill:"#16332e",stroke:"#61d1b3","stroke-width":.16},svg);
+  for(const path of view.paths){
+    for(const s of path.segments){
+      const a=modelToSvg(s.from),b=modelToSvg(s.to);
+      const line=node("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-four-layer-segment":s.layer},svg);
+      node("title",{},line,path.net+" / "+s.layer);
+    }
+  }
+  if(view.showTopPads)for(const c of g.project.components){
+    for(const p of g.parts[c.lcsc].pads){
+      const a=padPoint(c.pcb,p),attrs={fill:"#d3a552","data-four-layer-pad":c.ref+":"+p.pin};
+      const pad=p.shape==="circle"?node("circle",{...attrs,cx:a.x,cy:a.y,r:p.radius},svg):
+        node("rect",{...attrs,x:a.x-p.width/2,y:a.y-p.height/2,width:p.width,height:p.height,
+          ...(p.shape==="pill"?{rx:p.radius,ry:p.radius}:{}),
+          transform:"rotate("+(-(c.pcb.rotation+p.rotation))+" "+a.x+" "+a.y+")"},svg);
+      node("title",{},pad,c.ref+":"+p.pin+" / F.Cu");
+    }
+  }
+  for(const path of view.paths)for(const v of path.vias){
+    const a=modelToSvg(v);
+    const ring=node("circle",{cx:a.x,cy:a.y,r:v.diameter/2,fill:"#d3a552","data-four-layer-via":path.net},svg);
+    node("title",{},ring,path.net+" / through-via");
+    node("circle",{cx:a.x,cy:a.y,r:v.drill/2,fill:"#16332e"},svg);
+  }
+}
