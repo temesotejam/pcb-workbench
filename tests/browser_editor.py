@@ -1366,8 +1366,54 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     page.locator("#native-four-layer-save").click()
                 assert json.loads(Path(rejected_download.value.path()).read_text()) == updated
                 assert saved() == legacy_saved
+                # Native schematic and PCB use the same project as the routed copper.
+                schematic = page.locator("#native-four-layer-schematic")
+                page.locator("#native-four-layer-part").select_option("C17414")
+                page.locator("#native-four-layer-add-part").click()
+                new_ref = "R3" if fixture_name == "native-resistors" else "R2"
+                symbol = schematic.locator(f'[data-ref="{new_ref}"]')
+                expect(symbol).to_have_count(1)
+                symbol.press("ArrowUp")
+                symbol.press("r")
+                page.locator("#native-four-layer-routing").uncheck()
+                body = view.locator(f'[data-ref="{new_ref}"]')
+                body.press("ArrowDown")
+                body.press("r")
+                # An attached component cannot be moved or deleted.
+                view.locator(f'[data-ref="{a["ref"]}"]').press("ArrowLeft")
+                expect(page.locator("#native-four-layer-status")).to_contain_text("Delete attached routes")
+                page.locator("#native-four-layer-ref").select_option(a["ref"])
+                page.locator("#native-four-layer-remove-part").click()
+                expect(page.locator("#native-four-layer-status")).to_contain_text("delete the route first")
+                schematic.locator(f'[data-ref="{a["ref"]}"] [data-pin="{a["pin"]}"]').press("Enter")
+                symbol.locator('[data-pin="1"]').press("Enter")
+                with page.expect_download() as logical_download:
+                    page.locator("#native-four-layer-save").click()
+                logical = json.loads(Path(logical_download.value.path()).read_text())
+                new_part = next(c for c in logical["components"] if c["ref"] == new_ref)
+                assert new_part["schematic"] == {"x":0,"y":0.5,"rotation":90}
+                assert new_part["pcb"] == {"x":0,"y":-0.5,"rotation":90}
+                assert logical["routes"] == updated["routes"]
+                assert [c for c in logical["components"] if c["ref"] != new_ref] == updated["components"]
+                assert {"ref":new_ref,"pin":"1"} in logical["nets"][0]["pins"]
+                assert saved() == legacy_saved
+                page.locator("#native-four-layer-ref").select_option(new_ref)
+                page.locator("#native-four-layer-remove-part").click()
+                expect(symbol).to_have_count(0)
+                with page.expect_download() as removed_download:
+                    page.locator("#native-four-layer-save").click()
+                assert json.loads(Path(removed_download.value.path()).read_text()) == updated
+                page.locator("#native-four-layer-routing").check()
                 page.locator("#native-delete-T1").click()
                 expect(view.locator("[data-route-layer]")).to_have_count(0)
+            # Blank native project is independent of the legacy editor and its storage.
+            page.locator("#native-four-layer-new").click()
+            with page.expect_download() as blank_download:
+                page.locator("#native-four-layer-save").click()
+            blank = json.loads(Path(blank_download.value.path()).read_text())
+            assert blank["schemaVersion"] == 2 and blank["board"]["copperLayerCount"] == 4
+            assert blank["components"] == [] and blank["nets"] == []
+            assert saved() == legacy_saved
             assert not errors, errors
             context.close()
             browser.close()
