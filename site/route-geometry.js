@@ -59,7 +59,7 @@ export function routeCopper(project,footprints,route){
 
 // A partial draft may end on bottom; the cursor is not a committed via.
 export function routeDraftCopper(draft,cursor){
-  return copperPath([draft.start,...draft.waypoints,...(cursor?[{x:cursor.x,y:cursor.y}]:[])],draft.width);
+  return copperPath([draft.start,...draft.waypoints,...(cursor?[{x:cursor.x,y:cursor.y}]:[])],draft.width,draft.fourLayer===true);
 }
 
 export function parseWaypoints(value){
@@ -79,7 +79,7 @@ export function beginRouteDraft(project,footprints,from,width){
   if(!net)throw new Error("Pad is not assigned to a logical net");
   const start=routeEndpoint(project,footprints,from);
   checkPoint(project,start,width);
-  return {from:{ref:from.ref,pin:from.pin},net:net.name,width,start,waypoints:[]};
+  return {from:{ref:from.ref,pin:from.pin},net:net.name,width,start,waypoints:[],...(project.schemaVersion===2?{fourLayer:true}:{})};
 }
 export function snapRoutePoint(svgPoint,step=.25){
   if(!Number.isFinite(svgPoint.x)||!Number.isFinite(svgPoint.y)||!Number.isFinite(step)||step<=0)throw new Error("Invalid route coordinate");
@@ -91,7 +91,13 @@ export function appendRouteWaypoint(project,draft,svgPoint,via=undefined){
   checkPoint(project,point,draft.width);
   if(via!==undefined){
     checkVia(project,point,via,draft.width);
-    point.via={diameter:via.diameter,drill:via.drill};
+    const explicit=project.schemaVersion===2&&project.board.copperLayerCount===4;
+    if(explicit!==Boolean(draft.fourLayer))throw Error("Draft stack changed");
+    if(explicit){
+      const {layer}=routeDraftCopper(draft);
+      if(!["top","inner1","inner2","bottom"].includes(via.toLayer)||via.toLayer===layer)throw Error("Invalid explicit through-via destination");
+    }else if(via.toLayer!==undefined)throw Error("Explicit via layer requires schema version 2");
+    point.via={diameter:via.diameter,drill:via.drill,...(explicit?{toLayer:via.toLayer}:{})};
   }
   if(samePoint(point,draft.waypoints.at(-1)??draft.start))throw new Error("Repeated route waypoint");
   if(draft.waypoints.length>=100)throw new Error("Too many route waypoints");
