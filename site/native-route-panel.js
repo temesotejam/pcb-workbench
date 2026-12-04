@@ -1,7 +1,7 @@
 // Detached native schema-v2 routing editor. Never writes the v1 project or storage.
 import {attachGraphicEditor} from "./editor-graphics.js";
-import {validateProject} from "./project-model.js";
-import {upgradeFourLayerProject,editFourLayerProject,nativeFourLayerReview} from "./native-four-layer.js";
+import {validateProject,designPartSpec} from "./project-model.js";
+import {createFourLayerProject,upgradeFourLayerProject,editFourLayerProject,nativeFourLayerReview} from "./native-four-layer.js";
 import {routeCopper,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
 import {referenceReviewRules} from "./reference-review-board.js";
 
@@ -12,14 +12,21 @@ export function mountNativeRoutePanel(anchor,getSource,download){
   const button=(id,text,fn,parent=panel)=>{const b=make("button",text,parent);b.type="button";b.id=id;b.onclick=fn;return b};
   const status=make("p","");status.id="native-four-layer-status";status.setAttribute("role","status");
   function say(s){status.textContent=s}
-  make("summary","ネイティブ4層配線編集（独立した設計コピー・試験版）");
+  make("summary","ネイティブ4層設計編集（独立した設計コピー・試験版）");
   panel.prepend(panel.lastChild);
-  make("p","現在の2層設計を複製、または保存したVersion 2 JSONを開きます。元の設計・自動保存は変更しません。登録部品のみ。変更後はJSONを手動保存してください。");
+  make("p","新規4層設計、現在の2層設計の複製、または保存したVersion 2 JSONを開きます。元の設計・自動保存は変更しません。登録部品のみ。変更後はJSONを手動保存してください。");
   let project=null,catalog=null,footprints=null;
   const create=button("native-four-layer-copy","現在の設計を4層コピー",()=>{
     try{const s=getSource();if(s.evidence.length)throw Error("追加部品資料を含む設計は未対応");
       if(project&&!confirm("4層コピーを置換します。必要に応じて先にJSON保存してください。"))return;
       const next=upgradeFourLayerProject(s.project,s.catalog);open(next,s);
+    }catch(e){say(e.message)}
+  });
+  button("native-four-layer-new","新規4層設計 (20 × 15 mm)",()=>{
+    try{
+      const s=getSource();if(s.evidence.length)throw Error("追加部品資料を含む設計は未対応");
+      if(project&&!confirm("4層コピーを置換します。必要に応じて先にJSON保存してください。"))return;
+      open(createFourLayerProject("New four-layer project",20,15),s);
     }catch(e){say(e.message)}
   });
   const fileLabel=make("label","Version 2 JSON");const file=make("input","",fileLabel);
@@ -43,6 +50,17 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     const l=make("label",label,controls),e=make("input","",l);e.id=id;e.type=type;e.value=value;
     if(type==="number"){e.min=min;e.max=max;e.step="any"}return e;
   }
+  make("h3","回路図・部品",controls);
+  const partLabel=make("label","登録部品",controls),part=make("select","",partLabel);part.id="native-four-layer-part";
+  button("native-four-layer-add-part","部品追加",()=>change({type:"add-component",lcsc:part.value}),controls);
+  const refLabel=make("label","部品参照番号",controls),ref=make("select","",refLabel);ref.id="native-four-layer-ref";
+  const removePart=button("native-four-layer-remove-part","部品削除",()=>change({type:"remove-component",ref:ref.value}),controls);
+  const schematic=document.createElementNS("http://www.w3.org/2000/svg","svg");schematic.id="native-four-layer-schematic";schematic.setAttribute("tabindex","0");schematic.setAttribute("aria-label","ネイティブ4層回路図");schematic.style.width="100%";schematic.style.height="240px";controls.append(schematic);
+  make("p","記号の移動・回転、2つのピン選択による論理ネット編集。PCBの部品位置は配線モードを解除して変更できます。接続済み配線を壊す変更は拒否します。",controls);
+  const renderSchematic=attachGraphicEditor(schematic,"schematic",change,say);
+  const routingMode=input("PCB配線モード","native-four-layer-routing","checkbox","on");
+  routingMode.checked=true;
+  routingMode.onchange=()=>{render();say(routingMode.checked?"PCB配線モード":"PCB部品配置モード")};
   const width=input("配線幅 mm","native-four-layer-width","number",".25",".05","5");
   const diameter=input("ビア外径 mm","native-four-layer-diameter","number",".8",".2","5");
   const drill=input("穴径 mm","native-four-layer-drill","number",".4",".1","4.9");
@@ -55,13 +73,23 @@ export function mountNativeRoutePanel(anchor,getSource,download){
   make("p","実パッドから開始、基板クリックで経由点、Shift+クリックまたはビア指定で選択層へ移動します。表面に戻り同じネットの実パッドで確定。Escで取消、Backspaceで前の点へ。橙/緑/紫/青は各銅箔層。",controls);
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.id="native-four-layer-pcb";svg.setAttribute("tabindex","0");svg.setAttribute("aria-label","ネイティブ4層PCB");svg.style.width="100%";svg.style.height="280px";controls.append(svg);
   const routes=make("div","",controls);routes.id="native-four-layer-routes";
-  const renderGraphic=attachGraphicEditor(svg,"pcb",()=>{},say,{
-    enabled:()=>Boolean(project),width:()=>width.valueAsNumber,viaEnabled:()=>via.checked,
+  const renderGraphic=attachGraphicEditor(svg,"pcb",change,say,{
+    enabled:()=>Boolean(project)&&routingMode.checked,width:()=>width.valueAsNumber,viaEnabled:()=>via.checked,
     viaDimensions:()=>({diameter:diameter.valueAsNumber,drill:drill.valueAsNumber,toLayer:dest.value}),
     clearVia:()=>{via.checked=false},commit:edit=>change(edit)
   });
   function render(){
-    controls.hidden=false;renderGraphic(project,catalog,footprints);routes.replaceChildren();
+    controls.hidden=false;
+    const oldPart=part.value,oldRef=ref.value;
+    part.replaceChildren();ref.replaceChildren();
+    for(const p of catalog.parts.filter(p=>designPartSpec(p))){
+      const option=make("option",p.lcsc+" "+p.value,part);option.value=p.lcsc;
+    }
+    if([...part.options].some(o=>o.value===oldPart))part.value=oldPart;
+    for(const c of project.components){const option=make("option",c.ref,ref);option.value=c.ref}
+    if([...ref.options].some(o=>o.value===oldRef))ref.value=oldRef;
+    removePart.disabled=!project.components.length;
+    renderSchematic(project,catalog,footprints);renderGraphic(project,catalog,footprints);routes.replaceChildren();
     for(const r of project.routes??[]){
       const row=make("div",r.id+" / "+r.net+" / "+r.waypoints.filter(p=>p.via).map(p=>p.via.toLayer).join(" → "),routes);
       const form=make("details","",row);
@@ -86,7 +114,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     try{
       const next=editFourLayerProject(project,edit,catalog);
       for(const r of next.routes??[])routeCopper(next,footprints,r);
-      project=next;epoch++;render();say("4層配線を変更しました。JSON保存が必要です。");return true;
+      project=next;epoch++;render();say((edit.type.endsWith("-route")?"4層配線":"4層設計")+"を変更しました。JSON保存が必要です。");return true;
     }catch(e){say(e.message);return false}
   }
   button("native-four-layer-save","4層設計JSON保存",()=>download("native-four-layer.json",JSON.stringify(project,null,2)+"\n"),controls);
