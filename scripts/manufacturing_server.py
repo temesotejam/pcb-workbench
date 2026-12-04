@@ -416,6 +416,10 @@ def native_four_layer_plots(source):
                 or set(report["bottomCopperParity"]) != {"tracks", "viaFlashes"}
                 or any(type(v) is not int or v < 0 for v in report["bottomCopperParity"].values())
                 or report["bottomCopperParity"]["viaFlashes"] != report.get("drillParity", {}).get("platedViaHoles")
+                or not isinstance(report.get("topCopperParity"), dict)
+                or set(report["topCopperParity"]) != {"tracks", "viaFlashes", "padFlashes"}
+                or any(type(v) is not int or v < 0 for v in report["topCopperParity"].values())
+                or report["topCopperParity"]["viaFlashes"] != report.get("drillParity", {}).get("platedViaHoles")
                 or not isinstance(report.get("outlineParity"), dict)
                 or report["outlineParity"].get("segments") != 4):
             raise Rejected("Unexpected four-layer review manifest")
