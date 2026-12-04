@@ -11,7 +11,7 @@ import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc,referencePlanReviewBoard} from "./reference-drc-preview.js";
 import {assemblyReviewTables} from "./assembly-review.js";
 import {savedWorkspaceReviewBoard,savedWorkspaceReviewGeometry} from "./saved-workspace-review.js";
-import {initialFourLayerRows,fourLayerNames,fourLayerWorkspaceHash,makeFourLayerMap,remapFourLayerPaths,fourLayerView} from "./four-layer-route.js";
+import {initialFourLayerRows,fourLayerNames,fourLayerWorkspaceHash,makeFourLayerMap,remapFourLayerPaths,fourLayerView,makeFourLayerBundle,inspectFourLayerBundle} from "./four-layer-route.js";
 import {referenceReviewRules,normalizeReferenceMaskPaste,serializeReferenceBoard} from "./reference-review-board.js";
 const $=id=>document.getElementById(id);
 const key="pcb-workbench.native-project.v1";
@@ -751,7 +751,7 @@ function downloadSavedReviewText(name,text){
 }
 
 let fourLayerDraft=null,fourLayerEpoch=0;
-const fourLayerOutputIds=["four-layer-map-export","four-layer-board-export","four-layer-rules-export"];
+const fourLayerOutputIds=["four-layer-map-export","four-layer-bundle-export","four-layer-board-export","four-layer-rules-export"];
 function clearFourLayerPanel(){
   fourLayerEpoch++;fourLayerDraft=null;
   $("four-layer-rows").replaceChildren();
@@ -784,7 +784,7 @@ function updateFourLayerOutputs(){
     const {map,geometry}=makeFourLayerMap(d.g.project,d.g.paths,d.rows,d.hash);
     d.map=map;d.geometry=geometry;
     for(const id of fourLayerOutputIds)$(id).disabled=false;
-    message.textContent=geometry.innerSegments+" 内部層配線区間 · 参考形状のみ、製造不可";
+    message.textContent=(d.detached?"独立ワークスペース: "+d.g.project.name+" · ":"")+geometry.innerSegments+" 内部層配線区間 · 参考形状のみ、製造不可";
   }catch(e){d.map=null;d.geometry=null;message.textContent="層指定を確認: "+e.message}
   refreshFourLayerView();
 }
@@ -806,23 +806,24 @@ function renderFourLayerRows(d){
   }
   updateFourLayerOutputs();
 }
-async function prepareFourLayer(load){
+async function prepareFourLayer(load,detached=false){
   clearFourLayerPanel();
   const epoch=fourLayerEpoch,message=$("four-layer-status");
   if(!project||!baseCatalog||recoveryRaw!==null){message.textContent="有効な設計を開いてください";return}
   const before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints;
   const current=()=>epoch===fourLayerEpoch&&before===workspaceSnapshot()&&base===baseCatalog&&fp===baseFootprints&&recoveryRaw===null;
   try{
-    const doc=JSON.parse(before);
-    let imported;
+    let doc=JSON.parse(before),imported,bundle;
     if(load){
-      const file=$("four-layer-import").files[0];
-      if(!file||file.size>4*1024*1024)throw Error("4 MiB以下の層指定JSONを選択してください");
+      const file=$(detached?"four-layer-bundle-import":"four-layer-import").files[0];
+      if(!file||file.size>4*1024*1024)throw Error("4 MiB以下のJSONを選択してください");
       imported=JSON.parse(await file.text());
+      if(detached){bundle=imported;doc=bundle?.workspace;if(!doc)throw Error("4層ワークスペースが必要です")}
     }
     const importer=doc.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
-    const hash=await fourLayerWorkspaceHash(doc);
+    const [hash,catalogHash,footprintsHash]=await Promise.all([doc,base,fp??null].map(v=>fourLayerWorkspaceHash(v)));
     if(!current())return;
+    if(detached)imported=inspectFourLayerBundle(bundle,hash,catalogHash,footprintsHash).routeMap;
     const g=savedWorkspaceReviewGeometry(base,doc,fp,importer);
     if(!g.vias)throw Error("通常の設計で貫通ビア付き配線を先に作成してください");
     const rows=initialFourLayerRows(g.project);
@@ -831,15 +832,18 @@ async function prepareFourLayer(load){
       const claims=new Map(imported.routes.map(r=>[r.id,r.toLayers]));
       for(const row of rows)row.toLayers=[...claims.get(row.id)];
     }
-    fourLayerDraft={before,base,fp,g,hash,rows};
+    fourLayerDraft={before,base,fp,g,hash,rows,doc,catalogHash,footprintsHash,detached};
     renderFourLayerRows(fourLayerDraft);
   }catch(e){if(current())message.textContent="層指定を開始できません: "+e.message}
 }
 $("four-layer-start").onclick=()=>prepareFourLayer(false);
 $("four-layer-load").onclick=()=>prepareFourLayer(true);
 $("four-layer-import").onchange=clearFourLayerPanel;
+$("four-layer-bundle-import").onchange=clearFourLayerPanel;
+$("four-layer-bundle-load").onclick=()=>prepareFourLayer(true,true);
 for(const [id,name,produce] of [
   ["four-layer-map-export","route-map.json",d=>JSON.stringify(d.map,null,2)+"\n"],
+  ["four-layer-bundle-export","pcb-workbench-four-layer-workspace.json",d=>JSON.stringify(makeFourLayerBundle(d.doc,d.map,d.hash,d.catalogHash,d.footprintsHash),null,2)+"\n"],
   ["four-layer-board-export","reference-4layer.kicad_pcb",d=>serializeReferenceBoard(d.g.project,d.g.parts,d.geometry,undefined,4)],
   ["four-layer-rules-export","reference-4layer.kicad_dru",()=>referenceReviewRules]
 ]){
@@ -1111,6 +1115,7 @@ $("import").onchange=async e=>{
     const before=workspaceSnapshot(),raw=await file.text();
     if(epoch!==importEpoch)return;
     const data=JSON.parse(raw);
+    if(data?.format==="pcbwb-four-layer-workspace")throw Error("4層ワークスペースは4層配線パネルから開いてください（2層への自動変換なし）");
     const logical=data?.format==="pcbwb-logical-netlist";
     const migration=needsRegisteredWorkspaceMigration(baseCatalog,data);
     const next=migration?migrateRegisteredWorkspace(baseCatalog,data,(await import("./browser-reviewed-part-import.js")).importReviewedPart,baseFootprints):
