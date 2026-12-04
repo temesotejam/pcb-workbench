@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .drill_audit import audit_manual_via_drills
-from .inner_copper_audit import audit_inner_copper
+from .inner_copper_audit import audit_inner_copper, audit_bottom_copper
 from .outline_audit import audit_rectangular_outline
 from .probe_copper_plot import audit_four_layer_review_plots, sha
 
@@ -93,6 +93,7 @@ def plot_reference(source, output):
         drills = audit_manual_via_drills(paths, vias, copper_layers=4)
         board_text = copied.read_text(encoding='utf8')
         inner_copper = audit_inner_copper(board_text, plot, layers)
+        bottom_copper = audit_bottom_copper(board_text, plot, layers)
         outline = audit_rectangular_outline(board_text, (plot / layers['Edge.Cuts']['file']).read_text(encoding='ascii'))
         if (sha(copied) != before[board.name] or sha(work / rules.name) != before[rules.name]
                 or any(sha(p) != before[p.name] for p in inputs)):
@@ -100,7 +101,7 @@ def plot_reference(source, output):
         report = {"scope": "four-layer copper and through-via review only",
                   "inputSha256": before, "drcSha256": sha(drc),
                   "layers": layers, "drillParity": drills, "innerCopperParity": inner_copper,
-                  "outlineParity": outline,
+                  "outlineParity": outline, "bottomCopperParity": bottom_copper,
                   "files": {p.name: sha(p) for p in paths},
                   "assemblyVerified": False, "stackupQualified": False, "orderReady": False}
         (stage / "manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")

@@ -52,7 +52,7 @@ class NativeFourLayerPlotTest(unittest.TestCase):
     def plot_files(self, dest, functions=None, drill=DRILL):
         for suffix, function in (FUNCTIONS if functions is None else functions).items():
             body = ("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\n%ADD10C,0.8*%\nD10*\n"
-                    "X98000000Y-102000000D03*\n") if suffix in ("g1", "g2") else ""
+                    "X98000000Y-102000000D03*\n") if suffix in ("g1", "g2", "gbl") else ""
             if suffix == "gm1":
                 body = ("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\n%ADD10C,0.05*%\nD10*\n"
                         "X90000000Y-92500000D02*\nX110000000Y-92500000D01*\n"
@@ -81,6 +81,7 @@ class NativeFourLayerPlotTest(unittest.TestCase):
         self.assertEqual(set(report["layers"]), set(LAYERS + ["Edge.Cuts"]))
         self.assertEqual(report["drillParity"]["platedViaHoles"], 1)
         self.assertEqual(report["innerCopperParity"], {k: {"tracks": 0, "viaFlashes": 1} for k in ("In1.Cu", "In2.Cu")})
+        self.assertEqual(report["bottomCopperParity"], {"tracks": 0, "viaFlashes": 1})
         self.assertEqual(report["outlineParity"], {"segments": 4, "widthMm": "20", "heightMm": "15.0"})
         self.assertFalse(report["orderReady"])
         self.assertEqual(before, {p.name: sha(p) for p in self.source.iterdir()})
@@ -97,6 +98,19 @@ class NativeFourLayerPlotTest(unittest.TestCase):
             def altered(dest, functions=None, drill=DRILL):
                 original(dest, functions, drill)
                 path = dest / "board.gm1"
+                path.write_text(path.read_text().replace(old, new))
+            with self.subTest(old=old), patch.object(self, "plot_files", side_effect=altered), self.assertRaises(ValueError):
+                self.execute()
+            self.assertFalse(self.output.exists())
+
+    def test_bad_bottom(self):
+        original = self.plot_files
+        for old, new in [("X98000000Y-102000000D03*", ""),
+                         ("0.8*%", "0.9*%"),
+                         ("M02*", "X98000000Y-102000000D03*\nM02*")]:
+            def altered(dest, functions=None, drill=DRILL):
+                original(dest, functions, drill)
+                path = dest / "board.gbl"
                 path.write_text(path.read_text().replace(old, new))
             with self.subTest(old=old), patch.object(self, "plot_files", side_effect=altered), self.assertRaises(ValueError):
                 self.execute()
