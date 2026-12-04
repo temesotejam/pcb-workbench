@@ -60,6 +60,10 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: node tests/reference-route-kicad.mjs
+      - name: Independently check native schema-v2 four-layer routes
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: node tests/native-four-layer-kicad.mjs
       - name: Independently verify and generate draft JLCPCB files
         env:
           QT_QPA_PLATFORM: offscreen
