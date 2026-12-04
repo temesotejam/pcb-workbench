@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {remapFourLayerPaths} from "../site/four-layer-route.js";
+import {remapFourLayerPaths,initialFourLayerRows,fourLayerWorkspaceHash,makeFourLayerMap} from "../site/four-layer-route.js";
+import {createHash,webcrypto} from "node:crypto";
 import {serializeReferenceBoard} from "../site/reference-review-board.js";
 
 const hash="a".repeat(64);
@@ -43,4 +44,22 @@ test("four-layer KiCad serialization is explicit; two-layer serializer rejects i
     assert.throws(()=>serializeReferenceBoard(project,{},r),/Unsupported review copper layer/);
   }
   assert.throws(()=>serializeReferenceBoard(project,{}, {paths},undefined,3),/Unsupported review copper stack/);
+});
+
+test("browser map rows and SHA-256 are compatible with the CLI",async()=>{
+  const before=JSON.stringify({project,paths});
+  const rows=initialFourLayerRows(project);
+  assert.deepEqual(rows,[{id:"T1",toLayers:["bottom","top"]}]);
+  const expected=createHash("sha256").update(JSON.stringify(project)).digest("hex");
+  assert.equal(await fourLayerWorkspaceHash(project,webcrypto),expected);
+  assert.throws(()=>makeFourLayerMap(project,paths,rows,expected),/inner-layer segment/);
+  rows[0].toLayers[0]="inner2";
+  const {map,geometry}=makeFourLayerMap(project,paths,rows,expected);
+  assert.equal(map.workspaceSha256,expected);
+  assert.deepEqual(geometry.paths[0].segments.map(s=>s.layer),["top","inner2","inner2","top"]);
+  assert.deepEqual(remapFourLayerPaths(project,paths,JSON.parse(JSON.stringify(map)),expected),geometry);
+  rows[0].toLayers[0]="inner1";
+  assert.equal(map.routes[0].toLayers[0],"inner2");
+  assert.throws(()=>remapFourLayerPaths(project,paths,map,"0".repeat(64)),/stale/);
+  assert.equal(JSON.stringify({project,paths}),before);
 });
