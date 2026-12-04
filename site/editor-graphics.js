@@ -4,6 +4,8 @@ import {padPoint,pcbPadLinks,completePinPads} from "./footprint-preview.js";
 import {routeCopper,beginRouteDraft,appendRouteWaypoint,finishRouteDraft,snapRoutePoint,routeDraftCopper} from "./route-geometry.js";
 import {designPartSpec,canEditDraftRoute} from "./project-model.js";
 const NS="http://www.w3.org/2000/svg";
+const routeColors={top:"#db8251",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"};
+const routeNames={top:"F.Cu",inner1:"In1.Cu",inner2:"In2.Cu",bottom:"B.Cu"};
 function node(tag,attrs,parent,content){
   const e=document.createElementNS(NS,tag);
   for(const [key,value] of Object.entries(attrs))e.setAttribute(key,String(value));
@@ -104,7 +106,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     const copper=routeDraftCopper(draft,cursor);
     for(const s of copper.segments){
       const a=modelToSvg(s.from),b=modelToSvg(s.to);
-      node("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:s.layer==="top"?"#ffd166":"#75a7f5","stroke-width":s.width,"stroke-dasharray":".5 .25","stroke-linecap":"round"},overlay);
+      node("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:s.layer==="top"?"#ffd166":routeColors[s.layer],"data-draft-layer":s.layer,"stroke-width":s.width,"stroke-dasharray":".5 .25","stroke-linecap":"round"},overlay);
     }
     for(const p of [draft.start,...draft.waypoints].filter(p=>!p.via)){
       const q=modelToSvg(p);node("circle",{cx:q.x,cy:q.y,r:Math.max(.18,draft.width/2),fill:"#fff0aa"},overlay);
@@ -117,7 +119,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
   }
   function draftStatus(){
     const {layer}=routeDraftCopper(draft);
-    onStatus("経由点 "+draft.waypoints.length+" 個 · "+(layer==="top"?"表面 F.Cu（同一ネットのパッドで確定）":"裏面 B.Cu（ビアで表面へ戻ってから確定）")+" · Backspaceで最後の点を取消");
+    onStatus("経由点 "+draft.waypoints.length+" 個 · "+(layer==="top"?"表面 F.Cu（同一ネットのパッドで確定）":routeNames[layer]+"（ビアで表面へ戻ってから確定）")+" · Backspaceで最後の点を取消");
   }
   function choosePad(element){
     const pin={ref:element.closest("[data-ref]").dataset.ref,pin:element.dataset.pad};
@@ -272,7 +274,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
           const copper=routeCopper(project,footprints,route);
           for(const s of copper.segments){
             const a=modelToSvg(s.from),b=modelToSvg(s.to);
-            const line=node("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:s.layer==="top"?"#db8251":"#75a7f5","stroke-width":s.width,"stroke-linecap":"round","pointer-events":"none"},svg);
+            const line=node("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:routeColors[s.layer],"data-route-layer":s.layer,"stroke-width":s.width,"stroke-linecap":"round","pointer-events":"none"},svg);
             node("title",{},line,route.id+" / "+route.net+" / draft "+s.layer+" copper");
           }
           for(const via of copper.vias){
