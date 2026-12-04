@@ -1,0 +1,127 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts.native_four_layer_plot import plot_reference, LAYERS
+from scripts.probe_copper_plot import sha, audit_four_layer_review_plots, audit_fabrication_plot_files
+from scripts.drill_audit import parse_via_drills
+
+
+FUNCTIONS = {"gtl": "Copper,L1,Top", "g1": "Copper,L2,Inr",
+             "g2": "Copper,L3,Inr", "gbl": "Copper,L4,Bot", "gm1": "Profile,NP"}
+DRILL = """M48
+; FORMAT={-:-/ absolute / metric / decimal}
+; #@! TF.FileFunction,MixedPlating,1,4
+FMAT,2
+METRIC
+; #@! TA.AperFunction,Plated,PTH,ViaDrill
+T1C0.4
+%
+G90
+G05
+T1
+X98.000Y-102.000
+M30
+"""
+
+
+class NativeFourLayerPlotTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.source = self.root / "source"
+        self.source.mkdir()
+        self.board = self.source / "reference-4layer.kicad_pcb"
+        self.rules = self.source / "reference-4layer.kicad_dru"
+        self.board.write_text("synthetic board")
+        self.rules.write_text("synthetic rules")
+        self.manifest = self.source / "review-manifest.json"
+        self.manifest.write_text(json.dumps({
+            "format": "pcbwb-native-four-layer-review-export", "version": 1,
+            "scope": "review-only", "copperLayers": LAYERS, "orderReady": False,
+            "boardSha256": sha(self.board), "rulesSha256": sha(self.rules),
+            "vias": 1, "expectedViaDrills": [{"x": -2, "y": -2, "drill": .4}],
+        }))
+        self.output = self.root / "output"
+
+    def plot_files(self, dest, functions=None, drill=DRILL):
+        for suffix, function in (FUNCTIONS if functions is None else functions).items():
+            (dest / ("board." + suffix)).write_text(f"%TF.FileFunction,{function}*%\nM02*\n")
+        (dest / "board.drl").write_text(drill)
+
+    def execute(self, *, functions=None, drill=DRILL, findings=None, unconnected=None):
+        def mock_run(args, **kwargs):
+            target = Path(args[args.index("-o") + 1])
+            if args[2] == "drc":
+                target.write_text(json.dumps({"violations": findings or [],
+                                              "unconnected_items": unconnected or []}))
+            elif args[3] == "gerbers":
+                self.assertEqual(args[args.index("--layers") + 1], ",".join(LAYERS + ["Edge.Cuts"]))
+                self.plot_files(target, functions, drill)
+            elif args[3] != "drill":
+                self.fail(str(args))
+        with patch("scripts.native_four_layer_plot.subprocess.run", side_effect=mock_run):
+            return plot_reference(self.source, self.output)
+
+    def test_success_and_no_overwrite(self):
+        before = {p.name: sha(p) for p in self.source.iterdir()}
+        report = self.execute()
+        self.assertEqual(set(report["layers"]), set(LAYERS + ["Edge.Cuts"]))
+        self.assertEqual(report["drillParity"]["platedViaHoles"], 1)
+        self.assertFalse(report["orderReady"])
+        self.assertEqual(before, {p.name: sha(p) for p in self.source.iterdir()})
+        self.assertTrue((self.output / "DO_NOT_ORDER.txt").exists())
+        with self.assertRaises(ValueError):
+            self.execute()
+
+    def test_bad_layers(self):
+        cases = [
+            {k: v for k, v in FUNCTIONS.items() if k != "g1"},
+            {**FUNCTIONS, "g1": FUNCTIONS["g2"], "g2": FUNCTIONS["g1"]},
+            {**FUNCTIONS, "gbl": "Copper,L2,Bot"},
+            {**FUNCTIONS, "gbr": FUNCTIONS["g1"]},
+        ]
+        for functions in cases:
+            with self.subTest(functions=functions), self.assertRaises(ValueError):
+                self.execute(functions=functions)
+            self.assertFalse(self.output.exists())
+
+    def test_bad_drill(self):
+        for drill in [DRILL.replace("1,4", "1,2"),
+                      DRILL.replace("X98.000", "X98.001"),
+                      DRILL.replace("T1C0.4", "T1C0.5"),
+                      DRILL.replace("ViaDrill", "ComponentDrill"),
+                      DRILL.replace("M30", "")]:
+            with self.subTest(drill=drill), self.assertRaises(ValueError):
+                self.execute(drill=drill)
+            self.assertFalse(self.output.exists())
+
+    def test_blocking_drc(self):
+        for findings in [[{"severity": "error", "type": "other"}],
+                         [{"severity": "warning", "type": "clearance"}],
+                         [{"type": "other"}]]:
+            with self.subTest(findings=findings), self.assertRaises(ValueError):
+                self.execute(findings=findings)
+            self.assertFalse(self.output.exists())
+        with self.assertRaises(ValueError):
+            self.execute(unconnected=[{}])
+        self.assertFalse(self.output.exists())
+
+    def test_hash_mismatch(self):
+        self.board.write_text("changed")
+        with self.assertRaises(ValueError):
+            self.execute()
+        self.assertFalse(self.output.exists())
+
+    def test_legacy_default_still_two_layers(self):
+        with self.assertRaises(ValueError):
+            parse_via_drills(DRILL)
+        self.assertEqual(sum(parse_via_drills(DRILL.replace("1,4", "1,2")).values()), 1)
+        self.plot_files(self.root)
+        paths = sorted(p for p in self.root.iterdir() if p.is_file())
+        self.assertEqual(len(audit_four_layer_review_plots(paths)), 5)
+        with self.assertRaises(ValueError):
+            audit_fabrication_plot_files(paths, LAYERS + ["Edge.Cuts"])

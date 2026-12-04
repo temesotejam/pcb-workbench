@@ -12,7 +12,7 @@ try{
   if(!cp||!wp||!out||extra.length)throw Error("Usage: node scripts/workspace-native-four-layer-export.mjs CATALOG.json WORKSPACE.json NEW_DIRECTORY [FOOTPRINTS.json]");
   const base=readJson(cp),doc=readJson(wp),footprints=fp?readJson(fp):undefined;
   const g=nativeFourLayerReview(base,doc,footprints,importReviewedPart);
-  const manifest={format:"pcbwb-native-four-layer-review-export",version:1,scope:"review-only",workspaceSha256:sha(JSON.stringify(doc)),catalogSha256:sha(JSON.stringify(base)),footprintsSha256:sha(JSON.stringify(footprints??null)),boardSha256:sha(g.source),rulesSha256:sha(referenceReviewRules),copperLayers:["F.Cu","In1.Cu","In2.Cu","B.Cu"],routes:g.routes,segments:g.segments,vias:g.vias,innerSegments:g.innerSegments,independentDrcExecuted:false,stackupQualified:false,orderReady:false};
+  const manifest={format:"pcbwb-native-four-layer-review-export",version:1,scope:"review-only",workspaceSha256:sha(JSON.stringify(doc)),catalogSha256:sha(JSON.stringify(base)),footprintsSha256:sha(JSON.stringify(footprints??null)),boardSha256:sha(g.source),rulesSha256:sha(referenceReviewRules),copperLayers:["F.Cu","In1.Cu","In2.Cu","B.Cu"],routes:g.routes,segments:g.segments,vias:g.vias,innerSegments:g.innerSegments,expectedViaDrills:g.paths.flatMap(p=>p.vias.map(v=>({x:v.x,y:v.y,drill:v.drill}))),independentDrcExecuted:false,stackupQualified:false,orderReady:false};
   const files=[["reference-4layer.kicad_pcb",g.source],["reference-4layer.kicad_dru",referenceReviewRules],["review-manifest.json",JSON.stringify(manifest,null,2)+"\n"]];
   if(files.some(([,data])=>Buffer.byteLength(data)>LIMIT))throw Error("Review export exceeds 4 MiB per file");
   mkdirSync(out);

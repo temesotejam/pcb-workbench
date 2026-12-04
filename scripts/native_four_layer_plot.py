@@ -1,0 +1,111 @@
+"""Plot a native four-layer reference export with fresh independent KiCad DRC.
+Review only: no schematic, stackup, mask/paste, assembly or release approval.
+"""
+import json
+import math
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from .drill_audit import audit_manual_via_drills
+from .probe_copper_plot import audit_four_layer_review_plots, sha
+
+LAYERS = ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]
+PHYSICAL = {"shorting_items", "clearance", "copper_edge_clearance",
+            "track_width", "tracks_crossing", "hole_clearance"}
+
+
+def validate_manifest(manifest):
+    if (manifest.get("format") != "pcbwb-native-four-layer-review-export"
+            or manifest.get("version") != 1 or manifest.get("scope") != "review-only"
+            or manifest.get("copperLayers") != LAYERS
+            or manifest.get("orderReady") is not False):
+        raise ValueError("Native four-layer reference manifest required")
+    vias = manifest.get("expectedViaDrills")
+    if (not isinstance(vias, list) or type(manifest.get("vias")) is not int
+            or len(vias) != manifest["vias"]):
+        raise ValueError("Missing model via expectations")
+    for via in vias:
+        if (not isinstance(via, dict) or set(via) != {"x", "y", "drill"}
+                or any(type(n) not in (int, float) or not math.isfinite(n)
+                       for n in via.values()) or via["drill"] <= 0):
+            raise ValueError("Invalid model via expectation")
+    return vias
+
+
+def check_drc(report):
+    if (not isinstance(report, dict) or not isinstance(report.get("violations"), list)
+            or not isinstance(report.get("unconnected_items"), list)):
+        raise ValueError("Incomplete independent DRC report")
+    if report["unconnected_items"] or report.get("schematic_parity"):
+        raise ValueError("Unconnected items or parity findings")
+    for finding in report["violations"]:
+        if (not isinstance(finding, dict) or finding.get("severity") != "warning"
+                or finding.get("type") in PHYSICAL):
+            raise ValueError("Blocking independent DRC finding")
+
+
+def plot_reference(source, output):
+    source, output = Path(source), Path(output)
+    if output.exists() or output.is_symlink():
+        raise ValueError("Refusing existing review output")
+    manifest_path = source / "review-manifest.json"
+    board = source / "reference-4layer.kicad_pcb"
+    rules = source / "reference-4layer.kicad_dru"
+    inputs = (manifest_path, board, rules)
+    if any(not p.is_file() or p.is_symlink() or not 0 < p.stat().st_size <= 4*1024*1024
+           for p in inputs):
+        raise ValueError("Invalid reference input file")
+    before = {p.name: sha(p) for p in inputs}
+    manifest = json.loads(manifest_path.read_text(encoding="utf8"))
+    vias = validate_manifest(manifest)
+    if before[board.name] != manifest.get("boardSha256") or before[rules.name] != manifest.get("rulesSha256"):
+        raise ValueError("Reference input hash mismatch")
+    with TemporaryDirectory(prefix=".four-layer-plot-", dir=output.parent) as tmp:
+        tmp = Path(tmp)
+        work, stage = tmp / "work", tmp / "review"
+        work.mkdir()
+        stage.mkdir()
+        copied = work / board.name
+        shutil.copyfile(board, copied)
+        shutil.copyfile(rules, work / rules.name)
+        if sha(copied) != before[board.name] or sha(work / rules.name) != before[rules.name]:
+            raise ValueError("Reference inputs changed during copy")
+        drc = stage / "drc.json"
+        plot = stage / "plots"
+        plot.mkdir()
+        def run(*args):
+            subprocess.run(["kicad-cli", "pcb", *args], check=True, timeout=120, stdout=sys.stderr)
+        run("drc", "--severity-all", "--format", "json", "-o", str(drc), str(copied))
+        check_drc(json.loads(drc.read_text(encoding="utf8")))
+        run("export", "gerbers", "--layers", ",".join(LAYERS + ["Edge.Cuts"]),
+            "-o", str(plot) + "/", str(copied))
+        run("export", "drill", "--format", "excellon", "-o", str(plot) + "/", str(copied))
+        paths = sorted(plot.iterdir())
+        if any(not p.is_file() or p.is_symlink() or not 0 < p.stat().st_size <= 32*1024*1024
+               for p in paths):
+            raise ValueError("Invalid four-layer plot file")
+        layers = audit_four_layer_review_plots(paths)
+        drills = audit_manual_via_drills(paths, vias, copper_layers=4)
+        if (sha(copied) != before[board.name] or sha(work / rules.name) != before[rules.name]
+                or any(sha(p) != before[p.name] for p in inputs)):
+            raise ValueError("Reference inputs changed during plotting")
+        report = {"scope": "four-layer copper and through-via review only",
+                  "inputSha256": before, "drcSha256": sha(drc),
+                  "layers": layers, "drillParity": drills,
+                  "files": {p.name: sha(p) for p in paths},
+                  "assemblyVerified": False, "stackupQualified": False, "orderReady": False}
+        (stage / "manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")
+        (stage / "DO_NOT_ORDER.txt").write_text("REVIEW ONLY. No stackup, ERC, mask/paste or assembly approval.\n", encoding="utf8")
+        if output.exists() or output.is_symlink():
+            raise ValueError("Refusing existing review output")
+        stage.rename(output)
+    return report
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("Usage: python3 -m scripts.native_four_layer_plot REFERENCE_DIR NEW_OUTPUT_DIR")
+    print(json.dumps(plot_reference(sys.argv[1], sys.argv[2]), indent=2))
