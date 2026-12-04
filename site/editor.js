@@ -10,8 +10,9 @@ import {inspectDraftClearance} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision} from "./reference-route-preview.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc,referencePlanReviewBoard} from "./reference-drc-preview.js";
 import {assemblyReviewTables} from "./assembly-review.js";
-import {savedWorkspaceReviewBoard} from "./saved-workspace-review.js";
-import {referenceReviewRules,normalizeReferenceMaskPaste} from "./reference-review-board.js";
+import {savedWorkspaceReviewBoard,savedWorkspaceReviewGeometry} from "./saved-workspace-review.js";
+import {initialFourLayerRows,fourLayerNames,fourLayerWorkspaceHash,makeFourLayerMap,remapFourLayerPaths} from "./four-layer-route.js";
+import {referenceReviewRules,normalizeReferenceMaskPaste,serializeReferenceBoard} from "./reference-review-board.js";
 const $=id=>document.getElementById(id);
 const key="pcb-workbench.native-project.v1";
 let catalog,project,footprints,baseCatalog,baseFootprints,evidence=[],recoveryRaw=null,pendingTransaction=null;
@@ -43,6 +44,7 @@ function setProject(next,message){
   validateProject(next,catalog);
   validateLocalRouteGeometry(next,footprints);
   project=next;
+  clearFourLayerPanel();
   clearPartAudit();
   clearReferencePlan();
   clearSavedDrc();
@@ -747,6 +749,95 @@ function downloadSavedReviewText(name,text){
   const a=el("a",null,document.body);a.href=url;a.download=name;a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+
+let fourLayerDraft=null,fourLayerEpoch=0;
+const fourLayerOutputIds=["four-layer-map-export","four-layer-board-export","four-layer-rules-export"];
+function clearFourLayerPanel(){
+  fourLayerEpoch++;fourLayerDraft=null;
+  $("four-layer-rows").replaceChildren();
+  $("four-layer-status").textContent="";
+  for(const id of fourLayerOutputIds)$(id).disabled=true;
+}
+function fourLayerCurrent(d){
+  return d&&d===fourLayerDraft&&recoveryRaw===null&&d.before===workspaceSnapshot()&&d.base===baseCatalog&&d.fp===baseFootprints;
+}
+function updateFourLayerOutputs(){
+  const d=fourLayerDraft,message=$("four-layer-status");
+  for(const id of fourLayerOutputIds)$(id).disabled=true;
+  if(!fourLayerCurrent(d))return;
+  try{
+    const {map,geometry}=makeFourLayerMap(d.g.project,d.g.paths,d.rows,d.hash);
+    d.map=map;d.geometry=geometry;
+    for(const id of fourLayerOutputIds)$(id).disabled=false;
+    message.textContent=geometry.innerSegments+" 内部層配線区間 · 参考形状のみ、製造不可";
+  }catch(e){d.map=null;d.geometry=null;message.textContent="層指定を確認: "+e.message}
+}
+function renderFourLayerRows(d){
+  const body=$("four-layer-rows");body.replaceChildren();
+  for(const row of d.rows){
+    const route=d.g.project.routes.find(t=>t.id===row.id);
+    const vias=route.waypoints.filter(w=>w.via!==undefined);
+    const group=el("fieldset",null,body);
+    el("legend",row.id+" / "+route.net,group);
+    for(let i=0;i<vias.length;i++){
+      const v=vias[i],label=el("label","ビア "+(i+1)+" ("+v.x+", "+v.y+" mm) の次の層",group);
+      const select=el("select",null,label);
+      select.setAttribute("aria-label",row.id+" via "+(i+1)+" destination");
+      for(const [index,name] of fourLayerNames.entries())option(select,name,["F.Cu / 表面","In1.Cu / 内部1","In2.Cu / 内部2","B.Cu / 裏面"][index]);
+      select.value=row.toLayers[i];
+      select.onchange=()=>{if(fourLayerCurrent(d)){row.toLayers[i]=select.value;updateFourLayerOutputs()}};
+    }
+  }
+  updateFourLayerOutputs();
+}
+async function prepareFourLayer(load){
+  clearFourLayerPanel();
+  const epoch=fourLayerEpoch,message=$("four-layer-status");
+  if(!project||!baseCatalog||recoveryRaw!==null){message.textContent="有効な設計を開いてください";return}
+  const before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints;
+  const current=()=>epoch===fourLayerEpoch&&before===workspaceSnapshot()&&base===baseCatalog&&fp===baseFootprints&&recoveryRaw===null;
+  try{
+    const doc=JSON.parse(before);
+    let imported;
+    if(load){
+      const file=$("four-layer-import").files[0];
+      if(!file||file.size>4*1024*1024)throw Error("4 MiB以下の層指定JSONを選択してください");
+      imported=JSON.parse(await file.text());
+    }
+    const importer=doc.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
+    const hash=await fourLayerWorkspaceHash(doc);
+    if(!current())return;
+    const g=savedWorkspaceReviewGeometry(base,doc,fp,importer);
+    if(!g.vias)throw Error("通常の設計で貫通ビア付き配線を先に作成してください");
+    const rows=initialFourLayerRows(g.project);
+    if(load){
+      remapFourLayerPaths(g.project,g.paths,imported,hash);
+      const claims=new Map(imported.routes.map(r=>[r.id,r.toLayers]));
+      for(const row of rows)row.toLayers=[...claims.get(row.id)];
+    }
+    fourLayerDraft={before,base,fp,g,hash,rows};
+    renderFourLayerRows(fourLayerDraft);
+  }catch(e){if(current())message.textContent="層指定を開始できません: "+e.message}
+}
+$("four-layer-start").onclick=()=>prepareFourLayer(false);
+$("four-layer-load").onclick=()=>prepareFourLayer(true);
+$("four-layer-import").onchange=clearFourLayerPanel;
+for(const [id,name,produce] of [
+  ["four-layer-map-export","route-map.json",d=>JSON.stringify(d.map,null,2)+"\n"],
+  ["four-layer-board-export","reference-4layer.kicad_pcb",d=>serializeReferenceBoard(d.g.project,d.g.parts,d.geometry,undefined,4)],
+  ["four-layer-rules-export","reference-4layer.kicad_dru",()=>referenceReviewRules]
+]){
+  $(id).onclick=()=>{
+    const d=fourLayerDraft;
+    if(!fourLayerCurrent(d)||!d.map||!d.geometry)return;
+    try{
+      const source=produce(d);
+      if(new TextEncoder().encode(source).length>4*1024*1024)throw Error("出力は4 MiB以下にしてください");
+      downloadSavedReviewText(name,source);
+    }catch(e){$("four-layer-status").textContent="出力拒否: "+e.message}
+  };
+}
+
 // Share the same strict settings validator as the CLI, never modify the saved project.
 function savedReviewSettings(){
   if(!$("saved-review-custom-margins").checked)return undefined;
