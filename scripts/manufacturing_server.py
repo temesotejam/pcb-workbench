@@ -410,7 +410,7 @@ def native_four_layer_plots(source):
         if (not isinstance(report, dict) or report.get("orderReady") is not False
                 or report.get("assemblyVerified") is not False
                 or report.get("stackupQualified") is not False
-                or set(report.get("layers", {})) != {"F.Cu", "In1.Cu", "In2.Cu", "B.Cu", "Edge.Cuts"}
+                or set(report.get("layers", {})) != {"F.Cu", "In1.Cu", "In2.Cu", "B.Cu", "Edge.Cuts", "F.Paste"}
                 or set(report.get("innerCopperParity", {})) != {"In1.Cu", "In2.Cu"}
                 or not isinstance(report.get("bottomCopperParity"), dict)
                 or set(report["bottomCopperParity"]) != {"tracks", "viaFlashes"}
@@ -420,11 +420,20 @@ def native_four_layer_plots(source):
                 or set(report["topCopperParity"]) != {"tracks", "viaFlashes", "padFlashes"}
                 or any(type(v) is not int or v < 0 for v in report["topCopperParity"].values())
                 or report["topCopperParity"]["viaFlashes"] != report.get("drillParity", {}).get("platedViaHoles")
+                or not isinstance(report.get("frontPasteParity"), dict)
+                or set(report["frontPasteParity"]) != {"padFlashes", "pasteExpansionMm", "stencilQualified", "orderReady"}
+                or type(report["frontPasteParity"]["padFlashes"]) is not int
+                or report["frontPasteParity"]["padFlashes"] <= 0
+                or report["frontPasteParity"]["padFlashes"] != report["topCopperParity"]["padFlashes"]
+                or type(report["frontPasteParity"]["pasteExpansionMm"]) is not int
+                or report["frontPasteParity"]["pasteExpansionMm"] != 0
+                or report["frontPasteParity"]["stencilQualified"] is not False
+                or report["frontPasteParity"]["orderReady"] is not False
                 or not isinstance(report.get("outlineParity"), dict)
                 or report["outlineParity"].get("segments") != 4):
             raise Rejected("Unexpected four-layer review manifest")
         names = report.get("files")
-        if not isinstance(names, dict) or not 6 <= len(names) <= 16:
+        if not isinstance(names, dict) or not 7 <= len(names) <= 16:
             raise Rejected("Invalid four-layer plot file table")
         if any(not isinstance(n, str) or not n.isascii() or not n[0:1].isalnum()
                or len(n) > 180 or any(not (c.isalnum() or c in "_.-") for c in n)

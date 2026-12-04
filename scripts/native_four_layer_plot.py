@@ -1,5 +1,5 @@
 """Plot a native four-layer reference export with fresh independent KiCad DRC.
-Review only: no schematic, stackup, mask/paste, assembly or release approval.
+Review only: no schematic, stackup, mask, stencil/process, assembly or release approval.
 """
 import json
 import math
@@ -13,9 +13,11 @@ from .drill_audit import audit_manual_via_drills
 from .inner_copper_audit import audit_inner_copper, audit_bottom_copper
 from .outline_audit import audit_rectangular_outline
 from .top_copper_audit import audit_top_copper
+from .front_paste_audit import audit_front_paste
 from .probe_copper_plot import audit_four_layer_review_plots, sha
 
 LAYERS = ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]
+PLOT_LAYERS = LAYERS + ["Edge.Cuts", "F.Paste"]
 PHYSICAL = {"shorting_items", "clearance", "copper_edge_clearance",
             "track_width", "tracks_crossing", "hole_clearance"}
 
@@ -83,32 +85,35 @@ def plot_reference(source, output):
             subprocess.run(["kicad-cli", "pcb", *args], check=True, timeout=120, stdout=sys.stderr)
         run("drc", "--severity-all", "--format", "json", "-o", str(drc), str(copied))
         check_drc(json.loads(drc.read_text(encoding="utf8")))
-        run("export", "gerbers", "--layers", ",".join(LAYERS + ["Edge.Cuts"]),
+        run("export", "gerbers", "--layers", ",".join(PLOT_LAYERS),
             "-o", str(plot) + "/", str(copied))
         run("export", "drill", "--format", "excellon", "-o", str(plot) + "/", str(copied))
         paths = sorted(plot.iterdir())
         if any(not p.is_file() or p.is_symlink() or not 0 < p.stat().st_size <= 32*1024*1024
                for p in paths):
             raise ValueError("Invalid four-layer plot file")
-        layers = audit_four_layer_review_plots(paths)
+        layers = audit_four_layer_review_plots(paths, front_paste=True)
         drills = audit_manual_via_drills(paths, vias, copper_layers=4)
         board_text = copied.read_text(encoding='utf8')
         inner_copper = audit_inner_copper(board_text, plot, layers)
         bottom_copper = audit_bottom_copper(board_text, plot, layers)
         top_copper = audit_top_copper(board_text, (plot / layers['F.Cu']['file']).read_text(encoding='ascii'))
+        paste = audit_front_paste(board_text, (plot / layers['F.Paste']['file']).read_text(encoding='ascii'))
+        if paste['padFlashes'] != top_copper['padFlashes']:
+            raise ValueError("Front paste and copper pad count mismatch")
         outline = audit_rectangular_outline(board_text, (plot / layers['Edge.Cuts']['file']).read_text(encoding='ascii'))
         if (sha(copied) != before[board.name] or sha(work / rules.name) != before[rules.name]
                 or any(sha(p) != before[p.name] for p in inputs)):
             raise ValueError("Reference inputs changed during plotting")
-        report = {"scope": "four-layer copper and through-via review only",
+        report = {"scope": "four-layer copper, through-via and zero-margin front paste review only",
                   "inputSha256": before, "drcSha256": sha(drc),
                   "layers": layers, "drillParity": drills, "innerCopperParity": inner_copper,
                   "outlineParity": outline, "bottomCopperParity": bottom_copper,
-                  "topCopperParity": top_copper,
+                  "topCopperParity": top_copper, "frontPasteParity": paste,
                   "files": {p.name: sha(p) for p in paths},
                   "assemblyVerified": False, "stackupQualified": False, "orderReady": False}
         (stage / "manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")
-        (stage / "DO_NOT_ORDER.txt").write_text("REVIEW ONLY. No stackup, ERC, mask/paste or assembly approval.\n", encoding="utf8")
+        (stage / "DO_NOT_ORDER.txt").write_text("REVIEW ONLY. No stackup, ERC, solder mask, stencil/process or assembly approval.\n", encoding="utf8")
         if output.exists() or output.is_symlink():
             raise ValueError("Refusing existing review output")
         stage.rename(output)

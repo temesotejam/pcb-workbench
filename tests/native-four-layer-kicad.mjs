@@ -34,7 +34,7 @@ try{
     assert.deepEqual(read(input),q);
     const plotDir=join(dir,label+"-plots");
     const plotted=JSON.parse(execFileSync("python3",["-m","scripts.native_four_layer_plot",out,plotDir],{encoding:"utf8",timeout:180000}));
-    assert.deepEqual(Object.keys(plotted.layers).sort(),["B.Cu","Edge.Cuts","F.Cu","In1.Cu","In2.Cu"]);
+    assert.deepEqual(Object.keys(plotted.layers).sort(),["B.Cu","Edge.Cuts","F.Cu","F.Paste","In1.Cu","In2.Cu"]);
     assert.equal(plotted.drillParity.platedViaHoles,3);
     for(const layer of ["In1.Cu","In2.Cu"])assert.deepEqual(plotted.innerCopperParity[layer],{tracks:bottom&&layer==="In1.Cu"?0:1,viaFlashes:3});
     assert.deepEqual(plotted.bottomCopperParity,{tracks:bottom?1:0,viaFlashes:3});
@@ -58,6 +58,9 @@ print(json.dumps(audit_front_paste(Path(sys.argv[1]).read_text(),files[0].read_t
       assert.deepEqual(result,{padFlashes:topAudit.padFlashes,pasteExpansionMm:0,stencilQualified:false,orderReady:false});
     };
     verifyPaste(board,"native");
+    const packagedPaste=JSON.parse(execFileSync("python3",["-m","scripts.front_paste_audit",board,join(plotDir,"plots",plotted.layers["F.Paste"].file)],{encoding:"utf8",timeout:60000}));
+    assert.deepEqual(packagedPaste,{padFlashes:topAudit.padFlashes,pasteExpansionMm:0,stencilQualified:false,orderReady:false});
+    assert.deepEqual(plotted.frontPasteParity,packagedPaste);
     // Real KiCad plot of a separate rounded-pad coupon derived from RR/RC.
     if(label==="rr" || label==="rc"){
       const rounded=pcb.replace(/(\(pad "[^"]+" smd )rect(.*?\(layers "F.Cu" "F.Paste" "F.Mask"\))/,
@@ -116,6 +119,8 @@ with zipfile.ZipFile(io.BytesIO(native_four_layer_plots(source))) as z:
     assert.deepEqual(hostedReport.outlineParity,plotted.outlineParity);
     assert.deepEqual(hostedReport.bottomCopperParity,plotted.bottomCopperParity);
     assert.deepEqual(hostedReport.topCopperParity,plotted.topCopperParity);
+    assert.deepEqual(hostedReport.frontPasteParity,plotted.frontPasteParity);
+    assert.equal(hostedReport.layers["F.Paste"].file,plotted.layers["F.Paste"].file);
     assert.throws(()=>invoke(args)); // no overwrite
     const wrong=join(dir,label+"-legacy.json"),blocked=join(dir,label+"-blocked");
     writeFileSync(wrong,JSON.stringify(source));
