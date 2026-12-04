@@ -1125,3 +1125,7 @@ $("import").onchange=async e=>{
   }catch(err){if(epoch===importEpoch)status("読込失敗: "+err.message)}
   finally{if(epoch===importEpoch)e.target.value=""}
 };
+
+// Native routing copy is intentionally isolated from legacy two-layer actions.
+import {mountNativeRoutePanel} from "./native-route-panel.js";
+mountNativeRoutePanel($("four-layer-panel"),()=>{if(!project||!baseCatalog||recoveryRaw!==null)throw Error("設計を先に復元してください");return {project,catalog:baseCatalog,footprints:baseFootprints,evidence}},downloadSavedReviewText);
