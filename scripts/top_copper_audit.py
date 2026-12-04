@@ -1,4 +1,4 @@
-"""Opt-in exact top copper audit for cardinal rectangular and circular SMD pads."""
+"""Exact top copper audit for cardinal rectangular, rounded and circular SMD pads."""
 from collections import Counter
 from decimal import Decimal
 import json
@@ -11,7 +11,7 @@ from .inner_copper_audit import NUM, expected_copper, parse_inner
 Q = r'"(?:[^"\\]|\\.)*"'
 UUID = r'\(uuid "[0-9a-f-]+"\)'
 FP = re.compile(rf'^\(footprint {Q} \(layer "F.Cu"\) \(at ({NUM}) ({NUM})(?: ({NUM}))?\) {UUID} \(attr smd\)$')
-PAD = re.compile(rf'^\(pad {Q} smd (circle|rect) \(at ({NUM}) ({NUM}) ({NUM})\) \(size ({NUM}) ({NUM})\) \(layers "F.Cu" "F.Paste" "F.Mask"\)(?: \(net \d+ {Q}\))? {UUID}\)$')
+PAD = re.compile(rf'^\(pad {Q} smd (circle|rect|roundrect) \(at ({NUM}) ({NUM}) ({NUM})\) \(size ({NUM}) ({NUM})\) \(layers "F.Cu" "F.Paste" "F.Mask"\)(?: \(roundrect_rratio ({NUM})\))?(?: \(net \d+ {Q}\))? {UUID}\)$')
 
 
 def cardinal(angle):
@@ -37,7 +37,9 @@ def expected_top(board):
             m = PAD.fullmatch(line)
             if not m or fp is None:
                 raise ValueError("Unsupported top pad geometry")
-            x, y, angle, w, h = map(Decimal, m.groups()[1:])
+            x, y, angle, w, h = map(Decimal, m.groups()[1:6])
+            if (m[1] == 'roundrect') != (m[7] is not None):
+                raise ValueError("Missing or unexpected rounded pad ratio")
             if w <= 0 or h <= 0:
                 raise ValueError("Invalid pad dimensions")
             px, py, rotation = fp
@@ -47,7 +49,16 @@ def expected_top(board):
                     raise ValueError("Invalid circular pad")
                 aperture = w
             else:
-                aperture = (h,w) if cardinal(angle) in (90,270) else (w,h)
+                width, height = (h,w) if cardinal(angle) in (90,270) else (w,h)
+                if m[1] == 'roundrect':
+                    radius = min(w,h)*Decimal(m[7])
+                    nm = Decimal('0.000001')
+                    if (radius <= 0 or min(w,h)/2-radius < Decimal('0.000010')
+                            or any(v % nm for v in (w/2, h/2, radius))):
+                        raise ValueError("Unsupported rounded pad dimensions")
+                    aperture = ("roundrect", width, height, radius)
+                else:
+                    aperture = (width, height)
             pads[((px+dx, -py-dy), aperture)] += 1
         elif line.startswith(('(gr_', '(fp_')) and '(layer "F.Cu")' in line:
             raise ValueError("Unsupported top copper graphic")
@@ -58,7 +69,7 @@ def expected_top(board):
 
 def audit_top_copper(board, gerber):
     tracks, vias, pads = expected_top(board)
-    actual_tracks, actual_flashes = parse_inner(gerber, allow_rect=True)
+    actual_tracks, actual_flashes = parse_inner(gerber, allow_rect=True, allow_roundrect=True)
     if actual_tracks != tracks or actual_flashes != vias + pads:
         raise ValueError("Top copper geometry mismatch")
     return {'tracks': sum(tracks.values()), 'viaFlashes': sum(vias.values()),
