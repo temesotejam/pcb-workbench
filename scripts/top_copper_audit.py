@@ -1,6 +1,6 @@
 """Exact top copper audit for cardinal rectangular, rounded and circular SMD pads."""
 from collections import Counter
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import json
 from pathlib import Path
 import re
@@ -51,12 +51,20 @@ def expected_top(board):
             else:
                 width, height = (h,w) if cardinal(angle) in (90,270) else (w,h)
                 if m[1] == 'roundrect':
-                    radius = min(w,h)*Decimal(m[7])
+                    # KiCad stores pad size in integer nanometres; the Gerber
+                    # plotter divides each size by two using integer division.
+                    # PADSTACK::RoundRectRadius rounds size * ratio to an IU.
+                    # Compare the exact resulting macro, not a tolerance band.
                     nm = Decimal('0.000001')
-                    if (radius <= 0 or min(w,h)/2-radius < Decimal('0.000010')
-                            or any(v % nm for v in (w/2, h/2, radius))):
+                    ratio = Decimal(m[7])
+                    if not 0 < ratio < Decimal('0.5') or w % nm or h % nm:
                         raise ValueError("Unsupported rounded pad dimensions")
-                    aperture = ("roundrect", width, height, radius)
+                    radius = ((min(w,h)/nm)*ratio).to_integral_value(rounding=ROUND_HALF_UP)*nm
+                    hx = (width//(2*nm))*nm
+                    hy = (height//(2*nm))*nm
+                    if radius <= 0 or min(hx,hy)-radius < 10*nm:
+                        raise ValueError("Unsupported degenerate rounded pad dimensions")
+                    aperture = ("roundrect", 2*hx, 2*hy, radius)
                 else:
                     aperture = (width, height)
             pads[((px+dx, -py-dy), aperture)] += 1
