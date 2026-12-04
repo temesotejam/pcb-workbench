@@ -44,6 +44,23 @@ try{
     assert.equal(topAudit.padFlashes,4);
     assert.equal(topAudit.tracks,3);
     assert.deepEqual(plotted.topCopperParity,topAudit);
+    // Real KiCad plot of a separate rounded-pad coupon derived from RR/RC.
+    if(label==="rr" || label==="rc"){
+      const rounded=pcb.replace(/(\(pad "[^"]+" smd )rect(.*?\(layers "F.Cu" "F.Paste" "F.Mask"\))/,
+        "$1roundrect$2 (roundrect_rratio 0.25)");
+      assert.notEqual(rounded,pcb,"registered rectangular pad required");
+      const roundBoard=join(dir,label+"-round.kicad_pcb"), roundPlots=join(dir,label+"-round-plots");
+      writeFileSync(roundBoard,rounded);
+      execFileSync("kicad-cli",["pcb","export","gerbers","--layers","F.Cu","-o",roundPlots+"/",roundBoard],{timeout:120000});
+      const result=JSON.parse(execFileSync("python3",["-c",`import sys,json
+from pathlib import Path
+from scripts.top_copper_audit import audit_top_copper
+p=Path(sys.argv[2])
+files=list(p.glob("*.gtl"))+list(p.glob("*.gbr"))
+assert len(files)==1,files
+print(json.dumps(audit_top_copper(Path(sys.argv[1]).read_text(),files[0].read_text())))`,roundBoard,roundPlots],{encoding:"utf8",timeout:60000}));
+      assert.deepEqual(result,topAudit);
+    }
     assert.equal(plotted.orderReady,false);
     assert.equal(plotted.outlineParity.segments,4);
     assert.equal(Number(plotted.outlineParity.widthMm),q.board.width);
