@@ -60,6 +60,21 @@ files=list(p.glob("*.gtl"))+list(p.glob("*.gbr"))
 assert len(files)==1,files
 print(json.dumps(audit_top_copper(Path(sys.argv[1]).read_text(),files[0].read_text())))`,roundBoard,roundPlots],{encoding:"utf8",timeout:60000}));
       assert.deepEqual(result,topAudit);
+      // Explicit obround shape on a separate real KiCad coupon; use a
+      // nonsquare size even if the registered pad happens to be square.
+      const oval=pcb.replace(/(\(pad "[^"]+" smd )rect(.*?\(size )[\d.]+ [\d.]+(\) \(layers "F.Cu" "F.Paste" "F.Mask"\))/,
+        (_match,a,b,c)=>a+"oval"+b+"1.2 0.6"+c);
+      assert.notEqual(oval,pcb,"registered rectangular pad required");
+      const ovalBoard=join(dir,label+"-oval.kicad_pcb"), ovalPlots=join(dir,label+"-oval-plots");
+      writeFileSync(ovalBoard,oval);
+      execFileSync("kicad-cli",["pcb","export","gerbers","--layers","F.Cu","-o",ovalPlots+"/",ovalBoard],{timeout:120000});
+      const ovalResult=JSON.parse(execFileSync("python3",["-c",`import sys,json
+from pathlib import Path
+from scripts.top_copper_audit import audit_top_copper
+files=list(Path(sys.argv[2]).glob("*.gtl"))+list(Path(sys.argv[2]).glob("*.gbr"))
+assert len(files)==1,files
+print(json.dumps(audit_top_copper(Path(sys.argv[1]).read_text(),files[0].read_text())))`,ovalBoard,ovalPlots],{encoding:"utf8",timeout:60000}));
+      assert.deepEqual(ovalResult,topAudit);
     }
     assert.equal(plotted.orderReady,false);
     assert.equal(plotted.outlineParity.segments,4);
