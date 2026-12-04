@@ -32,7 +32,7 @@ try{
     assert.deepEqual(report.violations.filter(v=>physical.has(v.type)),[],label);
     assert.deepEqual(read(input),q);
     const plotDir=join(dir,label+"-plots");
-    const plotted=JSON.parse(execFileSync("python3",["-m","scripts.native_four_layer_plot",out,plotDir],{encoding:"utf8",timeout:180000}).trim().split("\n").join("\n").match(/\{\s*"scope":[\s\S]*$/)[0]);
+    const plotted=JSON.parse(execFileSync("python3",["-m","scripts.native_four_layer_plot",out,plotDir],{encoding:"utf8",timeout:180000}));
     assert.deepEqual(Object.keys(plotted.layers).sort(),["B.Cu","Edge.Cuts","F.Cu","In1.Cu","In2.Cu"]);
     assert.equal(plotted.drillParity.platedViaHoles,3);
     assert.equal(plotted.orderReady,false);
