@@ -62,6 +62,19 @@ def audit_fabrication_plot_files(paths, layers):
     return _audit_plot_functions(paths, expected, protel, "Incomplete fabrication Gerber layer set")
 
 
+def audit_four_layer_review_plots(paths):
+    """Explicit four-copper-layer review profile; production profile unchanged."""
+    expected = {
+        "F.Cu": r"Copper,L1,Top(?:,[^*]*)?",
+        "In1.Cu": r"Copper,L2,Inr(?:,[^*]*)?",
+        "In2.Cu": r"Copper,L3,Inr(?:,[^*]*)?",
+        "B.Cu": r"Copper,L4,Bot(?:,[^*]*)?",
+        "Edge.Cuts": r"Profile,(?:NP|P)",
+    }
+    protel = {".gtl": "F.Cu", ".g1": "In1.Cu", ".g2": "In2.Cu", ".gbl": "B.Cu", ".gm1": "Edge.Cuts"}
+    return _audit_plot_functions(paths, expected, protel, "Incomplete four-layer review Gerber set")
+
+
 def _audit_plot_functions(paths, expected, protel, incomplete_message):
     found = {}
     for p in paths:
