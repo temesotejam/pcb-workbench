@@ -13,7 +13,9 @@ def micron(value):
     return Decimal(str(value)).quantize(MICRON, rounding=ROUND_HALF_UP)
 
 
-def parse_via_drills(text):
+def parse_via_drills(text, *, copper_layers=2):
+    if type(copper_layers) is not int or copper_layers not in (2, 4):
+        raise ValueError("Unsupported via drill stack")
     lines = [s.strip() for s in text.splitlines() if s.strip()]
     if not lines or lines[0] != "M48" or lines[-1] != "M30":
         raise ValueError("Drill file missing header or terminator")
@@ -27,7 +29,7 @@ def parse_via_drills(text):
                     raise ValueError("Unsupported drill coordinate format")
                 meta.add("format")
             elif line.startswith("; #@! TF.FileFunction,"):
-                if not header or line != "; #@! TF.FileFunction,MixedPlating,1,2" or "function" in meta:
+                if not header or line != f"; #@! TF.FileFunction,MixedPlating,1,{copper_layers}" or "function" in meta:
                     raise ValueError("Unsupported drill file function")
                 meta.add("function")
             elif line.startswith("; #@! TA.AperFunction,"):
@@ -64,7 +66,7 @@ def parse_via_drills(text):
     return Counter(hits)
 
 
-def audit_manual_via_drills(plotted, expected):
+def audit_manual_via_drills(plotted, expected, *, copper_layers=2):
     """Expected values are model-mm waypoints, not extracted from KiCad copper."""
     files = [p for p in plotted if p.suffix.lower() == ".drl"]
     if len(files) != 1:
@@ -73,7 +75,7 @@ def audit_manual_via_drills(plotted, expected):
     expected_hits = Counter((micron(100 + Decimal(str(p["x"]))),
                              micron(-100 + Decimal(str(p["y"]))),
                              micron(p["drill"])) for p in expected)
-    actual = parse_via_drills(files[0].read_text(encoding="ascii"))
+    actual = parse_via_drills(files[0].read_text(encoding="ascii"), copper_layers=copper_layers)
     if actual != expected_hits:
         raise ValueError("Plated via drill parity mismatch: missing " + str(list((expected_hits-actual).elements())) +
                          "; extra " + str(list((actual-expected_hits).elements())))
