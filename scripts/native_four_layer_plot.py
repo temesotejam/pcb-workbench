@@ -77,7 +77,7 @@ def plot_reference(source, output):
         plot = stage / "plots"
         plot.mkdir()
         def run(*args):
-            subprocess.run(["kicad-cli", "pcb", *args], check=True, timeout=120)
+            subprocess.run(["kicad-cli", "pcb", *args], check=True, timeout=120, stdout=sys.stderr)
         run("drc", "--severity-all", "--format", "json", "-o", str(drc), str(copied))
         check_drc(json.loads(drc.read_text(encoding="utf8")))
         run("export", "gerbers", "--layers", ",".join(LAYERS + ["Edge.Cuts"]),
