@@ -83,9 +83,27 @@ class RoundRectTest(unittest.TestCase):
                 audit_top_copper(ROUND_BOARD, ROUND_GERBER.replace(old,new))
 
     def test_invalid_ratio(self):
-        for ratio in ('0','0.5','0.6','0.2500001'):
+        for ratio in ('0','0.5','0.6','0.25001','-0.1'):
             with self.subTest(ratio=ratio), self.assertRaises(ValueError):
                 audit_top_copper(ROUND_BOARD.replace('rratio 0.25','rratio '+ratio),ROUND_GERBER)
+
+    def test_integer_nanometre_quantization(self):
+        # 600003 nm * .25 rounds to 150001 nm; half-size is 300001 nm.
+        board = ROUND_BOARD.replace('size 1.2 0.6','size 1.2 0.600003')
+        ad = "%ADD10RoundRect,0.150001X-0.15X-0.449999X0.15X-0.449999X0.15X0.449999X-0.15X0.449999X0*%"
+        gerber = ROUND_GERBER.replace(ROUND_AD, ad)
+        self.assertEqual(audit_top_copper(board, gerber),
+                         {'tracks':1,'viaFlashes':1,'padFlashes':2})
+        with self.assertRaises(ValueError):
+            audit_top_copper(board, gerber.replace('0.150001X','0.150000X'))
+        with self.assertRaises(ValueError):
+            audit_top_copper(board, gerber.replace('0.449999','0.45'))
+        # Different source ratios that round to the same physical radius
+        # are geometrically equivalent, not an undetected plotting error.
+        self.assertEqual(audit_top_copper(ROUND_BOARD.replace('rratio 0.25','rratio 0.2500001'), ROUND_GERBER),
+                         {'tracks':1,'viaFlashes':1,'padFlashes':2})
+        with self.assertRaises(ValueError):
+            audit_top_copper(board.replace('0.600003','0.6000031'), gerber)
 
     def test_no_macro_in_other_layers(self):
         from scripts.inner_copper_audit import parse_inner
