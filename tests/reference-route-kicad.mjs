@@ -32,7 +32,7 @@ const pos=(x,y)=>({x,y,rotation:0});
 const physical=new Set(["shorting_items","clearance","copper_edge_clearance","track_width","tracks_crossing","hole_clearance"]);
 const dir=mkdtempSync(join(tmpdir(),"pcbwb-drc-fixtures-"));
 try{
-  execFileSync("node",["--test","tests/workspace-plot-integrity.test.mjs","tests/assembly-outline-frame.test.mjs"],{stdio:"inherit",timeout:30000});
+  execFileSync("node",["--test","tests/workspace-plot-integrity.test.mjs","tests/assembly-outline-frame.test.mjs","tests/four-layer-route.test.mjs"],{stdio:"inherit",timeout:30000});
   const cp=join(dir,"catalog.json"),wp=join(dir,"workspace.json"),rp=join(dir,"plan.json"),fpp=join(dir,"footprints.json");
   writeFileSync(cp,JSON.stringify(base));writeFileSync(fpp,JSON.stringify(fp));
   const invoke=(exe,args)=>JSON.parse(execFileSync(exe,args,{encoding:"utf8",timeout:150000,maxBuffer:8*1024*1024}));
@@ -463,6 +463,35 @@ try{
   }
   // Separate registered two-layer manual fixture has two unequal drill sizes.
   const viaPath="projects/native-resistors-vias/native.json",viaProject=read(viaPath);
+  // Two generic saved-copper boards, same through-vias and geometry, distinct inner copper layers.
+  for(const [label,source,inner,kicad] of [
+    ["rr",structuredClone(viaProject),"inner1","In1.Cu"],
+    ["rc",read("projects/native-rc-manual/native.json"),"inner2","In2.Cu"]
+  ]){
+    if(label==="rc")source.routes[0].waypoints=structuredClone(viaProject.routes[0].waypoints);
+    const sourcePath=join(dir,"four-"+label+".json"),mapPath=join(dir,"four-"+label+"-map.json"),out=join(dir,"four-"+label);
+    writeFileSync(sourcePath,JSON.stringify(source));
+    const map={format:"pcbwb-four-layer-route-map",version:1,workspaceSha256:createHash("sha256").update(JSON.stringify(source)).digest("hex"),
+      routes:[{id:"T1",toLayers:[inner,"top"]}]};
+    writeFileSync(mapPath,JSON.stringify(map));
+    const args=["scripts/workspace-four-layer-export.mjs",cp,sourcePath,mapPath,out,fpp];
+    const manifest=invoke("node",args);
+    assert.deepEqual(manifest.copperLayers,["F.Cu","In1.Cu","In2.Cu","B.Cu"]);
+    assert.equal(manifest.innerSegments,2);assert.equal(manifest.vias,2);
+    assert.equal(manifest.orderReady,false);
+    const pcb=join(out,"reference-4layer.kicad_pcb"),drc=join(out,"drc.json");
+    assert.equal(createHash("sha256").update(readFileSync(pcb)).digest("hex"),manifest.boardSha256);
+    assert.equal(readFileSync(pcb,"utf8").split('(layer "'+kicad+'")').length-1,2);
+    execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o",drc,pcb],{timeout:60000});
+    const report=read(drc);
+    assert.equal(report.unconnected_items.length,0,label);
+    assert.deepEqual(report.violations.filter(v=>physical.has(v.type)),[],label);
+    assert.deepEqual(read(sourcePath),source);
+    assert.throws(()=>invoke("node",args)); // never overwrite
+    writeFileSync(mapPath,JSON.stringify({...map,workspaceSha256:"0".repeat(64)}));
+    assert.throws(()=>invoke("node",["scripts/workspace-four-layer-export.mjs",cp,sourcePath,mapPath,join(dir,"stale-"+label),fpp]));
+    assert.ok(!existsSync(join(dir,"stale-"+label)));
+  }
   const viaOut=join(dir,"registered-vias");
   const viaPlot=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace","--plot-copper",viaOut,cp,viaPath,fpp]);
   assert.equal(viaPlot.vias,2);
