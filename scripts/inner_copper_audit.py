@@ -55,7 +55,7 @@ def expected_inner(board):
     return expected_copper(board, INNER)
 
 
-def parse_inner(text):
+def parse_inner(text, *, allow_rect=False):
     lines = [s.strip() for s in text.splitlines() if s.strip()]
     formats = [re.fullmatch(r'%FSLAX([1-6])([3-6])Y\1\2\*%', s) for s in lines]
     formats = [m for m in formats if m]
@@ -90,6 +90,13 @@ def parse_inner(text):
                 raise ValueError("Invalid circular aperture")
             apertures[m[1]] = Decimal(m[2])
             continue
+        m = re.fullmatch(r'%ADD(\d+)R,(\d+(?:\.\d+)?)X(\d+(?:\.\d+)?)\*%', line)
+        if allow_rect and m:
+            size = (Decimal(m[2]), Decimal(m[3]))
+            if started or int(m[1]) < 10 or m[1] in apertures or min(size) <= 0:
+                raise ValueError("Invalid rectangular aperture")
+            apertures[m[1]] = size
+            continue
         m = re.fullmatch(r'D(\d+)\*', line)
         if m and m[1] in apertures:
             aperture = apertures[m[1]]
@@ -102,8 +109,8 @@ def parse_inner(text):
             linear = True
         next_pos = (Decimal(m[2])/scale, Decimal(m[3])/scale)
         if m[4] == '1':
-            if not linear or position is None:
-                raise ValueError("Missing linear stroke start")
+            if not linear or position is None or not isinstance(aperture, Decimal):
+                raise ValueError("Missing linear stroke start or non-circular stroke")
             tracks[edge(position, next_pos, aperture)] += 1
         elif m[4] == '3':
             flashes[(next_pos, aperture)] += 1

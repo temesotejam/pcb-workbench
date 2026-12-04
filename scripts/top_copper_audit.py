@@ -1,0 +1,72 @@
+"""Opt-in exact top copper audit for cardinal rectangular and circular SMD pads."""
+from collections import Counter
+from decimal import Decimal
+import json
+from pathlib import Path
+import re
+import sys
+
+from .inner_copper_audit import NUM, expected_copper, parse_inner
+
+Q = r'"(?:[^"\\]|\\.)*"'
+UUID = r'\(uuid "[0-9a-f-]+"\)'
+FP = re.compile(rf'^\(footprint {Q} \(layer "F.Cu"\) \(at ({NUM}) ({NUM})(?: ({NUM}))?\) {UUID} \(attr smd\)$')
+PAD = re.compile(rf'^\(pad {Q} smd (circle|rect) \(at ({NUM}) ({NUM}) ({NUM})\) \(size ({NUM}) ({NUM})\) \(layers "F.Cu" "F.Paste" "F.Mask"\)(?: \(net \d+ {Q}\))? {UUID}\)$')
+
+
+def cardinal(angle):
+    angle = int(angle % 360) % 360 if angle % 90 == 0 else None
+    if angle not in (0, 90, 180, 270):
+        raise ValueError("Unsupported non-cardinal pad or footprint rotation")
+    return angle
+
+
+def expected_top(board):
+    tracks, vias = expected_copper(board, ("F.Cu",))
+    pads = Counter()
+    fp = None
+    for line in map(str.strip, board.splitlines()):
+        if line.startswith('(footprint '):
+            m = FP.fullmatch(line)
+            if not m or fp is not None:
+                raise ValueError("Unsupported top footprint")
+            fp = (Decimal(m[1]), Decimal(m[2]), cardinal(Decimal(m[3] or '0')))
+        elif line == ')' and fp is not None:
+            fp = None
+        elif line.startswith('(pad '):
+            m = PAD.fullmatch(line)
+            if not m or fp is None:
+                raise ValueError("Unsupported top pad geometry")
+            x, y, angle, w, h = map(Decimal, m.groups()[1:])
+            if w <= 0 or h <= 0:
+                raise ValueError("Invalid pad dimensions")
+            px, py, rotation = fp
+            dx, dy = {0: (x,y), 90: (y,-x), 180: (-x,-y), 270: (-y,x)}[rotation]
+            if m[1] == 'circle':
+                if w != h:
+                    raise ValueError("Invalid circular pad")
+                aperture = w
+            else:
+                aperture = (h,w) if cardinal(angle) in (90,270) else (w,h)
+            pads[((px+dx, -py-dy), aperture)] += 1
+        elif line.startswith(('(gr_', '(fp_')) and '(layer "F.Cu")' in line:
+            raise ValueError("Unsupported top copper graphic")
+    if fp is not None:
+        raise ValueError("Unclosed top footprint")
+    return tracks['F.Cu'], vias, pads
+
+
+def audit_top_copper(board, gerber):
+    tracks, vias, pads = expected_top(board)
+    actual_tracks, actual_flashes = parse_inner(gerber, allow_rect=True)
+    if actual_tracks != tracks or actual_flashes != vias + pads:
+        raise ValueError("Top copper geometry mismatch")
+    return {'tracks': sum(tracks.values()), 'viaFlashes': sum(vias.values()),
+            'padFlashes': sum(pads.values())}
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 3:
+        sys.exit('Usage: python3 -m scripts.top_copper_audit BOARD.kicad_pcb TOP.gtl')
+    print(json.dumps(audit_top_copper(Path(sys.argv[1]).read_text(encoding='utf8'),
+                                     Path(sys.argv[2]).read_text(encoding='ascii'))))
