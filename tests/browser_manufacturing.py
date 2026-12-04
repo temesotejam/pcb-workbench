@@ -184,6 +184,7 @@ def run():
                         assert manifest["drillParity"]["platedViaHoles"] == 3
                         assert manifest["outlineParity"]["segments"] == 4
                         assert manifest["bottomCopperParity"] == {"tracks": 0, "viaFlashes": 3}
+                        assert manifest["topCopperParity"] == {"tracks": 3, "viaFlashes": 3, "padFlashes": 4}
                         assert set(manifest["layers"]) == {"F.Cu","In1.Cu","In2.Cu","B.Cu","Edge.Cuts"}
                         for filename, digest in manifest["files"].items():
                             assert hashlib.sha256(archive.read("review/plots/"+filename)).hexdigest() == digest

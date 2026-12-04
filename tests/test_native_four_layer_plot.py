@@ -37,6 +37,8 @@ class NativeFourLayerPlotTest(unittest.TestCase):
         self.board = self.source / "reference-4layer.kicad_pcb"
         self.rules = self.source / "reference-4layer.kicad_dru"
         self.board.write_text('(kicad_pcb (version 20240108) (generator pcbwb_reference_review)\n'
+                              '(footprint "PCBWB:ReferenceOnly" (layer "F.Cu") (at 100 100) (uuid "ef") (attr smd)\n'
+                              '(pad "1" smd rect (at 0 0 0) (size 1.2 0.6) (layers "F.Cu" "F.Paste" "F.Mask") (uuid "fa"))\n)\n'
                               '(via (at 98 102) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "ab"))\n'
                               '(gr_rect (start 90 92.5) (end 110 107.5) (stroke (width 0.05) (type default)) (fill none) (layer "Edge.Cuts") (uuid "cd"))\n)')
         self.rules.write_text("synthetic rules")
@@ -52,7 +54,10 @@ class NativeFourLayerPlotTest(unittest.TestCase):
     def plot_files(self, dest, functions=None, drill=DRILL):
         for suffix, function in (FUNCTIONS if functions is None else functions).items():
             body = ("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\n%ADD10C,0.8*%\nD10*\n"
-                    "X98000000Y-102000000D03*\n") if suffix in ("g1", "g2", "gbl") else ""
+                    "X98000000Y-102000000D03*\n") if suffix in ("gtl", "g1", "g2", "gbl") else ""
+            if suffix == "gtl":
+                body = ("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\n%ADD10C,0.8*%\n%ADD11R,1.2X0.6*%\n"
+                        "D10*\nX98000000Y-102000000D03*\nD11*\nX100000000Y-100000000D03*\n")
             if suffix == "gm1":
                 body = ("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\n%ADD10C,0.05*%\nD10*\n"
                         "X90000000Y-92500000D02*\nX110000000Y-92500000D01*\n"
@@ -82,6 +87,7 @@ class NativeFourLayerPlotTest(unittest.TestCase):
         self.assertEqual(report["drillParity"]["platedViaHoles"], 1)
         self.assertEqual(report["innerCopperParity"], {k: {"tracks": 0, "viaFlashes": 1} for k in ("In1.Cu", "In2.Cu")})
         self.assertEqual(report["bottomCopperParity"], {"tracks": 0, "viaFlashes": 1})
+        self.assertEqual(report["topCopperParity"], {"tracks": 0, "viaFlashes": 1, "padFlashes": 1})
         self.assertEqual(report["outlineParity"], {"segments": 4, "widthMm": "20", "heightMm": "15.0"})
         self.assertFalse(report["orderReady"])
         self.assertEqual(before, {p.name: sha(p) for p in self.source.iterdir()})
@@ -111,6 +117,22 @@ class NativeFourLayerPlotTest(unittest.TestCase):
             def altered(dest, functions=None, drill=DRILL):
                 original(dest, functions, drill)
                 path = dest / "board.gbl"
+                path.write_text(path.read_text().replace(old, new))
+            with self.subTest(old=old), patch.object(self, "plot_files", side_effect=altered), self.assertRaises(ValueError):
+                self.execute()
+            self.assertFalse(self.output.exists())
+
+    def test_bad_top(self):
+        original = self.plot_files
+        for old, new in [("X100000000Y-100000000D03*", ""),
+                         ("1.2X0.6", "0.6X1.2"),
+                         ("X100000000Y-100000000D03*", "X100000001Y-100000000D03*"),
+                         ("X98000000Y-102000000D03*", ""),
+                         ("0.8*%", "0.9*%"),
+                         ("M02*", "X98000000Y-102000000D03*\nM02*")]:
+            def altered(dest, functions=None, drill=DRILL):
+                original(dest, functions, drill)
+                path = dest / "board.gtl"
                 path.write_text(path.read_text().replace(old, new))
             with self.subTest(old=old), patch.object(self, "plot_files", side_effect=altered), self.assertRaises(ValueError):
                 self.execute()
