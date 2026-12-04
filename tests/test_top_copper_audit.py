@@ -49,3 +49,63 @@ class TopCopperTest(unittest.TestCase):
     def test_negative_rotation(self):
         self.assertEqual(audit_top_copper(BOARD.replace('100 102 90','100 102 -270'), GERBER),
                          {'tracks':1,'viaFlashes':1,'padFlashes':2})
+
+ROUND_MACRO = """%AMRoundRect*
+0 Rounded rectangle*
+4,1,4,$2,$3,$4,$5,$6,$7,$8,$9,$2,$3,0*
+1,1,$1+$1,$2,$3*
+1,1,$1+$1,$4,$5*
+1,1,$1+$1,$6,$7*
+1,1,$1+$1,$8,$9*
+20,1,$1+$1,$2,$3,$4,$5,0*
+20,1,$1+$1,$4,$5,$6,$7,0*
+20,1,$1+$1,$6,$7,$8,$9,0*
+20,1,$1+$1,$8,$9,$2,$3,0*
+%"""
+ROUND_AD = "%ADD10RoundRect,0.15X-0.15X-0.45X0.15X-0.45X0.15X0.45X-0.15X0.45X0*%"
+ROUND_BOARD = BOARD.replace('smd rect','smd roundrect').replace('(net 1 "N") (uuid "ac")','(roundrect_rratio 0.25) (net 1 "N") (uuid "ac")')
+ROUND_GERBER = GERBER.replace('%ADD10R,0.6X1.2*%',ROUND_MACRO+'\n'+ROUND_AD)
+
+class RoundRectTest(unittest.TestCase):
+    def test_exact(self):
+        self.assertEqual(audit_top_copper(ROUND_BOARD, ROUND_GERBER),
+                         {'tracks':1,'viaFlashes':1,'padFlashes':2})
+
+    def test_mutations(self):
+        for old,new in [('0.15X-0.15','0.16X-0.15'),
+                        ('X0.15X-0.45','X0.16X-0.45'),
+                        ('X0.15X0.45X-0.15X0.45','X-0.15X0.45X0.15X0.45'),
+                        ('X0*%','X1*%'), ('1,1,$1+$1,$2,$3','1,0,$1+$1,$2,$3'),
+                        ('20,1,$1+$1,$8,$9,$2,$3,0*',''),
+                        ('%AMRoundRect*','%AMUnknown*'),
+                        ('D12*\n','D10*\n')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                audit_top_copper(ROUND_BOARD, ROUND_GERBER.replace(old,new))
+
+    def test_invalid_ratio(self):
+        for ratio in ('0','0.5','0.6','0.25001','-0.1'):
+            with self.subTest(ratio=ratio), self.assertRaises(ValueError):
+                audit_top_copper(ROUND_BOARD.replace('rratio 0.25','rratio '+ratio),ROUND_GERBER)
+
+    def test_integer_nanometre_quantization(self):
+        # 600003 nm * .25 rounds to 150001 nm; half-size is 300001 nm.
+        board = ROUND_BOARD.replace('size 1.2 0.6','size 1.2 0.600003')
+        ad = "%ADD10RoundRect,0.150001X-0.15X-0.449999X0.15X-0.449999X0.15X0.449999X-0.15X0.449999X0*%"
+        gerber = ROUND_GERBER.replace(ROUND_AD, ad)
+        self.assertEqual(audit_top_copper(board, gerber),
+                         {'tracks':1,'viaFlashes':1,'padFlashes':2})
+        with self.assertRaises(ValueError):
+            audit_top_copper(board, gerber.replace('0.150001X','0.150000X'))
+        with self.assertRaises(ValueError):
+            audit_top_copper(board, gerber.replace('0.449999','0.45'))
+        # Different source ratios that round to the same physical radius
+        # are geometrically equivalent, not an undetected plotting error.
+        self.assertEqual(audit_top_copper(ROUND_BOARD.replace('rratio 0.25','rratio 0.2500001'), ROUND_GERBER),
+                         {'tracks':1,'viaFlashes':1,'padFlashes':2})
+        with self.assertRaises(ValueError):
+            audit_top_copper(board.replace('0.600003','0.6000031'), gerber)
+
+    def test_no_macro_in_other_layers(self):
+        from scripts.inner_copper_audit import parse_inner
+        with self.assertRaises(ValueError):
+            parse_inner(ROUND_GERBER, allow_rect=True)
