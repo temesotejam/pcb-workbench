@@ -767,8 +767,7 @@ function refreshFourLayerView(){
   const d=fourLayerDraft,select=$("four-layer-view-select"),svg=$("four-layer-view"),status=$("four-layer-view-status");
   const valid=Boolean(fourLayerCurrent(d)&&d.geometry);
   select.disabled=!valid;
-  svg.hidden=!valid;
-  // SVG does not universally implement the HTML hidden property.
+  svg.toggleAttribute("hidden",!valid);
   svg.style.display=valid?"":"none";
   status.textContent="";
   if(!valid){drawFourLayerPreview(svg,null,null);return}
