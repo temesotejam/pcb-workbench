@@ -41,3 +41,28 @@ export function remapFourLayerPaths(project,paths,map,workspaceSha256){
   if(!innerSegments)fail("at least one inner-layer segment required");
   return {paths:result,innerSegments};
 }
+
+export const fourLayerNames=Object.freeze(["top","inner1","inner2","bottom"]);
+
+// Start from the original two-layer geometry; never infer inner-layer choices.
+// Draft rows may be edited before being validated by remapFourLayerPaths.
+export function initialFourLayerRows(project){
+  return (project.routes??[]).flatMap(route=>{
+    const n=route.waypoints.filter(w=>w.via!==undefined).length;
+    return n?[{id:route.id,toLayers:Array.from({length:n},(_,i)=>i%2===0?"bottom":"top")}]:[];
+  });
+}
+
+// One shared browser/CLI map format. A map cannot be applied to a different
+// workspace revision and the original workspace is never rewritten.
+export async function fourLayerWorkspaceHash(doc,crypto=globalThis.crypto){
+  const bytes=new TextEncoder().encode(JSON.stringify(doc));
+  const digest=await crypto.subtle.digest("SHA-256",bytes);
+  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+}
+export function makeFourLayerMap(project,paths,rows,workspaceSha256){
+  const map={format:"pcbwb-four-layer-route-map",version:1,workspaceSha256,
+    routes:rows.map(r=>({id:r.id,toLayers:[...r.toLayers]}))};
+  const geometry=remapFourLayerPaths(project,paths,map,workspaceSha256);
+  return {map,geometry};
+}
