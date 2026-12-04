@@ -37,6 +37,9 @@ try{
     assert.equal(plotted.drillParity.platedViaHoles,3);
     for(const layer of ["In1.Cu","In2.Cu"])assert.deepEqual(plotted.innerCopperParity[layer],{tracks:1,viaFlashes:3});
     assert.equal(plotted.orderReady,false);
+    assert.equal(plotted.outlineParity.segments,4);
+    assert.equal(Number(plotted.outlineParity.widthMm),q.board.width);
+    assert.equal(Number(plotted.outlineParity.heightMm),q.board.height);
     assert.ok(existsSync(join(plotDir,"DO_NOT_ORDER.txt")));
     assert.deepEqual(read(plotDir+"/manifest.json"),plotted);
     // Same two coupons through the hosted server's actual pipeline (no mocked engine).
@@ -54,6 +57,7 @@ with zipfile.ZipFile(io.BytesIO(native_four_layer_plots(source))) as z:
     assert.equal(hostedReport.orderReady,false);
     assert.equal(hostedReport.drillParity.platedViaHoles,3);
     assert.deepEqual(hostedReport.innerCopperParity,plotted.innerCopperParity);
+    assert.deepEqual(hostedReport.outlineParity,plotted.outlineParity);
     assert.throws(()=>invoke(args)); // no overwrite
     const wrong=join(dir,label+"-legacy.json"),blocked=join(dir,label+"-blocked");
     writeFileSync(wrong,JSON.stringify(source));
