@@ -38,11 +38,12 @@ try{
     assert.equal(plotted.drillParity.platedViaHoles,3);
     for(const layer of ["In1.Cu","In2.Cu"])assert.deepEqual(plotted.innerCopperParity[layer],{tracks:bottom&&layer==="In1.Cu"?0:1,viaFlashes:3});
     assert.deepEqual(plotted.bottomCopperParity,{tracks:bottom?1:0,viaFlashes:3});
-    // Candidate top audit remains opt-in until the complete aperture subset is validated.
+    // Independent CLI and mandatory export gate must agree.
     const topAudit=JSON.parse(execFileSync("python3",["-m","scripts.top_copper_audit",board,join(plotDir,"plots",plotted.layers["F.Cu"].file)],{encoding:"utf8",timeout:60000}));
     assert.equal(topAudit.viaFlashes,3);
     assert.equal(topAudit.padFlashes,4);
     assert.equal(topAudit.tracks,3);
+    assert.deepEqual(plotted.topCopperParity,topAudit);
     assert.equal(plotted.orderReady,false);
     assert.equal(plotted.outlineParity.segments,4);
     assert.equal(Number(plotted.outlineParity.widthMm),q.board.width);
@@ -66,6 +67,7 @@ with zipfile.ZipFile(io.BytesIO(native_four_layer_plots(source))) as z:
     assert.deepEqual(hostedReport.innerCopperParity,plotted.innerCopperParity);
     assert.deepEqual(hostedReport.outlineParity,plotted.outlineParity);
     assert.deepEqual(hostedReport.bottomCopperParity,plotted.bottomCopperParity);
+    assert.deepEqual(hostedReport.topCopperParity,plotted.topCopperParity);
     assert.throws(()=>invoke(args)); // no overwrite
     const wrong=join(dir,label+"-legacy.json"),blocked=join(dir,label+"-blocked");
     writeFileSync(wrong,JSON.stringify(source));
