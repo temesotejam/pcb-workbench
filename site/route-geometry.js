@@ -59,7 +59,7 @@ export function routeCopper(project,footprints,route){
 
 // A partial draft may end on bottom; the cursor is not a committed via.
 export function routeDraftCopper(draft,cursor){
-  return copperPath([draft.start,...draft.waypoints,...(cursor?[{x:cursor.x,y:cursor.y}]:[])],draft.width);
+  return copperPath([draft.start,...draft.waypoints,...(cursor?[{x:cursor.x,y:cursor.y}]:[])],draft.width,draft.fourLayer===true);
 }
 
 export function parseWaypoints(value){
@@ -79,7 +79,7 @@ export function beginRouteDraft(project,footprints,from,width){
   if(!net)throw new Error("Pad is not assigned to a logical net");
   const start=routeEndpoint(project,footprints,from);
   checkPoint(project,start,width);
-  return {from:{ref:from.ref,pin:from.pin},net:net.name,width,start,waypoints:[]};
+  return {from:{ref:from.ref,pin:from.pin},net:net.name,width,start,waypoints:[],...(project.schemaVersion===2?{fourLayer:true}:{})};
 }
 export function snapRoutePoint(svgPoint,step=.25){
   if(!Number.isFinite(svgPoint.x)||!Number.isFinite(svgPoint.y)||!Number.isFinite(step)||step<=0)throw new Error("Invalid route coordinate");
@@ -91,7 +91,13 @@ export function appendRouteWaypoint(project,draft,svgPoint,via=undefined){
   checkPoint(project,point,draft.width);
   if(via!==undefined){
     checkVia(project,point,via,draft.width);
-    point.via={diameter:via.diameter,drill:via.drill};
+    const explicit=project.schemaVersion===2&&project.board.copperLayerCount===4;
+    if(explicit!==Boolean(draft.fourLayer))throw Error("Draft stack changed");
+    if(explicit){
+      const {layer}=routeDraftCopper(draft);
+      if(!["top","inner1","inner2","bottom"].includes(via.toLayer)||via.toLayer===layer)throw Error("Invalid explicit through-via destination");
+    }else if(via.toLayer!==undefined)throw Error("Explicit via layer requires schema version 2");
+    point.via={diameter:via.diameter,drill:via.drill,...(explicit?{toLayer:via.toLayer}:{})};
   }
   if(samePoint(point,draft.waypoints.at(-1)??draft.start))throw new Error("Repeated route waypoint");
   if(draft.waypoints.length>=100)throw new Error("Too many route waypoints");
@@ -104,4 +110,28 @@ export function finishRouteDraft(project,footprints,draft,to){
   const edit={type:"add-route",from:draft.from,to:{ref:to.ref,pin:to.pin},width:draft.width,waypoints:draft.waypoints};
   routeCopper(project,footprints,edit);
   return edit;
+}
+
+// Numeric editing of native v2 paths. Geometry/model validation is separate.
+export function parseNativeWaypoints(value){
+  if(typeof value!=="string"||value.length>20000)throw Error("Invalid native waypoint text");
+  if(!value.trim())return [];
+  const lines=value.trim().split(/\r?\n/);
+  if(lines.length>100)throw Error("Too many route waypoints");
+  const number=s=>{
+    if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)||!Number.isFinite(Number(s)))throw Error("Invalid waypoint number");
+    return Number(s);
+  };
+  return lines.map(line=>{
+    const f=line.split(",").map(s=>s.trim());
+    if(f.length!==2&&f.length!==5)throw Error("Native waypoint format: x,y or x,y,viaDiameter,viaDrill,toLayer");
+    const [x,y]=f.slice(0,2).map(number);
+    if(f.length===2)return {x,y};
+    const [diameter,drill]=f.slice(2,4).map(number),toLayer=f[4];
+    if(!["top","inner1","inner2","bottom"].includes(toLayer))throw Error("Invalid explicit through-via destination");
+    return {x,y,via:{diameter,drill,toLayer}};
+  });
+}
+export function formatNativeWaypoints(points){
+  return points.map(p=>[p.x,p.y,...(p.via?[p.via.diameter,p.via.drill,p.via.toLayer]:[])].join(",")).join("\n");
 }

@@ -1306,6 +1306,68 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             page.locator("#transaction-preview").click()
             expect(page.locator("#transaction-status")).to_contain_text("別の画面")
             assert saved() == external
+            # Native graphical routing opens a separate v2 project, never overwrites v1.
+            legacy_saved = saved()
+            for fixture_name in ("native-resistors", "native-rc"):
+                source_path = ROOT / "projects" / fixture_name / "native.json"
+                native = json.loads(source_path.read_text())
+                native["schemaVersion"] = 2
+                native["board"]["copperLayerCount"] = 4
+                native.pop("routes", None)
+                if fixture_name == "native-resistors":
+                    page.locator("#native-four-layer-panel summary").click()
+                page.locator("#native-four-layer-file").set_input_files({
+                    "name": "native.json", "mimeType": "application/json", "buffer": json.dumps(native).encode()
+                })
+                page.locator("#native-four-layer-load").click()
+                expect(page.locator("#native-four-layer-status")).to_contain_text("4層設計を開きました")
+                view = page.locator("#native-four-layer-pcb")
+                a,b = native["nets"][0]["pins"][:2]
+                def pad(p):
+                    return view.locator(f'[data-ref="{p["ref"]}"] [data-pad="{p["pin"]}"]')
+                pad(a).click()
+                for x,layer in ((-2,"inner1"),(0,"inner2"),(2,"top")):
+                    page.locator("#native-four-layer-destination").select_option(layer)
+                    page.locator("#native-four-layer-via").check()
+                    view.scroll_into_view_if_needed()
+                    xy = view.evaluate("(svg,x) => {const p=new DOMPoint(x,-3).matrixTransform(svg.getScreenCTM());return [p.x,p.y]}",x)
+                    page.mouse.click(*xy)
+                pad(b).click()
+                expect(view.locator('[data-route-layer="inner1"]')).to_have_count(1)
+                expect(view.locator('[data-route-layer="inner2"]')).to_have_count(1)
+                with page.expect_download() as downloaded:
+                    page.locator("#native-four-layer-save").click()
+                result = json.loads(Path(downloaded.value.path()).read_text())
+                assert [w["via"]["toLayer"] for w in result["routes"][0]["waypoints"]] == ["inner1","inner2","top"]
+                assert saved() == legacy_saved
+                # Update an existing three-via route in place; identities and v1 storage stay unchanged.
+                row = view.locator('[data-route-layer="inner1"]')
+                page.locator("#native-edit-width-T1").locator("..").locator("..").locator("summary").click()
+                page.locator("#native-edit-width-T1").fill("0.3")
+                page.locator("#native-edit-points-T1").fill("-2,2.5,0.8,0.4,inner2\n0,2.5,0.8,0.4,inner1\n2,2.5,0.8,0.4,top")
+                page.locator("#native-edit-apply-T1").click()
+                expect(page.locator("#native-four-layer-status")).to_contain_text("4層配線を変更しました")
+                expect(row).to_have_count(1)
+                with page.expect_download() as updated_download:
+                    page.locator("#native-four-layer-save").click()
+                updated = json.loads(Path(updated_download.value.path()).read_text())
+                before_route, after_route = result["routes"][0], updated["routes"][0]
+                assert after_route["id"] == before_route["id"] and after_route["net"] == before_route["net"]
+                assert after_route["from"] == before_route["from"] and after_route["to"] == before_route["to"]
+                assert after_route["width"] == 0.3
+                assert [p["via"]["toLayer"] for p in after_route["waypoints"]] == ["inner2","inner1","top"]
+                assert updated["components"] == result["components"] and updated["nets"] == result["nets"]
+                # A malformed numeric edit must leave the last valid model untouched.
+                page.locator("#native-edit-width-T1").locator("..").locator("..").locator("summary").click()
+                page.locator("#native-edit-points-T1").fill("1,2,0.8,0.4")
+                page.locator("#native-edit-apply-T1").click()
+                expect(page.locator("#native-four-layer-status")).to_contain_text("Native waypoint format")
+                with page.expect_download() as rejected_download:
+                    page.locator("#native-four-layer-save").click()
+                assert json.loads(Path(rejected_download.value.path()).read_text()) == updated
+                assert saved() == legacy_saved
+                page.locator("#native-delete-T1").click()
+                expect(view.locator("[data-route-layer]")).to_have_count(0)
             assert not errors, errors
             context.close()
             browser.close()
