@@ -109,3 +109,35 @@ class RoundRectTest(unittest.TestCase):
         from scripts.inner_copper_audit import parse_inner
         with self.assertRaises(ValueError):
             parse_inner(ROUND_GERBER, allow_rect=True)
+
+class OvalTest(unittest.TestCase):
+    def test_cardinal_obround(self):
+        board = BOARD.replace('smd rect', 'smd oval')
+        gerber = GERBER.replace('ADD10R,', 'ADD10O,')
+        expected = {'tracks':1,'viaFlashes':1,'padFlashes':2}
+        for angle in (90, 270, -90):
+            with self.subTest(angle=angle):
+                self.assertEqual(audit_top_copper(board.replace('2 1 90', f'2 1 {angle}'), gerber), expected)
+        for angle in (0, 180, -180):
+            with self.subTest(angle=angle):
+                self.assertEqual(audit_top_copper(board.replace('2 1 90', f'2 1 {angle}'),
+                    gerber.replace('0.6X1.2','1.2X0.6')), expected)
+
+    def test_obround_mutations(self):
+        board = BOARD.replace('smd rect', 'smd oval')
+        gerber = GERBER.replace('ADD10R,', 'ADD10O,')
+        for old,new in [('0.6X1.2','1.2X0.6'), ('0.6X1.2','0.600001X1.2'),
+                        ('0.6X1.2','0.6X1.2X0.2'), ('0.6X1.2','0X1.2'),
+                        ('0.6X1.2','0.6X0.6'), ('ADD10O,','ADD10R,'),
+                        ('D12*\n','D10*\n')]:
+            with self.subTest(old=old,new=new), self.assertRaises(ValueError):
+                audit_top_copper(board,gerber.replace(old,new))
+        for old,new in [('2 1 90','2 1 45'), ('1.2 0.6','0.6 0.6'),
+                        ('1.2 0.6','1.2000001 0.6')]:
+            with self.subTest(old=old,new=new), self.assertRaises(ValueError):
+                audit_top_copper(board.replace(old,new),gerber)
+
+    def test_no_obround_in_other_layers(self):
+        from scripts.inner_copper_audit import parse_inner
+        with self.assertRaises(ValueError):
+            parse_inner(GERBER.replace('ADD10R,','ADD10O,'), allow_rect=True)

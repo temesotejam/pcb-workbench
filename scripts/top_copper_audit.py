@@ -1,4 +1,4 @@
-"""Exact top copper audit for cardinal rectangular, rounded and circular SMD pads."""
+"""Exact top copper audit for cardinal rectangular, rounded, obround and circular SMD pads."""
 from collections import Counter
 from decimal import Decimal, ROUND_HALF_UP
 import json
@@ -11,7 +11,7 @@ from .inner_copper_audit import NUM, expected_copper, parse_inner
 Q = r'"(?:[^"\\]|\\.)*"'
 UUID = r'\(uuid "[0-9a-f-]+"\)'
 FP = re.compile(rf'^\(footprint {Q} \(layer "F.Cu"\) \(at ({NUM}) ({NUM})(?: ({NUM}))?\) {UUID} \(attr smd\)$')
-PAD = re.compile(rf'^\(pad {Q} smd (circle|rect|roundrect) \(at ({NUM}) ({NUM}) ({NUM})\) \(size ({NUM}) ({NUM})\) \(layers "F.Cu" "F.Paste" "F.Mask"\)(?: \(roundrect_rratio ({NUM})\))?(?: \(net \d+ {Q}\))? {UUID}\)$')
+PAD = re.compile(rf'^\(pad {Q} smd (circle|rect|roundrect|oval) \(at ({NUM}) ({NUM}) ({NUM})\) \(size ({NUM}) ({NUM})\) \(layers "F.Cu" "F.Paste" "F.Mask"\)(?: \(roundrect_rratio ({NUM})\))?(?: \(net \d+ {Q}\))? {UUID}\)$')
 
 
 def cardinal(angle):
@@ -65,6 +65,11 @@ def expected_top(board):
                     if radius <= 0 or min(hx,hy)-radius < 10*nm:
                         raise ValueError("Unsupported degenerate rounded pad dimensions")
                     aperture = ("roundrect", 2*hx, 2*hy, radius)
+                elif m[1] == 'oval':
+                    nm = Decimal('0.000001')
+                    if width == height or width % nm or height % nm:
+                        raise ValueError("Unsupported obround pad dimensions")
+                    aperture = ("oval", width, height)
                 else:
                     aperture = (width, height)
             pads[((px+dx, -py-dy), aperture)] += 1
@@ -77,7 +82,7 @@ def expected_top(board):
 
 def audit_top_copper(board, gerber):
     tracks, vias, pads = expected_top(board)
-    actual_tracks, actual_flashes = parse_inner(gerber, allow_rect=True, allow_roundrect=True)
+    actual_tracks, actual_flashes = parse_inner(gerber, allow_rect=True, allow_roundrect=True, allow_oval=True)
     if actual_tracks != tracks or actual_flashes != vias + pads:
         raise ValueError("Top copper geometry mismatch")
     return {'tracks': sum(tracks.values()), 'viaFlashes': sum(vias.values()),

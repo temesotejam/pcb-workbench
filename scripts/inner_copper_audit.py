@@ -81,7 +81,7 @@ def roundrect_primitives():
                for (x,y),(u,v) in zip(corners,corners[1:]+corners[:1])])
 
 
-def parse_inner(text, *, allow_rect=False, allow_roundrect=False):
+def parse_inner(text, *, allow_rect=False, allow_roundrect=False, allow_oval=False):
     lines = [s.strip() for s in text.splitlines() if s.strip()]
     formats = [re.fullmatch(r'%FSLAX([1-6])([3-6])Y\1\2\*%', s) for s in lines]
     formats = [m for m in formats if m]
@@ -143,6 +143,13 @@ def parse_inner(text, *, allow_rect=False, allow_roundrect=False):
             if started or int(m[1]) < 10 or m[1] in apertures or min(size) <= 0:
                 raise ValueError("Invalid rectangular aperture")
             apertures[m[1]] = size
+            continue
+        m = re.fullmatch(r'%ADD(\d+)O,(\d+(?:\.\d+)?)X(\d+(?:\.\d+)?)\*%', line)
+        if allow_oval and m:
+            w, h = Decimal(m[2]), Decimal(m[3])
+            if started or int(m[1]) < 10 or m[1] in apertures or min(w, h) <= 0 or w == h:
+                raise ValueError("Invalid obround aperture")
+            apertures[m[1]] = ("oval", w, h)
             continue
         m = re.fullmatch(r'%ADD(\d+)RoundRect,(' + NUM + r'(?:X' + NUM + r'){8,9})\*%', line)
         if allow_roundrect and m:
