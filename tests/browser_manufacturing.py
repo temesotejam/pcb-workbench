@@ -185,7 +185,11 @@ def run():
                         assert manifest["outlineParity"]["segments"] == 4
                         assert manifest["bottomCopperParity"] == {"tracks": 0, "viaFlashes": 3}
                         assert manifest["topCopperParity"] == {"tracks": 3, "viaFlashes": 3, "padFlashes": 4}
-                        assert set(manifest["layers"]) == {"F.Cu","In1.Cu","In2.Cu","B.Cu","Edge.Cuts"}
+                        assert manifest["frontPasteParity"] == {"padFlashes": 4, "pasteExpansionMm": 0, "stencilQualified": False, "orderReady": False}
+                        assert set(manifest["layers"]) == {"F.Cu","In1.Cu","In2.Cu","B.Cu","Edge.Cuts","F.Paste"}
+                        paste = manifest["layers"]["F.Paste"]
+                        assert manifest["files"][paste["file"]] == paste["sha256"]
+                        assert b"TF.FileFunction,Paste,Top*" in archive.read("review/plots/"+paste["file"])
                         for filename, digest in manifest["files"].items():
                             assert hashlib.sha256(archive.read("review/plots/"+filename)).hexdigest() == digest
                     expect(native_status).to_contain_text("4層参考Gerber ZIP取得")

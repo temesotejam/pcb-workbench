@@ -4,13 +4,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.native_four_layer_plot import plot_reference, LAYERS
+from scripts.native_four_layer_plot import plot_reference, LAYERS, PLOT_LAYERS
 from scripts.probe_copper_plot import sha, audit_four_layer_review_plots, audit_fabrication_plot_files
 from scripts.drill_audit import parse_via_drills
 
 
 FUNCTIONS = {"gtl": "Copper,L1,Top", "g1": "Copper,L2,Inr",
-             "g2": "Copper,L3,Inr", "gbl": "Copper,L4,Bot", "gm1": "Profile,NP"}
+             "g2": "Copper,L3,Inr", "gbl": "Copper,L4,Bot", "gm1": "Profile,NP", "gtp": "Paste,Top"}
 DRILL = """M48
 ; FORMAT={-:-/ absolute / metric / decimal}
 ; #@! TF.FileFunction,MixedPlating,1,4
@@ -37,6 +37,7 @@ class NativeFourLayerPlotTest(unittest.TestCase):
         self.board = self.source / "reference-4layer.kicad_pcb"
         self.rules = self.source / "reference-4layer.kicad_dru"
         self.board.write_text('(kicad_pcb (version 20240108) (generator pcbwb_reference_review)\n'
+                              '(setup (pad_to_mask_clearance 0))\n'
                               '(footprint "PCBWB:ReferenceOnly" (layer "F.Cu") (at 100 100) (uuid "ef") (attr smd)\n'
                               '(pad "1" smd rect (at 0 0 0) (size 1.2 0.6) (layers "F.Cu" "F.Paste" "F.Mask") (uuid "fa"))\n)\n'
                               '(via (at 98 102) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "ab"))\n'
@@ -58,6 +59,9 @@ class NativeFourLayerPlotTest(unittest.TestCase):
             if suffix == "gtl":
                 body = ("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\n%ADD10C,0.8*%\n%ADD11R,1.2X0.6*%\n"
                         "D10*\nX98000000Y-102000000D03*\nD11*\nX100000000Y-100000000D03*\n")
+            if suffix == "gtp":
+                body = ("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\n%ADD11R,1.2X0.6*%\n"
+                        "D11*\nX100000000Y-100000000D03*\n")
             if suffix == "gm1":
                 body = ("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\n%ADD10C,0.05*%\nD10*\n"
                         "X90000000Y-92500000D02*\nX110000000Y-92500000D01*\n"
@@ -73,7 +77,7 @@ class NativeFourLayerPlotTest(unittest.TestCase):
                 target.write_text(json.dumps({"violations": findings or [],
                                               "unconnected_items": unconnected or []}))
             elif args[3] == "gerbers":
-                self.assertEqual(args[args.index("--layers") + 1], ",".join(LAYERS + ["Edge.Cuts"]))
+                self.assertEqual(args[args.index("--layers") + 1], ",".join(PLOT_LAYERS))
                 self.plot_files(target, functions, drill)
             elif args[3] != "drill":
                 self.fail(str(args))
@@ -83,11 +87,13 @@ class NativeFourLayerPlotTest(unittest.TestCase):
     def test_success_and_no_overwrite(self):
         before = {p.name: sha(p) for p in self.source.iterdir()}
         report = self.execute()
-        self.assertEqual(set(report["layers"]), set(LAYERS + ["Edge.Cuts"]))
+        self.assertEqual(set(report["layers"]), set(PLOT_LAYERS))
         self.assertEqual(report["drillParity"]["platedViaHoles"], 1)
         self.assertEqual(report["innerCopperParity"], {k: {"tracks": 0, "viaFlashes": 1} for k in ("In1.Cu", "In2.Cu")})
         self.assertEqual(report["bottomCopperParity"], {"tracks": 0, "viaFlashes": 1})
         self.assertEqual(report["topCopperParity"], {"tracks": 0, "viaFlashes": 1, "padFlashes": 1})
+        self.assertEqual(report["frontPasteParity"], {"padFlashes": 1, "pasteExpansionMm": 0,
+                                                     "stencilQualified": False, "orderReady": False})
         self.assertEqual(report["outlineParity"], {"segments": 4, "widthMm": "20", "heightMm": "15.0"})
         self.assertFalse(report["orderReady"])
         self.assertEqual(before, {p.name: sha(p) for p in self.source.iterdir()})
@@ -138,9 +144,26 @@ class NativeFourLayerPlotTest(unittest.TestCase):
                 self.execute()
             self.assertFalse(self.output.exists())
 
+    def test_bad_paste(self):
+        original = self.plot_files
+        for old, new in [("X100000000Y-100000000D03*", ""),
+                         ("X100000000Y-100000000D03*", "X100000001Y-100000000D03*"),
+                         ("1.2X0.6", "1.2X0.600001"),
+                         ("Paste,Top", "Paste,Bot"),
+                         ("M02*", "X100000000Y-100000000D03*\nM02*"),
+                         ("M02*", "X98000000Y-102000000D03*\nM02*")]:
+            def altered(dest, functions=None, drill=DRILL):
+                original(dest, functions, drill)
+                path = dest / "board.gtp"
+                path.write_text(path.read_text().replace(old, new))
+            with self.subTest(old=old, new=new), patch.object(self, "plot_files", side_effect=altered), self.assertRaises(ValueError):
+                self.execute()
+            self.assertFalse(self.output.exists())
+
     def test_bad_layers(self):
         cases = [
             {k: v for k, v in FUNCTIONS.items() if k != "g1"},
+            {k: v for k, v in FUNCTIONS.items() if k != "gtp"},
             {**FUNCTIONS, "g1": FUNCTIONS["g2"], "g2": FUNCTIONS["g1"]},
             {**FUNCTIONS, "gbl": "Copper,L2,Bot"},
             {**FUNCTIONS, "gbr": FUNCTIONS["g1"]},
@@ -183,6 +206,9 @@ class NativeFourLayerPlotTest(unittest.TestCase):
         self.assertEqual(sum(parse_via_drills(DRILL.replace("1,4", "1,2")).values()), 1)
         self.plot_files(self.root)
         paths = sorted(p for p in self.root.iterdir() if p.is_file())
-        self.assertEqual(len(audit_four_layer_review_plots(paths)), 5)
+        self.assertEqual(len(audit_four_layer_review_plots(paths, front_paste=True)), 6)
+        with self.assertRaises(ValueError):
+            audit_four_layer_review_plots(paths)
+        self.assertEqual(len(audit_four_layer_review_plots([p for p in paths if p.suffix != ".gtp"])), 5)
         with self.assertRaises(ValueError):
             audit_fabrication_plot_files(paths, LAYERS + ["Edge.Cuts"])
