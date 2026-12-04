@@ -141,3 +141,37 @@ class OvalTest(unittest.TestCase):
         from scripts.inner_copper_audit import parse_inner
         with self.assertRaises(ValueError):
             parse_inner(GERBER.replace('ADD10R,','ADD10O,'), allow_rect=True)
+
+
+class FrontPasteTest(unittest.TestCase):
+    def test_geometry(self):
+        from scripts.front_paste_audit import audit_front_paste
+        for board, gerber in [(BOARD, GERBER), (ROUND_BOARD, ROUND_GERBER),
+                              (BOARD.replace('smd rect', 'smd oval'), GERBER.replace('ADD10R,', 'ADD10O,'))]:
+            board = board.replace('(footprint ', '(setup (pad_to_mask_clearance 0))\n(footprint ', 1)
+            paste = '%TF.FileFunction,Paste,Top*%\n' + gerber.split('D12*\n')[0] + 'M02*'
+            expected = {"padFlashes": 2, "pasteExpansionMm": 0,
+                        "stencilQualified": False, "orderReady": False}
+            with self.subTest(shape=board.split('smd ')[1][:8]):
+                self.assertEqual(audit_front_paste(board, paste), expected)
+                for old, new in [
+                    ('Paste,Top', 'Paste,Bot'),
+                    ('Paste,Top', 'Copper,L1,Top'),
+                    ('X101000000Y-100000000D03*', ''),
+                    ('X101000000Y-100000000D03*', 'X101000001Y-100000000D03*'),
+                    ('0.9*%', '0.900001*%'),
+                    ('M02*', 'D13*\nX105000000Y-100000000D03*\nM02*'),
+                    ('M02*', 'X100000000Y-104000000D03*\nM02*'),
+                    ('M02*', 'D12*\nX101000000Y-100000000D02*\nX105000000Y-100000000D01*\nM02*'),
+                    ('%LPD*%', '%LPC*%'),
+                ]:
+                    with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                        audit_front_paste(board, paste.replace(old, new))
+                for old, new in [
+                    ('(pad_to_mask_clearance 0)', '(pad_to_paste_clearance 0.1)'),
+                    ('(attr smd)', '(attr smd) (solder_paste_margin 0.1)'),
+                    ('(segment ', '(gr_line (layer "F.Paste"))\n(segment '),
+                    ('(setup (pad_to_mask_clearance 0))', ''),
+                ]:
+                    with self.subTest(old=old), self.assertRaises(ValueError):
+                        audit_front_paste(board.replace(old, new), paste)

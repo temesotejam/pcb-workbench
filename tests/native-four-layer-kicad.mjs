@@ -44,6 +44,20 @@ try{
     assert.equal(topAudit.padFlashes,4);
     assert.equal(topAudit.tracks,3);
     assert.deepEqual(plotted.topCopperParity,topAudit);
+    // Zero-margin front paste is independently compared to pad geometry only.
+    const verifyPaste=(sourceBoard,suffix)=>{
+      const pasteDir=join(dir,label+"-"+suffix+"-paste");
+      execFileSync("kicad-cli",["pcb","export","gerbers","--layers","F.Paste","-o",pasteDir+"/",sourceBoard],{timeout:120000});
+      const result=JSON.parse(execFileSync("python3",["-c",`import sys,json
+from pathlib import Path
+from scripts.front_paste_audit import audit_front_paste
+p=Path(sys.argv[2])
+files=list(p.glob("*.gtp"))+list(p.glob("*.gbr"))
+assert len(files)==1,files
+print(json.dumps(audit_front_paste(Path(sys.argv[1]).read_text(),files[0].read_text())))`,sourceBoard,pasteDir],{encoding:"utf8",timeout:60000}));
+      assert.deepEqual(result,{padFlashes:topAudit.padFlashes,pasteExpansionMm:0,stencilQualified:false,orderReady:false});
+    };
+    verifyPaste(board,"native");
     // Real KiCad plot of a separate rounded-pad coupon derived from RR/RC.
     if(label==="rr" || label==="rc"){
       const rounded=pcb.replace(/(\(pad "[^"]+" smd )rect(.*?\(layers "F.Cu" "F.Paste" "F.Mask"\))/,
@@ -60,6 +74,7 @@ files=list(p.glob("*.gtl"))+list(p.glob("*.gbr"))
 assert len(files)==1,files
 print(json.dumps(audit_top_copper(Path(sys.argv[1]).read_text(),files[0].read_text())))`,roundBoard,roundPlots],{encoding:"utf8",timeout:60000}));
       assert.deepEqual(result,topAudit);
+      verifyPaste(roundBoard,"round");
       // Explicit obround shape on a separate real KiCad coupon; use a
       // nonsquare size even if the registered pad happens to be square.
       const oval=pcb.replace(/(\(pad "[^"]+" smd )rect(.*?\(size )[\d.]+ [\d.]+(\) \(layers "F.Cu" "F.Paste" "F.Mask"\))/,
@@ -75,6 +90,7 @@ files=list(Path(sys.argv[2]).glob("*.gtl"))+list(Path(sys.argv[2]).glob("*.gbr")
 assert len(files)==1,files
 print(json.dumps(audit_top_copper(Path(sys.argv[1]).read_text(),files[0].read_text())))`,ovalBoard,ovalPlots],{encoding:"utf8",timeout:60000}));
       assert.deepEqual(ovalResult,topAudit);
+      verifyPaste(ovalBoard,"oval");
     }
     assert.equal(plotted.orderReady,false);
     assert.equal(plotted.outlineParity.segments,4);
