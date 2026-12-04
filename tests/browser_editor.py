@@ -1274,6 +1274,42 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             page.locator("#transaction-preview").click()
             expect(page.locator("#transaction-status")).to_contain_text("別の画面")
             assert saved() == external
+            # Native graphical routing opens a separate v2 project, never overwrites v1.
+            legacy_saved = saved()
+            for fixture_name in ("native-resistors", "native-rc"):
+                source_path = ROOT / "projects" / fixture_name / "native.json"
+                native = json.loads(source_path.read_text())
+                native["schemaVersion"] = 2
+                native["board"]["copperLayerCount"] = 4
+                native.pop("routes", None)
+                if fixture_name == "native-resistors":
+                    page.locator("#native-four-layer-panel summary").click()
+                page.locator("#native-four-layer-file").set_input_files({
+                    "name": "native.json", "mimeType": "application/json", "buffer": json.dumps(native).encode()
+                })
+                page.locator("#native-four-layer-load").click()
+                expect(page.locator("#native-four-layer-status")).to_contain_text("4層設計を開きました")
+                view = page.locator("#native-four-layer-pcb")
+                a,b = native["nets"][0]["pins"][:2]
+                def pad(p):
+                    return view.locator(f'[data-ref="{p["ref"]}"] [data-pad="{p["pin"]}"]')
+                pad(a).click()
+                for x,layer in ((-2,"inner1"),(0,"inner2"),(2,"top")):
+                    page.locator("#native-four-layer-destination").select_option(layer)
+                    page.locator("#native-four-layer-via").check()
+                    view.scroll_into_view_if_needed()
+                    xy = view.evaluate("(svg,x) => {const p=new DOMPoint(x,-3).matrixTransform(svg.getScreenCTM());return [p.x,p.y]}",x)
+                    page.mouse.click(*xy)
+                pad(b).click()
+                expect(view.locator('[data-route-layer="inner1"]')).to_have_count(1)
+                expect(view.locator('[data-route-layer="inner2"]')).to_have_count(1)
+                with page.expect_download() as downloaded:
+                    page.locator("#native-four-layer-save").click()
+                result = json.loads(Path(downloaded.value.path()).read_text())
+                assert [w["via"]["toLayer"] for w in result["routes"][0]["waypoints"]] == ["inner1","inner2","top"]
+                assert saved() == legacy_saved
+                page.locator("#native-delete-T1").click()
+                expect(view.locator("[data-route-layer]")).to_have_count(0)
             assert not errors, errors
             context.close()
             browser.close()
