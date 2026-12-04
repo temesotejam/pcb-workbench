@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {remapFourLayerPaths,initialFourLayerRows,fourLayerWorkspaceHash,makeFourLayerMap} from "../site/four-layer-route.js";
+import {remapFourLayerPaths,initialFourLayerRows,fourLayerWorkspaceHash,makeFourLayerMap,fourLayerView} from "../site/four-layer-route.js";
 import {createHash,webcrypto} from "node:crypto";
 import {serializeReferenceBoard} from "../site/reference-review-board.js";
 
@@ -62,4 +62,22 @@ test("browser map rows and SHA-256 are compatible with the CLI",async()=>{
   assert.equal(map.routes[0].toLayers[0],"inner2");
   assert.throws(()=>remapFourLayerPaths(project,paths,map,"0".repeat(64)),/stale/);
   assert.equal(JSON.stringify({project,paths}),before);
+});
+
+test("view layer filtering preserves through-vias and does not alter export",()=>{
+  for(const inner of ["inner1","inner2"]){
+    const geometry=remapFourLayerPaths(project,paths,map([inner,"top"]),hash);
+    const before=JSON.stringify(geometry),board=serializeReferenceBoard(project,{},geometry,undefined,4);
+    const counts={all:5,top:3,inner1:inner==="inner1"?2:0,inner2:inner==="inner2"?2:0,bottom:0};
+    for(const [layer,count] of Object.entries(counts)){
+      const view=fourLayerView(geometry,layer);
+      assert.equal(view.segmentCount,count);
+      assert.equal(view.viaCount,2);
+      assert.equal(view.showTopPads,layer==="all"||layer==="top");
+      assert.ok(view.paths.flatMap(p=>p.segments).every(s=>layer==="all"||s.layer===layer));
+      assert.equal(JSON.stringify(geometry),before);
+      assert.equal(serializeReferenceBoard(project,{},geometry,undefined,4),board);
+    }
+  }
+  assert.throws(()=>fourLayerView({paths:[]},"bad"),/Invalid preview copper layer/);
 });
