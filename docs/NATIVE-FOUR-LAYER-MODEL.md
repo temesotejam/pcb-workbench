@@ -1,0 +1,8 @@
+# Native four-layer model — 2026-12-04 JST
+
+Base: main 0b65450; PR #128 portable review workspace is separate. Its build and container checks passed; manufacturing was cancelled during KiCad install, rerun requested. Do not merge it until all checks pass.
+
+This candidate introduces opt-in project schemaVersion 2 with board.copperLayerCount=4 and explicit waypoint.via.toLayer (top/inner1/inner2/bottom). Top-SMD routes must end on top, but odd via counts are now valid when the transition sequence returns to top. Shared immutable add/update/delete and AI transactions retain destinations; ordinary v1 import/edit/export rejects v2 by default. Upgrade keeps original two-layer route destinations and does not mutate the source. Native review export CLI:
+`node scripts/workspace-native-four-layer-export.mjs CATALOG.json WORKSPACE.json NEW_DIRECTORY [FOOTPRINTS.json]`
+
+41 isolated assertions using actual candidate modules (ESM imports adapted to an isolated JS execution harness), repository catalog and synthetic pad geometry passed on resistor/resistor and resistor/capacitor. Added Node model tests and real KiCad CI integration on two existing generic registered-pad coupons with three through-vias. CI not yet verified. No graphical editor integration, layer-aware clearance scan, zone fill, qualified stackup, Gerber or manufacturing admission. Native four-layer zones deliberately rejected; no automatic conversion of saved detached bundles or active designs. Next: check both PRs, then add explicit native schema-v2 browser editing and safe migration from detached maps, plus independent four-layer plot audit. No orders or payment.
