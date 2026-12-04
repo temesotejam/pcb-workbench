@@ -55,7 +55,33 @@ def expected_inner(board):
     return expected_copper(board, INNER)
 
 
-def parse_inner(text, *, allow_rect=False):
+def roundrect_aperture(values):
+    """Canonical axis-aligned rounded rectangle from ordered corner centers."""
+    if len(values) not in (9, 10) or (len(values) == 10 and values[-1] != 0):
+        raise ValueError("Unsupported RoundRect parameters")
+    radius = values[0]
+    points = list(zip(values[1:9:2], values[2:9:2]))
+    hx, hy = max(abs(x) for x, y in points), max(abs(y) for x, y in points)
+    if radius <= 0 or hx <= 0 or hy <= 0 or set(points) != {
+            (x, y) for x in (-hx, hx) for y in (-hy, hy)}:
+        raise ValueError("Unsupported RoundRect corner geometry")
+    if any((a[0] == b[0]) == (a[1] == b[1])
+           for a, b in zip(points, points[1:] + points[:1])):
+        raise ValueError("Unordered RoundRect corners")
+    return ("roundrect", 2*(hx+radius), 2*(hy+radius), radius)
+
+
+def roundrect_primitives():
+    # Positive union: central polygon, corner disks, edge strokes.
+    corners = [(i, i+1) for i in range(2, 10, 2)]
+    points = [f"$" + str(n) for pair in corners for n in pair]
+    return (["4,1,4," + ",".join(points + points[:2]) + ",0"]
+            + [f"1,1,$1+$1,${x},${y}" for x, y in corners]
+            + [f"20,1,$1+$1,${x},${y},${u},${v},0"
+               for (x,y),(u,v) in zip(corners,corners[1:]+corners[:1])])
+
+
+def parse_inner(text, *, allow_rect=False, allow_roundrect=False):
     lines = [s.strip() for s in text.splitlines() if s.strip()]
     formats = [re.fullmatch(r'%FSLAX([1-6])([3-6])Y\1\2\*%', s) for s in lines]
     formats = [m for m in formats if m]
@@ -68,7 +94,28 @@ def parse_inner(text, *, allow_rect=False):
     apertures, tracks, flashes = {}, Counter(), Counter()
     position = aperture = None
     linear = started = False
+    macro = None
+    roundrect_defined = False
     for line in lines:
+        if macro is not None:
+            closing = line.endswith('%')
+            entry = line[:-1] if closing else line
+            if entry:
+                if not re.fullmatch(r'[^%*]+\*', entry):
+                    raise ValueError("Invalid RoundRect macro syntax")
+                if not entry.startswith('0 '):
+                    macro.append(entry[:-1])
+                if len(macro) > 9:
+                    raise ValueError("Unsupported RoundRect macro")
+            if closing:
+                if macro != roundrect_primitives():
+                    raise ValueError("Unexpected RoundRect macro primitives")
+                macro = None
+                roundrect_defined = True
+            continue
+        if line == '%AMRoundRect*' and allow_roundrect and not started and not roundrect_defined:
+            macro = []
+            continue
         if line == 'M02*':
             if line != lines[-1] or lines.count(line) != 1:
                 raise ValueError("Invalid inner Gerber terminator")
@@ -97,6 +144,12 @@ def parse_inner(text, *, allow_rect=False):
                 raise ValueError("Invalid rectangular aperture")
             apertures[m[1]] = size
             continue
+        m = re.fullmatch(r'%ADD(\d+)RoundRect,(' + NUM + r'(?:X' + NUM + r'){8,9})\*%', line)
+        if allow_roundrect and m:
+            if not roundrect_defined or started or int(m[1]) < 10 or m[1] in apertures:
+                raise ValueError("Invalid RoundRect aperture")
+            apertures[m[1]] = roundrect_aperture(list(map(Decimal, m[2].split('X'))))
+            continue
         m = re.fullmatch(r'D(\d+)\*', line)
         if m and m[1] in apertures:
             aperture = apertures[m[1]]
@@ -115,6 +168,8 @@ def parse_inner(text, *, allow_rect=False):
         elif m[4] == '3':
             flashes[(next_pos, aperture)] += 1
         position = next_pos
+    if macro is not None:
+        raise ValueError("Unclosed RoundRect macro")
     return tracks, flashes
 
 
