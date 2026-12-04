@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {remapFourLayerPaths} from "../site/four-layer-route.js";
+import {serializeReferenceBoard} from "../site/reference-review-board.js";
+
+const hash="a".repeat(64);
+const project={board:{width:20,height:15},components:[],nets:[{name:"N",pins:[]}],
+  routes:[{id:"T1",net:"N",waypoints:[{via:{}},{},{via:{}}]},{id:"T2",net:"N",waypoints:[]}]};
+const seg=(x,layer)=>({from:{x,y:0},to:{x:x+1,y:0},layer,width:.25});
+const paths=[{net:"N",segments:[seg(0,"top"),seg(1,"bottom"),seg(2,"bottom"),seg(3,"top")],
+  vias:[{x:1,y:0,diameter:.8,drill:.4},{x:3,y:0,diameter:.8,drill:.4}]},
+  {net:"N",segments:[seg(5,"top")],vias:[]}];
+const map=(targets=["inner1","top"])=>({format:"pcbwb-four-layer-route-map",version:1,workspaceSha256:hash,routes:[{id:"T1",toLayers:targets}]});
+test("inner routes preserve every coordinate and via",()=>{
+  const before=JSON.stringify({project,paths});
+  for(const layer of ["inner1","inner2"]){
+    const r=remapFourLayerPaths(project,paths,map([layer,"top"]),hash);
+    assert.equal(r.innerSegments,2);
+    assert.deepEqual(r.paths[0].segments.map(s=>s.layer),["top",layer,layer,"top"]);
+    assert.deepEqual(r.paths[0].segments.map(({layer,...s})=>s),paths[0].segments.map(({layer,...s})=>s));
+    assert.deepEqual(r.paths[0].vias,paths[0].vias);
+    assert.deepEqual(r.paths[1],paths[1]);
+  }
+  assert.equal(JSON.stringify({project,paths}),before);
+});
+test("reject stale, missing, invalid or unused transitions",()=>{
+  for(const m of [{...map(),workspaceSha256:"b".repeat(64)},map(["inner1"]),map(["top","top"]),
+    map(["inner1","bottom"]),map(["bottom","top"]),map(["bogus","top"]),
+    {...map(),routes:[]},{...map(),routes:[...map().routes,...map().routes]},
+    {...map(),routes:[...map().routes,{id:"T2",toLayers:[]}]},
+    {...map(),routes:[...map().routes,{id:"T9",toLayers:[]}]}])
+    assert.throws(()=>remapFourLayerPaths(project,paths,m,hash),/Four-layer review/);
+});
+test("four-layer KiCad serialization is explicit; two-layer serializer rejects inner copper",()=>{
+  const legacy=serializeReferenceBoard(project,{}, {paths});
+  assert.ok(!legacy.includes("In1.Cu"));
+  for(const [layer,kicad] of [["inner1","In1.Cu"],["inner2","In2.Cu"]]){
+    const r=remapFourLayerPaths(project,paths,map([layer,"top"]),hash);
+    const board=serializeReferenceBoard(project,{},r,undefined,4);
+    assert.ok(board.includes('(1 "In1.Cu" signal) (2 "In2.Cu" signal)'));
+    assert.equal(board.split('(layer "'+kicad+'")').length-1,2);
+    assert.equal(board.split('(layers "F.Cu" "B.Cu")').length-1,2);
+    assert.throws(()=>serializeReferenceBoard(project,{},r),/Unsupported review copper layer/);
+  }
+  assert.throws(()=>serializeReferenceBoard(project,{}, {paths},undefined,3),/Unsupported review copper stack/);
+});

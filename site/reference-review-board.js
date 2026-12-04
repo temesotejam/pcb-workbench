@@ -25,7 +25,13 @@ export function normalizeReferenceMaskPaste(settings){
 // KiCad uses +Y down and positive angles counterclockwise. Preserve the
 // footprint angle, local pad offsets, and board-absolute pad angle. KiCad 10
 // parses pad (at x y angle) with SetFPRelativePosition and SetOrientation.
-export function serializeReferenceBoard(project,parts,report,settings){
+export function serializeReferenceBoard(project,parts,report,settings,copperLayerCount=2){
+  if(![2,4].includes(copperLayerCount))throw Error("Unsupported review copper stack");
+  const copperNames=copperLayerCount===4?{top:"F.Cu",inner1:"In1.Cu",inner2:"In2.Cu",bottom:"B.Cu"}:{top:"F.Cu",bottom:"B.Cu"};
+  const copperName=layer=>{
+    if(!Object.hasOwn(copperNames,layer))throw Error("Unsupported review copper layer: "+layer);
+    return copperNames[layer];
+  };
   const process=normalizeReferenceMaskPaste(settings);
   const q=v=>JSON.stringify(String(v));
   const f=v=>{
@@ -40,7 +46,7 @@ export function serializeReferenceBoard(project,parts,report,settings){
   const owners=new Map(project.nets.flatMap(n=>n.pins.map(p=>[p.ref+":"+p.pin,n.name])));
   const out=['(kicad_pcb (version 20240108) (generator pcbwb_reference_review)',
     '(general (thickness 1.6)) (paper "A4")',
-    '(layers (0 "F.Cu" signal) (31 "B.Cu" signal) (36 "B.SilkS" user "B.Silkscreen") (37 "F.SilkS" user "F.Silkscreen") (34 "B.Paste" user) (35 "F.Paste" user) (38 "B.Mask" user) (39 "F.Mask" user) (44 "Edge.Cuts" user) (47 "F.CrtYd" user "F.Courtyard"))',
+    '(layers (0 "F.Cu" signal)'+(copperLayerCount===4?' (1 "In1.Cu" signal) (2 "In2.Cu" signal)':'')+' (31 "B.Cu" signal) (36 "B.SilkS" user "B.Silkscreen") (37 "F.SilkS" user "F.Silkscreen") (34 "B.Paste" user) (35 "F.Paste" user) (38 "B.Mask" user) (39 "F.Mask" user) (44 "Edge.Cuts" user) (47 "F.CrtYd" user "F.Courtyard"))',
     '(setup (pad_to_mask_clearance 0))'];
   for(const [name,id] of ids)out.push('(net '+id+' '+q(name)+')');
   for(const c of project.components){
@@ -67,7 +73,7 @@ export function serializeReferenceBoard(project,parts,report,settings){
   for(const path of report.paths){
     const net=ids.get(path.net);
     if(!net)throw Error("Unknown review net");
-    for(const s of path.segments)out.push('(segment (start '+boardXY(s.from)+') (end '+boardXY(s.to)+') (width '+f(s.width)+') (layer '+q(s.layer==="top"?"F.Cu":"B.Cu")+') (net '+net+') '+uuid()+')');
+    for(const s of path.segments)out.push('(segment (start '+boardXY(s.from)+') (end '+boardXY(s.to)+') (width '+f(s.width)+') (layer '+q(copperName(s.layer))+') (net '+net+') '+uuid()+')');
     for(const v of path.vias)out.push('(via (at '+boardXY(v)+') (size '+f(v.diameter)+') (drill '+f(v.drill)+') (layers "F.Cu" "B.Cu") (net '+net+') '+uuid()+')');
   }
   for(const l of project.silkscreen??[])
