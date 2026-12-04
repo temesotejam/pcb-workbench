@@ -25,6 +25,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
   const fileLabel=make("label","Version 2 JSON");const file=make("input","",fileLabel);
   file.id="native-four-layer-file";file.type="file";file.accept=".json,application/json";
   let epoch=0;
+  file.onchange=()=>{epoch++};
   const load=button("native-four-layer-load","4層JSONを開く",async()=>{
     const token=++epoch;
     try{
