@@ -1308,6 +1308,8 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert saved() == external
             # Native graphical routing opens a separate v2 project, never overwrites v1.
             legacy_saved = saved()
+            draft_key = "pcbwb.native-four-layer.draft.v2"
+            draft_status = page.locator("#native-four-layer-storage-status")
             for fixture_name in ("native-resistors", "native-rc"):
                 source_path = ROOT / "projects" / fixture_name / "native.json"
                 native = json.loads(source_path.read_text())
@@ -1366,8 +1368,112 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     page.locator("#native-four-layer-save").click()
                 assert json.loads(Path(rejected_download.value.path()).read_text()) == updated
                 assert saved() == legacy_saved
+                # Native schematic and PCB use the same project as the routed copper.
+                schematic = page.locator("#native-four-layer-schematic")
+                page.locator("#native-four-layer-part").select_option("C17414")
+                page.locator("#native-four-layer-add-part").click()
+                new_ref = "R3" if fixture_name == "native-resistors" else "R2"
+                symbol = schematic.locator(f'[data-ref="{new_ref}"]')
+                expect(symbol).to_have_count(1)
+                symbol.press("ArrowUp")
+                symbol.press("r")
+                page.locator("#native-four-layer-routing").uncheck()
+                body = view.locator(f'[data-ref="{new_ref}"]')
+                body.press("ArrowDown")
+                body.press("r")
+                # An attached component cannot be moved or deleted.
+                view.locator(f'[data-ref="{a["ref"]}"]').press("ArrowLeft")
+                expect(page.locator("#native-four-layer-status")).to_contain_text("Delete attached routes")
+                page.locator("#native-four-layer-ref").select_option(a["ref"])
+                page.locator("#native-four-layer-remove-part").click()
+                expect(page.locator("#native-four-layer-status")).to_contain_text("delete the route first")
+                schematic.locator(f'[data-ref="{a["ref"]}"] [data-pin="{a["pin"]}"]').press("Enter")
+                symbol.locator('[data-pin="1"]').press("Enter")
+                with page.expect_download() as logical_download:
+                    page.locator("#native-four-layer-save").click()
+                logical = json.loads(Path(logical_download.value.path()).read_text())
+                new_part = next(c for c in logical["components"] if c["ref"] == new_ref)
+                assert new_part["schematic"] == {"x":0,"y":0.5,"rotation":90}
+                assert new_part["pcb"] == {"x":0,"y":-0.5,"rotation":90}
+                assert logical["routes"] == updated["routes"]
+                assert [c for c in logical["components"] if c["ref"] != new_ref] == updated["components"]
+                assert {"ref":new_ref,"pin":"1"} in logical["nets"][0]["pins"]
+                assert saved() == legacy_saved
+                page.locator("#native-four-layer-ref").select_option(new_ref)
+                page.locator("#native-four-layer-remove-part").click()
+                expect(symbol).to_have_count(0)
+                with page.expect_download() as removed_download:
+                    page.locator("#native-four-layer-save").click()
+                assert json.loads(Path(removed_download.value.path()).read_text()) == updated
+                # Metadata edits are atomic and preserve routed geometry.
+                page.locator("#native-four-layer-name").fill("Renamed native")
+                page.locator("#native-four-layer-board-width").fill("1")
+                page.locator("#native-four-layer-properties").click()
+                with page.expect_download() as invalid_resize:
+                    page.locator("#native-four-layer-save").click()
+                assert json.loads(Path(invalid_resize.value.path()).read_text()) == updated
+                page.locator("#native-four-layer-board-width").fill(str(updated["board"]["width"] + 2))
+                page.locator("#native-four-layer-properties").click()
+                with page.expect_download() as resized:
+                    page.locator("#native-four-layer-save").click()
+                resized_project = json.loads(Path(resized.value.path()).read_text())
+                assert resized_project["name"] == "Renamed native"
+                assert resized_project["board"]["width"] == updated["board"]["width"] + 2
+                assert resized_project["board"]["copperLayerCount"] == 4
+                assert resized_project["routes"] == updated["routes"]
+                original_net = updated["routes"][0]["net"]
+                page.locator("#native-four-layer-net").select_option(original_net)
+                page.locator("#native-four-layer-net-name").fill("NativeSignal")
+                page.locator("#native-four-layer-rename-net").click()
+                page.locator("#native-four-layer-net-name").fill("SpareNet")
+                page.locator("#native-four-layer-add-net").click()
+                page.locator("#native-four-layer-pin").select_option(f'{a["ref"]}:{a["pin"]}')
+                page.locator("#native-four-layer-pin-target").select_option("SpareNet")
+                page.locator("#native-four-layer-assign-pin").click()
+                expect(page.locator("#native-four-layer-status")).to_contain_text("delete the route first")
+                with page.expect_download() as net_download:
+                    page.locator("#native-four-layer-save").click()
+                net_project = json.loads(Path(net_download.value.path()).read_text())
+                assert net_project["routes"][0] == dict(updated["routes"][0], net="NativeSignal")
+                assert {"name":"SpareNet","pins":[]} in net_project["nets"]
+                assert saved() == legacy_saved
+                page.locator("#native-four-layer-routing").check()
                 page.locator("#native-delete-T1").click()
                 expect(view.locator("[data-route-layer]")).to_have_count(0)
+                expect(draft_status).to_contain_text("4層下書き保存済み")
+                stored = page.evaluate("(k) => JSON.parse(localStorage.getItem(k))", draft_key)
+                assert stored["name"] == "Renamed native" and not stored.get("routes")
+            # Blank native project is independent of the legacy editor and its storage.
+            page.locator("#native-four-layer-new").click()
+            with page.expect_download() as blank_download:
+                page.locator("#native-four-layer-save").click()
+            blank = json.loads(Path(blank_download.value.path()).read_text())
+            assert blank["schemaVersion"] == 2 and blank["board"]["copperLayerCount"] == 4
+            assert blank["components"] == [] and blank["nets"] == []
+            expect(draft_status).to_contain_text("4層下書き保存済み")
+            # A second real Chromium tab restores the saved project, edits it and wins the lock.
+            second = context.new_page()
+            second.on("pageerror", lambda error: errors.append(str(error)))
+            second.goto(page.url)
+            expect(second.locator("#controls")).to_be_visible()
+            second.locator("#native-four-layer-panel summary").click()
+            second.locator("#native-four-layer-restore").click()
+            expect(second.locator("#native-four-layer-name")).to_have_value(blank["name"])
+            second.locator("#native-four-layer-name").fill("Second tab winner")
+            second.locator("#native-four-layer-properties").click()
+            expect(second.locator("#native-four-layer-storage-status")).to_contain_text("4層下書き保存済み")
+            page.locator("#native-four-layer-name").fill("Stale local edit")
+            page.locator("#native-four-layer-properties").click()
+            expect(draft_status).to_contain_text("another tab")
+            assert page.evaluate("(k) => JSON.parse(localStorage.getItem(k)).name", draft_key) == "Second tab winner"
+            with page.expect_download() as stale_download:
+                page.locator("#native-four-layer-save").click()
+            assert json.loads(Path(stale_download.value.path()).read_text())["name"] == "Stale local edit"
+            page.locator("#native-four-layer-restore").click()
+            expect(page.locator("#native-four-layer-name")).to_have_value("Second tab winner")
+            expect(draft_status).to_contain_text("4層下書き復元済み")
+            second.close()
+            assert saved() == legacy_saved
             assert not errors, errors
             context.close()
             browser.close()

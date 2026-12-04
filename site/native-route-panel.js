@@ -1,9 +1,10 @@
 // Detached native schema-v2 routing editor. Never writes the v1 project or storage.
 import {attachGraphicEditor} from "./editor-graphics.js";
-import {validateProject} from "./project-model.js";
-import {upgradeFourLayerProject,editFourLayerProject,nativeFourLayerReview} from "./native-four-layer.js";
+import {validateProject,designPartSpec} from "./project-model.js";
+import {createFourLayerProject,upgradeFourLayerProject,editFourLayerProject,transactFourLayerProject,nativeFourLayerReview} from "./native-four-layer.js";
 import {routeCopper,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
 import {referenceReviewRules} from "./reference-review-board.js";
+import {createNativeDraftStore} from "./native-draft-storage.js";
 
 export function mountNativeRoutePanel(anchor,getSource,download){
   const panel=document.createElement("details");
@@ -12,14 +13,48 @@ export function mountNativeRoutePanel(anchor,getSource,download){
   const button=(id,text,fn,parent=panel)=>{const b=make("button",text,parent);b.type="button";b.id=id;b.onclick=fn;return b};
   const status=make("p","");status.id="native-four-layer-status";status.setAttribute("role","status");
   function say(s){status.textContent=s}
-  make("summary","ネイティブ4層配線編集（独立した設計コピー・試験版）");
+  make("summary","ネイティブ4層設計編集（独立した設計コピー・試験版）");
   panel.prepend(panel.lastChild);
-  make("p","現在の2層設計を複製、または保存したVersion 2 JSONを開きます。元の設計・自動保存は変更しません。登録部品のみ。変更後はJSONを手動保存してください。");
+  make("p","新規4層設計、現在の2層設計の複製、または保存したVersion 2 JSONを開きます。元の2層設計の保存先とは独立しています。登録部品のみ。4層の下書きを自動保存します（対応ブラウザのみ）。JSONの手動保存も利用できます。");
   let project=null,catalog=null,footprints=null;
+  const draft=createNativeDraftStore(()=>localStorage,navigator.locks);
+  const storageStatus=make("p","保存済み4層下書きは復元ボタンから開けます。");
+  storageStatus.id="native-four-layer-storage-status";storageStatus.setAttribute("role","status");
+  const storageSay=s=>{storageStatus.textContent=s};
+  function snapshot(){try{return draft.read()}catch{return undefined}}
+  function ensureIdle(){if(draft.pending)throw Error("4層下書き保存中です。保存状態を確認してください。")}
+  function allowReplace(raw){
+    ensureIdle();
+    return !(project||typeof raw==="string")||confirm("現在の4層設計・保存済み下書きを置換します。必要に応じて先にJSON保存してください。");
+  }
+  function autosave(){
+    storageSay("4層下書き保存中");
+    draft.save(project).then(()=>{
+      if(!draft.pending)storageSay("4層下書き保存済み");
+    }).catch(e=>storageSay("4層下書き未保存: "+e.message+"。JSON保存で退避してください。"));
+  }
+  button("native-four-layer-restore","保存済み4層下書きを復元",()=>{
+    try{
+      ensureIdle();const s=getSource();
+      if(s.evidence.length)throw Error("追加部品資料を含む設計は未対応");
+      const raw=draft.read();
+      if(raw===null)throw Error("保存済み4層下書きがありません");
+      if(raw.length>4*1024*1024)throw Error("JSONは4 MiB以下にしてください");
+      if(project&&!confirm("現在の4層設計を保存済み下書きで置換しますか？"))return;
+      open(JSON.parse(raw),s,raw,true);
+    }catch(e){say(e.message)}
+  });
   const create=button("native-four-layer-copy","現在の設計を4層コピー",()=>{
     try{const s=getSource();if(s.evidence.length)throw Error("追加部品資料を含む設計は未対応");
-      if(project&&!confirm("4層コピーを置換します。必要に応じて先にJSON保存してください。"))return;
-      const next=upgradeFourLayerProject(s.project,s.catalog);open(next,s);
+      const raw=snapshot();if(!allowReplace(raw))return;
+      const next=upgradeFourLayerProject(s.project,s.catalog);open(next,s,raw);
+    }catch(e){say(e.message)}
+  });
+  button("native-four-layer-new","新規4層設計 (20 × 15 mm)",()=>{
+    try{
+      const s=getSource();if(s.evidence.length)throw Error("追加部品資料を含む設計は未対応");
+      const raw=snapshot();if(!allowReplace(raw))return;
+      open(createFourLayerProject("New four-layer project",20,15),s,raw);
     }catch(e){say(e.message)}
   });
   const fileLabel=make("label","Version 2 JSON");const file=make("input","",fileLabel);
@@ -31,11 +66,12 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     try{
       const s=getSource(),f=file.files[0];
       if(!f||f.size>4*1024*1024)throw Error("JSONは4 MiB以下にしてください");
-      if(project&&!confirm("4層コピーを置換しますか？"))return;
+      if(s.evidence.length)throw Error("追加部品資料を含む設計は未対応");
+      const raw=snapshot();if(!allowReplace(raw))return;
       const next=JSON.parse(await f.text());
       if(token!==epoch)return;
       if(next?.schemaVersion!==2)throw Error("Native schema version 2 required");
-      open(next,s);
+      open(next,s,raw);
     }catch(e){if(token===epoch)say(e.message)}
   });
   const controls=make("div","");controls.hidden=true;
@@ -43,6 +79,65 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     const l=make("label",label,controls),e=make("input","",l);e.id=id;e.type=type;e.value=value;
     if(type==="number"){e.min=min;e.max=max;e.step="any"}return e;
   }
+  make("h3","プロジェクト・基板寸法",controls);
+  const projectName=input("プロジェクト名","native-four-layer-name","text","");
+  projectName.maxLength=100;
+  const boardWidth=input("基板幅 mm","native-four-layer-board-width","number","","1","1000");
+  const boardHeight=input("基板高さ mm","native-four-layer-board-height","number","","1","1000");
+  button("native-four-layer-properties","名前・寸法を確定",()=>change([
+    {type:"rename",name:projectName.value.trim()},
+    {type:"board",width:boardWidth.valueAsNumber,height:boardHeight.valueAsNumber}
+  ]),controls);
+  make("h3","回路図・部品",controls);
+  const partLabel=make("label","登録部品",controls),part=make("select","",partLabel);part.id="native-four-layer-part";
+  button("native-four-layer-add-part","部品追加",()=>change({type:"add-component",lcsc:part.value}),controls);
+  const refLabel=make("label","部品参照番号",controls),ref=make("select","",refLabel);ref.id="native-four-layer-ref";
+  const removePart=button("native-four-layer-remove-part","部品削除",()=>change({type:"remove-component",ref:ref.value}),controls);
+  const schematic=document.createElementNS("http://www.w3.org/2000/svg","svg");schematic.id="native-four-layer-schematic";schematic.setAttribute("tabindex","0");schematic.setAttribute("aria-label","ネイティブ4層回路図");schematic.style.width="100%";schematic.style.height="240px";controls.append(schematic);
+  make("p","記号の移動・回転、2つのピン選択による論理ネット編集。PCBの部品位置は配線モードを解除して変更できます。接続済み配線を壊す変更は拒否します。",controls);
+  const renderSchematic=attachGraphicEditor(schematic,"schematic",change,say);
+  make("h3","論理ネット",controls);
+  const netName=input("新規・変更後のネット名","native-four-layer-net-name","text","");
+  netName.maxLength=64;
+  const select=(id,title)=>{const l=make("label",title,controls),e=make("select","",l);e.id=id;return e};
+  const net=select("native-four-layer-net","対象ネット");
+  const mergeTarget=select("native-four-layer-net-target","統合先ネット");
+  const pin=select("native-four-layer-pin","対象ピン（現在のネット）");
+  const assignment=select("native-four-layer-pin-target","接続先ネット");
+  const addNet=button("native-four-layer-add-net","ネット追加",()=>change({type:"add-net",name:netName.value.trim()}),controls);
+  const renameNetButton=button("native-four-layer-rename-net","ネット名変更",()=>change({type:"rename-net",name:net.value,newName:netName.value.trim()}),controls);
+  const removeNet=button("native-four-layer-remove-net","ネット削除",()=>{
+    if(net.value&&confirm("ネットと論理接続を削除しますか？ 配線が残る場合は拒否します。"))change({type:"remove-net",name:net.value});
+  },controls);
+  const mergeNet=button("native-four-layer-merge-net","ネット統合",()=>{
+    if(net.value&&mergeTarget.value&&net.value!==mergeTarget.value&&confirm(net.value+" を "+mergeTarget.value+" に統合しますか？"))change({type:"merge-net",name:net.value,target:mergeTarget.value});
+  },controls);
+  const assignPin=button("native-four-layer-assign-pin","ピン接続を確定",()=>{
+    if(!pin.value)return;
+    const [ref,pinNumber]=pin.value.split(":");
+    change({type:"assign-pin",ref,pin:pinNumber,name:assignment.value||null});
+  },controls);
+  function choices(e,items){
+    const old=e.value;e.replaceChildren();
+    for(const [v,label] of items){const o=make("option",label,e);o.value=v}
+    if(items.some(([v])=>v===old))e.value=old;
+  }
+  function syncNetControls(){
+    renameNetButton.disabled=removeNet.disabled=!net.value;
+    mergeNet.disabled=!net.value||!mergeTarget.value||net.value===mergeTarget.value;
+    assignPin.disabled=!pin.value;
+  }
+  function syncAssignment(){
+    const [ref,pinNumber]=pin.value.split(":");
+    assignment.value=project.nets.find(n=>n.pins.some(p=>p.ref===ref&&p.pin===pinNumber))?.name??"";
+    syncNetControls();
+  }
+  net.onchange=mergeTarget.onchange=syncNetControls;
+  pin.onchange=syncAssignment;
+  make("p","ネット統合は論理接続のみ。配線の物理検証は別途必要です。配線済みピンの切断・移動は拒否します。",controls);
+  const routingMode=input("PCB配線モード","native-four-layer-routing","checkbox","on");
+  routingMode.checked=true;
+  routingMode.onchange=()=>{render();say(routingMode.checked?"PCB配線モード":"PCB部品配置モード")};
   const width=input("配線幅 mm","native-four-layer-width","number",".25",".05","5");
   const diameter=input("ビア外径 mm","native-four-layer-diameter","number",".8",".2","5");
   const drill=input("穴径 mm","native-four-layer-drill","number",".4",".1","4.9");
@@ -55,13 +150,32 @@ export function mountNativeRoutePanel(anchor,getSource,download){
   make("p","実パッドから開始、基板クリックで経由点、Shift+クリックまたはビア指定で選択層へ移動します。表面に戻り同じネットの実パッドで確定。Escで取消、Backspaceで前の点へ。橙/緑/紫/青は各銅箔層。",controls);
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.id="native-four-layer-pcb";svg.setAttribute("tabindex","0");svg.setAttribute("aria-label","ネイティブ4層PCB");svg.style.width="100%";svg.style.height="280px";controls.append(svg);
   const routes=make("div","",controls);routes.id="native-four-layer-routes";
-  const renderGraphic=attachGraphicEditor(svg,"pcb",()=>{},say,{
-    enabled:()=>Boolean(project),width:()=>width.valueAsNumber,viaEnabled:()=>via.checked,
+  const renderGraphic=attachGraphicEditor(svg,"pcb",change,say,{
+    enabled:()=>Boolean(project)&&routingMode.checked,width:()=>width.valueAsNumber,viaEnabled:()=>via.checked,
     viaDimensions:()=>({diameter:diameter.valueAsNumber,drill:drill.valueAsNumber,toLayer:dest.value}),
     clearVia:()=>{via.checked=false},commit:edit=>change(edit)
   });
   function render(){
-    controls.hidden=false;renderGraphic(project,catalog,footprints);routes.replaceChildren();
+    controls.hidden=false;
+    projectName.value=project.name;boardWidth.value=String(project.board.width);boardHeight.value=String(project.board.height);
+    const networks=project.nets.map(n=>[n.name,n.name]);
+    choices(net,networks);choices(mergeTarget,networks);
+    choices(assignment,[["","未接続"],...networks]);
+    const members=new Map(project.nets.flatMap(n=>n.pins.map(p=>[p.ref+":"+p.pin,n.name])));
+    choices(pin,project.components.flatMap(c=>designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc)).pins.map(p=>{
+      const key=c.ref+":"+p;return [key,key+" ("+(members.get(key)??"未接続")+")"];
+    })));
+    syncAssignment();
+    const oldPart=part.value,oldRef=ref.value;
+    part.replaceChildren();ref.replaceChildren();
+    for(const p of catalog.parts.filter(p=>designPartSpec(p))){
+      const option=make("option",p.lcsc+" "+p.value,part);option.value=p.lcsc;
+    }
+    if([...part.options].some(o=>o.value===oldPart))part.value=oldPart;
+    for(const c of project.components){const option=make("option",c.ref,ref);option.value=c.ref}
+    if([...ref.options].some(o=>o.value===oldRef))ref.value=oldRef;
+    removePart.disabled=!project.components.length;
+    renderSchematic(project,catalog,footprints);renderGraphic(project,catalog,footprints);routes.replaceChildren();
     for(const r of project.routes??[]){
       const row=make("div",r.id+" / "+r.net+" / "+r.waypoints.filter(p=>p.via).map(p=>p.via.toLayer).join(" → "),routes);
       const form=make("details","",row);
@@ -77,16 +191,19 @@ export function mountNativeRoutePanel(anchor,getSource,download){
       button("native-delete-"+r.id,"削除",()=>change({type:"remove-route",id:r.id}),row);
     }
   }
-  function open(next,s){
+  function open(next,s,raw,restored=false){
+    if(next?.schemaVersion!==2||next.board?.copperLayerCount!==4)throw Error("Native schema version 2 required");
     validateProject(next,s.catalog,true);
     for(const r of next.routes??[])routeCopper(next,s.footprints,r);
+    draft.begin(raw);
     epoch++;project=next;catalog=s.catalog;footprints=s.footprints;render();say("4層設計を開きました。製造未承認。");
+    if(restored)storageSay("4層下書き復元済み");else autosave();
   }
   function change(edit){
     try{
-      const next=editFourLayerProject(project,edit,catalog);
+      const next=Array.isArray(edit)?transactFourLayerProject(project,{version:1,baseProject:project,edits:edit},catalog):editFourLayerProject(project,edit,catalog);
       for(const r of next.routes??[])routeCopper(next,footprints,r);
-      project=next;epoch++;render();say("4層配線を変更しました。JSON保存が必要です。");return true;
+      project=next;epoch++;render();say((!Array.isArray(edit)&&edit.type.endsWith("-route")?"4層配線":"4層設計")+"を変更しました。");autosave();return true;
     }catch(e){say(e.message);return false}
   }
   button("native-four-layer-save","4層設計JSON保存",()=>download("native-four-layer.json",JSON.stringify(project,null,2)+"\n"),controls);
