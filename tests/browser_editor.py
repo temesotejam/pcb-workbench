@@ -1030,6 +1030,57 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 page.locator("#import").set_input_files(path)
                 expect(ratlines).to_have_count(0)
                 assert saved() == project
+            # Four-layer review editing uses the identical saved route, without
+            # changing the two-layer workspace or accepting stale map files.
+            page.locator("#four-layer-panel summary").click()
+            page.locator("#four-layer-start").click()
+            first = page.get_by_label("T1 via 1 destination", exact=True)
+            second = page.get_by_label("T1 via 2 destination", exact=True)
+            expect(first).to_have_value("bottom")
+            expect(second).to_have_value("top")
+            expect(page.locator("#four-layer-map-export")).to_be_disabled()
+            first.select_option("inner1")
+            expect(page.locator("#four-layer-map-export")).to_be_enabled()
+            second.select_option("inner2")
+            expect(page.locator("#four-layer-board-export")).to_be_disabled()
+            second.select_option("top")
+            with tempfile.TemporaryDirectory() as directory:
+                route_map = Path(directory) / "route-map.json"
+                board = Path(directory) / "reference-4layer.kicad_pcb"
+                with page.expect_download() as map_download:
+                    page.locator("#four-layer-map-export").click()
+                map_download.value.save_as(route_map)
+                assert json.loads(route_map.read_text())["routes"] == [{"id":"T1","toLayers":["inner1","top"]}]
+                with page.expect_download() as four_board_download:
+                    page.locator("#four-layer-board-export").click()
+                four_board_download.value.save_as(board)
+                assert '(layer "In1.Cu")' in board.read_text()
+                assert '(1 "In1.Cu" signal) (2 "In2.Cu" signal)' in board.read_text()
+                assert saved() == project
+                page.reload()
+                page.locator("#four-layer-panel summary").click()
+                page.locator("#four-layer-import").set_input_files(route_map)
+                page.locator("#four-layer-load").click()
+                expect(first).to_have_value("inner1")
+                expect(page.locator("#four-layer-board-export")).to_be_enabled()
+                stale = json.loads(route_map.read_text())
+                stale["workspaceSha256"] = "0"*64
+                route_map.write_text(json.dumps(stale))
+                page.locator("#four-layer-import").set_input_files(route_map)
+                page.locator("#four-layer-load").click()
+                expect(page.locator("#four-layer-status")).to_contain_text("stale")
+                expect(page.locator("#four-layer-board-export")).to_be_disabled()
+                assert saved() == project
+                page.locator("#four-layer-start").click()
+                first.select_option("inner2")
+                expect(page.locator("#four-layer-board-export")).to_be_enabled()
+                page.locator("#routes").get_by_role("button", name="削除").click()
+                expect(page.locator("#four-layer-board-export")).to_be_disabled()
+                expect(first).to_have_count(0)
+                page.evaluate("([key, p]) => localStorage.setItem(key, JSON.stringify(p))", [KEY, project])
+                page.reload()
+                expect(page.locator("#controls")).to_be_visible()
+                assert saved() == project
             # A deliberately crossing pair of top tracks, loaded only into this
             # temporary browser context, must be reported without changing it.
             crossed = json.loads(json.dumps(project))
