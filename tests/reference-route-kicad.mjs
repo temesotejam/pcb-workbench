@@ -487,6 +487,22 @@ try{
     assert.equal(report.unconnected_items.length,0,label);
     assert.deepEqual(report.violations.filter(v=>physical.has(v.type)),[],label);
     assert.deepEqual(read(sourcePath),source);
+    const digest=v=>createHash("sha256").update(JSON.stringify(v)).digest("hex");
+    const bundle={format:"pcbwb-four-layer-workspace",version:1,workspace:source,routeMap:map,
+      catalogSha256:digest(read(cp)),footprintsSha256:digest(read(fpp))};
+    const bundlePath=join(dir,"four-"+label+"-bundle.json"),bundleOut=join(dir,"four-"+label+"-bundle");
+    writeFileSync(bundlePath,JSON.stringify(bundle));
+    const bundleArgs=["scripts/workspace-four-layer-export.mjs","--bundle",cp,bundlePath,bundleOut,fpp];
+    const bundled=invoke("node",bundleArgs);
+    assert.equal(bundled.bundleSha256,digest(bundle));
+    assert.equal(bundled.boardSha256,manifest.boardSha256);
+    assert.deepEqual(readFileSync(join(bundleOut,"reference-4layer.kicad_pcb")),readFileSync(pcb));
+    assert.equal(bundled.orderReady,false);
+    assert.deepEqual(read(bundlePath),bundle);
+    writeFileSync(bundlePath,JSON.stringify({...bundle,catalogSha256:"0".repeat(64)}));
+    const blockedBundle=join(dir,"blocked-bundle-"+label);
+    assert.throws(()=>invoke("node",["scripts/workspace-four-layer-export.mjs","--bundle",cp,bundlePath,blockedBundle,fpp]));
+    assert.ok(!existsSync(blockedBundle));
     assert.throws(()=>invoke("node",args)); // never overwrite
     writeFileSync(mapPath,JSON.stringify({...map,workspaceSha256:"0".repeat(64)}));
     assert.throws(()=>invoke("node",["scripts/workspace-four-layer-export.mjs",cp,sourcePath,mapPath,join(dir,"stale-"+label),fpp]));
