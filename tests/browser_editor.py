@@ -1358,6 +1358,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert [p["via"]["toLayer"] for p in after_route["waypoints"]] == ["inner2","inner1","top"]
                 assert updated["components"] == result["components"] and updated["nets"] == result["nets"]
                 # A malformed numeric edit must leave the last valid model untouched.
+                page.locator("#native-edit-width-T1").locator("..").locator("..").locator("summary").click()
                 page.locator("#native-edit-points-T1").fill("1,2,0.8,0.4")
                 page.locator("#native-edit-apply-T1").click()
                 expect(page.locator("#native-four-layer-status")).to_contain_text("Native waypoint format")
