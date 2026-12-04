@@ -603,3 +603,24 @@ test("update adopted/manual route geometry atomically without changing identity 
   assert.deepEqual(next.nets,q.nets);
   assert.deepEqual(next.components,q.components);
 });
+
+test("native graphical draft preserves explicit destinations and rejects unsafe transitions",()=>{
+  const p=fixture();p.schemaVersion=2;p.board.copperLayerCount=4;
+  const f=syntheticGeometry(p),n=p.nets[0],before=JSON.stringify(p);
+  let d=beginRouteDraft(p,f,n.pins[0],.25);
+  const v=toLayer=>({diameter:.8,drill:.4,toLayer});
+  assert.throws(()=>appendRouteWaypoint(p,d,{x:-2,y:-2},v("top")),/destination/);
+  assert.throws(()=>appendRouteWaypoint(p,d,{x:-2,y:-2},{diameter:.8,drill:.4}),/destination/);
+  d=appendRouteWaypoint(p,d,{x:-2,y:-2},v("inner1"));
+  assert.equal(routeDraftCopper(d).layer,"inner1");
+  assert.throws(()=>finishRouteDraft(p,f,d,n.pins[1]),/return to top/);
+  d=appendRouteWaypoint(p,d,{x:0,y:-2},v("inner2"));
+  assert.equal(routeDraftCopper(d).layer,"inner2");
+  d=appendRouteWaypoint(p,d,{x:2,y:-2},v("top"));
+  const e=finishRouteDraft(p,f,d,n.pins[1]);
+  const q=applyEdit(p,e,catalog,true);
+  assert.deepEqual(routeCopper(q,f,q.routes[0]).segments.map(s=>s.layer),["top","inner1","inner2","top"]);
+  assert.deepEqual(q.routes[0].waypoints.map(w=>w.via.toLayer),["inner1","inner2","top"]);
+  assert.equal(JSON.stringify(p),before);
+  assert.throws(()=>appendRouteWaypoint(fixture(),beginRouteDraft(fixture(),f,n.pins[0],.25),{x:0,y:-2},v("inner1")),/schema version 2/);
+});
