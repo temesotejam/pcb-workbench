@@ -1342,6 +1342,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert saved() == legacy_saved
                 # Update an existing three-via route in place; identities and v1 storage stay unchanged.
                 row = view.locator('[data-route-layer="inner1"]')
+                page.locator("#native-edit-width-T1").locator("..").locator("..").locator("summary").click()
                 page.locator("#native-edit-width-T1").fill("0.3")
                 page.locator("#native-edit-points-T1").fill("-2,2.5,0.8,0.4,inner2\n0,2.5,0.8,0.4,inner1\n2,2.5,0.8,0.4,top")
                 page.locator("#native-edit-apply-T1").click()
