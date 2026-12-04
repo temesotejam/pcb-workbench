@@ -1,7 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from scripts.inner_copper_audit import audit_inner_copper, parse_inner, expected_inner
+from scripts.inner_copper_audit import audit_inner_copper, parse_inner, expected_inner, audit_bottom_copper
 
 BOARD = '''(kicad_pcb (version 20240108) (generator pcbwb_reference_review)
 (segment (start 98 102) (end 100 102) (width 0.25) (layer "In1.Cu") (net 1) (uuid "ab"))
@@ -55,3 +55,28 @@ class InnerCopperTest(unittest.TestCase):
             expected_inner(BOARD.replace('(via ', '(via (blind) '))
         with self.assertRaises(ValueError):
             expected_inner(BOARD.replace('(segment ', '(zone ', 1))
+
+
+class BottomCopperTest(unittest.TestCase):
+    def audit(self, gerber=ONE, board=None):
+        if board is None:
+            board = BOARD.replace('"In1.Cu"', '"B.Cu"')
+        with TemporaryDirectory() as d:
+            p = Path(d)
+            (p/'a.gbl').write_text(gerber)
+            return audit_bottom_copper(board, p, {'B.Cu': {'file':'a.gbl'}})
+
+    def test_bottom_track_and_via(self):
+        self.assertEqual(self.audit(), {'tracks':1,'viaFlashes':1})
+
+    def test_bottom_fail_closed(self):
+        for bad in (ONE.replace('0.250000','0.260000'),
+                    ONE.replace('X100000000Y-102000000D03*\n',''),
+                    ONE.replace('M02*','X98000000Y-102000000D01*\nM02*')):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.audit(bad)
+        for extra in ('(pad "1" smd rect (layers "B.Cu" "B.Paste" "B.Mask"))',
+                      '(footprint "test" (layer "B.Cu") (attr smd))',
+                      '(gr_line (layer "B.Cu"))'):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.audit(board=BOARD.replace('"In1.Cu"', '"B.Cu"')+'\n'+extra)

@@ -411,7 +411,13 @@ def native_four_layer_plots(source):
                 or report.get("assemblyVerified") is not False
                 or report.get("stackupQualified") is not False
                 or set(report.get("layers", {})) != {"F.Cu", "In1.Cu", "In2.Cu", "B.Cu", "Edge.Cuts"}
-                or set(report.get("innerCopperParity", {})) != {"In1.Cu", "In2.Cu"}):
+                or set(report.get("innerCopperParity", {})) != {"In1.Cu", "In2.Cu"}
+                or not isinstance(report.get("bottomCopperParity"), dict)
+                or set(report["bottomCopperParity"]) != {"tracks", "viaFlashes"}
+                or any(type(v) is not int or v < 0 for v in report["bottomCopperParity"].values())
+                or report["bottomCopperParity"]["viaFlashes"] != report.get("drillParity", {}).get("platedViaHoles")
+                or not isinstance(report.get("outlineParity"), dict)
+                or report["outlineParity"].get("segments") != 4):
             raise Rejected("Unexpected four-layer review manifest")
         names = report.get("files")
         if not isinstance(names, dict) or not 6 <= len(names) <= 16:

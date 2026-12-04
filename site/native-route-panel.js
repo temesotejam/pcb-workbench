@@ -247,7 +247,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
       if(!current())return;
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=document.createElement("a");
       a.href=url;a.download="PCBWB-FOUR-LAYER-DO-NOT-ORDER.zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      say("4層参考Gerber ZIP取得（独立DRC・内部銅箔・ドリル照合済み、発注不可）");
+      say("4層参考Gerber ZIP取得（独立DRC・内部/裏面銅箔・基板外形・ドリル照合済み、発注不可）");
     }catch(e){if(current())say("取得不可: "+e.message)}
     finally{hostedPlot.disabled=false}
   },controls);

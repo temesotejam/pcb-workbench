@@ -146,8 +146,53 @@ def run():
                 page.locator("#saved-plots-run").click()
                 expect(page.locator("#saved-drc-status")).to_contain_text("取得不可",timeout=390000)
                 assert len(downloads) == 2
-                downloads.clear()  # legacy manufacturing assertions count their own downloads
+                downloads.clear()  # native and legacy downloads counted separately
                 page.locator("#saved-drc-panel summary").click()
+                # Native v2 browser -> authenticated HTTP -> actual KiCad -> ZIP.
+                panel = page.locator("#native-four-layer-panel")
+                if not panel.evaluate("(e)=>e.open"):
+                    panel.locator(":scope > summary").click()
+                native_status = page.locator("#native-four-layer-status")
+                fixture = json.loads((ROOT / "projects/native-resistors-vias/native.json").read_text())
+                for name in ("native-resistors-vias", "native-rc-manual"):
+                    native = json.loads((ROOT / "projects" / name / "native.json").read_text())
+                    native["schemaVersion"] = 2
+                    native["board"]["copperLayerCount"] = 4
+                    waypoints = json.loads(json.dumps(fixture["routes"][0]["waypoints"]))
+                    waypoints[0]["via"]["toLayer"] = "inner1"
+                    waypoints[1]["via"] = {"diameter":.8,"drill":.4,"toLayer":"inner2"}
+                    waypoints[2]["via"]["toLayer"] = "top"
+                    native["routes"][0]["waypoints"] = waypoints
+                    path = Path(directory) / "native-v2.json"
+                    path.write_text(json.dumps(native), encoding="utf8")
+                    before = page.evaluate("(key)=>localStorage.getItem(key)", KEY)
+                    page.locator("#native-four-layer-file").set_input_files(path)
+                    page.locator("#native-four-layer-load").click()
+                    expect(page.locator("#native-four-layer-name")).to_have_value(native["name"])
+                    expect(page.locator("#native-four-layer-storage-status")).to_contain_text("保存済み")
+                    with page.expect_download(timeout=390000) as event:
+                        page.locator("#native-four-layer-hosted-plots").click()
+                    result = event.value
+                    assert result.suggested_filename == "PCBWB-FOUR-LAYER-DO-NOT-ORDER.zip"
+                    target = Path(directory) / (name+"-four-layer.zip")
+                    result.save_as(target)
+                    with zipfile.ZipFile(target) as archive:
+                        assert archive.testzip() is None
+                        assert json.loads(archive.read("source-project.json")) == native
+                        manifest = json.loads(archive.read("review/manifest.json"))
+                        assert manifest["orderReady"] is False
+                        assert manifest["drillParity"]["platedViaHoles"] == 3
+                        assert manifest["outlineParity"]["segments"] == 4
+                        assert manifest["bottomCopperParity"] == {"tracks": 0, "viaFlashes": 3}
+                        assert set(manifest["layers"]) == {"F.Cu","In1.Cu","In2.Cu","B.Cu","Edge.Cuts"}
+                        for filename, digest in manifest["files"].items():
+                            assert hashlib.sha256(archive.read("review/plots/"+filename)).hexdigest() == digest
+                    expect(native_status).to_contain_text("4層参考Gerber ZIP取得")
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == before
+                    print("Live Chromium native four-layer outline verified:", name, flush=True)
+                assert len(downloads) == 2
+                downloads.clear()
+                panel.locator(":scope > summary").click()
 
                 qualified = json.loads((ROOT / "tests/fixtures/qualified-chip-2.json").read_text())
                 manual = json.loads(subprocess.check_output(["node", str(ROOT / "tests/fixtures/qualified-manual-coupons.mjs")], cwd=ROOT))

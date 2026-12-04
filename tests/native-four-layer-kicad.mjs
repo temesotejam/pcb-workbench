@@ -11,10 +11,11 @@ const fixture=read("projects/native-resistors-vias/native.json");
 const dir=mkdtempSync(join(tmpdir(),"pcbwb-native-four-layer-"));
 const physical=new Set(["shorting_items","clearance","copper_edge_clearance","track_width","tracks_crossing","hole_clearance"]);
 try{
-  for(const [label,source] of [["rr",fixture],["rc",read("projects/native-rc-manual/native.json")]]){
+  for(const [label,source] of [["rr",fixture],["rc",read("projects/native-rc-manual/native.json")],["rr-bottom",fixture]]){
     const p=upgradeFourLayerProject(source,catalog);
     const waypoints=structuredClone(fixture.routes[0].waypoints);
-    waypoints[0].via.toLayer="inner1";
+    const bottom=label==="rr-bottom";
+    waypoints[0].via.toLayer=bottom?"bottom":"inner1";
     waypoints[1].via={diameter:.8,drill:.4,toLayer:"inner2"};
     waypoints[2].via.toLayer="top";
     const q=editFourLayerProject(p,{type:"update-route",id:"T1",width:.25,waypoints},catalog);
@@ -23,9 +24,9 @@ try{
     const args=["scripts/workspace-native-four-layer-export.mjs","dist/catalog.json",input,out,fp];
     const invoke=a=>JSON.parse(execFileSync("node",a,{encoding:"utf8",timeout:60000}));
     const m=invoke(args);
-    assert.equal(m.vias,3);assert.equal(m.innerSegments,2);assert.equal(m.orderReady,false);
+    assert.equal(m.vias,3);assert.equal(m.innerSegments,bottom?1:2);assert.equal(m.orderReady,false);
     const board=join(out,"reference-4layer.kicad_pcb"),drc=join(out,"drc.json"),pcb=readFileSync(board,"utf8");
-    for(const layer of ["In1.Cu","In2.Cu"])assert.equal(pcb.split('(layer "'+layer+'")').length-1,1);
+    for(const layer of ["In1.Cu","In2.Cu"])assert.equal(pcb.split('(layer "'+layer+'")').length-1,bottom&&layer==="In1.Cu"?0:1);
     execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o",drc,board],{timeout:60000});
     const report=read(drc);
     assert.equal(report.unconnected_items.length,0,label);
@@ -35,8 +36,12 @@ try{
     const plotted=JSON.parse(execFileSync("python3",["-m","scripts.native_four_layer_plot",out,plotDir],{encoding:"utf8",timeout:180000}));
     assert.deepEqual(Object.keys(plotted.layers).sort(),["B.Cu","Edge.Cuts","F.Cu","In1.Cu","In2.Cu"]);
     assert.equal(plotted.drillParity.platedViaHoles,3);
-    for(const layer of ["In1.Cu","In2.Cu"])assert.deepEqual(plotted.innerCopperParity[layer],{tracks:1,viaFlashes:3});
+    for(const layer of ["In1.Cu","In2.Cu"])assert.deepEqual(plotted.innerCopperParity[layer],{tracks:bottom&&layer==="In1.Cu"?0:1,viaFlashes:3});
+    assert.deepEqual(plotted.bottomCopperParity,{tracks:bottom?1:0,viaFlashes:3});
     assert.equal(plotted.orderReady,false);
+    assert.equal(plotted.outlineParity.segments,4);
+    assert.equal(Number(plotted.outlineParity.widthMm),q.board.width);
+    assert.equal(Number(plotted.outlineParity.heightMm),q.board.height);
     assert.ok(existsSync(join(plotDir,"DO_NOT_ORDER.txt")));
     assert.deepEqual(read(plotDir+"/manifest.json"),plotted);
     // Same two coupons through the hosted server's actual pipeline (no mocked engine).
@@ -54,6 +59,8 @@ with zipfile.ZipFile(io.BytesIO(native_four_layer_plots(source))) as z:
     assert.equal(hostedReport.orderReady,false);
     assert.equal(hostedReport.drillParity.platedViaHoles,3);
     assert.deepEqual(hostedReport.innerCopperParity,plotted.innerCopperParity);
+    assert.deepEqual(hostedReport.outlineParity,plotted.outlineParity);
+    assert.deepEqual(hostedReport.bottomCopperParity,plotted.bottomCopperParity);
     assert.throws(()=>invoke(args)); // no overwrite
     const wrong=join(dir,label+"-legacy.json"),blocked=join(dir,label+"-blocked");
     writeFileSync(wrong,JSON.stringify(source));
