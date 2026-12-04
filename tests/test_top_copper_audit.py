@@ -1,0 +1,51 @@
+import unittest
+from scripts.top_copper_audit import audit_top_copper
+
+BOARD = '''(kicad_pcb (version 20240108) (generator pcbwb_reference_review)
+(footprint "PCBWB:ReferenceOnly" (layer "F.Cu") (at 100 102 90) (uuid "ab") (attr smd)
+(pad "1" smd rect (at 2 1 90) (size 1.2 0.6) (layers "F.Cu" "F.Paste" "F.Mask") (net 1 "N") (uuid "ac"))
+(pad "2" smd circle (at -2 0 0) (size 0.9 0.9) (layers "F.Cu" "F.Paste" "F.Mask") (uuid "ad"))
+)
+(segment (start 101 100) (end 105 100) (width 0.25) (layer "F.Cu") (net 1) (uuid "ae"))
+(via (at 105 100) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "af"))
+)'''
+GERBER = '''%FSLAX46Y46*%
+%MOMM*%
+%LPD*%
+G01*
+%ADD10R,0.6X1.2*%
+%ADD11C,0.9*%
+%ADD12C,0.25*%
+%ADD13C,0.8*%
+D10*
+X101000000Y-100000000D03*
+D11*
+X100000000Y-104000000D03*
+D12*
+X101000000Y-100000000D02*
+X105000000Y-100000000D01*
+D13*
+X105000000Y-100000000D03*
+M02*'''
+
+class TopCopperTest(unittest.TestCase):
+    def test_exact(self):
+        self.assertEqual(audit_top_copper(BOARD, GERBER), {'tracks':1,'viaFlashes':1,'padFlashes':2})
+
+    def test_mutations(self):
+        for old,new in [('0.6X1.2','1.2X0.6'),('0.9*%','0.8*%'),('0.25*%','0.24*%'),
+                        ('0.8*%','0.7*%'),('X101000000Y-100000000D03*','X101000001Y-100000000D03*'),
+                        ('X100000000Y-104000000D03*',''),('M02*','X105000000Y-100000000D03*\nM02*'),
+                        ('D12*\n','D10*\n'),('%LPD*%','%LPC*%')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                audit_top_copper(BOARD,GERBER.replace(old,new))
+
+    def test_unsupported(self):
+        for old,new in [('smd rect','smd roundrect'),('2 1 90','2 1 45'),('100 102 90','100 102 45'),
+                        ('"F.Cu" "F.Paste" "F.Mask"','"B.Cu" "B.Paste" "B.Mask"')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                audit_top_copper(BOARD.replace(old,new),GERBER)
+
+    def test_negative_rotation(self):
+        self.assertEqual(audit_top_copper(BOARD.replace('100 102 90','100 102 -270'), GERBER),
+                         {'tracks':1,'viaFlashes':1,'padFlashes':2})
