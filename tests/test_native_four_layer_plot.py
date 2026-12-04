@@ -36,7 +36,8 @@ class NativeFourLayerPlotTest(unittest.TestCase):
         self.source.mkdir()
         self.board = self.source / "reference-4layer.kicad_pcb"
         self.rules = self.source / "reference-4layer.kicad_dru"
-        self.board.write_text("synthetic board")
+        self.board.write_text('(kicad_pcb (version 20240108) (generator pcbwb_reference_review)\n'
+                              '(via (at 98 102) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1) (uuid "ab"))\n)')
         self.rules.write_text("synthetic rules")
         self.manifest = self.source / "review-manifest.json"
         self.manifest.write_text(json.dumps({
@@ -49,7 +50,9 @@ class NativeFourLayerPlotTest(unittest.TestCase):
 
     def plot_files(self, dest, functions=None, drill=DRILL):
         for suffix, function in (FUNCTIONS if functions is None else functions).items():
-            (dest / ("board." + suffix)).write_text(f"%TF.FileFunction,{function}*%\nM02*\n")
+            body = ("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\n%ADD10C,0.8*%\nD10*\n"
+                    "X98000000Y-102000000D03*\n") if suffix in ("g1", "g2") else ""
+            (dest / ("board." + suffix)).write_text(f"%TF.FileFunction,{function}*%\n{body}M02*\n")
         (dest / "board.drl").write_text(drill)
 
     def execute(self, *, functions=None, drill=DRILL, findings=None, unconnected=None):
@@ -71,6 +74,7 @@ class NativeFourLayerPlotTest(unittest.TestCase):
         report = self.execute()
         self.assertEqual(set(report["layers"]), set(LAYERS + ["Edge.Cuts"]))
         self.assertEqual(report["drillParity"]["platedViaHoles"], 1)
+        self.assertEqual(report["innerCopperParity"], {k: {"tracks": 0, "viaFlashes": 1} for k in ("In1.Cu", "In2.Cu")})
         self.assertFalse(report["orderReady"])
         self.assertEqual(before, {p.name: sha(p) for p in self.source.iterdir()})
         self.assertTrue((self.output / "DO_NOT_ORDER.txt").exists())

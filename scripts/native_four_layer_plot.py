@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .drill_audit import audit_manual_via_drills
+from .inner_copper_audit import audit_inner_copper
 from .probe_copper_plot import audit_four_layer_review_plots, sha
 
 LAYERS = ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]
@@ -89,12 +90,13 @@ def plot_reference(source, output):
             raise ValueError("Invalid four-layer plot file")
         layers = audit_four_layer_review_plots(paths)
         drills = audit_manual_via_drills(paths, vias, copper_layers=4)
+        inner_copper = audit_inner_copper(copied.read_text(encoding='utf8'), plot, layers)
         if (sha(copied) != before[board.name] or sha(work / rules.name) != before[rules.name]
                 or any(sha(p) != before[p.name] for p in inputs)):
             raise ValueError("Reference inputs changed during plotting")
         report = {"scope": "four-layer copper and through-via review only",
                   "inputSha256": before, "drcSha256": sha(drc),
-                  "layers": layers, "drillParity": drills,
+                  "layers": layers, "drillParity": drills, "innerCopperParity": inner_copper,
                   "files": {p.name: sha(p) for p in paths},
                   "assemblyVerified": False, "stackupQualified": False, "orderReady": False}
         (stage / "manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")

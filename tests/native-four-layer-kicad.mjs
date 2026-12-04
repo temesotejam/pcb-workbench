@@ -35,6 +35,7 @@ try{
     const plotted=JSON.parse(execFileSync("python3",["-m","scripts.native_four_layer_plot",out,plotDir],{encoding:"utf8",timeout:180000}));
     assert.deepEqual(Object.keys(plotted.layers).sort(),["B.Cu","Edge.Cuts","F.Cu","In1.Cu","In2.Cu"]);
     assert.equal(plotted.drillParity.platedViaHoles,3);
+    for(const layer of ["In1.Cu","In2.Cu"])assert.deepEqual(plotted.innerCopperParity[layer],{tracks:1,viaFlashes:3});
     assert.equal(plotted.orderReady,false);
     assert.ok(existsSync(join(plotDir,"DO_NOT_ORDER.txt")));
     assert.deepEqual(read(plotDir+"/manifest.json"),plotted);
