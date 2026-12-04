@@ -27,7 +27,7 @@ function checkVia(project,point,v,width){
   if(!v||!Number.isFinite(v.diameter)||!Number.isFinite(v.drill)||v.drill<.1||v.diameter>5||v.diameter<width||v.diameter-v.drill<.1-1e-9)throw new Error("Invalid through-via");
   checkPoint(project,point,v.diameter);
 }
-function copperPath(points,width){
+function copperPath(points,width,explicit=false){
   const segments=[],vias=[];
   let layer="top";
   for(let i=1;i<points.length;i++){
@@ -36,7 +36,13 @@ function copperPath(points,width){
     if(b.via!==undefined){
       const v=b.via;
       vias.push({x:b.x,y:b.y,diameter:v.diameter,drill:v.drill});
-      layer=layer==="top"?"bottom":"top";
+      if(explicit){
+        if(!["top","inner1","inner2","bottom"].includes(v.toLayer)||v.toLayer===layer)throw Error("Invalid explicit through-via destination");
+        layer=v.toLayer;
+      }else{
+        if(v.toLayer!==undefined)throw Error("Explicit via layer requires schema version 2");
+        layer=layer==="top"?"bottom":"top";
+      }
     }
   }
   return {segments,vias,layer};
@@ -46,8 +52,8 @@ function copperPath(points,width){
 export function routeCopper(project,footprints,route){
   const points=routePoints(project,footprints,route);
   for(const p of points)if(p.via!==undefined)checkVia(project,p,p.via,route.width);
-  const {segments,vias,layer}=copperPath(points,route.width);
-  if(layer!=="top")throw new Error("Top SMD endpoints require an even number of layer transitions");
+  const {segments,vias,layer}=copperPath(points,route.width,project.schemaVersion===2&&project.board.copperLayerCount===4);
+  if(layer!=="top")throw new Error(project.schemaVersion===2?"Top SMD endpoints require return to top copper":"Top SMD endpoints require an even number of layer transitions");
   return {segments,vias};
 }
 

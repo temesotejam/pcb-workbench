@@ -76,8 +76,8 @@ export function disableRegisteredDraft(project,evidence,id){
 }
 
 // Re-derive local parts from bounded evidence; never trust an imported catalog.
-export function resolveWorkspace(base,data,importer){
-  if(data?.format!==FORMAT) return {project:validateProject(data,base),catalog:base,evidence:[]};
+export function resolveWorkspace(base,data,importer,allowFourLayer=false){
+  if(data?.format!==FORMAT) return {project:validateProject(data,base,allowFourLayer),catalog:base,evidence:[]};
   if(data.version!==1||!Array.isArray(data.evidence)||data.evidence.length<1||data.evidence.length>16||
      Object.keys(data).some(k=>!["format","version","project","evidence"].includes(k)))
     throw Error("Invalid draft workspace");
@@ -105,7 +105,7 @@ export function resolveWorkspace(base,data,importer){
     if(Object.hasOwn(item,"editableDraft")){if(item.editableDraft!==true||!item.preview)throw Error("Invalid local draft routing opt-in");editableIds.push(item.candidate.lcsc)}
   }
   if(editableIds.length)catalog=withLocalDraftRoutes(catalog,editableIds);
-  const project=validateProject(data.project,catalog);
+  const project=validateProject(data.project,catalog,allowFourLayer);
   // Validate local-only routes on load; mixed geometry is checked by the editor
   // with its separate registered footprint snapshot.
   const localGeometry=workspaceEditingFootprints(null,data.evidence);

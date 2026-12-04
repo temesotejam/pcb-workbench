@@ -5,9 +5,9 @@ import {resolveWorkspace,referenceRouteFootprints} from "./draft-workspace.js";
 import {routeCopper} from "./route-geometry.js";
 import {serializeReferenceBoard} from "./reference-review-board.js";
 
-export function savedWorkspaceReviewGeometry(base,doc,footprints,importer){
+export function savedWorkspaceReviewGeometry(base,doc,footprints,importer,allowFourLayer=false){
   if(base?.version!==1||!Array.isArray(base.parts))throw Error("Invalid base catalog");
-  const {project,evidence}=resolveWorkspace(base,doc,importer);
+  const {project,evidence}=resolveWorkspace(base,doc,importer,allowFourLayer);
   if(project.zones?.length)throw Error("Saved workspace DRC does not support copper zones");
   if(!project.components.length||project.components.length>100||project.nets.length>200)
     throw Error("Saved workspace DRC requires 1–100 components and at most 200 nets");

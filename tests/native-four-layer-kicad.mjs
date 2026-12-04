@@ -1,0 +1,41 @@
+// CI: generate native schema-v2 from two real registered-pad coupons.
+import assert from "node:assert/strict";
+import {readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {execFileSync} from "node:child_process";
+import {upgradeFourLayerProject,editFourLayerProject} from "../site/native-four-layer.js";
+const read=p=>JSON.parse(readFileSync(p,"utf8"));
+const catalog=read("dist/catalog.json"),fp="dist/footprint-preview.json";
+const fixture=read("projects/native-resistors-vias/native.json");
+const dir=mkdtempSync(join(tmpdir(),"pcbwb-native-four-layer-"));
+const physical=new Set(["shorting_items","clearance","copper_edge_clearance","track_width","tracks_crossing","hole_clearance"]);
+try{
+  for(const [label,source] of [["rr",fixture],["rc",read("projects/native-rc-manual/native.json")]]){
+    const p=upgradeFourLayerProject(source,catalog);
+    const waypoints=structuredClone(fixture.routes[0].waypoints);
+    waypoints[0].via.toLayer="inner1";
+    waypoints[1].via={diameter:.8,drill:.4,toLayer:"inner2"};
+    waypoints[2].via.toLayer="top";
+    const q=editFourLayerProject(p,{type:"update-route",id:"T1",width:.25,waypoints},catalog);
+    const input=join(dir,label+".json"),out=join(dir,label);
+    writeFileSync(input,JSON.stringify(q));
+    const args=["scripts/workspace-native-four-layer-export.mjs","dist/catalog.json",input,out,fp];
+    const invoke=a=>JSON.parse(execFileSync("node",a,{encoding:"utf8",timeout:60000}));
+    const m=invoke(args);
+    assert.equal(m.vias,3);assert.equal(m.innerSegments,2);assert.equal(m.orderReady,false);
+    const board=join(out,"reference-4layer.kicad_pcb"),drc=join(out,"drc.json"),pcb=readFileSync(board,"utf8");
+    for(const layer of ["In1.Cu","In2.Cu"])assert.equal(pcb.split('(layer "'+layer+'")').length-1,1);
+    execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o",drc,board],{timeout:60000});
+    const report=read(drc);
+    assert.equal(report.unconnected_items.length,0,label);
+    assert.deepEqual(report.violations.filter(v=>physical.has(v.type)),[],label);
+    assert.deepEqual(read(input),q);
+    assert.throws(()=>invoke(args)); // no overwrite
+    const wrong=join(dir,label+"-legacy.json"),blocked=join(dir,label+"-blocked");
+    writeFileSync(wrong,JSON.stringify(source));
+    assert.throws(()=>invoke(["scripts/workspace-native-four-layer-export.mjs","dist/catalog.json",wrong,blocked,fp]));
+    assert.ok(!existsSync(blocked));
+    console.log(JSON.stringify({label,viaCount:m.vias,innerSegments:m.innerSegments,unconnected:report.unconnected_items.length}));
+  }
+}finally{rmSync(dir,{recursive:true,force:true})}
