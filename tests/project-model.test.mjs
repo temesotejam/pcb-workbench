@@ -484,3 +484,51 @@ test("assembly review tables preserve registered IC and passive identities and m
   }
   assert.throws(()=>assemblyReviewTables(createProject(),catalog,rev),/placed components/);
 });
+
+import {createFourLayerProject,upgradeFourLayerProject,editFourLayerProject,transactFourLayerProject,nativeFourLayerReview} from "../site/native-four-layer.js";
+import {routeCopper as nativeCopper} from "../site/route-geometry.js";
+test("native four-layer routes support three explicit through-vias without flattening",()=>{
+  for(const second of ["C17414","C14663"]){
+    let legacy=createProject("Native");
+    for(const lcsc of ["C17414",second])legacy=edit(legacy,{type:"add-component",lcsc});
+    const [a,b]=legacy.components.map(c=>c.ref);
+    legacy=edit(legacy,{type:"place",ref:a,view:"pcb",x:-8,y:0,rotation:0});
+    legacy=edit(legacy,{type:"place",ref:b,view:"pcb",x:8,y:0,rotation:0});
+    legacy=edit(legacy,{type:"add-net",name:"N"});
+    for(const ref of [a,b])legacy=edit(legacy,{type:"assign-pin",ref,pin:"1",name:"N"});
+    const before=JSON.stringify(legacy),p=upgradeFourLayerProject(legacy,catalog);
+    assert.equal(JSON.stringify(legacy),before);
+    assert.equal(p.board.copperLayerCount,4);
+    const add={type:"add-route",from:{ref:a,pin:"1"},to:{ref:b,pin:"1"},width:.25,
+      waypoints:[{x:-4,y:0,via:{diameter:.8,drill:.4,toLayer:"inner1"}},
+        {x:0,y:0,via:{diameter:.8,drill:.4,toLayer:"inner2"}},
+        {x:4,y:0,via:{diameter:.8,drill:.4,toLayer:"top"}}]};
+    const q=editFourLayerProject(p,add,catalog);
+    assert.equal(p.routes,undefined);
+    assert.deepEqual(validateProject(JSON.parse(JSON.stringify(q)),catalog,true),q);
+    assert.throws(()=>validateProject(q,catalog),/schema/);
+    assert.throws(()=>edit(q,{type:"rename",name:"Bad"}),/schema/);
+    assert.throws(()=>edit(legacy,add),/schema version 2/);
+    const pads=[{pin:"1",x:-1,y:0,rotation:0,shape:"rect",width:1,height:1},{pin:"2",x:1,y:0,rotation:0,shape:"rect",width:1,height:1}];
+    const fp={version:1,parts:Object.fromEntries(["C17414",second].map(id=>[id,{source:"exact LCSC footprint resolver",pads}]))};
+    const copper=nativeCopper(q,fp,q.routes[0]);
+    assert.deepEqual(copper.segments.map(s=>s.layer),["top","inner1","inner2","top"]);
+    assert.equal(copper.vias.length,3);
+    const review=nativeFourLayerReview(catalog,q,fp,null);
+    assert.equal(review.innerSegments,2);
+    assert.ok(review.source.includes('(layer "In1.Cu")'));
+    assert.ok(review.source.includes('(layer "In2.Cu")'));
+    assert.throws(()=>nativeFourLayerReview(catalog,legacy,fp,null),/Native four-layer/);
+    const move={type:"update-route",id:"T1",width:.3,waypoints:add.waypoints.map(w=>({...w,via:{...w.via}}))};
+    move.waypoints[0].via.toLayer="bottom";
+    const revised=transactFourLayerProject(q,{version:1,baseProject:q,edits:[move]},catalog);
+    assert.equal(revised.routes[0].waypoints[0].via.toLayer,"bottom");
+    assert.equal(q.routes[0].waypoints[0].via.toLayer,"inner1");
+    assert.equal(editFourLayerProject(q,{type:"board",width:50,height:40},catalog).board.copperLayerCount,4);
+    assert.throws(()=>editFourLayerProject(q,{...move,waypoints:move.waypoints.slice(0,2)},catalog),/return to top/);
+    assert.throws(()=>editFourLayerProject(q,{...move,waypoints:move.waypoints.map((w,i)=>i===0?{...w,via:{...w.via,toLayer:"top"}}:w)},catalog),/destination/);
+    assert.throws(()=>editFourLayerProject(q,{...move,waypoints:move.waypoints.map((w,i)=>i===0?{...w,via:{diameter:.8,drill:.4}}:w)},catalog),/destination/);
+    assert.equal(editFourLayerProject(q,{type:"remove-route",id:"T1"},catalog).routes.length,0);
+  }
+  assert.equal(createFourLayerProject().schemaVersion,2);
+});
