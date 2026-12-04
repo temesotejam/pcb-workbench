@@ -32,7 +32,7 @@ const pos=(x,y)=>({x,y,rotation:0});
 const physical=new Set(["shorting_items","clearance","copper_edge_clearance","track_width","tracks_crossing","hole_clearance"]);
 const dir=mkdtempSync(join(tmpdir(),"pcbwb-drc-fixtures-"));
 try{
-  execFileSync("node",["--test","tests/workspace-plot-integrity.test.mjs"],{stdio:"inherit",timeout:30000});
+  execFileSync("node",["--test","tests/workspace-plot-integrity.test.mjs","tests/assembly-outline-frame.test.mjs"],{stdio:"inherit",timeout:30000});
   const cp=join(dir,"catalog.json"),wp=join(dir,"workspace.json"),rp=join(dir,"plan.json"),fpp=join(dir,"footprints.json");
   writeFileSync(cp,JSON.stringify(base));writeFileSync(fpp,JSON.stringify(fp));
   const invoke=(exe,args)=>JSON.parse(execFileSync(exe,args,{encoding:"utf8",timeout:150000,maxBuffer:8*1024*1024}));
@@ -296,6 +296,19 @@ try{
     assert.equal(plot.drillParity.platedViaHoles,saved.vias);
     assert.deepEqual(Object.keys(plot.layers).sort(),["bottom","outline","top"]);
     for(const [name,digest] of Object.entries(plot.files))assert.equal(sha(readFileSync(join(plotDir,name))),digest,name);
+    // Independent native POS audit and actual Gerber outline from the same saved board.
+    const frameArgs=["scripts/workspace-assembly-frame.mjs",assemblyDir,plotDir];
+    const frame=invoke("node",frameArgs);
+    assert.equal(frame.outlineFrameParity,true);
+    assert.equal(frame.edges,4);
+    assert.equal(frame.boardSha256,saved.boardSha256);
+    assert.equal(frame.outlineSha256,plot.layers.outline.sha256);
+    assert.equal(frame.allGerberLayersVerified,false);
+    assert.equal(frame.orderReady,false);
+    const outlinePath=join(plotDir,plot.layers.outline.file),outlineBytes=readFileSync(outlinePath);
+    writeFileSync(outlinePath,Buffer.concat([outlineBytes,Buffer.from("\n")]));
+    assert.throws(()=>invoke("node",frameArgs));
+    writeFileSync(outlinePath,outlineBytes);
     assert.throws(()=>invoke("node",plotArgs));
     assert.deepEqual(read(savedPath),adopted);
     const checkSaved=(doc,report)=>inspectSavedWorkspaceDrc(base,doc,report,webcrypto,mixed?fp:undefined,importReviewedPart);
