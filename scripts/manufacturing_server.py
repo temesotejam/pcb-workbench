@@ -23,6 +23,7 @@ API = "/api/manufacture"
 REFERENCE_API = "/api/reference-drc"
 PLOT_API = "/api/reference-plots"
 ROUTE_API = "/api/reference-route"
+NATIVE_ROUTE_API = "/api/native-four-layer-route"
 NATIVE_PLOT_API = "/api/native-four-layer-plots"
 NATIVE_PLOT_FILENAME = "PCBWB-FOUR-LAYER-DO-NOT-ORDER.zip"
 PLOT_FILENAME = "PCBWB-REFERENCE-PLOTS-DO-NOT-ORDER.zip"
@@ -317,6 +318,49 @@ def reference_route(source):
                 or report.get("independentDrc") is not False
                 or report.get("orderReady") is not False):
             raise Rejected("Invalid reference route report")
+        return result
+
+
+def native_four_layer_route(source):
+    """Detached candidate only; never modify the submitted design or claim DRC."""
+    try:
+        doc = json.loads(source)
+        if (not isinstance(doc, dict) or type(doc.get("schemaVersion")) is not int
+                or doc["schemaVersion"] != 2 or not isinstance(doc.get("board"), dict)
+                or type(doc["board"].get("copperLayerCount")) is not int
+                or doc["board"]["copperLayerCount"] != 4
+                or not isinstance(doc.get("routes", []), list)
+                or not isinstance(doc.get("zones", []), list) or doc.get("zones")):
+            raise ValueError()
+    except (ValueError, UnicodeError, RecursionError):
+        raise Rejected("Native zone-free schema-v2 four-layer project required")
+    with tempfile.TemporaryDirectory(prefix="pcbwb-native-route-") as directory:
+        work = Path(directory)
+        snapshot, result_path = work / "source.json", work / "candidate.json"
+        snapshot.write_bytes(source)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+        command = ["bun", "run", str(ROOT / "scripts/workspace-native-four-layer-route.mjs"),
+                   str(ROOT / "dist/catalog.json"), str(snapshot),
+                   str(ROOT / "dist/footprint-preview.json")]
+        with result_path.open("wb") as output:
+            if run_stage(command, ROOT, env, stdout=output):
+                raise Rejected("Native routing failed (unsupported geometry or no complete candidate)")
+        if not 0 < result_path.stat().st_size <= MAX_REPORT:
+            raise Rejected("Native route result outside size limit")
+        candidate = read_json(result_path)
+        old_routes = doc.get("routes", [])
+        routes = candidate.get("routes") if isinstance(candidate, dict) else None
+        if (not isinstance(routes, list) or not len(old_routes) < len(routes) <= len(old_routes) + 8
+                or routes[:len(old_routes)] != old_routes
+                or {k: v for k, v in candidate.items() if k != "routes"}
+                != {k: v for k, v in doc.items() if k != "routes"}):
+            raise Rejected("Native route modified the original design")
+        result = json.dumps({"format": "pcbwb-native-four-layer-route-v1",
+                             "sourceSha256": hashlib.sha256(source).hexdigest(),
+                             "project": candidate, "independentDrc": False,
+                             "orderReady": False}, ensure_ascii=True).encode()
+        if len(result) > MAX_REPORT:
+            raise Rejected("Native route response outside size limit")
         return result
 
 
@@ -640,7 +684,8 @@ def hosted_password(origin, port, password):
 
 
 def make_handler(origin, static, runner=manufacture, password=None, reference_runner=reference_drc,
-                 plot_runner=reference_plots, route_runner=reference_route, native_plot_runner=native_four_layer_plots):
+                 plot_runner=reference_plots, route_runner=reference_route, native_plot_runner=native_four_layer_plots,
+                 native_route_runner=native_four_layer_route):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -702,6 +747,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
             if self.path == ROUTE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-route-v1","orderReady":false}')
+            if self.path == NATIVE_ROUTE_API:
+                return self.reply(200, b'{"service":"pcbwb-native-four-layer-route-v1","orderReady":false,"copperLayers":4}')
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true,"zoneAssemblyReview":true}')
             return super().do_GET()
@@ -717,6 +764,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
             if self.path == ROUTE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-route-v1","orderReady":false}')
+            if self.path == NATIVE_ROUTE_API:
+                return self.reply(200, b'{"service":"pcbwb-native-four-layer-route-v1","orderReady":false,"copperLayers":4}')
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true,"zoneAssemblyReview":true}')
             return super().do_HEAD()
@@ -724,7 +773,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API):
+            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -743,14 +792,14 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner}[self.path](source)
+                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
                 return self.error_json(422, str(exc))
             except (OSError, ValueError, KeyError, TypeError):
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
-            if self.path in (REFERENCE_API, ROUTE_API):
+            if self.path in (REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API):
                 return self.reply(200, result)
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=NATIVE_PLOT_FILENAME)

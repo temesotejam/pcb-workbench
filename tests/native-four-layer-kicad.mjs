@@ -4,6 +4,8 @@ import {readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync} from "node:fs"
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {execFileSync} from "node:child_process";
+import {createHash} from "node:crypto";
+import {inspectNativeRouteCandidate} from "../site/native-route-candidate.js";
 import {upgradeFourLayerProject,editFourLayerProject} from "../site/native-four-layer.js";
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const catalog=read("dist/catalog.json"),fp="dist/footprint-preview.json";
@@ -23,7 +25,22 @@ try{
     assert.equal(candidate.routes.length,original.nets.length);
     assert.deepEqual(read(input),original);
     if(label==="auto-rr")assert.ok(candidate.routes.at(-1).waypoints.some(p=>p.via?.toLayer==="inner1"));
-    writeFileSync(routed,JSON.stringify(candidate));
+    const source=readFileSync(input),digest=createHash("sha256").update(source).digest("hex");
+    const routeResponse=JSON.parse(execFileSync("python3",["-c","import sys; from scripts.manufacturing_server import native_four_layer_route; sys.stdout.buffer.write(native_four_layer_route(sys.stdin.buffer.read()))"],{input:source,encoding:"utf8",timeout:180000}));
+    const checked=inspectNativeRouteCandidate(original,routeResponse,digest,catalog,read(fp));
+    assert.equal(checked.geometry.length,original.nets.length-original.routes.length);
+    assert.equal(checked.project.routes.length,original.nets.length);
+    for(const mutate of [
+      q=>q.sourceSha256="0".repeat(64),
+      q=>q.orderReady=true,
+      q=>q.project.name="different",
+      q=>q.project.routes[0].width+=.1,
+      q=>q.project.routes.pop()
+    ]){
+      const bad=structuredClone(routeResponse);mutate(bad);
+      assert.throws(()=>inspectNativeRouteCandidate(original,bad,digest,catalog,read(fp)));
+    }
+    writeFileSync(routed,JSON.stringify(checked.project));
     const m=JSON.parse(execFileSync("node",["scripts/workspace-native-four-layer-export.mjs","dist/catalog.json",routed,out,fp],{encoding:"utf8",timeout:60000}));
     assert.equal(m.orderReady,false);
     const reportPath=join(out,"drc.json");
