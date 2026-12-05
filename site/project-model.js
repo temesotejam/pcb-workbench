@@ -35,7 +35,6 @@ function validateProject(p,catalog,allowFourLayer=false){
   const multi=p?.schemaVersion===2;
   check(isObject(p)&&(p.schemaVersion===1||(allowFourLayer===true&&multi)),"Unsupported project schema");
   check(multi?p.board?.copperLayerCount===4:p.board?.copperLayerCount===undefined,"Invalid or unsupported copper stack");
-  if(multi)check(!p.zones?.length,"Native four-layer zones are not supported yet");
   check(typeof p.name==="string"&&p.name.trim().length>0&&p.name.length<=100,"Invalid project name");
   check(dimensions(p.board),"Board dimensions must be 1–1000 mm");
   check(Array.isArray(p.components)&&Array.isArray(p.nets)&&p.components.length<=1000&&p.nets.length<=2000,"Invalid project collections");
@@ -131,7 +130,7 @@ function validateProject(p,catalog,allowFourLayer=false){
       check(isObject(z)&&typeof z.id==="string"&&/^Z[1-9][0-9]{0,5}$/.test(z.id)&&!ids.has(z.id),"Invalid or duplicate zone ID");
       ids.add(z.id);
       check(names.has(z.net),"Zone references an unknown net; delete the zone first");
-      check(["top","bottom"].includes(z.layer),"Invalid zone layer");
+      check((multi?["top","inner1","inner2","bottom"]:["top","bottom"]).includes(z.layer),"Invalid zone layer");
       check(typeof z.clearance==="number"&&Number.isFinite(z.clearance)&&z.clearance>=.05&&z.clearance<=5,"Invalid draft zone clearance");
       const b=z.bounds;
       check(isObject(b)&&[b.xMin,b.yMin,b.xMax,b.yMax].every(coord)&&b.xMax-b.xMin>=.05&&b.yMax-b.yMin>=.05,"Invalid rectangular zone bounds");
