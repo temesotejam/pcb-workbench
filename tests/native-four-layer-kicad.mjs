@@ -52,6 +52,30 @@ try{
     assert.equal(report.unconnected_items.length,0,label);
     assert.deepEqual(report.violations.filter(v=>physical.has(v.type)),[],label);
     assert.deepEqual(read(input),q);
+    // Separate fill input, never admitted to the ordinary plot or assembly path.
+    if(!bottom){
+      const zoneLayer=label==="rr"?"inner1":"inner2";
+      const zoned=editFourLayerProject(q,{type:"add-zone",net:q.routes[0].net,layer:zoneLayer,
+        clearance:.3,bounds:{xMin:-8,yMin:-5,xMax:8,yMax:5}},catalog);
+      const zi=join(dir,label+"-zone.json"), zo=join(dir,label+"-zone-input"), zf=join(dir,label+"-filled");
+      writeFileSync(zi,JSON.stringify(zoned));
+      assert.throws(()=>invoke([args[0],args[1],zi,zo,args[4]]));
+      const zm=invoke([args[0],"--zone-fill-input",args[1],zi,zo,args[4]]);
+      assert.equal(zm.format,"pcbwb-native-four-layer-zone-fill-input");
+      assert.deepEqual(zm.expectedZones,zoned.zones);
+      assert.throws(()=>execFileSync("python3",["-m","scripts.native_four_layer_plot",zo,zf],{timeout:60000}));
+      assert.equal(existsSync(zf),false);
+      const fill=()=>JSON.parse(execFileSync("python3",["-m","scripts.native_zone_fill",zo,zf],{encoding:"utf8",timeout:180000}));
+      const filled=fill();
+      assert.equal(filled.orderReady,false);
+      assert.equal(filled.gerberVerified,false);
+      assert.equal(filled.zoneParity.length,1);
+      assert.equal(filled.zoneParity[0].layer,zoneLayer==="inner1"?"In1.Cu":"In2.Cu");
+      assert.ok(filled.zoneParity[0].polygonAreaMm2>0);
+      assert.ok(readFileSync(join(zf,"reference-4layer.kicad_pcb"),"utf8").includes("(filled_polygon"));
+      assert.throws(fill);
+      assert.deepEqual(read(zi),zoned);
+    }
     // Separate native design with real model-owned silkscreen strokes on both sides.
     let silk=q;
     const silkLines=[

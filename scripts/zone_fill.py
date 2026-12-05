@@ -62,7 +62,8 @@ def finite(value):
     return value
 
 
-def zone_specs(zones):
+def zone_specs(zones, *, native_four_layer=False):
+    layers = {**LAYERS, "inner1": "In1.Cu", "inner2": "In2.Cu"} if native_four_layer else LAYERS
     if not isinstance(zones, list) or not 1 <= len(zones) <= 16:
         raise ValueError("Zone fill supports 1 to 16 rectangles")
     result = {}
@@ -71,7 +72,7 @@ def zone_specs(zones):
         name, net, layer = z["id"], z["net"], z["layer"]
         if (not re.fullmatch(r"Z[1-9][0-9]{0,5}", name)
                 or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", net)
-                or layer not in LAYERS or name in result):
+                or layer not in layers or name in result):
             raise ValueError("Invalid or overlapping zone identity/layer")
         c = finite(z["clearance"])
         b = z["bounds"]
@@ -87,7 +88,7 @@ def zone_specs(zones):
                 raise ValueError("Same-layer zones overlap or lack outline separation: "+name+" / "+old_name)
         rectangles.append((name,layer,c,x0,y0,x1,y1))
         corners = [(100+x0,100-y1),(100+x1,100-y1),(100+x1,100-y0),(100+x0,100-y0)]
-        result[name] = ("/"+net, LAYERS[layer], c, corners)
+        result[name] = (net if native_four_layer else "/"+net, layers[layer], c, corners)
     return result
 
 
@@ -100,13 +101,13 @@ def net_table(root):
     return table
 
 
-def inject_zones(source, zones):
+def inject_zones(source, zones, *, native_four_layer=False):
     root = parse_board(source)
     if children(root,"zone"):
         raise ValueError("Unexpected existing PCB zones")
     nets = net_table(root)
     out = []
-    for name,(net,layer,c,corners) in zone_specs(zones).items():
+    for name,(net,layer,c,corners) in zone_specs(zones, native_four_layer=native_four_layer).items():
         ids = [k for k,v in nets.items() if v == net and k.isdecimal() and int(k)>0]
         if len(ids) != 1:
             raise ValueError("Missing or ambiguous zone net: "+net)
@@ -134,9 +135,9 @@ def area(pts):
     return abs(sum(x*y2-y*x2 for (x,y),(x2,y2) in zip(pts,pts[1:]+pts[:1])))/2
 
 
-def audit_filled_zones(source, zones):
+def audit_filled_zones(source, zones, *, native_four_layer=False):
     root = parse_board(source)
-    expected = zone_specs(zones)
+    expected = zone_specs(zones, native_four_layer=native_four_layer)
     table = net_table(root)
     actual = children(root,"zone")
     if len(actual) != len(expected):
