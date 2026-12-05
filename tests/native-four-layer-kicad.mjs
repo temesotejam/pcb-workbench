@@ -7,12 +7,75 @@ import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {inspectNativeRouteCandidate} from "../site/native-route-candidate.js";
 import {upgradeFourLayerProject,editFourLayerProject} from "../site/native-four-layer.js";
+import {serializeSideAwareReferenceBoard,serializeReferenceBoard} from "../site/reference-review-board.js";
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const catalog=read("dist/catalog.json"),fp="dist/footprint-preview.json";
 const fixture=read("projects/native-resistors-vias/native.json");
 const dir=mkdtempSync(join(tmpdir(),"pcbwb-native-four-layer-"));
 const physical=new Set(["shorting_items","clearance","copper_edge_clearance","track_width","tracks_crossing","hole_clearance"]);
 try{
+  // Detached side-aware geometry only: real registered RR and RC pads,
+  // independent top-view coordinates, six plotted outer layers. No delivery gate.
+  for(const [label,source] of [["rr-side",fixture],["rc-side",read("projects/native-rc-manual/native.json")]]){
+    const project=upgradeFourLayerProject(source,catalog);
+    project.routes=[];
+    project.components.forEach((c,i)=>{c.pcb={x:0,y:i===0?-4:4,rotation:i===0?90:270,side:i===0?"top":"bottom"}});
+    const footprints=read(fp),parts=footprints.parts;
+    const before=JSON.stringify(project);
+    const pcb=serializeSideAwareReferenceBoard(project,parts);
+    assert.throws(()=>serializeReferenceBoard(project,parts,{paths:[]},undefined,4),/Bottom pad placement/);
+    assert.equal(JSON.stringify(project),before);
+    const board=join(dir,label+".kicad_pcb"),plots=join(dir,label+"-plots");
+    writeFileSync(board,pcb);
+    execFileSync("kicad-cli",["pcb","export","gerbers","--layers","F.Cu,B.Cu,F.Mask,B.Mask,F.Paste,B.Paste","-o",plots+"/",board],{timeout:120000});
+    // Reference the input pad dimensions/placement directly, not the serializer or its pad transform.
+    const expected=project.components.map(c=>({pcb:c.pcb,pads:parts[c.lcsc].pads}));
+    const report=JSON.parse(execFileSync("python3",["-c",`import sys,json
+from pathlib import Path
+from collections import Counter
+from decimal import Decimal
+from scripts.inner_copper_audit import parse_inner
+from scripts.top_copper_audit import cardinal
+spec=json.load(sys.stdin,parse_float=Decimal)
+results={}
+for item in spec:
+ p=item["pcb"]; side="Top" if p["side"]=="top" else "Bot"
+ mirror=1 if side=="Top" else -1
+ rotation=cardinal(Decimal(p["rotation"]))
+ expected=Counter()
+ for pad in item["pads"]:
+  x,y=mirror*Decimal(pad["x"]),Decimal(pad["y"])
+  dx,dy={0:(x,y),90:(-y,x),180:(-x,-y),270:(y,-x)}[rotation]
+  if pad["shape"]=="circle": aperture=2*Decimal(pad["radius"])
+  else:
+   assert pad["shape"] in ("rect","rotated_rect"),pad
+   w,h=Decimal(pad["width"]),Decimal(pad["height"])
+   angle=cardinal(Decimal(rotation)+mirror*Decimal(pad["rotation"]))
+   aperture=(h,w) if angle in (90,270) else (w,h)
+  nm=Decimal("0.000001")
+  expected[((100+Decimal(p["x"])+dx).quantize(nm),(-100+Decimal(p["y"])+dy).quantize(nm)),aperture]+=1
+ for function in ("Copper","Paste","Soldermask"):
+  found=[]
+  for file in Path(sys.argv[1]).iterdir():
+   if not file.is_file(): continue
+   data=file.read_text(encoding="ascii")
+   if function=="Copper":
+    tag="Copper,L1,Top" if side=="Top" else "Copper,L4,Bot"
+    match="TF.FileFunction,"+tag in data
+   else: match="TF.FileFunction,"+function+","+side+"*" in data
+   if match: found.append(data)
+  assert len(found)==1,(side,function,len(found))
+  data=found[0]
+  if function=="Soldermask":
+   assert "TF.FilePolarity,Negative*" in data
+   data=data.replace("TF.FilePolarity,Negative*","TF.FilePolarity,Positive*")
+  strokes,flashes=parse_inner(data,allow_rect=True)
+  assert not strokes and flashes==expected,(side,function,flashes,expected)
+  results[side+function]=sum(flashes.values())
+print(json.dumps(results))
+`,plots],{input:JSON.stringify(expected),encoding:"utf8",timeout:60000}));
+    assert.deepEqual(report,{TopCopper:2,TopPaste:2,TopSoldermask:2,BotCopper:2,BotPaste:2,BotSoldermask:2});
+  }
   // Actual registered pad fixtures: route untouched nets, then independently
   // serialize and check connectivity/clearance in KiCad. No release approval.
   for(const [label,path] of [["auto-rr","tests/fixtures/obstacle-two-layer.json"],["auto-rc","projects/native-rc-manual/native.json"]]){
