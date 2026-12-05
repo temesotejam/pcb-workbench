@@ -62,7 +62,7 @@ def audit_fabrication_plot_files(paths, layers):
     return _audit_plot_functions(paths, expected, protel, "Incomplete fabrication Gerber layer set")
 
 
-def audit_four_layer_review_plots(paths, *, front_paste=False):
+def audit_four_layer_review_plots(paths, *, front_paste=False, solder_mask=False):
     """Explicit four-copper-layer review profile; production profile unchanged."""
     expected = {
         "F.Cu": r"Copper,L1,Top(?:,[^*]*)?",
@@ -75,6 +75,9 @@ def audit_four_layer_review_plots(paths, *, front_paste=False):
     if front_paste:
         expected["F.Paste"] = r"Paste,Top"
         protel[".gtp"] = "F.Paste"
+    if solder_mask:
+        expected.update({"F.Mask": r"Soldermask,Top", "B.Mask": r"Soldermask,Bot"})
+        protel.update({".gts": "F.Mask", ".gbs": "B.Mask"})
     return _audit_plot_functions(paths, expected, protel, "Incomplete four-layer review Gerber set")
 
 
