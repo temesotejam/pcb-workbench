@@ -1324,6 +1324,37 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 page.locator("#native-four-layer-load").click()
                 expect(page.locator("#native-four-layer-status")).to_contain_text("4層設計を開きました")
                 view = page.locator("#native-four-layer-pcb")
+                # Mock transport only: real model validation, preview, adopt, undo and draft persistence.
+                endpoint = "**/api/native-four-layer-route"
+                import hashlib
+                def native_route_response(route):
+                    if route.request.method == "GET":
+                        return route.fulfill(json={"service":"pcbwb-native-four-layer-route-v1","orderReady":False,"copperLayers":4})
+                    raw = route.request.post_data_buffer
+                    p = json.loads(raw)
+                    p["routes"] = [{"id":f"T{i+1}","net":n["name"],"layer":"top","width":0.2,
+                                    "from":n["pins"][0],"to":n["pins"][1],"waypoints":[]}
+                                   for i,n in enumerate(p["nets"])]
+                    route.fulfill(json={"format":"pcbwb-native-four-layer-route-v1","sourceSha256":hashlib.sha256(raw).hexdigest(),
+                                        "project":p,"orderReady":False,"independentDrc":False})
+                page.route(endpoint, native_route_response)
+                expect(draft_status).to_have_text("4層下書き保存済み")
+                page.locator("#native-auto-start").click()
+                expect(page.locator("#native-auto-adopt")).to_be_enabled()
+                expect(page.locator("#native-auto-preview [data-auto-layer]")).to_have_count(len(native["nets"]))
+                assert not json.loads(page.evaluate("(k)=>localStorage.getItem(k)",draft_key)).get("routes")
+                page.locator("#native-auto-cancel").click()
+                expect(page.locator("#native-auto-adopt")).to_be_disabled()
+                page.locator("#native-auto-start").click()
+                expect(page.locator("#native-auto-adopt")).to_be_enabled()
+                page.locator("#native-auto-adopt").click()
+                expect(draft_status).to_have_text("4層下書き保存済み")
+                assert len(json.loads(page.evaluate("(k)=>localStorage.getItem(k)",draft_key))["routes"])==len(native["nets"])
+                page.locator("#native-auto-undo").click()
+                expect(draft_status).to_have_text("4層下書き保存済み")
+                assert not json.loads(page.evaluate("(k)=>localStorage.getItem(k)",draft_key)).get("routes")
+                assert saved()==legacy_saved
+                page.unroute(endpoint,native_route_response)
                 a,b = native["nets"][0]["pins"][:2]
                 def pad(p):
                     return view.locator(f'[data-ref="{p["ref"]}"] [data-pad="{p["pin"]}"]')
