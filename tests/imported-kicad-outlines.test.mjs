@@ -55,7 +55,7 @@ test("qualified outline gate blocks incomplete or malformed evidence before expo
   }
 });
 
-import {filledZoneGeometry,readFilledZonePreview} from "../library/native-zone-preview.js";
+import {filledZoneGeometry,readFilledZonePreview,filledTrackViaGeometry} from "../library/native-zone-preview.js";
 import {zipSync} from "fflate";
 import {createHash} from "node:crypto";
 test("filled zone preview uses actual KiCad contour coordinates, not the zone rectangle",async()=>{
@@ -75,4 +75,13 @@ test("filled zone preview uses actual KiCad contour coordinates, not the zone re
   await assert.rejects(readFilledZonePreview(bundle,project,"0".repeat(64),hash));
   const bad=zipSync({"source-project.json":source,"review/manifest.json":enc(JSON.stringify(report)),"review/filled-4layer.kicad_pcb":enc(board+" ")});
   await assert.rejects(readFilledZonePreview(bad,project,await hash(source),hash));
+});
+
+test("filled copper overlay uses serialized layer, width and through-via dimensions",()=>{
+  const project={board:{width:20,height:20}};
+  const board='(kicad_pcb (segment (start 98 97) (end 102 103) (width 0.2) (layer "In1.Cu")) (via (at 102 103) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu")))';
+  assert.deepEqual(filledTrackViaGeometry(board,project),{segments:[{layer:"inner1",from:[-2,3],to:[2,-3],width:0.2}],vias:[{at:[2,-3],diameter:0.6,drill:0.3}]});
+  for(const invalid of [board.replace("In1.Cu","F.Mask"),board.replace("start 98 97","start 80 97"),board.replace("width 0.2","width 0"),board.replace("drill 0.3","drill 0.6"),board.replace('"F.Cu" "B.Cu"','"F.Cu" "In1.Cu"'),board.replace("(segment ","(arc ")])
+    assert.throws(()=>filledTrackViaGeometry(invalid,project));
+  assert.deepEqual(filledTrackViaGeometry("(kicad_pcb)",project),{segments:[],vias:[]});
 });
