@@ -532,3 +532,37 @@ test("native four-layer routes support three explicit through-vias without flatt
   }
   assert.equal(createFourLayerProject().schemaVersion,2);
 });
+
+
+test("native zone outlines on all four layers remain immutable and cannot silently export",()=>{
+  for(const second of ["C17414","C14663"]){
+    let legacy=createProject("Zone test");
+    for(const lcsc of ["C17414",second])legacy=edit(legacy,{type:"add-component",lcsc});
+    legacy=edit(legacy,{type:"add-net",name:"GND"});
+    const p=upgradeFourLayerProject(legacy,catalog);
+    let q=p;
+    for(const layer of ["top","inner1","inner2","bottom"])
+      q=editFourLayerProject(q,{...zoneEdit,layer},catalog);
+    assert.equal(p.zones,undefined);
+    assert.deepEqual(q.zones.map(z=>z.layer),["top","inner1","inner2","bottom"]);
+    assert.deepEqual(validateProject(JSON.parse(JSON.stringify(q)),catalog,true),q);
+    assert.throws(()=>validateProject(q,catalog),/schema/);
+    assert.throws(()=>edit(legacy,{...zoneEdit,layer:"inner1"}),/zone layer/);
+    assert.throws(()=>nativeFourLayerReview(catalog,q,null,null),/does not support copper zones/);
+    for(const patch of [{layer:"inner3"},{net:"UNKNOWN"},{clearance:0},{bounds:{...zoneEdit.bounds,xMax:99}}])
+      assert.throws(()=>editFourLayerProject(q,{...zoneEdit,...patch},catalog));
+    assert.throws(()=>editFourLayerProject(q,{type:"remove-net",name:"GND"},catalog),/unknown net/);
+    assert.throws(()=>editFourLayerProject(q,{type:"board",width:2,height:2},catalog),/Zone outside board/);
+    const renamed=editFourLayerProject(q,{type:"rename-net",name:"GND",newName:"POWER"},catalog);
+    assert.ok(renamed.zones.every(z=>z.net==="POWER"));
+    const updated=editFourLayerProject(q,{...zoneEdit,type:"update-zone",id:"Z2",layer:"inner2",clearance:.3},catalog);
+    assert.equal(updated.zones[1].layer,"inner2");
+    assert.equal(updated.zones[1].clearance,.3);
+    assert.equal(q.zones[1].layer,"inner1");
+    const removed=transactFourLayerProject(q,{version:1,baseProject:q,edits:q.zones.map(z=>({type:"remove-zone",id:z.id}))},catalog);
+    assert.deepEqual(removed.zones,[]);
+    assert.equal(q.zones.length,4);
+    const legacyWithZone=edit(legacy,zoneEdit);
+    assert.deepEqual(upgradeFourLayerProject(legacyWithZone,catalog).zones,legacyWithZone.zones);
+  }
+});

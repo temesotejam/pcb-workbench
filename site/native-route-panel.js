@@ -169,6 +169,36 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     }catch(e){clearanceStatus.textContent="確認不可: "+e.message}
   },controls);
   make("p","貫通ビアは全4層で確認します。パッド、穴、基板外形、銅箔ゾーン、接続性は対象外です。独立DRCの代替ではありません。",controls);
+  make("h3","4層銅箔ゾーン（未充填）",controls);
+  make("p","ネット・層・矩形範囲を指定します。実際の銅箔充填や接続性の検証は未対応で、ゾーンを含む参考基板・製造ZIP出力は拒否されます。",controls);
+  const zoneNet=select("native-zone-net","ゾーンのネット");
+  const zoneLayer=select("native-zone-layer","ゾーンの層");
+  choices(zoneLayer,Object.entries(layerNames));
+  const zoneGap=input("ゾーンクリアランス mm","native-zone-gap","number",".2",".05","5");
+  const zoneXMin=input("X min mm","native-zone-xmin","number","-4","-500","500");
+  const zoneYMin=input("Y min mm","native-zone-ymin","number","-4","-500","500");
+  const zoneXMax=input("X max mm","native-zone-xmax","number","4","-500","500");
+  const zoneYMax=input("Y max mm","native-zone-ymax","number","4","-500","500");
+  const zoneChoice=select("native-zone-choice","編集対象ゾーン");
+  const zoneFields=()=>({net:zoneNet.value,layer:zoneLayer.value,clearance:zoneGap.valueAsNumber,bounds:{xMin:zoneXMin.valueAsNumber,yMin:zoneYMin.valueAsNumber,xMax:zoneXMax.valueAsNumber,yMax:zoneYMax.valueAsNumber}});
+  const zoneAdd=button("native-zone-add","ゾーン追加",()=>change({type:"add-zone",...zoneFields()}),controls);
+  const zoneUpdate=button("native-zone-update","ゾーン変更",()=>change({type:"update-zone",id:zoneChoice.value,...zoneFields()}),controls);
+  const zoneRemove=button("native-zone-remove","ゾーン削除",()=>change({type:"remove-zone",id:zoneChoice.value}),controls);
+  function loadZoneFields(){
+    const z=(project.zones??[]).find(z=>z.id===zoneChoice.value);
+    zoneUpdate.disabled=zoneRemove.disabled=!z;
+    if(!z)return;
+    zoneNet.value=z.net;zoneLayer.value=z.layer;zoneGap.value=String(z.clearance);
+    zoneXMin.value=String(z.bounds.xMin);zoneYMin.value=String(z.bounds.yMin);
+    zoneXMax.value=String(z.bounds.xMax);zoneYMax.value=String(z.bounds.yMax);
+  }
+  zoneChoice.onchange=loadZoneFields;
+  function syncZones(){
+    choices(zoneNet,project.nets.map(n=>[n.name,n.name]));
+    choices(zoneChoice,[["","新規ゾーン"],...(project.zones??[]).map(z=>[z.id,z.id+" / "+z.net+" / "+layerNames[z.layer]])]);
+    zoneAdd.disabled=!project.nets.length;
+    loadZoneFields();
+  }
   const routes=make("div","",controls);routes.id="native-four-layer-routes";
   const renderGraphic=attachGraphicEditor(svg,"pcb",change,say,{
     enabled:()=>Boolean(project)&&routingMode.checked,width:()=>width.valueAsNumber,viaEnabled:()=>via.checked,
@@ -185,7 +215,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     choices(pin,project.components.flatMap(c=>designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc)).pins.map(p=>{
       const key=c.ref+":"+p;return [key,key+" ("+(members.get(key)??"未接続")+")"];
     })));
-    syncAssignment();
+    syncAssignment();syncZones();
     const oldPart=part.value,oldRef=ref.value;
     part.replaceChildren();ref.replaceChildren();
     for(const p of catalog.parts.filter(p=>designPartSpec(p))){
@@ -233,6 +263,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
   },controls);
   const hostedPlot=button("native-four-layer-hosted-plots","独立DRC・4層参考Gerber ZIP",async()=>{
     if(hostedPlot.disabled||!project)return;
+    if(project.zones?.length){say("取得不可: 未充填の銅箔ゾーンを含む設計は未対応");return;}
     const token=epoch,current=()=>token===epoch;
     hostedPlot.disabled=true;say("4層参考Gerberサービスを確認中…");
     try{
