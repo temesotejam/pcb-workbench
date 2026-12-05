@@ -5,6 +5,7 @@ import {createFourLayerProject,upgradeFourLayerProject,editFourLayerProject,tran
 import {routeCopper,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
 import {referenceReviewRules} from "./reference-review-board.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
+import {inspectNativeRouteCandidate} from "./native-route-candidate.js";
 import {createNativeDraftStore} from "./native-draft-storage.js";
 
 export function mountNativeRoutePanel(anchor,getSource,download){
@@ -230,7 +231,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
   }
   previewLayer.onchange=showPreview;
   function render(){
-    controls.hidden=false;resetClearance();clearPreview();
+    controls.hidden=false;resetClearance();clearPreview();clearRouteCandidate();undoRoute=null;undoButton.disabled=true;
     projectName.value=project.name;boardWidth.value=String(project.board.width);boardHeight.value=String(project.board.height);
     const networks=project.nets.map(n=>[n.name,n.name]);
     choices(net,networks);choices(mergeTarget,networks);
@@ -285,6 +286,78 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     try{const g=nativeFourLayerReview(catalog,project,footprints,null);download("reference-4layer.kicad_pcb",g.source);say("参考基板のみ。独立DRC・製造承認なし。")}
     catch(e){say(e.message)}
   },controls);
+  // An explicit detached preview; the original project is not touched by fetch.
+  make("h3","4層自動配線（試験版）",controls);
+  const autoStatus=make("p","未実行",controls);autoStatus.id="native-auto-status";
+  autoStatus.setAttribute("role","status");
+  const autoSvg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  autoSvg.id="native-auto-preview";autoSvg.style.width="100%";autoSvg.style.height="240px";
+  autoSvg.setAttribute("aria-label","追加配線候補のみ");controls.append(autoSvg);
+  let autoCandidate=null,autoRequest=0,undoRoute=null;
+  function clearRouteCandidate(){
+    autoRequest++;autoCandidate=null;autoSvg.replaceChildren();
+    autoStatus.textContent="未実行";adoptButton.disabled=true;cancelButton.disabled=true;
+  }
+  function drawAuto(g){
+    const {width,height}=project.board;
+    autoSvg.setAttribute("viewBox",[-width/2,-height/2,width,height].join(" "));
+    const node=(tag,attrs)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));autoSvg.append(e)};
+    node("rect",{x:-width/2,y:-height/2,width,height,fill:"#16332e"});
+    const colors={top:"#db8251",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"};
+    for(const {segments,vias} of g){
+      for(const t of segments)node("line",{x1:t.from.x,y1:-t.from.y,x2:t.to.x,y2:-t.to.y,stroke:colors[t.layer],"stroke-width":t.width,"stroke-linecap":"round","data-auto-layer":t.layer});
+      for(const v of vias)node("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"none",stroke:"#e9cc80","stroke-width":.15});
+    }
+  }
+  const autoButton=button("native-auto-start","未配線ネットの候補を計算",async()=>{
+    if(autoButton.disabled||!project)return;
+    clearRouteCandidate();const request=autoRequest,token=epoch,base=project;
+    const current=()=>request===autoRequest&&token===epoch&&base===project;
+    autoButton.disabled=true;cancelButton.disabled=false;autoStatus.textContent="自動配線計算中…";
+    try{
+      if(base.zones?.length)throw Error("銅箔ゾーン付き設計は未対応");
+      if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
+      const source=new TextEncoder().encode(JSON.stringify(base));
+      if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",source)),b=>b.toString(16).padStart(2,"0")).join("");
+      const endpoint=new URL("/api/native-four-layer-route",location.origin);
+      const probe=await fetch(endpoint,{cache:"no-store",redirect:"error"});
+      if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("自動配線サービス未接続（GitHub Pages単体では利用不可）");
+      const info=await probe.json();
+      if(info.service!=="pcbwb-native-four-layer-route-v1"||info.orderReady!==false||info.copperLayers!==4)throw Error("未対応の自動配線サービス");
+      if(!current())return;
+      const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
+      const max=4*1024*1024,declared=response.headers.get("Content-Length");
+      if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max))throw Error("応答サイズが不正です");
+      if(!response.body||!response.headers.get("content-type")?.includes("application/json"))throw Error("JSON応答がありません");
+      const reader=response.body.getReader(),chunks=[];let size=0;
+      try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Error("応答が大きすぎます")}chunks.push(value)}}finally{reader.releaseLock()}
+      const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
+      const report=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+      if(!response.ok)throw Error(report.error||("HTTP "+response.status));
+      if(!current())return;
+      const result=inspectNativeRouteCandidate(base,report,digest,catalog,footprints);
+      autoCandidate={base,token,project:result.project};drawAuto(result.geometry);
+      autoStatus.textContent="追加候補 "+result.geometry.length+" 件（独立DRC未実行・採用前）";
+      adoptButton.disabled=false;
+    }catch(e){if(current()){autoStatus.textContent="自動配線不可: "+e.message;cancelButton.disabled=true}}
+    finally{autoButton.disabled=false}
+  },controls);
+  const adoptButton=button("native-auto-adopt","候補を採用",()=>{
+    if(!autoCandidate||autoCandidate.base!==project||autoCandidate.token!==epoch)return;
+    try{
+      ensureIdle();const previous=project,next=autoCandidate.project;
+      project=next;epoch++;render();undoRoute={previous,adopted:next};undoButton.disabled=false;
+      autoStatus.textContent="自動配線を採用しました（独立DRC未実行）";autosave();
+    }catch(e){autoStatus.textContent=e.message}
+  },controls);
+  const cancelButton=button("native-auto-cancel","候補を破棄",()=>clearRouteCandidate(),controls);
+  const undoButton=button("native-auto-undo","直前の自動配線採用を取り消す",()=>{
+    if(!undoRoute||undoRoute.adopted!==project)return;
+    try{ensureIdle();project=undoRoute.previous;epoch++;render();autoStatus.textContent="自動配線採用を取り消しました";autosave()}
+    catch(e){autoStatus.textContent=e.message}
+  },controls);
+  adoptButton.disabled=true;cancelButton.disabled=true;undoButton.disabled=true;
   const hostedPlot=button("native-four-layer-hosted-plots","独立DRC・4層参考Gerber ZIP",async()=>{
     if(hostedPlot.disabled||!project)return;
     const hasZones=Boolean(project.zones?.length);
