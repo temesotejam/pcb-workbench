@@ -80,3 +80,60 @@ class BottomCopperTest(unittest.TestCase):
                       '(gr_line (layer "B.Cu"))'):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 self.audit(board=BOARD.replace('"In1.Cu"', '"B.Cu"')+'\n'+extra)
+
+
+class InnerZoneGerberTest(unittest.TestCase):
+    from scripts.zone_gerber_audit import audit_inner_zone as audit
+    audit = staticmethod(audit)
+
+    FILLED = BOARD.rstrip()[:-1] + '''(zone (layer "In1.Cu")
+      (filled_polygon (layer "In1.Cu") (pts (xy 97 100) (xy 99 100)
+      (xy 99 101) (xy 97 101)))))'''
+    REGION = '''G36*
+X97000000Y-100000000D02*
+X99000000Y-100000000D01*
+X99000000Y-101000000D01*
+X97000000Y-101000000D01*
+X97000000Y-100000000D01*
+G37*
+'''
+    GERBER = '%TF.FileFunction,Copper,L2,Inr*%\n' + ONE.replace('M02*', REGION+'M02*')
+
+    def test_filled_contour_and_original_tracks(self):
+        result = self.audit(BOARD, self.FILLED, self.GERBER, 'In1.Cu')
+        self.assertEqual((result['regions'], result['tracks'], result['viaFlashes']), (1, 1, 1))
+        self.assertFalse(result['orderReady'])
+        reversed_region = '''G36*
+X99000000Y-101000000D02*
+X99000000Y-100000000D01*
+X97000000Y-100000000D01*
+X97000000Y-101000000D01*
+X99000000Y-101000000D01*
+G37*
+'''
+        self.audit(BOARD, self.FILLED, self.GERBER.replace(self.REGION, reversed_region), 'In1.Cu')
+        self.audit(BOARD, self.FILLED, '%TF.FileFunction,Copper,L3,Inr*%\n'+TWO, 'In2.Cu')
+
+    def test_region_fail_closed(self):
+        for bad in (
+                self.GERBER.replace(self.REGION, ''),
+                self.GERBER.replace(self.REGION, self.REGION*2),
+                self.GERBER.replace('X99000000Y-101000000','X99000001Y-101000000'),
+                self.GERBER.replace('X97000000Y-100000000D01*\nG37*','G37*'),
+                self.GERBER.replace('G37*',''),
+                self.GERBER.replace('G36*','G36*\n%LPC*%'),
+                self.GERBER.replace('G36*','G36*\nG02*'),
+                self.GERBER.replace('X99000000Y-100000000D01*','X99000000Y-100000000D02*'),
+                self.GERBER.replace('Copper,L2,Inr','Copper,L3,Inr'),
+                self.GERBER.replace('0.800000','0.900000'),
+                self.GERBER.replace('X98000000Y-102000000D02*','X98000001Y-102000000D02*')):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.audit(BOARD, self.FILLED, bad, 'In1.Cu')
+        with self.assertRaises(ValueError):
+            parse_inner(self.GERBER)  # ordinary non-zone gate unchanged
+
+    def test_filled_layer_mismatch(self):
+        with self.assertRaises(ValueError):
+            self.audit(BOARD, self.FILLED.replace('filled_polygon (layer "In1.Cu")',
+                                                 'filled_polygon (layer "In2.Cu")'),
+                       self.GERBER, 'In1.Cu')
