@@ -224,7 +224,40 @@ def run():
                     expect(native_status).to_contain_text("4層参考Gerber ZIP取得")
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == before
                     print("Live Chromium native four-layer outline verified:", name, flush=True)
-                assert len(downloads) == 2
+                    # Same physical routes, now with two zones on distinct copper layers.
+                    native["silkscreen"] = []
+                    native["zones"] = [{"id":"Z1","net":native["routes"][0]["net"],
+                                        "layer":"inner1" if name=="native-resistors-vias" else "inner2",
+                                        "clearance":.3,"bounds":{"xMin":-8,"yMin":-5,"xMax":8,"yMax":5}},
+                                       {"id":"Z2","net":native["routes"][0]["net"],
+                                        "layer":"top" if name=="native-resistors-vias" else "bottom",
+                                        "clearance":.3,"bounds":{"xMin":-8,"yMin":-5,"xMax":8,"yMax":5}}]
+                    path.write_text(json.dumps(native), encoding="utf8")
+                    page.locator("#native-four-layer-file").set_input_files(path)
+                    page.locator("#native-four-layer-load").click()
+                    expect(page.locator("#native-four-layer-name")).to_have_value(native["name"])
+                    with page.expect_download(timeout=390000) as event:
+                        page.locator("#native-four-layer-hosted-plots").click()
+                    target = Path(directory) / (name+"-filled-four-layer.zip")
+                    event.value.save_as(target)
+                    with zipfile.ZipFile(target) as archive:
+                        assert archive.testzip() is None
+                        assert json.loads(archive.read("source-project.json")) == native
+                        report = json.loads(archive.read("review/manifest.json"))
+                        assert report["orderReady"] is False and report["assemblyVerified"] is False
+                        assert len(report["zoneParity"]) == 2
+                        assert all(z["polygonAreaMm2"] > 0 for z in report["zoneParity"])
+                        assert set(report["zoneCopperParity"]) == {"F.Cu","In1.Cu","In2.Cu","B.Cu"}
+                        assert sum(z["filledPolygons"] for z in report["zoneParity"]) == sum(z["regions"] for z in report["zoneCopperParity"].values())
+                        for filename,digest in report["zoneFiles"].items():
+                            assert hashlib.sha256(archive.read("review/"+filename)).hexdigest() == digest
+                        for filename,digest in report["files"].items():
+                            assert hashlib.sha256(archive.read("review/plots/"+filename)).hexdigest() == digest
+                        assert "review/assembly-audit.json" not in archive.namelist()
+                    expect(native_status).to_contain_text("銅箔充填・全4層形状照合済み")
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == before
+                    print("Live Chromium native four-layer filled zones verified:", name, flush=True)
+                assert len(downloads) == 4
                 downloads.clear()
                 panel.locator(":scope > summary").click()
 

@@ -461,6 +461,52 @@ def validate_native_assembly_delivery(reference, audit, doc):
             raise Rejected("Four-layer assembly source placement mismatch")
 
 
+NATIVE_ZONE_FILES = {"filled-4layer.kicad_pcb", "zone-fill-review.json", "zone-fill-drc.json"}
+
+
+def validate_native_zone_delivery(reference, review, report, doc):
+    """Bind delivered fill evidence to the original source and plot counts."""
+    from .zone_fill import audit_filled_zones
+    from .native_four_layer_plot import check_drc, LAYERS
+    digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+    manifest = read_json(reference / "review-manifest.json")
+    fill = read_json(review / "zone-fill-review.json")
+    hashes = {n: digest(review / n) for n in NATIVE_ZONE_FILES}
+    if (manifest.get("format") != "pcbwb-native-four-layer-zone-fill-input"
+            or manifest.get("expectedZones") != doc.get("zones")
+            or report.get("zoneFiles") != hashes
+            or not isinstance(fill, dict)
+            or fill.get("format") != "pcbwb-native-four-layer-zone-fill-review"
+            or fill.get("version") != 1
+            or any(fill.get(k) is not False for k in ("orderReady", "stackupQualified", "gerberVerified"))
+            or fill.get("inputSha256") != report.get("inputSha256")
+            or fill.get("filledBoardSha256") != hashes["filled-4layer.kicad_pcb"]
+            or fill.get("drcSha256") != hashes["zone-fill-drc.json"]):
+        raise Rejected("Invalid four-layer zone evidence or hash binding")
+    try:
+        check_drc(read_json(review / "zone-fill-drc.json"))
+        actual = audit_filled_zones((review / "filled-4layer.kicad_pcb").read_text(encoding="utf8"),
+                                    doc["zones"], native_four_layer=True)
+    except (ValueError, KeyError, TypeError, UnicodeError) as exc:
+        raise Rejected("Invalid four-layer filled geometry") from exc
+    if actual != fill.get("zoneParity") or actual != report.get("zoneParity"):
+        raise Rejected("Four-layer zone source parity mismatch")
+    copper = report.get("zoneCopperParity")
+    if not isinstance(copper, dict) or set(copper) != set(LAYERS):
+        raise Rejected("Missing four-layer zone copper parity")
+    base = {"F.Cu": report["topCopperParity"], "B.Cu": report["bottomCopperParity"],
+            **report["innerCopperParity"]}
+    for layer in LAYERS:
+        entry = copper[layer]
+        if (not isinstance(entry, dict) or entry.get("layer") != layer
+                or entry.get("orderReady") is not False
+                or type(entry.get("regions")) is not int
+                or entry["regions"] != sum(z["filledPolygons"] for z in actual if z["layer"] == layer)
+                or any(type(entry.get(k)) is not int or entry[k] != v for k, v in base[layer].items())
+                or entry.get("viaFlashes") != report["drillParity"]["platedViaHoles"]):
+            raise Rejected("Four-layer zone region or copper count mismatch")
+
+
 def native_four_layer_plots(source):
     """Run the existing native exporter and independent plot gate in a private job."""
     try:
@@ -478,13 +524,18 @@ def native_four_layer_plots(source):
         snapshot.write_bytes(source)
         env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
         env["QT_QPA_PLATFORM"] = "offscreen"
-        command = ["node", str(ROOT / "scripts/workspace-native-four-layer-export.mjs"), "--assembly-review",
+        zones = doc.get("zones", [])
+        if not isinstance(zones, list):
+            raise Rejected("Invalid four-layer zone list")
+        has_zones = bool(zones)
+        command = ["node", str(ROOT / "scripts/workspace-native-four-layer-export.mjs"),
+                   "--zone-fill-input" if has_zones else "--assembly-review",
                    str(ROOT / "dist/catalog.json"), str(snapshot), str(reference),
                    str(ROOT / "dist/footprint-preview.json")]
         if run_stage(command, ROOT, env):
             raise Rejected("Native four-layer conversion rejected")
         if run_stage([sys.executable, "-m", "scripts.native_four_layer_plot",
-                      str(reference), str(review)], ROOT, env):
+                      *(["--zones"] if has_zones else []), str(reference), str(review)], ROOT, env):
             raise Rejected("Independent four-layer DRC or plot audit rejected")
         report = read_json(review / "manifest.json")
         if (not isinstance(report, dict) or report.get("orderReady") is not False
@@ -521,14 +572,19 @@ def native_four_layer_plots(source):
                or len(n) > 180 or any(not (c.isalnum() or c in "_.-") for c in n)
                for n in names):
             raise Rejected("Unsafe four-layer plot filename")
-        refnames = NATIVE_REFERENCE_FILES | NATIVE_ASSEMBLY_TABLES
+        refnames = NATIVE_REFERENCE_FILES if has_zones else NATIVE_REFERENCE_FILES | NATIVE_ASSEMBLY_TABLES
+        review_names = {"manifest.json", "drc.json", "DO_NOT_ORDER.txt"}
+        if has_zones:
+            review_names |= NATIVE_ZONE_FILES
+        elif any(k in report for k in ("zoneFiles", "zoneParity", "zoneCopperParity")):
+            raise Rejected("Unexpected zone evidence for zone-free design")
         if (reference.is_symlink() or review.is_symlink() or (review / "plots").is_symlink()
                 or {p.name for p in reference.iterdir()} != refnames
-                or {p.name for p in review.iterdir()} != {"manifest.json", "drc.json", "DO_NOT_ORDER.txt", "plots"}
+                or {p.name for p in review.iterdir()} != review_names | {"plots"}
                 or {p.name for p in (review / "plots").iterdir()} != set(names)):
             raise Rejected("Unexpected four-layer output files")
         paths = ([reference / n for n in sorted(refnames)]
-                 + [review / n for n in ("manifest.json", "drc.json", "DO_NOT_ORDER.txt")]
+                 + [review / n for n in sorted(review_names)]
                  + [review / "plots" / n for n in sorted(names)])
         if (any(not p.is_file() or p.is_symlink() or not p.stat().st_size for p in paths)
                 or sum(p.stat().st_size for p in paths) + len(source) > MAX_RESULT):
@@ -539,18 +595,21 @@ def native_four_layer_plots(source):
                 or names != {n: digest(review / "plots" / n) for n in names}
                 or snapshot.read_bytes() != source):
             raise Rejected("Four-layer review hash mismatch")
-        assembly_path = review / "assembly-audit.json"
-        with assembly_path.open("xb") as stdout:
-            if run_stage([sys.executable, "-m", "scripts.workspace_assembly_position", str(reference)],
-                         ROOT, env, stdout=stdout):
-                raise Rejected("Independent four-layer assembly review rejected")
-        if not 0 < assembly_path.stat().st_size <= MAX_REPORT:
-            raise Rejected("Invalid four-layer assembly report size")
-        validate_native_assembly_delivery(reference, read_json(assembly_path), doc)
-        if (report.get("inputSha256") != {n: digest(reference / n) for n in NATIVE_REFERENCE_FILES}
-                or snapshot.read_bytes() != source):
-            raise Rejected("Four-layer source changed during assembly audit")
-        paths.append(assembly_path)
+        if has_zones:
+            validate_native_zone_delivery(reference, review, report, doc)
+        else:
+            assembly_path = review / "assembly-audit.json"
+            with assembly_path.open("xb") as stdout:
+                if run_stage([sys.executable, "-m", "scripts.workspace_assembly_position", str(reference)],
+                             ROOT, env, stdout=stdout):
+                    raise Rejected("Independent four-layer assembly review rejected")
+            if not 0 < assembly_path.stat().st_size <= MAX_REPORT:
+                raise Rejected("Invalid four-layer assembly report size")
+            validate_native_assembly_delivery(reference, read_json(assembly_path), doc)
+            if (report.get("inputSha256") != {n: digest(reference / n) for n in NATIVE_REFERENCE_FILES}
+                    or snapshot.read_bytes() != source):
+                raise Rejected("Four-layer source changed during assembly audit")
+            paths.append(assembly_path)
         if sum(p.stat().st_size for p in paths) + len(source) > MAX_RESULT:
             raise Rejected("Four-layer output exceeds size limit")
         output = io.BytesIO()
@@ -638,7 +697,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
             if self.path == ROUTE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-route-v1","orderReady":false}')
             if self.path == NATIVE_PLOT_API:
-                return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4}')
+                return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true}')
             return super().do_GET()
 
         def do_HEAD(self):
@@ -653,7 +712,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
             if self.path == ROUTE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-route-v1","orderReady":false}')
             if self.path == NATIVE_PLOT_API:
-                return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4}')
+                return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true}')
             return super().do_HEAD()
 
         def do_POST(self):

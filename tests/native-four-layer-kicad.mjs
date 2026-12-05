@@ -134,6 +134,48 @@ print(json.dumps(result))`,join(zo,"reference-4layer.kicad_pcb"),filledBoard,zon
       assert.throws(()=>execFileSync("python3",["-m","scripts.native_four_layer_plot","--zones",zo,tamperedPack],{timeout:60000}));
       assert.equal(existsSync(tamperedPack),false);
       writeFileSync(join(zo,"review-manifest.json"),originalZoneManifest);
+      // The hosted service must deliver only the verified filled plots and their source evidence.
+      const hostedZone=JSON.parse(execFileSync("python3",["-c",`import sys,io,json,zipfile,tempfile,hashlib
+from pathlib import Path
+from scripts.manufacturing_server import native_four_layer_plots,validate_native_zone_delivery,Rejected,NATIVE_ZONE_FILES
+source=sys.stdin.buffer.read()
+doc=json.loads(source)
+with zipfile.ZipFile(io.BytesIO(native_four_layer_plots(source))) as z:
+ assert z.read("source-project.json")==source
+ assert "review/assembly-audit.json" not in z.namelist()
+ assert "reference/REVIEW_ONLY-parts.csv" not in z.namelist()
+ report=json.loads(z.read("review/manifest.json"))
+ assert report["orderReady"] is False and report["assemblyVerified"] is False
+ assert set(report["zoneFiles"])==NATIVE_ZONE_FILES
+ for name,digest in report["zoneFiles"].items():
+  assert hashlib.sha256(z.read("review/"+name)).hexdigest()==digest
+ for name,digest in report["files"].items():
+  assert hashlib.sha256(z.read("review/plots/"+name)).hexdigest()==digest
+ with tempfile.TemporaryDirectory() as root:
+  p=Path(root)
+  z.extractall(p)
+  validate_native_zone_delivery(p/"reference",p/"review",report,doc)
+  def rejected(r,d):
+   try: validate_native_zone_delivery(p/"reference",p/"review",r,d)
+   except Rejected: return
+   raise AssertionError("Invalid zone delivery accepted")
+  for name in NATIVE_ZONE_FILES:
+   rejected(dict(report,zoneFiles={**report["zoneFiles"],name:"0"*64}),doc)
+  changed=json.loads(source)
+  changed["zones"][0]["clearance"]+=.1
+  rejected(report,changed)
+  for layer in report["zoneCopperParity"]:
+   bad=json.loads(json.dumps(report))
+   bad["zoneCopperParity"][layer]["regions"]+=1
+   rejected(bad,doc)
+  rejected(dict(report,zoneParity=[]),doc)
+  fill=p/"review"/"zone-fill-review.json"
+  fill.write_bytes(fill.read_bytes()+b" ")
+  rejected(report,doc)
+ print(json.dumps(report))
+`],{input:JSON.stringify(zoned),encoding:"utf8",timeout:240000}));
+      assert.deepEqual(hostedZone.zoneCopperParity,reviewed.zoneCopperParity);
+      assert.deepEqual(hostedZone.zoneParity,reviewed.zoneParity);
       assert.throws(fill);
       assert.deepEqual(read(zi),zoned);
     }
