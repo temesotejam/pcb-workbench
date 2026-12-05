@@ -10,11 +10,11 @@ import {referenceReviewRules} from "../site/reference-review-board.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 const sha=v=>createHash("sha256").update(v).digest("hex");
 try{
-  const args=process.argv.slice(2),assembly=args[0]==="--assembly-review";
-  const zoneInput=args[0]==="--zone-fill-input";
+  const args=process.argv.slice(2),assembly=["--assembly-review","--zone-fill-assembly-review"].includes(args[0]);
+  const zoneInput=["--zone-fill-input","--zone-fill-assembly-review"].includes(args[0]);
   if(assembly||zoneInput)args.shift();
   const [cp,wp,out,fp,...extra]=args;
-  if(!cp||!wp||!out||extra.length)throw Error("Usage: node scripts/workspace-native-four-layer-export.mjs [--assembly-review|--zone-fill-input] CATALOG.json WORKSPACE.json NEW_DIRECTORY [FOOTPRINTS.json]");
+  if(!cp||!wp||!out||extra.length)throw Error("Usage: node scripts/workspace-native-four-layer-export.mjs [--assembly-review|--zone-fill-input|--zone-fill-assembly-review] CATALOG.json WORKSPACE.json NEW_DIRECTORY [FOOTPRINTS.json]");
   const base=readJson(cp),doc=readJson(wp),footprints=fp?readJson(fp):undefined;
   const g=(zoneInput?nativeFourLayerZoneInput:nativeFourLayerReview)(base,doc,footprints,importReviewedPart);
   const manifest={format:"pcbwb-native-four-layer-review-export",version:1,scope:"review-only",workspaceSha256:sha(JSON.stringify(doc)),catalogSha256:sha(JSON.stringify(base)),footprintsSha256:sha(JSON.stringify(footprints??null)),boardSha256:sha(g.source),rulesSha256:sha(referenceReviewRules),copperLayers:["F.Cu","In1.Cu","In2.Cu","B.Cu"],maskViaPolicy:"tented",routes:g.routes,segments:g.segments,vias:g.vias,innerSegments:g.innerSegments,expectedViaDrills:g.paths.flatMap(p=>p.vias.map(v=>({x:v.x,y:v.y,drill:v.drill}))),independentDrcExecuted:false,stackupQualified:false,orderReady:false};

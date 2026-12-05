@@ -277,6 +277,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
       const info=await probe.json();
       if(info.service!=="pcbwb-native-four-layer-plots-v1"||info.orderReady!==false||info.copperLayers!==4)throw Error("未対応の4層サービス");
       if(hasZones&&info.zoneFill!==true)throw Error("未充填の銅箔ゾーンに対応したサービスが必要です");
+      if(hasZones&&info.zoneAssemblyReview!==true)throw Error("銅箔ゾーン付き部品表・配置表に対応したサービスが必要です");
       if(!current())return;
       say(hasZones?"銅箔充填・独立DRC・4層Gerber照合中…":"独立DRC・4層銅箔とドリル照合中…");
       const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
@@ -299,7 +300,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
       if(!current())return;
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=document.createElement("a");
       a.href=url;a.download="PCBWB-FOUR-LAYER-DO-NOT-ORDER.zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      say(hasZones?"4層参考Gerber ZIP取得（銅箔充填・全4層形状照合済み、部品表・配置表なし、発注不可）":"4層参考Gerber ZIP取得（独立DRC・内部/裏面銅箔・基板外形・ドリル照合済み、発注不可）");
+      say(hasZones?"4層参考Gerber ZIP取得（銅箔充填・全4層形状照合済み、参考部品表・配置表付き、発注不可）":"4層参考Gerber ZIP取得（独立DRC・内部/裏面銅箔・基板外形・ドリル照合済み、発注不可）");
     }catch(e){if(current())say("取得不可: "+e.message)}
     finally{hostedPlot.disabled=false}
   },controls);
