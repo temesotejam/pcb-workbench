@@ -73,6 +73,37 @@ try{
       assert.equal(filled.zoneParity[0].layer,zoneLayer==="inner1"?"In1.Cu":"In2.Cu");
       assert.ok(filled.zoneParity[0].polygonAreaMm2>0);
       assert.ok(readFileSync(join(zf,"reference-4layer.kicad_pcb"),"utf8").includes("(filled_polygon"));
+      const filledBoard=join(zf,"reference-4layer.kicad_pcb"), zonePlots=join(dir,label+"-zone-plots");
+      execFileSync("kicad-cli",["pcb","export","gerbers","--layers","In1.Cu,In2.Cu",
+        "-o",zonePlots+"/",filledBoard],{timeout:120000});
+      const regionAudit=JSON.parse(execFileSync("python3",["-c",`import sys,json
+from pathlib import Path
+from scripts.zone_gerber_audit import audit_inner_zone
+original=Path(sys.argv[1]).read_text()
+filled=Path(sys.argv[2]).read_text()
+result={}
+for number,layer in ((2,"In1.Cu"),(3,"In2.Cu")):
+    candidates=[p for p in Path(sys.argv[3]).iterdir() if p.suffix.lower() in (".gbr",".g1",".g2") and "TF.FileFunction,Copper,L%d,Inr"%number in p.read_text()]
+    assert len(candidates)==1,(layer,candidates)
+    text=candidates[0].read_text()
+    result[layer]=audit_inner_zone(original,filled,text,layer)
+    if result[layer]["regions"]:
+        bad=text.replace("G36*","G36*\n%LPC*%",1)
+        try:
+            audit_inner_zone(original,filled,bad,layer)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Accepted clear region")
+print(json.dumps(result))`,join(zo,"reference-4layer.kicad_pcb"),filledBoard,zonePlots],
+      {encoding:"utf8",timeout:60000}));
+      const targetLayer=filled.zoneParity[0].layer;
+      for(const layer of ["In1.Cu","In2.Cu"]){
+        assert.equal(regionAudit[layer].regions,layer===targetLayer?filled.zoneParity[0].filledPolygons:0);
+        assert.equal(regionAudit[layer].tracks,1);
+        assert.equal(regionAudit[layer].viaFlashes,3);
+        assert.equal(regionAudit[layer].orderReady,false);
+      }
       assert.throws(fill);
       assert.deepEqual(read(zi),zoned);
     }
