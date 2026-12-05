@@ -1,20 +1,22 @@
-import {padPoint} from "./footprint-preview.js";
+import {placedPadGeometry,pcbPlacementSide} from "./footprint-preview.js";
 
 // Coordinates are model millimetres, with positive Y up. No inferred pads.
-export function routeEndpoint(project,footprints,pin){
+export function routeEndpoint(project,footprints,pin,{allowBottom=false}={}){
   const c=project.components.find(c=>c.ref===pin.ref);
   const pad=footprints?.parts?.[c?.lcsc]?.pads?.find(p=>p.pin===pin.pin);
   if(!c||!pad||!Number.isFinite(pad.x)||!Number.isFinite(pad.y))throw new Error("Exact pad unavailable: "+pin.ref+":"+pin.pin);
-  const p=padPoint(c.pcb,pad);
-  return {x:p.x,y:-p.y};
+  const p=placedPadGeometry(c.pcb,pad);
+  if(p.layer==="bottom"&&(!allowBottom||project.schemaVersion!==2||project.board.copperLayerCount!==4))
+    throw Error("Bottom route endpoint requires explicit four-layer side-aware geometry");
+  return {x:p.x,y:p.y};
 }
 function checkPoint(project,p,width){
   if(!Number.isFinite(p.x)||!Number.isFinite(p.y)||Math.abs(p.x)+width/2>project.board.width/2+1e-9||Math.abs(p.y)+width/2>project.board.height/2+1e-9)throw new Error("Route centerline or width outside board");
 }
 const samePin=(a,b)=>a.ref===b.ref&&a.pin===b.pin;
 const samePoint=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)<1e-9;
-export function routePoints(project,footprints,route){
-  const points=[routeEndpoint(project,footprints,route.from),...route.waypoints,routeEndpoint(project,footprints,route.to)];
+export function routePoints(project,footprints,route,options){
+  const points=[routeEndpoint(project,footprints,route.from,options),...route.waypoints,routeEndpoint(project,footprints,route.to,options)];
   for(let i=0;i<points.length;i++){
     const p=points[i],prev=points[i-1];
     checkPoint(project,p,route.width);
@@ -27,9 +29,9 @@ function checkVia(project,point,v,width){
   if(!v||!Number.isFinite(v.diameter)||!Number.isFinite(v.drill)||v.drill<.1||v.diameter>5||v.diameter<width||v.diameter-v.drill<.1-1e-9)throw new Error("Invalid through-via");
   checkPoint(project,point,v.diameter);
 }
-function copperPath(points,width,explicit=false){
+function copperPath(points,width,explicit=false,startLayer="top"){
   const segments=[],vias=[];
-  let layer="top";
+  let layer=startLayer;
   for(let i=1;i<points.length;i++){
     const a=points[i-1],b=points[i];
     if(!samePoint(a,b))segments.push({from:{x:a.x,y:a.y},to:{x:b.x,y:b.y},layer,width});
@@ -48,12 +50,17 @@ function copperPath(points,width,explicit=false){
   return {segments,vias,layer};
 }
 
-// Each marked waypoint is a through-via; top SMD endpoints always start/end on top.
-export function routeCopper(project,footprints,route){
-  const points=routePoints(project,footprints,route);
+// Low-level opt-in only: existing editor/model/export remain top-only.
+export function routeCopper(project,footprints,route,{allowBottom=false}={}){
+  const points=routePoints(project,footprints,route,{allowBottom});
+  const explicit=project.schemaVersion===2&&project.board.copperLayerCount===4;
+  const side=pin=>pcbPlacementSide(project.components.find(c=>c.ref===pin.ref).pcb);
+  const start=side(route.from),end=side(route.to);
+  if(allowBottom&&route.layer!==undefined&&route.layer!==start)throw Error("Route start layer does not match SMD endpoint");
   for(const p of points)if(p.via!==undefined)checkVia(project,p,p.via,route.width);
-  const {segments,vias,layer}=copperPath(points,route.width,project.schemaVersion===2&&project.board.copperLayerCount===4);
-  if(layer!=="top")throw new Error(project.schemaVersion===2?"Top SMD endpoints require return to top copper":"Top SMD endpoints require an even number of layer transitions");
+  const {segments,vias,layer}=copperPath(points,route.width,explicit,start);
+  if(layer!==end)throw new Error(allowBottom?"Route must finish on destination SMD copper":
+    project.schemaVersion===2?"Top SMD endpoints require return to top copper":"Top SMD endpoints require an even number of layer transitions");
   return {segments,vias};
 }
 

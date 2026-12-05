@@ -27,10 +27,30 @@ export function normalizeFootprint(elements,expectedPins=2,{allowPill=false}={})
   if(new Set(pads.map(p=>p.pin)).size!==expectedPins)throw new Error("Duplicate pad pin");
   return pads.sort((a,b)=>Number(a.pin)-Number(b.pin));
 }
-export function padPoint(position,pad){
+// Canonical top-view model: flip the local X axis first, then rotate CCW.
+// This is a model convention, not a JLCPCB placement-angle conversion.
+export function pcbPlacementSide(position){
+  const side=position?.side===undefined?"top":position.side;
+  if(side!=="top"&&side!=="bottom")throw Error("Unsupported PCB placement side");
+  return side;
+}
+export function placedPadGeometry(position,pad){
+  const layer=pcbPlacementSide(position);
+  if(![position.x,position.y,position.rotation,pad.x,pad.y].every(Number.isFinite)||
+     !(pad.rotation===undefined||Number.isFinite(pad.rotation)))throw Error("Invalid placed pad geometry");
+  const mirror=layer==="bottom"?-1:1;
   const a=position.rotation*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
   const clean=n=>Math.abs(n)<1e-12?0:n;
-  return {x:clean(position.x+pad.x*c-pad.y*s),y:clean(-(position.y+pad.x*s+pad.y*c))};
+  const angle=position.rotation+mirror*(pad.rotation??0);
+  return {x:clean(position.x+mirror*pad.x*c-pad.y*s),
+    y:clean(position.y+mirror*pad.x*s+pad.y*c),
+    rotation:((angle%360)+360)%360,layer};
+}
+// Existing public/native design paths remain top-only until all consumers support both sides.
+export function padPoint(position,pad){
+  if(pcbPlacementSide(position)!=="top")throw Error("Bottom pad placement requires explicit side-aware geometry");
+  const {x,y}=placedPadGeometry(position,pad);
+  return {x,y:-y||0};
 }
 // No center-based fallback: absence of a verified geometry is visibly incomplete.
 // Only routes successfully rendered by the caller count as draft connectivity.

@@ -684,3 +684,38 @@ test("native four-layer clearance separates inner layers and checks through-vias
   assert.throws(()=>scanCopperClearance([shape("bogus")],.2,{copperLayerCount:4}),/Invalid draft copper primitive/);
   assert.equal(scanCopperClearance([shape("inner1")],.2,{copperLayerCount:4,maxItems:0}).complete,false);
 });
+
+import {placedPadGeometry,padPoint} from "../site/footprint-preview.js";
+test("side-aware pad and route kernel is explicit and legacy design paths remain top-only",()=>{
+  const pad={x:2,y:1,rotation:30};
+  for(const [rotation,x,y,angle] of [[0,-2,1,330],[90,-1,-2,60],[180,2,-1,150],[270,1,2,240]]){
+    const actual=placedPadGeometry({x:0,y:0,rotation,side:"bottom"},pad);
+    assert.ok(Math.abs(actual.x-x)<1e-9&&Math.abs(actual.y-y)<1e-9);
+    assert.equal(actual.rotation,angle);assert.equal(actual.layer,"bottom");
+  }
+  assert.throws(()=>padPoint({x:0,y:0,rotation:0,side:"bottom"},pad),/explicit/);
+  assert.throws(()=>placedPadGeometry({x:0,y:0,rotation:0,side:null},pad),/side/);
+  for(const name of ["native-resistors","native-rc"]){
+    const p=read("../projects/"+name+"/native.json"),f=syntheticGeometry(p);
+    p.schemaVersion=2;p.board.copperLayerCount=4;
+    const net=p.nets.find(n=>n.pins.length===2),[from,to]=net.pins;
+    const source=p.components.find(c=>c.ref===from.ref),target=p.components.find(c=>c.ref===to.ref);
+    source.pcb={x:-5,y:0,rotation:90,side:"top"};
+    target.pcb={x:5,y:0,rotation:270,side:"bottom"};
+    const before=JSON.stringify(p),route={from,to,width:.25,layer:"top",waypoints:[{x:0,y:2,via:{diameter:.6,drill:.3,toLayer:"bottom"}}]};
+    const opts={allowBottom:true},a=routeCopper(p,f,route,opts);
+    assert.deepEqual(a.segments.map(s=>s.layer),["top","bottom"]);
+    assert.equal(a.vias.length,1);
+    assert.throws(()=>routeCopper(p,f,route),/explicit/);
+    assert.throws(()=>routeCopper(p,f,{...route,waypoints:[]},opts),/destination/);
+    assert.throws(()=>routeCopper(p,f,{...route,layer:"bottom"},opts),/start layer/);
+    assert.throws(()=>routeCopper({...p,schemaVersion:1},f,route,opts),/four-layer/);
+    assert.equal(JSON.stringify(p),before);
+    source.pcb.side="bottom";
+    const b=routeCopper(p,f,{...route,layer:"bottom",waypoints:[]},opts);
+    assert.deepEqual(b.segments.map(s=>s.layer),["bottom"]);assert.equal(b.vias.length,0);
+    const c=routeCopper(p,f,{...route,layer:"bottom",waypoints:[{x:-2,y:2,via:{diameter:.6,drill:.3,toLayer:"inner1"}},{x:2,y:2,via:{diameter:.6,drill:.3,toLayer:"bottom"}}]},opts);
+    assert.deepEqual(c.segments.map(s=>s.layer),["bottom","inner1","bottom"]);
+    assert.throws(()=>validateProject(p,catalog,true),/component side/);
+  }
+});
