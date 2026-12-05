@@ -1,7 +1,7 @@
 import csv
 import io
 import unittest
-from scripts.workspace_assembly_position import audit, HEADER, POS_HEADER
+from scripts.workspace_assembly_position import audit, HEADER, POS_HEADER, BOM_HEADER, audit_review_parts
 
 REV = 'a' * 64
 
@@ -50,6 +50,24 @@ class AnchorTest(unittest.TestCase):
     def test_unknown_encoding(self):
         with self.assertRaisesRegex(ValueError, 'encoding'):
             audit(data(HEADER, self.model), data(POS_HEADER, self.pos), REV, 2, 'other')
+
+    def test_review_parts(self):
+        bom = [['REVIEW_ONLY_DO_NOT_ORDER', REV, 'U1', 'C5423', 'IC-1', 'IC', 'SOIC', '1'],
+               ['REVIEW_ONLY_DO_NOT_ORDER', REV, 'R1', 'C17414', 'R-1', '10k', '0603', '1']]
+        def check():
+            return audit_review_parts(data(BOM_HEADER, bom), data(HEADER, self.model), REV, 2)
+        self.assertEqual(check(), 2)
+        for col, value in [(0, 'ORDER_READY'), (1, 'b'*64), (2, 'U1'), (3, 'C999'),
+                           (4, '=1+1'), (5, ''), (6, 'bad\x01'), (7, '2')]:
+            with self.subTest(col=col, value=value):
+                original = bom[1][col]
+                bom[1][col] = value
+                with self.assertRaises(ValueError):
+                    check()
+                bom[1][col] = original
+        bom.pop()
+        with self.assertRaises(ValueError):
+            check()
 
     def test_missing(self):
         self.pos.pop()
