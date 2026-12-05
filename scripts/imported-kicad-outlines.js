@@ -7,7 +7,7 @@ const pos=n=>Number.isFinite(n)&&n>0;
 
 // Parse a bounded subset of KiCad S-expressions as exact direct children.
 // Quoted strings (including parentheses and escaped quotes) stay single atoms.
-function parse(text){
+export function parseKicadBoard(text){
   const tokens=text.match(/"(?:\\.|[^"\\])*"|[()]|[^\s()"]+/g)??[];
   if(tokens.join("")!==text.replace(/"(?:\\.|[^"\\])*"|[\s]/g,m=>m.startsWith('"')?m:""))
     throw Error("Malformed KiCad tokens");
@@ -79,7 +79,7 @@ export function auditImportedKicadOutlines(pcbText,placements,expectedPads){
   try{
     if(!expected||new Set(placements.map(p=>p.name)).size!==placements.length||
        new Set(expectedPads.map(p=>p.pin)).size!==expectedPads.length)throw Error("Invalid expected pin identities");
-    const fps=children(parse(pcbText),"footprint");
+    const fps=children(parseKicadBoard(pcbText),"footprint");
     for(const placement of placements){
       try{
         const fp=one(fps.filter(f=>children(f,"property").some(p=>atom(p[1])==="Reference"&&atom(p[2])===placement.name)),"footprint");
@@ -119,7 +119,7 @@ export function requireCompleteCopperOutline(report,label){
 // Read the exact top-level copper expressions for the existing manual-route
 // parity verifier, and ensure every numbered pad has its intended net.
 export function routedProbeCopper(pcbText,project){
-  const board=parse(pcbText);
+  const board=parseKicadBoard(pcbText);
   if(children(board,"zone").length||children(board,"arc").length)
     throw Error("Unexpected routed probe zones or arc tracks");
   const nets=children(board,"net"),ids=new Map();
