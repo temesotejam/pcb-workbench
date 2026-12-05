@@ -119,7 +119,7 @@ export function requireCompleteCopperOutline(report,label){
 // Read the exact top-level copper expressions for the existing manual-route
 // parity verifier, and ensure every numbered pad has its intended net.
 export function routedProbeCopper(pcbText,project){
-  const board=parse(pcbText);
+  const board=parseKicadBoard(pcbText);
   if(children(board,"zone").length||children(board,"arc").length)
     throw Error("Unexpected routed probe zones or arc tracks");
   const nets=children(board,"net"),ids=new Map();
