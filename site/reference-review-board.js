@@ -1,5 +1,6 @@
 // Standalone review geometry only: no project edits, no schematic, no fabrication.
-import {padPoint} from "./footprint-preview.js";
+import {padPoint,pcbPlacementSide,placedPadGeometry} from "./footprint-preview.js";
+import {routeCopper} from "./route-geometry.js";
 
 export const referenceReviewRules = `(version 1)
 (rule "Reference copper clearance" (constraint clearance (min 0.22mm)))
@@ -26,6 +27,19 @@ export function normalizeReferenceMaskPaste(settings){
 // footprint angle, local pad offsets, and board-absolute pad angle. KiCad 10
 // parses pad (at x y angle) with SetFPRelativePosition and SetOrientation.
 export function serializeReferenceBoard(project,parts,report,settings,copperLayerCount=2){
+  return serializeBoard(project,parts,report,settings,copperLayerCount,false);
+}
+
+// Experimental detached geometry only. Never used by production/workspace export.
+// Recompute paths from the same physical endpoints; never accept a detached report.
+export function serializeSideAwareReferenceBoard(project,parts){
+  if(project.schemaVersion!==2||project.board.copperLayerCount!==4||project.zones?.length)
+    throw Error("Side-aware reference requires a zone-free four-layer model");
+  const paths=(project.routes??[]).map(t=>({net:t.net,...routeCopper(project,{parts},t,{allowBottom:true})}));
+  return serializeBoard(project,parts,{paths},undefined,4,true);
+}
+
+function serializeBoard(project,parts,report,settings,copperLayerCount,allowBottom){
   if(![2,4].includes(copperLayerCount))throw Error("Unsupported review copper stack");
   const copperNames=copperLayerCount===4?{top:"F.Cu",inner1:"In1.Cu",inner2:"In2.Cu",bottom:"B.Cu"}:{top:"F.Cu",bottom:"B.Cu"};
   const copperName=layer=>{
@@ -50,12 +64,15 @@ export function serializeReferenceBoard(project,parts,report,settings,copperLaye
     '(setup (pad_to_mask_clearance 0))'];
   for(const [name,id] of ids)out.push('(net '+id+' '+q(name)+')');
   for(const c of project.components){
-    out.push('(footprint "PCBWB:ReferenceOnly" (layer "F.Cu") (at '+boardXY(c.pcb)+(c.pcb.rotation?' '+f(c.pcb.rotation):'')+') '+uuid()+' (attr smd)',
-      '(fp_text reference '+q(c.ref)+' (at 0 0) (layer "F.SilkS") hide (effects (font (size 1 1) (thickness 0.15))) '+uuid()+')',
-      '(fp_text value "REFERENCE ONLY" (at 0 0) (layer "F.SilkS") hide (effects (font (size 1 1) (thickness 0.15))) '+uuid()+')');
+    const side=pcbPlacementSide(c.pcb);
+    if(side==="bottom"&&!allowBottom)throw Error("Bottom pad placement requires explicit side-aware geometry");
+    const prefix=side==="bottom"?"B":"F";
+    out.push('(footprint "PCBWB:ReferenceOnly" (layer "'+prefix+'.Cu") (at '+boardXY(c.pcb)+(c.pcb.rotation?' '+f(c.pcb.rotation):'')+') '+uuid()+' (attr smd)',
+      '(fp_text reference '+q(c.ref)+' (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+uuid()+')',
+      '(fp_text value "REFERENCE ONLY" (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+uuid()+')');
     for(const p of parts[c.lcsc].pads){
-      const a=padPoint({x:0,y:0,rotation:0},p);
-      const angle=((c.pcb.rotation+p.rotation)%360+360)%360;
+      const a=side==="top"?padPoint({x:0,y:0,rotation:0},p):{x:-p.x,y:-p.y};
+      const angle=side==="top"?((c.pcb.rotation+p.rotation)%360+360)%360:placedPadGeometry(c.pcb,p).rotation;
       const shape=p.shape==="circle"?"circle":p.shape==="pill"?"roundrect":"rect";
       if(!["circle","pill","rect","rotated_rect"].includes(p.shape))throw Error("Unsupported review pad");
       const w=p.shape==="circle"?2*p.radius:p.width,h=p.shape==="circle"?2*p.radius:p.height;
@@ -64,7 +81,7 @@ export function serializeReferenceBoard(project,parts,report,settings,copperLaye
         throw Error("Reference paste opening too small: "+c.ref+":"+p.pin);
       const margins=process?' (solder_mask_margin '+f(process.maskExpansionMm)+') (solder_paste_margin '+f(process.pasteExpansionMm)+')':'';
       const net=owners.get(c.ref+":"+p.pin);
-      out.push('(pad '+q(p.pin)+' smd '+shape+' (at '+xy(a.x,a.y)+' '+f(angle)+') (size '+xy(w,h)+') (layers "F.Cu" "F.Paste" "F.Mask")'+
+      out.push('(pad '+q(p.pin)+' smd '+shape+' (at '+xy(a.x,a.y)+' '+f(angle)+') (size '+xy(w,h)+') (layers "'+prefix+'.Cu" "'+prefix+'.Paste" "'+prefix+'.Mask")'+
         (shape==="roundrect"?' (roundrect_rratio '+f(Math.min(.5,p.radius/Math.min(w,h)))+')':'')+
         margins+(net?' (net '+ids.get(net)+' '+q(net)+')':'')+' '+uuid()+')');
     }
