@@ -3,18 +3,18 @@ import {validateProject,canDraftRoute} from "../site/project-model.js";
 import {referenceRouteInput} from "../site/draft-workspace.js";
 import {routeCopper} from "../site/route-geometry.js";
 import {copperObstacles} from "./autorouter-input.js";
-import {nativeRouteGroups,nativeRouteMissing,nativeCompletionEdges} from "../site/native-route-candidate.js";
+import {nativeRouteGroups,nativeRouteMissing,nativeCompletionEdges,nativeZoneObstacles,assertNativeZoneReservation} from "../site/native-route-candidate.js";
 import {solveFourLayerCandidates} from "./obstacle-solver.js";
 
 export function routeNativeFourLayer(base,project,footprints,Solver){
   if(project?.schemaVersion!==2||project.board?.copperLayerCount!==4)throw Error("Native four-layer project required");
   validateProject(project,base,true);
-  if(project.zones?.length)throw Error("Four-layer routing with zones is not supported");
   const groups=nativeRouteGroups(project),missing=nativeRouteMissing(project);
   if(project.components.some(c=>!canDraftRoute(base.parts.find(p=>p.lcsc===c.lcsc))))throw Error("Exact routable registered components required");
   const source={...project,routes:project.routes??[]};
-  const {input,footprints:exact}=referenceRouteInput(base,{...source,routes:[]},[],footprints);
+  const {input,footprints:exact}=referenceRouteInput(base,{...source,routes:[],zones:[]},[],footprints);
   input.layerCount=4;
+  input.obstacles.push(...nativeZoneObstacles(project,input.minCopperClearance));
   if(!missing.size)throw Error("No incomplete nets to route");
   for(const route of source.routes){
     const copper=copperObstacles(routeCopper(source,exact,route),4);
@@ -34,6 +34,7 @@ export function routeNativeFourLayer(base,project,footprints,Solver){
     const route={id:"T"+id,net:branch.name,layer:"top",width:candidate.width,from:{...branch.from},to:{...branch.to},waypoints:structuredClone(candidate.waypoints)};
     used.add(route.id);result.routes.push(route);
     const copper=routeCopper(result,exact,route);
+    assertNativeZoneReservation(source,branch.name,copper);
     // Same-net track overlap is permitted, but vias still avoid every copper
     // envelope (including earlier same-net through-vias).
     input.obstacles.push(...copperObstacles(copper,4).map(o=>({...o,connectedTo:[branch.name]})));

@@ -45,9 +45,45 @@ export function nativeCompletionEdges(points,groups){
   return edges;
 }
 
+// Unfilled rectangles are conservative reservations, not physical copper or
+// connectivity. The zone's own net may run tracks there; new through-vias
+// avoid all zone envelopes on every layer. KiCad must refill and check later.
+export function nativeZoneObstacles(project,clearance=.22){
+  if(!Number.isFinite(clearance)||clearance<.22)throw Error("Invalid zone routing clearance");
+  return (project.zones??[]).map(z=>{
+    const {xMin,xMax,yMin,yMax}=z.bounds;
+    const reserve=Math.max(0,z.clearance-clearance);
+    return {type:"rect",layers:[z.layer],center:{x:(xMin+xMax)/2,y:(yMin+yMax)/2},
+      width:xMax-xMin+2*reserve,height:yMax-yMin+2*reserve,
+      ccwRotationDegrees:0,connectedTo:[z.net]};
+  });
+}
+// Independent browser-side reservation check on the exact proposed copper.
+// Closed expanded rectangle (conservative at corners), as in solver audit.
+export function assertNativeZoneReservation(project,net,copper){
+  const eps=1e-6,clearance=.22;
+  const hits=(a,b,o,margin)=>{
+    let lo=0,hi=1;
+    for(const [axis,size] of [["x",o.width],["y",o.height]]){
+      const min=o.center[axis]-size/2-margin,max=o.center[axis]+size/2+margin,d=b[axis]-a[axis];
+      if(Math.abs(d)<1e-12){if(a[axis]<min||a[axis]>max)return false;continue}
+      const u=(min-a[axis])/d,v=(max-a[axis])/d;
+      lo=Math.max(lo,Math.min(u,v));hi=Math.min(hi,Math.max(u,v));
+      if(lo>hi)return false;
+    }
+    return true;
+  };
+  for(const o of nativeZoneObstacles(project,clearance)){
+    if(copper.segments.some(s=>o.layers.includes(s.layer)&&!o.connectedTo.includes(net)&&
+      hits(s.from,s.to,o,clearance+s.width/2-eps))||
+      copper.vias.some(v=>hits(v,v,o,clearance+v.diameter/2-eps)))
+      throw Error("Native route crosses reserved zone clearance");
+  }
+}
+
 export function inspectNativeRouteCandidate(source,report,digest,catalog,footprints){
   const reject=()=>{throw Error("自動配線候補の入力・構造照合に失敗しました")};
-  if(source?.schemaVersion!==2||source.board?.copperLayerCount!==4||source.zones?.length||
+  if(source?.schemaVersion!==2||source.board?.copperLayerCount!==4||
      report?.format!=="pcbwb-native-four-layer-route-v1"||!(/^[0-9a-f]{64}$/).test(digest)||
      report.sourceSha256!==digest||report.independentDrc!==false||report.orderReady!==false)reject();
   const next=report.project;
@@ -60,7 +96,9 @@ export function inspectNativeRouteCandidate(source,report,digest,catalog,footpri
   for(const n of source.nets)if(missing.has(n.name)&&added.filter(r=>r.net===n.name).length!==new Set(groups.get(n.name)).size-1)reject();
   for(const r of added){
     if(!missing.has(r.net))reject();
-    geometry.push(routeCopper(next,footprints,r));
+    const copper=routeCopper(next,footprints,r);
+    assertNativeZoneReservation(source,r.net,copper);
+    geometry.push(copper);
   }
   return {project:structuredClone(next),geometry};
 }

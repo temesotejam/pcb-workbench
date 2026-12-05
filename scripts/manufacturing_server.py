@@ -330,10 +330,10 @@ def native_four_layer_route(source):
                 or type(doc["board"].get("copperLayerCount")) is not int
                 or doc["board"]["copperLayerCount"] != 4
                 or not isinstance(doc.get("routes", []), list)
-                or not isinstance(doc.get("zones", []), list) or doc.get("zones")):
+                or not isinstance(doc.get("zones", []), list)):
             raise ValueError()
     except (ValueError, UnicodeError, RecursionError):
-        raise Rejected("Native zone-free schema-v2 four-layer project required")
+        raise Rejected("Native schema-v2 four-layer project required")
     with tempfile.TemporaryDirectory(prefix="pcbwb-native-route-") as directory:
         work = Path(directory)
         snapshot, result_path = work / "source.json", work / "candidate.json"
@@ -748,7 +748,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
             if self.path == ROUTE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-route-v1","orderReady":false}')
             if self.path == NATIVE_ROUTE_API:
-                return self.reply(200, b'{"service":"pcbwb-native-four-layer-route-v1","orderReady":false,"copperLayers":4}')
+                return self.reply(200, b'{"service":"pcbwb-native-four-layer-route-v1","orderReady":false,"copperLayers":4,"zoneReservation":true}')
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true,"zoneAssemblyReview":true}')
             return super().do_GET()
@@ -765,7 +765,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
             if self.path == ROUTE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-route-v1","orderReady":false}')
             if self.path == NATIVE_ROUTE_API:
-                return self.reply(200, b'{"service":"pcbwb-native-four-layer-route-v1","orderReady":false,"copperLayers":4}')
+                return self.reply(200, b'{"service":"pcbwb-native-four-layer-route-v1","orderReady":false,"copperLayers":4,"zoneReservation":true}')
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true,"zoneAssemblyReview":true}')
             return super().do_HEAD()
