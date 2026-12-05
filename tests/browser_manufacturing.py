@@ -264,6 +264,18 @@ def run():
                         for filename,key in (("REVIEW_ONLY-parts.csv","reviewPartsSha256"),("REVIEW_ONLY-placement.csv","placementSha256")):
                             assert hashlib.sha256(archive.read("reference/"+filename)).hexdigest() == assembly[key] == reference_manifest["assemblyReview"]["files"][filename]
                     expect(native_status).to_contain_text("銅箔充填・全4層形状照合済み")
+                    preview = page.locator("#native-zone-preview")
+                    preview_layer = page.locator("#native-zone-preview-layer")
+                    for zone in native["zones"]:
+                        preview_layer.select_option(zone["layer"])
+                        expected = next(z for z in report["zoneParity"] if z["id"] == zone["id"])
+                        expect(preview.locator("path[data-filled-zone='"+zone["id"]+"']")).to_have_count(expected["filledPolygons"])
+                    preview_layer.select_option("inner2" if name=="native-resistors-vias" else "inner1")
+                    expect(preview.locator("path[data-filled-zone]")).to_have_count(0)
+                    page.locator("#native-four-layer-name").fill(native["name"]+" edit")
+                    page.locator("#native-four-layer-properties").click()
+                    expect(preview.locator("path[data-filled-zone]")).to_have_count(0)
+                    expect(page.locator("#native-zone-preview-status")).to_have_text("未取得")
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == before
                     print("Live Chromium native four-layer filled zones verified:", name, flush=True)
                 assert len(downloads) == 4
