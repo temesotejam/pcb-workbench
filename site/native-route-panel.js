@@ -315,7 +315,6 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     const current=()=>request===autoRequest&&token===epoch&&base===project;
     autoButton.disabled=true;cancelButton.disabled=false;autoStatus.textContent="自動配線計算中…";
     try{
-      if(base.zones?.length)throw Error("銅箔ゾーン付き設計は未対応");
       if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
       const source=new TextEncoder().encode(JSON.stringify(base));
       if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
@@ -325,6 +324,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
       if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("自動配線サービス未接続（GitHub Pages単体では利用不可）");
       const info=await probe.json();
       if(info.service!=="pcbwb-native-four-layer-route-v1"||info.orderReady!==false||info.copperLayers!==4)throw Error("未対応の自動配線サービス");
+      if(base.zones?.length&&info.zoneReservation!==true)throw Error("銅箔ゾーン予約対応の自動配線サービスが必要です");
       if(!current())return;
       const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
       const max=4*1024*1024,declared=response.headers.get("Content-Length");
@@ -338,7 +338,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
       if(!current())return;
       const result=inspectNativeRouteCandidate(base,report,digest,catalog,footprints);
       autoCandidate={base,token,project:result.project};drawAuto(result.geometry);
-      autoStatus.textContent="追加候補 "+result.geometry.length+" 件（独立DRC未実行・採用前）";
+      autoStatus.textContent="追加候補 "+result.geometry.length+" 件（独立DRC未実行・採用前）"+(base.zones?.length?"・ゾーン予約方式／採用後に再充填・独立検証が必要":"");
       adoptButton.disabled=false;
     }catch(e){if(current()){autoStatus.textContent="自動配線不可: "+e.message;cancelButton.disabled=true}}
     finally{autoButton.disabled=false}
