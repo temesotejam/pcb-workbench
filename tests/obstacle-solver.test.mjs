@@ -255,3 +255,25 @@ test("mixed IC profile rejects geometry that only passes legacy clearance",()=>{
  assert.throws(()=>twoLayerSolverInput({...p,minCopperClearance:NaN}),/invalid copper clearance/);
  assert.equal(JSON.stringify(p),saved);
 });
+
+import {solveFourLayerCandidates} from "../scripts/obstacle-solver.js";
+test("native route maps the audited bottom projection to an explicit inner layer",()=>{
+ const p={...twoLayer,layerCount:4};
+ const before=JSON.stringify(p);
+ class Good{step(){this.solved=true}getOutputSimpleRouteJson(){return trace(crossing)}}
+ const [c]=solveFourLayerCandidates(p,Good);
+ assert.deepEqual(c.waypoints.map(q=>q.via.toLayer),["inner1","top"]);
+ assert.equal(JSON.stringify(p),before);
+});
+test("native layer fallback retains foreign tracks but checks vias on all layers",()=>{
+ const p={...twoLayer,layerCount:4,obstacles:[...twoLayer.obstacles,{type:"rect",layers:["inner1"],center:{x:0,y:0},width:1,height:1,connectedTo:[]}]};
+ class Good{step(){this.solved=true}getOutputSimpleRouteJson(){return trace(crossing)}}
+ assert.equal(solveFourLayerCandidates(p,Good)[0].waypoints[0].via.toLayer,"inner2");
+ const viaBlock={type:"rect",layers:["bottom"],center:{x:-2,y:0},width:.2,height:.2,connectedTo:[]};
+ assert.throws(()=>solveFourLayerCandidates({...p,obstacles:[...p.obstacles,viaBlock]},Good),/four-layer routing failed.*via copper clearance/);
+});
+test("native copper obstacle envelopes preserve inner layers and through-vias span all four",()=>{
+ const o=copperObstacles({segments:[{from:{x:0,y:0},to:{x:1,y:1},width:.2,layer:"inner2"}],vias:[{x:1,y:1,diameter:.6}]},4);
+ assert.deepEqual(o.map(q=>q.layers),[["inner2"],["top","inner1","inner2","bottom"]]);
+ assert.throws(()=>copperObstacles({segments:[{from:{x:0,y:0},to:{x:1,y:1},width:.2,layer:"inner2"}],vias:[]}),/Invalid manual segment/);
+});

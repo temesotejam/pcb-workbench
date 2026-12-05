@@ -6,7 +6,9 @@ import {auditNumberedPlacementGeometry} from "../library/numbered-chip.js";
 
 // Draft SimpleRouteJson adapter. Does not run the solver or approve fabrication.
 // https://github.com/tscircuit/tscircuit-autorouter (MIT)
-export function copperObstacles(copper){
+export function copperObstacles(copper,layerCount=2){
+  if(layerCount!==2&&layerCount!==4)throw Error("Unsupported routing stack");
+  const layers=layerCount===4?["top","inner1","inner2","bottom"]:["top","bottom"];
   const out=[];
   const rect=(center,width,height,layers,rotation=0)=>{
     if(![center.x,center.y,width,height,rotation].every(Number.isFinite)||width<=0||height<=0)throw new Error("Invalid obstacle geometry");
@@ -14,14 +16,14 @@ export function copperObstacles(copper){
   };
   for(const s of copper.segments){
     const dx=s.to.x-s.from.x,dy=s.to.y-s.from.y,length=Math.hypot(dx,dy);
-    if(!["top","bottom"].includes(s.layer)||!Number.isFinite(length)||length<=0||!Number.isFinite(s.width)||s.width<=0)throw new Error("Invalid manual segment obstacle");
+    if(!layers.includes(s.layer)||!Number.isFinite(length)||length<=0||!Number.isFinite(s.width)||s.width<=0)throw new Error("Invalid manual segment obstacle");
     // The oriented rectangle contains the entire round-ended copper capsule.
     out.push(rect({x:(s.from.x+s.to.x)/2,y:(s.from.y+s.to.y)/2},length+s.width,s.width,[s.layer],Math.atan2(dy,dx)*180/Math.PI));
   }
   for(const v of copper.vias){
     if(!Number.isFinite(v.diameter)||v.diameter<=0)throw new Error("Invalid via obstacle");
     // The square conservatively covers the outer copper ring on both layers.
-    out.push(rect(v,v.diameter,v.diameter,["top","bottom"]));
+    out.push(rect(v,v.diameter,v.diameter,layers));
   }
   return out;
 }

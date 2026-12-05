@@ -484,3 +484,67 @@ export function solveQualifiedMixedCandidates(input,Solver){
     return solveTwoLayerCandidates(input,Solver,{retryReverse:true});
   }
 }
+
+// Native four-layer routing: project one destination at a time onto the
+// existing audited two-layer engine. A physical through-via occupies every
+// layer, including layers omitted from a given solver projection.
+const nativeLayers=["top","inner1","inner2","bottom"];
+export function solveFourLayerCandidates(input,Solver){
+  const connections=input.connections;
+  if(input.layerCount!==4||!Array.isArray(connections)||connections.length<1||connections.length>8||
+    new Set(connections.map(c=>c.name)).size!==connections.length||
+    connections.some(c=>typeof c.name!=="string"||!c.name||!Array.isArray(c.pointsToConnect)||c.pointsToConnect.length!==2||
+      c.pointsToConnect.some(p=>p.layer!=="top"||![p.x,p.y].every(Number.isFinite))))fail("requires native four-layer two-terminal nets");
+  if(!Array.isArray(input.obstacles)||input.obstacles.length>4096||input.obstacles.some(o=>
+    !Array.isArray(o.layers)||!o.layers.length||o.layers.some(l=>!nativeLayers.includes(l))||
+    !Array.isArray(o.connectedTo)))fail("invalid four-layer obstacle");
+  if(![input.bounds?.minX,input.bounds?.maxX,input.bounds?.minY,input.bounds?.maxY].every(Number.isFinite)||
+    input.bounds.minX>=input.bounds.maxX||input.bounds.minY>=input.bounds.maxY)fail("invalid four-layer bounds");
+  const clearance=copperClearance(input),working=structuredClone(input),results=[],deadline=Date.now()+30000;
+  // Only ordinary routing failures can trigger another layer attempt.
+  const recoverable=/^Obstacle router: (solver failed:|solver budget exhausted|copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge)/;
+  for(const connection of working.connections){
+    const errors=[];let accepted=null;
+    const netDeadline=Date.now()+Math.floor(Math.max(0,deadline-Date.now())/(working.connections.length-results.length));
+    // Prefer the first inner layer, then the second, then bottom. The existing
+    // engine can return a top-only path in any attempt.
+    const targets=nativeLayers.slice(1);
+    for(let i=0;i<targets.length&&Date.now()<netDeadline;i++){
+      const target=targets[i],limit=Date.now()+Math.floor(Math.max(0,netDeadline-Date.now())/(targets.length-i));
+      const projected={...working,layerCount:2,connections:[connection],obstacles:working.obstacles.flatMap(o=>{
+        const layers=o.layers.filter(l=>l==="top"||l===target).map(l=>l==="top"?"top":"bottom");
+        return layers.length?[{...o,layers}]:[];
+      })};
+      try{
+        const candidate=solveTwoLayerCandidate(projected,Solver,limit);
+        if(Date.now()>limit)fail("solver budget exhausted");
+        const all=working.obstacles.map(o=>rectangle(o,working.experimentalFastPaths===true));
+        let layer="top";
+        const waypoints=candidate.waypoints.map(p=>{
+          if(!p.via)return {...p};
+          if(all.some(o=>hits(p,p,o,clearance+p.via.diameter/2-eps)))fail("via copper clearance on four-layer stack");
+          layer=layer==="top"?target:"top";
+          return {...p,via:{...p.via,toLayer:layer}};
+        });
+        if(layer!=="top")fail("must return to top");
+        accepted={...candidate,waypoints};break;
+      }catch(error){
+        if(!recoverable.test(error?.message??""))throw error;
+        errors.push(target+": "+error.message);
+      }
+    }
+    if(!accepted)fail("four-layer routing failed for "+connection.name+": "+errors.join("; "));
+    const points=[connection.pointsToConnect[0],...accepted.waypoints,connection.pointsToConnect[1]];
+    let layer="top";const segments=[],vias=[];
+    for(let i=1;i<points.length;i++){
+      const from=points[i-1],to=points[i];
+      segments.push({from,to,layer,width:accepted.width});
+      if(to.via){vias.push({x:to.x,y:to.y,...to.via});layer=to.via.toLayer;}
+    }
+    // Subsequent nets see exact layer-specific tracks and all-layer via envelopes.
+    working.obstacles.push(...copperObstacles({segments,vias},4));
+    if(working.obstacles.length>4096)fail("four-layer obstacle limit");
+    results.push(accepted);
+  }
+  return results;
+}
