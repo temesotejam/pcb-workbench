@@ -55,8 +55,10 @@ try{
     // Separate fill input, never admitted to the ordinary plot or assembly path.
     if(!bottom){
       const zoneLayer=label==="rr"?"inner1":"inner2";
-      const zoned=editFourLayerProject(q,{type:"add-zone",net:q.routes[0].net,layer:zoneLayer,
-        clearance:.3,bounds:{xMin:-8,yMin:-5,xMax:8,yMax:5}},catalog);
+      const zoneSpec={type:"add-zone",net:q.routes[0].net,layer:zoneLayer,
+        clearance:.3,bounds:{xMin:-8,yMin:-5,xMax:8,yMax:5}};
+      const outerLayer=label==="rr"?"top":"bottom";
+      const zoned=editFourLayerProject(editFourLayerProject(q,zoneSpec,catalog),{...zoneSpec,layer:outerLayer},catalog);
       const zi=join(dir,label+"-zone.json"), zo=join(dir,label+"-zone-input"), zf=join(dir,label+"-filled");
       writeFileSync(zi,JSON.stringify(zoned));
       assert.throws(()=>invoke([args[0],args[1],zi,zo,args[4]]));
@@ -69,41 +71,41 @@ try{
       const filled=fill();
       assert.equal(filled.orderReady,false);
       assert.equal(filled.gerberVerified,false);
-      assert.equal(filled.zoneParity.length,1);
-      assert.equal(filled.zoneParity[0].layer,zoneLayer==="inner1"?"In1.Cu":"In2.Cu");
-      assert.ok(filled.zoneParity[0].polygonAreaMm2>0);
+      assert.equal(filled.zoneParity.length,2);
+      assert.deepEqual(filled.zoneParity.map(z=>z.layer).sort(),[zoneLayer==="inner1"?"In1.Cu":"In2.Cu",outerLayer==="top"?"F.Cu":"B.Cu"].sort());
+      assert.ok(filled.zoneParity.every(z=>z.polygonAreaMm2>0));
       assert.ok(readFileSync(join(zf,"reference-4layer.kicad_pcb"),"utf8").includes("(filled_polygon"));
       const filledBoard=join(zf,"reference-4layer.kicad_pcb"), zonePlots=join(dir,label+"-zone-plots");
-      execFileSync("kicad-cli",["pcb","export","gerbers","--layers","In1.Cu,In2.Cu",
+      execFileSync("kicad-cli",["pcb","export","gerbers","--layers","F.Cu,In1.Cu,In2.Cu,B.Cu",
         "-o",zonePlots+"/",filledBoard],{timeout:120000});
       const regionAudit=JSON.parse(execFileSync("python3",["-c",`import sys,json
 from pathlib import Path
-from scripts.zone_gerber_audit import audit_inner_zone
+from scripts.zone_gerber_audit import audit_zone_layer,COPPER_TAGS
 original=Path(sys.argv[1]).read_text()
 filled=Path(sys.argv[2]).read_text()
 result={}
-for number,layer in ((2,"In1.Cu"),(3,"In2.Cu")):
-    candidates=[p for p in Path(sys.argv[3]).iterdir() if p.suffix.lower() in (".gbr",".g1",".g2") and "TF.FileFunction,Copper,L%d,Inr"%number in p.read_text()]
+for layer,tag in COPPER_TAGS.items():
+    candidates=[p for p in Path(sys.argv[3]).iterdir() if p.suffix.lower() in (".gbr",".g1",".g2",".gtl",".gbl") and "TF.FileFunction,"+tag in p.read_text()]
     assert len(candidates)==1,(layer,candidates)
     text=candidates[0].read_text()
-    result[layer]=audit_inner_zone(original,filled,text,layer)
+    result[layer]=audit_zone_layer(original,filled,text,layer)
     if result[layer]["regions"]:
         bad=text.replace("G36*","G36*\\n%LPC*%",1)
         try:
-            audit_inner_zone(original,filled,bad,layer)
+            audit_zone_layer(original,filled,bad,layer)
         except ValueError:
             pass
         else:
             raise AssertionError("Accepted clear region")
 print(json.dumps(result))`,join(zo,"reference-4layer.kicad_pcb"),filledBoard,zonePlots],
       {encoding:"utf8",timeout:60000}));
-      const targetLayer=filled.zoneParity[0].layer;
-      for(const layer of ["In1.Cu","In2.Cu"]){
-        assert.equal(regionAudit[layer].regions,layer===targetLayer?filled.zoneParity[0].filledPolygons:0);
-        assert.equal(regionAudit[layer].tracks,1);
+      for(const layer of ["F.Cu","In1.Cu","In2.Cu","B.Cu"]){
+        assert.equal(regionAudit[layer].regions,filled.zoneParity.find(z=>z.layer===layer)?.filledPolygons??0);
+        assert.equal(regionAudit[layer].tracks,layer==="F.Cu"?3:layer==="B.Cu"?0:1);
         assert.equal(regionAudit[layer].viaFlashes,3);
         assert.equal(regionAudit[layer].orderReady,false);
       }
+      assert.equal(regionAudit["F.Cu"].padFlashes,4);
       assert.throws(fill);
       assert.deepEqual(read(zi),zoned);
     }

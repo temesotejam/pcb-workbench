@@ -175,3 +175,57 @@ class FrontPasteTest(unittest.TestCase):
                 ]:
                     with self.subTest(old=old), self.assertRaises(ValueError):
                         audit_front_paste(board.replace(old, new), paste)
+
+
+class OuterZoneGerberTest(unittest.TestCase):
+    from scripts.zone_gerber_audit import audit_zone_layer as audit
+    audit = staticmethod(audit)
+    REGION = """G36*
+X97000000Y-98000000D02*
+X99000000Y-98000000D01*
+X99000000Y-99000000D01*
+X97000000Y-99000000D01*
+X97000000Y-98000000D01*
+G37*
+"""
+
+    def filled(self, board, layer):
+        return board.rstrip()[:-1] + f'''(zone (layer "{layer}")
+          (filled_polygon (layer "{layer}") (pts (xy 97 98) (xy 99 98)
+          (xy 99 99) (xy 97 99)))))'''
+
+    def test_top_shapes_and_regions(self):
+        for board, plot in ((BOARD, GERBER), (ROUND_BOARD, ROUND_GERBER),
+                            (BOARD.replace('smd rect', 'smd oval'), GERBER.replace('ADD10R,', 'ADD10O,'))):
+            with self.subTest(shape=board.split('smd ')[1][:9]):
+                filled = self.filled(board, "F.Cu")
+                gerber = '%TF.FileFunction,Copper,L1,Top*%\n' + plot.replace('M02*', self.REGION + 'M02*')
+                result = self.audit(board, filled, gerber, "F.Cu")
+                self.assertEqual((result["regions"], result["tracks"], result["viaFlashes"], result["padFlashes"]), (1, 1, 1, 2))
+                self.assertFalse(result["orderReady"])
+                for bad in (gerber.replace(self.REGION, ""), gerber.replace(self.REGION, self.REGION*2),
+                            gerber.replace('X99000000Y-99000000D01*','X99000001Y-99000000D01*'),
+                            gerber.replace('X101000000Y-100000000D03*',''),
+                            gerber.replace('Copper,L1,Top','Copper,L4,Bot'),
+                            gerber.replace('G36*','G36*\n%LPC*%')):
+                    with self.assertRaises(ValueError):
+                        self.audit(board, filled, bad, "F.Cu")
+                with self.assertRaises(ValueError):
+                    audit_top_copper(board, gerber)
+
+    def test_bottom_zone_and_empty_layer(self):
+        board = BOARD.replace('(layer "F.Cu") (net 1) (uuid "ae")', '(layer "B.Cu") (net 1) (uuid "ae")')
+        plot = '%TF.FileFunction,Copper,L4,Bot*%\n' + GERBER.replace(
+            'D10*\nX101000000Y-100000000D03*\nD11*\nX100000000Y-104000000D03*\n','').replace(
+            '%ADD10R,0.6X1.2*%\n','')
+        filled = self.filled(board, "B.Cu")
+        gerber = plot.replace('M02*', self.REGION + 'M02*')
+        result = self.audit(board, filled, gerber, "B.Cu")
+        self.assertEqual((result["regions"], result["tracks"], result["viaFlashes"]), (1, 1, 1))
+        self.assertEqual(self.audit(board, self.filled(board, "F.Cu"), plot, "B.Cu")["regions"], 0)
+        for bad in (gerber.replace(self.REGION, ""), gerber.replace('Copper,L4,Bot','Copper,L2,Bot'),
+                    gerber.replace('0.8*%','0.9*%')):
+            with self.assertRaises(ValueError):
+                self.audit(board, filled, bad, "B.Cu")
+        with self.assertRaises(ValueError):
+            self.audit(board.replace('(layers "F.Cu" "F.Paste" "F.Mask")','(layers "B.Cu" "B.Paste" "B.Mask")'), filled, gerber, "B.Cu")
