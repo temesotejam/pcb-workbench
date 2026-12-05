@@ -278,7 +278,7 @@ test("native copper obstacle envelopes preserve inner layers and through-vias sp
  assert.throws(()=>copperObstacles({segments:[{from:{x:0,y:0},to:{x:1,y:1},width:.2,layer:"inner2"}],vias:[]}),/Invalid manual segment/);
 });
 
-import {nativeRouteGroups,nativeRouteMissing,nativeCompletionEdges} from "../site/native-route-candidate.js";
+import {nativeRouteGroups,nativeRouteMissing,nativeCompletionEdges,nativeZoneObstacles,assertNativeZoneReservation} from "../site/native-route-candidate.js";
 test("native multi-terminal graph accepts untouched, complete and partial nets",()=>{
   for(let n=2;n<=8;n++){
     const pins=Array.from({length:n},(_,i)=>({ref:"R"+(i+1),pin:"1"}));
@@ -310,4 +310,23 @@ test("native completion contracts disjoint manual groups, including cycles",()=>
   assert.equal(JSON.stringify(p),before);
   assert.throws(()=>nativeRouteGroups({...p,routes:[{net:"GND",from:pins[0],to:{ref:"R99",pin:"1"}}]}),/Invalid native route endpoint/);
   assert.throws(()=>nativeCompletionEdges([{x:0,y:0},{x:0,y:0}],["a","b"]),/Coincident/);
+});
+
+test("native unfilled zone reservations protect foreign tracks and all through-vias",()=>{
+  const z={zones:[{layer:"inner1",net:"GND",clearance:.4,bounds:{xMin:-1,xMax:1,yMin:-2,yMax:2}}]};
+  const [o]=nativeZoneObstacles(z);
+  assert.ok(Math.abs(o.width-2.36)<1e-9);
+  assert.ok(Math.abs(o.height-4.36)<1e-9);
+  assert.deepEqual(o.connectedTo,["GND"]);
+  const seg=(layer,x)=>({layer,from:{x,y:-4},to:{x,y:4},width:.2});
+  const audit=(net,segments,vias=[])=>assertNativeZoneReservation(z,net,{segments,vias});
+  assert.throws(()=>audit("SIG",[seg("inner1",0)]),/reserved zone/);
+  audit("GND",[seg("inner1",0)]);
+  audit("SIG",[seg("inner2",0)]);
+  assert.throws(()=>audit("SIG",[seg("inner1",1.49)]),/reserved zone/);
+  audit("SIG",[seg("inner1",1.51)]);
+  assert.throws(()=>audit("GND",[],[{x:0,y:0,diameter:.6}]),/reserved zone/);
+  assert.throws(()=>audit("SIG",[],[{x:1.69,y:0,diameter:.6}]),/reserved zone/);
+  audit("SIG",[],[{x:1.71,y:0,diameter:.6}]);
+  assert.deepEqual(nativeZoneObstacles({}),[]);
 });
