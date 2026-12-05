@@ -277,3 +277,17 @@ test("native copper obstacle envelopes preserve inner layers and through-vias sp
  assert.deepEqual(o.map(q=>q.layers),[["inner2"],["top","inner1","inner2","bottom"]]);
  assert.throws(()=>copperObstacles({segments:[{from:{x:0,y:0},to:{x:1,y:1},width:.2,layer:"inner2"}],vias:[]}),/Invalid manual segment/);
 });
+
+import {nativeRouteMissing} from "../site/native-route-candidate.js";
+test("native multi-terminal graph accepts untouched or complete nets, rejects partial ones",()=>{
+  for(let n=2;n<=8;n++){
+    const pins=Array.from({length:n},(_,i)=>({ref:"R"+(i+1),pin:"1"}));
+    const p={nets:[{name:"GND",pins}],routes:[]};
+    assert.deepEqual([...nativeRouteMissing(p)],["GND"]);
+    const routes=pins.slice(1).map((to,i)=>({net:"GND",from:pins[i],to}));
+    const full={...p,routes},before=JSON.stringify(full);
+    assert.equal(nativeRouteMissing(full).size,0);
+    assert.equal(JSON.stringify(full),before);
+    if(n>2)assert.throws(()=>nativeRouteMissing({...p,routes:routes.slice(0,-1)}),/Partially routed/);
+  }
+});
