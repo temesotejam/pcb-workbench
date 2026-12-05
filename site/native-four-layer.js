@@ -33,3 +33,11 @@ export function nativeFourLayerReview(base,doc,footprints,importer){
   const innerSegments=g.paths.reduce((n,p)=>n+p.segments.filter(s=>s.layer==="inner1"||s.layer==="inner2").length,0);
   return {...g,innerSegments,source:serializeReferenceBoard(g.project,g.parts,g,undefined,4)};
 }
+
+// Explicit input for the isolated KiCad zone-fill CLI; never a plot-ready board.
+export function nativeFourLayerZoneInput(base,doc,footprints,importer){
+  requireNative(doc?.format==="pcbwb-draft-workspace"?doc.project:doc);
+  const g=savedWorkspaceReviewGeometry(base,doc,footprints,importer,true,true);
+  if(!g.project.zones?.length)throw Error("Zone-fill input requires at least one zone");
+  return {...g,source:serializeReferenceBoard(g.project,g.parts,g,undefined,4),zones:g.project.zones};
+}
