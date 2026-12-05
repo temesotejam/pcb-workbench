@@ -278,8 +278,8 @@ test("native copper obstacle envelopes preserve inner layers and through-vias sp
  assert.throws(()=>copperObstacles({segments:[{from:{x:0,y:0},to:{x:1,y:1},width:.2,layer:"inner2"}],vias:[]}),/Invalid manual segment/);
 });
 
-import {nativeRouteMissing} from "../site/native-route-candidate.js";
-test("native multi-terminal graph accepts untouched or complete nets, rejects partial ones",()=>{
+import {nativeRouteGroups,nativeRouteMissing,nativeCompletionEdges} from "../site/native-route-candidate.js";
+test("native multi-terminal graph accepts untouched, complete and partial nets",()=>{
   for(let n=2;n<=8;n++){
     const pins=Array.from({length:n},(_,i)=>({ref:"R"+(i+1),pin:"1"}));
     const p={nets:[{name:"GND",pins}],routes:[]};
@@ -288,6 +288,26 @@ test("native multi-terminal graph accepts untouched or complete nets, rejects pa
     const full={...p,routes},before=JSON.stringify(full);
     assert.equal(nativeRouteMissing(full).size,0);
     assert.equal(JSON.stringify(full),before);
-    if(n>2)assert.throws(()=>nativeRouteMissing({...p,routes:routes.slice(0,-1)}),/Partially routed/);
+    if(n>2){
+      const partial={...p,routes:routes.slice(0,-1)};
+      assert.deepEqual([...nativeRouteMissing(partial)],["GND"]);
+      const groups=nativeRouteGroups(partial).get("GND");
+      assert.deepEqual(nativeCompletionEdges(pins.map((_,i)=>({x:i,y:0})),groups),[[n-2,n-1]]);
+    }
   }
+});
+
+test("native completion contracts disjoint manual groups, including cycles",()=>{
+  const pins=Array.from({length:6},(_,i)=>({ref:"R"+(i+1),pin:"1"}));
+  const route=(a,b)=>({net:"GND",from:pins[a],to:pins[b]});
+  const p={nets:[{name:"GND",pins}],routes:[route(0,2),route(1,3),route(2,4),route(4,0)]};
+  const before=JSON.stringify(p),groups=nativeRouteGroups(p).get("GND"),points=pins.map((_,i)=>({x:i,y:0}));
+  const edges=nativeCompletionEdges(points,groups);
+  assert.deepEqual(edges,[[0,1],[4,5]]);
+  const full={...p,routes:[...p.routes,...edges.map(([a,b])=>route(a,b))]};
+  assert.equal(nativeRouteMissing(full).size,0);
+  assert.deepEqual(nativeCompletionEdges(points,nativeRouteGroups(full).get("GND")),[]);
+  assert.equal(JSON.stringify(p),before);
+  assert.throws(()=>nativeRouteGroups({...p,routes:[{net:"GND",from:pins[0],to:{ref:"R99",pin:"1"}}]}),/Invalid native route endpoint/);
+  assert.throws(()=>nativeCompletionEdges([{x:0,y:0},{x:0,y:0}],["a","b"]),/Coincident/);
 });

@@ -3,24 +3,26 @@ import {validateProject,canDraftRoute} from "../site/project-model.js";
 import {referenceRouteInput} from "../site/draft-workspace.js";
 import {routeCopper} from "../site/route-geometry.js";
 import {copperObstacles} from "./autorouter-input.js";
-import {referenceTreeEdges} from "./reference-route-plan.js";
-import {nativeRouteMissing} from "../site/native-route-candidate.js";
+import {nativeRouteGroups,nativeRouteMissing,nativeCompletionEdges} from "../site/native-route-candidate.js";
 import {solveFourLayerCandidates} from "./obstacle-solver.js";
 
 export function routeNativeFourLayer(base,project,footprints,Solver){
   if(project?.schemaVersion!==2||project.board?.copperLayerCount!==4)throw Error("Native four-layer project required");
   validateProject(project,base,true);
   if(project.zones?.length)throw Error("Four-layer routing with zones is not supported");
-  const missing=nativeRouteMissing(project);
+  const groups=nativeRouteGroups(project),missing=nativeRouteMissing(project);
   if(project.components.some(c=>!canDraftRoute(base.parts.find(p=>p.lcsc===c.lcsc))))throw Error("Exact routable registered components required");
   const source={...project,routes:project.routes??[]};
   const {input,footprints:exact}=referenceRouteInput(base,{...source,routes:[]},[],footprints);
   input.layerCount=4;
-  if(!missing.size)throw Error("No untouched nets to route");
-  for(const route of source.routes)input.obstacles.push(...copperObstacles(routeCopper(source,exact,route),4));
+  if(!missing.size)throw Error("No incomplete nets to route");
+  for(const route of source.routes){
+    const copper=copperObstacles(routeCopper(source,exact,route),4);
+    input.obstacles.push(...copper.map(o=>missing.has(route.net)?{...o,connectedTo:[route.net]}:o));
+  }
   const branches=input.connections.filter(n=>missing.has(n.name)).flatMap(c=>{
     const net=source.nets.find(n=>n.name===c.name);
-    return referenceTreeEdges(c.pointsToConnect).map(([a,b])=>({name:c.name,from:net.pins[a],to:net.pins[b],pointsToConnect:[c.pointsToConnect[a],c.pointsToConnect[b]]}));
+    return nativeCompletionEdges(c.pointsToConnect,groups.get(c.name)).map(([a,b])=>({name:c.name,from:net.pins[a],to:net.pins[b],pointsToConnect:[c.pointsToConnect[a],c.pointsToConnect[b]]}));
   });
   const result=structuredClone(source), candidates=[], deadline=Date.now()+30000;
   const used=new Set(result.routes.map(r=>r.id));let id=1;
