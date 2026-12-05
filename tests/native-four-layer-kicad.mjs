@@ -58,6 +58,27 @@ print(json.dumps(audit_front_paste(Path(sys.argv[1]).read_text(),files[0].read_t
       assert.deepEqual(result,{padFlashes:topAudit.padFlashes,pasteExpansionMm:0,stencilQualified:false,orderReady:false});
     };
     verifyPaste(board,"native");
+    // Standalone mask geometry check. The native zero-margin reference
+    // board has no via overrides; require KiCad's default both-side tenting.
+    const verifyMask=(sourceBoard,suffix)=>{
+      const maskDir=join(dir,label+"-"+suffix+"-mask");
+      execFileSync("kicad-cli",["pcb","export","gerbers","--layers","F.Mask,B.Mask","-o",maskDir+"/",sourceBoard],{timeout:120000});
+      const result=JSON.parse(execFileSync("python3",["-c",`import sys,json
+from pathlib import Path
+from scripts.solder_mask_audit import audit_mask
+p=Path(sys.argv[2])
+board=Path(sys.argv[1]).read_text()
+out={}
+for side,ext in (("Top","*.gts"),("Bot","*.gbs")):
+    files=list(p.glob(ext))
+    if not files:
+        files=[f for f in p.glob("*.gbr") if "TF.FileFunction,Soldermask,"+side+"*" in f.read_text()]
+    assert len(files)==1,(side,files)
+    out[side]=audit_mask(board,files[0].read_text(),side=side,via_policy="tented")
+print(json.dumps(out))`,sourceBoard,maskDir],{encoding:"utf8",timeout:60000}));
+      for(const side of ["Top","Bot"])assert.deepEqual(result[side],{side,padOpenings:side==="Top"?topAudit.padFlashes:0,viaOpenings:0,viaPolicy:"tented",maskExpansionMm:0,maskQualified:false,orderReady:false});
+    };
+    verifyMask(board,"native");
     const packagedPaste=JSON.parse(execFileSync("python3",["-m","scripts.front_paste_audit",board,join(plotDir,"plots",plotted.layers["F.Paste"].file)],{encoding:"utf8",timeout:60000}));
     assert.deepEqual(packagedPaste,{padFlashes:topAudit.padFlashes,pasteExpansionMm:0,stencilQualified:false,orderReady:false});
     assert.deepEqual(plotted.frontPasteParity,packagedPaste);
@@ -78,6 +99,7 @@ assert len(files)==1,files
 print(json.dumps(audit_top_copper(Path(sys.argv[1]).read_text(),files[0].read_text())))`,roundBoard,roundPlots],{encoding:"utf8",timeout:60000}));
       assert.deepEqual(result,topAudit);
       verifyPaste(roundBoard,"round");
+      verifyMask(roundBoard,"round");
       // Explicit obround shape on a separate real KiCad coupon; use a
       // nonsquare size even if the registered pad happens to be square.
       const oval=pcb.replace(/(\(pad "[^"]+" smd )rect(.*?\(size )[\d.]+ [\d.]+(\) \(layers "F.Cu" "F.Paste" "F.Mask"\))/,
@@ -94,6 +116,7 @@ assert len(files)==1,files
 print(json.dumps(audit_top_copper(Path(sys.argv[1]).read_text(),files[0].read_text())))`,ovalBoard,ovalPlots],{encoding:"utf8",timeout:60000}));
       assert.deepEqual(ovalResult,topAudit);
       verifyPaste(ovalBoard,"oval");
+      verifyMask(ovalBoard,"oval");
     }
     assert.equal(plotted.orderReady,false);
     assert.equal(plotted.outlineParity.segments,4);
