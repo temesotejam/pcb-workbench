@@ -159,6 +159,37 @@ with zipfile.ZipFile(io.BytesIO(native_four_layer_plots(source))) as z:
  assert z.read("source-project.json")==source
  assert z.read("reference/reference-4layer.kicad_pcb")
  assert z.read("review/DO_NOT_ORDER.txt")
+ import tempfile,pathlib
+ from scripts.manufacturing_server import validate_native_assembly_delivery
+ audit=json.loads(z.read("review/assembly-audit.json"))
+ assert audit["anchorParity"] is True and audit["modelAngleParity"] is True
+ assert audit["reviewPartsPlacementParity"] is True and audit["assemblyVerified"] is False
+ assert audit["orderReady"] is False
+ doc=json.loads(source)
+ assert audit["reviewPartsCount"]==len(doc["components"])
+ with tempfile.TemporaryDirectory() as name:
+  ref=pathlib.Path(name)
+  for entry in z.namelist():
+   if entry.startswith("reference/"):
+    (ref/pathlib.Path(entry).name).write_bytes(z.read(entry))
+  validate_native_assembly_delivery(ref,audit,doc)
+  def rejected(a,d):
+   try: validate_native_assembly_delivery(ref,a,d)
+   except Rejected: return
+   raise AssertionError("Invalid assembly delivery accepted")
+  for key in ("manifestSha256","boardSha256","placementSha256","reviewPartsSha256"):
+   rejected(dict(audit,**{key:"0"*64}),doc)
+  rejected(dict(audit,assemblyVerified=True),doc)
+  rejected(dict(audit,placements=[]),doc)
+  changed=json.loads(source)
+  changed["components"][0]["pcb"]["x"]+=1
+  rejected(audit,changed)
+  changed=json.loads(source)
+  changed["components"][0]["lcsc"]="C999999999"
+  rejected(audit,changed)
+  bom=ref/"REVIEW_ONLY-parts.csv"
+  bom.write_bytes(bom.read_bytes()+bytes([10]))
+  rejected(audit,doc)
  print(json.dumps(json.loads(z.read("review/manifest.json"))))
 `],{input:JSON.stringify(q),encoding:"utf8",timeout:240000});
     const hostedReport=JSON.parse(hosted);
