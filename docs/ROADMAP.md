@@ -1,3 +1,7 @@
+
+### Native multi-terminal routing candidate (2026-12-06 JST)
+
+- PR #158 head daee823 passed [browser/build](https://github.com/temesotejam/pcb-workbench/actions/runs/47543446558), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47543446596), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47543446649); squash-merged at ce119545. Candidate extends the hosted schema-v2 router with the existing deterministic Prim pad tree and audited four-layer branch solver, keeping all prior manual routes unchanged. Same-net branch copper can join; all through-vias still avoid every copper envelope. Browser independently checks endpoint graph coverage and exact branch count; server cap rises from 8 to 16 appended branches. One shared 30-second deadline, 2–8 pins/net, at most 8 nets and 16 branches. Reject partially routed nets and zones; no automatic replacement of existing copper or production approval. Two actual registered-pad multi-terminal fixtures added to hosted/KiCad CI (including a crossing). CI pending. Local DNS prevents git checkout; Bun/KiCad absent. Next: verify actual KiCad runs, then partial-net completion and zone-aware routing.
 # Roadmap and acceptance tests
 
 ## Independent browser CAD (priority from 2026-11-27)

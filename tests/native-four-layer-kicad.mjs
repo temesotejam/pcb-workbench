@@ -49,6 +49,39 @@ try{
     assert.equal(report.unconnected_items.length,0,label);
     assert.deepEqual(report.violations.filter(v=>physical.has(v.type)),[],label);
   }
+  // Multi-terminal regressions through the real hosted solver and independent KiCad.
+  for(const [label,path] of [["multi-rr","tests/fixtures/obstacle-two-layer.json"],["multi-rc","projects/native-rc-manual/native.json"]]){
+    const p=upgradeFourLayerProject(read(path),catalog), crossing=label==="multi-rr";
+    p.board.height=20;
+    p.components.push({...structuredClone(p.components[0]),ref:"R3",pcb:{x:0,y:crossing?7:0,rotation:0},schematic:{x:0,y:8,rotation:0}});
+    if(crossing){
+      p.nets[1].pins.push({ref:"R3",pin:"2"});
+    }else{
+      p.routes=[];
+      p.nets[0].pins.push({ref:"R3",pin:"1"});
+      p.nets[1].pins.push({ref:"R3",pin:"2"});
+    }
+    const before=JSON.stringify(p),digest=createHash("sha256").update(before).digest("hex");
+    const invoke=source=>JSON.parse(execFileSync("python3",["-c","import sys; from scripts.manufacturing_server import native_four_layer_route; sys.stdout.buffer.write(native_four_layer_route(sys.stdin.buffer.read()))"],{input:source,encoding:"utf8",timeout:180000}));
+    const response=invoke(before),checked=inspectNativeRouteCandidate(p,response,digest,catalog,read(fp));
+    const expected=p.nets.reduce((sum,n)=>sum+n.pins.length-1,0);
+    assert.equal(checked.project.routes.length,expected);
+    assert.deepEqual(checked.project.routes.slice(0,p.routes.length),p.routes);
+    assert.equal(JSON.stringify(p),before);
+    if(crossing)assert.ok(checked.project.routes.slice(p.routes.length).some(r=>r.waypoints.some(w=>w.via?.toLayer==="inner1")));
+    const bad=structuredClone(response);bad.project.routes.pop();
+    assert.throws(()=>inspectNativeRouteCandidate(p,bad,digest,catalog,read(fp)));
+    const partial=structuredClone(checked.project);partial.routes.pop();
+    assert.throws(()=>invoke(JSON.stringify(partial)));
+    const routed=join(dir,label+".json"),out=join(dir,label),drc=join(out,"drc.json");
+    writeFileSync(routed,JSON.stringify(checked.project));
+    const m=JSON.parse(execFileSync("node",["scripts/workspace-native-four-layer-export.mjs","dist/catalog.json",routed,out,fp],{encoding:"utf8",timeout:60000}));
+    assert.equal(m.orderReady,false);
+    execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o",drc,join(out,"reference-4layer.kicad_pcb")],{timeout:60000});
+    const report=read(drc);
+    assert.equal(report.unconnected_items.length,0,label);
+    assert.deepEqual(report.violations.filter(v=>physical.has(v.type)),[],label);
+  }
   for(const [label,source] of [["rr",fixture],["rc",read("projects/native-rc-manual/native.json")],["rr-bottom",fixture]]){
     const p=upgradeFourLayerProject(source,catalog);
     const waypoints=structuredClone(fixture.routes[0].waypoints);
