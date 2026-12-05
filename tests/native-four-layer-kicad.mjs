@@ -26,8 +26,8 @@ try{
     assert.deepEqual(read(input),original);
     if(label==="auto-rr")assert.ok(candidate.routes.at(-1).waypoints.some(p=>p.via?.toLayer==="inner1"));
     const source=readFileSync(input),digest=createHash("sha256").update(source).digest("hex");
-    const report=JSON.parse(execFileSync("python3",["-c","import sys; from scripts.manufacturing_server import native_four_layer_route; sys.stdout.buffer.write(native_four_layer_route(sys.stdin.buffer.read()))"],{input:source,encoding:"utf8",timeout:180000}));
-    const checked=inspectNativeRouteCandidate(original,report,digest,catalog,read(fp));
+    const routeResponse=JSON.parse(execFileSync("python3",["-c","import sys; from scripts.manufacturing_server import native_four_layer_route; sys.stdout.buffer.write(native_four_layer_route(sys.stdin.buffer.read()))"],{input:source,encoding:"utf8",timeout:180000}));
+    const checked=inspectNativeRouteCandidate(original,routeResponse,digest,catalog,read(fp));
     assert.equal(checked.geometry.length,original.nets.length-original.routes.length);
     assert.equal(checked.project.routes.length,original.nets.length);
     for(const mutate of [
@@ -37,7 +37,7 @@ try{
       q=>q.project.routes[0].width+=.1,
       q=>q.project.routes.pop()
     ]){
-      const bad=structuredClone(report);mutate(bad);
+      const bad=structuredClone(routeResponse);mutate(bad);
       assert.throws(()=>inspectNativeRouteCandidate(original,bad,digest,catalog,read(fp)));
     }
     writeFileSync(routed,JSON.stringify(checked.project));
