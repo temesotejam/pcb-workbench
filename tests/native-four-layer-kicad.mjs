@@ -49,6 +49,34 @@ try{
     assert.equal(report.unconnected_items.length,0,label);
     assert.deepEqual(report.violations.filter(v=>physical.has(v.type)),[],label);
   }
+  // Route around an existing top zone reservation, then independently refill
+  // and audit the actual KiCad board. The zone must survive unchanged.
+  for(const [label,path,bounds] of [
+    ["zone-auto-rr","tests/fixtures/obstacle-two-layer.json",{xMin:-3.8,yMin:-1.5,xMax:-2.4,yMax:1.5}],
+    ["zone-auto-rc","projects/native-rc-manual/native.json",{xMin:-2,yMin:-1.5,xMax:-.2,yMax:1.5}]
+  ]){
+    const p=upgradeFourLayerProject(read(path),catalog);
+    p.routes=p.routes.slice(0,1);
+    const z=editFourLayerProject(p,{type:"add-zone",net:p.routes[0].net,layer:"top",clearance:.3,bounds},catalog);
+    const raw=JSON.stringify(z),digest=createHash("sha256").update(raw).digest("hex");
+    const response=JSON.parse(execFileSync("python3",["-c","import sys; from scripts.manufacturing_server import native_four_layer_route; sys.stdout.buffer.write(native_four_layer_route(sys.stdin.buffer.read()))"],{input:raw,encoding:"utf8",timeout:180000}));
+    const checked=inspectNativeRouteCandidate(z,response,digest,catalog,read(fp));
+    assert.deepEqual(checked.project.zones,z.zones);
+    assert.deepEqual(checked.project.routes.slice(0,z.routes.length),z.routes);
+    assert.equal(checked.geometry.length,1);
+    assert.equal(JSON.stringify(z),raw);
+    const altered=structuredClone(response);
+    altered.project.zones[0].clearance+=.1;
+    assert.throws(()=>inspectNativeRouteCandidate(z,altered,digest,catalog,read(fp)));
+    const input=join(dir,label+".json"),out=join(dir,label),filled=join(dir,label+"-filled");
+    writeFileSync(input,JSON.stringify(checked.project));
+    const manifest=JSON.parse(execFileSync("node",["scripts/workspace-native-four-layer-export.mjs","--zone-fill-input","dist/catalog.json",input,out,fp],{encoding:"utf8",timeout:60000}));
+    assert.deepEqual(manifest.expectedZones,z.zones);
+    const fill=JSON.parse(execFileSync("python3",["-m","scripts.native_zone_fill",out,filled],{encoding:"utf8",timeout:180000}));
+    assert.equal(fill.orderReady,false);
+    assert.equal(fill.zoneParity.length,1);
+    assert.ok(fill.zoneParity[0].polygonAreaMm2>0);
+  }
   // Multi-terminal regressions through the real hosted solver and independent KiCad.
   for(const [label,path] of [["multi-rr","tests/fixtures/obstacle-two-layer.json"],["multi-rc","projects/native-rc-manual/native.json"]]){
     const p=upgradeFourLayerProject(read(path),catalog), crossing=label==="multi-rr";
