@@ -52,6 +52,34 @@ try{
     assert.equal(report.unconnected_items.length,0,label);
     assert.deepEqual(report.violations.filter(v=>physical.has(v.type)),[],label);
     assert.deepEqual(read(input),q);
+    // Separate native design with real model-owned silkscreen strokes on both sides.
+    let silk=q;
+    const silkLines=[
+      {layer:"bottom",width:.3,from:{x:5,y:-3},to:{x:7,y:-2}},
+      ...(bottom?[]:[
+        {layer:"top",width:.2,from:{x:-7,y:-3},to:{x:-5,y:-2}},
+        {layer:"top",width:.25,from:{x:-7,y:2},to:{x:-5,y:2}},
+      ]),
+    ];
+    for(const line of silkLines)silk=editFourLayerProject(silk,{type:"add-silk-line",...line},catalog);
+    const silkInput=join(dir,label+"-silk.json"),silkOut=join(dir,label+"-silk");
+    writeFileSync(silkInput,JSON.stringify(silk));
+    invoke([args[0],args[1],silkInput,silkOut,args[4]]);
+    const silkBoard=join(silkOut,"reference-4layer.kicad_pcb"),silkPlots=join(dir,label+"-silk-plots");
+    execFileSync("kicad-cli",["pcb","export","gerbers","--layers","F.SilkS,B.SilkS","--exclude-refdes","--exclude-value","-o",silkPlots+"/",silkBoard],{timeout:120000});
+    const silkReport=JSON.parse(execFileSync("python3",["-c",`import sys,json
+from pathlib import Path
+from scripts.silkscreen_audit import audit_silkscreen
+board=Path(sys.argv[1]).read_text()
+result={}
+for side in ("Top","Bot"):
+    plots=[p for p in Path(sys.argv[2]).iterdir() if p.suffix.lower() in (".gbr",".gto",".gbo") and "TF.FileFunction,Legend,"+side+"*" in p.read_text()]
+    assert len(plots)==1, side
+    result[side]=audit_silkscreen(board,plots[0].read_text(),side=side)
+print(json.dumps(result))`,silkBoard,silkPlots],{encoding:"utf8",timeout:60000}));
+    for(const side of ["Top","Bot"])assert.deepEqual(silkReport[side],{side,strokes:side==="Top"?(bottom?0:2):1,silkQualified:false,orderReady:false});
+    assert.deepEqual(read(silkInput),silk);
+    assert.deepEqual(read(input),q);
     const plotDir=join(dir,label+"-plots");
     const plotted=JSON.parse(execFileSync("python3",["-m","scripts.native_four_layer_plot",out,plotDir],{encoding:"utf8",timeout:180000}));
     assert.deepEqual(Object.keys(plotted.layers).sort(),["B.Cu","B.Mask","Edge.Cuts","F.Cu","F.Mask","F.Paste","In1.Cu","In2.Cu"]);
