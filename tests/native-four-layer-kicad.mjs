@@ -11,6 +11,27 @@ const fixture=read("projects/native-resistors-vias/native.json");
 const dir=mkdtempSync(join(tmpdir(),"pcbwb-native-four-layer-"));
 const physical=new Set(["shorting_items","clearance","copper_edge_clearance","track_width","tracks_crossing","hole_clearance"]);
 try{
+  // Actual registered pad fixtures: route untouched nets, then independently
+  // serialize and check connectivity/clearance in KiCad. No release approval.
+  for(const [label,path] of [["auto-rr","tests/fixtures/obstacle-two-layer.json"],["auto-rc","projects/native-rc-manual/native.json"]]){
+    const original=upgradeFourLayerProject(read(path),catalog);
+    if(label==="auto-rc")original.routes=original.routes.slice(0,1);
+    const input=join(dir,label+"-input.json"),out=join(dir,label),routed=join(dir,label+"-routed.json");
+    writeFileSync(input,JSON.stringify(original));
+    const candidate=JSON.parse(execFileSync("bun",["run","scripts/workspace-native-four-layer-route.mjs","dist/catalog.json",input,fp],{encoding:"utf8",timeout:60000}));
+    assert.deepEqual(candidate.routes.slice(0,original.routes.length),original.routes);
+    assert.equal(candidate.routes.length,original.nets.length);
+    assert.deepEqual(read(input),original);
+    if(label==="auto-rr")assert.ok(candidate.routes.at(-1).waypoints.some(p=>p.via?.toLayer==="inner1"));
+    writeFileSync(routed,JSON.stringify(candidate));
+    const m=JSON.parse(execFileSync("node",["scripts/workspace-native-four-layer-export.mjs","dist/catalog.json",routed,out,fp],{encoding:"utf8",timeout:60000}));
+    assert.equal(m.orderReady,false);
+    const reportPath=join(out,"drc.json");
+    execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o",reportPath,join(out,"reference-4layer.kicad_pcb")],{timeout:60000});
+    const report=read(reportPath);
+    assert.equal(report.unconnected_items.length,0,label);
+    assert.deepEqual(report.violations.filter(v=>physical.has(v.type)),[],label);
+  }
   for(const [label,source] of [["rr",fixture],["rc",read("projects/native-rc-manual/native.json")],["rr-bottom",fixture]]){
     const p=upgradeFourLayerProject(source,catalog);
     const waypoints=structuredClone(fixture.routes[0].waypoints);
