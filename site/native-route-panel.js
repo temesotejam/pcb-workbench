@@ -213,7 +213,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
   choices(previewLayer,Object.entries(layerNames));
   const previewSvg=document.createElementNS("http://www.w3.org/2000/svg","svg");
   previewSvg.id="native-zone-preview";previewSvg.style.width="100%";previewSvg.style.height="260px";
-  previewSvg.setAttribute("aria-label","充填済み銅箔・配線・貫通ビアの参考表示");controls.append(previewSvg);
+  previewSvg.setAttribute("aria-label","充填済み銅箔・配線・パッド・貫通ビアの参考表示");controls.append(previewSvg);
   let preview=null;
   function clearPreview(){preview=null;previewSvg.replaceChildren();previewStatus.textContent="未取得"}
   function showPreview(){
@@ -229,11 +229,17 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     }
     const tracks=preview.segments.filter(s=>s.layer===previewLayer.value);
     for(const s of tracks)node("line",{x1:s.from[0],y1:-s.from[1],x2:s.to[0],y2:-s.to[1],stroke:"#f5cf83","stroke-width":s.width,"stroke-linecap":"round","data-filled-track":s.layer});
+    const pads=preview.pads.filter(p=>p.layer===previewLayer.value);
+    for(const p of pads){
+      const [x,y]=p.at,cy=-y;
+      node("rect",{x:x-p.width/2,y:cy-p.height/2,width:p.width,height:p.height,rx:p.radius,ry:p.radius,
+        transform:"rotate("+(-p.angle)+" "+x+" "+cy+")",fill:"#f6dfad","data-filled-pad":p.ref+":"+p.pin,"data-filled-layer":p.layer});
+    }
     for(const v of preview.vias){
       node("circle",{cx:v.at[0],cy:-v.at[1],r:v.diameter/2,fill:"#f5cf83","data-filled-via":"through"});
       node("circle",{cx:v.at[0],cy:-v.at[1],r:v.drill/2,fill:"#16332e","data-filled-drill":"through"});
     }
-    previewStatus.textContent="充填済み "+layerNames[previewLayer.value]+" / "+visible.reduce((n,z)=>n+z.contours.length,0)+" ポリゴン / "+tracks.length+" 配線 / "+preview.vias.length+" ビア（パッド非表示・発注不可）";
+    previewStatus.textContent="充填済み "+layerNames[previewLayer.value]+" / "+visible.reduce((n,z)=>n+z.contours.length,0)+" ポリゴン / "+tracks.length+" 配線 / "+preview.vias.length+" ビア / "+pads.length+" パッド（参考表示・発注不可）";
   }
   previewLayer.onchange=showPreview;
   function render(){

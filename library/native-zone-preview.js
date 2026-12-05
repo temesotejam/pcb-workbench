@@ -73,6 +73,60 @@ export function filledTrackViaGeometry(text,project){
     })
   };
 }
+// Actual SMD copper outlines from the saved KiCad board, never inferred from a catalog.
+// Current native projects are top-side only. Reject unknown geometry instead of drawing a plausible substitute.
+export function filledPadGeometry(text,project){
+  if(typeof text!=="string"||text.length>limit)throw Error("Invalid pad preview input");
+  const {width,height}=project.board??{};
+  if(![width,height].every(v=>Number.isFinite(v)&&v>0)||!Array.isArray(project.components))throw Error("Invalid pad preview project");
+  const remaining=new Set(project.components.map(c=>c.ref));
+  if(remaining.size!==project.components.length)throw Error("Duplicate preview component");
+  const footprints=children(parseKicadBoard(text),"footprint"),out=[];
+  if(footprints.length!==remaining.size)throw Error("Footprint preview count mismatch");
+  const at=n=>{
+    const a=one(n,"at");
+    if(a.length!==3&&a.length!==4)throw Error("Invalid pad placement");
+    const x=numeric(a[1]),y=numeric(a[2]),angle=a.length===4?numeric(a[3]):0;
+    if(Math.abs(angle)>360)throw Error("Invalid pad angle");
+    return {x,y,angle};
+  };
+  const clean=v=>Math.abs(v)<1e-12?0:v;
+  for(const fp of footprints){
+    const refFields=[...children(fp,"property").filter(p=>atom(p[1])==="Reference"),...children(fp,"fp_text").filter(p=>atom(p[1])==="reference")];
+    if(refFields.length!==1)throw Error("Invalid footprint reference");
+    const ref=atom(refFields[0][2]);
+    if(!remaining.delete(ref)||atom(one(fp,"layer")[1])!=="F.Cu")throw Error("Unsupported footprint reference or side");
+    const origin=at(fp),a=origin.angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+    const pins=new Set(),pads=children(fp,"pad");
+    if(!pads.length||out.length+pads.length>10000)throw Error("Pad preview geometry limit");
+    for(const p of pads){
+      const pin=atom(p[1]),shape=atom(p[3]),ls=one(p,"layers").slice(1).map(atom);
+      if(!/^[1-9][0-9]*$/.test(pin??"")||pins.has(pin)||atom(p[2])!=="smd"||
+        !ls.includes("F.Cu")||new Set(ls).size!==ls.length||ls.some(l=>!["F.Cu","F.Mask","F.Paste"].includes(l))||
+        ["drill","offset","rect_delta","chamfer","chamfer_ratio","primitives"].some(k=>children(p,k).length))
+        throw Error("Unsupported SMD pad geometry");
+      pins.add(pin);
+      const loc=at(p),sz=one(p,"size"),w=numeric(sz[1]),h=numeric(sz[2]);
+      if(sz.length!==3||w<=0||h<=0||Math.max(w,h)>Math.max(width,height))throw Error("Invalid pad dimensions");
+      let radius=0;
+      if(shape==="circle"){
+        if(Math.abs(w-h)>1e-5)throw Error("Invalid circular pad");
+        radius=Math.min(w,h)/2;
+      }else if(shape==="oval")radius=Math.min(w,h)/2;
+      else if(shape==="roundrect"){
+        const rr=one(p,"roundrect_rratio"),ratio=numeric(rr[1]);
+        if(rr.length!==2||ratio<=0||ratio>.5)throw Error("Invalid roundrect ratio");
+        radius=Math.min(w,h)*ratio;
+      }else if(shape!=="rect")throw Error("Unsupported pad shape");
+      // Footprint-local KiCad offsets use Y down; board-instance pad angle is already absolute CCW.
+      const x=clean(origin.x+c*loc.x+s*loc.y-100),y=clean(100-origin.y+s*loc.x-c*loc.y);
+      if(Math.abs(x)>width/2+1e-5||Math.abs(y)>height/2+1e-5)throw Error("Pad center outside board");
+      out.push({ref,pin,layer:"top",at:[x,y],width:w,height:h,radius,angle:loc.angle});
+    }
+  }
+  if(remaining.size)throw Error("Missing preview footprint");
+  return out;
+}
 export async function readFilledZonePreview(bytes,project,sourceHash,hash,withCopper=false){
   const wanted=new Set(["source-project.json","review/manifest.json","review/filled-4layer.kicad_pcb"]);
   const seen=new Set();
@@ -89,5 +143,5 @@ export async function readFilledZonePreview(bytes,project,sourceHash,hash,withCo
   const report=JSON.parse(decode(entries["review/manifest.json"]));
   if(await hash(source)!==sourceHash||report.orderReady!==false||report.zoneFiles?.["filled-4layer.kicad_pcb"]!==await hash(board))throw Error("Zone preview hash mismatch");
   const boardText=decode(board),zones=filledZoneGeometry(boardText,project,report.zoneParity);
-  return withCopper?{zones,...filledTrackViaGeometry(boardText,project)}:zones;
+  return withCopper?{zones,...filledTrackViaGeometry(boardText,project),pads:filledPadGeometry(boardText,project)}:zones;
 }

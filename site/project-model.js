@@ -46,6 +46,7 @@ function validateProject(p,catalog,allowFourLayer=false){
     check(c.ref[0]===spec.prefix,"Reference prefix does not match part kind");
     pinSets.set(c.ref,new Set(spec.pins));
     for(const position of [c.schematic,c.pcb])check(isObject(position)&&coord(position.x)&&coord(position.y)&&[0,90,180,270].includes(position.rotation),"Invalid position or rotation");
+    check(c.pcb.side===undefined||c.pcb.side==="top","Bottom or unknown component side is not supported by this project schema");
     refs.add(c.ref);
   }
   for(const n of p.nets){
@@ -209,6 +210,7 @@ function applyEdit(project,edit,catalog,allowFourLayer=false){
       for(const n of p.nets)n.pins=n.pins.filter(pin=>pin.ref!==edit.ref);break;
     case "place":{
       const c=component();check(["schematic","pcb"].includes(edit.view),"Invalid view");
+      check(edit.side===undefined||(edit.view==="pcb"&&edit.side==="top"),"Bottom or unknown component side is not supported by this project schema");
       const old=c[edit.view];
       if(edit.view==="pcb"&&(old.x!==edit.x||old.y!==edit.y||old.rotation!==edit.rotation))
         check(!(p.routes??[]).some(t=>t.from.ref===c.ref||t.to.ref===c.ref),"Delete attached routes before moving this PCB component");
