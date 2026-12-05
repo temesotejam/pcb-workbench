@@ -88,7 +88,7 @@ for number,layer in ((2,"In1.Cu"),(3,"In2.Cu")):
     text=candidates[0].read_text()
     result[layer]=audit_inner_zone(original,filled,text,layer)
     if result[layer]["regions"]:
-        bad=text.replace("G36*","G36*\n%LPC*%",1)
+        bad=text.replace("G36*","G36*\\n%LPC*%",1)
         try:
             audit_inner_zone(original,filled,bad,layer)
         except ValueError:
