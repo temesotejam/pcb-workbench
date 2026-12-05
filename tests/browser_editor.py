@@ -1473,6 +1473,13 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 page.locator("#native-four-layer-hosted-plots").click()
                 expect(page.locator("#native-four-layer-status")).to_contain_text("未充填の銅箔ゾーン")
                 page.unroute(endpoint, old_native_host)
+                def zone_only_host(route):
+                    assert route.request.method == "GET"
+                    route.fulfill(json={"service":"pcbwb-native-four-layer-plots-v1","orderReady":False,"copperLayers":4,"zoneFill":True})
+                page.route(endpoint, zone_only_host)
+                page.locator("#native-four-layer-hosted-plots").click()
+                expect(page.locator("#native-four-layer-status")).to_contain_text("銅箔ゾーン付き部品表・配置表")
+                page.unroute(endpoint, zone_only_host)
                 page.locator("#native-four-layer-board").click()
                 expect(page.locator("#native-four-layer-status")).to_contain_text("does not support copper zones")
                 page.locator("#native-zone-remove").click()
