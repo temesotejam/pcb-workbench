@@ -456,7 +456,9 @@ class ManufacturingServerTests(unittest.TestCase):
                                 post(NATIVE_ROUTE_API,sender,credential)
                             self.assertEqual(error.exception.code,status)
                         with urlopen(Request(origin+NATIVE_ROUTE_API,headers={"Authorization":auth})) as response:
-                            self.assertEqual(json.load(response)["service"],"pcbwb-native-four-layer-route-v1")
+                            info = json.load(response)
+                            self.assertEqual(info["service"],"pcbwb-native-four-layer-route-v1")
+                            self.assertIs(info["zoneReservation"],True)
                         self.assertEqual(json.loads(post(NATIVE_ROUTE_API)),{"orderReady":False})
                         with self.assertRaises(Rejected):
                             native_four_layer_route(b'{}')
