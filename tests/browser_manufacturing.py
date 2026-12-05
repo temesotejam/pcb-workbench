@@ -181,6 +181,19 @@ def run():
                         assert json.loads(archive.read("source-project.json")) == native
                         manifest = json.loads(archive.read("review/manifest.json"))
                         assert manifest["orderReady"] is False
+                        assembly = json.loads(archive.read("review/assembly-audit.json"))
+                        reference_manifest = json.loads(archive.read("reference/review-manifest.json"))
+                        assert assembly["anchorParity"] is True and assembly["modelAngleParity"] is True
+                        assert assembly["reviewPartsPlacementParity"] is True
+                        assert assembly["assemblyVerified"] is False and assembly["orderReady"] is False
+                        assert assembly["reviewPartsCount"] == len(native["components"])
+                        assert {p["ref"] for p in assembly["placements"]} == {c["ref"] for c in native["components"]}
+                        for filename, key in (("REVIEW_ONLY-parts.csv", "reviewPartsSha256"),
+                                              ("REVIEW_ONLY-placement.csv", "placementSha256")):
+                            digest = hashlib.sha256(archive.read("reference/"+filename)).hexdigest()
+                            assert digest == assembly[key] == reference_manifest["assemblyReview"]["files"][filename]
+                        assert assembly["manifestSha256"] == manifest["inputSha256"]["review-manifest.json"]
+                        assert assembly["boardSha256"] == manifest["inputSha256"]["reference-4layer.kicad_pcb"]
                         assert manifest["drillParity"]["platedViaHoles"] == 3
                         assert manifest["outlineParity"]["segments"] == 4
                         assert manifest["bottomCopperParity"] == {"tracks": 0, "viaFlashes": 3}

@@ -397,6 +397,54 @@ def valid_native_mask_parity(masks, pads):
     return True
 
 
+NATIVE_ASSEMBLY_TABLES = {"REVIEW_ONLY-parts.csv", "REVIEW_ONLY-placement.csv"}
+NATIVE_REFERENCE_FILES = {"reference-4layer.kicad_pcb", "reference-4layer.kicad_dru", "review-manifest.json"}
+
+
+def validate_native_assembly_delivery(reference, audit, doc):
+    """Bind the independent position report to the exact delivered source and tables."""
+    digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+    manifest = read_json(reference / "review-manifest.json")
+    assembly = manifest.get("assemblyReview", {})
+    parts = doc.get("components")
+    if (not isinstance(parts, list) or not 1 <= len(parts) <= 100
+            or not isinstance(assembly, dict) or type(assembly.get("count")) is not int
+            or assembly["count"] != len(parts)
+            or assembly.get("scope") != "model-datum-only-not-jlcpcb-cpl"
+            or assembly.get("rotationEncoding") != "native-footprint-v1"
+            or any(assembly.get(k) is not False for k in
+                   ("centroidVerified", "rotationVerified", "assemblyVerified"))
+            or assembly.get("files") != {n: digest(reference / n) for n in NATIVE_ASSEMBLY_TABLES}
+            or not isinstance(audit, dict) or audit.get("format") != "pcbwb-review-anchor-audit"
+            or audit.get("version") != 1
+            or any(audit.get(k) is not True for k in
+                   ("anchorParity", "modelAngleParity", "reviewPartsPlacementParity"))
+            or any(audit.get(k) is not False for k in
+                   ("rotationFlattened", "centroidVerified", "rotationVerified", "assemblyVerified", "orderReady"))
+            or type(audit.get("reviewPartsCount")) is not int or audit["reviewPartsCount"] != len(parts)
+            or audit.get("manifestSha256") != digest(reference / "review-manifest.json")
+            or audit.get("boardSha256") != digest(reference / "reference-4layer.kicad_pcb")
+            or audit.get("placementSha256") != assembly["files"]["REVIEW_ONLY-placement.csv"]
+            or audit.get("reviewPartsSha256") != assembly["files"]["REVIEW_ONLY-parts.csv"]):
+        raise Rejected("Invalid four-layer assembly audit or hash binding")
+    expected = {c["ref"]: c for c in parts}
+    placements = audit.get("placements")
+    if (len(expected) != len(parts) or not isinstance(placements, list)
+            or len(placements) != len(parts) or any(not isinstance(p, dict) for p in placements)
+            or {p.get("ref") for p in placements} != set(expected)):
+        raise Rejected("Four-layer assembly source reference mismatch")
+    with (reference / "REVIEW_ONLY-parts.csv").open(encoding="utf-8", newline="") as f:
+        bom = list(csv.DictReader(f))
+    if (len(bom) != len(parts) or {r.get("Reference") for r in bom} != set(expected)
+            or any(r.get("LCSC") != expected[r["Reference"]]["lcsc"] for r in bom)):
+        raise Rejected("Four-layer assembly source part mismatch")
+    for p in placements:
+        pcb = expected[p["ref"]]["pcb"]
+        if any(p.get(k) != pcb[v] for k, v in
+               (("modelXmm", "x"), ("modelYmm", "y"), ("modelRotationDeg", "rotation"))):
+            raise Rejected("Four-layer assembly source placement mismatch")
+
+
 def native_four_layer_plots(source):
     """Run the existing native exporter and independent plot gate in a private job."""
     try:
@@ -414,7 +462,7 @@ def native_four_layer_plots(source):
         snapshot.write_bytes(source)
         env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
         env["QT_QPA_PLATFORM"] = "offscreen"
-        command = ["node", str(ROOT / "scripts/workspace-native-four-layer-export.mjs"),
+        command = ["node", str(ROOT / "scripts/workspace-native-four-layer-export.mjs"), "--assembly-review",
                    str(ROOT / "dist/catalog.json"), str(snapshot), str(reference),
                    str(ROOT / "dist/footprint-preview.json")]
         if run_stage(command, ROOT, env):
@@ -456,7 +504,7 @@ def native_four_layer_plots(source):
                or len(n) > 180 or any(not (c.isalnum() or c in "_.-") for c in n)
                for n in names):
             raise Rejected("Unsafe four-layer plot filename")
-        refnames = {"reference-4layer.kicad_pcb", "reference-4layer.kicad_dru", "review-manifest.json"}
+        refnames = NATIVE_REFERENCE_FILES | NATIVE_ASSEMBLY_TABLES
         if (reference.is_symlink() or review.is_symlink() or (review / "plots").is_symlink()
                 or {p.name for p in reference.iterdir()} != refnames
                 or {p.name for p in review.iterdir()} != {"manifest.json", "drc.json", "DO_NOT_ORDER.txt", "plots"}
@@ -469,11 +517,25 @@ def native_four_layer_plots(source):
                 or sum(p.stat().st_size for p in paths) + len(source) > MAX_RESULT):
             raise Rejected("Invalid or oversized four-layer output")
         digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
-        if (report.get("inputSha256") != {n: digest(reference / n) for n in refnames}
+        if (report.get("inputSha256") != {n: digest(reference / n) for n in NATIVE_REFERENCE_FILES}
                 or report.get("drcSha256") != digest(review / "drc.json")
                 or names != {n: digest(review / "plots" / n) for n in names}
                 or snapshot.read_bytes() != source):
             raise Rejected("Four-layer review hash mismatch")
+        assembly_path = review / "assembly-audit.json"
+        with assembly_path.open("xb") as stdout:
+            if run_stage([sys.executable, "-m", "scripts.workspace_assembly_position", str(reference)],
+                         ROOT, env, stdout=stdout):
+                raise Rejected("Independent four-layer assembly review rejected")
+        if not 0 < assembly_path.stat().st_size <= MAX_REPORT:
+            raise Rejected("Invalid four-layer assembly report size")
+        validate_native_assembly_delivery(reference, read_json(assembly_path), doc)
+        if (report.get("inputSha256") != {n: digest(reference / n) for n in NATIVE_REFERENCE_FILES}
+                or snapshot.read_bytes() != source):
+            raise Rejected("Four-layer source changed during assembly audit")
+        paths.append(assembly_path)
+        if sum(p.stat().st_size for p in paths) + len(source) > MAX_RESULT:
+            raise Rejected("Four-layer output exceeds size limit")
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("source-project.json", source)
