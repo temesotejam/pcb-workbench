@@ -1464,8 +1464,15 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(draft_status).to_contain_text("4層下書き保存済み")
                 zone_saved = page.evaluate("(k) => JSON.parse(localStorage.getItem(k))", draft_key)
                 assert zone_saved["zones"][0]["clearance"] == 0.3
+                # An older host must not receive zone-bearing projects.
+                endpoint = "**/api/native-four-layer-plots"
+                def old_native_host(route):
+                    assert route.request.method == "GET"
+                    route.fulfill(json={"service":"pcbwb-native-four-layer-plots-v1","orderReady":False,"copperLayers":4})
+                page.route(endpoint, old_native_host)
                 page.locator("#native-four-layer-hosted-plots").click()
                 expect(page.locator("#native-four-layer-status")).to_contain_text("未充填の銅箔ゾーン")
+                page.unroute(endpoint, old_native_host)
                 page.locator("#native-four-layer-board").click()
                 expect(page.locator("#native-four-layer-status")).to_contain_text("does not support copper zones")
                 page.locator("#native-zone-remove").click()
