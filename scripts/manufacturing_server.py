@@ -350,7 +350,7 @@ def native_four_layer_route(source):
         candidate = read_json(result_path)
         old_routes = doc.get("routes", [])
         routes = candidate.get("routes") if isinstance(candidate, dict) else None
-        if (not isinstance(routes, list) or not len(old_routes) < len(routes) <= len(old_routes) + 8
+        if (not isinstance(routes, list) or not len(old_routes) < len(routes) <= len(old_routes) + 16
                 or routes[:len(old_routes)] != old_routes
                 or {k: v for k, v in candidate.items() if k != "routes"}
                 != {k: v for k, v in doc.items() if k != "routes"}):
