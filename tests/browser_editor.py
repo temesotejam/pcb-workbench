@@ -1451,6 +1451,27 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(draft_status).to_contain_text("4層下書き保存済み")
                 stored = page.evaluate("(k) => JSON.parse(localStorage.getItem(k))", draft_key)
                 assert stored["name"] == "Renamed native" and not stored.get("routes")
+                # Native zones are editable outlines, persisted without touching v1.
+                page.locator("#native-zone-net").select_option("NativeSignal")
+                page.locator("#native-zone-layer").select_option("inner1")
+                page.locator("#native-zone-add").click()
+                expect(view.locator('[data-zone="Z1"][data-zone-layer="inner1"]')).to_have_count(1)
+                page.locator("#native-zone-choice").select_option("Z1")
+                page.locator("#native-zone-layer").select_option("inner2")
+                page.locator("#native-zone-gap").fill("0.3")
+                page.locator("#native-zone-update").click()
+                expect(view.locator('[data-zone="Z1"][data-zone-layer="inner2"]')).to_have_count(1)
+                expect(draft_status).to_contain_text("4層下書き保存済み")
+                zone_saved = page.evaluate("(k) => JSON.parse(localStorage.getItem(k))", draft_key)
+                assert zone_saved["zones"][0]["clearance"] == 0.3
+                page.locator("#native-four-layer-hosted-plots").click()
+                expect(page.locator("#native-four-layer-status")).to_contain_text("未充填の銅箔ゾーン")
+                page.locator("#native-four-layer-board").click()
+                expect(page.locator("#native-four-layer-status")).to_contain_text("does not support copper zones")
+                page.locator("#native-zone-remove").click()
+                expect(view.locator("[data-zone]")).to_have_count(0)
+                expect(draft_status).to_contain_text("4層下書き保存済み")
+                assert saved() == legacy_saved
             # Blank native project is independent of the legacy editor and its storage.
             page.locator("#native-four-layer-new").click()
             with page.expect_download() as blank_download:
