@@ -170,7 +170,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
   },controls);
   make("p","貫通ビアは全4層で確認します。パッド、穴、基板外形、銅箔ゾーン、接続性は対象外です。独立DRCの代替ではありません。",controls);
   make("h3","4層銅箔ゾーン（未充填）",controls);
-  make("p","ネット・層・矩形範囲を指定します。画面は未充填の範囲表示です。対応するホストサービスで銅箔を充填し、独立DRC・Gerber照合付き参考ZIPを取得できます（ゾーン付きZIPの部品表・配置表は未対応、発注不可）。",controls);
+  make("p","ネット・層・矩形範囲を指定します。画面は未充填の範囲表示です。対応するホストサービスで銅箔を充填し、独立DRC・Gerber照合付き参考ZIPを取得できます（参考部品表・配置表付き、発注不可）。",controls);
   const zoneNet=select("native-zone-net","ゾーンのネット");
   const zoneLayer=select("native-zone-layer","ゾーンの層");
   choices(zoneLayer,Object.entries(layerNames));
@@ -205,8 +205,32 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     viaDimensions:()=>({diameter:diameter.valueAsNumber,drill:drill.valueAsNumber,toLayer:dest.value}),
     clearVia:()=>{via.checked=false},commit:edit=>change(edit)
   });
+  make("h3","検証済み銅箔充填プレビュー",controls);
+  const previewStatus=make("p","未取得",controls);previewStatus.id="native-zone-preview-status";
+  previewStatus.setAttribute("role","status");
+  const previewLayer=select("native-zone-preview-layer","表示する銅箔層");
+  choices(previewLayer,Object.entries(layerNames));
+  const previewSvg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  previewSvg.id="native-zone-preview";previewSvg.style.width="100%";previewSvg.style.height="260px";
+  previewSvg.setAttribute("aria-label","充填済み銅箔のみの参考表示");controls.append(previewSvg);
+  let preview=null;
+  function clearPreview(){preview=null;previewSvg.replaceChildren();previewStatus.textContent="未取得"}
+  function showPreview(){
+    previewSvg.replaceChildren();
+    if(!preview)return;
+    const {width,height}=project.board;
+    previewSvg.setAttribute("viewBox",[-width/2,-height/2,width,height].join(" "));
+    const node=(tag,attrs)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));previewSvg.append(e);return e};
+    node("rect",{x:-width/2,y:-height/2,width,height,fill:"#16332e"});
+    const visible=preview.filter(z=>z.layer===previewLayer.value);
+    for(const z of visible){
+      for(const contour of z.contours)node("path",{d:"M "+contour.map(([x,y])=>x+" "+(-y)).join(" L ")+" Z",fill:({top:"#db8251",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"})[z.layer],"fill-rule":"evenodd","data-filled-zone":z.id,"data-filled-layer":z.layer});
+    }
+    previewStatus.textContent="充填済み "+layerNames[previewLayer.value]+" / "+visible.reduce((n,z)=>n+z.contours.length,0)+" ポリゴン（ゾーン銅箔のみ・発注不可）";
+  }
+  previewLayer.onchange=showPreview;
   function render(){
-    controls.hidden=false;resetClearance();
+    controls.hidden=false;resetClearance();clearPreview();
     projectName.value=project.name;boardWidth.value=String(project.board.width);boardHeight.value=String(project.board.height);
     const networks=project.nets.map(n=>[n.name,n.name]);
     choices(net,networks);choices(mergeTarget,networks);
@@ -265,7 +289,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     if(hostedPlot.disabled||!project)return;
     const hasZones=Boolean(project.zones?.length);
     const token=epoch,current=()=>token===epoch;
-    hostedPlot.disabled=true;say("4層参考Gerberサービスを確認中…");
+    clearPreview();hostedPlot.disabled=true;say("4層参考Gerberサービスを確認中…");
     try{
       if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
       const source=new TextEncoder().encode(JSON.stringify(project));
@@ -297,6 +321,15 @@ export function mountNativeRoutePanel(anchor,getSource,download){
       if(!response.headers.get("content-type")?.startsWith("application/zip")||response.headers.get("X-PCBWB-Source-SHA256")!==sourceHash)throw Error("参考ZIPの入力照合に失敗しました");
       const digest=response.headers.get("X-PCBWB-Bundle-SHA256");
       if(!digest||!/^[0-9a-f]{64}$/.test(digest)||size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||await hash(bytes)!==digest)throw Error("参考ZIPの内容が一致しません");
+      if(!current())return;
+      if(hasZones){
+        try{
+          const {readFilledZonePreview}=await import("./browser-native-zone-preview.js");
+          const geometry=await readFilledZonePreview(bytes,project,sourceHash,hash);
+          if(!current())return;
+          preview=geometry;previewLayer.value=geometry[0].layer;showPreview();
+        }catch(e){if(current())previewStatus.textContent="充填プレビュー不可: "+e.message}
+      }
       if(!current())return;
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=document.createElement("a");
       a.href=url;a.download="PCBWB-FOUR-LAYER-DO-NOT-ORDER.zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
