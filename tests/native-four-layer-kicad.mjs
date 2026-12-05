@@ -106,6 +106,34 @@ print(json.dumps(result))`,join(zo,"reference-4layer.kicad_pcb"),filledBoard,zon
         assert.equal(regionAudit[layer].orderReady,false);
       }
       assert.equal(regionAudit["F.Cu"].padFlashes,4);
+      // Explicit full plot review must use freshly filled copper, not the original board.
+      const zonePack=join(dir,label+"-zone-pack");
+      const pack=()=>JSON.parse(execFileSync("python3",["-m","scripts.native_four_layer_plot","--zones",zo,zonePack],{encoding:"utf8",timeout:300000}));
+      const reviewed=pack();
+      assert.deepEqual(reviewed.zoneCopperParity,regionAudit);
+      assert.deepEqual(reviewed.zoneParity,filled.zoneParity);
+      assert.equal(reviewed.orderReady,false);
+      assert.equal(reviewed.assemblyVerified,false);
+      assert.equal(reviewed.stackupQualified,false);
+      assert.equal(reviewed.drillParity.platedViaHoles,3);
+      assert.equal(reviewed.frontPasteParity.padFlashes,4);
+      assert.equal(reviewed.solderMaskParity.Top.padOpenings,4);
+      assert.equal(reviewed.solderMaskParity.Bot.padOpenings,0);
+      assert.equal(Object.keys(reviewed.layers).length,10);
+      assert.deepEqual(Object.keys(reviewed.zoneFiles).sort(),["filled-4layer.kicad_pcb","zone-fill-drc.json","zone-fill-review.json"]);
+      const {createHash}=await import("node:crypto");
+      for(const [name,digest] of Object.entries(reviewed.zoneFiles))
+        assert.equal(createHash("sha256").update(readFileSync(join(zonePack,name))).digest("hex"),digest);
+      assert.throws(pack); // never overwrite an existing result
+      const wrongPack=join(dir,label+"-wrong-zone-pack");
+      assert.throws(()=>execFileSync("python3",["-m","scripts.native_four_layer_plot","--zones",out,wrongPack],{timeout:60000}));
+      assert.equal(existsSync(wrongPack),false);
+      const tamperedPack=join(dir,label+"-tampered-zone-pack");
+      const originalZoneManifest=readFileSync(join(zo,"review-manifest.json"),"utf8");
+      writeFileSync(join(zo,"review-manifest.json"),JSON.stringify({...zm,boardSha256:"0".repeat(64)}));
+      assert.throws(()=>execFileSync("python3",["-m","scripts.native_four_layer_plot","--zones",zo,tamperedPack],{timeout:60000}));
+      assert.equal(existsSync(tamperedPack),false);
+      writeFileSync(join(zo,"review-manifest.json"),originalZoneManifest);
       assert.throws(fill);
       assert.deepEqual(read(zi),zoned);
     }
