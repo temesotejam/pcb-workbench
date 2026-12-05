@@ -19,6 +19,9 @@ PLACEMENT = 'REVIEW_ONLY-placement.csv'
 HEADER = ['Status', 'Revision SHA-256', 'Reference', 'LCSC',
           'Model X mm (board center)', 'Model Y mm (up)',
           'Model rotation deg (NOT JLCPCB)', 'Model side']
+BOM = 'REVIEW_ONLY-parts.csv'
+BOM_HEADER = ['Status', 'Revision SHA-256', 'Reference', 'LCSC',
+              'Manufacturer part', 'Value', 'Package', 'Quantity']
 POS_HEADER = ['Ref', 'Val', 'Package', 'PosX', 'PosY', 'Rot', 'Side']
 
 
@@ -92,6 +95,24 @@ def audit(model_data, pos_data, revision, count, rotation_encoding="flattened-v1
     return result
 
 
+def audit_review_parts(bom_data, placement_data, revision, count):
+    bom, placements = rows(bom_data, BOM_HEADER), rows(placement_data, HEADER)
+    if type(count) is not int or len(bom) != count or set(bom) != set(placements):
+        raise ValueError('Review parts/placement reference/count mismatch')
+    for ref, part in bom.items():
+        p = placements[ref]
+        if (part['Status'] != 'REVIEW_ONLY_DO_NOT_ORDER'
+                or part['Revision SHA-256'] != revision or part['Quantity'] != '1'
+                or part['LCSC'] != p['LCSC']
+                or not re.fullmatch(r'C[1-9][0-9]{0,11}', part['LCSC'])
+                or any(not part[k].strip() or len(part[k]) > 256
+                       or re.search(r'[\x00-\x1f\x7f]', part[k])
+                       or re.match(r'^\s*[=+@-]', part[k])
+                       for k in ('Manufacturer part', 'Value', 'Package'))):
+            raise ValueError('Invalid or mismatched review part: ' + ref)
+    return len(bom)
+
+
 def run(bundle):
     raw = read_bounded(bundle / 'review-manifest.json')
     manifest = json.loads(raw)
@@ -100,17 +121,27 @@ def run(bundle):
     encoding = assembly.get('rotationEncoding', 'flattened-v1')
     if encoding not in ('flattened-v1', 'native-footprint-v1'):
         raise ValueError('Unsupported footprint rotation encoding')
-    if (manifest.get('format') != 'pcbwb-saved-workspace-review-export'
+    native = manifest.get('format') == 'pcbwb-native-four-layer-review-export'
+    if native and (manifest.get('copperLayers') != ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']
+                   or manifest.get('scope') != 'review-only' or encoding != 'native-footprint-v1'):
+        raise ValueError('Unsupported native assembly review manifest')
+    if (manifest.get('format') not in ('pcbwb-saved-workspace-review-export', 'pcbwb-native-four-layer-review-export')
             or manifest.get('version') != 1 or manifest.get('orderReady') is not False
             or assembly.get('scope') != 'model-datum-only-not-jlcpcb-cpl'
             or not isinstance(revision, str) or not re.fullmatch(r'[0-9a-f]{64}', revision)
             or any(assembly.get(k) is not False for k in
                    ('centroidVerified', 'rotationVerified', 'assemblyVerified'))):
         raise ValueError('Unsupported review manifest')
-    board = read_bounded(bundle / 'reference.kicad_pcb')
+    board = read_bounded(bundle / ('reference-4layer.kicad_pcb' if native else 'reference.kicad_pcb'))
     placement = read_bounded(bundle / PLACEMENT)
     if digest(board) != manifest['boardSha256'] or digest(placement) != assembly['files'][PLACEMENT]:
         raise ValueError('Bundle hash mismatch')
+    parts_count = None
+    if native:
+        bom = read_bounded(bundle / BOM)
+        if digest(bom) != assembly['files'][BOM]:
+            raise ValueError('Review parts hash mismatch')
+        parts_count = audit_review_parts(bom, placement, revision, assembly['count'])
     version = subprocess.check_output(['kicad-cli', 'version'], text=True, timeout=15).strip()
     if not re.match(r'^10\.', version):
         raise ValueError('KiCad 10 required')
@@ -127,6 +158,8 @@ def run(bundle):
             'manifestSha256': digest(raw), 'boardSha256': digest(board),
             'placementSha256': digest(placement), 'kiCadPositionsSha256': digest(actual),
             'kiCadVersion': version, 'anchorParity': True, 'placements': placements,
+            **({'reviewPartsCount': parts_count, 'reviewPartsPlacementParity': True,
+                'reviewPartsSha256': digest(bom)} if native else {}),
             'rotationFlattened': encoding == 'flattened-v1',
             'modelAngleParity': encoding == 'native-footprint-v1',
             'centroidVerified': False, 'rotationVerified': False,
