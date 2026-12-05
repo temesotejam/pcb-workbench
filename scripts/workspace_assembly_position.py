@@ -113,7 +113,7 @@ def audit_review_parts(bom_data, placement_data, revision, count):
     return len(bom)
 
 
-def run(bundle):
+def run(bundle, filled_board=None):
     raw = read_bounded(bundle / 'review-manifest.json')
     manifest = json.loads(raw)
     assembly = manifest['assemblyReview']
@@ -121,11 +121,15 @@ def run(bundle):
     encoding = assembly.get('rotationEncoding', 'flattened-v1')
     if encoding not in ('flattened-v1', 'native-footprint-v1'):
         raise ValueError('Unsupported footprint rotation encoding')
-    native = manifest.get('format') == 'pcbwb-native-four-layer-review-export'
+    zoned = manifest.get('format') == 'pcbwb-native-four-layer-zone-fill-input'
+    if zoned != (filled_board is not None):
+        raise ValueError('Filled board required only for explicit zone assembly review')
+    native = zoned or manifest.get('format') == 'pcbwb-native-four-layer-review-export'
     if native and (manifest.get('copperLayers') != ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']
                    or manifest.get('scope') != 'review-only' or encoding != 'native-footprint-v1'):
         raise ValueError('Unsupported native assembly review manifest')
-    if (manifest.get('format') not in ('pcbwb-saved-workspace-review-export', 'pcbwb-native-four-layer-review-export')
+    if (manifest.get('format') not in ('pcbwb-saved-workspace-review-export', 'pcbwb-native-four-layer-review-export',
+                                      'pcbwb-native-four-layer-zone-fill-input')
             or manifest.get('version') != 1 or manifest.get('orderReady') is not False
             or assembly.get('scope') != 'model-datum-only-not-jlcpcb-cpl'
             or not isinstance(revision, str) or not re.fullmatch(r'[0-9a-f]{64}', revision)
@@ -142,13 +146,14 @@ def run(bundle):
         if digest(bom) != assembly['files'][BOM]:
             raise ValueError('Review parts hash mismatch')
         parts_count = audit_review_parts(bom, placement, revision, assembly['count'])
+    position_board = read_bounded(filled_board) if zoned else board
     version = subprocess.check_output(['kicad-cli', 'version'], text=True, timeout=15).strip()
     if not re.match(r'^10\.', version):
         raise ValueError('KiCad 10 required')
     with tempfile.TemporaryDirectory(prefix='pcbwb-position-') as name:
         root = pathlib.Path(name)
         source, output = root / 'reference.kicad_pcb', root / 'positions.csv'
-        source.write_bytes(board)
+        source.write_bytes(position_board)
         subprocess.run(['kicad-cli', 'pcb', 'export', 'pos', '--format', 'csv', '--units', 'mm',
                         '--side', 'both', '--exclude-dnp', '-o', str(output), str(source)],
                        check=True, capture_output=True, timeout=60)
@@ -156,6 +161,7 @@ def run(bundle):
     placements = audit(placement, actual, revision, assembly['count'], encoding)
     return {'format': 'pcbwb-review-anchor-audit', 'version': 1,
             'manifestSha256': digest(raw), 'boardSha256': digest(board),
+            **({'filledBoardSha256': digest(position_board)} if zoned else {}),
             'placementSha256': digest(placement), 'kiCadPositionsSha256': digest(actual),
             'kiCadVersion': version, 'anchorParity': True, 'placements': placements,
             **({'reviewPartsCount': parts_count, 'reviewPartsPlacementParity': True,
@@ -168,9 +174,9 @@ def run(bundle):
 
 if __name__ == '__main__':
     try:
-        if len(sys.argv) != 2:
-            raise ValueError('Usage: python3 scripts/workspace_assembly_position.py REVIEW_DIRECTORY')
-        print(json.dumps(run(pathlib.Path(sys.argv[1])), indent=2))
+        if len(sys.argv) not in (2, 3):
+            raise ValueError('Usage: python3 scripts/workspace_assembly_position.py REVIEW_DIRECTORY [FILLED_BOARD]')
+        print(json.dumps(run(pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]) if len(sys.argv) == 3 else None), indent=2))
     except (ValueError, KeyError, TypeError, OSError, csv.Error, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(1)

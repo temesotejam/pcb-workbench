@@ -253,7 +253,16 @@ def run():
                             assert hashlib.sha256(archive.read("review/"+filename)).hexdigest() == digest
                         for filename,digest in report["files"].items():
                             assert hashlib.sha256(archive.read("review/plots/"+filename)).hexdigest() == digest
-                        assert "review/assembly-audit.json" not in archive.namelist()
+                        assembly = json.loads(archive.read("review/assembly-audit.json"))
+                        reference_manifest = json.loads(archive.read("reference/review-manifest.json"))
+                        assert assembly["anchorParity"] is True and assembly["modelAngleParity"] is True
+                        assert assembly["reviewPartsPlacementParity"] is True
+                        assert assembly["reviewPartsCount"] == len(native["components"])
+                        assert assembly["assemblyVerified"] is False and assembly["orderReady"] is False
+                        assert assembly["filledBoardSha256"] == report["zoneFiles"]["filled-4layer.kicad_pcb"]
+                        assert assembly["manifestSha256"] == report["inputSha256"]["review-manifest.json"]
+                        for filename,key in (("REVIEW_ONLY-parts.csv","reviewPartsSha256"),("REVIEW_ONLY-placement.csv","placementSha256")):
+                            assert hashlib.sha256(archive.read("reference/"+filename)).hexdigest() == assembly[key] == reference_manifest["assemblyReview"]["files"][filename]
                     expect(native_status).to_contain_text("銅箔充填・全4層形状照合済み")
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == before
                     print("Live Chromium native four-layer filled zones verified:", name, flush=True)

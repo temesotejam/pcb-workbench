@@ -137,13 +137,18 @@ print(json.dumps(result))`,join(zo,"reference-4layer.kicad_pcb"),filledBoard,zon
       // The hosted service must deliver only the verified filled plots and their source evidence.
       const hostedZone=JSON.parse(execFileSync("python3",["-c",`import sys,io,json,zipfile,tempfile,hashlib
 from pathlib import Path
-from scripts.manufacturing_server import native_four_layer_plots,validate_native_zone_delivery,Rejected,NATIVE_ZONE_FILES
+from scripts.manufacturing_server import native_four_layer_plots,validate_native_zone_delivery,validate_native_assembly_delivery,Rejected,NATIVE_ZONE_FILES
 source=sys.stdin.buffer.read()
 doc=json.loads(source)
 with zipfile.ZipFile(io.BytesIO(native_four_layer_plots(source))) as z:
  assert z.read("source-project.json")==source
- assert "review/assembly-audit.json" not in z.namelist()
- assert "reference/REVIEW_ONLY-parts.csv" not in z.namelist()
+ assembly=json.loads(z.read("review/assembly-audit.json"))
+ assert assembly["anchorParity"] is True and assembly["modelAngleParity"] is True
+ assert assembly["reviewPartsPlacementParity"] is True and assembly["reviewPartsCount"]==len(doc["components"])
+ assert assembly["assemblyVerified"] is False and assembly["orderReady"] is False
+ assert assembly["filledBoardSha256"]==hashlib.sha256(z.read("review/filled-4layer.kicad_pcb")).hexdigest()
+ for filename,key in (("REVIEW_ONLY-parts.csv","reviewPartsSha256"),("REVIEW_ONLY-placement.csv","placementSha256")):
+  assert hashlib.sha256(z.read("reference/"+filename)).hexdigest()==assembly[key]
  report=json.loads(z.read("review/manifest.json"))
  assert report["orderReady"] is False and report["assemblyVerified"] is False
  assert set(report["zoneFiles"])==NATIVE_ZONE_FILES
@@ -155,6 +160,17 @@ with zipfile.ZipFile(io.BytesIO(native_four_layer_plots(source))) as z:
   p=Path(root)
   z.extractall(p)
   validate_native_zone_delivery(p/"reference",p/"review",report,doc)
+  filled=p/"review"/"filled-4layer.kicad_pcb"
+  validate_native_assembly_delivery(p/"reference",assembly,doc,filled)
+  def rejected_assembly(a,d):
+   try: validate_native_assembly_delivery(p/"reference",a,d,filled)
+   except Rejected: return
+   raise AssertionError("Invalid zoned assembly accepted")
+  rejected_assembly(dict(assembly,filledBoardSha256="0"*64),doc)
+  rejected_assembly(dict(assembly,assemblyVerified=True),doc)
+  changed=json.loads(source)
+  changed["components"][0]["pcb"]["x"]+=1
+  rejected_assembly(assembly,changed)
   def rejected(r,d):
    try: validate_native_zone_delivery(p/"reference",p/"review",r,d)
    except Rejected: return
