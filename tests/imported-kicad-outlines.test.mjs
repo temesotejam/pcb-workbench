@@ -54,3 +54,25 @@ test("qualified outline gate blocks incomplete or malformed evidence before expo
     assert.throws(()=>requireCompleteCopperOutline(report,"U1"),/Qualified copper outline parity failed U1/);
   }
 });
+
+import {filledZoneGeometry,readFilledZonePreview} from "../library/native-zone-preview.js";
+import {zipSync} from "fflate";
+import {createHash} from "node:crypto";
+test("filled zone preview uses actual KiCad contour coordinates, not the zone rectangle",async()=>{
+  const project={zones:[{id:"Z1",net:"GND",layer:"inner1",bounds:{xMin:-4,xMax:4,yMin:-4,yMax:4}}]};
+  const parity=[{id:"Z1",net:"GND",layer:"In1.Cu",filledPolygons:1}];
+  const board='(kicad_pcb (zone (name "Z1") (layer "In1.Cu") (filled_polygon (layer "In1.Cu") (pts (xy 99 98) (xy 102 99) (xy 99 102)))))';
+  const expected=[{id:"Z1",net:"GND",layer:"inner1",contours:[[[-1,2],[2,1],[-1,-2]]]}];
+  assert.deepEqual(filledZoneGeometry(board,project,parity),expected);
+  for(const altered of [board.replace('xy 99 98','xy 90 98'),board.replace('name "Z1"','name "Z2"'),board.replace('filled_polygon (layer "In1.Cu")','filled_polygon (layer "B.Cu")'),board.slice(0,-1)])
+    assert.throws(()=>filledZoneGeometry(altered,project,parity));
+  assert.throws(()=>filledZoneGeometry(board,project,[{...parity[0],filledPolygons:2}]));
+  const enc=s=>new TextEncoder().encode(s),hash=async b=>createHash("sha256").update(b).digest("hex");
+  const source=enc(JSON.stringify(project)),pcb=enc(board);
+  const report={orderReady:false,zoneFiles:{"filled-4layer.kicad_pcb":await hash(pcb)},zoneParity:parity};
+  const bundle=zipSync({"source-project.json":source,"review/manifest.json":enc(JSON.stringify(report)),"review/filled-4layer.kicad_pcb":pcb});
+  assert.deepEqual(await readFilledZonePreview(bundle,project,await hash(source),hash),expected);
+  await assert.rejects(readFilledZonePreview(bundle,project,"0".repeat(64),hash));
+  const bad=zipSync({"source-project.json":source,"review/manifest.json":enc(JSON.stringify(report)),"review/filled-4layer.kicad_pcb":enc(board+" ")});
+  await assert.rejects(readFilledZonePreview(bad,project,await hash(source),hash));
+});
