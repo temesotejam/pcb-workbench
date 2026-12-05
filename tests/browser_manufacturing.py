@@ -186,7 +186,15 @@ def run():
                         assert manifest["bottomCopperParity"] == {"tracks": 0, "viaFlashes": 3}
                         assert manifest["topCopperParity"] == {"tracks": 3, "viaFlashes": 3, "padFlashes": 4}
                         assert manifest["frontPasteParity"] == {"padFlashes": 4, "pasteExpansionMm": 0, "stencilQualified": False, "orderReady": False}
-                        assert set(manifest["layers"]) == {"F.Cu","In1.Cu","In2.Cu","B.Cu","Edge.Cuts","F.Paste"}
+                        assert set(manifest["layers"]) == {"F.Cu","In1.Cu","In2.Cu","B.Cu","Edge.Cuts","F.Paste","F.Mask","B.Mask"}
+                        for side, layer in (("Top", "F.Mask"), ("Bot", "B.Mask")):
+                            assert manifest["solderMaskParity"][side] == {
+                                "side": side, "padOpenings": 4 if side == "Top" else 0,
+                                "viaOpenings": 0, "viaPolicy": "tented", "maskExpansionMm": 0,
+                                "maskQualified": False, "orderReady": False}
+                            mask = manifest["layers"][layer]
+                            assert manifest["files"][mask["file"]] == mask["sha256"]
+                            assert ("TF.FileFunction,Soldermask,"+side+"*").encode() in archive.read("review/plots/"+mask["file"])
                         paste = manifest["layers"]["F.Paste"]
                         assert manifest["files"][paste["file"]] == paste["sha256"]
                         assert b"TF.FileFunction,Paste,Top*" in archive.read("review/plots/"+paste["file"])
