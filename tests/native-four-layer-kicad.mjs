@@ -34,7 +34,7 @@ try{
     assert.deepEqual(read(input),q);
     const plotDir=join(dir,label+"-plots");
     const plotted=JSON.parse(execFileSync("python3",["-m","scripts.native_four_layer_plot",out,plotDir],{encoding:"utf8",timeout:180000}));
-    assert.deepEqual(Object.keys(plotted.layers).sort(),["B.Cu","Edge.Cuts","F.Cu","F.Paste","In1.Cu","In2.Cu"]);
+    assert.deepEqual(Object.keys(plotted.layers).sort(),["B.Cu","B.Mask","Edge.Cuts","F.Cu","F.Mask","F.Paste","In1.Cu","In2.Cu"]);
     assert.equal(plotted.drillParity.platedViaHoles,3);
     for(const layer of ["In1.Cu","In2.Cu"])assert.deepEqual(plotted.innerCopperParity[layer],{tracks:bottom&&layer==="In1.Cu"?0:1,viaFlashes:3});
     assert.deepEqual(plotted.bottomCopperParity,{tracks:bottom?1:0,viaFlashes:3});
@@ -79,6 +79,12 @@ print(json.dumps(out))`,sourceBoard,maskDir],{encoding:"utf8",timeout:60000}));
       for(const side of ["Top","Bot"])assert.deepEqual(result[side],{side,padOpenings:side==="Top"?topAudit.padFlashes:0,viaOpenings:0,viaPolicy:"tented",maskExpansionMm:0,maskQualified:false,orderReady:false});
     };
     verifyMask(board,"native");
+    assert.equal(m.maskViaPolicy,"tented");
+    for(const [side,layer] of [["Top","F.Mask"],["Bot","B.Mask"]]){
+      const mask=JSON.parse(execFileSync("python3",["-m","scripts.solder_mask_audit",board,join(plotDir,"plots",plotted.layers[layer].file),"--side",side,"--via-policy","tented"],{encoding:"utf8",timeout:60000}));
+      assert.deepEqual(mask,{side,padOpenings:side==="Top"?topAudit.padFlashes:0,viaOpenings:0,viaPolicy:"tented",maskExpansionMm:0,maskQualified:false,orderReady:false});
+      assert.deepEqual(plotted.solderMaskParity[side],mask);
+    }
     const packagedPaste=JSON.parse(execFileSync("python3",["-m","scripts.front_paste_audit",board,join(plotDir,"plots",plotted.layers["F.Paste"].file)],{encoding:"utf8",timeout:60000}));
     assert.deepEqual(packagedPaste,{padFlashes:topAudit.padFlashes,pasteExpansionMm:0,stencilQualified:false,orderReady:false});
     assert.deepEqual(plotted.frontPasteParity,packagedPaste);
@@ -143,6 +149,7 @@ with zipfile.ZipFile(io.BytesIO(native_four_layer_plots(source))) as z:
     assert.deepEqual(hostedReport.bottomCopperParity,plotted.bottomCopperParity);
     assert.deepEqual(hostedReport.topCopperParity,plotted.topCopperParity);
     assert.deepEqual(hostedReport.frontPasteParity,plotted.frontPasteParity);
+    assert.deepEqual(hostedReport.solderMaskParity,plotted.solderMaskParity);
     assert.equal(hostedReport.layers["F.Paste"].file,plotted.layers["F.Paste"].file);
     assert.throws(()=>invoke(args)); // no overwrite
     const wrong=join(dir,label+"-legacy.json"),blocked=join(dir,label+"-blocked");
