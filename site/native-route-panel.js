@@ -309,7 +309,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
       for(const v of vias)node("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"none",stroke:"#e9cc80","stroke-width":.15});
     }
   }
-  const autoButton=button("native-auto-start","未配線ネットの候補を計算",async()=>{
+  const autoButton=button("native-auto-start","未配線・部分配線ネットの候補を計算",async()=>{
     if(autoButton.disabled||!project)return;
     clearRouteCandidate();const request=autoRequest,token=epoch,base=project;
     const current=()=>request===autoRequest&&token===epoch&&base===project;
