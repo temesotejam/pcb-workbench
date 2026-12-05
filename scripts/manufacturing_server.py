@@ -397,6 +397,22 @@ def valid_native_mask_parity(masks, pads):
     return True
 
 
+def valid_native_silk_parity(silk, doc):
+    if not isinstance(silk, dict) or set(silk) != {"Top", "Bot"}:
+        return False
+    lines = doc.get("silkscreen", [])
+    if not isinstance(lines, list) or any(not isinstance(line, dict) or line.get("layer") not in ("top", "bottom") for line in lines):
+        return False
+    for side, layer in (("Top", "top"), ("Bot", "bottom")):
+        entry = silk[side]
+        if (not isinstance(entry, dict) or set(entry) != {"side", "strokes", "silkQualified", "orderReady"}
+                or entry["side"] != side or type(entry["strokes"]) is not int
+                or entry["strokes"] != sum(line["layer"] == layer for line in lines)
+                or entry["silkQualified"] is not False or entry["orderReady"] is not False):
+            return False
+    return True
+
+
 NATIVE_ASSEMBLY_TABLES = {"REVIEW_ONLY-parts.csv", "REVIEW_ONLY-placement.csv"}
 NATIVE_REFERENCE_FILES = {"reference-4layer.kicad_pcb", "reference-4layer.kicad_dru", "review-manifest.json"}
 
@@ -474,7 +490,7 @@ def native_four_layer_plots(source):
         if (not isinstance(report, dict) or report.get("orderReady") is not False
                 or report.get("assemblyVerified") is not False
                 or report.get("stackupQualified") is not False
-                or set(report.get("layers", {})) != {"F.Cu", "In1.Cu", "In2.Cu", "B.Cu", "Edge.Cuts", "F.Paste", "F.Mask", "B.Mask"}
+                or set(report.get("layers", {})) != {"F.Cu", "In1.Cu", "In2.Cu", "B.Cu", "Edge.Cuts", "F.Paste", "F.Mask", "B.Mask", "F.SilkS", "B.SilkS"}
                 or set(report.get("innerCopperParity", {})) != {"In1.Cu", "In2.Cu"}
                 or not isinstance(report.get("bottomCopperParity"), dict)
                 or set(report["bottomCopperParity"]) != {"tracks", "viaFlashes"}
@@ -494,11 +510,12 @@ def native_four_layer_plots(source):
                 or report["frontPasteParity"]["stencilQualified"] is not False
                 or report["frontPasteParity"]["orderReady"] is not False
                 or not valid_native_mask_parity(report.get("solderMaskParity"), report["topCopperParity"]["padFlashes"])
+                or not valid_native_silk_parity(report.get("silkscreenParity"), doc)
                 or not isinstance(report.get("outlineParity"), dict)
                 or report["outlineParity"].get("segments") != 4):
             raise Rejected("Unexpected four-layer review manifest")
         names = report.get("files")
-        if not isinstance(names, dict) or not 9 <= len(names) <= 16:
+        if not isinstance(names, dict) or not 11 <= len(names) <= 16:
             raise Rejected("Invalid four-layer plot file table")
         if any(not isinstance(n, str) or not n.isascii() or not n[0:1].isalnum()
                or len(n) > 180 or any(not (c.isalnum() or c in "_.-") for c in n)

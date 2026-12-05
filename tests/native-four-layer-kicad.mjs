@@ -78,11 +78,13 @@ for side in ("Top","Bot"):
     result[side]=audit_silkscreen(board,plots[0].read_text(),side=side)
 print(json.dumps(result))`,silkBoard,silkPlots],{encoding:"utf8",timeout:60000}));
     for(const side of ["Top","Bot"])assert.deepEqual(silkReport[side],{side,strokes:side==="Top"?(bottom?0:2):1,silkQualified:false,orderReady:false});
+    const silkPack=JSON.parse(execFileSync("python3",["-m","scripts.native_four_layer_plot",silkOut,join(dir,label+"-silk-pack")],{encoding:"utf8",timeout:180000}));
+    assert.deepEqual(silkPack.silkscreenParity,silkReport);
     assert.deepEqual(read(silkInput),silk);
     assert.deepEqual(read(input),q);
     const plotDir=join(dir,label+"-plots");
     const plotted=JSON.parse(execFileSync("python3",["-m","scripts.native_four_layer_plot",out,plotDir],{encoding:"utf8",timeout:180000}));
-    assert.deepEqual(Object.keys(plotted.layers).sort(),["B.Cu","B.Mask","Edge.Cuts","F.Cu","F.Mask","F.Paste","In1.Cu","In2.Cu"]);
+    assert.deepEqual(Object.keys(plotted.layers).sort(),["B.Cu","B.Mask","B.SilkS","Edge.Cuts","F.Cu","F.Mask","F.Paste","F.SilkS","In1.Cu","In2.Cu"]);
     assert.equal(plotted.drillParity.platedViaHoles,3);
     for(const layer of ["In1.Cu","In2.Cu"])assert.deepEqual(plotted.innerCopperParity[layer],{tracks:bottom&&layer==="In1.Cu"?0:1,viaFlashes:3});
     assert.deepEqual(plotted.bottomCopperParity,{tracks:bottom?1:0,viaFlashes:3});
@@ -229,6 +231,9 @@ with zipfile.ZipFile(io.BytesIO(native_four_layer_plots(source))) as z:
     assert.deepEqual(hostedReport.topCopperParity,plotted.topCopperParity);
     assert.deepEqual(hostedReport.frontPasteParity,plotted.frontPasteParity);
     assert.deepEqual(hostedReport.solderMaskParity,plotted.solderMaskParity);
+    assert.deepEqual(hostedReport.silkscreenParity,plotted.silkscreenParity);
+    const hostedSilk=JSON.parse(execFileSync("python3",["-c",`import sys,io,json,zipfile\nfrom scripts.manufacturing_server import native_four_layer_plots,valid_native_silk_parity\nsource=sys.stdin.buffer.read()\nwith zipfile.ZipFile(io.BytesIO(native_four_layer_plots(source))) as z:\n r=json.loads(z.read("review/manifest.json"))\n assert valid_native_silk_parity(r["silkscreenParity"],json.loads(source))\n for side in ("Top","Bot"):\n  bad={**r["silkscreenParity"],side:{**r["silkscreenParity"][side],"strokes":999}}\n  assert not valid_native_silk_parity(bad,json.loads(source))\n print(json.dumps(r["silkscreenParity"]))`],{input:JSON.stringify(silk),encoding:"utf8",timeout:240000}));
+    assert.deepEqual(hostedSilk,silkReport);
     assert.equal(hostedReport.layers["F.Paste"].file,plotted.layers["F.Paste"].file);
     assert.throws(()=>invoke(args)); // no overwrite
     const wrong=join(dir,label+"-legacy.json"),blocked=join(dir,label+"-blocked");
