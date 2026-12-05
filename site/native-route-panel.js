@@ -213,7 +213,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
   choices(previewLayer,Object.entries(layerNames));
   const previewSvg=document.createElementNS("http://www.w3.org/2000/svg","svg");
   previewSvg.id="native-zone-preview";previewSvg.style.width="100%";previewSvg.style.height="260px";
-  previewSvg.setAttribute("aria-label","充填済み銅箔のみの参考表示");controls.append(previewSvg);
+  previewSvg.setAttribute("aria-label","充填済み銅箔・配線・貫通ビアの参考表示");controls.append(previewSvg);
   let preview=null;
   function clearPreview(){preview=null;previewSvg.replaceChildren();previewStatus.textContent="未取得"}
   function showPreview(){
@@ -223,11 +223,17 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     previewSvg.setAttribute("viewBox",[-width/2,-height/2,width,height].join(" "));
     const node=(tag,attrs)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));previewSvg.append(e);return e};
     node("rect",{x:-width/2,y:-height/2,width,height,fill:"#16332e"});
-    const visible=preview.filter(z=>z.layer===previewLayer.value);
+    const visible=preview.zones.filter(z=>z.layer===previewLayer.value);
     for(const z of visible){
       for(const contour of z.contours)node("path",{d:"M "+contour.map(([x,y])=>x+" "+(-y)).join(" L ")+" Z",fill:({top:"#db8251",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"})[z.layer],"fill-rule":"evenodd","data-filled-zone":z.id,"data-filled-layer":z.layer});
     }
-    previewStatus.textContent="充填済み "+layerNames[previewLayer.value]+" / "+visible.reduce((n,z)=>n+z.contours.length,0)+" ポリゴン（ゾーン銅箔のみ・発注不可）";
+    const tracks=preview.segments.filter(s=>s.layer===previewLayer.value);
+    for(const s of tracks)node("line",{x1:s.from[0],y1:-s.from[1],x2:s.to[0],y2:-s.to[1],stroke:"#f5cf83","stroke-width":s.width,"stroke-linecap":"round","data-filled-track":s.layer});
+    for(const v of preview.vias){
+      node("circle",{cx:v.at[0],cy:-v.at[1],r:v.diameter/2,fill:"#f5cf83","data-filled-via":"through"});
+      node("circle",{cx:v.at[0],cy:-v.at[1],r:v.drill/2,fill:"#16332e","data-filled-drill":"through"});
+    }
+    previewStatus.textContent="充填済み "+layerNames[previewLayer.value]+" / "+visible.reduce((n,z)=>n+z.contours.length,0)+" ポリゴン / "+tracks.length+" 配線 / "+preview.vias.length+" ビア（パッド非表示・発注不可）";
   }
   previewLayer.onchange=showPreview;
   function render(){
@@ -398,9 +404,9 @@ export function mountNativeRoutePanel(anchor,getSource,download){
       if(hasZones){
         try{
           const {readFilledZonePreview}=await import("./browser-native-zone-preview.js");
-          const geometry=await readFilledZonePreview(bytes,project,sourceHash,hash);
+          const geometry=await readFilledZonePreview(bytes,project,sourceHash,hash,true);
           if(!current())return;
-          preview=geometry;previewLayer.value=geometry[0].layer;showPreview();
+          preview=geometry;previewLayer.value=geometry.zones[0].layer;showPreview();
         }catch(e){if(current())previewStatus.textContent="充填プレビュー不可: "+e.message}
       }
       if(!current())return;
