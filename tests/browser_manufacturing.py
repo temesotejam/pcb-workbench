@@ -275,6 +275,7 @@ def run():
                     for layer in ("top", "inner1", "inner2", "bottom"):
                         preview_layer.select_option(layer)
                         track_count += preview.locator("line[data-filled-track]").count()
+                        expect(preview.locator("[data-filled-pad]")).to_have_count(2 * len(native["components"]) if layer == "top" else 0)
                         expect(preview.locator("circle[data-filled-via]")).not_to_have_count(0)
                     assert track_count > 0
                     preview_layer.select_option("inner2" if name=="native-resistors-vias" else "inner1")
@@ -282,7 +283,7 @@ def run():
                     page.locator("#native-four-layer-name").fill(native["name"]+" edit")
                     page.locator("#native-four-layer-properties").click()
                     expect(preview.locator("path[data-filled-zone]")).to_have_count(0)
-                    expect(preview.locator("line[data-filled-track], circle[data-filled-via]")).to_have_count(0)
+                    expect(preview.locator("line[data-filled-track], circle[data-filled-via], [data-filled-pad]")).to_have_count(0)
                     expect(page.locator("#native-zone-preview-status")).to_have_text("未取得")
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == before
                     print("Live Chromium native four-layer filled zones verified:", name, flush=True)

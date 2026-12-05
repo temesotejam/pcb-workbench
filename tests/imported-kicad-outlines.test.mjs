@@ -55,7 +55,7 @@ test("qualified outline gate blocks incomplete or malformed evidence before expo
   }
 });
 
-import {filledZoneGeometry,readFilledZonePreview,filledTrackViaGeometry} from "../library/native-zone-preview.js";
+import {filledZoneGeometry,readFilledZonePreview,filledTrackViaGeometry,filledPadGeometry} from "../library/native-zone-preview.js";
 import {zipSync} from "fflate";
 import {createHash} from "node:crypto";
 test("filled zone preview uses actual KiCad contour coordinates, not the zone rectangle",async()=>{
@@ -84,4 +84,26 @@ test("filled copper overlay uses serialized layer, width and through-via dimensi
   for(const invalid of [board.replace("In1.Cu","F.Mask"),board.replace("start 98 97","start 80 97"),board.replace("width 0.2","width 0"),board.replace("drill 0.3","drill 0.6"),board.replace('"F.Cu" "B.Cu"','"F.Cu" "In1.Cu"'),board.replace("(segment ","(arc ")])
     assert.throws(()=>filledTrackViaGeometry(invalid,project));
   assert.deepEqual(filledTrackViaGeometry("(kicad_pcb)",project),{segments:[],vias:[]});
+});
+
+test("filled pad overlay uses exact board-instance angle and rotated local center",()=>{
+  const project={board:{width:20,height:20},components:[{ref:"U1"}]};
+  const board='(kicad_pcb (footprint "probe" (layer "F.Cu") (at 103 96 90) (property "Reference" "U1") '+copper.join(" ")+'))';
+  const actual=filledPadGeometry(board,project);
+  assert.deepEqual(actual,[
+    {ref:"U1",pin:"1",layer:"top",at:[1,5],width:1.2,height:.5,radius:0,angle:90},
+    {ref:"U1",pin:"2",layer:"top",at:[3,3],width:1.2,height:.5,radius:.25,angle:90},
+    {ref:"U1",pin:"3",layer:"top",at:[5,4],width:.8,height:.8,radius:.4,angle:0}
+  ]);
+  const round=board.replace("smd oval","smd roundrect").replace('(layers "F.Cu" "F.Mask")','(layers "F.Cu" "F.Mask") (roundrect_rratio .3)');
+  assert.equal(filledPadGeometry(round,project)[1].radius,.15);
+  for(const invalid of [
+    board.replace('Reference" "U1','Reference" "U2'),board.replace('(layer "F.Cu")','(layer "B.Cu")'),
+    board.replace("layers F.Cu F.Mask","layers B.Cu F.Mask"),board.replace("smd oval","smd custom"),
+    board.replace("size 1.2 .5","size 0 .5"),board.replace("at 1 -2 90","at 100 -2 90"),
+    board.replace(copper[1],copper[0]),board.replace("size .8 .8","size .8 .7"),
+    board.replace("smd circle","thru_hole circle"),round.replace("rratio .3","rratio .6"),
+    board.replace("(size .8 .8)","(size .8 .8) (offset 1 0)"),board.slice(0,-1)
+  ])assert.throws(()=>filledPadGeometry(invalid,project));
+  assert.deepEqual(filledPadGeometry('(kicad_pcb)',{...project,components:[]}),[]);
 });

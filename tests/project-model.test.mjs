@@ -566,3 +566,19 @@ test("native zone outlines on all four layers remain immutable and cannot silent
     assert.deepEqual(upgradeFourLayerProject(legacyWithZone,catalog).zones,legacyWithZone.zones);
   }
 });
+
+test("legacy and four-layer models fail closed on explicit unsupported PCB placement side",()=>{
+  for(const multi of [false,true]){
+    const p=rc();
+    if(multi){p.schemaVersion=2;p.board.copperLayerCount=4;}
+    const before=JSON.stringify(p);
+    for(const side of ["bottom","inner1",null]){
+      const invalid=JSON.parse(before);invalid.components[0].pcb.side=side;
+      assert.throws(()=>validateProject(invalid,catalog,multi),/component side/);
+      assert.throws(()=>applyEdit(p,{type:"place",ref:"R1",view:"pcb",x:0,y:0,rotation:0,side},catalog,multi),/component side/);
+    }
+    const top=applyEdit(p,{type:"place",ref:"R1",view:"pcb",x:1,y:2,rotation:90,side:"top"},catalog,multi);
+    assert.deepEqual(top.components[0].pcb,{x:1,y:2,rotation:90});
+    assert.equal(JSON.stringify(p),before);
+  }
+});
