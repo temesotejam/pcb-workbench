@@ -15,10 +15,11 @@ from .outline_audit import audit_rectangular_outline
 from .top_copper_audit import audit_top_copper
 from .front_paste_audit import audit_front_paste
 from .solder_mask_audit import audit_mask
+from .silkscreen_audit import audit_silkscreen
 from .probe_copper_plot import audit_four_layer_review_plots, sha
 
 LAYERS = ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]
-PLOT_LAYERS = LAYERS + ["Edge.Cuts", "F.Paste", "F.Mask", "B.Mask"]
+PLOT_LAYERS = LAYERS + ["Edge.Cuts", "F.Paste", "F.Mask", "B.Mask", "F.SilkS", "B.SilkS"]
 PHYSICAL = {"shorting_items", "clearance", "copper_edge_clearance",
             "track_width", "tracks_crossing", "hole_clearance"}
 
@@ -89,13 +90,14 @@ def plot_reference(source, output):
         run("drc", "--severity-all", "--format", "json", "-o", str(drc), str(copied))
         check_drc(json.loads(drc.read_text(encoding="utf8")))
         run("export", "gerbers", "--layers", ",".join(PLOT_LAYERS),
+            "--exclude-refdes", "--exclude-value",
             "-o", str(plot) + "/", str(copied))
         run("export", "drill", "--format", "excellon", "-o", str(plot) + "/", str(copied))
         paths = sorted(plot.iterdir())
         if any(not p.is_file() or p.is_symlink() or not 0 < p.stat().st_size <= 32*1024*1024
                for p in paths):
             raise ValueError("Invalid four-layer plot file")
-        layers = audit_four_layer_review_plots(paths, front_paste=True, solder_mask=True)
+        layers = audit_four_layer_review_plots(paths, front_paste=True, solder_mask=True, silkscreen=True)
         drills = audit_manual_via_drills(paths, vias, copper_layers=4)
         board_text = copied.read_text(encoding='utf8')
         inner_copper = audit_inner_copper(board_text, plot, layers)
@@ -109,19 +111,21 @@ def plot_reference(source, output):
                  for side, layer in (("Top", "F.Mask"), ("Bot", "B.Mask"))}
         if masks["Top"]["padOpenings"] != top_copper["padFlashes"] or masks["Bot"]["padOpenings"] != 0:
             raise ValueError("Mask and copper pad count mismatch")
+        silk = {side: audit_silkscreen(board_text, (plot / layers[layer]['file']).read_text(encoding='ascii'), side=side)
+                for side, layer in (("Top", "F.SilkS"), ("Bot", "B.SilkS"))}
         outline = audit_rectangular_outline(board_text, (plot / layers['Edge.Cuts']['file']).read_text(encoding='ascii'))
         if (sha(copied) != before[board.name] or sha(work / rules.name) != before[rules.name]
                 or any(sha(p) != before[p.name] for p in inputs)):
             raise ValueError("Reference inputs changed during plotting")
-        report = {"scope": "four-layer copper, through-via, zero-margin front paste and tented mask review only",
+        report = {"scope": "four-layer copper, through-via, zero-margin front paste, tented mask and legend stroke review only",
                   "inputSha256": before, "drcSha256": sha(drc),
                   "layers": layers, "drillParity": drills, "innerCopperParity": inner_copper,
                   "outlineParity": outline, "bottomCopperParity": bottom_copper,
-                  "topCopperParity": top_copper, "frontPasteParity": paste, "solderMaskParity": masks,
+                  "topCopperParity": top_copper, "frontPasteParity": paste, "solderMaskParity": masks, "silkscreenParity": silk,
                   "files": {p.name: sha(p) for p in paths},
                   "assemblyVerified": False, "stackupQualified": False, "orderReady": False}
         (stage / "manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")
-        (stage / "DO_NOT_ORDER.txt").write_text("REVIEW ONLY. No stackup, ERC, mask process, stencil/process or assembly approval.\n", encoding="utf8")
+        (stage / "DO_NOT_ORDER.txt").write_text("REVIEW ONLY. No stackup, ERC, mask process, stencil/process, silk process or assembly approval.\n", encoding="utf8")
         if output.exists() or output.is_symlink():
             raise ValueError("Refusing existing review output")
         stage.rename(output)

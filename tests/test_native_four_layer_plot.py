@@ -11,7 +11,7 @@ from scripts.drill_audit import parse_via_drills
 
 FUNCTIONS = {"gtl": "Copper,L1,Top", "g1": "Copper,L2,Inr",
              "g2": "Copper,L3,Inr", "gbl": "Copper,L4,Bot", "gm1": "Profile,NP", "gtp": "Paste,Top",
-             "gts": "Soldermask,Top", "gbs": "Soldermask,Bot"}
+             "gts": "Soldermask,Top", "gbs": "Soldermask,Bot", "gto": "Legend,Top", "gbo": "Legend,Bot"}
 DRILL = """M48
 ; FORMAT={-:-/ absolute / metric / decimal}
 ; #@! TF.FileFunction,MixedPlating,1,4
@@ -68,6 +68,8 @@ class NativeFourLayerPlotTest(unittest.TestCase):
                         "%ADD10C,0.8*%\n%ADD11R,1.2X0.6*%\n")
                 if suffix == "gts":
                     body += "D11*\nX100000000Y-100000000D03*\n"
+            if suffix in ("gto", "gbo"):
+                body = "%TF.FilePolarity,Positive*%\n%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\n"
             if suffix == "gm1":
                 body = ("%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\n%ADD10C,0.05*%\nD10*\n"
                         "X90000000Y-92500000D02*\nX110000000Y-92500000D01*\n"
@@ -84,6 +86,8 @@ class NativeFourLayerPlotTest(unittest.TestCase):
                                               "unconnected_items": unconnected or []}))
             elif args[3] == "gerbers":
                 self.assertEqual(args[args.index("--layers") + 1], ",".join(PLOT_LAYERS))
+                self.assertIn("--exclude-refdes", args)
+                self.assertIn("--exclude-value", args)
                 self.plot_files(target, functions, drill)
             elif args[3] != "drill":
                 self.fail(str(args))
@@ -104,6 +108,7 @@ class NativeFourLayerPlotTest(unittest.TestCase):
             side: {"side": side, "padOpenings": int(side == "Top"), "viaOpenings": 0,
                    "viaPolicy": "tented", "maskExpansionMm": 0, "maskQualified": False, "orderReady": False}
             for side in ("Top", "Bot")})
+        self.assertEqual(report["silkscreenParity"], {side: {"side": side, "strokes": 0, "silkQualified": False, "orderReady": False} for side in ("Top", "Bot")})
         self.assertEqual(report["outlineParity"], {"segments": 4, "widthMm": "20", "heightMm": "15.0"})
         self.assertFalse(report["orderReady"])
         self.assertEqual(before, {p.name: sha(p) for p in self.source.iterdir()})
@@ -187,6 +192,28 @@ class NativeFourLayerPlotTest(unittest.TestCase):
                 self.execute()
             self.assertFalse(self.output.exists())
 
+    def test_silk_stroke_and_mutations(self):
+        self.board.write_text(self.board.read_text()[:-1] +
+                              '(gr_line (start 92 94) (end 94 95) (stroke (width 0.2) (type default)) (layer "F.SilkS") (uuid "ac"))\n)')
+        manifest = json.loads(self.manifest.read_text())
+        manifest["boardSha256"] = sha(self.board)
+        self.manifest.write_text(json.dumps(manifest))
+        original = self.plot_files
+        stroke = "%ADD10C,0.2*%\nD10*\nG01*\nX92000000Y-94000000D02*\nX94000000Y-95000000D01*\n"
+        for replacement in (stroke.replace("0.2*", "0.200001*"), stroke.replace("95000000", "95000001"),
+                            stroke.replace("D01*", "D03*"), "", stroke):
+            def altered(dest, functions=None, drill=DRILL):
+                original(dest, functions, drill)
+                path = dest / "board.gto"
+                path.write_text(path.read_text().replace("M02*", replacement + "M02*"))
+            with self.subTest(stroke=replacement), patch.object(self, "plot_files", side_effect=altered):
+                if replacement == stroke:
+                    self.assertEqual(self.execute()["silkscreenParity"]["Top"]["strokes"], 1)
+                else:
+                    with self.assertRaises(ValueError):
+                        self.execute()
+                    self.assertFalse(self.output.exists())
+
     def test_mask_policy_required(self):
         manifest = json.loads(self.manifest.read_text())
         for policy in (None, "open", True):
@@ -207,6 +234,9 @@ class NativeFourLayerPlotTest(unittest.TestCase):
             {k: v for k, v in FUNCTIONS.items() if k != "gtp"},
             {k: v for k, v in FUNCTIONS.items() if k != "gts"},
             {k: v for k, v in FUNCTIONS.items() if k != "gbs"},
+            {k: v for k, v in FUNCTIONS.items() if k != "gto"},
+            {k: v for k, v in FUNCTIONS.items() if k != "gbo"},
+            {**FUNCTIONS, "gto": "Legend,Bot", "gbo": "Legend,Top"},
             {**FUNCTIONS, "g1": FUNCTIONS["g2"], "g2": FUNCTIONS["g1"]},
             {**FUNCTIONS, "gbl": "Copper,L2,Bot"},
             {**FUNCTIONS, "gbr": FUNCTIONS["g1"]},
@@ -249,8 +279,12 @@ class NativeFourLayerPlotTest(unittest.TestCase):
         self.assertEqual(sum(parse_via_drills(DRILL.replace("1,4", "1,2")).values()), 1)
         self.plot_files(self.root)
         paths = sorted(p for p in self.root.iterdir() if p.is_file())
-        self.assertEqual(len(audit_four_layer_review_plots(paths, front_paste=True, solder_mask=True)), 8)
-        copper_paste = [p for p in paths if p.suffix not in (".gts", ".gbs")]
+        self.assertEqual(len(audit_four_layer_review_plots(paths, front_paste=True, solder_mask=True, silkscreen=True)), 10)
+        no_silk = [p for p in paths if p.suffix not in (".gto", ".gbo")]
+        self.assertEqual(len(audit_four_layer_review_plots(no_silk, front_paste=True, solder_mask=True)), 8)
+        with self.assertRaises(ValueError):
+            audit_four_layer_review_plots(paths, front_paste=True, solder_mask=True)
+        copper_paste = [p for p in no_silk if p.suffix not in (".gts", ".gbs")]
         self.assertEqual(len(audit_four_layer_review_plots(copper_paste, front_paste=True)), 6)
         with self.assertRaises(ValueError):
             audit_four_layer_review_plots(paths)

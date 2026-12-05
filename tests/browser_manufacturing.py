@@ -163,6 +163,8 @@ def run():
                     waypoints[1]["via"] = {"diameter":.8,"drill":.4,"toLayer":"inner2"}
                     waypoints[2]["via"]["toLayer"] = "top"
                     native["routes"][0]["waypoints"] = waypoints
+                    native["silkscreen"] = [{"id":"S1","layer":"top","width":.2,"from":{"x":-7,"y":-3},"to":{"x":-5,"y":-2}},
+                                            {"id":"S2","layer":"bottom","width":.3,"from":{"x":5,"y":-3},"to":{"x":7,"y":-2}}]
                     path = Path(directory) / "native-v2.json"
                     path.write_text(json.dumps(native), encoding="utf8")
                     before = page.evaluate("(key)=>localStorage.getItem(key)", KEY)
@@ -199,7 +201,7 @@ def run():
                         assert manifest["bottomCopperParity"] == {"tracks": 0, "viaFlashes": 3}
                         assert manifest["topCopperParity"] == {"tracks": 3, "viaFlashes": 3, "padFlashes": 4}
                         assert manifest["frontPasteParity"] == {"padFlashes": 4, "pasteExpansionMm": 0, "stencilQualified": False, "orderReady": False}
-                        assert set(manifest["layers"]) == {"F.Cu","In1.Cu","In2.Cu","B.Cu","Edge.Cuts","F.Paste","F.Mask","B.Mask"}
+                        assert set(manifest["layers"]) == {"F.Cu","In1.Cu","In2.Cu","B.Cu","Edge.Cuts","F.Paste","F.Mask","B.Mask","F.SilkS","B.SilkS"}
                         for side, layer in (("Top", "F.Mask"), ("Bot", "B.Mask")):
                             assert manifest["solderMaskParity"][side] == {
                                 "side": side, "padOpenings": 4 if side == "Top" else 0,
@@ -208,6 +210,12 @@ def run():
                             mask = manifest["layers"][layer]
                             assert manifest["files"][mask["file"]] == mask["sha256"]
                             assert ("TF.FileFunction,Soldermask,"+side+"*").encode() in archive.read("review/plots/"+mask["file"])
+                        for side, layer in (("Top", "F.SilkS"), ("Bot", "B.SilkS")):
+                            assert manifest["silkscreenParity"][side] == {
+                                "side": side, "strokes": 1, "silkQualified": False, "orderReady": False}
+                            silk = manifest["layers"][layer]
+                            assert manifest["files"][silk["file"]] == silk["sha256"]
+                            assert ("TF.FileFunction,Legend,"+side+"*").encode() in archive.read("review/plots/"+silk["file"])
                         paste = manifest["layers"]["F.Paste"]
                         assert manifest["files"][paste["file"]] == paste["sha256"]
                         assert b"TF.FileFunction,Paste,Top*" in archive.read("review/plots/"+paste["file"])
