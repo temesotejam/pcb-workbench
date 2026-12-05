@@ -489,7 +489,7 @@ export function solveQualifiedMixedCandidates(input,Solver){
 // existing audited two-layer engine. A physical through-via occupies every
 // layer, including layers omitted from a given solver projection.
 const nativeLayers=["top","inner1","inner2","bottom"];
-export function solveFourLayerCandidates(input,Solver){
+export function solveFourLayerCandidates(input,Solver,deadline=Date.now()+30000){
   const connections=input.connections;
   if(input.layerCount!==4||!Array.isArray(connections)||connections.length<1||connections.length>8||
     new Set(connections.map(c=>c.name)).size!==connections.length||
@@ -500,7 +500,7 @@ export function solveFourLayerCandidates(input,Solver){
     !Array.isArray(o.connectedTo)))fail("invalid four-layer obstacle");
   if(![input.bounds?.minX,input.bounds?.maxX,input.bounds?.minY,input.bounds?.maxY].every(Number.isFinite)||
     input.bounds.minX>=input.bounds.maxX||input.bounds.minY>=input.bounds.maxY)fail("invalid four-layer bounds");
-  const clearance=copperClearance(input),working=structuredClone(input),results=[],deadline=Date.now()+30000;
+  const clearance=copperClearance(input),working=structuredClone(input),results=[];
   // Only ordinary routing failures can trigger another layer attempt.
   const recoverable=/^Obstacle router: (solver failed:|solver budget exhausted|copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge)/;
   for(const connection of working.connections){
