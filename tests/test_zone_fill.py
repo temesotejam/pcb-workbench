@@ -80,3 +80,20 @@ class ZoneFillTests(unittest.TestCase):
             audit_zone_gerbers([top,bot],results)
             with self.assertRaisesRegex(ValueError,"B.Cu"):
                 audit_zone_gerbers([top],results)
+
+    def test_native_inner_layers_and_net_identity(self):
+        board = '(kicad_pcb (net 1 "GND") (net 2 "VCC"))'
+        for layer, actual in (("top","F.Cu"),("inner1","In1.Cu"),("inner2","In2.Cu"),("bottom","B.Cu")):
+            with self.subTest(layer=layer):
+                zones = [dict(ZONES[0], layer=layer)]
+                source = inject_zones(board,zones,native_four_layer=True)
+                self.assertIn('(net 1) (net_name "GND")',source)
+                self.assertIn('(layer "'+actual+'")',source)
+                source = source.rstrip()[:-1].rstrip()[:-1]+FILL.replace("F.Cu",actual)+'))'
+                self.assertEqual(audit_filled_zones(source,zones,native_four_layer=True)[0]["polygonAreaMm2"],8)
+                with self.assertRaises(ValueError):
+                    audit_filled_zones(source.replace('(net 1) (net_name "GND")','(net 2) (net_name "GND")'),zones,native_four_layer=True)
+        with self.assertRaises(ValueError):
+            inject_zones(BOARD,[dict(ZONES[0],layer="inner1")])
+        with self.assertRaises(ValueError):
+            inject_zones(BOARD,ZONES,native_four_layer=True)
