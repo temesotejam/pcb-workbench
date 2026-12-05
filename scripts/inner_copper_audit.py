@@ -81,7 +81,45 @@ def roundrect_primitives():
                for (x,y),(u,v) in zip(corners,corners[1:]+corners[:1])])
 
 
-def parse_inner(text, *, allow_rect=False, allow_roundrect=False, allow_oval=False):
+
+def region_contour(points):
+    """Exact cyclic contour key, invariant only to start vertex and direction."""
+    compact = []
+    for p in points:
+        if not compact or p != compact[-1]:
+            compact.append(p)
+    if len(compact) > 1 and compact[0] == compact[-1]:
+        compact.pop()
+    if not 3 <= len(compact) <= 200000 or len(set(compact)) < 3:
+        raise ValueError("Invalid Gerber region contour")
+    if not sum(x*v-y*u for (x,y),(u,v) in zip(compact,compact[1:]+compact[:1])):
+        raise ValueError("Zero area Gerber region contour")
+
+    def least_rotation(seq):
+        # Booth's algorithm: linear time even with repeated cut-in vertices.
+        n = len(seq)
+        doubled = seq + seq
+        i, j, k = 0, 1, 0
+        while i < n and j < n and k < n:
+            a, b = doubled[i+k], doubled[j+k]
+            if a == b:
+                k += 1
+                continue
+            if a > b:
+                i += k + 1
+                if i == j:
+                    i += 1
+            else:
+                j += k + 1
+                if i == j:
+                    j += 1
+            k = 0
+        start = min(i, j)
+        return tuple(doubled[start:start+n])
+
+    return min(least_rotation(compact), least_rotation(compact[::-1]))
+
+def parse_inner(text, *, allow_rect=False, allow_roundrect=False, allow_oval=False, regions=None):
     lines = [s.strip() for s in text.splitlines() if s.strip()]
     formats = [re.fullmatch(r'%FSLAX([1-6])([3-6])Y\1\2\*%', s) for s in lines]
     formats = [m for m in formats if m]
@@ -95,6 +133,7 @@ def parse_inner(text, *, allow_rect=False, allow_roundrect=False, allow_oval=Fal
     position = aperture = None
     linear = started = False
     macro = None
+    region = None
     roundrect_defined = False
     for line in lines:
         if macro is not None:
@@ -115,6 +154,32 @@ def parse_inner(text, *, allow_rect=False, allow_roundrect=False, allow_oval=Fal
             continue
         if line == '%AMRoundRect*' and allow_roundrect and not started and not roundrect_defined:
             macro = []
+            continue
+        if region is not None:
+            if line == 'G01*':
+                linear = True
+                continue
+            if line == 'G37*':
+                if len(region) < 4 or region[0] != region[-1]:
+                    raise ValueError("Unclosed Gerber region")
+                regions[region_contour(region)] += 1
+                region = None
+                position = None
+                continue
+            m = re.fullmatch(r'(G01)?X(-?\d+)Y(-?\d+)D0([12])\*', line)
+            if (not m or any(len(n.lstrip('-')) > digits for n in m.groups()[1:3])
+                    or (m[4] == '2') != (not region)
+                    or len(region) >= 200001):
+                raise ValueError("Unsupported Gerber region command: " + line[:80])
+            if m[1]:
+                linear = True
+            if m[4] == '1' and not linear:
+                raise ValueError("Nonlinear Gerber region")
+            region.append((Decimal(m[2])/scale, Decimal(m[3])/scale))
+            continue
+        if line == 'G36*' and regions is not None:
+            region = []
+            started = True
             continue
         if line == 'M02*':
             if line != lines[-1] or lines.count(line) != 1:
@@ -175,6 +240,8 @@ def parse_inner(text, *, allow_rect=False, allow_roundrect=False, allow_oval=Fal
         elif m[4] == '3':
             flashes[(next_pos, aperture)] += 1
         position = next_pos
+    if region is not None:
+        raise ValueError("Unclosed Gerber region")
     if macro is not None:
         raise ValueError("Unclosed RoundRect macro")
     return tracks, flashes
