@@ -2,8 +2,10 @@ import {routeCopper} from "./route-geometry.js";
 
 // Advisory geometry only: capsule tracks and disks for via outer copper.
 // Never replace independent KiCad ERC/DRC or infer pad connectivity.
-export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,maxItems=5000,maxFindings=100}={}){
+export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,maxItems=5000,maxFindings=100,copperLayerCount=2}={}){
   if(!Number.isFinite(clearance)||clearance<0||clearance>5)throw new Error("Invalid draft clearance");
+  if(copperLayerCount!==2&&copperLayerCount!==4)throw new Error("Invalid draft copper stack");
+  const layers=copperLayerCount===4?["top","inner1","inner2","bottom"]:["top","bottom"];
   const result={findings:[],checkedPairs:0,totalFindings:0,complete:true,clearance,orderReady:false};
   if(items.length>maxItems)return {...result,complete:false,reason:"primitive limit"};
   const finitePoint=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y);
@@ -21,7 +23,7 @@ export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,ma
     return Math.min(dist(a,c,d),dist(b,c,d),dist(c,a,b),dist(d,a,b));
   };
   const shapes=items.map(s=>{
-    if(!finitePoint(s.a)||!finitePoint(s.b)||!Number.isFinite(s.radius)||s.radius<=0||!["top","bottom"].includes(s.layer)||typeof s.net!=="string"||!s.net)throw new Error("Invalid draft copper primitive");
+    if(!finitePoint(s.a)||!finitePoint(s.b)||!Number.isFinite(s.radius)||s.radius<=0||!layers.includes(s.layer)||typeof s.net!=="string"||!s.net)throw new Error("Invalid draft copper primitive");
     return {...s,minX:Math.min(s.a.x,s.b.x)-s.radius,maxX:Math.max(s.a.x,s.b.x)+s.radius,minY:Math.min(s.a.y,s.b.y)-s.radius,maxY:Math.max(s.a.y,s.b.y)+s.radius};
   }).sort((a,b)=>a.minX-b.minX);
   const eps=1e-9;
@@ -43,14 +45,16 @@ export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,ma
 }
 
 export function inspectDraftClearance(project,footprints,clearance=.2){
+  const copperLayerCount=project.schemaVersion===2&&project.board?.copperLayerCount===4?4:2;
+  const layers=copperLayerCount===4?["top","inner1","inner2","bottom"]:["top","bottom"];
   const items=[],unavailable=[];
   for(const route of project.routes??[]){
     let copper;
     try{copper=routeCopper(project,footprints,route)}catch(e){unavailable.push({id:route.id,message:e.message});continue}
     for(const [i,s] of copper.segments.entries())items.push({id:route.id+":S"+(i+1),net:route.net,layer:s.layer,a:s.from,b:s.to,radius:s.width/2});
-    for(const [i,v] of copper.vias.entries())for(const layer of ["top","bottom"])items.push({id:route.id+":V"+(i+1),net:route.net,layer,a:v,b:v,radius:v.diameter/2});
+    for(const [i,v] of copper.vias.entries())for(const layer of layers)items.push({id:route.id+":V"+(i+1),net:route.net,layer,a:v,b:v,radius:v.diameter/2});
     if(items.length>5000)break;
   }
-  const result=scanCopperClearance(items,clearance);
+  const result=scanCopperClearance(items,clearance,{copperLayerCount});
   return {...result,complete:result.complete&&!unavailable.length,unavailable,scope:"different-net manual track and via copper only; excludes pads, board rules, holes and connectivity"};
 }

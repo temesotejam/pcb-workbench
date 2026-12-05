@@ -645,3 +645,42 @@ test("native numeric route editing keeps explicit via layers and validates text"
   assert.throws(()=>applyEdit(q,{...update,waypoints:changed.slice(0,2)},catalog,true));
   assert.equal(JSON.stringify(q),before);
 });
+
+test("native four-layer clearance separates inner layers and checks through-vias on every layer",()=>{
+  const component=(ref,x,y)=>({ref,lcsc:"C1",pcb:{x,y,rotation:0}});
+  const footprints={parts:{C1:{pads:[{pin:"1",x:0,y:0}]}}};
+  const pin=ref=>({ref,pin:"1"});
+  const via=(x,y,toLayer)=>({x,y,via:{diameter:.8,drill:.4,toLayer}});
+  const route=(id,net,from,to,waypoints)=>({id,net,from:pin(from),to:pin(to),width:.2,waypoints});
+  const project={schemaVersion:2,board:{width:20,height:20,copperLayerCount:4},components:[
+    component("A",-5,0),component("B",5,0),component("C",0,-5),component("D",0,5)
+  ],routes:[route("T1","A","A","B",[via(-3,0,"inner1"),via(3,0,"top")]),
+    route("T2","B","C","D",[via(0,-3,"inner1"),via(0,3,"top")])]};
+  const before=JSON.stringify(project);
+  const scan=()=>inspectDraftClearance(project,footprints,.2);
+  const crossing=scan();
+  assert.equal(crossing.complete,true);
+  assert.equal(crossing.totalFindings,1);
+  assert.equal(crossing.findings[0].layer,"inner1");
+  assert.equal(crossing.findings[0].kind,"overlap");
+  assert.equal(crossing.orderReady,false);
+  assert.equal(JSON.stringify(project),before);
+  project.routes[1].waypoints[0].via.toLayer="inner2";
+  assert.equal(scan().totalFindings,0);
+  // Through-via on the other route's inner1 track, despite destination inner2.
+  project.routes[1].waypoints[0].y=0;
+  const collision=scan();
+  assert.ok(collision.findings.some(f=>f.layer==="inner1"&&[f.a,f.b].includes("T2:V1")));
+  project.routes[1].net="A";
+  assert.equal(scan().totalFindings,0);
+  project.routes[1].from=pin("missing");
+  assert.equal(scan().complete,false);
+  assert.equal(scan().unavailable.length,1);
+  const shape=layer=>({id:"X",net:"A",layer,a:{x:0,y:0},b:{x:1,y:0},radius:.1});
+  for(const layer of ["top","inner1","inner2","bottom"])
+    assert.equal(scanCopperClearance([shape(layer)],.2,{copperLayerCount:4}).complete,true);
+  assert.throws(()=>scanCopperClearance([shape("inner1")]),/Invalid draft copper primitive/);
+  assert.throws(()=>scanCopperClearance([],.2,{copperLayerCount:3}),/Invalid draft copper stack/);
+  assert.throws(()=>scanCopperClearance([shape("bogus")],.2,{copperLayerCount:4}),/Invalid draft copper primitive/);
+  assert.equal(scanCopperClearance([shape("inner1")],.2,{copperLayerCount:4,maxItems:0}).complete,false);
+});

@@ -4,6 +4,7 @@ import {validateProject,designPartSpec} from "./project-model.js";
 import {createFourLayerProject,upgradeFourLayerProject,editFourLayerProject,transactFourLayerProject,nativeFourLayerReview} from "./native-four-layer.js";
 import {routeCopper,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
 import {referenceReviewRules} from "./reference-review-board.js";
+import {inspectDraftClearance} from "./copper-clearance.js";
 import {createNativeDraftStore} from "./native-draft-storage.js";
 
 export function mountNativeRoutePanel(anchor,getSource,download){
@@ -149,6 +150,25 @@ export function mountNativeRoutePanel(anchor,getSource,download){
   dest.value="inner1";
   make("p","実パッドから開始、基板クリックで経由点、Shift+クリックまたはビア指定で選択層へ移動します。表面に戻り同じネットの実パッドで確定。Escで取消、Backspaceで前の点へ。橙/緑/紫/青は各銅箔層。",controls);
   const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.id="native-four-layer-pcb";svg.setAttribute("tabindex","0");svg.setAttribute("aria-label","ネイティブ4層PCB");svg.style.width="100%";svg.style.height="280px";controls.append(svg);
+  make("h3","4層配線の簡易クリアランス確認",controls);
+  const clearance=input("異ネット銅箔間隔 mm","native-four-layer-clearance","number",".2","0","5");
+  const clearanceStatus=make("p","未確認",controls);
+  clearanceStatus.id="native-four-layer-clearance-status";clearanceStatus.setAttribute("role","status");
+  const clearanceList=make("div","",controls);
+  function resetClearance(){clearanceStatus.textContent="未確認";clearanceList.replaceChildren()}
+  clearance.oninput=resetClearance;
+  const layerNames={top:"F.Cu",inner1:"In1.Cu",inner2:"In2.Cu",bottom:"B.Cu"};
+  button("native-four-layer-check-clearance","4層の配線・ビア間隔を確認",()=>{
+    resetClearance();
+    try{
+      const result=inspectDraftClearance(project,footprints,clearance.valueAsNumber);
+      clearanceStatus.textContent=(result.complete?"確認完了":"確認不完全")+": "+result.totalFindings+" 件（異ネット配線・ビアのみ、製造未承認）";
+      for(const f of result.findings.slice(0,12))make("p",layerNames[f.layer]+" / "+f.a+" ("+f.netA+") — "+f.b+" ("+f.netB+") / "+f.gapMm.toFixed(3)+" mm",clearanceList);
+      if(result.totalFindings>12)make("p","先頭12件のみ表示",clearanceList);
+      if(!result.complete)make("p",result.reason??("未確認配線 "+result.unavailable.length+" 件"),clearanceList);
+    }catch(e){clearanceStatus.textContent="確認不可: "+e.message}
+  },controls);
+  make("p","貫通ビアは全4層で確認します。パッド、穴、基板外形、銅箔ゾーン、接続性は対象外です。独立DRCの代替ではありません。",controls);
   const routes=make("div","",controls);routes.id="native-four-layer-routes";
   const renderGraphic=attachGraphicEditor(svg,"pcb",change,say,{
     enabled:()=>Boolean(project)&&routingMode.checked,width:()=>width.valueAsNumber,viaEnabled:()=>via.checked,
@@ -156,7 +176,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
     clearVia:()=>{via.checked=false},commit:edit=>change(edit)
   });
   function render(){
-    controls.hidden=false;
+    controls.hidden=false;resetClearance();
     projectName.value=project.name;boardWidth.value=String(project.board.width);boardHeight.value=String(project.board.height);
     const networks=project.nets.map(n=>[n.name,n.name]);
     choices(net,networks);choices(mergeTarget,networks);
