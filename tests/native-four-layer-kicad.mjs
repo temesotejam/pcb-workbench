@@ -72,15 +72,24 @@ try{
     const bad=structuredClone(response);bad.project.routes.pop();
     assert.throws(()=>inspectNativeRouteCandidate(p,bad,digest,catalog,read(fp)));
     const partial=structuredClone(checked.project);partial.routes.pop();
-    assert.throws(()=>invoke(JSON.stringify(partial)));
-    const routed=join(dir,label+".json"),out=join(dir,label),drc=join(out,"drc.json");
-    writeFileSync(routed,JSON.stringify(checked.project));
+    const partialSource=JSON.stringify(partial),partialDigest=createHash("sha256").update(partialSource).digest("hex");
+    const partialResponse=invoke(partialSource),completed=inspectNativeRouteCandidate(partial,partialResponse,partialDigest,catalog,read(fp));
+    assert.equal(completed.geometry.length,1);
+    assert.deepEqual(completed.project.routes.slice(0,partial.routes.length),partial.routes);
+    assert.equal(JSON.stringify(partial),partialSource);
+    assert.throws(()=>invoke(JSON.stringify(completed.project)));
+    const altered=structuredClone(partialResponse);altered.project.routes[0].width+=.1;
+    assert.throws(()=>inspectNativeRouteCandidate(partial,altered,partialDigest,catalog,read(fp)));
+    for(const [suffix,design] of [["",checked.project],["-completed",completed.project]]){
+    const routed=join(dir,label+suffix+".json"),out=join(dir,label+suffix),drc=join(out,"drc.json");
+    writeFileSync(routed,JSON.stringify(design));
     const m=JSON.parse(execFileSync("node",["scripts/workspace-native-four-layer-export.mjs","dist/catalog.json",routed,out,fp],{encoding:"utf8",timeout:60000}));
     assert.equal(m.orderReady,false);
     execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o",drc,join(out,"reference-4layer.kicad_pcb")],{timeout:60000});
     const report=read(drc);
     assert.equal(report.unconnected_items.length,0,label);
     assert.deepEqual(report.violations.filter(v=>physical.has(v.type)),[],label);
+    }
   }
   for(const [label,source] of [["rr",fixture],["rc",read("projects/native-rc-manual/native.json")],["rr-bottom",fixture]]){
     const p=upgradeFourLayerProject(source,catalog);
