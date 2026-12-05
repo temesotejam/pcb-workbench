@@ -56,7 +56,7 @@ def check_drc(report):
             raise ValueError("Blocking independent DRC finding")
 
 
-def plot_reference(source, output):
+def plot_reference(source, output, *, zones=False):
     source, output = Path(source), Path(output)
     if output.exists() or output.is_symlink():
         raise ValueError("Refusing existing review output")
@@ -69,7 +69,12 @@ def plot_reference(source, output):
         raise ValueError("Invalid reference input file")
     before = {p.name: sha(p) for p in inputs}
     manifest = json.loads(manifest_path.read_text(encoding="utf8"))
-    vias = validate_manifest(manifest)
+    if zones:
+        if manifest.get("format") != "pcbwb-native-four-layer-zone-fill-input":
+            raise ValueError("Explicit zone-fill input required")
+        vias = validate_manifest(dict(manifest, format="pcbwb-native-four-layer-review-export"))
+    else:
+        vias = validate_manifest(manifest)
     if before[board.name] != manifest.get("boardSha256") or before[rules.name] != manifest.get("rulesSha256"):
         raise ValueError("Reference input hash mismatch")
     with TemporaryDirectory(prefix=".four-layer-plot-", dir=output.parent) as tmp:
@@ -82,6 +87,23 @@ def plot_reference(source, output):
         shutil.copyfile(rules, work / rules.name)
         if sha(copied) != before[board.name] or sha(work / rules.name) != before[rules.name]:
             raise ValueError("Reference inputs changed during copy")
+        plot_board_hash = before[board.name]
+        if zones:
+            # Local import: fill_reference also uses this module's DRC gate.
+            from .native_zone_fill import fill_reference
+            filled = tmp / "filled"
+            fill_report = fill_reference(source, filled)
+            if (fill_report["inputSha256"] != before or fill_report["orderReady"] is not False
+                    or fill_report["filledBoardSha256"] != sha(filled / board.name)
+                    or fill_report["drcSha256"] != sha(filled / "drc.json")):
+                raise ValueError("Zone-fill result hash mismatch")
+            shutil.copyfile(filled / board.name, copied)
+            plot_board_hash = fill_report["filledBoardSha256"]
+            if sha(copied) != plot_board_hash:
+                raise ValueError("Filled board changed during copy")
+            shutil.copyfile(copied, stage / "filled-4layer.kicad_pcb")
+            shutil.copyfile(filled / "zone-fill-review.json", stage / "zone-fill-review.json")
+            shutil.copyfile(filled / "drc.json", stage / "zone-fill-drc.json")
         drc = stage / "drc.json"
         plot = stage / "plots"
         plot.mkdir()
@@ -99,10 +121,26 @@ def plot_reference(source, output):
             raise ValueError("Invalid four-layer plot file")
         layers = audit_four_layer_review_plots(paths, front_paste=True, solder_mask=True, silkscreen=True)
         drills = audit_manual_via_drills(paths, vias, copper_layers=4)
-        board_text = copied.read_text(encoding='utf8')
-        inner_copper = audit_inner_copper(board_text, plot, layers)
-        bottom_copper = audit_bottom_copper(board_text, plot, layers)
-        top_copper = audit_top_copper(board_text, (plot / layers['F.Cu']['file']).read_text(encoding='ascii'))
+        board_text = board.read_text(encoding='utf8') if zones else copied.read_text(encoding='utf8')
+        if zones:
+            from .zone_gerber_audit import audit_zone_layer
+            filled_text = copied.read_text(encoding='utf8')
+            zone_copper = {layer: audit_zone_layer(board_text, filled_text,
+                (plot / layers[layer]['file']).read_text(encoding='ascii'), layer)
+                for layer in LAYERS}
+            for layer, parity in zone_copper.items():
+                if (parity["regions"] != sum(z["filledPolygons"] for z in fill_report["zoneParity"] if z["layer"] == layer)
+                        or parity["viaFlashes"] != drills["platedViaHoles"]):
+                    raise ValueError("Zone region or via count mismatch")
+            def basic(layer):
+                return {k: zone_copper[layer][k] for k in ("tracks", "viaFlashes")}
+            inner_copper = {layer: basic(layer) for layer in LAYERS[1:3]}
+            bottom_copper = basic("B.Cu")
+            top_copper = dict(basic("F.Cu"), padFlashes=zone_copper["F.Cu"]["padFlashes"])
+        else:
+            inner_copper = audit_inner_copper(board_text, plot, layers)
+            bottom_copper = audit_bottom_copper(board_text, plot, layers)
+            top_copper = audit_top_copper(board_text, (plot / layers['F.Cu']['file']).read_text(encoding='ascii'))
         paste = audit_front_paste(board_text, (plot / layers['F.Paste']['file']).read_text(encoding='ascii'))
         if paste['padFlashes'] != top_copper['padFlashes']:
             raise ValueError("Front paste and copper pad count mismatch")
@@ -114,7 +152,7 @@ def plot_reference(source, output):
         silk = {side: audit_silkscreen(board_text, (plot / layers[layer]['file']).read_text(encoding='ascii'), side=side)
                 for side, layer in (("Top", "F.SilkS"), ("Bot", "B.SilkS"))}
         outline = audit_rectangular_outline(board_text, (plot / layers['Edge.Cuts']['file']).read_text(encoding='ascii'))
-        if (sha(copied) != before[board.name] or sha(work / rules.name) != before[rules.name]
+        if (sha(copied) != plot_board_hash or sha(work / rules.name) != before[rules.name]
                 or any(sha(p) != before[p.name] for p in inputs)):
             raise ValueError("Reference inputs changed during plotting")
         report = {"scope": "four-layer copper, through-via, zero-margin front paste, tented mask and legend stroke review only",
@@ -124,6 +162,14 @@ def plot_reference(source, output):
                   "topCopperParity": top_copper, "frontPasteParity": paste, "solderMaskParity": masks, "silkscreenParity": silk,
                   "files": {p.name: sha(p) for p in paths},
                   "assemblyVerified": False, "stackupQualified": False, "orderReady": False}
+        if zones:
+            zone_files = {name: sha(stage / name) for name in ("filled-4layer.kicad_pcb", "zone-fill-review.json", "zone-fill-drc.json")}
+            if (zone_files["filled-4layer.kicad_pcb"] != plot_board_hash
+                    or zone_files["zone-fill-drc.json"] != fill_report["drcSha256"]):
+                raise ValueError("Zone review artifact hash mismatch")
+            report.update({"scope": report["scope"] + "; bounded filled zone contour review",
+                           "zoneCopperParity": zone_copper, "zoneFiles": zone_files,
+                           "zoneParity": fill_report["zoneParity"]})
         (stage / "manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")
         (stage / "DO_NOT_ORDER.txt").write_text("REVIEW ONLY. No stackup, ERC, mask process, stencil/process, silk process or assembly approval.\n", encoding="utf8")
         if output.exists() or output.is_symlink():
@@ -133,6 +179,10 @@ def plot_reference(source, output):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit("Usage: python3 -m scripts.native_four_layer_plot REFERENCE_DIR NEW_OUTPUT_DIR")
-    print(json.dumps(plot_reference(sys.argv[1], sys.argv[2]), indent=2))
+    args = sys.argv[1:]
+    zones = args[:1] == ["--zones"]
+    if zones:
+        args = args[1:]
+    if len(args) != 2:
+        sys.exit("Usage: python3 -m scripts.native_four_layer_plot [--zones] REFERENCE_DIR NEW_OUTPUT_DIR")
+    print(json.dumps(plot_reference(*args, zones=zones), indent=2))
