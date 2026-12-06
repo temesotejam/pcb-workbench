@@ -1623,6 +1623,38 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 model = json.loads(raw)
                 assert model["components"][1]["pcb"]["side"] == "bottom"
                 assert len(model["routes"]) == 1
+                # Static Pages must not pretend that a hosted engine is available.
+                side("review").click()
+                expect(side("review-status")).to_contain_text("サービス未接続")
+                # Mock transport only; actual independent DRC is covered by manufacturing CI.
+                import hashlib, io, zipfile
+                review_state = {"valid": False}
+                endpoint = "**/api/detached-side-plots"
+                def review_response(route):
+                    if route.request.method == "GET":
+                        route.fulfill(json={"service":"pcbwb-detached-side-plots-v1",
+                                           "orderReady":False,"copperLayers":4,"assemblyVerified":False})
+                        return
+                    source = route.request.post_data_buffer
+                    assert json.loads(source) == model
+                    buffer = io.BytesIO()
+                    with zipfile.ZipFile(buffer, "w") as archive:
+                        archive.writestr("source-project.json", source)
+                    body = buffer.getvalue()
+                    route.fulfill(body=body, content_type="application/zip", headers={
+                        "X-PCBWB-Source-SHA256":hashlib.sha256(source).hexdigest(),
+                        "X-PCBWB-Bundle-SHA256":hashlib.sha256(body).hexdigest() if review_state["valid"] else "0"*64})
+                side_page.route(endpoint, review_response)
+                side("review").click()
+                expect(side("review-status")).to_contain_text("内容が一致しません")
+                review_state["valid"] = True
+                with side_page.expect_download() as review_download:
+                    side("review").click()
+                assert review_download.value.suggested_filename == "PCBWB-DETACHED-SIDE-DO-NOT-ORDER.zip"
+                with zipfile.ZipFile(review_download.value.path()) as archive:
+                    assert json.loads(archive.read("source-project.json")) == model
+                expect(side("review-status")).to_contain_text("発注不可")
+                side_page.unroute(endpoint, review_response)
                 side("file").set_input_files({"name": "side.json", "mimeType": "application/json", "buffer": raw})
                 side("load").click()
                 expect(side("status")).to_contain_text("設計を表示しました")
