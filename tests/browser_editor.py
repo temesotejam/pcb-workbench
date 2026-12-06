@@ -1557,11 +1557,34 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             expect(side_page.locator("#side-controls")).to_be_visible()
             def side(id):
                 return side_page.locator("#side-" + id)
+            def drag_pad(pad, dx, dy, *, preview=True, cancel=False):
+                pad.scroll_into_view_if_needed()
+                points = pad.evaluate("""(el, d) => {
+                    const x = Number(el.dataset.x), y = Number(el.dataset.y);
+                    const matrix = el.ownerSVGElement.getScreenCTM();
+                    const a = new DOMPoint(x, -y).matrixTransform(matrix);
+                    const b = new DOMPoint(x + d[0], -y - d[1]).matrixTransform(matrix);
+                    return [a.x, a.y, b.x, b.y];
+                }""", [dx, dy])
+                original = (pad.get_attribute("data-x"), pad.get_attribute("data-y"))
+                mouse = side_page.mouse
+                mouse.move(points[0], points[1])
+                mouse.down()
+                mouse.move(points[2], points[3], steps=5)
+                if preview:
+                    expect(side("pcb").locator("[data-drag-preview]")).to_have_count(2)
+                assert (pad.get_attribute("data-x"), pad.get_attribute("data-y")) == original
+                if cancel:
+                    side_page.keyboard.press("Escape")
+                mouse.up()
+                expect(side("pcb").locator("[data-drag-preview]")).to_have_count(0)
             for lcsc, ref in [("C17414", "R2"), ("C14663", "C1")]:
                 side("new").click()
                 expect(side("waypoints")).to_have_value("")
                 expect(side("track-width")).to_have_value("0.25")
                 expect(side("gesture")).to_have_value("none")
+                expect(side("undo")).to_be_disabled()
+                expect(side("redo")).to_be_disabled()
                 for part in ["C17414", lcsc]:
                     side("part").select_option(part)
                     side("add").click()
@@ -1581,6 +1604,43 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(p).to_have_attribute("data-layer", "bottom")
                 assert abs(float(p.get_attribute("data-x")) - top_x) < 1e-8
                 assert abs(float(p.get_attribute("data-y")) + top_y) < 1e-8
+                # Drag both sides using real pointer events. Preserve offset, angle and side.
+                side("gesture").select_option("drag")
+                original = (float(p.get_attribute("data-x")), float(p.get_attribute("data-y")))
+                drag_pad(p, .5, .75)
+                expect(side("x")).to_have_value("4.5")
+                expect(side("y")).to_have_value("0.75")
+                expect(side("angle")).to_have_value("90")
+                expect(side("placement")).to_have_value("bottom")
+                assert abs(float(p.get_attribute("data-x")) - original[0] - .5) < 1e-8
+                assert abs(float(p.get_attribute("data-y")) - original[1] - .75) < 1e-8
+                side("undo").click()
+                expect(side("x")).to_have_value("4")
+                expect(side("y")).to_have_value("0")
+                expect(side("redo")).to_be_enabled()
+                side("redo").click()
+                expect(side("x")).to_have_value("4.5")
+                expect(side("y")).to_have_value("0.75")
+                expect(side("redo")).to_be_disabled()
+                side("gesture").select_option("drag")
+                drag_pad(p, -.5, -.75)
+                expect(side("x")).to_have_value("4")
+                expect(side("y")).to_have_value("0")
+                drag_pad(p, .5, .5, cancel=True)
+                expect(side("x")).to_have_value("4")
+                expect(side("y")).to_have_value("0")
+                drag_pad(p, 12, 0, preview=False)
+                expect(side("status")).to_contain_text("拒否")
+                expect(side("x")).to_have_value("4")
+                r1_pad = side("pcb").locator('[data-pad="R1:1"]')
+                drag_pad(r1_pad, 0, -.5)
+                expect(side("ref")).to_have_value("R1")
+                expect(side("x")).to_have_value("-4")
+                expect(side("y")).to_have_value("-0.5")
+                expect(side("placement")).to_have_value("top")
+                drag_pad(r1_pad, 0, .5)
+                expect(side("y")).to_have_value("0")
+                side("ref").select_option(ref)
                 side("gesture").select_option("from")
                 side("pcb").locator('[data-pad="R1:1"]').click()
                 expect(side("from")).to_have_value("R1:1")
@@ -1611,9 +1671,26 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(side("pcb").locator('[data-route][data-layer="top"]')).to_have_count(1)
                 expect(side("pcb").locator('[data-route][data-layer="bottom"]')).to_have_count(1)
                 expect(side("pcb").locator("[data-via]")).to_have_count(1)
+                side("undo").click()
+                expect(side("pcb").locator("[data-route]")).to_have_count(0)
+                expect(side("pcb").locator("[data-via]")).to_have_count(0)
+                expect(side("waypoints")).to_have_value("")
+                # Rejected cross-side edit must preserve redo history.
+                side("route").click()
+                expect(side("status")).to_contain_text("拒否")
+                expect(side("redo")).to_be_enabled()
+                side("redo").click()
+                expect(side("pcb").locator("[data-route]")).to_have_count(2)
+                expect(side("pcb").locator("[data-via]")).to_have_count(1)
                 side("layer").select_option("bottom")
                 expect(side("pcb").locator('[data-pad][data-layer="top"]')).to_have_count(0)
                 expect(side("pcb").locator('[data-pad][data-layer="bottom"]')).to_have_count(2)
+                side("gesture").select_option("drag")
+                drag_pad(p, .5, .5, preview=False)
+                expect(side("status")).to_contain_text("Delete attached routes")
+                expect(side("x")).to_have_value("4")
+                expect(side("pcb").locator('[data-route][data-layer="bottom"]')).to_have_count(1)
+                side("gesture").select_option("none")
                 side("placement").select_option("top")
                 side("place").click()
                 expect(side("status")).to_contain_text("Delete attached routes")
@@ -1658,6 +1735,8 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 side("file").set_input_files({"name": "side.json", "mimeType": "application/json", "buffer": raw})
                 side("load").click()
                 expect(side("status")).to_contain_text("設計を表示しました")
+                expect(side("undo")).to_be_disabled()
+                expect(side("redo")).to_be_disabled()
                 expect(p).to_have_attribute("data-layer", "bottom")
                 expect(side("waypoints")).to_have_value("")
                 expect(side("gesture")).to_have_value("none")
