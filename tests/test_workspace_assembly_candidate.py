@@ -2,7 +2,7 @@ import copy
 import csv
 import io
 import unittest
-from scripts.workspace_assembly_candidate import candidate, detached_template, BOM, BOM_HEADER
+from scripts.workspace_assembly_candidate import candidate, detached_template, catalog_template, BOM, BOM_HEADER
 from scripts.workspace_assembly_position import HEADER, PLACEMENT, digest
 
 REV = 'a' * 64
@@ -194,3 +194,66 @@ class DetachedCandidateTest(CandidateTest):
         self.anchor['placements'].append(self.anchor['placements'][0])
         with self.assertRaises(ValueError):
             detached_template(self.anchor, self.manifest, self.bom, self.pos)
+
+    def evidence_catalog(self):
+        self.anchor['footprintsSha256'] = 'd' * 64
+        entries = {}
+        for row in self.evidence['placements']:
+            entry = {k: v for k, v in row.items() if k != 'ref'}
+            entries[tuple(entry[k] for k in ('lcsc', 'manufacturerPart', 'package', 'side'))] = entry
+        return dict(format='pcbwb-detached-assembly-evidence-catalog', version=1,
+                    footprintsSha256='d' * 64, entries=list(entries.values()))
+
+    def fill_catalog(self, catalog):
+        return catalog_template(self.anchor, self.manifest, self.bom, self.pos, catalog)
+
+    def test_catalog_reuses_evidence_across_references(self):
+        catalog = self.evidence_catalog()
+        before = copy.deepcopy((catalog, self.anchor, self.manifest))
+        filled = self.fill_catalog(catalog)
+        self.assertEqual(candidate(self.anchor, self.manifest, self.bom, self.pos, filled,
+                                   detached=True), self.check())
+        self.assertEqual((catalog, self.anchor, self.manifest), before)
+
+    def test_catalog_partial_keeps_missing_and_other_side_null(self):
+        catalog = self.evidence_catalog()
+        catalog['entries'] = [row for row in catalog['entries'] if row['side'] == 'Top']
+        filled = self.fill_catalog(catalog)
+        for row in filled['placements']:
+            if row['side'] == 'Bottom':
+                self.assertIsNone(row['angleOffsetDeg'])
+                self.assertIsNone(row['datumSource'])
+            else:
+                self.assertEqual(row['angleOffsetDeg'], -90)
+        with self.assertRaises(ValueError):
+            candidate(self.anchor, self.manifest, self.bom, self.pos, filled, detached=True)
+
+    def test_catalog_rejects_stale_duplicate_and_invalid_entries(self):
+        catalog = self.evidence_catalog()
+        for key, value in [('footprintsSha256', 'e'*64), ('version', True), ('format', 'wrong')]:
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    self.fill_catalog({**catalog, key: value})
+        with self.assertRaises(ValueError):
+            self.fill_catalog({**catalog, 'entries': catalog['entries'] + catalog['entries'][:1]})
+        for key, value in [('offsetXmm', True), ('angleOffsetDeg', float('inf')),
+                           ('datumSource', ''), ('side', 'bottom'), ('lcsc', 'C0')]:
+            with self.subTest(key=key):
+                bad = copy.deepcopy(catalog)
+                bad['entries'][0][key] = value
+                with self.assertRaises(ValueError):
+                    self.fill_catalog(bad)
+
+    def test_catalog_no_fuzzy_identity_match(self):
+        catalog = self.evidence_catalog()
+        for key in ('manufacturerPart', 'package', 'lcsc'):
+            with self.subTest(key=key):
+                bad = copy.deepcopy(catalog)
+                row = bad['entries'][0]
+                original = dict(row)
+                row[key] = 'C999999' if key == 'lcsc' else 'unmatched'
+                filled = self.fill_catalog(bad)
+                unmatched = [r for r in filled['placements']
+                             if all(r[k] == original[k] for k in ('lcsc','manufacturerPart','package','side'))]
+                self.assertTrue(unmatched)
+                self.assertTrue(all(r['offsetXmm'] is None for r in unmatched))
