@@ -306,6 +306,29 @@ print(json.dumps(result))
       assert.equal(provenance.reviewManifestSha256,createHash("sha256").update(readFileSync(join(modelReview,"manifest.json"))).digest("hex"));
       assert.deepEqual(read(join(modelReview,"manifest.json")).stackParity,stack.full);
       assert.throws(()=>execFileSync("node",modelArgs,{stdio:"pipe",timeout:200000}));
+      // Independent KiCad POS, not a centroid or JLCPCB orientation qualification.
+      const auditPositions=()=>JSON.parse(execFileSync("node",["scripts/detached-assembly-audit.mjs",modelReview],{encoding:"utf8",timeout:100000}));
+      const positionAudit=auditPositions();
+      assert.equal(positionAudit.anchorParity,true);
+      assert.equal(positionAudit.modelAngleParity,true);
+      assert.equal(positionAudit.assemblyVerified,false);
+      assert.equal(positionAudit.orderReady,false);
+      assert.equal(positionAudit.revisionSha256,provenance.inputs["model.json"]);
+      assert.equal(positionAudit.boardSha256,boardHash);
+      assert.equal(positionAudit.placements.length,p.components.length);
+      for(const a of positionAudit.placements){
+        const c=p.components.find(c=>c.ref===a.ref);
+        assert.equal(a.side,c.pcb.side==="bottom"?"Bottom":"Top");
+        assert.equal(a.modelRotationDeg,c.pcb.rotation);
+        assert.equal(a.kiCadXmm,100+c.pcb.x);
+        assert.equal(a.kiCadYmm,c.pcb.y-100);
+      }
+      if(mode==="mixed"){
+        const modelPath=join(modelReview,"model.json"),original=readFileSync(modelPath);
+        writeFileSync(modelPath,Buffer.concat([original,Buffer.from(" ")]));
+        assert.throws(auditPositions,/Detached input hash mismatch/);
+        writeFileSync(modelPath,original);
+      }
       // Real HTTP path: registered RR/RC mixed-side boards, same origin and raw input binding.
       if(mode==="mixed"){
         execFileSync("python3",["-c",`import hashlib,io,json,sys,threading,zipfile
