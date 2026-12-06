@@ -1559,6 +1559,9 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 return side_page.locator("#side-" + id)
             for lcsc, ref in [("C17414", "R2"), ("C14663", "C1")]:
                 side("new").click()
+                expect(side("waypoints")).to_have_value("")
+                expect(side("track-width")).to_have_value("0.25")
+                expect(side("gesture")).to_have_value("none")
                 for part in ["C17414", lcsc]:
                     side("part").select_option(part)
                     side("add").click()
@@ -1578,11 +1581,20 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(p).to_have_attribute("data-layer", "bottom")
                 assert abs(float(p.get_attribute("data-x")) - top_x) < 1e-8
                 assert abs(float(p.get_attribute("data-y")) + top_y) < 1e-8
-                side("from").select_option("R1:1")
-                side("to").select_option(ref + ":1")
+                side("gesture").select_option("from")
+                side("pcb").locator('[data-pad="R1:1"]').click()
+                expect(side("from")).to_have_value("R1:1")
+                side("gesture").select_option("to")
+                p.click()
+                expect(side("to")).to_have_value(ref + ":1")
                 side("connect").click()
                 side("route").click()
                 expect(side("status")).to_contain_text("拒否")
+                side("gesture").select_option("waypoint")
+                side("pcb").click()
+                expect(side("waypoints")).to_have_value("0,0")
+                side("clear-waypoints").click()
+                expect(side("waypoints")).to_have_value("")
                 side("waypoints").fill("0,0,0.6,0.3,bottom")
                 side("route").click()
                 expect(side("pcb").locator('[data-route][data-layer="top"]')).to_have_count(1)
@@ -1604,9 +1616,14 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 side("load").click()
                 expect(side("status")).to_contain_text("設計を表示しました")
                 expect(p).to_have_attribute("data-layer", "bottom")
+                expect(side("waypoints")).to_have_value("")
+                expect(side("gesture")).to_have_value("none")
                 side("delete-route").click()
                 expect(side("pcb").locator("[data-route]")).to_have_count(0)
                 side("layer").select_option("all")
+                side("waypoints").fill("0,0,0.6,0.3,bottom")
+                side("track-width").fill("0.4")
+                side("gesture").select_option("waypoint")
             side_page.close()
             assert saved() == legacy_saved
             assert page.evaluate("(k) => JSON.parse(localStorage.getItem(k)).name", draft_key) == "Second tab winner"
