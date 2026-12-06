@@ -66,7 +66,7 @@ export function routeCopper(project,footprints,route,{allowBottom=false}={}){
 
 // A partial draft may end on bottom; the cursor is not a committed via.
 export function routeDraftCopper(draft,cursor){
-  return copperPath([draft.start,...draft.waypoints,...(cursor?[{x:cursor.x,y:cursor.y}]:[])],draft.width,draft.fourLayer===true);
+  return copperPath([draft.start,...draft.waypoints,...(cursor?[{x:cursor.x,y:cursor.y}]:[])],draft.width,draft.fourLayer===true,draft.startLayer??"top");
 }
 
 export function parseWaypoints(value){
