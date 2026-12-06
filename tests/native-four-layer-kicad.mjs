@@ -5,6 +5,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
+import {validateProject,validateDetachedSideProject} from "../site/project-model.js";
 import {inspectNativeRouteCandidate} from "../site/native-route-candidate.js";
 import {upgradeFourLayerProject,editFourLayerProject} from "../site/native-four-layer.js";
 import {serializeSideAwareReferenceBoard,serializeReferenceBoard,referenceReviewRules} from "../site/reference-review-board.js";
@@ -251,6 +252,8 @@ print(json.dumps(result))
         assert.equal(createHash("sha256").update(readFileSync(join(review,"plots",name))).digest("hex"),digest);
       assert.ok(existsSync(join(review,"DO_NOT_ORDER.txt")));
       // End-to-end native model -> registered footprints -> independent review.
+      assert.equal(validateDetachedSideProject(p,catalog),p);
+      assert.throws(()=>validateProject(p,catalog,true),/component side/);
       const model=board+"-model.json",modelReview=board+"-model-review";
       writeFileSync(model,JSON.stringify(p));
       const modelArgs=["scripts/detached-model-review.mjs","dist/catalog.json",model,fp,modelReview];
@@ -259,6 +262,7 @@ print(json.dumps(result))
       assert.equal(provenance.orderReady,false);
       assert.equal(provenance.sourceModelParityVerified,false);
       assert.deepEqual(read(join(modelReview,"model.json")),p);
+      assert.equal(provenance.inputs["reference-4layer.kicad_pcb"],boardHash);
       assert.deepEqual(read(model),p);
       for(const [name,digest] of Object.entries(provenance.inputs))
         assert.equal(createHash("sha256").update(readFileSync(join(modelReview,name))).digest("hex"),digest);
