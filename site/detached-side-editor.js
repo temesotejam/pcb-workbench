@@ -86,6 +86,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   function install(next,changed,{resetRouteDraft=false}={}){
     const g=detachedSideGeometry(next,catalog,footprints);
     project=next;dirty=changed;epoch++;
+    $("review-status").textContent="";
     if(resetRouteDraft){$("waypoints").value="";$("track-width").value="0.25";$("layer").value="all";$("gesture").value="none";$("via-diameter").value="0.6";$("via-drill").value="0.3";$("via-layer").value="bottom";}
     render(g);say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
   }
