@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from http.server import HTTPServer
 import zipfile
-from scripts.manufacturing_server import API, REFERENCE_API, PLOT_API, NATIVE_ROUTE_API, native_four_layer_route, PLOT_FILENAME, reference_drc, reference_plots, FILES, Rejected, audit_gerber_archive, audit_assembly_delivery, stage_diagnostic, bundle, manufacturing_input, manufacture, make_handler, hosted_password, BoundedHTTPServer
+from scripts.manufacturing_server import API, REFERENCE_API, PLOT_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, detached_four_layer_route, native_four_layer_route, PLOT_FILENAME, reference_drc, reference_plots, FILES, Rejected, audit_gerber_archive, audit_assembly_delivery, stage_diagnostic, bundle, manufacturing_input, manufacture, make_handler, hosted_password, BoundedHTTPServer
 
 
 def gerber_zip(entries):
@@ -428,7 +428,7 @@ class ManufacturingServerTests(unittest.TestCase):
             with BoundedHTTPServer(("127.0.0.1",0),make_handler("http://unused", directory)) as server:
                 origin = "http://127.0.0.1:" + str(server.server_port)
                 server.RequestHandlerClass = make_handler(origin,directory,lambda _: b"zip",
-                                                           password=password,reference_runner=reference,plot_runner=lambda _: b"plot", native_route_runner=lambda _: b'{"orderReady":false}')
+                                                           password=password,reference_runner=reference,plot_runner=lambda _: b"plot", native_route_runner=lambda _: b'{"orderReady":false}', detached_route_runner=lambda _: b'{"orderReady":false}')
                 thread = threading.Thread(target=server.serve_forever,daemon=True)
                 thread.start()
                 def post(path, sender=origin, credential=auth):
@@ -462,6 +462,16 @@ class ManufacturingServerTests(unittest.TestCase):
                         self.assertEqual(json.loads(post(NATIVE_ROUTE_API)),{"orderReady":False})
                         with self.assertRaises(Rejected):
                             native_four_layer_route(b'{}')
+                        for credential, sender, status in ((None,origin,401),(auth,"https://other.test",403)):
+                            with self.assertRaises(HTTPError) as error:
+                                post(DETACHED_ROUTE_API,sender,credential)
+                            self.assertEqual(error.exception.code,status)
+                        with urlopen(Request(origin+DETACHED_ROUTE_API,headers={"Authorization":auth})) as response:
+                            self.assertEqual(json.load(response),{"service":"pcbwb-detached-four-layer-route-v1","orderReady":False,"copperLayers":4,"zoneReservation":False})
+                        self.assertEqual(json.loads(post(DETACHED_ROUTE_API)),{"orderReady":False})
+                        for invalid in (b'{}',b'{"schemaVersion":2,"board":{"copperLayerCount":4},"zones":[{}]}'):
+                            with self.assertRaises(Rejected):
+                                detached_four_layer_route(invalid)
                         first = executor.submit(post,REFERENCE_API)
                         self.assertTrue(entered.wait(2))
                         with self.assertRaises(HTTPError) as error:
@@ -472,6 +482,9 @@ class ManufacturingServerTests(unittest.TestCase):
                         self.assertEqual(error.exception.code,503)
                         with self.assertRaises(HTTPError) as error:
                             post(NATIVE_ROUTE_API)
+                        self.assertEqual(error.exception.code,503)
+                        with self.assertRaises(HTTPError) as error:
+                            post(DETACHED_ROUTE_API)
                         self.assertEqual(error.exception.code,503)
                         release.set()
                         self.assertEqual(json.loads(first.result(timeout=3)),{"orderReady":False})
