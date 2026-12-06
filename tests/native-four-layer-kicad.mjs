@@ -95,6 +95,20 @@ print(json.dumps(results))
       });
       const before=JSON.stringify(p),pcb=serializeSideAwareReferenceBoard(p,parts);
       assert.equal(JSON.stringify(p),before);
+      for(const mutate of [
+        q=>q.routes[0].net=q.nets[1].name,
+        q=>q.routes[0].to.pin=q.routes[1].to.pin,
+        q=>q.routes[0].to=q.routes[0].from,
+        q=>q.routes.push(structuredClone(q.routes[0])),
+        q=>q.routes[0].width=-1,
+        q=>q.nets[1].pins.push(q.nets[0].pins[0]),
+        q=>q.components.push(structuredClone(q.components[0])),
+        q=>q.nets.push(structuredClone(q.nets[0])),
+        q=>q.nets[0].pins[0].pin="missing"
+      ]){
+        const invalid=structuredClone(p);mutate(invalid);
+        assert.throws(()=>serializeSideAwareReferenceBoard(invalid,parts),/side-aware/);
+      }
       assert.equal((pcb.match(/^\(via /gm)??[]).length,bothBottom?0:2);
       const board=join(dir,label+(bothBottom?"-bottom-bottom":"-top-bottom")+".kicad_pcb"),drc=board+".json";
       writeFileSync(board,pcb);
