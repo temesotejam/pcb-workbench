@@ -2,6 +2,8 @@ import {createProject,designPartSpec,canDraftRoute,validateDetachedSideProject,a
 import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
 import {routeCopper,routeEndpoint,appendRouteWaypoint,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
 
+import {inspectDetachedRouteCandidate} from "./native-route-candidate.js";
+
 const colors={top:"#cf732c",inner1:"#4ca47d",inner2:"#9c75da",bottom:"#548ae0"};
 export function detachedSideGeometry(project,catalog,footprints){
   validateDetachedSideProject(project,catalog);
@@ -118,7 +120,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     const g=detachedSideGeometry(next,catalog,footprints);
     history=nextHistory??detachedHistory(history,"reset",next);
     project=next;dirty=changed;epoch++;
-    $("review-status").textContent="";
+    $("review-status").textContent="";$("autoroute-status").textContent="";
     if(resetRouteDraft){$("waypoints").value="";$("track-width").value="0.25";$("layer").value="all";$("gesture").value="none";$("via-diameter").value="0.6";$("via-drill").value="0.3";$("via-layer").value="bottom";}
     svg.dataset.dragMode=$("gesture").value==="drag"?"true":"false";
     render(g);say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
@@ -195,6 +197,39 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
       status.textContent="検証付き参考ZIP取得（PCB DRC・11種Gerber・ドリル照合、BOM/CPL・ERCなし、発注不可）";
     }catch(e){if(current())status.textContent="取得不可: "+e.message}
     finally{if(!current())status.textContent="設計が変更されたため、以前の結果を破棄しました";button.disabled=false}
+  };
+  $("autoroute").onclick=async()=>{
+    const base=project,token=epoch,current=()=>token===epoch&&base===project;
+    const button=$("autoroute"),status=$("autoroute-status");
+    button.disabled=true;status.textContent="自動配線サービスを確認中…";
+    try{
+      if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
+      const source=new TextEncoder().encode(JSON.stringify(base));
+      if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",source)),b=>b.toString(16).padStart(2,"0")).join("");
+      const endpoint=new URL("/api/detached-four-layer-route",doc.defaultView.location.origin);
+      const options={cache:"no-store",redirect:"error",credentials:"same-origin"};
+      const read=async response=>{
+        if(!response.headers.get("content-type")?.includes("application/json")||!response.body)throw Error("自動配線サービス未接続（GitHub Pages単体では利用不可）");
+        const reader=response.body.getReader(),max=4*1024*1024;let size=0;const chunks=[];
+        try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Error("自動配線応答が大きすぎます")}chunks.push(value)}}finally{reader.releaseLock()}
+        const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length}
+        const data=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+        if(!response.ok)throw Error(data.error||("HTTP "+response.status));
+        return data;
+      };
+      const info=await read(await fetch(endpoint,options));
+      if(info.service!=="pcbwb-detached-four-layer-route-v1"||info.orderReady!==false||info.copperLayers!==4||info.zoneReservation!==false)throw Error("未対応の自動配線サービス");
+      if(!current())return;
+      status.textContent="未接続ネットを自動配線中…";
+      const report=await read(await fetch(endpoint,{...options,method:"POST",headers:{"Content-Type":"application/json"},body:source}));
+      if(!current())return;
+      const {project:next}=inspectDetachedRouteCandidate(base,report,digest,catalog,footprints);
+      if(!doc.defaultView.confirm("自動配線候補を反映しますか？ 独立DRCは未実施です。")){status.textContent="候補を破棄しました（設計未変更）";return}
+      install(next,true,{resetRouteDraft:true,nextHistory:detachedHistory(history,"edit",next)});
+      status.textContent="自動配線を反映しました（独立DRC未実施・発注不可）";
+    }catch(e){if(current())status.textContent="自動配線不可: "+e.message}
+    finally{if(!current()&&project===base)status.textContent="設計が変更されたため結果を破棄しました";button.disabled=false}
   };
   $("properties").onclick=()=>act(()=>edit([{type:"rename",name:$("name").value.trim()},{type:"board",width:$("width").valueAsNumber,height:$("height").valueAsNumber}]));
   $("add").onclick=()=>act(()=>edit({type:"add-component",lcsc:$("part").value}));
