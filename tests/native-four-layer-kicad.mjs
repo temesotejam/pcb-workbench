@@ -9,6 +9,7 @@ import {validateProject,validateDetachedSideProject,applyDetachedSideEdit,applyD
 import {inspectNativeRouteCandidate,inspectDetachedRouteCandidate} from "../site/native-route-candidate.js";
 import {upgradeFourLayerProject,editFourLayerProject} from "../site/native-four-layer.js";
 import {serializeSideAwareReferenceBoard,serializeReferenceBoard,referenceReviewRules} from "../site/reference-review-board.js";
+import {detachedAssemblyReviewTables} from "../site/assembly-review.js";
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const catalog=read("dist/catalog.json"),fp="dist/footprint-preview.json";
 const fixture=read("projects/native-resistors-vias/native.json");
@@ -78,6 +79,26 @@ for item in spec:
 print(json.dumps(results))
 `,plots],{input:JSON.stringify(expected),encoding:"utf8",timeout:60000}));
     assert.deepEqual(report,{TopCopper:2,TopPaste:2,TopSoldermask:2,BotCopper:2,BotPaste:2,BotSoldermask:2});
+  }
+  // Real POS with nonzero X, all four rotations on both sides, independently
+  // of routing/DRC (these are unconnected position-only fixtures).
+  for(const [label,source] of [["rr-pos",fixture],["rc-pos",read("projects/native-rc-manual/native.json")]]){
+    for(const rotation of [0,90,180,270]){
+      const project=upgradeFourLayerProject(source,catalog);
+      project.routes=[];
+      project.components.forEach((c,i)=>{c.pcb={x:i===0?-3:3,y:i===0?-4:4,rotation,side:i===0?"top":"bottom"}});
+      const raw=JSON.stringify(project),revision=createHash("sha256").update(raw).digest("hex");
+      const tables=detachedAssemblyReviewTables(project,catalog,revision);
+      const base=join(dir,label+"-"+rotation),board=base+".kicad_pcb",bom=base+"-parts.csv",placement=base+"-placement.csv";
+      writeFileSync(board,serializeSideAwareReferenceBoard(project,read(fp).parts));
+      writeFileSync(bom,tables.bom);writeFileSync(placement,tables.placement);
+      const result=JSON.parse(execFileSync("python3",["-m","scripts.workspace_assembly_position","--detached",board,bom,placement,revision,String(tables.count)],{encoding:"utf8",timeout:90000}));
+      assert.equal(result.placements.length,2);
+      assert.equal(result.modelAngleParity,true);
+      assert.equal(result.assemblyVerified,false);
+      assert.deepEqual(new Set(result.placements.map(a=>a.side)),new Set(["Top","Bottom"]));
+      assert.ok(result.placements.every(a=>a.modelRotationDeg===rotation));
+    }
   }
   // Detached connected boards: parallel RR/RC on opposite sides and on B.Cu.
   // Bottom 180-degree rotation after X reflection preserves left/right pin order.
