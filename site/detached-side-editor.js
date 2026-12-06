@@ -113,6 +113,46 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     // Download initiation is not proof of persistence; keep replacement warning.
     say("JSONダウンロードを開始しました。保存先を確認してください。");
   });
+  $("review").onclick=async()=>{
+    const base=project,token=epoch,current=()=>token===epoch&&base===project;
+    const status=$("review-status"),button=$("review");
+    button.disabled=true;status.textContent="参考ZIPサービスを確認中…";
+    try{
+      if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
+      const source=new TextEncoder().encode(JSON.stringify(base));
+      if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+      const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+      const sourceHash=await hash(source),endpoint=new URL("/api/detached-side-plots",doc.defaultView.location.origin);
+      const probe=await fetch(endpoint,{cache:"no-store",redirect:"error",credentials:"same-origin"});
+      if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("参考ZIPサービス未接続（GitHub Pages単体では利用不可）");
+      const info=await probe.json();
+      if(info.service!=="pcbwb-detached-side-plots-v1"||info.orderReady!==false||info.copperLayers!==4||info.assemblyVerified!==false)throw Error("未対応の両面4層サービス");
+      if(!current())return;
+      status.textContent="独立DRC・Gerber・ドリル照合中…";
+      const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error",credentials:"same-origin"});
+      const max=32*1024*1024,declared=response.headers.get("Content-Length");
+      if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max))throw Error("レスポンスサイズが不正です");
+      if(!response.body)throw Error("レスポンスがありません");
+      const reader=response.body.getReader(),chunks=[];let size=0;
+      try{
+        for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Error("レスポンスが大きすぎます")}chunks.push(value)}
+      }finally{reader.releaseLock()}
+      const bytes=new Uint8Array(size);let offset=0;
+      for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
+      if(!response.ok){
+        const err=response.headers.get("content-type")?.includes("application/json")&&size<=4096?JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)).error:null;
+        throw Error(err||("HTTP "+response.status));
+      }
+      if(!response.headers.get("content-type")?.startsWith("application/zip")||response.headers.get("X-PCBWB-Source-SHA256")!==sourceHash)throw Error("参考ZIPの入力照合に失敗しました");
+      const digest=response.headers.get("X-PCBWB-Bundle-SHA256");
+      if(!digest||!/^[0-9a-f]{64}$/.test(digest)||size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||await hash(bytes)!==digest)throw Error("参考ZIPの内容が一致しません");
+      if(!current())return;
+      const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=doc.createElement("a");
+      a.href=url;a.download="PCBWB-DETACHED-SIDE-DO-NOT-ORDER.zip";doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      status.textContent="検証付き参考ZIP取得（PCB DRC・11種Gerber・ドリル照合、BOM/CPL・ERCなし、発注不可）";
+    }catch(e){if(current())status.textContent="取得不可: "+e.message}
+    finally{if(!current())status.textContent="設計が変更されたため、以前の結果を破棄しました";button.disabled=false}
+  };
   $("properties").onclick=()=>act(()=>edit([{type:"rename",name:$("name").value.trim()},{type:"board",width:$("width").valueAsNumber,height:$("height").valueAsNumber}]));
   $("add").onclick=()=>act(()=>edit({type:"add-component",lcsc:$("part").value}));
   $("remove").onclick=()=>act(()=>edit({type:"remove-component",ref:$("ref").value}));
