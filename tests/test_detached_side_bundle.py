@@ -46,6 +46,10 @@ class DetachedSideBundleTests(unittest.TestCase):
         self.provenance = {"format":"pcbwb-detached-model-review","orderReady":False,
                            "sourceModelParityVerified":False,"assemblyVerified":False,
                            "inputs":{name:self.digest(self.review / name) for name in self.inputs}}
+        self.assembly = root / "assembly"
+        self.assembly.mkdir()
+        (self.assembly / "review-parts.csv").write_text("ref,part\nR1,test\n")
+        (self.assembly / "review-placement.csv").write_text("ref,x,y,side\nR1,1,2,Top\n")
         self.seal()
 
     @staticmethod
@@ -57,16 +61,38 @@ class DetachedSideBundleTests(unittest.TestCase):
         manifest.write_text(json.dumps(self.report))
         self.provenance["reviewManifestSha256"] = self.digest(manifest)
         (self.review / "model-provenance.json").write_text(json.dumps(self.provenance))
+        self.seal_assembly()
+
+    def seal_assembly(self):
+        bindings = {
+            "revisionSha256": self.review / "model.json",
+            "boardSha256": self.review / "reference-4layer.kicad_pcb",
+            "catalogSha256": self.review / "catalog.json",
+            "footprintsSha256": self.review / "footprints.json",
+            "modelProvenanceSha256": self.review / "model-provenance.json",
+            "reviewManifestSha256": self.review / "manifest.json",
+            "reviewPartsSha256": self.assembly / "review-parts.csv",
+            "placementSha256": self.assembly / "review-placement.csv",
+        }
+        self.audit = {"format":"pcbwb-detached-review-anchor-audit", "version":1,
+                      "anchorParity":True, "modelAngleParity":True, "reviewPartsPlacementParity":True,
+                      "orderReady":False, "assemblyVerified":False, "centroidVerified":False,
+                      "rotationVerified":False, "sourceModelParityVerified":False,
+                      **{key:self.digest(p) for key,p in bindings.items()}}
+        (self.assembly / "anchor-audit.json").write_text(json.dumps(self.audit))
 
     def bundle(self):
-        return detached_side_bundle(self.source,self.review,self.catalog,self.pads)
+        return detached_side_bundle(self.source,self.review,self.catalog,self.pads,self.assembly)
 
     def test_exact_inventory_and_raw_source(self):
         with zipfile.ZipFile(io.BytesIO(self.bundle())) as archive:
             self.assertIsNone(archive.testzip())
             self.assertEqual(archive.read("source-project.json"), self.source)
             self.assertEqual(set(archive.namelist()), {"source-project.json"} |
-                {"review/"+p.relative_to(self.review).as_posix() for p in self.review.rglob("*") if p.is_file()})
+                {"review/"+p.relative_to(self.review).as_posix() for p in self.review.rglob("*") if p.is_file()} |
+                {"assembly-review/"+p.name for p in self.assembly.iterdir()})
+            for p in self.assembly.iterdir():
+                self.assertEqual(archive.read("assembly-review/"+p.name), p.read_bytes())
 
     def test_changed_plot_rejected(self):
         (self.review / "plots/F.Cu.gbr").write_text("altered")
@@ -106,6 +132,30 @@ class DetachedSideBundleTests(unittest.TestCase):
         target.write_bytes(plot.read_bytes())
         plot.unlink()
         plot.symlink_to(target)
+        with self.assertRaises(Rejected):
+            self.bundle()
+
+    def test_changed_assembly_csv_rejected(self):
+        for name in ("review-parts.csv", "review-placement.csv"):
+            with self.subTest(name=name):
+                path = self.assembly / name
+                original = path.read_bytes()
+                path.write_bytes(original + b"changed")
+                with self.assertRaises(Rejected):
+                    self.bundle()
+                path.write_bytes(original)
+
+    def test_assembly_approval_rejected(self):
+        for key in ("orderReady", "assemblyVerified", "centroidVerified", "rotationVerified", "sourceModelParityVerified"):
+            with self.subTest(key=key):
+                self.audit[key] = True
+                (self.assembly / "anchor-audit.json").write_text(json.dumps(self.audit))
+                with self.assertRaises(Rejected):
+                    self.bundle()
+                self.audit[key] = False
+
+    def test_missing_assembly_file_rejected(self):
+        (self.assembly / "review-placement.csv").unlink()
         with self.assertRaises(Rejected):
             self.bundle()
 

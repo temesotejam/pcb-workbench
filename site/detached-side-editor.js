@@ -194,8 +194,9 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
       if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("参考ZIPサービス未接続（GitHub Pages単体では利用不可）");
       const info=await probe.json();
       if(info.service!=="pcbwb-detached-side-plots-v1"||info.orderReady!==false||info.copperLayers!==4||info.assemblyVerified!==false)throw Error("未対応の両面4層サービス");
+      if(info.assemblyAnchorAudit!==true)throw Error("実装基準点監査に対応した新しい参考ZIPサービスが必要です");
       if(!current())return;
-      status.textContent="独立DRC・Gerber・ドリル照合中…";
+      status.textContent="独立DRC・Gerber・ドリル・実装基準点照合中…";
       const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error",credentials:"same-origin"});
       const max=32*1024*1024,declared=response.headers.get("Content-Length");
       if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max))throw Error("レスポンスサイズが不正です");
@@ -216,7 +217,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
       if(!current())return;
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=doc.createElement("a");
       a.href=url;a.download="PCBWB-DETACHED-SIDE-DO-NOT-ORDER.zip";doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      status.textContent="検証付き参考ZIP取得（PCB DRC・11種Gerber・ドリル照合、BOM/CPL・ERCなし、発注不可）";
+      status.textContent="検証付き参考ZIP取得（PCB DRC・11種Gerber・ドリル・参考部品表と配置基準点照合、ERC・実装適合性未確認、発注不可）";
     }catch(e){if(current())status.textContent="取得不可: "+e.message}
     finally{if(!current())status.textContent="設計が変更されたため、以前の結果を破棄しました";button.disabled=false}
   };
