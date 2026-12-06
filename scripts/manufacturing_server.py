@@ -25,6 +25,9 @@ PLOT_API = "/api/reference-plots"
 ROUTE_API = "/api/reference-route"
 NATIVE_ROUTE_API = "/api/native-four-layer-route"
 NATIVE_PLOT_API = "/api/native-four-layer-plots"
+DETACHED_PLOT_API = "/api/detached-side-plots"
+DETACHED_PLOT_FILENAME = "PCBWB-DETACHED-SIDE-DO-NOT-ORDER.zip"
+DETACHED_PLOT_INFO = b'{"service":"pcbwb-detached-side-plots-v1","orderReady":false,"copperLayers":4,"assemblyVerified":false}'
 NATIVE_PLOT_FILENAME = "PCBWB-FOUR-LAYER-DO-NOT-ORDER.zip"
 PLOT_FILENAME = "PCBWB-REFERENCE-PLOTS-DO-NOT-ORDER.zip"
 MAX_REPORT = 4 * 1024 * 1024
@@ -672,6 +675,86 @@ def native_four_layer_plots(source):
         return output.getvalue()
 
 
+def detached_side_plots(source):
+    """Separate review-only endpoint; never admit detached models to ordinary manufacture."""
+    try:
+        doc = json.loads(source)
+        if (not isinstance(doc, dict) or type(doc.get("schemaVersion")) is not int
+                or doc["schemaVersion"] != 2 or not isinstance(doc.get("board"), dict)
+                or type(doc["board"].get("copperLayerCount")) is not int
+                or doc["board"]["copperLayerCount"] != 4 or doc.get("zones", []) != []):
+            raise ValueError()
+    except (ValueError, UnicodeError, RecursionError):
+        raise Rejected("Zone-free native schema-v2 four-layer project required")
+    with tempfile.TemporaryDirectory(prefix="pcbwb-detached-side-") as directory:
+        work = Path(directory)
+        snapshot, review = work / "source.json", work / "review"
+        snapshot.write_bytes(source)
+        catalog, pads = ROOT / "dist/catalog.json", ROOT / "dist/footprint-preview.json"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+        env["QT_QPA_PLATFORM"] = "offscreen"
+        command = ["node", str(ROOT / "scripts/detached-model-review.mjs"),
+                   str(catalog), str(snapshot), str(pads), str(review)]
+        if run_stage(command, ROOT, env):
+            raise Rejected("Detached design conversion, independent DRC or plot audit rejected")
+        return detached_side_bundle(source, review, catalog, pads)
+
+
+def detached_side_bundle(source, review, catalog, pads):
+    """Recheck private CLI output inventory, provenance and hashes before delivery."""
+    inputs = {"model.json", "catalog.json", "footprints.json",
+              "reference-4layer.kicad_pcb", "reference-4layer.kicad_dru"}
+    fixed = inputs | {"manifest.json", "model-provenance.json", "drc.json", "DO_NOT_ORDER.txt"}
+    plots = review / "plots"
+    if (review.is_symlink() or plots.is_symlink()
+            or {p.name for p in review.iterdir()} != fixed | {"plots"}):
+        raise Rejected("Unexpected detached review output")
+    paths = [review / n for n in sorted(fixed)] + sorted(plots.iterdir())
+    if (not 11 <= len(paths) - len(fixed) <= 16
+            or any(not p.is_file() or p.is_symlink() or not p.stat().st_size for p in paths)
+            or any(not p.name.isascii() or not p.name[0:1].isalnum() or len(p.name) > 180
+                   or any(not (c.isalnum() or c in "_.-") for c in p.name) for p in plots.iterdir())
+            or sum(p.stat().st_size for p in paths) + len(source) > MAX_RESULT):
+        raise Rejected("Invalid or oversized detached review output")
+    report = read_json(review / "manifest.json")
+    provenance = read_json(review / "model-provenance.json")
+    if (report.get("format") != "pcbwb-detached-four-layer-review"
+            or provenance.get("format") != "pcbwb-detached-model-review"
+            or report.get("independentDrcExecuted") is not True
+            or any(report.get(k) is not False for k in
+                   ("orderReady", "sourceModelParityVerified", "assemblyVerified", "stackupQualified"))
+            or any(provenance.get(k) is not False for k in
+                   ("orderReady", "sourceModelParityVerified", "assemblyVerified"))):
+        raise Rejected("Invalid detached review approval flags")
+    layers, names = report.get("layers"), report.get("files")
+    required = {"F.Cu", "In1.Cu", "In2.Cu", "B.Cu", "F.Mask", "B.Mask",
+                "F.Paste", "B.Paste", "F.SilkS", "B.SilkS", "Edge.Cuts"}
+    digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+    actual = {p.name: digest(p) for p in plots.iterdir()}
+    if (not isinstance(layers, dict) or set(layers) != required
+            or not isinstance(names, dict) or names != actual
+            or any(not isinstance(v, dict) or v.get("file") not in names
+                   or v.get("sha256") != names[v["file"]] for v in layers.values())
+            or len({v["file"] for v in layers.values()}) != len(required)
+            or report.get("inputSha256") != {"board": digest(review / "reference-4layer.kicad_pcb"),
+                                             "rules": digest(review / "reference-4layer.kicad_dru")}
+            or report.get("drcSha256") != digest(review / "drc.json")
+            or provenance.get("inputs") != {n: digest(review / n) for n in inputs}
+            or provenance.get("reviewManifestSha256") != digest(review / "manifest.json")
+            or read_json(review / "model.json") != json.loads(source)
+            or read_json(review / "catalog.json") != read_json(catalog)
+            or read_json(review / "footprints.json") != read_json(pads)):
+        raise Rejected("Detached review provenance or file hash mismatch")
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("source-project.json", source)
+        for p in paths:
+            archive.write(p, "review/" + p.relative_to(review).as_posix())
+    if output.tell() > MAX_RESULT:
+        raise Rejected("Detached review ZIP exceeds size limit")
+    return output.getvalue()
+
+
 def hosted_password(origin, port, password):
     """Fail closed for external origins; TLS terminates at a trusted proxy."""
     if password is not None and (len(password) < 32 or len(password) > 256
@@ -685,7 +768,7 @@ def hosted_password(origin, port, password):
 
 def make_handler(origin, static, runner=manufacture, password=None, reference_runner=reference_drc,
                  plot_runner=reference_plots, route_runner=reference_route, native_plot_runner=native_four_layer_plots,
-                 native_route_runner=native_four_layer_route):
+                 native_route_runner=native_four_layer_route, detached_plot_runner=detached_side_plots):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -751,6 +834,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-native-four-layer-route-v1","orderReady":false,"copperLayers":4,"zoneReservation":true}')
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true,"zoneAssemblyReview":true}')
+            if self.path == DETACHED_PLOT_API:
+                return self.reply(200, DETACHED_PLOT_INFO)
             return super().do_GET()
 
         def do_HEAD(self):
@@ -768,12 +853,14 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-native-four-layer-route-v1","orderReady":false,"copperLayers":4,"zoneReservation":true}')
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true,"zoneAssemblyReview":true}')
+            if self.path == DETACHED_PLOT_API:
+                return self.reply(200, DETACHED_PLOT_INFO)
             return super().do_HEAD()
 
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API):
+            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -792,7 +879,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner}[self.path](source)
+                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
@@ -803,6 +890,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, result)
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=NATIVE_PLOT_FILENAME)
+            if self.path == DETACHED_PLOT_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_PLOT_FILENAME)
             if self.path == PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=PLOT_FILENAME)
             return self.reply(200, result, "application/zip", attachment=True, source=source)

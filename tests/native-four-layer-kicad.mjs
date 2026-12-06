@@ -275,6 +275,52 @@ print(json.dumps(result))
       assert.equal(provenance.reviewManifestSha256,createHash("sha256").update(readFileSync(join(modelReview,"manifest.json"))).digest("hex"));
       assert.deepEqual(read(join(modelReview,"manifest.json")).stackParity,stack.full);
       assert.throws(()=>execFileSync("node",modelArgs,{stdio:"pipe",timeout:200000}));
+      // Real HTTP path: registered RR/RC mixed-side boards, same origin and raw input binding.
+      if(mode==="mixed"){
+        execFileSync("python3",["-c",`import hashlib,io,json,sys,threading,zipfile
+from pathlib import Path
+from http.server import HTTPServer
+from urllib.request import Request,urlopen
+from urllib.error import HTTPError
+from scripts.manufacturing_server import ROOT,DETACHED_PLOT_API,make_handler
+source=Path(sys.argv[1]).read_bytes()
+with HTTPServer(("127.0.0.1",0),make_handler("http://unused",ROOT/"dist")) as server:
+ origin="http://127.0.0.1:"+str(server.server_port)
+ server.RequestHandlerClass=make_handler(origin,ROOT/"dist")
+ thread=threading.Thread(target=server.serve_forever,daemon=True)
+ thread.start()
+ try:
+  endpoint=origin+DETACHED_PLOT_API
+  with urlopen(endpoint,timeout=5) as response:
+   info=json.load(response)
+   assert info=={"service":"pcbwb-detached-side-plots-v1","orderReady":False,"copperLayers":4,"assemblyVerified":False}
+  def submit(body,request_origin=origin):
+   return urlopen(Request(endpoint,body,{"Origin":request_origin,"Content-Type":"application/json"}),timeout=200)
+  with submit(source) as response:
+   data=response.read()
+   assert response.headers["Content-Type"]=="application/zip"
+   assert response.headers["X-PCBWB-Source-SHA256"]==hashlib.sha256(source).hexdigest()
+   assert response.headers["X-PCBWB-Bundle-SHA256"]==hashlib.sha256(data).hexdigest()
+  with zipfile.ZipFile(io.BytesIO(data)) as z:
+   assert z.testzip() is None and z.read("source-project.json")==source
+   report=json.loads(z.read("review/manifest.json"))
+   assert report["independentDrcExecuted"] is True and report["orderReady"] is False
+   assert report["assemblyVerified"] is False and len(report["layers"])==11
+   assert json.loads(z.read("review/model.json"))==json.loads(source)
+   assert "review/DO_NOT_ORDER.txt" in z.namelist()
+   for name,digest in report["files"].items():
+    assert hashlib.sha256(z.read("review/plots/"+name)).hexdigest()==digest
+  for body,request_origin,status in [(source,"https://foreign.invalid",403),(b"{}",origin,422),(json.dumps(dict(json.loads(source),routes=[])).encode(),origin,422)]:
+   try:
+    submit(body,request_origin).close()
+    raise AssertionError("Invalid request accepted")
+   except HTTPError as e:
+    assert e.code==status,(e.code,e.read())
+ finally:
+  server.shutdown()
+  thread.join()
+`,model],{timeout:400000,stdio:"pipe"});
+      }
       if(label==="rr"&&mode==="mixed"){
         const wrong=structuredClone(p);wrong.routes[0].layer="bottom";
         const invalid=board+"-invalid.json",bad=board+"-invalid-model-review";
