@@ -29,13 +29,16 @@ def expected_top(board):
 def expected_smd_pads(board, *, detached_outer=False):
     """Read serialized local pad coordinates; bottom coordinates are already mirrored."""
     pads = {"F.Cu": Counter(), "B.Cu": Counter()}
-    bottom_fp = re.compile(FP.pattern.replace("F.Cu", "B.Cu"))
-    bottom_pad = re.compile(PAD.pattern.replace("F.Cu", "B.Cu").replace("F.Paste", "B.Paste").replace("F.Mask", "B.Mask"))
+    # Literal layer names in the detached audit, never regex wildcards.
+    top_fp = re.compile(FP.pattern.replace("F.Cu", r"F\.Cu")) if detached_outer else FP
+    top_pad = re.compile(PAD.pattern.replace("F.Cu", r"F\.Cu").replace("F.Paste", r"F\.Paste").replace("F.Mask", r"F\.Mask")) if detached_outer else PAD
+    bottom_fp = re.compile(top_fp.pattern.replace("F\\.", "B\\."))
+    bottom_pad = re.compile(top_pad.pattern.replace("F\\.", "B\\."))
     fp = None
     side = None
     for line in map(str.strip, board.splitlines()):
         if line.startswith('(footprint '):
-            m = FP.fullmatch(line)
+            m = top_fp.fullmatch(line)
             side = "F.Cu"
             if not m and detached_outer:
                 m = bottom_fp.fullmatch(line)
@@ -46,7 +49,7 @@ def expected_smd_pads(board, *, detached_outer=False):
         elif line == ')' and fp is not None:
             fp = None
         elif line.startswith('(pad '):
-            m = (bottom_pad if side == "B.Cu" else PAD).fullmatch(line)
+            m = (bottom_pad if side == "B.Cu" else top_pad).fullmatch(line)
             if not m or fp is None:
                 raise ValueError("Unsupported top pad geometry")
             x, y, angle, w, h = map(Decimal, m.groups()[1:6])
