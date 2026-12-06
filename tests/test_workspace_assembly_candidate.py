@@ -2,7 +2,7 @@ import copy
 import csv
 import io
 import unittest
-from scripts.workspace_assembly_candidate import candidate, BOM, BOM_HEADER
+from scripts.workspace_assembly_candidate import candidate, detached_template, BOM, BOM_HEADER
 from scripts.workspace_assembly_position import HEADER, PLACEMENT, digest
 
 REV = 'a' * 64
@@ -162,3 +162,35 @@ class DetachedCandidateTest(CandidateTest):
             del item['side']
         with self.assertRaises(ValueError):
             candidate(self.anchor, self.manifest, self.bom, self.pos, self.evidence)
+
+    def test_template_round_trip(self):
+        before = copy.deepcopy((self.anchor, self.manifest, self.evidence))
+        template = detached_template(self.anchor, self.manifest, self.bom, self.pos)
+        self.assertEqual((self.anchor, self.manifest, self.evidence), before)
+        self.assertEqual(template['revisionSha256'], REV)
+        self.assertEqual(template['boardSha256'], BOARD)
+        expected = {e['ref']: e for e in self.evidence['placements']}
+        self.assertEqual(set(expected), {e['ref'] for e in template['placements']})
+        for row in template['placements']:
+            for key in ('lcsc', 'manufacturerPart', 'package', 'side'):
+                self.assertEqual(row[key], expected[row['ref']][key])
+            for key in ('offsetXmm', 'offsetYmm', 'angleOffsetDeg', 'datumSource', 'orientationSource'):
+                self.assertIsNone(row[key])
+        with self.assertRaises(ValueError):
+            candidate(self.anchor, self.manifest, self.bom, self.pos, template, detached=True)
+        for row in template['placements']:
+            row.update(expected[row['ref']])  # Synthetic test evidence only.
+        self.assertEqual(candidate(self.anchor, self.manifest, self.bom, self.pos, template, detached=True), self.check())
+
+    def test_template_rejects_bad_audit(self):
+        for key, value in [('orderReady', True), ('anchorParity', False),
+                           ('reviewPartsSha256', 'c'*64), ('assemblyVerified', True)]:
+            with self.subTest(key=key):
+                original = self.anchor[key]
+                self.anchor[key] = value
+                with self.assertRaises(ValueError):
+                    detached_template(self.anchor, self.manifest, self.bom, self.pos)
+                self.anchor[key] = original
+        self.anchor['placements'].append(self.anchor['placements'][0])
+        with self.assertRaises(ValueError):
+            detached_template(self.anchor, self.manifest, self.bom, self.pos)
