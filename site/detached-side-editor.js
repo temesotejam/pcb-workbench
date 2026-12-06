@@ -67,9 +67,11 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     $("nets").textContent=project.nets.map(n=>n.name+": "+n.pins.map(p=>p.ref+":"+p.pin).join(", ")).join(" | ");
     syncPlacement();draw(g);
   }
-  function install(next,changed){
+  function install(next,changed,{resetRouteDraft=false}={}){
     const g=detachedSideGeometry(next,catalog,footprints);
-    project=next;dirty=changed;epoch++;render(g);say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
+    project=next;dirty=changed;epoch++;
+    if(resetRouteDraft){$("waypoints").value="";$("track-width").value=".25";$("layer").value="all";}
+    render(g);say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
   }
   function edit(e){
     install(Array.isArray(e)?applyDetachedSideTransaction(project,{version:1,baseProject:project,edits:e},catalog):applyDetachedSideEdit(project,e,catalog),true);
@@ -78,7 +80,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   const blank=()=>({...createProject("New side-aware project",20,15),schemaVersion:2,board:{width:20,height:15,copperLayerCount:4}});
   select("part",catalog.parts.filter(p=>canDraftRoute(p)&&completePinPads(footprints.parts?.[p.lcsc]?.pads,designPartSpec(p).pins)).map(p=>[p.lcsc,p.lcsc+" / "+p.value]));
   $("add").disabled=!$("part").value;
-  $("new").onclick=()=>act(()=>{if(replaceAllowed())install(blank(),true)});
+  $("new").onclick=()=>act(()=>{if(replaceAllowed())install(blank(),true,{resetRouteDraft:true})});
   $("file").onchange=()=>{epoch++};
   $("load").onclick=async()=>{
     const token=++epoch;
@@ -86,7 +88,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
       const file=$("file").files[0];if(!file||file.size>4*1024*1024)throw Error("JSONは4 MiB以下");
       if(!replaceAllowed())return;
       const next=JSON.parse(await file.text());
-      if(epoch===token)install(next,false);
+      if(epoch===token)install(next,false,{resetRouteDraft:true});
     }catch(e){if(epoch===token)say("拒否: "+e.message)}
   };
   $("save").onclick=()=>act(()=>{
@@ -114,3 +116,4 @@ if(typeof document!=="undefined"){
     mountDetachedSideEditor(document,catalog,footprints);
   }).catch(e=>{document.getElementById("side-status").textContent="初期化失敗: "+e.message});
 }
+
