@@ -1,5 +1,5 @@
 // Inspect a detached untrusted response. This is not independent physical DRC.
-import {validateProject} from "./project-model.js";
+import {validateProject,validateDetachedSideProject} from "./project-model.js";
 import {routeCopper} from "./route-geometry.js";
 
 function canonical(value){
@@ -82,12 +82,20 @@ export function assertNativeZoneReservation(project,net,copper){
 }
 
 export function inspectNativeRouteCandidate(source,report,digest,catalog,footprints){
+  return inspectRouteCandidate(source,report,digest,catalog,footprints,false);
+}
+export function inspectDetachedRouteCandidate(source,report,digest,catalog,footprints){
+  return inspectRouteCandidate(source,report,digest,catalog,footprints,true);
+}
+function inspectRouteCandidate(source,report,digest,catalog,footprints,sideAware){
   const reject=()=>{throw Error("自動配線候補の入力・構造照合に失敗しました")};
   if(source?.schemaVersion!==2||source.board?.copperLayerCount!==4||
-     report?.format!=="pcbwb-native-four-layer-route-v1"||!(/^[0-9a-f]{64}$/).test(digest)||
+     report?.format!==(sideAware?"pcbwb-detached-four-layer-route-v1":"pcbwb-native-four-layer-route-v1")||!(/^[0-9a-f]{64}$/).test(digest)||
      report.sourceSha256!==digest||report.independentDrc!==false||report.orderReady!==false)reject();
   const next=report.project;
-  validateProject(source,catalog,true);validateProject(next,catalog,true);
+  const validate=p=>sideAware?validateDetachedSideProject(p,catalog):validateProject(p,catalog,true);
+  validate(source);validate(next);
+  if(sideAware&&source.zones?.length)reject();
   const {routes:oldRoutes=[],...before}=source,{routes,...after}=next;
   if(!Array.isArray(routes)||routes.length<=oldRoutes.length||routes.length>oldRoutes.length+16||
      canonical(before)!==canonical(after)||canonical(routes.slice(0,oldRoutes.length))!==canonical(oldRoutes))reject();
@@ -96,7 +104,7 @@ export function inspectNativeRouteCandidate(source,report,digest,catalog,footpri
   for(const n of source.nets)if(missing.has(n.name)&&added.filter(r=>r.net===n.name).length!==new Set(groups.get(n.name)).size-1)reject();
   for(const r of added){
     if(!missing.has(r.net))reject();
-    const copper=routeCopper(next,footprints,r);
+    const copper=routeCopper(next,footprints,r,{allowBottom:sideAware});
     assertNativeZoneReservation(source,r.net,copper);
     geometry.push(copper);
   }

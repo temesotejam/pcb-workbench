@@ -1743,6 +1743,37 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 side("delete-route").click()
                 expect(side("pcb").locator("[data-route]")).to_have_count(0)
                 side("layer").select_option("all")
+                # Hosted candidate transport: never overwrite existing logical/placement data.
+                side("autoroute").click()
+                expect(side("autoroute-status")).to_contain_text("サービス未接続")
+                auto_endpoint = "**/api/detached-four-layer-route"
+                auto_state = {"valid": False}
+                def auto_response(route):
+                    if route.request.method == "GET":
+                        route.fulfill(json={"service":"pcbwb-detached-four-layer-route-v1","orderReady":False,"copperLayers":4,"zoneReservation":False})
+                        return
+                    source = route.request.post_data_buffer
+                    assert json.loads(source)["routes"] == []
+                    candidate = json.loads(json.dumps(model))
+                    if not auto_state["valid"]:
+                        candidate["name"] = "unexpected mutation"
+                    route.fulfill(json={"format":"pcbwb-detached-four-layer-route-v1",
+                                        "sourceSha256":hashlib.sha256(source).hexdigest(),
+                                        "project":candidate,"independentDrc":False,"orderReady":False})
+                side_page.route(auto_endpoint, auto_response)
+                side("autoroute").click()
+                expect(side("autoroute-status")).to_contain_text("自動配線不可")
+                expect(side("pcb").locator("[data-route]")).to_have_count(0)
+                auto_state["valid"] = True
+                side("autoroute").click()
+                expect(side("autoroute-status")).to_contain_text("独立DRC未実施")
+                expect(side("pcb").locator("[data-via]")).to_have_count(1)
+                side("undo").click()
+                expect(side("pcb").locator("[data-route]")).to_have_count(0)
+                side("redo").click()
+                expect(side("pcb").locator("[data-via]")).to_have_count(1)
+                side("undo").click()
+                side_page.unroute(auto_endpoint, auto_response)
                 # Reverse direction: a bottom start may transition to top, not bottom.
                 side("from").select_option(ref + ":1")
                 side("to").select_option("R1:1")

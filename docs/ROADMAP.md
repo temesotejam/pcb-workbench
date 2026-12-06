@@ -1,3 +1,8 @@
+### Detached hosted/browser autoroute (2026-12-07 JST)
+
+- PR #175 passed build, container and independent manufacturing ([build](https://github.com/temesotejam/pcb-workbench/actions/runs/47662470239), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47662470278), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47662470210)); merged aa0a780.
+- Candidate: distinct authenticated same-origin detached routing endpoint reuses native bounded runner and side-aware CLI; browser validates source hash, unchanged non-route data and existing routes, complete connection graph and side-aware geometry before confirmation; one undo snapshot, no production approval. Added mocked Chromium transport/undo and actual hosted engine RR/RC verification tests. CI pending; no external dependency, no user data changes. Next: verify CI, then side-aware assembly BOM/CPL and independent orientation review.
+
 ### Detached side-aware automatic routing candidate (2026-12-06 JST)
 
 - PR #174 head 4eb05418 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47656132289) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47656132251); squash merged e3007bc. Manufacturing workflow did not trigger for that browser-only PR.

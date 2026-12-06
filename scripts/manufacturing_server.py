@@ -25,6 +25,8 @@ PLOT_API = "/api/reference-plots"
 ROUTE_API = "/api/reference-route"
 NATIVE_ROUTE_API = "/api/native-four-layer-route"
 NATIVE_PLOT_API = "/api/native-four-layer-plots"
+DETACHED_ROUTE_API = "/api/detached-four-layer-route"
+DETACHED_ROUTE_INFO = b'{"service":"pcbwb-detached-four-layer-route-v1","orderReady":false,"copperLayers":4,"zoneReservation":false}'
 DETACHED_PLOT_API = "/api/detached-side-plots"
 DETACHED_PLOT_FILENAME = "PCBWB-DETACHED-SIDE-DO-NOT-ORDER.zip"
 DETACHED_PLOT_INFO = b'{"service":"pcbwb-detached-side-plots-v1","orderReady":false,"copperLayers":4,"assemblyVerified":false}'
@@ -324,7 +326,11 @@ def reference_route(source):
         return result
 
 
-def native_four_layer_route(source):
+def detached_four_layer_route(source):
+    return native_four_layer_route(source, side_aware=True)
+
+
+def native_four_layer_route(source, *, side_aware=False):
     """Detached candidate only; never modify the submitted design or claim DRC."""
     try:
         doc = json.loads(source)
@@ -333,7 +339,8 @@ def native_four_layer_route(source):
                 or type(doc["board"].get("copperLayerCount")) is not int
                 or doc["board"]["copperLayerCount"] != 4
                 or not isinstance(doc.get("routes", []), list)
-                or not isinstance(doc.get("zones", []), list)):
+                or not isinstance(doc.get("zones", []), list)
+                or (side_aware and doc.get("zones", []) != [])):
             raise ValueError()
     except (ValueError, UnicodeError, RecursionError):
         raise Rejected("Native schema-v2 four-layer project required")
@@ -342,7 +349,7 @@ def native_four_layer_route(source):
         snapshot, result_path = work / "source.json", work / "candidate.json"
         snapshot.write_bytes(source)
         env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
-        command = ["bun", "run", str(ROOT / "scripts/workspace-native-four-layer-route.mjs"),
+        command = ["bun", "run", str(ROOT / ("scripts/workspace-detached-four-layer-route.mjs" if side_aware else "scripts/workspace-native-four-layer-route.mjs")),
                    str(ROOT / "dist/catalog.json"), str(snapshot),
                    str(ROOT / "dist/footprint-preview.json")]
         with result_path.open("wb") as output:
@@ -358,7 +365,7 @@ def native_four_layer_route(source):
                 or {k: v for k, v in candidate.items() if k != "routes"}
                 != {k: v for k, v in doc.items() if k != "routes"}):
             raise Rejected("Native route modified the original design")
-        result = json.dumps({"format": "pcbwb-native-four-layer-route-v1",
+        result = json.dumps({"format": "pcbwb-detached-four-layer-route-v1" if side_aware else "pcbwb-native-four-layer-route-v1",
                              "sourceSha256": hashlib.sha256(source).hexdigest(),
                              "project": candidate, "independentDrc": False,
                              "orderReady": False}, ensure_ascii=True).encode()
@@ -768,7 +775,8 @@ def hosted_password(origin, port, password):
 
 def make_handler(origin, static, runner=manufacture, password=None, reference_runner=reference_drc,
                  plot_runner=reference_plots, route_runner=reference_route, native_plot_runner=native_four_layer_plots,
-                 native_route_runner=native_four_layer_route, detached_plot_runner=detached_side_plots):
+                 native_route_runner=native_four_layer_route, detached_plot_runner=detached_side_plots,
+                 detached_route_runner=detached_four_layer_route):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -834,6 +842,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-native-four-layer-route-v1","orderReady":false,"copperLayers":4,"zoneReservation":true}')
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true,"zoneAssemblyReview":true}')
+            if self.path == DETACHED_ROUTE_API:
+                return self.reply(200, DETACHED_ROUTE_INFO)
             if self.path == DETACHED_PLOT_API:
                 return self.reply(200, DETACHED_PLOT_INFO)
             return super().do_GET()
@@ -853,6 +863,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-native-four-layer-route-v1","orderReady":false,"copperLayers":4,"zoneReservation":true}')
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true,"zoneAssemblyReview":true}')
+            if self.path == DETACHED_ROUTE_API:
+                return self.reply(200, DETACHED_ROUTE_INFO)
             if self.path == DETACHED_PLOT_API:
                 return self.reply(200, DETACHED_PLOT_INFO)
             return super().do_HEAD()
@@ -860,7 +872,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API):
+            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -879,14 +891,14 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner}[self.path](source)
+                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
                 return self.error_json(422, str(exc))
             except (OSError, ValueError, KeyError, TypeError):
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
-            if self.path in (REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API):
+            if self.path in (REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API):
                 return self.reply(200, result)
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=NATIVE_PLOT_FILENAME)
