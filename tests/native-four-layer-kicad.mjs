@@ -152,6 +152,50 @@ print(json.dumps(result))
       assert.deepEqual(audited.layers["F.Cu"],{tracks:bothBottom?0:2,viaFlashes:bothBottom?0:2,padFlashes:bothBottom?0:2});
       assert.deepEqual(audited.layers["B.Cu"],{tracks:2,viaFlashes:bothBottom?0:2,padFlashes:bothBottom?4:2});
       assert.equal(audited.orderReady,false);
+      // Audit the actual four mask/paste plots with the same connected board.
+      const outerPlots=board+"-six-outer";
+      execFileSync("kicad-cli",["pcb","export","gerbers","--layers","F.Cu,B.Cu,F.Mask,B.Mask,F.Paste,B.Paste","-o",outerPlots+"/",board],{timeout:120000});
+      const stack=JSON.parse(execFileSync("python3",["-c",`import sys,json,re
+from pathlib import Path
+from scripts.detached_outer_stack_audit import audit_outer_stack
+from scripts.front_paste_audit import audit_front_paste
+from scripts.solder_mask_audit import audit_mask
+board=Path(sys.argv[1]).read_text()
+tags={"F.Cu":"Copper,L1,Top","B.Cu":"Copper,L4,Bot","F.Mask":"Soldermask,Top","B.Mask":"Soldermask,Bot","F.Paste":"Paste,Top","B.Paste":"Paste,Bot"}
+files=[p.read_text(encoding="ascii") for p in Path(sys.argv[2]).iterdir() if p.is_file()]
+plots={}
+for layer,tag in tags.items():
+ found=[data for data in files if "TF.FileFunction,"+tag in data]
+ assert len(found)==1,(layer,len(found))
+ plots[layer]=found[0]
+result=audit_outer_stack(board,plots,via_policy="tented")
+def reject(b,p,policy="tented"):
+ try: audit_outer_stack(b,p,via_policy=policy)
+ except ValueError: return
+ raise AssertionError("Accepted invalid outer stack")
+reject(board,{k:v for k,v in plots.items() if k!="F.Paste"})
+for suffix in ("Mask","Paste"):
+ a,b="F."+suffix,"B."+suffix
+ reject(board,dict(plots,**{a:plots[b],b:plots[a]}))
+ bad,n=re.subn(r"(?m)^X-?[0-9]+Y-?[0-9]+D03\\*\\n","",plots[b],count=1)
+ assert n==1
+ reject(board,dict(plots,**{b:bad}))
+reject(board,dict(plots,**{"B.Mask":plots["B.Mask"].replace("TF.FilePolarity,Negative*","TF.FilePolarity,Positive*")}))
+reject(board.replace("(setup (pad_to_mask_clearance 0))","(setup (pad_to_mask_clearance 0.01))"),plots)
+if "(via " in board: reject(board,plots,"open")
+for legacy in (lambda:audit_front_paste(board,plots["F.Paste"]),lambda:audit_mask(board,plots["B.Mask"],side="Bot",via_policy="tented")):
+ try: legacy()
+ except ValueError: pass
+ else: raise AssertionError("Legacy audit accepted bottom placement")
+print(json.dumps(result))
+`,board,outerPlots],{encoding:"utf8",timeout:60000}));
+      assert.deepEqual(stack.copper,audited.layers);
+      for(const [prefix,count] of [["F",bothBottom?0:2],["B",bothBottom?4:2]]){
+        assert.equal(stack.mask[prefix+".Mask"].padOpenings,count);
+        assert.equal(stack.mask[prefix+".Mask"].viaOpenings,0);
+        assert.equal(stack.paste[prefix+".Paste"].padFlashes,count);
+      }
+      assert.equal(stack.orderReady,false);
       console.log(JSON.stringify({label,bothBottom,unconnected:report.unconnected_items.length,physicalFindings:0}));
     }
   }

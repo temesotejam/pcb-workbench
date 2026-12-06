@@ -1,3 +1,9 @@
+### Detached six-outer-plot audit (2026-12-06 JST)
+
+- PR #166 head 521de21 passed [build](https://github.com/temesotejam/pcb-workbench/actions/runs/47599412600), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47599412664), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47599412595); squash merged fbc3d9c.
+- Candidate: `python3 -m scripts.detached_outer_stack_audit BOARD F_CU B_CU F_MASK B_MASK F_PASTE B_PASTE --via-policy tented` combines the existing independent copper, mask and paste parsers for both sides of the native four-layer SMD board. Requires all six plots, explicit mask via policy, zero margins, exact flash multiplicities including empty sides; no paste via/track geometry; legacy top-only entry points remain fail-closed. Geometry only, no stencil/mask/process qualification, no changes to ordinary export or workspace enablement.
+- Added actual KiCad six-plot checks to connected mixed-side and both-bottom RR/RC fixtures, with swapped/missing layers, removed flashes, wrong mask polarity, nonzero mask margin and incorrect via policy rejection. Legacy bottom rejection is covered. CI pending; local GitHub DNS failed, Bun and KiCad unavailable, no local end-to-end test. Next: inspect CI, fix any empty-plot/default-tenting mismatch, then integrate detached manufacturing verification before enabling ordinary side selection. No dependency, user-design or production approval changes; no order.
+
 ### Detached outer copper audit candidate (2026-12-06 JST)
 
 - PR #165 head 1f013d0 passed [build](https://github.com/temesotejam/pcb-workbench/actions/runs/47589280680), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47589280676), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47589280677); merged 43feb4f. Previous detached audit branch was still identical to main; resumed via sequential contents API writes, avoiding unavailable tree SHA.
