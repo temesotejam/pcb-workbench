@@ -330,3 +330,31 @@ test("native unfilled zone reservations protect foreign tracks and all through-v
   audit("SIG",[],[{x:1.71,y:0,diameter:.6}]);
   assert.deepEqual(nativeZoneObstacles({}),[]);
 });
+
+
+test("explicit detached side-aware routing preserves terminal layer and all-stack via checks",()=>{
+ const p={...input,layerCount:4,experimentalFastPaths:true,obstacles:[],connections:[{name:"RETURN",pointsToConnect:[{x:-4,y:0,layer:"top"},{x:4,y:0,layer:"bottom"}]}]};
+ const before=JSON.stringify(p);
+ class NoSolver{constructor(){throw Error("unexpected fallback")}}
+ const [mixed]=solveFourLayerCandidates(p,NoSolver,Date.now()+10000,{sideAware:true});
+ assert.equal(mixed.vias,1);assert.equal(mixed.waypoints[0].via.toLayer,"bottom");
+ assert.equal(JSON.stringify(p),before);
+ assert.throws(()=>solveFourLayerCandidates(p,NoSolver),/requires native/);
+ const blocked={...p,obstacles:[{type:"rect",layers:["inner2"],center:{x:0,y:0},width:1,height:1,connectedTo:[]}]};
+ assert.throws(()=>solveFourLayerCandidates(blocked,NoSolver,Date.now()+10000,{sideAware:true}),/via copper clearance/);
+ const reverse={...p,connections:[{name:"RETURN",pointsToConnect:[{x:-4,y:0,layer:"bottom"},{x:4,y:0,layer:"top"}]}]};
+ assert.equal(solveFourLayerCandidates(reverse,NoSolver,Date.now()+10000,{sideAware:true})[0].waypoints[0].via.toLayer,"top");
+ const bottom={...p,connections:[{name:"RETURN",pointsToConnect:[{x:-4,y:0,layer:"bottom"},{x:4,y:0,layer:"bottom"}]}]};
+ assert.equal(solveFourLayerCandidates(bottom,NoSolver,Date.now()+10000,{sideAware:true})[0].vias,0);
+ const mixed2={...p,layerCount:2};
+ const output=trace([w(-4,"top"),w(0,"top"),v(0,"top","bottom"),w(0,"bottom"),w(4,"bottom")]);
+ assert.equal(validateTwoLayerResult(mixed2,output,{sideAware:true}).vias,1);
+ assert.throws(()=>validateTwoLayerResult(mixed2,output),/top net/);
+ assert.throws(()=>validateTwoLayerResult(mixed2,trace([w(-4,"top"),w(4,"top")]),{sideAware:true}),/terminal identity/);
+ class MixedSolver{
+   constructor(prepared){assert.deepEqual(prepared.connections[0].pointsToConnect.map(q=>q.layer),["top","bottom"])}
+   step(){this.solved=true}
+   getOutputSimpleRouteJson(){return output}
+ }
+ assert.equal(solveFourLayerCandidates({...p,experimentalFastPaths:false},MixedSolver,Date.now()+10000,{sideAware:true})[0].vias,1);
+});
