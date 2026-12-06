@@ -15,7 +15,8 @@ def edge(a, b, width):
     return (*sorted((a, b)), width)
 
 
-def expected_copper(board, layers):
+def expected_copper(board, layers, *, detached_outer=False):
+    # Opt-in only: caller must independently validate both sides of every SMD footprint.
     if not board.startswith('(kicad_pcb (version 20240108) (generator pcbwb_reference_review)'):
         raise ValueError("Expected native reference board")
     tracks = {k: Counter() for k in layers}
@@ -38,10 +39,10 @@ def expected_copper(board, layers):
             if not size > drill > 0:
                 raise ValueError("Invalid reference via")
             flashes[((x, -y), size)] += 1
-        elif "B.Cu" in layers and line.startswith('(footprint '):
+        elif not detached_outer and "B.Cu" in layers and line.startswith('(footprint '):
             if '(layer "F.Cu")' not in line or '(attr smd)' not in line:
                 raise ValueError("Bottom audit supports top SMD footprints only")
-        elif "B.Cu" in layers and line.startswith('(pad '):
+        elif not detached_outer and "B.Cu" in layers and line.startswith('(pad '):
             if not re.match(r'^\(pad "(?:[^"\\]|\\.)*" smd ', line) or '(layers "F.Cu" "F.Paste" "F.Mask")' not in line:
                 raise ValueError("Unsupported pad in bottom copper audit")
         elif "B.Cu" in layers and line.startswith(('(gr_', '(fp_')) and '(layer "B.Cu")' in line:
