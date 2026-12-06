@@ -33,9 +33,25 @@ export function dragPlacementEdit(project,ref,start,end){
   return {type:"place",ref,view:"pcb",x,y,rotation:c.pcb.rotation,...(c.pcb.side===undefined?{}:{side:c.pcb.side})};
 }
 
+// In-memory immutable snapshot history. Reset at project replacement, never persisted.
+export function detachedHistory(history,action,project,limit=32){
+  if(!Number.isInteger(limit)||limit<1||limit>128)throw Error("Invalid history limit");
+  if(action==="reset")return {past:[],current:project,future:[]};
+  if(action==="edit")return {past:[...history.past,history.current].slice(-limit),current:project,future:[]};
+  if(action==="undo"){
+    if(!history.past.length)return history;
+    return {past:history.past.slice(0,-1),current:history.past.at(-1),future:[history.current,...history.future].slice(0,limit)};
+  }
+  if(action==="redo"){
+    if(!history.future.length)return history;
+    return {past:[...history.past,history.current].slice(-limit),current:history.future[0],future:history.future.slice(1)};
+  }
+  throw Error("Unknown history action");
+}
+
 export function mountDetachedSideEditor(doc,catalog,footprints){
   const $=id=>doc.getElementById("side-"+id);
-  let project=null,dirty=false,epoch=0,drag=null;
+  let project=null,dirty=false,epoch=0,drag=null,history=null;
   const say=s=>{$("status").textContent=s};
   const select=(id,items)=>{
     const el=$(id),old=el.value;el.replaceChildren();
@@ -95,10 +111,12 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     $("delete-route").disabled=!(project.routes??[]).length;
     $("connect").disabled=$("route").disabled=pins.length<2;
     $("nets").textContent=project.nets.map(n=>n.name+": "+n.pins.map(p=>p.ref+":"+p.pin).join(", ")).join(" | ");
+    $("undo").disabled=!history.past.length;$("redo").disabled=!history.future.length;
     syncPlacement();draw(g);
   }
-  function install(next,changed,{resetRouteDraft=false}={}){
+  function install(next,changed,{resetRouteDraft=false,nextHistory=null}={}){
     const g=detachedSideGeometry(next,catalog,footprints);
+    history=nextHistory??detachedHistory(history,"reset",next);
     project=next;dirty=changed;epoch++;
     $("review-status").textContent="";
     if(resetRouteDraft){$("waypoints").value="";$("track-width").value="0.25";$("layer").value="all";$("gesture").value="none";$("via-diameter").value="0.6";$("via-drill").value="0.3";$("via-layer").value="bottom";}
@@ -106,8 +124,17 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     render(g);say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
   }
   function edit(e){
-    install(Array.isArray(e)?applyDetachedSideTransaction(project,{version:1,baseProject:project,edits:e},catalog):applyDetachedSideEdit(project,e,catalog),true);
+    const next=Array.isArray(e)?applyDetachedSideTransaction(project,{version:1,baseProject:project,edits:e},catalog):applyDetachedSideEdit(project,e,catalog);
+    install(next,true,{nextHistory:detachedHistory(history,"edit",next)});
   }
+  function restoreHistory(action){
+    const next=detachedHistory(history,action);
+    if(next===history)return;
+    install(next.current,true,{resetRouteDraft:true,nextHistory:next});
+    say((action==="undo"?"元に戻しました":"やり直しました")+"（製造未承認・未保存）");
+  }
+  $("undo").onclick=()=>act(()=>restoreHistory("undo"));
+  $("redo").onclick=()=>act(()=>restoreHistory("redo"));
   const pin=id=>{const [ref,pin]=$ (id).value.split(":");return {ref,pin}};
   const blank=()=>({...createProject("New side-aware project",20,15),schemaVersion:2,board:{width:20,height:15,copperLayerCount:4}});
   select("part",catalog.parts.filter(p=>canDraftRoute(p)&&completePinPads(footprints.parts?.[p.lcsc]?.pads,designPartSpec(p).pins)).map(p=>[p.lcsc,p.lcsc+" / "+p.value]));
