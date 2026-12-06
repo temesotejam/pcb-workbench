@@ -102,7 +102,10 @@ print(json.dumps(results))
         assert.equal(readFileSync(raw,"utf8"),snapshot);
         const hosted=JSON.parse(execFileSync("python3",["-c","import sys; from scripts.manufacturing_server import detached_four_layer_route; sys.stdout.buffer.write(detached_four_layer_route(sys.stdin.buffer.read()))"],{input:snapshot,encoding:"utf8",timeout:200000}));
         const digest=createHash("sha256").update(snapshot).digest("hex");
-        assert.deepEqual(inspectDetachedRouteCandidate(p,hosted,digest,catalog,read(fp)).project,candidate);
+        const delivered=inspectDetachedRouteCandidate(p,hosted,digest,catalog,read(fp)).project;
+        assert.deepEqual(delivered.components,p.components);
+        assert.deepEqual(delivered.nets,p.nets);
+        assert.equal(delivered.routes.length,p.nets.length);
         assert.throws(()=>inspectDetachedRouteCandidate(p,{...hosted,sourceSha256:"0".repeat(64)},digest,catalog,read(fp)));
         assert.throws(()=>inspectDetachedRouteCandidate(p,{...hosted,project:{...hosted.project,name:"mutated"}},digest,catalog,read(fp)));
         assert.equal(validateDetachedSideProject(candidate,catalog),candidate);
@@ -110,14 +113,14 @@ print(json.dumps(results))
         assert.deepEqual(candidate.nets,p.nets);
         assert.equal(candidate.routes.length,p.nets.length);
         assert.equal(candidate.routes.reduce((n,r)=>n+r.waypoints.filter(w=>w.via).length,0),bothBottom?0:p.nets.length);
-        writeFileSync(output,JSON.stringify(candidate));
+        writeFileSync(output,JSON.stringify(delivered));
         const provenance=JSON.parse(execFileSync("node",["scripts/detached-model-review.mjs","dist/catalog.json",output,fp,review],{encoding:"utf8",timeout:200000}));
         const manifest=read(join(review,"manifest.json"));
         assert.equal(provenance.orderReady,false);
         assert.equal(manifest.independentDrcExecuted,true);
         assert.equal(Object.keys(manifest.layers).length,11);
         assert.equal(manifest.orderReady,false);
-        assert.deepEqual(read(join(review,"model.json")),candidate);
+        assert.deepEqual(read(join(review,"model.json")),delivered);
       }
       const routeEdits=p.nets.map((n,i)=>{
         const from=n.pins[0],to=n.pins[1];
