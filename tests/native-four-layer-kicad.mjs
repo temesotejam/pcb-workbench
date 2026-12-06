@@ -82,7 +82,8 @@ print(json.dumps(results))
   // Bottom 180-degree rotation after X reflection preserves left/right pin order.
   // No ordinary workspace or assembly release is enabled by these tests.
   for(const [label,source] of [["rr",fixture],["rc",read("projects/native-rc-manual/native.json")]]){
-    for(const bothBottom of [false,true]){
+    for(const mode of ["mixed","bottom","inner"]){
+      const bothBottom=mode==="bottom", throughInner=mode==="inner", viaCount=bothBottom?0:throughInner?4:2;
       const p=upgradeFourLayerProject(source,catalog),parts=read(fp).parts;
       p.components.forEach((c,i)=>{c.pcb={x:0,y:i===0?-4:4,rotation:i===1&&!bothBottom?180:0,side:i===0&&!bothBottom?"top":"bottom"}});
       p.routes=p.nets.map((n,i)=>{
@@ -91,7 +92,7 @@ print(json.dumps(results))
         const pa=parts[a.lcsc].pads.find(k=>k.pin===from.pin),pb=parts[b.lcsc].pads.find(k=>k.pin===to.pin);
         const x1=bothBottom?-pa.x:pa.x,x2=bothBottom?-pb.x:pb.x;
         return {id:"T"+(i+1),net:n.name,from,to,layer:bothBottom?"bottom":"top",width:.25,
-          waypoints:bothBottom?[]:[{x:(x1+x2)/2,y:0,via:{diameter:.6,drill:.3,toLayer:"bottom"}}]};
+          waypoints:bothBottom?[]:throughInner?[{x:(x1+x2)/2,y:-1,via:{diameter:.6,drill:.3,toLayer:"inner1"}},{x:(x1+x2)/2,y:1,via:{diameter:.6,drill:.3,toLayer:"bottom"}}]:[{x:(x1+x2)/2,y:0,via:{diameter:.6,drill:.3,toLayer:"bottom"}}]};
       });
       const before=JSON.stringify(p),pcb=serializeSideAwareReferenceBoard(p,parts);
       assert.equal(JSON.stringify(p),before);
@@ -109,8 +110,8 @@ print(json.dumps(results))
         const invalid=structuredClone(p);mutate(invalid);
         assert.throws(()=>serializeSideAwareReferenceBoard(invalid,parts),/side-aware/);
       }
-      assert.equal((pcb.match(/^\(via /gm)??[]).length,bothBottom?0:2);
-      const board=join(dir,label+(bothBottom?"-bottom-bottom":"-top-bottom")+".kicad_pcb"),drc=board+".json";
+      assert.equal((pcb.match(/^\(via /gm)??[]).length,viaCount);
+      const board=join(dir,label+"-"+mode+".kicad_pcb"),drc=board+".json";
       writeFileSync(board,pcb);
       execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o",drc,board],{timeout:60000});
       const report=read(drc);
@@ -149,20 +150,22 @@ for legacy in (expected_top,lambda b:expected_copper(b,("B.Cu",))):
  else: raise AssertionError("Legacy audit accepted bottom placement")
 print(json.dumps(result))
 `,board,copperPlots],{encoding:"utf8",timeout:60000}));
-      assert.deepEqual(audited.layers["F.Cu"],{tracks:bothBottom?0:2,viaFlashes:bothBottom?0:2,padFlashes:bothBottom?0:2});
-      assert.deepEqual(audited.layers["B.Cu"],{tracks:2,viaFlashes:bothBottom?0:2,padFlashes:bothBottom?4:2});
+      assert.deepEqual(audited.layers["F.Cu"],{tracks:bothBottom?0:2,viaFlashes:viaCount,padFlashes:bothBottom?0:2});
+      assert.deepEqual(audited.layers["B.Cu"],{tracks:2,viaFlashes:viaCount,padFlashes:bothBottom?4:2});
       assert.equal(audited.orderReady,false);
       // Audit the actual four mask/paste plots with the same connected board.
-      const outerPlots=board+"-six-outer";
-      execFileSync("kicad-cli",["pcb","export","gerbers","--layers","F.Cu,B.Cu,F.Mask,B.Mask,F.Paste,B.Paste","-o",outerPlots+"/",board],{timeout:120000});
+      const outerPlots=board+"-eight-plots";
+      execFileSync("kicad-cli",["pcb","export","gerbers","--layers","F.Cu,In1.Cu,In2.Cu,B.Cu,F.Mask,B.Mask,F.Paste,B.Paste","-o",outerPlots+"/",board],{timeout:120000});
+      if(viaCount)execFileSync("kicad-cli",["pcb","export","drill","--format","excellon","-o",outerPlots+"/",board],{timeout:120000});
       const stack=JSON.parse(execFileSync("python3",["-c",`import sys,json,re
 from pathlib import Path
 from scripts.detached_outer_stack_audit import audit_outer_stack
+from scripts.detached_full_stack_audit import audit_full_stack
 from scripts.front_paste_audit import audit_front_paste
 from scripts.solder_mask_audit import audit_mask
 board=Path(sys.argv[1]).read_text()
 tags={"F.Cu":"Copper,L1,Top","B.Cu":"Copper,L4,Bot","F.Mask":"Soldermask,Top","B.Mask":"Soldermask,Bot","F.Paste":"Paste,Top","B.Paste":"Paste,Bot"}
-files=[p.read_text(encoding="ascii") for p in Path(sys.argv[2]).iterdir() if p.is_file()]
+files=[p.read_text(encoding="ascii") for p in Path(sys.argv[2]).iterdir() if p.is_file() and p.suffix!=".drl"]
 plots={}
 for layer,tag in tags.items():
  found=[data for data in files if "TF.FileFunction,"+tag in data]
@@ -187,6 +190,30 @@ for legacy in (lambda:audit_front_paste(board,plots["F.Paste"]),lambda:audit_mas
  try: legacy()
  except ValueError: pass
  else: raise AssertionError("Legacy audit accepted bottom placement")
+full=dict(plots)
+for index,layer in enumerate(("In1.Cu","In2.Cu"),2):
+ found=[data for data in files if "TF.FileFunction,Copper,L"+str(index)+",Inr" in data]
+ assert len(found)==1
+ full[layer]=found[0]
+drills=list(Path(sys.argv[2]).glob("*.drl"))
+assert len(drills)==(1 if "(via " in board else 0),drills
+drill=drills[0].read_text(encoding="ascii") if drills else None
+checked=audit_full_stack(board,full,drill,via_policy="tented")
+def reject_full(p,d):
+ try: audit_full_stack(board,p,d,via_policy="tented")
+ except ValueError: return
+ raise AssertionError("Accepted invalid full stack")
+reject_full(dict(plots),drill)
+reject_full(dict(full,**{"In1.Cu":full["In2.Cu"],"In2.Cu":full["In1.Cu"]}),drill)
+if drill is not None:
+ reject_full(full,None)
+ bad,n=re.subn(r"(?m)^X[^\\n]+Y[^\\n]+\\n","",drill,count=1)
+ assert n==1
+ reject_full(full,bad)
+ bad,n=re.subn(r"(?m)^X-?[0-9]+Y-?[0-9]+D03\\*\\n","",full["In2.Cu"],count=1)
+ assert n==1
+ reject_full(dict(full,**{"In2.Cu":bad}),drill)
+result["full"]=checked
 print(json.dumps(result))
 `,board,outerPlots],{encoding:"utf8",timeout:60000}));
       assert.deepEqual(stack.copper,audited.layers);
@@ -196,6 +223,10 @@ print(json.dumps(result))
         assert.equal(stack.paste[prefix+".Paste"].padFlashes,count);
       }
       assert.equal(stack.orderReady,false);
+      assert.equal(stack.full.orderReady,false);
+      assert.deepEqual(stack.full.innerCopper["In1.Cu"],{tracks:throughInner?2:0,viaFlashes:viaCount});
+      assert.deepEqual(stack.full.innerCopper["In2.Cu"],{tracks:0,viaFlashes:viaCount});
+      assert.equal(stack.full.drill.platedViaHoles,viaCount);
       console.log(JSON.stringify({label,bothBottom,unconnected:report.unconnected_items.length,physicalFindings:0}));
     }
   }
