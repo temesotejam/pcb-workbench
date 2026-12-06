@@ -7,7 +7,7 @@ import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {inspectNativeRouteCandidate} from "../site/native-route-candidate.js";
 import {upgradeFourLayerProject,editFourLayerProject} from "../site/native-four-layer.js";
-import {serializeSideAwareReferenceBoard,serializeReferenceBoard} from "../site/reference-review-board.js";
+import {serializeSideAwareReferenceBoard,serializeReferenceBoard,referenceReviewRules} from "../site/reference-review-board.js";
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const catalog=read("dist/catalog.json"),fp="dist/footprint-preview.json";
 const fixture=read("projects/native-resistors-vias/native.json");
@@ -227,6 +227,37 @@ print(json.dumps(result))
       assert.deepEqual(stack.full.innerCopper["In1.Cu"],{tracks:throughInner?2:0,viaFlashes:viaCount});
       assert.deepEqual(stack.full.innerCopper["In2.Cu"],{tracks:0,viaFlashes:viaCount});
       assert.equal(stack.full.drill.platedViaHoles,viaCount);
+      // Generate a complete, atomic review package through the new CLI.
+      const rules=board.replace(/\.kicad_pcb$/,".kicad_dru"),review=board+"-verified-review";
+      writeFileSync(rules,referenceReviewRules);
+      const boardHash=createHash("sha256").update(readFileSync(board)).digest("hex");
+      const rulesHash=createHash("sha256").update(readFileSync(rules)).digest("hex");
+      const args=["-m","scripts.detached_review_plot",board,rules,review];
+      const bundle=JSON.parse(execFileSync("python3",args,{encoding:"utf8",timeout:180000}));
+      assert.deepEqual(read(join(review,"manifest.json")),bundle);
+      assert.deepEqual(bundle.stackParity,stack.full);
+      assert.equal(Object.keys(bundle.layers).length,11);
+      assert.equal(bundle.outlineParity.segments,4);
+      assert.equal(bundle.independentDrcExecuted,true);
+      assert.equal(bundle.sourceModelParityVerified,false);
+      assert.equal(bundle.assemblyVerified,false);
+      assert.equal(bundle.orderReady,false);
+      assert.equal(bundle.inputSha256.board,boardHash);
+      assert.equal(bundle.inputSha256.rules,rulesHash);
+      assert.equal(createHash("sha256").update(readFileSync(board)).digest("hex"),boardHash);
+      assert.equal(createHash("sha256").update(readFileSync(rules)).digest("hex"),rulesHash);
+      assert.equal(createHash("sha256").update(readFileSync(join(review,"drc.json"))).digest("hex"),bundle.drcSha256);
+      for(const [name,digest] of Object.entries(bundle.files))
+        assert.equal(createHash("sha256").update(readFileSync(join(review,"plots",name))).digest("hex"),digest);
+      assert.ok(existsSync(join(review,"DO_NOT_ORDER.txt")));
+      assert.throws(()=>execFileSync("python3",args,{stdio:"pipe",timeout:180000}));
+      if(label==="rr"&&mode==="mixed"){
+        const broken=board+"-broken.kicad_pcb",bad=board+"-broken-review";
+        writeFileSync(broken,pcb.replace(/^\(segment .*\n/gm,""));
+        assert.throws(()=>execFileSync("python3",["-m","scripts.detached_review_plot",broken,rules,bad],{stdio:"pipe",timeout:180000}));
+        assert.equal(existsSync(bad),false);
+      }
+
       console.log(JSON.stringify({label,bothBottom,unconnected:report.unconnected_items.length,physicalFindings:0}));
     }
   }
