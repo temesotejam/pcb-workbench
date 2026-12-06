@@ -130,6 +130,63 @@ class ManufacturingServerTests(unittest.TestCase):
                         audit_assembly_delivery(draft, source)
                 (draft / name).write_text("Designator\nR2\nR1\n")
 
+    def test_detached_assembly_delivery_binding(self):
+        from scripts.manufacturing_server import detached_assembly_files
+        with tempfile.TemporaryDirectory() as directory:
+            review, assembly = Path(directory, "review"), Path(directory, "assembly")
+            review.mkdir()
+            assembly.mkdir()
+            bindings = {
+                "revisionSha256": review / "model.json",
+                "boardSha256": review / "reference-4layer.kicad_pcb",
+                "catalogSha256": review / "catalog.json",
+                "footprintsSha256": review / "footprints.json",
+                "modelProvenanceSha256": review / "model-provenance.json",
+                "reviewManifestSha256": review / "manifest.json",
+                "reviewPartsSha256": assembly / "review-parts.csv",
+                "placementSha256": assembly / "review-placement.csv",
+            }
+            report = {"format": "pcbwb-detached-review-anchor-audit", "version": 1}
+            for k in ("anchorParity", "modelAngleParity", "reviewPartsPlacementParity"):
+                report[k] = True
+            for k in ("orderReady", "assemblyVerified", "centroidVerified",
+                      "rotationVerified", "sourceModelParityVerified"):
+                report[k] = False
+            for key, path in bindings.items():
+                path.write_text(key)
+                report[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+            report_path = assembly / "anchor-audit.json"
+            def save(data):
+                report_path.write_text(json.dumps(data))
+            save(report)
+            self.assertEqual({p.name for p in detached_assembly_files(review, assembly)},
+                             {"anchor-audit.json", "review-parts.csv", "review-placement.csv"})
+            for key, path in bindings.items():
+                raw = path.read_bytes()
+                path.write_bytes(raw + b"x")
+                with self.subTest(key=key), self.assertRaises(Rejected):
+                    detached_assembly_files(review, assembly)
+                path.write_bytes(raw)
+            for key in ("anchorParity", "modelAngleParity", "reviewPartsPlacementParity",
+                        "orderReady", "assemblyVerified", "centroidVerified",
+                        "rotationVerified", "sourceModelParityVerified", "version"):
+                save(dict(report, **{key: None}))
+                with self.subTest(key=key), self.assertRaises(Rejected):
+                    detached_assembly_files(review, assembly)
+            save(report)
+            extra = assembly / "BOM.csv"
+            extra.write_text("not approved")
+            with self.assertRaises(Rejected):
+                detached_assembly_files(review, assembly)
+            extra.unlink()
+            target = assembly / "review-parts.csv"
+            target.unlink()
+            with self.assertRaises(Rejected):
+                detached_assembly_files(review, assembly)
+            target.symlink_to(review / "model.json")
+            with self.assertRaises(Rejected):
+                detached_assembly_files(review, assembly)
+
     def test_stage_diagnostic_is_bounded_and_redacts_job_path(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
