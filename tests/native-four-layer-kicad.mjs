@@ -91,6 +91,29 @@ print(json.dumps(results))
         ...(original.routes??[]).map(r=>({type:"remove-route",id:r.id})),
         ...original.components.map((c,i)=>({type:"place",ref:c.ref,view:"pcb",x:0,y:i===0?-4:4,rotation:i===1&&!bothBottom?180:0,side:i===0&&!bothBottom?"top":"bottom"}))
       ]},catalog);
+      // Exercise the actual new CLI with real registered pads on both board types.
+      if(mode==="mixed"||mode==="bottom"){
+        const raw=join(dir,label+"-"+mode+"-auto-input.json");
+        const output=join(dir,label+"-"+mode+"-auto-output.json");
+        const review=join(dir,label+"-"+mode+"-auto-review");
+        const snapshot=JSON.stringify(p);
+        writeFileSync(raw,snapshot);
+        const candidate=JSON.parse(execFileSync("bun",["run","scripts/workspace-detached-four-layer-route.mjs","dist/catalog.json",raw,fp],{encoding:"utf8",timeout:60000}));
+        assert.equal(readFileSync(raw,"utf8"),snapshot);
+        assert.equal(validateDetachedSideProject(candidate,catalog),candidate);
+        assert.deepEqual(candidate.components,p.components);
+        assert.deepEqual(candidate.nets,p.nets);
+        assert.equal(candidate.routes.length,p.nets.length);
+        assert.equal(candidate.routes.reduce((n,r)=>n+r.waypoints.filter(w=>w.via).length,0),bothBottom?0:p.nets.length);
+        writeFileSync(output,JSON.stringify(candidate));
+        const provenance=JSON.parse(execFileSync("node",["scripts/detached-model-review.mjs","dist/catalog.json",output,fp,review],{encoding:"utf8",timeout:200000}));
+        const manifest=read(join(review,"manifest.json"));
+        assert.equal(provenance.orderReady,false);
+        assert.equal(manifest.independentDrcExecuted,true);
+        assert.equal(Object.keys(manifest.layers).length,11);
+        assert.equal(manifest.orderReady,false);
+        assert.deepEqual(read(join(review,"model.json")),candidate);
+      }
       const routeEdits=p.nets.map((n,i)=>{
         const from=n.pins[0],to=n.pins[1];
         const a=p.components.find(c=>c.ref===from.ref),b=p.components.find(c=>c.ref===to.ref);

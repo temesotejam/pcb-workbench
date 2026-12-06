@@ -1,5 +1,5 @@
 import {validateProject,canDraftRoute,designPartSpec,withLocalDraftRoutes} from "./project-model.js";
-import {completePinPads,padObstacle} from "./footprint-preview.js";
+import {completePinPads,padObstacle,placedPadGeometry} from "./footprint-preview.js";
 import {documentedPinFunctions,qualifiedManualDraftPart} from "./pin-functions.js";
 import {routeCopper,routeEndpoint} from "./route-geometry.js";
 const FORMAT="pcbwb-draft-workspace";
@@ -252,7 +252,7 @@ export function migrateRegisteredWorkspace(base,doc,importer,baseFootprints){
 
 // Pure shared preflight: identical conservative pad envelopes and limits in the browser and solver.
 // This is not physical DRC or a guarantee that a route exists.
-export function referenceRouteInput(base,project,evidence,baseFootprints){
+export function referenceRouteInput(base,project,evidence,baseFootprints,{sideAware=false}={}){
   const fail=m=>{throw Error("Reference routing: "+m)};
   if(project.routes?.length||project.zones?.length)fail("existing copper is unsupported");
   if(project.components.length<2||project.components.length>16||
@@ -268,9 +268,11 @@ export function referenceRouteInput(base,project,evidence,baseFootprints){
   for(const c of project.components){
     for(const pad of parts[c.lcsc].pads){
       const pin={ref:c.ref,pin:pad.pin},key=pinKey(pin);
-      const point=routeEndpoint(project,footprints,pin);
+      const point=routeEndpoint(project,footprints,pin,{allowBottom:sideAware});
       const name=owners.get(key);
-      const obstacle=padObstacle(pad,point,c.pcb.rotation,name?[name]:[],{allowPill:true});
+      const geometry=placedPadGeometry(c.pcb,pad);
+      const obstacle=padObstacle(pad,point,geometry.rotation-pad.rotation,name?[name]:[],{allowPill:true});
+      obstacle.layers=[geometry.layer];
       // Reject overlapping conservative envelopes and foreign-pad clearances
       // before solving, including unconnected pins. May reject valid rotated pads.
       const t=obstacle.ccwRotationDegrees*Math.PI/180;
@@ -279,13 +281,14 @@ export function referenceRouteInput(base,project,evidence,baseFootprints){
       if(Math.abs(point.x)+hx+edge>project.board.width/2||
          Math.abs(point.y)+hy+edge>project.board.height/2)fail("pad outside edge clearance: "+key);
       for(const b of boxes){
+        if(b.layer!==geometry.layer)continue;
         const dx=Math.abs(point.x-b.x)-hx-b.hx,dy=Math.abs(point.y-b.y)-hy-b.hy;
         if(dx<=0&&dy<=0)fail("overlapping pad envelopes: "+key+" / "+b.key);
         if((!name||name!==b.name)&&Math.hypot(Math.max(0,dx),Math.max(0,dy))<clearance-1e-9)
           fail("foreign pad clearance: "+key+" / "+b.key);
       }
-      boxes.push({...point,hx,hy,key,name});
-      points.set(key,{...point,layer:"top"});
+      boxes.push({...point,hx,hy,key,name,layer:geometry.layer});
+      points.set(key,{...point,layer:geometry.layer});
       obstacles.push(obstacle);
     }
   }

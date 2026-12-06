@@ -1,5 +1,5 @@
 // Draft native schema-v2 autorouting; no production approval or source mutation.
-import {validateProject,canDraftRoute} from "../site/project-model.js";
+import {validateProject,validateDetachedSideProject,canDraftRoute} from "../site/project-model.js";
 import {referenceRouteInput} from "../site/draft-workspace.js";
 import {routeCopper} from "../site/route-geometry.js";
 import {copperObstacles} from "./autorouter-input.js";
@@ -7,17 +7,25 @@ import {nativeRouteGroups,nativeRouteMissing,nativeCompletionEdges,nativeZoneObs
 import {solveFourLayerCandidates} from "./obstacle-solver.js";
 
 export function routeNativeFourLayer(base,project,footprints,Solver){
+  return routeFourLayer(base,project,footprints,Solver,false);
+}
+export function routeDetachedFourLayer(base,project,footprints,Solver){
+  return routeFourLayer(base,project,footprints,Solver,true);
+}
+function routeFourLayer(base,project,footprints,Solver,sideAware){
   if(project?.schemaVersion!==2||project.board?.copperLayerCount!==4)throw Error("Native four-layer project required");
-  validateProject(project,base,true);
+  const validate=p=>sideAware?validateDetachedSideProject(p,base):validateProject(p,base,true);
+  validate(project);
+  if(sideAware&&project.zones?.length)throw Error("Detached routing does not support zones");
   const groups=nativeRouteGroups(project),missing=nativeRouteMissing(project);
   if(project.components.some(c=>!canDraftRoute(base.parts.find(p=>p.lcsc===c.lcsc))))throw Error("Exact routable registered components required");
   const source={...project,routes:project.routes??[]};
-  const {input,footprints:exact}=referenceRouteInput(base,{...source,routes:[],zones:[]},[],footprints);
+  const {input,footprints:exact}=referenceRouteInput(base,{...source,routes:[],zones:[]},[],footprints,{sideAware});
   input.layerCount=4;
   input.obstacles.push(...nativeZoneObstacles(project,input.minCopperClearance));
   if(!missing.size)throw Error("No incomplete nets to route");
   for(const route of source.routes){
-    const copper=copperObstacles(routeCopper(source,exact,route),4);
+    const copper=copperObstacles(routeCopper(source,exact,route,{allowBottom:sideAware}),4);
     input.obstacles.push(...copper.map(o=>missing.has(route.net)?{...o,connectedTo:[route.net]}:o));
   }
   const branches=input.connections.filter(n=>missing.has(n.name)).flatMap(c=>{
@@ -28,12 +36,12 @@ export function routeNativeFourLayer(base,project,footprints,Solver){
   const used=new Set(result.routes.map(r=>r.id));let id=1;
   for(const branch of branches){
     const limit=Date.now()+Math.floor(Math.max(0,deadline-Date.now())/(branches.length-candidates.length));
-    const [candidate]=solveFourLayerCandidates({...input,connections:[{name:branch.name,pointsToConnect:branch.pointsToConnect}]},Solver,limit);
+    const [candidate]=solveFourLayerCandidates({...input,connections:[{name:branch.name,pointsToConnect:branch.pointsToConnect}]},Solver,limit,{sideAware});
     if(Date.now()>limit)throw Error("Native routing budget exhausted");
     while(used.has("T"+id))id++;
-    const route={id:"T"+id,net:branch.name,layer:"top",width:candidate.width,from:{...branch.from},to:{...branch.to},waypoints:structuredClone(candidate.waypoints)};
+    const route={id:"T"+id,net:branch.name,layer:branch.pointsToConnect[0].layer,width:candidate.width,from:{...branch.from},to:{...branch.to},waypoints:structuredClone(candidate.waypoints)};
     used.add(route.id);result.routes.push(route);
-    const copper=routeCopper(result,exact,route);
+    const copper=routeCopper(result,exact,route,{allowBottom:sideAware});
     assertNativeZoneReservation(source,branch.name,copper);
     // Same-net track overlap is permitted, but vias still avoid every copper
     // envelope (including earlier same-net through-vias).
@@ -42,6 +50,6 @@ export function routeNativeFourLayer(base,project,footprints,Solver){
     candidates.push(candidate);
   }
   if(nativeRouteMissing(result).size)throw Error("Incomplete native routing");
-  validateProject(result,base,true);
+  validate(result);
   return {project:result,candidates,independentDrc:false,orderReady:false};
 }
