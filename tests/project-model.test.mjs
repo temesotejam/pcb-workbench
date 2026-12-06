@@ -1,5 +1,5 @@
 import test from "node:test";
-import {assemblyReviewTables} from "../site/assembly-review.js";
+import {assemblyReviewTables,detachedAssemblyReviewTables} from "../site/assembly-review.js";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,validateDetachedSideProject} from "../site/project-model.js";
@@ -617,5 +617,28 @@ test("detached side editing creates RR and RC, keeps side on moves and protects 
     const bottom=batch(t,[{type:"remove-route",id:"T1"},{type:"place",ref:"R1",view:"pcb",x:0,y:0,rotation:0,side:"bottom"},{...route,waypoints:[]}]);
     assert.equal(bottom.routes[0].layer,"bottom");
     assert.throws(()=>applyDetachedSideTransaction(t,tx(q,[{type:"rename",name:"new"}]),catalog),/Stale/);
+  }
+});
+
+test("detached assembly tables preserve side and model angle, reject legacy bottom",()=>{
+  const revision="ab".repeat(32);
+  const catalog={parts:[{lcsc:"C123",assembly:"smd",manufacturerPart:"R-TEST",value:"10k",package:"0603"}]};
+  for(const rotation of [0,90,180,270]){
+    const project={schemaVersion:2,board:{copperLayerCount:4},components:[
+      {ref:"R1",lcsc:"C123",pcb:{x:-3,y:4,rotation}},
+      {ref:"R2",lcsc:"C123",pcb:{x:3,y:-4,rotation,side:"bottom"}}]};
+    const before=JSON.stringify(project);
+    const out=detachedAssemblyReviewTables(project,catalog,revision);
+    assert.equal(out.count,2);
+    assert.ok(out.placement.includes('"R1","C123","-3","4","'+rotation+'","Top"'));
+    assert.ok(out.placement.includes('"R2","C123","3","-4","'+rotation+'","Bottom"'));
+    assert.ok(out.bom.includes(revision));
+    assert.equal(JSON.stringify(project),before);
+    assert.throws(()=>assemblyReviewTables(project,catalog,revision),/placement side/);
+    assert.throws(()=>detachedAssemblyReviewTables({...project,zones:[{}]},catalog,revision),/zone-free/);
+    assert.throws(()=>detachedAssemblyReviewTables({...project,board:{copperLayerCount:2}},catalog,revision),/four-layer/);
+    const wrong=structuredClone(project);wrong.components[1].pcb.side="inner1";
+    assert.throws(()=>detachedAssemblyReviewTables(wrong,catalog,revision),/placement side/);
+    assert.throws(()=>detachedAssemblyReviewTables(project,catalog,"bad"),/revision/);
   }
 });
