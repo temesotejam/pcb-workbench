@@ -370,7 +370,18 @@ print(json.dumps(result))
         }
         writeFileSync(correctionFile,JSON.stringify(template));
         assert.throws(()=>execFileSync("python3",["-m","scripts.workspace_assembly_candidate","--detached",modelReview,correctionFile],{stdio:"pipe",timeout:150000}));
-        writeFileSync(correctionFile,JSON.stringify(corrections));
+        // Reuse only explicit synthetic entries for the exact audited footprint snapshot.
+        const entries=new Map();
+        for(const {ref,...entry} of corrections.placements)
+          entries.set(JSON.stringify([entry.lcsc,entry.manufacturerPart,entry.package,entry.side]),entry);
+        const evidenceCatalog={format:"pcbwb-detached-assembly-evidence-catalog",version:1,
+          footprintsSha256:positionAudit.footprintsSha256,entries:[...entries.values()]};
+        const catalogFile=board+"-synthetic-evidence-catalog.json";
+        writeFileSync(catalogFile,JSON.stringify(evidenceCatalog));
+        const catalogArgs=["-m","scripts.workspace_assembly_candidate","--detached-catalog",modelReview,catalogFile];
+        const filled=JSON.parse(execFileSync("python3",catalogArgs,{encoding:"utf8",timeout:150000}));
+        assert.deepEqual(filled,{...corrections,placements:[...corrections.placements].sort((a,b)=>a.ref<b.ref?-1:a.ref>b.ref?1:0)});
+        writeFileSync(correctionFile,JSON.stringify(filled));
         const correctionArgs=["-m","scripts.workspace_assembly_candidate","--detached",modelReview,correctionFile];
         const candidate=JSON.parse(execFileSync("python3",correctionArgs,{encoding:"utf8",timeout:150000}));
         assert.equal(candidate.format,"pcbwb-detached-assembly-correction-review");

@@ -70,6 +70,54 @@ def detached_template(anchor, manifest, bom, placement):
                             'orientationSource': None} for identity in identities.values()]}
 
 
+def catalog_template(anchor, manifest, bom, placement, catalog):
+    """Reuse explicitly supplied evidence only with an exact footprint snapshot."""
+    template = detached_template(anchor, manifest, bom, placement)
+    identity_keys = ('lcsc', 'manufacturerPart', 'package', 'side')
+    correction_keys = ('offsetXmm', 'offsetYmm', 'angleOffsetDeg', 'datumSource', 'orientationSource')
+    footprint_sha = anchor.get('footprintsSha256')
+    if (not isinstance(footprint_sha, str) or not re.fullmatch(r'[0-9a-f]{64}', footprint_sha)
+            or not isinstance(catalog, dict)
+            or set(catalog) != {'format', 'version', 'footprintsSha256', 'entries'}
+            or catalog['format'] != 'pcbwb-detached-assembly-evidence-catalog'
+            or type(catalog['version']) is not int or catalog['version'] != 1
+            or catalog['footprintsSha256'] != footprint_sha
+            or not isinstance(catalog['entries'], list) or len(catalog['entries']) > 10000):
+        raise ValueError('Evidence catalog does not match the audited footprint snapshot')
+    by_identity = {}
+    for entry in catalog['entries']:
+        if (not isinstance(entry, dict) or set(entry) != set(identity_keys + correction_keys)
+                or any(not isinstance(entry[k], str) or not 1 <= len(entry[k].strip()) <= 500
+                       or len(entry[k]) > 500 for k in identity_keys)
+                or not re.fullmatch(r'C[1-9][0-9]{0,11}', entry['lcsc'])
+                or entry['side'] not in ('Top', 'Bottom')):
+            raise ValueError('Invalid evidence catalog identity')
+        key = tuple(entry[k] for k in identity_keys)
+        if key in by_identity:
+            raise ValueError('Duplicate evidence catalog identity')
+        validate_correction(entry, entry['lcsc'])
+        by_identity[key] = entry
+    for row in template['placements']:
+        match = by_identity.get(tuple(row[k] for k in identity_keys))
+        if match is not None:
+            row.update({k: match[k] for k in correction_keys})
+    # Incomplete output deliberately remains an input template; candidate()
+    # still rejects missing values. No source authentication or approval.
+    return template
+
+
+def validate_correction(e, label):
+    for key in ('datumSource', 'orientationSource'):
+        s = e[key]
+        if not isinstance(s, str) or not 1 <= len(s.strip()) <= 500 or len(s) > 500:
+            raise ValueError('Missing evidence description: ' + label)
+    dx, dy, da = (e[k] for k in ('offsetXmm', 'offsetYmm', 'angleOffsetDeg'))
+    if not all(type(v) in (int, float) and math.isfinite(v) and abs(v) <= limit
+               for v, limit in ((dx, 100), (dy, 100), (da, 360))):
+        raise ValueError('Invalid correction number: ' + label)
+    return dx, dy, da
+
+
 def candidate(anchor, manifest, bom, placement, evidence, *, detached=False):
     revision, by_ref, identities = audited_identities(anchor, manifest, bom, placement, detached=detached)
     expected_format = ('pcbwb-detached-assembly-correction-input' if detached
@@ -95,14 +143,7 @@ def candidate(anchor, manifest, bom, placement, evidence, *, detached=False):
         if any(e[k] != v for k, v in identity.items()):
             raise ValueError('Correction identity or side mismatch: ' + ref)
         side = identity.get('side', 'Top')
-        for key in ('datumSource', 'orientationSource'):
-            s = e[key]
-            if not isinstance(s, str) or not 1 <= len(s.strip()) <= 500 or len(s) > 500:
-                raise ValueError('Missing evidence description: ' + ref)
-        dx, dy, da = (e[k] for k in ('offsetXmm', 'offsetYmm', 'angleOffsetDeg'))
-        if not all(type(v) in (int, float) and math.isfinite(v) and abs(v) <= limit
-                   for v, limit in ((dx, 100), (dy, 100), (da, 360))):
-            raise ValueError('Invalid correction number: ' + ref)
+        dx, dy, da = validate_correction(e, ref)
         # Canonical unmirrored local axes: X right, Y up. Mirror X for bottom,
         # then rotate CCW, matching footprint-preview.js. The orientation delta
         # is explicitly side-specific in POS angle convention, not mirrored.
@@ -162,6 +203,11 @@ def run_detached(bundle, correction_file):
 
 if __name__ == '__main__':
     try:
+        if len(sys.argv) == 4 and sys.argv[1] == '--detached-catalog':
+            catalog = json.loads(read_bounded(pathlib.Path(sys.argv[3])))
+            print(json.dumps(catalog_template(*detached_audited_inputs(pathlib.Path(sys.argv[2])), catalog),
+                             indent=2, allow_nan=False))
+            sys.exit(0)
         if len(sys.argv) == 3 and sys.argv[1] == '--detached-template':
             print(json.dumps(detached_template(*detached_audited_inputs(pathlib.Path(sys.argv[2]))),
                              indent=2, allow_nan=False))
@@ -171,7 +217,7 @@ if __name__ == '__main__':
                              indent=2, allow_nan=False))
             sys.exit(0)
         if len(sys.argv) != 3:
-            raise ValueError('Usage: python3 -m scripts.workspace_assembly_candidate [--detached] REVIEW_DIRECTORY CORRECTIONS.json | --detached-template REVIEW_DIRECTORY')
+            raise ValueError('Usage: python3 -m scripts.workspace_assembly_candidate [--detached] REVIEW_DIRECTORY CORRECTIONS.json | --detached-template REVIEW_DIRECTORY | --detached-catalog REVIEW_DIRECTORY CATALOG.json')
         print(json.dumps(run(pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])), indent=2, allow_nan=False))
     except (ValueError, KeyError, TypeError, OSError, ArithmeticError, IndexError, csv.Error, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)
