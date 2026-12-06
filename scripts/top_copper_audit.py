@@ -23,18 +23,30 @@ def cardinal(angle):
 
 def expected_top(board):
     tracks, vias = expected_copper(board, ("F.Cu",))
-    pads = Counter()
+    return tracks["F.Cu"], vias, expected_smd_pads(board)["F.Cu"]
+
+
+def expected_smd_pads(board, *, detached_outer=False):
+    """Read serialized local pad coordinates; bottom coordinates are already mirrored."""
+    pads = {"F.Cu": Counter(), "B.Cu": Counter()}
+    bottom_fp = re.compile(FP.pattern.replace("F.Cu", "B.Cu"))
+    bottom_pad = re.compile(PAD.pattern.replace("F.Cu", "B.Cu").replace("F.Paste", "B.Paste").replace("F.Mask", "B.Mask"))
     fp = None
+    side = None
     for line in map(str.strip, board.splitlines()):
         if line.startswith('(footprint '):
             m = FP.fullmatch(line)
+            side = "F.Cu"
+            if not m and detached_outer:
+                m = bottom_fp.fullmatch(line)
+                side = "B.Cu"
             if not m or fp is not None:
                 raise ValueError("Unsupported top footprint")
             fp = (Decimal(m[1]), Decimal(m[2]), cardinal(Decimal(m[3] or '0')))
         elif line == ')' and fp is not None:
             fp = None
         elif line.startswith('(pad '):
-            m = PAD.fullmatch(line)
+            m = (bottom_pad if side == "B.Cu" else PAD).fullmatch(line)
             if not m or fp is None:
                 raise ValueError("Unsupported top pad geometry")
             x, y, angle, w, h = map(Decimal, m.groups()[1:6])
@@ -72,12 +84,13 @@ def expected_top(board):
                     aperture = ("oval", width, height)
                 else:
                     aperture = (width, height)
-            pads[((px+dx, -py-dy), aperture)] += 1
-        elif line.startswith(('(gr_', '(fp_')) and '(layer "F.Cu")' in line:
+            pads[side][((px+dx, -py-dy), aperture)] += 1
+        elif line.startswith(('(gr_', '(fp_')) and ('(layer "F.Cu")' in line
+                or (detached_outer and '(layer "B.Cu")' in line)):
             raise ValueError("Unsupported top copper graphic")
     if fp is not None:
         raise ValueError("Unclosed top footprint")
-    return tracks['F.Cu'], vias, pads
+    return pads
 
 
 def audit_top_copper(board, gerber):
