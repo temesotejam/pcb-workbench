@@ -7,7 +7,7 @@ body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;ba
 <p>表面からの透視表示。既存の通常エディタ・保存済み設計には書き込みません。自動保存なし。JSONを保存してください。独立DRC・製造承認は別途必要です。登録済みの実パッドを持つ部品のみ、銅箔ゾーンなし。</p>
 <p id="side-status" role="status">読込中</p>
 <main id="side-controls" hidden>
-<section><h2>設計</h2><button id="side-new">新規 20 × 15 mm</button><label>4層JSON <input id="side-file" type="file" accept=".json,application/json"></label><button id="side-load">読込</button><button id="side-save">JSON保存</button>
+<section><h2>設計</h2><button id="side-new">新規 20 × 15 mm</button><label>4層JSON <input id="side-file" type="file" accept=".json,application/json"></label><button id="side-load">読込</button><button id="side-save">JSON保存</button><button id="side-undo" disabled>元に戻す</button><button id="side-redo" disabled>やり直す</button><p>編集履歴は最大32操作、現在のページ内のみ。新規作成・JSON読込で履歴を消去します。</p>
 <div><label>名前 <input id="side-name" maxlength="100"></label><label>幅 mm <input id="side-width" type="number" min="1" max="1000" step="any"></label><label>高さ mm <input id="side-height" type="number" min="1" max="1000" step="any"></label><button id="side-properties">確定</button></div></section>
 <section><h2>独立製造レビュー</h2><p>同一オリジンの専用サーバーに現在の設計JSONを送信し、独立KiCad DRC・全4層Gerber・ドリルの検証付きZIPを取得します。BOM/CPL・ERC・実装適合性・発注承認は含みません。GitHub Pages単体では利用できません。</p><button id="side-review">検証付き参考ZIP取得（発注不可）</button><p id="side-review-status" role="status"></p></section>
 <section><h2>部品・配置</h2><label>登録部品 <select id="side-part"></select></label><button id="side-add">部品追加</button><label>対象 <select id="side-ref"></select></label><button id="side-remove">部品削除</button>
