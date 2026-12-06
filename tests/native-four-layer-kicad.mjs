@@ -250,6 +250,31 @@ print(json.dumps(result))
       for(const [name,digest] of Object.entries(bundle.files))
         assert.equal(createHash("sha256").update(readFileSync(join(review,"plots",name))).digest("hex"),digest);
       assert.ok(existsSync(join(review,"DO_NOT_ORDER.txt")));
+      // End-to-end native model -> registered footprints -> independent review.
+      const model=board+"-model.json",modelReview=board+"-model-review";
+      writeFileSync(model,JSON.stringify(p));
+      const modelArgs=["scripts/detached-model-review.mjs","dist/catalog.json",model,fp,modelReview];
+      const provenance=JSON.parse(execFileSync("node",modelArgs,{encoding:"utf8",timeout:200000}));
+      assert.deepEqual(read(join(modelReview,"model-provenance.json")),provenance);
+      assert.equal(provenance.orderReady,false);
+      assert.equal(provenance.sourceModelParityVerified,false);
+      assert.deepEqual(read(join(modelReview,"model.json")),p);
+      assert.deepEqual(read(model),p);
+      for(const [name,digest] of Object.entries(provenance.inputs))
+        assert.equal(createHash("sha256").update(readFileSync(join(modelReview,name))).digest("hex"),digest);
+      assert.equal(provenance.reviewManifestSha256,createHash("sha256").update(readFileSync(join(modelReview,"manifest.json"))).digest("hex"));
+      assert.deepEqual(read(join(modelReview,"manifest.json")).stackParity,stack.full);
+      assert.throws(()=>execFileSync("node",modelArgs,{stdio:"pipe",timeout:200000}));
+      if(label==="rr"&&mode==="mixed"){
+        const wrong=structuredClone(p);wrong.routes[0].layer="bottom";
+        const invalid=board+"-invalid.json",bad=board+"-invalid-model-review";
+        for(const value of [wrong,{...p,board:{...p.board,width:0}},{...p,routes:[]}]){
+          writeFileSync(invalid,JSON.stringify(value));
+          assert.throws(()=>execFileSync("node",["scripts/detached-model-review.mjs","dist/catalog.json",invalid,fp,bad],{stdio:"pipe",timeout:200000}));
+          assert.equal(existsSync(bad),false);
+        }
+      }
+
       assert.throws(()=>execFileSync("python3",args,{stdio:"pipe",timeout:180000}));
       if(label==="rr"&&mode==="mixed"){
         const broken=board+"-broken.kicad_pcb",bad=board+"-broken-review";
