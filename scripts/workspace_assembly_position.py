@@ -67,16 +67,19 @@ def number(value):
 
 
 def audit(model_data, pos_data, revision, count, rotation_encoding="flattened-v1"):
-    if rotation_encoding not in ("flattened-v1", "native-footprint-v1"):
+    if rotation_encoding not in ("flattened-v1", "native-footprint-v1", "detached-native-footprint-v1"):
         raise ValueError("Unsupported footprint rotation encoding")
+    detached = rotation_encoding == "detached-native-footprint-v1"
     model, pos = rows(model_data, HEADER), rows(pos_data, POS_HEADER)
     if set(model) != set(pos) or type(count) is not int or len(model) != count:
         raise ValueError('Placement reference/count mismatch')
     result = []
     for ref in sorted(model):
         m, p = model[ref], pos[ref]
+        side = m['Model side']
+        expected_side = {'Top': ('top', 'front'), 'Bottom': ('bottom', 'back')}.get(side, ())
         if (m['Status'] != 'REVIEW_ONLY_DO_NOT_ORDER' or m['Revision SHA-256'] != revision
-                or m['Model side'] != 'Top' or p['Side'].lower() not in ('top', 'front')
+                or (side != 'Top' and not detached) or p['Side'].lower() not in expected_side
                 or not re.fullmatch(r'C[1-9][0-9]{0,11}', m['LCSC'])):
             raise ValueError('Placement scope/side mismatch: ' + ref)
         x, y, angle = (number(m[k]) for k in HEADER[4:7])
@@ -86,12 +89,15 @@ def audit(model_data, pos_data, revision, count, rotation_encoding="flattened-v1
         # Serializer uses x=100+x, y=100-y, KiCad pos CSV flips Y.
         if abs(px - (100+x)) > 0.000002 or abs(py - (y-100)) > 0.000002:
             raise ValueError('KiCad anchor mismatch: ' + ref)
-        expected = angle if rotation_encoding == 'native-footprint-v1' else 0
+        # CSV POS exports absolute footprint orientation on both sides; the
+        # --bottom-negate-x and --use-drill-file-origin switches are not used.
+        expected = 0 if rotation_encoding == 'flattened-v1' else angle
         delta = pa - expected
         if min(delta % 360, (-delta) % 360) > 0.000002:
             raise ValueError('KiCad model angle mismatch: ' + ref)
         result.append({'ref': ref, 'modelRotationDeg': angle, 'kiCadRotationDeg': pa,
-                       'modelXmm': x, 'modelYmm': y, 'kiCadXmm': px, 'kiCadYmm': py})
+                       'modelXmm': x, 'modelYmm': y, 'kiCadXmm': px, 'kiCadYmm': py,
+                       **({'side': side} if detached else {})})
     return result
 
 
@@ -111,6 +117,39 @@ def audit_review_parts(bom_data, placement_data, revision, count):
                        for k in ('Manufacturer part', 'Value', 'Package'))):
             raise ValueError('Invalid or mismatched review part: ' + ref)
     return len(bom)
+
+
+def export_positions(board):
+    version = subprocess.check_output(['kicad-cli', 'version'], text=True, timeout=15).strip()
+    if not re.match(r'^10\.', version):
+        raise ValueError('KiCad 10 required')
+    with tempfile.TemporaryDirectory(prefix='pcbwb-position-') as name:
+        root = pathlib.Path(name)
+        source, output = root / 'reference.kicad_pcb', root / 'positions.csv'
+        source.write_bytes(board)
+        subprocess.run(['kicad-cli', 'pcb', 'export', 'pos', '--format', 'csv', '--units', 'mm',
+                        '--side', 'both', '--exclude-dnp', '-o', str(output), str(source)],
+                       check=True, capture_output=True, timeout=60)
+        actual = read_bounded(output)
+    return version, actual
+
+
+def audit_detached_files(board_path, bom_path, placement_path, revision, count):
+    """Explicit detached model-datum audit; never a production CPL."""
+    if not isinstance(revision, str) or not re.fullmatch(r'[0-9a-f]{64}', revision):
+        raise ValueError('Invalid detached revision')
+    board, bom, placement = (read_bounded(p) for p in (board_path, bom_path, placement_path))
+    parts_count = audit_review_parts(bom, placement, revision, count)
+    version, actual = export_positions(board)
+    placements = audit(placement, actual, revision, count, 'detached-native-footprint-v1')
+    return {'format': 'pcbwb-detached-review-anchor-audit', 'version': 1,
+            'revisionSha256': revision, 'boardSha256': digest(board),
+            'placementSha256': digest(placement), 'reviewPartsSha256': digest(bom),
+            'kiCadPositionsSha256': digest(actual), 'kiCadVersion': version,
+            'reviewPartsCount': parts_count, 'reviewPartsPlacementParity': True,
+            'anchorParity': True, 'modelAngleParity': True, 'placements': placements,
+            'centroidVerified': False, 'rotationVerified': False,
+            'assemblyVerified': False, 'orderReady': False}
 
 
 def run(bundle, filled_board=None):
@@ -147,17 +186,7 @@ def run(bundle, filled_board=None):
             raise ValueError('Review parts hash mismatch')
         parts_count = audit_review_parts(bom, placement, revision, assembly['count'])
     position_board = read_bounded(filled_board) if zoned else board
-    version = subprocess.check_output(['kicad-cli', 'version'], text=True, timeout=15).strip()
-    if not re.match(r'^10\.', version):
-        raise ValueError('KiCad 10 required')
-    with tempfile.TemporaryDirectory(prefix='pcbwb-position-') as name:
-        root = pathlib.Path(name)
-        source, output = root / 'reference.kicad_pcb', root / 'positions.csv'
-        source.write_bytes(position_board)
-        subprocess.run(['kicad-cli', 'pcb', 'export', 'pos', '--format', 'csv', '--units', 'mm',
-                        '--side', 'both', '--exclude-dnp', '-o', str(output), str(source)],
-                       check=True, capture_output=True, timeout=60)
-        actual = read_bounded(output)
+    version, actual = export_positions(position_board)
     placements = audit(placement, actual, revision, assembly['count'], encoding)
     return {'format': 'pcbwb-review-anchor-audit', 'version': 1,
             'manifestSha256': digest(raw), 'boardSha256': digest(board),
@@ -174,6 +203,10 @@ def run(bundle, filled_board=None):
 
 if __name__ == '__main__':
     try:
+        if len(sys.argv) == 7 and sys.argv[1] == '--detached':
+            print(json.dumps(audit_detached_files(*(pathlib.Path(p) for p in sys.argv[2:5]),
+                                                sys.argv[5], int(sys.argv[6])), indent=2))
+            sys.exit(0)
         if len(sys.argv) not in (2, 3):
             raise ValueError('Usage: python3 scripts/workspace_assembly_position.py REVIEW_DIRECTORY [FILLED_BOARD]')
         print(json.dumps(run(pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]) if len(sys.argv) == 3 else None), indent=2))
