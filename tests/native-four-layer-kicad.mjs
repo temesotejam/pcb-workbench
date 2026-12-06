@@ -116,6 +116,42 @@ print(json.dumps(results))
       const report=read(drc);
       assert.equal(report.unconnected_items.length,0,board);
       assert.deepEqual(report.violations.filter(v=>physical.has(v.type)),[],board);
+      const copperPlots=board+"-outer";
+      execFileSync("kicad-cli",["pcb","export","gerbers","--layers","F.Cu,B.Cu","-o",copperPlots+"/",board],{timeout:120000});
+      const audited=JSON.parse(execFileSync("python3",["-c",`import sys,json
+from pathlib import Path
+from scripts.detached_outer_copper_audit import audit_outer_copper,TAGS
+from scripts.top_copper_audit import expected_top
+from scripts.inner_copper_audit import expected_copper
+board=Path(sys.argv[1]).read_text()
+plots={}
+for layer,tag in TAGS.items():
+ files=[p.read_text(encoding="ascii") for p in Path(sys.argv[2]).iterdir() if p.is_file()]
+ found=[data for data in files if "TF.FileFunction,"+tag in data]
+ assert len(found)==1,(layer,len(found))
+ plots[layer]=found[0]
+result=audit_outer_copper(board,plots)
+def reject(b,p):
+ try: audit_outer_copper(b,p)
+ except ValueError: return
+ raise AssertionError("Accepted altered outer copper")
+reject(board,{"F.Cu":plots["B.Cu"],"B.Cu":plots["F.Cu"]})
+reject(board,{"F.Cu":plots["F.Cu"]})
+# Remove one physical bottom flash (a pad or via).
+import re
+bad,n=re.subn(r"(?m)^X-?[0-9]+Y-?[0-9]+D03\\*\\n","",plots["B.Cu"],count=1)
+assert n==1
+reject(board,dict(plots,**{"B.Cu":bad}))
+reject(board.replace('(layers "B.Cu" "B.Paste" "B.Mask")','(layers "F.Cu" "F.Paste" "F.Mask")',1),plots)
+for legacy in (expected_top,lambda b:expected_copper(b,("B.Cu",))):
+ try: legacy(board)
+ except ValueError: pass
+ else: raise AssertionError("Legacy audit accepted bottom placement")
+print(json.dumps(result))
+`,board,copperPlots],{encoding:"utf8",timeout:60000}));
+      assert.deepEqual(audited.layers["F.Cu"],{tracks:bothBottom?0:2,viaFlashes:bothBottom?0:2,padFlashes:bothBottom?0:2});
+      assert.deepEqual(audited.layers["B.Cu"],{tracks:2,viaFlashes:bothBottom?0:2,padFlashes:bothBottom?4:2});
+      assert.equal(audited.orderReady,false);
       console.log(JSON.stringify({label,bothBottom,unconnected:report.unconnected_items.length,physicalFindings:0}));
     }
   }
