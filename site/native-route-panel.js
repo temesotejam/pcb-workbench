@@ -17,6 +17,7 @@ export function mountNativeRoutePanel(anchor,getSource,download){
   function say(s){status.textContent=s}
   make("summary","ネイティブ4層設計編集（独立した設計コピー・試験版）");
   panel.prepend(panel.lastChild);
+  const sideLink=make("a","両面4層設計（独立試験版）を開く");sideLink.href="detached-side-editor.html";sideLink.target="_blank";sideLink.rel="noopener";
   make("p","新規4層設計、現在の2層設計の複製、または保存したVersion 2 JSONを開きます。元の2層設計の保存先とは独立しています。登録部品のみ。4層の下書きを自動保存します（対応ブラウザのみ）。JSONの手動保存も利用できます。");
   let project=null,catalog=null,footprints=null;
   const draft=createNativeDraftStore(()=>localStorage,navigator.locks);
