@@ -1,3 +1,9 @@
+### Detached hosted ZIP with audited assembly review tables (2026-12-07 JST)
+
+- PR #178 head ea96465 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47681076829), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47681076875) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47681076863), squash merged 6465e76.
+- New candidate: hosted detached plot pipeline runs the existing real KiCad POS anchor audit after successful independent DRC/plot generation. ZIP now includes assembly-review/review-parts.csv, review-placement.csv and anchor-audit.json, bound to exact review model/catalog/footprints/board/provenance/manifest and CSV hashes. Separate private output directory, strict inventory, size and approval flag checks; rejects failures rather than silently returning unaudited output. Offline review CLI unchanged by default. Not production BOM/CPL; no centroid/factory angle or assembly qualification.
+- Added real RR/RC mixed-side HTTP ZIP regressions and synthetic hash/flag/inventory rejection tests. CI pending; local GitHub DNS fails, Bun/KiCad absent. Next: verify CI, component-specific centroid and JLCPCB rotation evidence, then zone support and unified editor. No user designs modified, no orders.
+
 ### Detached independent assembly anchor audit candidate (2026-12-07 JST)
 
 - PR #177 head db4253d passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47674565283) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47674565248), squash merged 64a07f8. Manufacturing CI did not trigger on that browser-only PR.
