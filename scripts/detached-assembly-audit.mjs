@@ -20,7 +20,7 @@ function bounded(path){
   }finally{closeSync(fd)}
 }
 const json=data=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(data));
-export function detachedAssemblyAudit(directory){
+export function detachedAssemblyAudit(directory,outputDirectory){
   const get=name=>bounded(join(directory,name));
   const provenanceBytes=get("model-provenance.json"),provenance=json(provenanceBytes);
   const manifestBytes=get("manifest.json"),manifest=json(manifestBytes);
@@ -52,14 +52,22 @@ export function detachedAssemblyAudit(directory){
        report.placementSha256!==sha(tables.placement)||report.anchorParity!==true||
        report.modelAngleParity!==true||report.orderReady!==false||report.assemblyVerified!==false)
       throw Error("Detached assembly audit output mismatch");
-    return {...report,modelProvenanceSha256:sha(provenanceBytes),reviewManifestSha256:sha(manifestBytes),
+    const result={...report,modelProvenanceSha256:sha(provenanceBytes),reviewManifestSha256:sha(manifestBytes),
       catalogSha256:sha(inputs["catalog.json"]),footprintsSha256:sha(inputs["footprints.json"]),
       sourceModelParityVerified:false};
+    // Only emit the exact audited bytes, into a caller-owned private directory.
+    // Exclusive creation avoids overwriting any existing design or review files.
+    if(outputDirectory!==undefined){
+      writeFileSync(join(outputDirectory,"review-parts.csv"),tables.bom,{flag:"wx"});
+      writeFileSync(join(outputDirectory,"review-placement.csv"),tables.placement,{flag:"wx"});
+      writeFileSync(join(outputDirectory,"anchor-audit.json"),JSON.stringify(result,null,2)+"\n",{flag:"wx"});
+    }
+    return result;
   }finally{rmSync(temp,{recursive:true,force:true})}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   try{
-    if(process.argv.length!==3)throw Error("Usage: node scripts/detached-assembly-audit.mjs REVIEW_DIRECTORY");
-    console.log(JSON.stringify(detachedAssemblyAudit(process.argv[2]),null,2));
+    if(![3,4].includes(process.argv.length))throw Error("Usage: node scripts/detached-assembly-audit.mjs REVIEW_DIRECTORY [PRIVATE_OUTPUT_DIRECTORY]");
+    console.log(JSON.stringify(detachedAssemblyAudit(process.argv[2],process.argv[3]),null,2));
   }catch(e){console.error(e.message);process.exitCode=1}
 }
