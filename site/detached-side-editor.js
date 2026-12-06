@@ -19,9 +19,23 @@ export function detachedSideGeometry(project,catalog,footprints){
   return {pads,routes};
 }
 
+// PCB-world coordinates (positive Y up). Preserve the grabbed pad offset and side.
+export function dragPlacementEdit(project,ref,start,end){
+  const c=project.components.find(c=>c.ref===ref);
+  if(!c)throw Error("Unknown component: "+ref);
+  const {width,height}=project.board;
+  const inside=(x,y)=>Number.isFinite(x)&&Number.isFinite(y)&&Math.abs(x)<=width/2&&Math.abs(y)<=height/2;
+  if(!inside(start.x,start.y)||!inside(end.x,end.y))throw Error("基板内を選択してください");
+  if((project.routes??[]).some(r=>r.from.ref===ref||r.to.ref===ref))throw Error("Delete attached routes before moving or flipping this PCB component");
+  const snap=v=>Math.round(v*4)/4;
+  const x=snap(c.pcb.x+end.x-start.x),y=snap(c.pcb.y+end.y-start.y);
+  if(!inside(x,y))throw Error("グリッド座標が基板外です");
+  return {type:"place",ref,view:"pcb",x,y,rotation:c.pcb.rotation,...(c.pcb.side===undefined?{}:{side:c.pcb.side})};
+}
+
 export function mountDetachedSideEditor(doc,catalog,footprints){
   const $=id=>doc.getElementById("side-"+id);
-  let project=null,dirty=false,epoch=0;
+  let project=null,dirty=false,epoch=0,drag=null;
   const say=s=>{$("status").textContent=s};
   const select=(id,items)=>{
     const el=$(id),old=el.value;el.replaceChildren();
@@ -34,7 +48,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   const node=(tag,attrs)=>{const n=doc.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));svg.append(n);return n};
   function draw(g=detachedSideGeometry(project,catalog,footprints)){
     const {width,height}=project.board,layer=$("layer").value,visible=l=>layer==="all"||layer===l;
-    svg.replaceChildren();svg.setAttribute("viewBox",[-width/2,-height/2,width,height].join(" "));
+    cancelDrag();svg.replaceChildren();svg.setAttribute("viewBox",[-width/2,-height/2,width,height].join(" "));
     node("rect",{x:-width/2,y:-height/2,width,height,fill:"#203c34"});
     for(const r of g.routes)for(const s of r.segments)if(visible(s.layer))node("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-route":r.id,"data-layer":s.layer,"pointer-events":"none"});
     for(const p of g.pads)if(visible(p.layer)){
@@ -88,6 +102,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     project=next;dirty=changed;epoch++;
     $("review-status").textContent="";
     if(resetRouteDraft){$("waypoints").value="";$("track-width").value="0.25";$("layer").value="all";$("gesture").value="none";$("via-diameter").value="0.6";$("via-drill").value="0.3";$("via-layer").value="bottom";}
+    svg.dataset.dragMode=$("gesture").value==="drag"?"true":"false";
     render(g);say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
   }
   function edit(e){
@@ -157,27 +172,89 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("properties").onclick=()=>act(()=>edit([{type:"rename",name:$("name").value.trim()},{type:"board",width:$("width").valueAsNumber,height:$("height").valueAsNumber}]));
   $("add").onclick=()=>act(()=>edit({type:"add-component",lcsc:$("part").value}));
   $("remove").onclick=()=>act(()=>edit({type:"remove-component",ref:$("ref").value}));
-  $("ref").onchange=syncPlacement;
+  $("ref").onchange=()=>{cancelDrag();syncPlacement()};
   $("place").onclick=()=>act(()=>edit({type:"place",ref:$("ref").value,view:"pcb",x:$("x").valueAsNumber,y:$("y").valueAsNumber,rotation:Number($("angle").value),side:$("placement").value}));
   $("layer").onchange=()=>act(()=>draw());
   // Explicit draft gestures only; the shared edit API remains the commit gate.
   $("clear-waypoints").onclick=()=>{$("waypoints").value="";drawRoutePreview();say("経由点入力をクリアしました（設計未変更）")};
+  function worldPoint(event){
+    const matrix=svg.getScreenCTM();
+    if(!matrix)throw Error("PCB表示座標を取得できません");
+    const point=svg.createSVGPoint();point.x=event.clientX;point.y=event.clientY;
+    const local=point.matrixTransform(matrix.inverse());
+    return {x:local.x,y:-local.y};
+  }
+  function cancelDrag(){
+    const active=drag;drag=null;
+    for(const n of svg.querySelectorAll("[data-drag-preview]"))n.remove();
+    if(active&&svg.hasPointerCapture(active.id))svg.releasePointerCapture(active.id);
+  }
+  function previewDrag(e,c){
+    for(const n of svg.querySelectorAll("[data-drag-preview]"))n.remove();
+    for(const pad of svg.querySelectorAll("[data-pad]")){
+      if(!pad.getAttribute("data-pad").startsWith(c.ref+":"))continue;
+      const ghost=pad.cloneNode(false),old=ghost.getAttribute("transform")??"";
+      ghost.removeAttribute("data-pad");ghost.removeAttribute("data-layer");
+      ghost.setAttribute("data-drag-preview",c.ref);
+      ghost.setAttribute("transform",`translate(${e.x-c.pcb.x} ${c.pcb.y-e.y}) ${old}`);
+      ghost.setAttribute("opacity",".55");ghost.setAttribute("stroke","white");
+      ghost.setAttribute("stroke-width",".08");ghost.setAttribute("pointer-events","none");
+      svg.append(ghost);
+    }
+  }
+  svg.addEventListener("pointerdown",event=>act(()=>{
+    if($("gesture").value!=="drag"||event.button!==0||!event.isPrimary||drag)return;
+    const id=event.target.closest("[data-pad]")?.getAttribute("data-pad");
+    if(!id)return;
+    const ref=id.split(":")[0],start=worldPoint(event);
+    dragPlacementEdit(project,ref,start,start); // check attached routes before capture
+    event.preventDefault();
+    svg.setPointerCapture(event.pointerId);
+    drag={id:event.pointerId,ref,start,base:project,epoch,clientX:event.clientX,clientY:event.clientY};
+    say("ドラッグ中（離すまで設計未変更）");
+  }));
+  svg.addEventListener("pointermove",event=>{
+    if(!drag||drag.id!==event.pointerId)return;
+    if(drag.base!==project||drag.epoch!==epoch||$("gesture").value!=="drag"){cancelDrag();return}
+    try{
+      const e=dragPlacementEdit(project,drag.ref,drag.start,worldPoint(event));
+      previewDrag(e,project.components.find(c=>c.ref===drag.ref));
+      say("ドラッグ中（DRC未実施）");
+    }catch(e){
+      for(const n of svg.querySelectorAll("[data-drag-preview]"))n.remove();
+      say("配置不可: "+e.message);
+    }
+  });
+  svg.addEventListener("pointerup",event=>act(()=>{
+    if(!drag||drag.id!==event.pointerId)return;
+    const active=drag;cancelDrag();
+    if(active.base!==project||active.epoch!==epoch||$("gesture").value!=="drag")return;
+    if(Math.hypot(event.clientX-active.clientX,event.clientY-active.clientY)<3){say("移動なし（設計未変更）");return}
+    const e=dragPlacementEdit(project,active.ref,active.start,worldPoint(event));
+    const c=project.components.find(c=>c.ref===active.ref);
+    if(e.x===c.pcb.x&&e.y===c.pcb.y){say("移動なし（設計未変更）");return}
+    edit(e);$("ref").value=active.ref;syncPlacement();
+    say("部品を移動しました（DRC未実施・未保存）");
+  }));
+  for(const type of ["pointercancel","lostpointercapture"])svg.addEventListener(type,event=>{
+    if(drag?.id===event.pointerId){cancelDrag();say("ドラッグを中止しました（設計未変更）")}
+  });
+  doc.defaultView.addEventListener("blur",()=>{if(drag){cancelDrag();say("ドラッグを中止しました（設計未変更）")}});
+  doc.addEventListener("keydown",event=>{if(event.key==="Escape"&&drag){cancelDrag();say("ドラッグを中止しました（設計未変更）")}});
+  $("gesture").addEventListener("change",()=>{cancelDrag();svg.dataset.dragMode=$("gesture").value==="drag"?"true":"false"});
   svg.addEventListener("click",event=>act(()=>{
     const mode=$("gesture").value;
-    if(mode==="none")return;
+    if(mode==="none"||mode==="drag")return;
     if(mode==="from"||mode==="to"){
       const id=event.target.closest("[data-pad]")?.getAttribute("data-pad");
       if(!id||!Array.from($(mode).options).some(o=>o.value===id))throw Error("表示中のパッドを選択してください");
       $(mode).value=id;drawRoutePreview();say("パッドを選択しました（設計未変更）");return;
     }
-    const matrix=svg.getScreenCTM();
-    if(!matrix)throw Error("PCB表示座標を取得できません");
-    const point=svg.createSVGPoint();point.x=event.clientX;point.y=event.clientY;
-    const local=point.matrixTransform(matrix.inverse());
+    const local=worldPoint(event);
     const {width,height}=project.board;
     if(Math.abs(local.x)>width/2||Math.abs(local.y)>height/2)throw Error("基板内を選択してください");
     const snap=v=>Math.round(v*4)/4;
-    const x=snap(local.x),y=snap(-local.y);
+    const x=snap(local.x),y=snap(local.y);
     if(Math.abs(x)>width/2||Math.abs(y)>height/2)throw Error("グリッド座標が基板外です");
     if(mode==="place"){
       if(!$("ref").value)throw Error("部品を選択してください");
@@ -200,7 +277,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
 
   for(const id of ["gesture","from","to","waypoints","track-width"])$(id).addEventListener("input",()=>act(drawRoutePreview));
   $("connect").onclick=()=>act(()=>edit({type:"connect-pins",from:pin("from"),to:pin("to")}));
-  $("route").onclick=()=>act(()=>{edit(routeEdit());$("waypoints").value="";$("gesture").value="none";drawRoutePreview()});
+  $("route").onclick=()=>act(()=>{edit(routeEdit());$("waypoints").value="";$("gesture").value="none";svg.dataset.dragMode="false";drawRoutePreview()});
   $("delete-route").onclick=()=>act(()=>edit({type:"remove-route",id:$("routes").value}));
   doc.defaultView.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
   install(blank(),false);$("controls").hidden=false;
