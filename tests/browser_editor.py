@@ -1566,12 +1566,14 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     const b = new DOMPoint(x + d[0], -y - d[1]).matrixTransform(matrix);
                     return [a.x, a.y, b.x, b.y];
                 }""", [dx, dy])
+                original = (pad.get_attribute("data-x"), pad.get_attribute("data-y"))
                 mouse = side_page.mouse
                 mouse.move(points[0], points[1])
                 mouse.down()
                 mouse.move(points[2], points[3], steps=5)
                 if preview:
                     expect(side("pcb").locator("[data-drag-preview]")).to_have_count(2)
+                assert (pad.get_attribute("data-x"), pad.get_attribute("data-y")) == original
                 if cancel:
                     side_page.keyboard.press("Escape")
                 mouse.up()
@@ -1665,7 +1667,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 drag_pad(p, .5, .5, preview=False)
                 expect(side("status")).to_contain_text("Delete attached routes")
                 expect(side("x")).to_have_value("4")
-                expect(side("pcb").locator("[data-route]")).to_have_count(2)
+                expect(side("pcb").locator('[data-route][data-layer="bottom"]')).to_have_count(1)
                 side("gesture").select_option("none")
                 side("placement").select_option("top")
                 side("place").click()
