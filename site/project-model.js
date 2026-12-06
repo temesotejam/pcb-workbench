@@ -199,7 +199,16 @@ function silkTextLines(edit){
 }
 
 function applyEdit(project,edit,catalog,allowFourLayer=false){
-  validateProject(project,catalog,allowFourLayer);
+  return applyEditInternal(project,edit,catalog,allowFourLayer,false);
+}
+
+// Explicit detached API; ordinary workspaces must not silently opt into bottom placement.
+export function applyDetachedSideEdit(project,edit,catalog){
+  return applyEditInternal(project,edit,catalog,true,true);
+}
+function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
+  const validate=p=>allowBottom?validateDetachedSideProject(p,catalog):validateProject(p,catalog,allowFourLayer);
+  validate(project);
   const multi=project.schemaVersion===2;
   const waypoint=q=>({x:q?.x,y:q?.y,...(q?.via!==undefined?{via:{diameter:q.via?.diameter,drill:q.via?.drill,...(q.via?.toLayer!==undefined?{toLayer:q.via.toLayer}:{})}}:{})});
   check(isObject(edit),"Invalid edit");
@@ -220,11 +229,13 @@ function applyEdit(project,edit,catalog,allowFourLayer=false){
       for(const n of p.nets)n.pins=n.pins.filter(pin=>pin.ref!==edit.ref);break;
     case "place":{
       const c=component();check(["schematic","pcb"].includes(edit.view),"Invalid view");
-      check(edit.side===undefined||(edit.view==="pcb"&&edit.side==="top"),"Bottom or unknown component side is not supported by this project schema");
+      check(edit.side===undefined||(edit.view==="pcb"&&(edit.side==="top"||(allowBottom&&edit.side==="bottom"))),"Bottom or unknown component side is not supported by this project schema");
       const old=c[edit.view];
-      if(edit.view==="pcb"&&(old.x!==edit.x||old.y!==edit.y||old.rotation!==edit.rotation))
-        check(!(p.routes??[]).some(t=>t.from.ref===c.ref||t.to.ref===c.ref),"Delete attached routes before moving this PCB component");
-      c[edit.view]={x:edit.x,y:edit.y,rotation:edit.rotation};break;
+      const side=allowBottom&&edit.view==="pcb"?(edit.side??old.side):undefined;
+      if(edit.view==="pcb"&&(old.x!==edit.x||old.y!==edit.y||old.rotation!==edit.rotation||
+          (allowBottom&&(old.side??"top")!==(side??"top"))))
+        check(!(p.routes??[]).some(t=>t.from.ref===c.ref||t.to.ref===c.ref),allowBottom?"Delete attached routes before moving or flipping this PCB component":"Delete attached routes before moving this PCB component");
+      c[edit.view]={x:edit.x,y:edit.y,rotation:edit.rotation,...(side===undefined?{}:{side})};break;
     }
     case "add-route":{
       const routes=p.routes??(p.routes=[]);
@@ -234,11 +245,14 @@ function applyEdit(project,edit,catalog,allowFourLayer=false){
       const n=p.nets.find(n=>[from,to].every(q=>n.pins.some(p=>p.ref===q.ref&&p.pin===q.pin)));
       check(n,"Route pads must be on the same logical net");
       check(Array.isArray(edit.waypoints),"Invalid route waypoints");
-      routes.push({id:"T"+i,net:n.name,layer:"top",width:edit.width,from,to,waypoints:edit.waypoints.map(waypoint)});break;
+      const layer=allowBottom?(p.components.find(c=>c.ref===from.ref)?.pcb.side??"top"):"top";
+      if(allowBottom)check(edit.layer===undefined||edit.layer===layer,"Route must start on source SMD copper");
+      routes.push({id:"T"+i,net:n.name,layer,width:edit.width,from,to,waypoints:edit.waypoints.map(waypoint)});break;
     }
     case "update-route":{
       const route=(p.routes??[]).find(t=>t.id===edit.id);
       check(route,"Unknown route");
+      if(allowBottom)check(edit.layer===undefined||edit.layer===route.layer,"Route must start on source SMD copper");
       check(Array.isArray(edit.waypoints),"Invalid route waypoints");
       route.width=edit.width;
       route.waypoints=edit.waypoints.map(waypoint);
@@ -351,7 +365,7 @@ function applyEdit(project,edit,catalog,allowFourLayer=false){
     }
     default:throw new Error("Unsupported edit: "+edit.type);
   }
-  return validateProject(p,catalog,allowFourLayer);
+  return validate(p);
 }
 
 function inspectProject(p,catalog){
@@ -375,14 +389,22 @@ function inspectProject(p,catalog){
 // AI and human edits share the same immutable model and validation gates.
 // A transaction binds to an exact ordered JSON snapshot, not merely a project name.
 function applyTransaction(project,transaction,catalog,allowFourLayer=false){
-  validateProject(project,catalog,allowFourLayer);
+  return applyTransactionInternal(project,transaction,catalog,allowFourLayer,false);
+}
+
+export function applyDetachedSideTransaction(project,transaction,catalog){
+  return applyTransactionInternal(project,transaction,catalog,true,true);
+}
+function applyTransactionInternal(project,transaction,catalog,allowFourLayer,allowBottom){
+  if(allowBottom)validateDetachedSideProject(project,catalog);
+  else validateProject(project,catalog,allowFourLayer);
   check(isObject(transaction)&&transaction.version===1,"Unsupported edit transaction version");
   check(isObject(transaction.baseProject)&&JSON.stringify(transaction.baseProject)===JSON.stringify(project),"Stale or different base project");
   check(Array.isArray(transaction.edits)&&transaction.edits.length>=1&&transaction.edits.length<=128,"Transaction requires 1–128 edits");
   check(JSON.stringify(transaction).length<=2000000,"Transaction exceeds size limit");
   let next=project;
   for(let i=0;i<transaction.edits.length;i++){
-    try{next=applyEdit(next,transaction.edits[i],catalog,allowFourLayer)}
+    try{next=applyEditInternal(next,transaction.edits[i],catalog,allowFourLayer,allowBottom)}
     catch(e){throw new Error("Edit "+(i+1)+": "+e.message)}
   }
   return next;

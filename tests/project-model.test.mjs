@@ -2,7 +2,7 @@ import test from "node:test";
 import {assemblyReviewTables} from "../site/assembly-review.js";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute} from "../site/project-model.js";
+import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,validateDetachedSideProject} from "../site/project-model.js";
 const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
 const edit=(p,e)=>applyEdit(p,e,catalog);
 function rc(){let p=createProject("RC");for(const lcsc of ["C17414","C14663"])p=edit(p,{type:"add-component",lcsc});for(const name of ["SIGNAL","GND"])p=edit(p,{type:"add-net",name});return p}
@@ -580,5 +580,42 @@ test("legacy and four-layer models fail closed on explicit unsupported PCB place
     const top=applyEdit(p,{type:"place",ref:"R1",view:"pcb",x:1,y:2,rotation:90,side:"top"},catalog,multi);
     assert.deepEqual(top.components[0].pcb,{x:1,y:2,rotation:90});
     assert.equal(JSON.stringify(p),before);
+  }
+});
+
+test("detached side editing creates RR and RC, keeps side on moves and protects attached routes",()=>{
+  for(const [lcsc,ref] of [["C17414","R2"],["C14663","C1"]]){
+    const p={...createProject("Detached"),schemaVersion:2,board:{width:40,height:30,copperLayerCount:4}};
+    const e=(p,edit)=>applyDetachedSideEdit(p,edit,catalog);
+    const batch=(p,edits)=>applyDetachedSideTransaction(p,tx(p,edits),catalog);
+    const a={ref:"R1",pin:"1"},b={ref,pin:"1"};
+    const q=batch(p,[{type:"add-component",lcsc:"C17414"},{type:"add-component",lcsc},
+      {type:"connect-pins",from:a,to:b},{type:"place",ref,view:"pcb",x:4,y:0,rotation:90,side:"bottom"}]);
+    assert.equal(p.components.length,0);
+    assert.equal(q.components[1].pcb.side,"bottom");
+    assert.equal(q.components[1].schematic.rotation,0);
+    const m=e(q,{type:"place",ref,view:"pcb",x:5,y:0,rotation:180});
+    assert.equal(m.components[1].pcb.side,"bottom");
+    const route={type:"add-route",from:a,to:b,width:.25,waypoints:[{x:2,y:0,via:{diameter:.6,drill:.3,toLayer:"bottom"}}]};
+    const t=e(m,route),snapshot=JSON.stringify(t);
+    assert.equal(t.routes[0].layer,"top");
+    assert.equal(validateDetachedSideProject(t,catalog),t);
+    assert.throws(()=>e(t,{type:"place",ref,view:"pcb",x:5,y:0,rotation:180,side:"top"}),/Delete attached/);
+    assert.throws(()=>e(m,{...route,layer:"bottom"}),/source SMD/);
+    assert.throws(()=>e(m,{...route,waypoints:[]}),/destination SMD/);
+    assert.throws(()=>e(t,{type:"update-route",id:"T1",width:.25,waypoints:[],layer:"bottom"}),/source SMD/);
+    assert.throws(()=>e(t,{type:"update-route",id:"T1",width:.25,waypoints:[]}),/destination SMD/);
+    assert.throws(()=>validateProject(t,catalog,true),/component side/);
+    assert.throws(()=>applyEdit(t,{type:"rename",name:"Legacy"},catalog,true),/component side/);
+    assert.throws(()=>e(createProject(),{type:"rename",name:"Legacy"}),/schema version 2/);
+    assert.throws(()=>e(m,{type:"place",ref,view:"schematic",x:0,y:0,rotation:0,side:"bottom"}),/component side/);
+    assert.throws(()=>e(m,{type:"place",ref,view:"pcb",x:0,y:0,rotation:0,side:null}),/component side/);
+    const reverse=e(m,{...route,from:b,to:a,waypoints:[{x:2,y:0,via:{diameter:.6,drill:.3,toLayer:"top"}}]});
+    assert.equal(reverse.routes[0].layer,"bottom");
+    assert.throws(()=>batch(t,[{type:"remove-route",id:"T1"},{type:"place",ref,view:"pcb",x:0,y:0,rotation:33,side:"top"}]),/Edit 2/);
+    assert.equal(JSON.stringify(t),snapshot);
+    const bottom=batch(t,[{type:"remove-route",id:"T1"},{type:"place",ref:"R1",view:"pcb",x:0,y:0,rotation:0,side:"bottom"},{...route,waypoints:[]}]);
+    assert.equal(bottom.routes[0].layer,"bottom");
+    assert.throws(()=>applyDetachedSideTransaction(t,tx(q,[{type:"rename",name:"new"}]),catalog),/Stale/);
   }
 });
