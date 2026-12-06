@@ -47,6 +47,33 @@ class AnchorTest(unittest.TestCase):
             audit(data(HEADER, self.model), data(POS_HEADER, self.pos),
                   REV, 2, 'native-footprint-v1')
 
+    def test_detached_all_angles_and_both_sides(self):
+        model, pos = [], []
+        for i, side in enumerate(('Top', 'Bottom')):
+            for j, angle in enumerate((0, 90, 180, 270)):
+                ref = 'R' + str(i * 4 + j + 1)
+                x, y = j + 1, i - 5
+                model.append(['REVIEW_ONLY_DO_NOT_ORDER', REV, ref, 'C17414',
+                              str(x), str(y), str(angle), side])
+                pos.append([ref, 'REFERENCE ONLY', 'ReferenceOnly', str(100+x),
+                            str(y-100), str(angle if angle < 180 else angle-360), side.lower()])
+        def check(encoding='detached-native-footprint-v1'):
+            return audit(data(HEADER, model), data(POS_HEADER, pos), REV, 8, encoding)
+        report = check()
+        self.assertEqual([p['side'] for p in report], ['Top']*4 + ['Bottom']*4)
+        self.assertEqual([p['modelRotationDeg'] for p in report], [0,90,180,270]*2)
+        with self.assertRaises(ValueError):
+            check('native-footprint-v1')
+        for col, value in [(3, '-101'), (4, '104'), (5, '90'), (6, 'top'), (6, 'unknown')]:
+            original = pos[4][col]
+            pos[4][col] = value
+            with self.subTest(col=col, value=value), self.assertRaises(ValueError):
+                check()
+            pos[4][col] = original
+        model[4][7] = 'Unknown'
+        with self.assertRaises(ValueError):
+            check()
+
     def test_unknown_encoding(self):
         with self.assertRaisesRegex(ValueError, 'encoding'):
             audit(data(HEADER, self.model), data(POS_HEADER, self.pos), REV, 2, 'other')
