@@ -33,27 +33,29 @@ try{
     const report=JSON.parse(execFileSync("python3",["-c",`import sys,json
 from pathlib import Path
 from collections import Counter
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from scripts.inner_copper_audit import parse_inner
 from scripts.top_copper_audit import cardinal
 spec=json.load(sys.stdin,parse_float=Decimal)
 results={}
+nm=Decimal("0.000001")
+# Compare at KiCad integer nanometre resolution, not arbitrary importer float precision.
+def quant(v): return Decimal(v).quantize(nm,rounding=ROUND_HALF_UP)
 for item in spec:
  p=item["pcb"]; side="Top" if p["side"]=="top" else "Bot"
  mirror=1 if side=="Top" else -1
  rotation=cardinal(Decimal(p["rotation"]))
  expected=Counter()
  for pad in item["pads"]:
-  x,y=mirror*Decimal(pad["x"]),Decimal(pad["y"])
+  x,y=mirror*quant(pad["x"]),quant(pad["y"])
   dx,dy={0:(x,y),90:(-y,x),180:(-x,-y),270:(y,-x)}[rotation]
-  if pad["shape"]=="circle": aperture=2*Decimal(pad["radius"])
+  if pad["shape"]=="circle": aperture=quant(2*Decimal(pad["radius"]))
   else:
    assert pad["shape"] in ("rect","rotated_rect"),pad
-   w,h=Decimal(pad["width"]),Decimal(pad["height"])
+   w,h=quant(pad["width"]),quant(pad["height"])
    angle=cardinal(Decimal(rotation)+mirror*Decimal(pad["rotation"]))
    aperture=(h,w) if angle in (90,270) else (w,h)
-  nm=Decimal("0.000001")
-  expected[((100+Decimal(p["x"])+dx).quantize(nm),(-100+Decimal(p["y"])+dy).quantize(nm)),aperture]+=1
+  expected[((quant(100+Decimal(p["x"]))+dx),(quant(-100+Decimal(p["y"]))+dy)),aperture]+=1
  for function in ("Copper","Paste","Soldermask"):
   found=[]
   for file in Path(sys.argv[1]).iterdir():
@@ -75,6 +77,33 @@ for item in spec:
 print(json.dumps(results))
 `,plots],{input:JSON.stringify(expected),encoding:"utf8",timeout:60000}));
     assert.deepEqual(report,{TopCopper:2,TopPaste:2,TopSoldermask:2,BotCopper:2,BotPaste:2,BotSoldermask:2});
+  }
+  // Detached connected boards: parallel RR/RC on opposite sides and on B.Cu.
+  // Bottom 180-degree rotation after X reflection preserves left/right pin order.
+  // No ordinary workspace or assembly release is enabled by these tests.
+  for(const [label,source] of [["rr",fixture],["rc",read("projects/native-rc-manual/native.json")]]){
+    for(const bothBottom of [false,true]){
+      const p=upgradeFourLayerProject(source,catalog),parts=read(fp).parts;
+      p.components.forEach((c,i)=>{c.pcb={x:0,y:i===0?-4:4,rotation:i===1&&!bothBottom?180:0,side:i===0&&!bothBottom?"top":"bottom"}});
+      p.routes=p.nets.map((n,i)=>{
+        const from=n.pins[0],to=n.pins[1];
+        const a=p.components.find(c=>c.ref===from.ref),b=p.components.find(c=>c.ref===to.ref);
+        const pa=parts[a.lcsc].pads.find(k=>k.pin===from.pin),pb=parts[b.lcsc].pads.find(k=>k.pin===to.pin);
+        const x1=bothBottom?-pa.x:pa.x,x2=bothBottom?-pb.x:pb.x;
+        return {id:"T"+(i+1),net:n.name,from,to,layer:bothBottom?"bottom":"top",width:.25,
+          waypoints:bothBottom?[]:[{x:(x1+x2)/2,y:0,via:{diameter:.6,drill:.3,toLayer:"bottom"}}]};
+      });
+      const before=JSON.stringify(p),pcb=serializeSideAwareReferenceBoard(p,parts);
+      assert.equal(JSON.stringify(p),before);
+      assert.equal((pcb.match(/^\(via /gm)??[]).length,bothBottom?0:2);
+      const board=join(dir,label+(bothBottom?"-bottom-bottom":"-top-bottom")+".kicad_pcb"),drc=board+".json";
+      writeFileSync(board,pcb);
+      execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o",drc,board],{timeout:60000});
+      const report=read(drc);
+      assert.equal(report.unconnected_items.length,0,board);
+      assert.deepEqual(report.violations.filter(v=>physical.has(v.type)),[],board);
+      console.log(JSON.stringify({label,bothBottom,unconnected:report.unconnected_items.length,physicalFindings:0}));
+    }
   }
   // Actual registered pad fixtures: route untouched nets, then independently
   // serialize and check connectivity/clearance in KiCad. No release approval.
