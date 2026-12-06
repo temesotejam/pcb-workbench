@@ -9,11 +9,11 @@ import json
 from pathlib import Path
 import re
 
-from .inner_copper_audit import parse_inner
-from .top_copper_audit import expected_top
+from .inner_copper_audit import expected_copper, parse_inner
+from .top_copper_audit import expected_top, expected_smd_pads
 
 
-def audit_mask(board, gerber, *, side, via_policy):
+def audit_mask(board, gerber, *, side, via_policy, detached_outer=False):
     if side not in ("Top", "Bot") or via_policy not in ("tented", "open"):
         raise ValueError("Explicit mask side and via policy required")
     setups = [line.strip() for line in board.splitlines()
@@ -44,10 +44,17 @@ def audit_mask(board, gerber, *, side, via_policy):
             raise ValueError("Late solder mask metadata")
         if attr == "FilePolarity":
             lines[matches[0]] = lines[matches[0]].replace("Negative", "Positive")
-    _, vias, pads = expected_top(board)
-    if not pads:
-        raise ValueError("No supported top SMD pads")
-    expected_pads = pads if side == "Top" else Counter()
+    if detached_outer:
+        by_layer = expected_smd_pads(board, detached_outer=True)
+        if not any(by_layer.values()):
+            raise ValueError("No supported SMD pads")
+        _, vias = expected_copper(board, ("F.Cu", "B.Cu"), detached_outer=True)
+        expected_pads = by_layer["F.Cu" if side == "Top" else "B.Cu"]
+    else:
+        _, vias, pads = expected_top(board)
+        if not pads:
+            raise ValueError("No supported top SMD pads")
+        expected_pads = pads if side == "Top" else Counter()
     expected_vias = vias if via_policy == "open" else Counter()
     strokes, flashes = parse_inner("\n".join(lines), allow_rect=True,
                                    allow_roundrect=True, allow_oval=True)
