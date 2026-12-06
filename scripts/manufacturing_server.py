@@ -704,10 +704,51 @@ def detached_side_plots(source):
                    str(catalog), str(snapshot), str(pads), str(review)]
         if run_stage(command, ROOT, env):
             raise Rejected("Detached design conversion, independent DRC or plot audit rejected")
-        return detached_side_bundle(source, review, catalog, pads)
+        assembly = work / "assembly"
+        assembly.mkdir()
+        audit = ["node", str(ROOT / "scripts/detached-assembly-audit.mjs"),
+                 str(review), str(assembly)]
+        if run_stage(audit, ROOT, env):
+            raise Rejected("Independent detached assembly anchor audit rejected")
+        return detached_side_bundle(source, review, catalog, pads, assembly)
 
 
-def detached_side_bundle(source, review, catalog, pads):
+def detached_assembly_files(review, assembly):
+    """Only deliver the exact model-datum tables independently audited by KiCad."""
+    names = {"review-parts.csv", "review-placement.csv", "anchor-audit.json"}
+    if (assembly.is_symlink() or not assembly.is_dir()
+            or {p.name for p in assembly.iterdir()} != names):
+        raise Rejected("Unexpected detached assembly audit output")
+    paths = [assembly / name for name in sorted(names)]
+    if any(p.is_symlink() or not p.is_file() or not 0 < p.stat().st_size <= MAX_REPORT
+           for p in paths):
+        raise Rejected("Invalid detached assembly audit file")
+    report = read_json(assembly / "anchor-audit.json")
+    digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+    bindings = {
+        "revisionSha256": review / "model.json",
+        "boardSha256": review / "reference-4layer.kicad_pcb",
+        "catalogSha256": review / "catalog.json",
+        "footprintsSha256": review / "footprints.json",
+        "modelProvenanceSha256": review / "model-provenance.json",
+        "reviewManifestSha256": review / "manifest.json",
+        "reviewPartsSha256": assembly / "review-parts.csv",
+        "placementSha256": assembly / "review-placement.csv",
+    }
+    if (not isinstance(report, dict)
+            or report.get("format") != "pcbwb-detached-review-anchor-audit"
+            or type(report.get("version")) is not int or report["version"] != 1
+            or any(report.get(k) is not True for k in
+                   ("anchorParity", "modelAngleParity", "reviewPartsPlacementParity"))
+            or any(report.get(k) is not False for k in
+                   ("orderReady", "assemblyVerified", "centroidVerified",
+                    "rotationVerified", "sourceModelParityVerified"))
+            or any(report.get(k) != digest(p) for k, p in bindings.items())):
+        raise Rejected("Detached assembly audit provenance or approval mismatch")
+    return paths
+
+
+def detached_side_bundle(source, review, catalog, pads, assembly):
     """Recheck private CLI output inventory, provenance and hashes before delivery."""
     inputs = {"model.json", "catalog.json", "footprints.json",
               "reference-4layer.kicad_pcb", "reference-4layer.kicad_dru"}
@@ -752,11 +793,16 @@ def detached_side_bundle(source, review, catalog, pads):
             or read_json(review / "catalog.json") != read_json(catalog)
             or read_json(review / "footprints.json") != read_json(pads)):
         raise Rejected("Detached review provenance or file hash mismatch")
+    assembly_paths = detached_assembly_files(review, assembly)
+    if sum(p.stat().st_size for p in paths + assembly_paths) + len(source) > MAX_RESULT:
+        raise Rejected("Detached review and assembly output exceeds size limit")
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("source-project.json", source)
         for p in paths:
             archive.write(p, "review/" + p.relative_to(review).as_posix())
+        for p in assembly_paths:
+            archive.write(p, "assembly-review/" + p.name)
     if output.tell() > MAX_RESULT:
         raise Rejected("Detached review ZIP exceeds size limit")
     return output.getvalue()
