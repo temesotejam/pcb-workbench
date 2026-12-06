@@ -5,7 +5,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
-import {validateProject,validateDetachedSideProject} from "../site/project-model.js";
+import {validateProject,validateDetachedSideProject,applyDetachedSideEdit,applyDetachedSideTransaction} from "../site/project-model.js";
 import {inspectNativeRouteCandidate} from "../site/native-route-candidate.js";
 import {upgradeFourLayerProject,editFourLayerProject} from "../site/native-four-layer.js";
 import {serializeSideAwareReferenceBoard,serializeReferenceBoard,referenceReviewRules} from "../site/reference-review-board.js";
@@ -85,16 +85,22 @@ print(json.dumps(results))
   for(const [label,source] of [["rr",fixture],["rc",read("projects/native-rc-manual/native.json")]]){
     for(const mode of ["mixed","bottom","inner"]){
       const bothBottom=mode==="bottom", throughInner=mode==="inner", viaCount=bothBottom?0:throughInner?4:2;
-      const p=upgradeFourLayerProject(source,catalog),parts=read(fp).parts;
-      p.components.forEach((c,i)=>{c.pcb={x:0,y:i===0?-4:4,rotation:i===1&&!bothBottom?180:0,side:i===0&&!bothBottom?"top":"bottom"}});
-      p.routes=p.nets.map((n,i)=>{
+      const original=upgradeFourLayerProject(source,catalog),parts=read(fp).parts;
+      const originalSnapshot=JSON.stringify(original);
+      let p=applyDetachedSideTransaction(original,{version:1,baseProject:original,edits:[
+        ...(original.routes??[]).map(r=>({type:"remove-route",id:r.id})),
+        ...original.components.map((c,i)=>({type:"place",ref:c.ref,view:"pcb",x:0,y:i===0?-4:4,rotation:i===1&&!bothBottom?180:0,side:i===0&&!bothBottom?"top":"bottom"}))
+      ]},catalog);
+      const routeEdits=p.nets.map((n,i)=>{
         const from=n.pins[0],to=n.pins[1];
         const a=p.components.find(c=>c.ref===from.ref),b=p.components.find(c=>c.ref===to.ref);
         const pa=parts[a.lcsc].pads.find(k=>k.pin===from.pin),pb=parts[b.lcsc].pads.find(k=>k.pin===to.pin);
         const x1=bothBottom?-pa.x:pa.x,x2=bothBottom?-pb.x:pb.x;
-        return {id:"T"+(i+1),net:n.name,from,to,layer:bothBottom?"bottom":"top",width:.25,
+        return {type:"add-route",from,to,layer:a.pcb.side,width:.25,
           waypoints:bothBottom?[]:throughInner?[{x:(x1+x2)/2,y:-1,via:{diameter:.6,drill:.3,toLayer:"inner1"}},{x:(x1+x2)/2,y:1,via:{diameter:.6,drill:.3,toLayer:"bottom"}}]:[{x:(x1+x2)/2,y:0,via:{diameter:.6,drill:.3,toLayer:"bottom"}}]};
       });
+      for(const edit of routeEdits)p=applyDetachedSideEdit(p,edit,catalog);
+      assert.equal(JSON.stringify(original),originalSnapshot);
       const before=JSON.stringify(p),pcb=serializeSideAwareReferenceBoard(p,parts);
       assert.equal(JSON.stringify(p),before);
       for(const mutate of [
