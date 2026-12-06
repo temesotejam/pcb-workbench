@@ -383,6 +383,21 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",ROOT/"dist")) as se
    assert report["assemblyVerified"] is False and len(report["layers"])==11
    assert json.loads(z.read("review/model.json"))==json.loads(source)
    assert "review/DO_NOT_ORDER.txt" in z.namelist()
+   audit=json.loads(z.read("assembly-review/anchor-audit.json"))
+   assert audit["anchorParity"] is True and audit["modelAngleParity"] is True
+   assert audit["assemblyVerified"] is False and audit["orderReady"] is False
+   assert audit["centroidVerified"] is False and audit["rotationVerified"] is False
+   for key,name in {"revisionSha256":"review/model.json",
+                    "boardSha256":"review/reference-4layer.kicad_pcb",
+                    "catalogSha256":"review/catalog.json",
+                    "footprintsSha256":"review/footprints.json",
+                    "modelProvenanceSha256":"review/model-provenance.json",
+                    "reviewManifestSha256":"review/manifest.json",
+                    "reviewPartsSha256":"assembly-review/review-parts.csv",
+                    "placementSha256":"assembly-review/review-placement.csv"}.items():
+    assert hashlib.sha256(z.read(name)).hexdigest()==audit[key]
+   assert len(audit["placements"])==len(json.loads(source)["components"])
+   assert {p["side"] for p in audit["placements"]}=={"Top","Bottom"}
    for name,digest in report["files"].items():
     assert hashlib.sha256(z.read("review/plots/"+name)).hexdigest()==digest
   for body,request_origin,status in [(source,"https://foreign.invalid",403),(b"{}",origin,422),(json.dumps(dict(json.loads(source),routes=[])).encode(),origin,422)]:
