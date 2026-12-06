@@ -234,7 +234,7 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
       const side=allowBottom&&edit.view==="pcb"?(edit.side??old.side):undefined;
       if(edit.view==="pcb"&&(old.x!==edit.x||old.y!==edit.y||old.rotation!==edit.rotation||
           (allowBottom&&(old.side??"top")!==(side??"top"))))
-        check(!(p.routes??[]).some(t=>t.from.ref===c.ref||t.to.ref===c.ref),"Delete attached routes before moving or flipping this PCB component");
+        check(!(p.routes??[]).some(t=>t.from.ref===c.ref||t.to.ref===c.ref),allowBottom?"Delete attached routes before moving or flipping this PCB component":"Delete attached routes before moving this PCB component");
       c[edit.view]={x:edit.x,y:edit.y,rotation:edit.rotation,...(side===undefined?{}:{side})};break;
     }
     case "add-route":{
