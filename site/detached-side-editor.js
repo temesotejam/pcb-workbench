@@ -36,18 +36,18 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     const {width,height}=project.board,layer=$("layer").value,visible=l=>layer==="all"||layer===l;
     svg.replaceChildren();svg.setAttribute("viewBox",[-width/2,-height/2,width,height].join(" "));
     node("rect",{x:-width/2,y:-height/2,width,height,fill:"#203c34"});
-    for(const r of g.routes)for(const s of r.segments)if(visible(s.layer))node("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-route":r.id,"data-layer":s.layer});
+    for(const r of g.routes)for(const s of r.segments)if(visible(s.layer))node("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-route":r.id,"data-layer":s.layer,"pointer-events":"none"});
     for(const p of g.pads)if(visible(p.layer)){
       const attrs={fill:colors[p.layer],"data-pad":p.ref+":"+p.pin,"data-layer":p.layer,"data-x":p.x,"data-y":p.y};
       if(p.shape==="circle")node("circle",{...attrs,cx:p.x,cy:-p.y,r:p.radius});
       else node("rect",{...attrs,x:p.x-p.width/2,y:-p.y-p.height/2,width:p.width,height:p.height,transform:"rotate("+(-p.rotation)+" "+p.x+" "+(-p.y)+")"});
     }
     for(const r of g.routes)for(const v of r.vias){
-      node("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#e6bd75","data-via":r.id});
-      node("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#203c34"});
+      node("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#e6bd75","data-via":r.id,"pointer-events":"none"});
+      node("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#203c34","pointer-events":"none"});
     }
     for(const c of project.components)if(visible(c.pcb.side??"top")){
-      const t=node("text",{x:c.pcb.x,y:-c.pcb.y-.9,fill:"white","font-size":".7","text-anchor":"middle","data-ref":c.ref});t.textContent=c.ref;
+      const t=node("text",{x:c.pcb.x,y:-c.pcb.y-.9,fill:"white","font-size":".7","text-anchor":"middle","data-ref":c.ref,"pointer-events":"none"});t.textContent=c.ref;
     }
   }
   function syncPlacement(){
