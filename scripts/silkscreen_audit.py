@@ -10,17 +10,18 @@ from .inner_copper_audit import NUM, edge, parse_inner
 
 LINE = re.compile(rf'^\(gr_line \(start ({NUM}) ({NUM})\) \(end ({NUM}) ({NUM})\) \(stroke \(width ({NUM})\) \(type default\)\) \(layer "(F\.SilkS|B\.SilkS)"\) \(uuid "[0-9a-f-]+"\)\)$')
 HIDDEN = re.compile(r'^\(fp_text (?:reference|value) "(?:[^"\\]|\\.)*" \(at 0 0\) \(layer "F\.SilkS"\) hide \(effects \(font \(size 1 1\) \(thickness 0\.15\)\)\) \(uuid "[0-9a-f-]+"\)\)$')
+HIDDEN_BOTTOM = re.compile(r'^\(fp_text (?:reference|value) "(?:[^"\\]|\\.)*" \(at 0 0\) \(layer "B\.SilkS"\) hide \(effects \(font \(size 1 1\) \(thickness 0\.15\)\) \(justify mirror\)\) \(uuid "[0-9a-f-]+"\)\)$')
 SIDES = {"Top": "F.SilkS", "Bot": "B.SilkS"}
 
 
-def expected_silk(board):
+def expected_silk(board, *, detached_outer=False):
     if not board.startswith('(kicad_pcb (version 20240108) (generator pcbwb_reference_review)'):
         raise ValueError("Expected native reference board")
     result = {layer: Counter() for layer in SIDES.values()}
     for line in map(str.strip, board.splitlines()):
         if not any('"' + layer + '"' in line for layer in result):
             continue
-        if line.startswith('(layers (0 "F.Cu" ') or HIDDEN.fullmatch(line):
+        if line.startswith('(layers (0 "F.Cu" ') or HIDDEN.fullmatch(line) or (detached_outer and HIDDEN_BOTTOM.fullmatch(line)):
             continue
         match = LINE.fullmatch(line)
         if not match:
@@ -30,7 +31,7 @@ def expected_silk(board):
     return result
 
 
-def audit_silkscreen(board, gerber, *, side):
+def audit_silkscreen(board, gerber, *, side, detached_outer=False):
     if side not in SIDES:
         raise ValueError("Explicit silk side required")
     lines = [line.strip() for line in gerber.splitlines() if line.strip()]
@@ -43,7 +44,7 @@ def audit_silkscreen(board, gerber, *, side):
         if matches[0] >= next((i for i, line in enumerate(lines)
                                if line.startswith(("%ADD", "%AM", "D", "X", "G01X"))), len(lines)):
             raise ValueError("Late silk metadata")
-    expected = expected_silk(board)[SIDES[side]]
+    expected = expected_silk(board, detached_outer=detached_outer)[SIDES[side]]
     strokes, flashes = parse_inner(gerber)
     if strokes != expected or flashes:
         raise ValueError("Silkscreen stroke geometry mismatch: " + side)

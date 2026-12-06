@@ -1,3 +1,9 @@
+### Detached verified PCB review package (2026-12-06 JST)
+
+- PR #168 head b83b8c2 passed [build](https://github.com/temesotejam/pcb-workbench/actions/runs/47609654885), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47609654883) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47609654911); squash merged 7205558.
+- Candidate: `python3 -m scripts.detached_review_plot BOARD RULES NEW_DIRECTORY` copies a native serialized zone-free four-layer reference board and caller-supplied DRC rules, executes fresh KiCad PCB DRC, plots 11 layers and via drills (no drill file for via-free SMD), and audits eight copper/mask/paste layers, outline and both silk layers. Publishes only after all checks, with input, DRC and plot hashes, DO_NOT_ORDER notice, no overwrite. Opt-in back paste and hidden mirrored bottom silk text do not change legacy checks. Not a source-model parity or schematic/assembly/production qualification gate.
+- Added six actual registered RR/RC mixed-side, bottom-only and internal-route bundle regressions, hash and no-overwrite checks, and an incomplete-board rejection with no output. JS test syntax parsed in isolation (imports stripped); new real KiCad checks pending. Local git DNS failed; Bun/KiCad absent. No new dependency, ordinary workspace/UI enablement, user-design or release gate change. Next: confirm CI and fix failures, then connect validated side-aware model export to this pipeline before browser side editing. No orders.
+
 ### Detached eight-plot and via drill review (2026-12-06 JST)
 
 - PR #167 head c3f8df9 passed [build](https://github.com/temesotejam/pcb-workbench/actions/runs/47604032958), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47604032957) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47604033028); squash merged 6a3b81a.
