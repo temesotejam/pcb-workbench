@@ -32,6 +32,15 @@ function pinExists(project,catalog,pin){const c=project.components.find(c=>c.ref
 
 // Version 2 is explicitly opt-in: old consumers must never flatten inner copper.
 function validateProject(p,catalog,allowFourLayer=false){
+  return validateProjectInternal(p,catalog,allowFourLayer,false);
+}
+
+// Detached review only: ordinary workspace/edit/export validation stays top-only.
+export function validateDetachedSideProject(p,catalog){
+  check(p?.schemaVersion===2&&p.board?.copperLayerCount===4,"Detached side review requires schema version 2");
+  return validateProjectInternal(p,catalog,true,true);
+}
+function validateProjectInternal(p,catalog,allowFourLayer,allowBottom){
   const multi=p?.schemaVersion===2;
   check(isObject(p)&&(p.schemaVersion===1||(allowFourLayer===true&&multi)),"Unsupported project schema");
   check(multi?p.board?.copperLayerCount===4:p.board?.copperLayerCount===undefined,"Invalid or unsupported copper stack");
@@ -46,7 +55,7 @@ function validateProject(p,catalog,allowFourLayer=false){
     check(c.ref[0]===spec.prefix,"Reference prefix does not match part kind");
     pinSets.set(c.ref,new Set(spec.pins));
     for(const position of [c.schematic,c.pcb])check(isObject(position)&&coord(position.x)&&coord(position.y)&&[0,90,180,270].includes(position.rotation),"Invalid position or rotation");
-    check(c.pcb.side===undefined||c.pcb.side==="top","Bottom or unknown component side is not supported by this project schema");
+    check(c.pcb.side===undefined||c.pcb.side==="top"||(allowBottom&&c.pcb.side==="bottom"),"Bottom or unknown component side is not supported by this project schema");
     refs.add(c.ref);
   }
   for(const n of p.nets){
@@ -64,7 +73,8 @@ function validateProject(p,catalog,allowFourLayer=false){
     for(const route of p.routes){
       check(isObject(route)&&/^T[1-9][0-9]{0,5}$/.test(route.id)&&!ids.has(route.id),"Invalid or duplicate route ID");
       ids.add(route.id);
-      check(route.layer==="top"&&typeof route.width==="number"&&Number.isFinite(route.width)&&route.width>=.05&&route.width<=5,"Invalid route layer or width");
+      const side=pin=>allowBottom?(p.components.find(c=>c.ref===pin?.ref)?.pcb.side??"top"):"top";
+      check(route.layer===side(route.from)&&typeof route.width==="number"&&Number.isFinite(route.width)&&route.width>=.05&&route.width<=5,"Invalid route layer or width");
       const n=p.nets.find(n=>n.name===route.net);
       check(n,"Route references an unknown net; delete the route first");
       const endpoint=pin=>isObject(pin)&&n.pins.some(q=>q.ref===pin.ref&&q.pin===pin.pin);
@@ -75,7 +85,7 @@ function validateProject(p,catalog,allowFourLayer=false){
       const pair=[a,b].sort().join("|");
       check(!pairs.has(pair),"Duplicate pad pair");pairs.add(pair);
       check(Array.isArray(route.waypoints)&&route.waypoints.length<=100,"Invalid route waypoints");
-      let prev=null,transitions=0,layer="top";
+      let prev=null,transitions=0,layer=side(route.from);
       for(const pt of route.waypoints){
         check(isObject(pt)&&coord(pt.x)&&coord(pt.y)&&Math.abs(pt.x)+route.width/2<=p.board.width/2&&Math.abs(pt.y)+route.width/2<=p.board.height/2,"Route waypoint outside board");
         check(!prev||prev.x!==pt.x||prev.y!==pt.y,"Repeated route waypoint");prev=pt;
@@ -90,7 +100,7 @@ function validateProject(p,catalog,allowFourLayer=false){
           transitions++;
         }
       }
-      check(multi?layer==="top":transitions%2===0,multi?"Top SMD endpoints require return to top copper":"Top SMD endpoints require an even number of layer transitions");
+      check(multi?layer===side(route.to):transitions%2===0,multi?(allowBottom?"Route must finish on destination SMD copper":"Top SMD endpoints require return to top copper"):"Top SMD endpoints require an even number of layer transitions");
     }
   }
   if(p.silkscreen!==undefined){
