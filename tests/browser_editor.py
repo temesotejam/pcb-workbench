@@ -1548,6 +1548,68 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             expect(draft_status).to_contain_text("4層下書き復元済み")
             second.close()
             assert saved() == legacy_saved
+            # Side-aware isolated editor: build RR and RC from scratch, route across
+            # a through-via, protect routed placement, filter copper and roundtrip.
+            side_page = context.new_page()
+            side_page.on("pageerror", lambda error: errors.append(str(error)))
+            side_page.on("dialog", lambda dialog: dialog.accept())
+            side_page.goto(f"http://127.0.0.1:{server.server_port}/detached-side-editor.html")
+            expect(side_page.locator("#side-controls")).to_be_visible()
+            def side(id):
+                return side_page.locator("#side-" + id)
+            for lcsc, ref in [("C17414", "R2"), ("C14663", "C1")]:
+                side("new").click()
+                for part in ["C17414", lcsc]:
+                    side("part").select_option(part)
+                    side("add").click()
+                side("ref").select_option("R1")
+                side("x").fill("-4")
+                side("y").fill("0")
+                side("place").click()
+                side("ref").select_option(ref)
+                side("x").fill("4")
+                side("y").fill("0")
+                side("angle").select_option("90")
+                side("place").click()
+                p = side("pcb").locator(f'[data-pad="{ref}:1"]')
+                top_x, top_y = float(p.get_attribute("data-x")), float(p.get_attribute("data-y"))
+                side("placement").select_option("bottom")
+                side("place").click()
+                expect(p).to_have_attribute("data-layer", "bottom")
+                assert abs(float(p.get_attribute("data-x")) - top_x) < 1e-8
+                assert abs(float(p.get_attribute("data-y")) + top_y) < 1e-8
+                side("from").select_option("R1:1")
+                side("to").select_option(ref + ":1")
+                side("connect").click()
+                side("route").click()
+                expect(side("status")).to_contain_text("拒否")
+                side("waypoints").fill("0,0,0.6,0.3,bottom")
+                side("route").click()
+                expect(side("pcb").locator('[data-route][data-layer="top"]')).to_have_count(1)
+                expect(side("pcb").locator('[data-route][data-layer="bottom"]')).to_have_count(1)
+                expect(side("pcb").locator("[data-via]")).to_have_count(1)
+                side("layer").select_option("bottom")
+                expect(side("pcb").locator('[data-pad][data-layer="top"]')).to_have_count(0)
+                expect(side("pcb").locator('[data-pad][data-layer="bottom"]')).to_have_count(2)
+                side("placement").select_option("top")
+                side("place").click()
+                expect(side("status")).to_contain_text("Delete attached routes")
+                with side_page.expect_download() as d:
+                    side("save").click()
+                raw = Path(d.value.path()).read_bytes()
+                model = json.loads(raw)
+                assert model["components"][1]["pcb"]["side"] == "bottom"
+                assert len(model["routes"]) == 1
+                side("file").set_input_files({"name": "side.json", "mimeType": "application/json", "buffer": raw})
+                side("load").click()
+                expect(side("status")).to_contain_text("設計を表示しました")
+                expect(p).to_have_attribute("data-layer", "bottom")
+                side("delete-route").click()
+                expect(side("pcb").locator("[data-route]")).to_have_count(0)
+                side("layer").select_option("all")
+            side_page.close()
+            assert saved() == legacy_saved
+            assert page.evaluate("(k) => JSON.parse(localStorage.getItem(k)).name", draft_key) == "Second tab winner"
             assert not errors, errors
             context.close()
             browser.close()
