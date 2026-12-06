@@ -345,6 +345,38 @@ print(json.dumps(result))
         assert.equal(a.kiCadYmm,c.pcb.y-100);
       }
       if(mode==="mixed"){
+        // Synthetic corrections exercise the real KiCad audit + correction CLI;
+        // they are not evidence about the actual registered parts.
+        const corrections={format:"pcbwb-detached-assembly-correction-input",version:1,
+          revisionSha256:positionAudit.revisionSha256,boardSha256:positionAudit.boardSha256,
+          placements:p.components.map(c=>{
+            const part=catalog.parts.find(q=>q.lcsc===c.lcsc);
+            return {ref:c.ref,lcsc:c.lcsc,manufacturerPart:part.manufacturerPart,package:part.package,
+              side:c.pcb.side==="bottom"?"Bottom":"Top",offsetXmm:.1,offsetYmm:.2,
+              angleOffsetDeg:c.pcb.side==="bottom"?45:-90,
+              datumSource:"synthetic CI fixture only",orientationSource:"synthetic CI fixture only"};
+          })};
+        const correctionFile=board+"-synthetic-corrections.json";
+        writeFileSync(correctionFile,JSON.stringify(corrections));
+        const correctionArgs=["-m","scripts.workspace_assembly_candidate","--detached",modelReview,correctionFile];
+        const candidate=JSON.parse(execFileSync("python3",correctionArgs,{encoding:"utf8",timeout:150000}));
+        assert.equal(candidate.format,"pcbwb-detached-assembly-correction-review");
+        for(const key of ["sourceAuthenticated","centroidVerified","rotationVerified","assemblyVerified","orderReady"])
+          assert.equal(candidate[key],false);
+        assert.equal(candidate.correctionSha256,createHash("sha256").update(readFileSync(correctionFile)).digest("hex"));
+        assert.equal(candidate.placements.length,p.components.length);
+        for(const row of candidate.placements){
+          const c=p.components.find(q=>q.ref===row.ref),angle=c.pcb.rotation*Math.PI/180;
+          const dx=c.pcb.side==="bottom"?-.1:.1,dy=.2;
+          assert.ok(Math.abs(row.candidateXmm-(100+c.pcb.x+dx*Math.cos(angle)-dy*Math.sin(angle)))<1e-6);
+          assert.ok(Math.abs(row.candidateYmm-(c.pcb.y-100+dx*Math.sin(angle)+dy*Math.cos(angle)))<1e-6);
+          assert.equal(row.side,c.pcb.side==="bottom"?"Bottom":"Top");
+          assert.equal(row.candidateRotationDeg,(c.pcb.rotation+(row.side==="Bottom"?45:-90)+360)%360);
+        }
+        for(const [name,digest] of Object.entries(provenance.inputs))
+          assert.equal(createHash("sha256").update(readFileSync(join(modelReview,name))).digest("hex"),digest);
+        writeFileSync(correctionFile,JSON.stringify({...corrections,revisionSha256:"0".repeat(64)}));
+        assert.throws(()=>execFileSync("python3",correctionArgs,{stdio:"pipe",timeout:150000}));
         const modelPath=join(modelReview,"model.json"),original=readFileSync(modelPath);
         writeFileSync(modelPath,Buffer.concat([original,Buffer.from(" ")]));
         assert.throws(auditPositions,/Detached input hash mismatch/);
