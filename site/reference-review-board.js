@@ -35,7 +35,32 @@ export function serializeReferenceBoard(project,parts,report,settings,copperLaye
 export function serializeSideAwareReferenceBoard(project,parts){
   if(project.schemaVersion!==2||project.board.copperLayerCount!==4||project.zones?.length)
     throw Error("Side-aware reference requires a zone-free four-layer model");
-  const paths=(project.routes??[]).map(t=>({net:t.net,...routeCopper(project,{parts},t,{allowBottom:true})}));
+  // The detached path bypasses workspace validation; do not allow a route
+  // to assign a pad to a foreign net or silently overwrite duplicate owners.
+  const owners=new Map(),refs=new Set(),nets=new Set(),routeIds=new Set();
+  const key=p=>JSON.stringify([p.ref,p.pin]);
+  for(const c of project.components){
+    if(refs.has(c.ref))throw Error("Duplicate side-aware component");
+    refs.add(c.ref);
+  }
+  for(const n of project.nets){
+    if(nets.has(n.name))throw Error("Duplicate side-aware net");
+    nets.add(n.name);
+    for(const p of n.pins){
+      const c=project.components.find(c=>c.ref===p.ref);
+      if(!c||!parts[c.lcsc]?.pads?.some(k=>k.pin===p.pin)||owners.has(key(p)))
+        throw Error("Invalid or duplicate side-aware net endpoint");
+      owners.set(key(p),n.name);
+    }
+  }
+  const paths=(project.routes??[]).map(t=>{
+    if(!t.id||routeIds.has(t.id)||!nets.has(t.net)||key(t.from)===key(t.to)||
+       owners.get(key(t.from))!==t.net||owners.get(key(t.to))!==t.net||
+       !Number.isFinite(t.width)||t.width<.05||t.width>5)
+      throw Error("Invalid side-aware route identity, net or width");
+    routeIds.add(t.id);
+    return {net:t.net,...routeCopper(project,{parts},t,{allowBottom:true})};
+  });
   return serializeBoard(project,parts,{paths},undefined,4,true);
 }
 
