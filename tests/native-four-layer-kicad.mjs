@@ -368,7 +368,7 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",ROOT/"dist")) as se
   endpoint=origin+DETACHED_PLOT_API
   with urlopen(endpoint,timeout=5) as response:
    info=json.load(response)
-   assert info=={"service":"pcbwb-detached-side-plots-v1","orderReady":False,"copperLayers":4,"assemblyVerified":False}
+   assert info=={"service":"pcbwb-detached-side-plots-v1","orderReady":False,"copperLayers":4,"assemblyVerified":False,"assemblyAnchorAudit":True}
   def submit(body,request_origin=origin):
    return urlopen(Request(endpoint,body,{"Origin":request_origin,"Content-Type":"application/json"}),timeout=200)
   with submit(source) as response:
