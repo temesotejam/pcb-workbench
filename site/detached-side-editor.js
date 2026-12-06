@@ -1,0 +1,116 @@
+import {createProject,designPartSpec,canDraftRoute,validateDetachedSideProject,applyDetachedSideEdit,applyDetachedSideTransaction} from "./project-model.js";
+import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
+import {routeCopper,parseNativeWaypoints} from "./route-geometry.js";
+
+const colors={top:"#cf732c",inner1:"#4ca47d",inner2:"#9c75da",bottom:"#548ae0"};
+export function detachedSideGeometry(project,catalog,footprints){
+  validateDetachedSideProject(project,catalog);
+  if(project.zones?.length)throw Error("銅箔ゾーン付き設計は未対応");
+  if(project.components.length>100||project.nets.length>200)throw Error("最大100部品・200ネット");
+  if((project.routes??[]).reduce((n,r)=>n+r.waypoints.length+1,0)>5000)throw Error("配線表示上限");
+  const pads=[];
+  for(const c of project.components){
+    const part=catalog.parts.find(p=>p.lcsc===c.lcsc),spec=designPartSpec(part);
+    const exact=canDraftRoute(part)&&completePinPads(footprints?.parts?.[c.lcsc]?.pads,spec.pins);
+    if(!exact)throw Error("実パッド未対応: "+c.ref);
+    for(const p of exact)pads.push({...p,...placedPadGeometry(c.pcb,p),ref:c.ref});
+  }
+  const routes=(project.routes??[]).map(r=>({id:r.id,net:r.net,...routeCopper(project,footprints,r,{allowBottom:true})}));
+  return {pads,routes};
+}
+
+export function mountDetachedSideEditor(doc,catalog,footprints){
+  const $=id=>doc.getElementById("side-"+id);
+  let project=null,dirty=false,epoch=0;
+  const say=s=>{$("status").textContent=s};
+  const select=(id,items)=>{
+    const el=$(id),old=el.value;el.replaceChildren();
+    for(const [v,label] of items){const o=doc.createElement("option");o.value=v;o.textContent=label;el.append(o)}
+    if(items.some(([v])=>v===old))el.value=old;
+  };
+  const act=fn=>{try{fn()}catch(e){say("拒否: "+e.message)}};
+  const replaceAllowed=()=>!dirty||doc.defaultView.confirm("未保存の設計を置換しますか？");
+  const svg=$("pcb");
+  const node=(tag,attrs)=>{const n=doc.createElementNS("http://www.w3.org/2000/svg",tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));svg.append(n);return n};
+  function draw(g=detachedSideGeometry(project,catalog,footprints)){
+    const {width,height}=project.board,layer=$("layer").value,visible=l=>layer==="all"||layer===l;
+    svg.replaceChildren();svg.setAttribute("viewBox",[-width/2,-height/2,width,height].join(" "));
+    node("rect",{x:-width/2,y:-height/2,width,height,fill:"#203c34"});
+    for(const r of g.routes)for(const s of r.segments)if(visible(s.layer))node("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-route":r.id,"data-layer":s.layer});
+    for(const p of g.pads)if(visible(p.layer)){
+      const attrs={fill:colors[p.layer],"data-pad":p.ref+":"+p.pin,"data-layer":p.layer,"data-x":p.x,"data-y":p.y};
+      if(p.shape==="circle")node("circle",{...attrs,cx:p.x,cy:-p.y,r:p.radius});
+      else node("rect",{...attrs,x:p.x-p.width/2,y:-p.y-p.height/2,width:p.width,height:p.height,transform:"rotate("+(-p.rotation)+" "+p.x+" "+(-p.y)+")"});
+    }
+    for(const r of g.routes)for(const v of r.vias){
+      node("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#e6bd75","data-via":r.id});
+      node("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#203c34"});
+    }
+    for(const c of project.components)if(visible(c.pcb.side??"top")){
+      const t=node("text",{x:c.pcb.x,y:-c.pcb.y-.9,fill:"white","font-size":".7","text-anchor":"middle","data-ref":c.ref});t.textContent=c.ref;
+    }
+  }
+  function syncPlacement(){
+    const c=project.components.find(c=>c.ref===$("ref").value);
+    $("place").disabled=$("remove").disabled=!c;
+    $("x").value=c?.pcb.x??"";$("y").value=c?.pcb.y??"";
+    $("angle").value=String(c?.pcb.rotation??0);$("placement").value=c?.pcb.side??"top";
+  }
+  function render(g){
+    $("name").value=project.name;$("width").value=project.board.width;$("height").value=project.board.height;
+    select("ref",project.components.map(c=>[c.ref,c.ref+" / "+(c.pcb.side??"top")]));
+    const pins=g.pads.map(p=>[p.ref+":"+p.pin,p.ref+":"+p.pin+" / "+p.layer]);
+    select("from",pins);select("to",pins);
+    select("routes",(project.routes??[]).map(r=>[r.id,r.id+" / "+r.net]));
+    $("delete-route").disabled=!(project.routes??[]).length;
+    $("connect").disabled=$("route").disabled=pins.length<2;
+    $("nets").textContent=project.nets.map(n=>n.name+": "+n.pins.map(p=>p.ref+":"+p.pin).join(", ")).join(" | ");
+    syncPlacement();draw(g);
+  }
+  function install(next,changed){
+    const g=detachedSideGeometry(next,catalog,footprints);
+    project=next;dirty=changed;epoch++;render(g);say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
+  }
+  function edit(e){
+    install(Array.isArray(e)?applyDetachedSideTransaction(project,{version:1,baseProject:project,edits:e},catalog):applyDetachedSideEdit(project,e,catalog),true);
+  }
+  const pin=id=>{const [ref,pin]=$ (id).value.split(":");return {ref,pin}};
+  const blank=()=>({...createProject("New side-aware project",20,15),schemaVersion:2,board:{width:20,height:15,copperLayerCount:4}});
+  select("part",catalog.parts.filter(p=>canDraftRoute(p)&&completePinPads(footprints.parts?.[p.lcsc]?.pads,designPartSpec(p).pins)).map(p=>[p.lcsc,p.lcsc+" / "+p.value]));
+  $("add").disabled=!$("part").value;
+  $("new").onclick=()=>act(()=>{if(replaceAllowed())install(blank(),true)});
+  $("file").onchange=()=>{epoch++};
+  $("load").onclick=async()=>{
+    const token=++epoch;
+    try{
+      const file=$("file").files[0];if(!file||file.size>4*1024*1024)throw Error("JSONは4 MiB以下");
+      if(!replaceAllowed())return;
+      const next=JSON.parse(await file.text());
+      if(epoch===token)install(next,false);
+    }catch(e){if(epoch===token)say("拒否: "+e.message)}
+  };
+  $("save").onclick=()=>act(()=>{
+    const blob=new Blob([JSON.stringify(project,null,2)+"\n"],{type:"application/json"});
+    const url=URL.createObjectURL(blob),a=doc.createElement("a");a.href=url;a.download="detached-side-project.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    // Download initiation is not proof of persistence; keep replacement warning.
+    say("JSONダウンロードを開始しました。保存先を確認してください。");
+  });
+  $("properties").onclick=()=>act(()=>edit([{type:"rename",name:$("name").value.trim()},{type:"board",width:$("width").valueAsNumber,height:$("height").valueAsNumber}]));
+  $("add").onclick=()=>act(()=>edit({type:"add-component",lcsc:$("part").value}));
+  $("remove").onclick=()=>act(()=>edit({type:"remove-component",ref:$("ref").value}));
+  $("ref").onchange=syncPlacement;
+  $("place").onclick=()=>act(()=>edit({type:"place",ref:$("ref").value,view:"pcb",x:$("x").valueAsNumber,y:$("y").valueAsNumber,rotation:Number($("angle").value),side:$("placement").value}));
+  $("layer").onchange=()=>act(()=>draw());
+  $("connect").onclick=()=>act(()=>edit({type:"connect-pins",from:pin("from"),to:pin("to")}));
+  $("route").onclick=()=>act(()=>edit({type:"add-route",from:pin("from"),to:pin("to"),width:$("track-width").valueAsNumber,waypoints:parseNativeWaypoints($("waypoints").value)}));
+  $("delete-route").onclick=()=>act(()=>edit({type:"remove-route",id:$("routes").value}));
+  doc.defaultView.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
+  install(blank(),false);$("controls").hidden=false;
+}
+if(typeof document!=="undefined"){
+  const load=async path=>{const r=await fetch(path);if(!r.ok)throw Error(path+" HTTP "+r.status);return r.json()};
+  Promise.all([load("catalog.json"),load("footprint-preview.json")]).then(([catalog,footprints])=>{
+    if(catalog?.version!==1||!Array.isArray(catalog.parts)||footprints?.version!==1||!footprints.parts)throw Error("登録部品データ形式不正");
+    mountDetachedSideEditor(document,catalog,footprints);
+  }).catch(e=>{document.getElementById("side-status").textContent="初期化失敗: "+e.message});
+}
