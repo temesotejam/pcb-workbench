@@ -1,6 +1,6 @@
 import {createProject,designPartSpec,canDraftRoute,validateDetachedSideProject,applyDetachedSideEdit,applyDetachedSideTransaction} from "./project-model.js";
 import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
-import {routeCopper,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
+import {routeCopper,routeEndpoint,appendRouteWaypoint,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
 
 const colors={top:"#cf732c",inner1:"#4ca47d",inner2:"#9c75da",bottom:"#548ae0"};
 export function detachedSideGeometry(project,catalog,footprints){
@@ -49,6 +49,22 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     for(const c of project.components)if(visible(c.pcb.side??"top")){
       const t=node("text",{x:c.pcb.x,y:-c.pcb.y-.9,fill:"white","font-size":".7","text-anchor":"middle","data-ref":c.ref,"pointer-events":"none"});t.textContent=c.ref;
     }
+    drawRoutePreview();
+  }
+  function routeEdit(){return {type:"add-route",from:pin("from"),to:pin("to"),width:$("track-width").valueAsNumber,waypoints:parseNativeWaypoints($("waypoints").value)}}
+  function drawRoutePreview(){
+    for(const n of svg.querySelectorAll("[data-draft]"))n.remove();
+    const status=$("preview-status");status.textContent="";
+    if(!["waypoint","via"].includes($("gesture").value)||!$("from").value||!$("to").value)return;
+    try{
+      const e=routeEdit();
+      applyDetachedSideEdit(project,e,catalog);
+      const {segments,vias}=routeCopper(project,footprints,e,{allowBottom:true});
+      const visible=l=>$("layer").value==="all"||$("layer").value===l;
+      for(const s of segments)if(visible(s.layer))node("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:colors[s.layer],"stroke-width":s.width,"stroke-dasharray":".5 .25","stroke-linecap":"round","data-draft":"segment","data-layer":s.layer,"pointer-events":"none"});
+      for(const v of vias)node("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"none",stroke:"#fff","stroke-width":.1,"data-draft":"via","pointer-events":"none"});
+      status.textContent="未確定の配線形状（DRC未実施）";
+    }catch(e){status.textContent="プレビュー不可: "+e.message}
   }
   function syncPlacement(){
     const c=project.components.find(c=>c.ref===$("ref").value);
@@ -70,7 +86,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   function install(next,changed,{resetRouteDraft=false}={}){
     const g=detachedSideGeometry(next,catalog,footprints);
     project=next;dirty=changed;epoch++;
-    if(resetRouteDraft){$("waypoints").value="";$("track-width").value="0.25";$("layer").value="all";$("gesture").value="none";}
+    if(resetRouteDraft){$("waypoints").value="";$("track-width").value="0.25";$("layer").value="all";$("gesture").value="none";$("via-diameter").value="0.6";$("via-drill").value="0.3";$("via-layer").value="bottom";}
     render(g);say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
   }
   function edit(e){
@@ -104,14 +120,14 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("place").onclick=()=>act(()=>edit({type:"place",ref:$("ref").value,view:"pcb",x:$("x").valueAsNumber,y:$("y").valueAsNumber,rotation:Number($("angle").value),side:$("placement").value}));
   $("layer").onchange=()=>act(()=>draw());
   // Explicit draft gestures only; the shared edit API remains the commit gate.
-  $("clear-waypoints").onclick=()=>{$("waypoints").value="";say("経由点入力をクリアしました（設計未変更）")};
+  $("clear-waypoints").onclick=()=>{$("waypoints").value="";drawRoutePreview();say("経由点入力をクリアしました（設計未変更）")};
   svg.addEventListener("click",event=>act(()=>{
     const mode=$("gesture").value;
     if(mode==="none")return;
     if(mode==="from"||mode==="to"){
       const id=event.target.closest("[data-pad]")?.getAttribute("data-pad");
       if(!id||!Array.from($(mode).options).some(o=>o.value===id))throw Error("表示中のパッドを選択してください");
-      $(mode).value=id;say("パッドを選択しました（設計未変更）");return;
+      $(mode).value=id;drawRoutePreview();say("パッドを選択しました（設計未変更）");return;
     }
     const matrix=svg.getScreenCTM();
     if(!matrix)throw Error("PCB表示座標を取得できません");
@@ -125,16 +141,25 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     if(mode==="place"){
       if(!$("ref").value)throw Error("部品を選択してください");
       $("x").value=x;$("y").value=y;
-    }else if(mode==="waypoint"){
+    }else if(mode==="waypoint"||mode==="via"){
       const points=parseNativeWaypoints($("waypoints").value);
       if(points.length>=100)throw Error("Too many route waypoints");
-      $("waypoints").value=formatNativeWaypoints([...points,{x,y}]);
+      if(mode==="via"){
+        const from=pin("from"),c=project.components.find(c=>c.ref===from.ref);
+        const start=routeEndpoint(project,footprints,from,{allowBottom:true});
+        const draft={start,startLayer:c.pcb.side??"top",width:$("track-width").valueAsNumber,fourLayer:true,waypoints:points};
+        if(!Number.isFinite(draft.width)||draft.width<.05||draft.width>5)throw Error("Invalid route width");
+        const via={diameter:$("via-diameter").valueAsNumber,drill:$("via-drill").valueAsNumber,toLayer:$("via-layer").value};
+        $("waypoints").value=formatNativeWaypoints(appendRouteWaypoint(project,draft,{x,y:-y},via).waypoints);
+      }else $("waypoints").value=formatNativeWaypoints([...points,{x,y}]);
+      drawRoutePreview();
     }
     say("図上座標を入力しました（設計未変更）");
   }));
 
+  for(const id of ["gesture","from","to","waypoints","track-width"])$(id).addEventListener("input",()=>act(drawRoutePreview));
   $("connect").onclick=()=>act(()=>edit({type:"connect-pins",from:pin("from"),to:pin("to")}));
-  $("route").onclick=()=>act(()=>edit({type:"add-route",from:pin("from"),to:pin("to"),width:$("track-width").valueAsNumber,waypoints:parseNativeWaypoints($("waypoints").value)}));
+  $("route").onclick=()=>act(()=>{edit(routeEdit());$("waypoints").value="";$("gesture").value="none";drawRoutePreview()});
   $("delete-route").onclick=()=>act(()=>edit({type:"remove-route",id:$("routes").value}));
   doc.defaultView.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
   install(blank(),false);$("controls").hidden=false;
