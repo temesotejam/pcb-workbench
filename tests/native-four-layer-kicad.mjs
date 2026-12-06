@@ -357,6 +357,19 @@ print(json.dumps(result))
               datumSource:"synthetic CI fixture only",orientationSource:"synthetic CI fixture only"};
           })};
         const correctionFile=board+"-synthetic-corrections.json";
+        const templateArgs=["-m","scripts.workspace_assembly_candidate","--detached-template",modelReview];
+        const template=JSON.parse(execFileSync("python3",templateArgs,{encoding:"utf8",timeout:150000}));
+        assert.equal(template.format,corrections.format);
+        assert.equal(template.revisionSha256,corrections.revisionSha256);
+        assert.equal(template.boardSha256,corrections.boardSha256);
+        assert.equal(template.placements.length,corrections.placements.length);
+        for(const row of template.placements){
+          const expected=corrections.placements.find(q=>q.ref===row.ref);
+          for(const key of ["lcsc","manufacturerPart","package","side"])assert.equal(row[key],expected[key]);
+          for(const key of ["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"])assert.equal(row[key],null);
+        }
+        writeFileSync(correctionFile,JSON.stringify(template));
+        assert.throws(()=>execFileSync("python3",["-m","scripts.workspace_assembly_candidate","--detached",modelReview,correctionFile],{stdio:"pipe",timeout:150000}));
         writeFileSync(correctionFile,JSON.stringify(corrections));
         const correctionArgs=["-m","scripts.workspace_assembly_candidate","--detached",modelReview,correctionFile];
         const candidate=JSON.parse(execFileSync("python3",correctionArgs,{encoding:"utf8",timeout:150000}));
