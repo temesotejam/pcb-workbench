@@ -1700,6 +1700,26 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 model = json.loads(raw)
                 assert model["components"][1]["pcb"]["side"] == "bottom"
                 assert len(model["routes"]) == 1
+                import csv, hashlib, io
+                for kind, filename in (("bom","REVIEW_ONLY-parts.csv"),("placement","REVIEW_ONLY-placement.csv")):
+                    with side_page.expect_download() as table:
+                        side("assembly-"+kind).click()
+                    assert table.value.suggested_filename == filename
+                    rows = list(csv.DictReader(io.StringIO(Path(table.value.path()).read_text(encoding="utf-8"))))
+                    assert len(rows) == len(model["components"])
+                    by_ref = {c["ref"]: c for c in model["components"]}
+                    assert set(by_ref) == {row["Reference"] for row in rows}
+                    for row in rows:
+                        component = by_ref[row["Reference"]]
+                        assert row["Status"] == "REVIEW_ONLY_DO_NOT_ORDER"
+                        assert row["Revision SHA-256"] == hashlib.sha256(raw).hexdigest()
+                        assert row["LCSC"] == component["lcsc"]
+                        if kind == "placement":
+                            assert row["Model side"] == component["pcb"].get("side","top").title()
+                            assert float(row["Model rotation deg (NOT JLCPCB)"]) == component["pcb"]["rotation"]
+                            assert float(row["Model X mm (board center)"]) == component["pcb"]["x"]
+                            assert float(row["Model Y mm (up)"]) == component["pcb"]["y"]
+                    expect(side("assembly-status")).to_contain_text("発注不可")
                 # Static Pages must not pretend that a hosted engine is available.
                 side("review").click()
                 expect(side("review-status")).to_contain_text("サービス未接続")
