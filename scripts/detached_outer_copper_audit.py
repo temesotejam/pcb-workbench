@@ -12,6 +12,9 @@ TAGS = {"F.Cu": "Copper,L1,Top", "B.Cu": "Copper,L4,Bot"}
 
 def audit_outer_copper(board, plots):
     """Require both outer plots and compare exact track, via and pad multisets."""
+    layer_header = '(layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "In2.Cu" signal) (31 "B.Cu" signal)'
+    if sum(line.strip().startswith(layer_header) for line in board.splitlines()) != 1:
+        raise ValueError("Explicit native four-layer board required")
     if set(plots) != set(TAGS):
         raise ValueError("Both outer copper layers required")
     pads = expected_smd_pads(board, detached_outer=True)
