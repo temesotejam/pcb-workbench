@@ -94,3 +94,71 @@ class CandidateTest(unittest.TestCase):
         self.pos += b'\n'
         with self.assertRaises(ValueError):
             self.check()
+
+
+class DetachedCandidateTest(CandidateTest):
+    def setUp(self):
+        super().setUp()
+        self.ids += [('R' + str(i+3), 'C17414', '0805W8F1002T5E', '0805') for i in range(4)]
+        self.bom = table(BOM_HEADER, [['REVIEW_ONLY_DO_NOT_ORDER', REV, ref, lcsc, mpn, 'value', pkg, 1]
+                                      for ref, lcsc, mpn, pkg in self.ids])
+        self.pos = table(HEADER, [['REVIEW_ONLY_DO_NOT_ORDER', REV, ref, lcsc, 0, 0, i%4*90,
+                                  'Top' if i < 4 else 'Bottom']
+                                 for i, (ref, lcsc, _, _) in enumerate(self.ids)])
+        self.manifest['assemblyReview']['files'] = {BOM: digest(self.bom), PLACEMENT: digest(self.pos)}
+        self.anchor.update(format='pcbwb-detached-review-anchor-audit', revisionSha256=REV,
+                           reviewPartsSha256=digest(self.bom), reviewPartsPlacementParity=True,
+                           centroidVerified=False, rotationVerified=False, assemblyVerified=False,
+                           placementSha256=digest(self.pos), placements=[
+                               dict(ref=ref, modelRotationDeg=i%4*90, kiCadXmm=100, kiCadYmm=-100,
+                                    side='Top' if i < 4 else 'Bottom')
+                               for i, (ref, *_unused) in enumerate(self.ids)])
+        self.evidence['format'] = 'pcbwb-detached-assembly-correction-input'
+        self.evidence['placements'] = [
+            dict(ref=ref, lcsc=lcsc, manufacturerPart=mpn, package=pkg,
+                 offsetXmm=1, offsetYmm=2, angleOffsetDeg=-90 if i < 4 else 45,
+                 datumSource='synthetic drawing', orientationSource='synthetic fixture',
+                 side='Top' if i < 4 else 'Bottom')
+            for i, (ref, lcsc, mpn, pkg) in enumerate(self.ids)]
+
+    def check(self):
+        return candidate(self.anchor, self.manifest, self.bom, self.pos, self.evidence, detached=True)
+
+    def test_four_rotations(self):
+        super().test_four_rotations()
+        report = self.check()
+        by_ref = {p['ref']: p for p in report['placements']}
+        for (ref, *_), expected in zip(self.ids[4:], [(99, -98, 45), (98, -101, 135),
+                                                       (101, -102, 225), (102, -99, 315)]):
+            row = by_ref[ref]
+            self.assertEqual((row['candidateXmm'], row['candidateYmm'], row['candidateRotationDeg']), expected)
+            self.assertEqual(row['side'], 'Bottom')
+        self.assertEqual(report['format'], 'pcbwb-detached-assembly-correction-review')
+        self.assertEqual(report['placementSha256'], digest(self.pos))
+
+    def test_side_mismatch(self):
+        self.evidence['placements'][4]['side'] = 'Top'
+        with self.assertRaises(ValueError):
+            self.check()
+        self.evidence['placements'][4]['side'] = 'Bottom'
+        self.anchor['placements'][4]['side'] = 'Top'
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_detached_audit_required(self):
+        for key, value in [('reviewPartsSha256', 'c'*64), ('reviewPartsPlacementParity', False),
+                           ('revisionSha256', 'c'*64), ('assemblyVerified', True),
+                           ('format', 'pcbwb-review-anchor-audit')]:
+            with self.subTest(key=key):
+                original = self.anchor[key]
+                self.anchor[key] = value
+                with self.assertRaises(ValueError):
+                    self.check()
+                self.anchor[key] = original
+
+    def test_legacy_entry_rejects_detached(self):
+        self.evidence['format'] = 'pcbwb-assembly-correction-input'
+        for item in self.evidence['placements']:
+            del item['side']
+        with self.assertRaises(ValueError):
+            candidate(self.anchor, self.manifest, self.bom, self.pos, self.evidence)
