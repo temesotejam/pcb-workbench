@@ -1,3 +1,9 @@
+### Detached eight-plot and via drill review (2026-12-06 JST)
+
+- PR #167 head c3f8df9 passed [build](https://github.com/temesotejam/pcb-workbench/actions/runs/47604032958), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47604032957) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47604033028); squash merged 6a3b81a.
+- New candidate: `python3 -m scripts.detached_full_stack_audit BOARD F_CU B_CU F_MASK B_MASK F_PASTE B_PASTE In1_CU In2_CU --via-policy tented --drill FILE` requires eight plots, checks both inner X2 identities and exact stroke/via flash multisets, plus plated through-via drill coordinates and diameters at the existing 1 µm resolution. Drill may be omitted only for a board without vias. Serialized board is the reference, not an independent source-model parity check. No zones, outline/silk geometry, ERC/DRC, assembly or order approval included in this CLI.
+- Extended actual KiCad RR/RC regression to mixed-side, all-bottom and inner1-routed boards (six cases), plus missing/swapped inner plots, missing via flashes and missing/altered drill file rejection. JS test parsed in isolation with imports removed and async wrapper; actual CI pending. No ordinary editor/export enablement, new dependencies, user design or approval gate changes. Next: confirm actual CI, then integrate the detached audit into a review-only export path before enabling side editing. No orders.
+
 ### Detached six-outer-plot audit (2026-12-06 JST)
 
 - PR #166 head 521de21 passed [build](https://github.com/temesotejam/pcb-workbench/actions/runs/47599412600), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47599412664), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47599412595); squash merged fbc3d9c.
