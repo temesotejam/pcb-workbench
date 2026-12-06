@@ -1,6 +1,6 @@
 import {createProject,designPartSpec,canDraftRoute,validateDetachedSideProject,applyDetachedSideEdit,applyDetachedSideTransaction} from "./project-model.js";
 import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
-import {routeCopper,parseNativeWaypoints} from "./route-geometry.js";
+import {routeCopper,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
 
 const colors={top:"#cf732c",inner1:"#4ca47d",inner2:"#9c75da",bottom:"#548ae0"};
 export function detachedSideGeometry(project,catalog,footprints){
@@ -70,7 +70,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   function install(next,changed,{resetRouteDraft=false}={}){
     const g=detachedSideGeometry(next,catalog,footprints);
     project=next;dirty=changed;epoch++;
-    if(resetRouteDraft){$("waypoints").value="";$("track-width").value=".25";$("layer").value="all";}
+    if(resetRouteDraft){$("waypoints").value="";$("track-width").value=".25";$("layer").value="all";$("gesture").value="none";}
     render(g);say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
   }
   function edit(e){
@@ -103,6 +103,36 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("ref").onchange=syncPlacement;
   $("place").onclick=()=>act(()=>edit({type:"place",ref:$("ref").value,view:"pcb",x:$("x").valueAsNumber,y:$("y").valueAsNumber,rotation:Number($("angle").value),side:$("placement").value}));
   $("layer").onchange=()=>act(()=>draw());
+  // Explicit draft gestures only; the shared edit API remains the commit gate.
+  $("clear-waypoints").onclick=()=>{$("waypoints").value="";say("経由点入力をクリアしました（設計未変更）")};
+  svg.addEventListener("click",event=>act(()=>{
+    const mode=$("gesture").value;
+    if(mode==="none")return;
+    if(mode==="from"||mode==="to"){
+      const id=event.target.closest("[data-pad]")?.getAttribute("data-pad");
+      if(!id||!Array.from($(mode).options).some(o=>o.value===id))throw Error("表示中のパッドを選択してください");
+      $(mode).value=id;say("パッドを選択しました（設計未変更）");return;
+    }
+    const matrix=svg.getScreenCTM();
+    if(!matrix)throw Error("PCB表示座標を取得できません");
+    const point=svg.createSVGPoint();point.x=event.clientX;point.y=event.clientY;
+    const local=point.matrixTransform(matrix.inverse());
+    const {width,height}=project.board;
+    if(Math.abs(local.x)>width/2||Math.abs(local.y)>height/2)throw Error("基板内を選択してください");
+    const snap=v=>Math.round(v*4)/4;
+    const x=snap(local.x),y=snap(-local.y);
+    if(Math.abs(x)>width/2||Math.abs(y)>height/2)throw Error("グリッド座標が基板外です");
+    if(mode==="place"){
+      if(!$("ref").value)throw Error("部品を選択してください");
+      $("x").value=x;$("y").value=y;
+    }else if(mode==="waypoint"){
+      const points=parseNativeWaypoints($("waypoints").value);
+      if(points.length>=100)throw Error("Too many route waypoints");
+      $("waypoints").value=formatNativeWaypoints([...points,{x,y}]);
+    }
+    say("図上座標を入力しました（設計未変更）");
+  }));
+
   $("connect").onclick=()=>act(()=>edit({type:"connect-pins",from:pin("from"),to:pin("to")}));
   $("route").onclick=()=>act(()=>edit({type:"add-route",from:pin("from"),to:pin("to"),width:$("track-width").valueAsNumber,waypoints:parseNativeWaypoints($("waypoints").value)}));
   $("delete-route").onclick=()=>act(()=>edit({type:"remove-route",id:$("routes").value}));
@@ -116,4 +146,3 @@ if(typeof document!=="undefined"){
     mountDetachedSideEditor(document,catalog,footprints);
   }).catch(e=>{document.getElementById("side-status").textContent="初期化失敗: "+e.message});
 }
-
