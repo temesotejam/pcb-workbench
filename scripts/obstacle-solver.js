@@ -59,8 +59,9 @@ export function validateTopResult(input,output){
   // terminal using its unique centered, same-net pad, never a foreign pad or
   // an arbitrary proximity tolerance. The inscribed disk also fits rotated pads.
   const owns=(terminal,p)=>{
+    if(p.layer!==terminal.layer)return false;
     if(near(terminal,p))return true;
-    const pads=input.obstacles.filter(o=>o.layers.includes("top")&&o.connectedTo.includes(connection.name)&&near(o.center,terminal));
+    const pads=input.obstacles.filter(o=>o.layers.includes(terminal.layer)&&o.connectedTo.includes(connection.name)&&near(o.center,terminal));
     if(pads.length!==1)return false;
     const pad=pads[0];rectangle(pad); // validate original, unexpanded dimensions
     return Math.hypot(p.x-terminal.x,p.y-terminal.y)<=Math.min(pad.width,pad.height)/2-eps;
@@ -229,18 +230,21 @@ export function solveTopCandidates(input,Solver){
 
 // Opt-in two-layer candidate: explicit review-only through-via profile.
 const viaProfile=Object.freeze({diameter:.6,drill:.3});
-export function twoLayerSolverInput(input){
+export function twoLayerSolverInput(input,{sideAware=false}={}){
   const clearance=copperClearance(input);
-  const prepared=topSolverInput(input);
+  const mixed=sideAware&&input.connections?.[0]?.pointsToConnect?.some(p=>p.layer==="bottom");
+  if(mixed&&input.connections[0].pointsToConnect.some(p=>!["top","bottom"].includes(p.layer)))fail("unknown terminal layer");
+  const prepared=topSolverInput(mixed?{...input,connections:input.connections.map(c=>({...c,pointsToConnect:c.pointsToConnect.map(p=>({...p,layer:"top"}))}))}:input);
+  if(mixed)prepared.connections=structuredClone(input.connections);
   if(input.layerCount!==2)fail("requires exactly two copper layers");
   if(input.obstacles.some(o=>!Array.isArray(o.layers)||!o.layers.length||o.layers.some(l=>!["top","bottom"].includes(l))))fail("unknown obstacle layer");
   const name=input.connections[0].name;
   return structuredClone({...prepared,layerCount:2,minViaDiameter:viaProfile.diameter,
     obstacles:input.obstacles.map(rectangle).map(o=>({...o,width:o.width+(o.connectedTo.includes(name)?0:2*clearance),height:o.height+(o.connectedTo.includes(name)?0:2*clearance)}))});
 }
-export function validateTwoLayerResult(input,output){
+export function validateTwoLayerResult(input,output,{sideAware=false}={}){
   const clearance=copperClearance(input);
-  const prepared=twoLayerSolverInput(input),connection=input.connections[0],[a,b]=connection.pointsToConnect;
+  const prepared=twoLayerSolverInput(input,{sideAware}),connection=input.connections[0],[a,b]=connection.pointsToConnect;
   if(!Array.isArray(output?.traces)||output.traces.length!==1||output.traces[0].type!=="pcb_trace")fail("expected exactly one trace");
   let route=output.traces[0].route;
   // The pinned solver can emit its default 0.15 mm on two-layer paths even
@@ -257,7 +261,7 @@ export function validateTwoLayerResult(input,output){
   const describe=(p,index)=>({index,route_type:p?.route_type,layer:p?.layer,from_layer:p?.from_layer,to_layer:p?.to_layer,x:p?.x,y:p?.y,width:p?.width,via_diameter:p?.via_diameter,diameter:p?.diameter,keys:p&&typeof p==="object"?Object.keys(p):[]});
   const invalid=route.findIndex(p=>!wire(p)&&!via(p));
   if(invalid!==-1)fail("unsupported two-layer geometry: invalid token "+JSON.stringify(describe(route[invalid],invalid)));
-  if(!wire(route[0])||!wire(route.at(-1))||route[0].layer!=="top"||route.at(-1).layer!=="top")fail("unsupported two-layer geometry: invalid terminals "+JSON.stringify([describe(route[0],0),describe(route.at(-1),route.length-1)]));
+  if(!wire(route[0])||!wire(route.at(-1))||(!sideAware&&(route[0].layer!=="top"||route.at(-1).layer!=="top")))fail("unsupported two-layer geometry: invalid terminals "+JSON.stringify([describe(route[0],0),describe(route.at(-1),route.length-1)]));
   const solverWidth=route[0].width;
   if(route.some(p=>wire(p)&&Math.abs(p.width-solverWidth)>eps))fail("variable width");
   const width=Math.max(input.minTraceWidth,solverWidth);
@@ -271,7 +275,7 @@ export function validateTwoLayerResult(input,output){
   const forward=owns(a,route[0])&&owns(b,route.at(-1)),reverse=owns(b,route[0])&&owns(a,route.at(-1));
   if(forward===reverse)fail("two-layer terminal identity mismatch: "+JSON.stringify({expected:[a,b],actual:[route[0],route.at(-1)]}));
   if(reverse)route=[...route].reverse().map(p=>via(p)?{...p,from_layer:p.to_layer,to_layer:p.from_layer}:p);
-  let layer="top";
+  let layer=a.layer;
   const points=[],xy=p=>({x:p.x,y:p.y});
   for(let i=0;i<route.length;i++){
     const p=route[i],last=points.at(-1);
@@ -292,7 +296,7 @@ export function validateTwoLayerResult(input,output){
       layer=p.to_layer;
     }
   }
-  if(layer!=="top")fail("must return to top");
+  if(layer!==b.layer)fail("must finish on destination layer");
   const resolution=1e-5;
   if(Math.hypot(points[0].x-a.x,points[0].y-a.y)<=resolution){
     if(points[0].via)fail("via at terminal");
@@ -306,7 +310,7 @@ export function validateTwoLayerResult(input,output){
   const obstacles=input.obstacles.map(o=>rectangle(o,input.experimentalFastPaths===true)),foreign=obstacles.filter(o=>!o.connectedTo.includes(connection.name));
   const inBounds=(p,r)=>p.x-r>=prepared.bounds.minX&&p.x+r<=prepared.bounds.maxX&&p.y-r>=prepared.bounds.minY&&p.y+r<=prepared.bounds.maxY;
   const vias=[];
-  layer="top";
+  layer=a.layer;
   for(let i=0;i<points.length;i++){
     const p=points[i],prev=points[i-1];
     if(!inBounds(p,width/2))fail("board-edge clearance");
@@ -323,7 +327,7 @@ export function validateTwoLayerResult(input,output){
       layer=layer==="top"?"bottom":"top";
     }
   }
-  if(layer!=="top")fail("must return to top");
+  if(layer!==b.layer)fail("must finish on destination layer");
   return {name:connection.name,width,waypoints:points.slice(1,-1),segments:points.length-1,vias:vias.length};
 }
 // Experimental deterministic two-via escape, with short top lead-ins and
@@ -388,17 +392,17 @@ export function tryAuditedViaEscape(input,{deadline=Date.now()+30000}={}){
   }
   return null;
 }
-export function solveTwoLayerCandidate(input,Solver,deadline=Date.now()+30000){
+export function solveTwoLayerCandidate(input,Solver,deadline=Date.now()+30000,{sideAware=false}={}){
   if(Date.now()>deadline)fail("solver budget exhausted");
-  if(input.experimentalFastPaths===true){const fast=tryAuditedTopPath(input,{twoLayer:true})??tryAuditedVisibilityPath(input,{twoLayer:true,deadline})??tryAuditedViaEscape(input,{deadline});if(fast)return fast}
-  const solver=new Solver(twoLayerSolverInput(input));
+  if(input.experimentalFastPaths===true&&input.connections[0].pointsToConnect.every(p=>p.layer==="top")){const fast=tryAuditedTopPath(input,{twoLayer:true})??tryAuditedVisibilityPath(input,{twoLayer:true,deadline})??tryAuditedViaEscape(input,{deadline});if(fast)return fast}
+  const solver=new Solver(twoLayerSolverInput(input,{sideAware}));
   let steps=0;
   while(!solver.solved&&!solver.failed){
     if(++steps>100000||Date.now()>deadline)fail("solver budget exhausted");
     solver.step();
   }
   if(solver.failed||!solver.solved)fail("solver failed: "+String(solver.error??"unknown"));
-  return validateTwoLayerResult(input,solver.getOutputSimpleRouteJson());
+  return validateTwoLayerResult(input,solver.getOutputSimpleRouteJson(),{sideAware});
 }
 
  // Experimental two-layer batch; use the same per-net physical audit and
@@ -489,12 +493,12 @@ export function solveQualifiedMixedCandidates(input,Solver){
 // existing audited two-layer engine. A physical through-via occupies every
 // layer, including layers omitted from a given solver projection.
 const nativeLayers=["top","inner1","inner2","bottom"];
-export function solveFourLayerCandidates(input,Solver,deadline=Date.now()+30000){
+export function solveFourLayerCandidates(input,Solver,deadline=Date.now()+30000,{sideAware=false}={}){
   const connections=input.connections;
   if(input.layerCount!==4||!Array.isArray(connections)||connections.length<1||connections.length>8||
     new Set(connections.map(c=>c.name)).size!==connections.length||
     connections.some(c=>typeof c.name!=="string"||!c.name||!Array.isArray(c.pointsToConnect)||c.pointsToConnect.length!==2||
-      c.pointsToConnect.some(p=>p.layer!=="top"||![p.x,p.y].every(Number.isFinite))))fail("requires native four-layer two-terminal nets");
+      c.pointsToConnect.some(p=>!(sideAware?["top","bottom"]:["top"]).includes(p.layer)||![p.x,p.y].every(Number.isFinite))))fail("requires native four-layer two-terminal nets");
   if(!Array.isArray(input.obstacles)||input.obstacles.length>4096||input.obstacles.some(o=>
     !Array.isArray(o.layers)||!o.layers.length||o.layers.some(l=>!nativeLayers.includes(l))||
     !Array.isArray(o.connectedTo)))fail("invalid four-layer obstacle");
@@ -508,25 +512,26 @@ export function solveFourLayerCandidates(input,Solver,deadline=Date.now()+30000)
     const netDeadline=Date.now()+Math.floor(Math.max(0,deadline-Date.now())/(working.connections.length-results.length));
     // Prefer the first inner layer, then the second, then bottom. The existing
     // engine can return a top-only path in any attempt.
-    const targets=nativeLayers.slice(1);
+    const start=connection.pointsToConnect[0].layer,end=connection.pointsToConnect[1].layer;
+    const targets=start===end?nativeLayers.filter(l=>l!==start):[end];
     for(let i=0;i<targets.length&&Date.now()<netDeadline;i++){
       const target=targets[i],limit=Date.now()+Math.floor(Math.max(0,netDeadline-Date.now())/(targets.length-i));
-      const projected={...working,layerCount:2,connections:[connection],obstacles:working.obstacles.flatMap(o=>{
-        const layers=o.layers.filter(l=>l==="top"||l===target).map(l=>l==="top"?"top":"bottom");
+      const projected={...working,layerCount:2,connections:[{...connection,pointsToConnect:connection.pointsToConnect.map(p=>({...p,layer:p.layer===start?"top":"bottom"}))}],obstacles:working.obstacles.flatMap(o=>{
+        const layers=o.layers.filter(l=>l===start||l===target).map(l=>l===start?"top":"bottom");
         return layers.length?[{...o,layers}]:[];
       })};
       try{
-        const candidate=solveTwoLayerCandidate(projected,Solver,limit);
+        const candidate=solveTwoLayerCandidate(projected,Solver,limit,{sideAware});
         if(Date.now()>limit)fail("solver budget exhausted");
         const all=working.obstacles.map(o=>rectangle(o,working.experimentalFastPaths===true));
-        let layer="top";
+        let layer=start;
         const waypoints=candidate.waypoints.map(p=>{
           if(!p.via)return {...p};
           if(all.some(o=>hits(p,p,o,clearance+p.via.diameter/2-eps)))fail("via copper clearance on four-layer stack");
-          layer=layer==="top"?target:"top";
+          layer=layer===start?target:start;
           return {...p,via:{...p.via,toLayer:layer}};
         });
-        if(layer!=="top")fail("must return to top");
+        if(layer!==end)fail("must finish on destination layer");
         accepted={...candidate,waypoints};break;
       }catch(error){
         if(!recoverable.test(error?.message??""))throw error;
@@ -535,7 +540,7 @@ export function solveFourLayerCandidates(input,Solver,deadline=Date.now()+30000)
     }
     if(!accepted)fail("four-layer routing failed for "+connection.name+": "+errors.join("; "));
     const points=[connection.pointsToConnect[0],...accepted.waypoints,connection.pointsToConnect[1]];
-    let layer="top";const segments=[],vias=[];
+    let layer=start;const segments=[],vias=[];
     for(let i=1;i<points.length;i++){
       const from=points[i-1],to=points[i];
       segments.push({from,to,layer,width:accepted.width});
