@@ -8,6 +8,15 @@ const textCell=v=>{
 };
 const csv=(header,rows)=>[header,...rows].map(row=>row.map(quote).join(",")).join("\r\n")+"\r\n";
 export function assemblyReviewTables(project,catalog,revision){
+  return reviewTables(project,catalog,revision,false);
+}
+// Explicit opt-in for detached four-layer design; angles remain top-view model values.
+export function detachedAssemblyReviewTables(project,catalog,revision){
+  if(project?.schemaVersion!==2||project.board?.copperLayerCount!==4||project.zones?.length)
+    throw Error("Detached assembly review requires zone-free four-layer model");
+  return reviewTables(project,catalog,revision,true);
+}
+function reviewTables(project,catalog,revision,allowBottom){
   if(!/^[0-9a-f]{64}$/.test(revision)||!Array.isArray(project?.components)||
      !project.components.length||project.components.length>100||!Array.isArray(catalog?.parts))
     throw Error("Assembly review requires 1–100 placed components and a revision");
@@ -23,8 +32,10 @@ export function assemblyReviewTables(project,catalog,revision){
     const {x,y,rotation}=c.pcb??{};
     if(![x,y].every(v=>Number.isFinite(v)&&Math.abs(v)<=10000)||![0,90,180,270].includes(rotation))
       throw Error("Invalid model placement: "+c.ref);
+    const side=c.pcb.side===undefined?"top":c.pcb.side;
+    if(side!=="top"&&!(allowBottom&&side==="bottom"))throw Error("Unsupported assembly placement side: "+c.ref);
     bom.push([scope,revision,c.ref,c.lcsc,textCell(p.manufacturerPart),textCell(p.value),textCell(p.package),1]);
-    placement.push([scope,revision,c.ref,c.lcsc,x,y,rotation,"Top"]);
+    placement.push([scope,revision,c.ref,c.lcsc,x,y,rotation,side==="bottom"?"Bottom":"Top"]);
   }
   return {
     bom:csv(["Status","Revision SHA-256","Reference","LCSC","Manufacturer part","Value","Package","Quantity"],bom),

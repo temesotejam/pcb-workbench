@@ -1,3 +1,9 @@
+### Detached browser parts/placement review CSV (2026-12-07 JST)
+
+- PR #176 head 6f82ec4 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47668231645), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47668231633) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47668231770); squash merged 076ec23.
+- Candidate: reuse the existing assembly review CSV builder with explicit detached side-aware opt-in; legacy top-only export rejects bottom rather than silently mislabeling it. Browser-only separate parts and placement downloads use SHA-256 of exact saved JSON bytes, real registered catalog identities and existing geometry gate, preserve model side/angle/datum, discard stale asynchronous results. No production CPL, centroid/orientation or stock qualification, independent POS audit, or change to hosted ZIP gates.
+- 40 isolated V8 assertions passed on committed table implementation and new test body (ESM adapted, JSON clone polyfill); editor syntax parsed with imports removed. Added actual RR/RC Chromium download/revision/side checks; full CI pending. Next: independently audit both-side KiCad POS coordinates and angle conventions, then bind audited assembly review to detached ZIP. No user data changes or orders.
+
 ### Detached hosted/browser autoroute (2026-12-07 JST)
 
 - PR #175 passed build, container and independent manufacturing ([build](https://github.com/temesotejam/pcb-workbench/actions/runs/47662470239), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47662470278), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47662470210)); merged aa0a780.

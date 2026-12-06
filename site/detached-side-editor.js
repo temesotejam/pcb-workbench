@@ -2,6 +2,7 @@ import {createProject,designPartSpec,canDraftRoute,validateDetachedSideProject,a
 import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
 import {routeCopper,routeEndpoint,appendRouteWaypoint,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
 
+import {detachedAssemblyReviewTables} from "./assembly-review.js";
 import {inspectDetachedRouteCandidate} from "./native-route-candidate.js";
 
 const colors={top:"#cf732c",inner1:"#4ca47d",inner2:"#9c75da",bottom:"#548ae0"};
@@ -120,7 +121,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     const g=detachedSideGeometry(next,catalog,footprints);
     history=nextHistory??detachedHistory(history,"reset",next);
     project=next;dirty=changed;epoch++;
-    $("review-status").textContent="";$("autoroute-status").textContent="";
+    $("review-status").textContent="";$("autoroute-status").textContent="";$("assembly-status").textContent="";
     if(resetRouteDraft){$("waypoints").value="";$("track-width").value="0.25";$("layer").value="all";$("gesture").value="none";$("via-diameter").value="0.6";$("via-drill").value="0.3";$("via-layer").value="bottom";}
     svg.dataset.dragMode=$("gesture").value==="drag"?"true":"false";
     render(g);say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
@@ -158,6 +159,27 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     // Download initiation is not proof of persistence; keep replacement warning.
     say("JSONダウンロードを開始しました。保存先を確認してください。");
   });
+  for(const kind of ["bom","placement"]){
+    $("assembly-"+kind).onclick=async()=>{
+      const base=project,token=epoch,current=()=>token===epoch&&base===project;
+      const button=$("assembly-"+kind),status=$("assembly-status");
+      button.disabled=true;status.textContent="参考CSVを生成中…";
+      try{
+        if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
+        detachedSideGeometry(base,catalog,footprints);
+        // Same bytes as the JSON save operation, not a production revision.
+        const source=new TextEncoder().encode(JSON.stringify(base,null,2)+"\n");
+        const revision=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",source)),b=>b.toString(16).padStart(2,"0")).join("");
+        if(!current())return;
+        const tables=detachedAssemblyReviewTables(base,catalog,revision);
+        const url=URL.createObjectURL(new Blob([tables[kind]],{type:"text/csv;charset=utf-8"})),a=doc.createElement("a");
+        a.href=url;a.download=kind==="bom"?"REVIEW_ONLY-parts.csv":"REVIEW_ONLY-placement.csv";
+        doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        status.textContent="参考CSV取得開始（"+tables.count+"部品・実装未検証・発注不可）";
+      }catch(e){if(current())status.textContent="参考CSV取得不可: "+e.message}
+      finally{button.disabled=false}
+    };
+  }
   $("review").onclick=async()=>{
     const base=project,token=epoch,current=()=>token===epoch&&base===project;
     const status=$("review-status"),button=$("review");
