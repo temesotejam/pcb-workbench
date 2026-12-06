@@ -59,9 +59,8 @@ export function validateTopResult(input,output){
   // terminal using its unique centered, same-net pad, never a foreign pad or
   // an arbitrary proximity tolerance. The inscribed disk also fits rotated pads.
   const owns=(terminal,p)=>{
-    if(p.layer!==terminal.layer)return false;
     if(near(terminal,p))return true;
-    const pads=input.obstacles.filter(o=>o.layers.includes(terminal.layer)&&o.connectedTo.includes(connection.name)&&near(o.center,terminal));
+    const pads=input.obstacles.filter(o=>o.layers.includes("top")&&o.connectedTo.includes(connection.name)&&near(o.center,terminal));
     if(pads.length!==1)return false;
     const pad=pads[0];rectangle(pad); // validate original, unexpanded dimensions
     return Math.hypot(p.x-terminal.x,p.y-terminal.y)<=Math.min(pad.width,pad.height)/2-eps;
@@ -266,8 +265,9 @@ export function validateTwoLayerResult(input,output,{sideAware=false}={}){
   if(route.some(p=>wire(p)&&Math.abs(p.width-solverWidth)>eps))fail("variable width");
   const width=Math.max(input.minTraceWidth,solverWidth);
   const owns=(terminal,p)=>{
+    if(p.layer!==terminal.layer)return false;
     if(near(terminal,p))return true;
-    const pads=input.obstacles.filter(o=>o.layers.includes("top")&&o.connectedTo.includes(connection.name)&&near(o.center,terminal));
+    const pads=input.obstacles.filter(o=>o.layers.includes(terminal.layer)&&o.connectedTo.includes(connection.name)&&near(o.center,terminal));
     if(pads.length!==1)return false;
     const pad=pads[0];rectangle(pad);
     return Math.hypot(p.x-terminal.x,p.y-terminal.y)<=Math.min(pad.width,pad.height)/2-eps;
@@ -395,7 +395,20 @@ export function tryAuditedViaEscape(input,{deadline=Date.now()+30000}={}){
 export function solveTwoLayerCandidate(input,Solver,deadline=Date.now()+30000,{sideAware=false}={}){
   if(Date.now()>deadline)fail("solver budget exhausted");
   if(input.experimentalFastPaths===true&&input.connections[0].pointsToConnect.every(p=>p.layer==="top")){const fast=tryAuditedTopPath(input,{twoLayer:true})??tryAuditedVisibilityPath(input,{twoLayer:true,deadline})??tryAuditedViaEscape(input,{deadline});if(fast)return fast}
-  const solver=new Solver(twoLayerSolverInput(input,{sideAware}));
+  const prepared=twoLayerSolverInput(input,{sideAware});
+  const [a,b]=input.connections[0].pointsToConnect;
+  if(sideAware&&a.layer!==b.layer&&input.experimentalFastPaths===true){
+    const width=input.minTraceWidth,wire=(p,layer)=>({route_type:"wire",x:p.x,y:p.y,width,layer});
+    for(const fraction of [.5,.25,.75,.125,.875]){
+      if(Date.now()>deadline)fail("solver budget exhausted");
+      const p={x:a.x+(b.x-a.x)*fraction,y:a.y+(b.y-a.y)*fraction};
+      if(near(a,p)||near(b,p))continue;
+      const route=[wire(a,a.layer),wire(p,a.layer),{route_type:"via",...p,from_layer:a.layer,to_layer:b.layer},wire(p,b.layer),wire(b,b.layer)];
+      try{return validateTwoLayerResult(input,{traces:[{type:"pcb_trace",route}]},{sideAware})}
+      catch(error){if(!/^Obstacle router: (copper clearance|board-edge clearance|via copper clearance|via-to-via clearance|via board-edge)/.test(error?.message??""))throw error}
+    }
+  }
+  const solver=new Solver(prepared);
   let steps=0;
   while(!solver.solved&&!solver.failed){
     if(++steps>100000||Date.now()>deadline)fail("solver budget exhausted");
