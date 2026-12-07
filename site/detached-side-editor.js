@@ -1,6 +1,8 @@
 import {createProject,designPartSpec,canDraftRoute,validateDetachedSideProject,applyDetachedSideEdit,applyDetachedSideTransaction} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {upgradeFourLayerProject} from "./native-four-layer.js";
+import {fourLayerWorkspaceHash,inspectFourLayerBundle,remapFourLayerPaths} from "./four-layer-route.js";
+import {savedWorkspaceReviewGeometry} from "./saved-workspace-review.js";
 import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
 import {routeCopper,routeEndpoint,appendRouteWaypoint,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
 
@@ -34,6 +36,26 @@ export function migrateLegacySideProject(source,catalog,footprints){
     throw Error("シルク付き設計の移行は未対応です");
   const next=upgradeFourLayerProject(source,catalog);
   detachedSideGeometry(next,catalog,footprints);
+  return next;
+}
+
+// Adopt the former reference-only bundle as a separate editable native copy.
+export async function migrateFourLayerBundle(bundle,catalog,footprints,crypto=globalThis.crypto){
+  if(!bundle?.workspace||bundle.workspace.schemaVersion!==1)
+    throw Error("登録部品のみの旧4層参考ワークスペースが必要です");
+  const [hash,catHash,fpHash]=await Promise.all([bundle.workspace,catalog,footprints??null].map(v=>fourLayerWorkspaceHash(v,crypto)));
+  const {workspace,routeMap}=inspectFourLayerBundle(bundle,hash,catHash,fpHash);
+  const next=migrateLegacySideProject(workspace,catalog,footprints);
+  const old=savedWorkspaceReviewGeometry(catalog,workspace,footprints);
+  const expected=remapFourLayerPaths(old.project,old.paths,routeMap,hash);
+  const targets=new Map(routeMap.routes.map(r=>[r.id,r.toLayers]));
+  for(const route of next.routes??[]){
+    let index=0;
+    for(const point of route.waypoints)if(point.via)point.via.toLayer=targets.get(route.id)[index++];
+  }
+  const actual=detachedSideGeometry(next,catalog,footprints).routes.map(({id,...path})=>path);
+  if(JSON.stringify(actual)!==JSON.stringify(expected.paths))
+    throw Error("旧4層配線と移行後の形状が一致しません");
   return next;
 }
 
@@ -211,13 +233,15 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
       if(!replaceAllowed())return;
       const source=JSON.parse(await file.text());
       if(epoch!==token)return;
-      const next=migrate?migrateLegacySideProject(source,catalog,footprints):source;
-      install(next,migrate,{resetRouteDraft:true});
-      if(migrate)say("2層設計のコピーを4層に変換しました（元データ未変更・未保存・製造未承認）");
+      const next=migrate==="bundle"?await migrateFourLayerBundle(source,catalog,footprints):migrate?migrateLegacySideProject(source,catalog,footprints):source;
+      if(epoch!==token)return;
+      install(next,Boolean(migrate),{resetRouteDraft:true});
+      if(migrate)say((migrate==="bundle"?"旧4層参考設計を編集可能なコピーに変換しました":"2層設計のコピーを4層に変換しました")+"（元データ未変更・未保存・製造未承認）");
     }catch(e){if(epoch===token)say("拒否: "+e.message)}
   }
   $("load").onclick=()=>readDesign(false);
   $("migrate").onclick=()=>readDesign(true);
+  $("migrate-bundle").onclick=()=>readDesign("bundle");
   $("save").onclick=()=>act(()=>{
     const blob=new Blob([JSON.stringify(project,null,2)+"\n"],{type:"application/json"});
     const url=URL.createObjectURL(blob),a=doc.createElement("a");a.href=url;a.download="detached-side-project.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
