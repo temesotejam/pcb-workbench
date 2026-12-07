@@ -1,3 +1,9 @@
+### Shared explicit native four-layer draft (2026-12-07 JST)
+
+- PR #195 head d5bd4c7 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47822984621) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47822984662); squash merged 3b08802. No separate manufacturing run for that browser-only change.
+- Detached side editor now explicitly saves/restores the existing native v2 draft slot with the same Web Locks compare-before-write store as the ordinary editor's native panel. No startup write or autosave; v1 storage untouched. Confirm replacement of an observed existing draft after opening another project. Validate schema and exact pad geometry before restore/save; reject stale cooperating writers; reset history and invalidate review/preview on restore; a save of an older in-memory revision does not mark later changes saved. Manual JSON remains available. Single shared slot only; the older panel may refuse unsupported side-aware models. No manufacturing approval, dependency or deployment changes.
+- 14/14 isolated assertions on fetched committed storage and UI handler (mock DOM, storage, locks, geometry, UTF-8 length), covering no initial write, confirmation, stale conflict, recovery and invalid geometry. Added real Chromium two-tab save/restore/refusal regression with native fixture and v1 preservation. CI pending. Next: verify CI, implement named multi-project storage and explicit migration, then schematic wire geometry. No existing user designs modified or orders.
+
 ### Editable adoption of legacy four-layer reference bundle (2026-12-07 JST)
 
 - PR #194 head 488f4ff passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47812185306) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47812185401); squash merged bb97571.

@@ -1,5 +1,6 @@
 import {createProject,designPartSpec,canDraftRoute,validateDetachedSideProject,applyDetachedSideEdit,applyDetachedSideTransaction} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
+import {createNativeDraftStore} from "./native-draft-storage.js";
 import {upgradeFourLayerProject} from "./native-four-layer.js";
 import {fourLayerWorkspaceHash,inspectFourLayerBundle,remapFourLayerPaths} from "./four-layer-route.js";
 import {savedWorkspaceReviewGeometry} from "./saved-workspace-review.js";
@@ -93,6 +94,14 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   const $=id=>doc.getElementById("side-"+id);
   let project=null,dirty=false,epoch=0,drag=null,history=null,fillPreview=[],fillRequest=0;
   const say=s=>{$("status").textContent=s};
+  // Share only the existing native v2 slot; the ordinary v1 project is never written.
+  // Observe its revision on mount. No implicit saving or replacement of existing data.
+  const draft=createNativeDraftStore(()=>doc.defaultView.localStorage,doc.defaultView.navigator.locks);
+  let observed, ownsDraft=false;
+  const draftSay=s=>{$("draft-status").textContent=s};
+  try{observed=draft.read()}catch{/* JSON export remains available */}
+  draft.begin(observed);
+  draftSay(observed===undefined?"ブラウザ保存不可。JSON保存を利用してください。":observed===null?"共有4層下書きはありません。":"共有4層下書きがあります。復元または明示保存できます。");
   const select=(id,items)=>{
     const el=$(id),old=el.value;el.replaceChildren();
     for(const [v,label] of items){const o=doc.createElement("option");o.value=v;o.textContent=label;el.append(o)}
@@ -201,6 +210,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   }
   function install(next,changed,{resetRouteDraft=false,nextHistory=null}={}){
     const g=detachedSideGeometry(next,catalog,footprints);
+    if(!nextHistory)ownsDraft=false; // replacement is not an implicit grant to overwrite the shared slot
     history=nextHistory??detachedHistory(history,"reset",next);
     project=next;dirty=changed;epoch++;fillRequest++;fillPreview=[];$("fill-status").textContent="";
     $("review-status").textContent="";$("autoroute-status").textContent="";$("assembly-status").textContent="";
@@ -242,6 +252,33 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("load").onclick=()=>readDesign(false);
   $("migrate").onclick=()=>readDesign(true);
   $("migrate-bundle").onclick=()=>readDesign("bundle");
+  $("draft-restore").onclick=()=>act(()=>{
+    if(draft.pending)throw Error("下書き保存中です");
+    const raw=draft.read();
+    if(raw===null)throw Error("共有4層下書きがありません");
+    if(new TextEncoder().encode(raw).length>4*1024*1024)throw Error("JSONは4 MiB以下");
+    const next=JSON.parse(raw);
+    detachedSideGeometry(next,catalog,footprints);
+    if(!replaceAllowed())return;
+    install(next,false,{resetRouteDraft:true});
+    draft.begin(raw);observed=raw;ownsDraft=true;
+    draftSay("共有4層下書きを復元しました（製造未承認）");
+  });
+  $("draft-save").onclick=async()=>{
+    if(draft.pending)return;
+    const base=project,revision=epoch;
+    try{
+      if(!ownsDraft&&typeof observed==="string"&&!doc.defaultView.confirm("共有4層下書きを現在の設計で置換しますか？ 必要なら先にJSON保存してください。"))return;
+      detachedSideGeometry(base,catalog,footprints);
+      $("draft-save").disabled=$("draft-restore").disabled=true;
+      draftSay("共有4層下書き保存中…");
+      await draft.save(base);
+      observed=JSON.stringify(base);ownsDraft=true;
+      if(project===base&&epoch===revision){dirty=false;draftSay("共有4層下書き保存済み（製造未承認）");say("設計を表示しました（製造未承認）")}
+      else draftSay("共有4層下書き保存済み。以降の変更は未保存です。");
+    }catch(e){draftSay("共有4層下書き未保存: "+e.message+"。JSON保存または復元してください。")}
+    finally{$("draft-save").disabled=$("draft-restore").disabled=false}
+  };
   $("save").onclick=()=>act(()=>{
     const blob=new Blob([JSON.stringify(project,null,2)+"\n"],{type:"application/json"});
     const url=URL.createObjectURL(blob),a=doc.createElement("a");a.href=url;a.download="detached-side-project.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
