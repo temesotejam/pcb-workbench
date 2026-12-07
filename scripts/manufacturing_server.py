@@ -715,7 +715,7 @@ def detached_zone_preview(source):
             raise Rejected("Detached zone preview exceeds size limit")
         result = output.read_bytes()
         preview = json.loads(result)
-        if (preview.get("format") != "pcbwb-detached-zone-preview"
+        if (not isinstance(preview, dict) or preview.get("format") != "pcbwb-detached-zone-preview"
                 or type(preview.get("version")) is not int or preview["version"] != 1
                 or preview.get("orderReady") is not False
                 or not isinstance(preview.get("zones"), list)
