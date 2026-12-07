@@ -1,5 +1,5 @@
 import {pinDisplay} from "./pin-functions.js";
-import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks} from "./editor-geometry.js";
+import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks,insertSchematicWaypoint} from "./editor-geometry.js";
 import {padPoint,pcbPadLinks,completePinPads} from "./footprint-preview.js";
 import {routeCopper,beginRouteDraft,appendRouteWaypoint,finishRouteDraft,snapRoutePoint,routeDraftCopper} from "./route-geometry.js";
 import {designPartSpec,canEditDraftRoute} from "./project-model.js";
@@ -267,9 +267,21 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     const handle=e.target.closest?.("[data-schematic-waypoint]");
     if(view==="schematic"&&handle&&svg.contains(handle)){clearPin();handle.focus();onStatus("ドラッグまたは矢印キーで経由点移動（Shiftで2 mm）、Deleteで経由点のみ削除");return}
     const wire=e.target.closest?.("[data-schematic-wire]");
-    if(view==="schematic"&&wire&&svg.contains(wire)){clearPin();wire.focus();onStatus("Deleteで描画経路のみ削除（論理ネットは保持）");return}
+    if(view==="schematic"&&wire&&svg.contains(wire)){clearPin();wire.focus();onStatus("ダブルクリックで経由点追加、Deleteで描画経路のみ削除（論理ネットは保持）");return}
     const pin=e.target.closest?.("[data-pin]");
     if(view==="schematic"&&pin&&svg.contains(pin)&&!drag){choosePin(pin);e.stopPropagation()}
+  });
+  svg.addEventListener("dblclick",e=>{
+    if(view!=="schematic"||drag||!project)return;
+    const wire=e.target.closest?.("[data-schematic-wire]");
+    if(!wire||!svg.contains(wire))return;
+    const edge=edges.find(edge=>edge.wireId===wire.dataset.schematicWire),cursor=point(e);
+    if(!edge||!cursor)return;
+    e.preventDefault();clearPin();
+    const added=insertSchematicWaypoint(edge.a,edge.waypoints,edge.b,cursor);
+    if(!added){onStatus("経由点を追加できません（端点付近または上限100点）");return}
+    onEdit({type:"update-schematic-wire",id:edge.wireId,waypoints:added.waypoints});
+    svg.querySelector('[data-schematic-waypoint="'+edge.wireId+':'+added.index+'"]')?.focus();
   });
   svg.addEventListener("keydown",e=>{
     if(routeMode()){
@@ -377,7 +389,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
         const a=schematicPinPoint(byRef.get(link.from.ref).schematic,link.from.pin,pinsByRef.get(link.from.ref));
         const b=schematicPinPoint(byRef.get(link.to.ref).schematic,link.to.pin,pinsByRef.get(link.to.ref));
         if(link.wireId){
-          const line=node("polyline",{points:polyPoints(a,link.waypoints,b),fill:"none",stroke:"#61d1b3","stroke-width":.24,"pointer-events":"stroke","data-schematic-wire":link.wireId,tabindex:0,role:"button","aria-label":link.wireId+" "+link.name+" schematic layout; Delete removes layout only"},svg);
+          const line=node("polyline",{points:polyPoints(a,link.waypoints,b),fill:"none",stroke:"#61d1b3","stroke-width":.24,"pointer-events":"stroke","data-schematic-wire":link.wireId,tabindex:0,role:"button","aria-label":link.wireId+" "+link.name+" schematic layout; double-click adds waypoint; Delete removes layout only"},svg);
           node("title",{},line,link.name+" / explicit drawing; crossings do not connect");edges.push({...link,line,a,b});
           for(const [index,p] of link.waypoints.entries()){
             const q=modelToSvg(p);

@@ -55,4 +55,25 @@ function schematicLinks(project){
   }
   return links;
 }
-export {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks};
+
+// Insert a layout-only vertex at the nearest point on an existing SVG segment.
+// Projection (rather than grid snapping) preserves the drawn shape, including diagonals.
+function insertSchematicWaypoint(a,waypoints,b,cursor){
+  const finite=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y);
+  if(!Array.isArray(waypoints)||waypoints.length>=100||![a,b,cursor,...waypoints].every(finite))return null;
+  const points=[a,...waypoints.map(modelToSvg),b];
+  let best=null;
+  for(let i=0;i<points.length-1;i++){
+    const p=points[i],q=points[i+1],dx=q.x-p.x,dy=q.y-p.y,len2=dx*dx+dy*dy;
+    if(!len2)continue;
+    const t=Math.max(0,Math.min(1,((cursor.x-p.x)*dx+(cursor.y-p.y)*dy)/len2));
+    const x=p.x+t*dx,y=p.y+t*dy,d2=(x-cursor.x)**2+(y-cursor.y)**2;
+    if(!best||d2<best.d2)best={i,t,x,y,d2,len2};
+  }
+  // Avoid effectively duplicate adjacent vertices, even on short segments.
+  if(!best||Math.min(best.t,1-best.t)*Math.sqrt(best.len2)<.25||Math.abs(best.x)>10000||Math.abs(best.y)>10000)return null;
+  const next=waypoints.map(p=>({x:p.x,y:p.y}));
+  next.splice(best.i,0,{x:best.x||0,y:-best.y||0});
+  return {index:best.i,waypoints:next};
+}
+export {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks,insertSchematicWaypoint};
