@@ -79,5 +79,18 @@ export function createNativeProjectStore(storage, locks) {
       return {id,revision};
     });
   }
-  return {read,save};
+  // Delete only the exact revision reviewed/backed up by the caller.
+  async function remove(id, expectedRevision) {
+    if (typeof locks?.request !== "function") throw Error("Project storage unavailable; export JSON");
+    if (!validId(id) || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1)
+      throw Error("Invalid project deletion");
+    return locks.request(nativeProjectsKey, {mode:"exclusive"}, () => {
+      const entries = read(), index = entries.findIndex(e => e.id === id);
+      if (index < 0 || entries[index].revision !== expectedRevision)
+        throw Error("Project changed in another tab; refresh and back up again");
+      entries.splice(index,1);
+      storage().setItem(nativeProjectsKey,JSON.stringify({version:1,entries}));
+    });
+  }
+  return {read,save,remove};
 }
