@@ -2245,6 +2245,62 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             second.close()
             assert not errors, errors
             context.close()
+            # Fresh browser context: direct ordinary-to-named copy of two generic
+            # routed designs, with explicit cancellation and unsupported-artwork refusal.
+            copy_context = browser.new_context(viewport={"width":1440,"height":1000})
+            ordinary = copy_context.new_page()
+            ordinary.on("pageerror", lambda error: errors.append(str(error)))
+            ordinary.on("dialog", handle_dialog)
+            ordinary.goto(f"http://127.0.0.1:{server.server_port}/editor.html")
+            expect(ordinary.locator("#controls")).to_be_visible()
+            for lcsc, ref in [("C17414","R2"),("C14663","C1")]:
+                source = {"schemaVersion":1,"name":"Direct "+ref,"board":{"width":20,"height":15},
+                          "components":[{"ref":r,"lcsc":part,"schematic":{"x":x,"y":0,"rotation":0},
+                                         "pcb":{"x":x,"y":0,"rotation":0}}
+                                        for r,part,x in [("R1","C17414",-4),(ref,lcsc,4)]],
+                          "nets":[{"name":"N","pins":[{"ref":r,"pin":"1"} for r in ["R1",ref]]}],
+                          "routes":[{"id":"T1","net":"N","layer":"top","width":.25,
+                                     "from":{"ref":"R1","pin":"1"},"to":{"ref":ref,"pin":"1"},
+                                     "waypoints":[{"x":-2,"y":0,"via":{"diameter":.8,"drill":.4}},
+                                                  {"x":2,"y":0,"via":{"diameter":.8,"drill":.4}}]}]}
+                ordinary.locator("#import").set_input_files({"name":"source.json","mimeType":"application/json",
+                                                            "buffer":json.dumps(source).encode()})
+                expect(ordinary.locator("#project-name")).to_have_value(source["name"])
+                original = ordinary.evaluate("(k) => localStorage.getItem(k)", KEY)
+                archive_before = ordinary.evaluate("(k) => localStorage.getItem(k)", named_key)
+                dialog_policy["accept"] = False
+                ordinary.locator("#named-directory-copy").click()
+                expect(ordinary.locator("#named-copy-status")).to_contain_text("中止")
+                assert ordinary.evaluate("(k) => localStorage.getItem(k)", named_key) == archive_before
+                dialog_policy["accept"] = True
+                ordinary.locator("#named-directory-copy").click()
+                expect(ordinary.locator("#named-copy-status")).to_contain_text("保存済み")
+                entries = ordinary.evaluate("(k) => JSON.parse(localStorage.getItem(k)).entries", named_key)
+                entry = next(e for e in entries if e["project"]["name"] == source["name"])
+                copied = entry["project"]
+                assert entry["revision"] == 1 and copied["schemaVersion"] == 2
+                assert copied["board"]["copperLayerCount"] == 4
+                assert copied["components"] == source["components"] and copied["nets"] == source["nets"]
+                assert [w["via"]["toLayer"] for w in copied["routes"][0]["waypoints"]] == ["bottom","top"]
+                assert ordinary.evaluate("(k) => localStorage.getItem(k)", KEY) == original
+                assert ordinary.evaluate("(k) => localStorage.getItem(k)", draft_key) is None
+                expect(ordinary.locator("#named-directory a").filter(has_text=source["name"])).to_have_attribute(
+                    "href","detached-side-editor.html#project="+entry["id"])
+            assert len(entries) == 2
+            source["name"] = "Unsupported artwork"
+            source["silkscreen"] = [{"id":"S1","layer":"top","width":.2,"from":{"x":-1,"y":2},"to":{"x":1,"y":2}}]
+            ordinary.locator("#import").set_input_files({"name":"artwork.json","mimeType":"application/json",
+                                                        "buffer":json.dumps(source).encode()})
+            expect(ordinary.locator("#project-name")).to_have_value(source["name"])
+            archive_before = ordinary.evaluate("(k) => localStorage.getItem(k)", named_key)
+            original = ordinary.evaluate("(k) => localStorage.getItem(k)", KEY)
+            ordinary.locator("#named-directory-copy").click()
+            expect(ordinary.locator("#named-copy-status")).to_contain_text("シルク")
+            assert ordinary.evaluate("(k) => localStorage.getItem(k)", named_key) == archive_before
+            assert ordinary.evaluate("(k) => localStorage.getItem(k)", KEY) == original
+            assert ordinary.evaluate("(k) => localStorage.getItem(k)", draft_key) is None
+            copy_context.close()
+            assert not errors, errors
             browser.close()
             print("Chromium editor smoke: placement, pin connection, via routing, rejection, undo, persistence and JSON roundtrip passed")
     finally:
