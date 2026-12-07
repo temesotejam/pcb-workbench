@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createNativeDraftStore,nativeDraftKey} from "../site/native-draft-storage.js";
+import {createNativeDraftStore,nativeDraftKey,createNativeProjectStore,nativeProjectsKey} from "../site/native-draft-storage.js";
 function env(){
   const values=new Map([["legacy","unchanged"]]);
   let queue=Promise.resolve();
@@ -33,4 +33,46 @@ test("reject legacy, oversized and unknown baseline",async()=>{
   const e=env(),s=e.store();s.begin(null);await assert.rejects(s.save({schemaVersion:1}),/version 2/);
   await assert.rejects(s.save(project("x".repeat(4*1024*1024))),/4 MiB/);assert.equal(s.read(),null);
   s.begin(undefined);await assert.rejects(s.save(project("unknown")),/unavailable/);
+});
+
+function namedEnv(){
+  const values=new Map([[nativeDraftKey,"shared draft"],["legacy","unchanged"]]);
+  const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
+  let queue=Promise.resolve();
+  const locks={request:(key,options,fn)=>{assert.equal(key,nativeProjectsKey);assert.equal(options.mode,"exclusive");const p=queue.then(fn);queue=p.catch(()=>{});return p}};
+  return {values,storage,locks,store:()=>createNativeProjectStore(()=>storage,locks)};
+}
+const namedId=n=>String(n).padStart(8,"0")+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+test("named snapshots are independent, rename keeps identity, unrelated tabs preserve changes",async()=>{
+  const e=namedEnv(),a=e.store(),b=e.store(),p=project("RR");
+  const pending=a.save(namedId(1),null,p);p.name="changed later";
+  await Promise.all([pending,b.save(namedId(2),null,project("RC"))]);
+  assert.deepEqual(a.read().map(e=>e.project.name),["RR","RC"]);
+  const saved=await a.save(namedId(1),1,project("RR renamed"));assert.equal(saved.revision,2);
+  await b.save(namedId(2),1,project("RC updated"));
+  assert.deepEqual(a.read().map(e=>e.project.name),["RR renamed","RC updated"]);
+  assert.equal(e.values.get(nativeDraftKey),"shared draft");assert.equal(e.values.get("legacy"),"unchanged");
+});
+test("named stale or duplicate IDs, malformed archive and quota fail without data loss",async()=>{
+  const e=namedEnv(),a=e.store(),b=e.store(),id=namedId(1);
+  await a.save(id,null,project("first"));await a.save(id,1,project("winner"));
+  await assert.rejects(b.save(id,1,project("stale")),/another tab/);
+  await assert.rejects(b.save(id,null,project("duplicate")),/another tab/);
+  assert.equal(a.read()[0].project.name,"winner");
+  const raw=e.values.get(nativeProjectsKey);e.values.set(nativeProjectsKey,"{}");
+  await assert.rejects(b.save(id,2,project("bad")),/Invalid project archive/);
+  assert.equal(e.values.get(nativeProjectsKey),"{}");e.values.set(nativeProjectsKey,raw);
+  e.storage.setItem=()=>{throw Error("quota")};
+  await assert.rejects(b.save(id,2,project("bad")),/quota/);assert.equal(e.values.get(nativeProjectsKey),raw);
+});
+test("named archive limits, invalid projects and missing locks",async()=>{
+  const e=namedEnv(),a=e.store();
+  await assert.rejects(a.save(namedId(1),null,{schemaVersion:1}),/Invalid/);
+  await assert.rejects(a.save(namedId(1),null,project(" ")),/Invalid/);
+  await assert.rejects(createNativeProjectStore(()=>e.storage,null).save(namedId(1),null,project("one")),/unavailable/);
+  for(let i=1;i<=20;i++)await a.save(namedId(i),null,project("P"+i));
+  await assert.rejects(a.save(namedId(21),null,project("over")),/limit/);
+  const raw=e.values.get(nativeProjectsKey);
+  await assert.rejects(a.save(namedId(1),1,{...project("large"),extra:"x".repeat(4*1024*1024)}),/4 MiB/);
+  assert.equal(e.values.get(nativeProjectsKey),raw);
 });

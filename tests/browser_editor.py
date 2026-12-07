@@ -2127,6 +2127,48 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             expect(second.locator("#side-draft-status")).to_contain_text("保存済み")
             assert page.evaluate("(k) => JSON.parse(localStorage.getItem(k)).name", draft_key) == "Restored revision"
             assert saved() == legacy_saved
+            # Named projects coexist with the shared slot and each other.
+            named_key = "pcbwb.native-four-layer.projects.v1"
+            assert page.evaluate("(k) => localStorage.getItem(k)", named_key) is None
+            first.locator("#side-name").fill("Named A")
+            first.locator("#side-properties").click()
+            first.locator("#side-named-copy").click()
+            expect(first.locator("#side-named-status")).to_contain_text("保存済み")
+            a_id = first.locator("#side-named-list").input_value()
+            second.locator("#side-file").set_input_files({"name":"zoned.json","mimeType":"application/json","buffer":zone_file})
+            second.locator("#side-load").click()
+            expect(second.locator("#side-pcb").locator("[data-zone]")).to_have_count(4)
+            second.locator("#side-name").fill("Named B")
+            second.locator("#side-properties").click()
+            second.locator("#side-named-copy").click()
+            expect(second.locator("#side-named-status")).to_contain_text("保存済み")
+            b_id = second.locator("#side-named-list").input_value()
+            assert a_id != b_id
+            first.locator("#side-named-refresh").click()
+            expect(first.locator("#side-named-list option")).to_have_count(2)
+            first.locator("#side-named-list").select_option(b_id)
+            first.locator("#side-named-open").click()
+            expect(first.locator("#side-name")).to_have_value("Named B")
+            expect(first.locator("#side-pcb").locator("[data-zone]")).to_have_count(4)
+            first.locator("#side-name").fill("Named B winner")
+            first.locator("#side-properties").click()
+            first.locator("#side-named-update").click()
+            expect(first.locator("#side-named-status")).to_contain_text("保存済み")
+            second.locator("#side-name").fill("Named stale")
+            second.locator("#side-properties").click()
+            second.locator("#side-named-update").click()
+            expect(second.locator("#side-named-status")).to_contain_text("未保存")
+            entries = page.evaluate("(k) => JSON.parse(localStorage.getItem(k)).entries", named_key)
+            assert {e["id"]:e["project"]["name"] for e in entries} == {a_id:"Named A",b_id:"Named B winner"}
+            assert page.evaluate("(k) => JSON.parse(localStorage.getItem(k)).name", draft_key) == "Restored revision"
+            assert saved() == legacy_saved
+            second.locator("#side-named-refresh").click()
+            second.locator("#side-named-list").select_option(a_id)
+            second.locator("#side-named-open").click()
+            expect(second.locator("#side-name")).to_have_value("Named A")
+            expect(second.locator("#side-undo")).to_be_disabled()
+            second.locator("#side-new").click()
+            expect(second.locator("#side-named-update")).to_be_disabled()
             first.close()
             second.close()
             assert not errors, errors

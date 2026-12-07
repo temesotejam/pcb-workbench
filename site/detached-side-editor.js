@@ -1,6 +1,6 @@
 import {createProject,designPartSpec,canDraftRoute,validateDetachedSideProject,applyDetachedSideEdit,applyDetachedSideTransaction} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
-import {createNativeDraftStore} from "./native-draft-storage.js";
+import {createNativeDraftStore,createNativeProjectStore} from "./native-draft-storage.js";
 import {upgradeFourLayerProject} from "./native-four-layer.js";
 import {fourLayerWorkspaceHash,inspectFourLayerBundle,remapFourLayerPaths} from "./four-layer-route.js";
 import {savedWorkspaceReviewGeometry} from "./saved-workspace-review.js";
@@ -98,6 +98,8 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   // Observe its revision on mount. No implicit saving or replacement of existing data.
   const draft=createNativeDraftStore(()=>doc.defaultView.localStorage,doc.defaultView.navigator.locks);
   let observed, ownsDraft=false;
+  const named=createNativeProjectStore(()=>doc.defaultView.localStorage,doc.defaultView.navigator.locks);
+  let activeNamed=null, projectGeneration=0, namedBusy=false;
   const draftSay=s=>{$("draft-status").textContent=s};
   try{observed=draft.read()}catch{/* JSON export remains available */}
   draft.begin(observed);
@@ -210,13 +212,13 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   }
   function install(next,changed,{resetRouteDraft=false,nextHistory=null}={}){
     const g=detachedSideGeometry(next,catalog,footprints);
-    if(!nextHistory)ownsDraft=false; // replacement is not an implicit grant to overwrite the shared slot
+    if(!nextHistory){ownsDraft=false;activeNamed=null;projectGeneration++;} // replacement is not an implicit grant to overwrite any slot
     history=nextHistory??detachedHistory(history,"reset",next);
     project=next;dirty=changed;epoch++;fillRequest++;fillPreview=[];$("fill-status").textContent="";
     $("review-status").textContent="";$("autoroute-status").textContent="";$("assembly-status").textContent="";
     if(resetRouteDraft){$("waypoints").value="";$("track-width").value="0.25";$("layer").value="all";$("gesture").value="none";$("via-diameter").value="0.6";$("via-drill").value="0.3";$("via-layer").value="bottom";}
     svg.dataset.dragMode=$("gesture").value==="drag"?"true":"false";
-    render(g);say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
+    render(g);syncNamedTarget();say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
   }
   function edit(e){
     const next=Array.isArray(e)?applyDetachedSideTransaction(project,{version:1,baseProject:project,edits:e},catalog):applyDetachedSideEdit(project,e,catalog);
@@ -266,19 +268,68 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   });
   $("draft-save").onclick=async()=>{
     if(draft.pending)return;
-    const base=project,revision=epoch;
+    const base=project,revision=epoch,generation=projectGeneration;
     try{
       if(!ownsDraft&&typeof observed==="string"&&!doc.defaultView.confirm("共有4層下書きを現在の設計で置換しますか？ 必要なら先にJSON保存してください。"))return;
       detachedSideGeometry(base,catalog,footprints);
       $("draft-save").disabled=$("draft-restore").disabled=true;
       draftSay("共有4層下書き保存中…");
       await draft.save(base);
-      observed=JSON.stringify(base);ownsDraft=true;
-      if(project===base&&epoch===revision){dirty=false;draftSay("共有4層下書き保存済み（製造未承認）");say("設計を表示しました（製造未承認）")}
-      else draftSay("共有4層下書き保存済み。以降の変更は未保存です。");
+      observed=JSON.stringify(base);ownsDraft=generation===projectGeneration;
+      if(project===base&&epoch===revision&&!activeNamed){dirty=false;draftSay("共有4層下書き保存済み（製造未承認）");say("設計を表示しました（製造未承認）")}
+      else draftSay("共有4層下書き保存済み。名前付きプロジェクトや以降の変更は別途保存してください。");
     }catch(e){draftSay("共有4層下書き未保存: "+e.message+"。JSON保存または復元してください。")}
     finally{$("draft-save").disabled=$("draft-restore").disabled=false}
   };
+  // A named save is explicit; a new/imported design never inherits the previous ID.
+  const namedSay=s=>{$("named-status").textContent=s};
+  function syncNamedTarget(){
+    $("named-update").disabled=namedBusy||!activeNamed;
+    $("named-target").textContent=activeNamed?"更新先: "+activeNamed.id.slice(0,8)+" / r"+activeNamed.revision:"更新先なし（新規保存してください）";
+  }
+  function refreshNamed(){
+    const entries=named.read();
+    select("named-list",entries.map(e=>[e.id,e.project.name+" / "+e.id.slice(0,8)+" / r"+e.revision]));
+    $("named-open").disabled=namedBusy||!entries.length;
+    syncNamedTarget();
+    $("named-copy").disabled=namedBusy;
+    $("named-refresh").disabled=namedBusy;
+  }
+  function namedRefresh(){
+    try{refreshNamed()}catch(e){namedSay("一覧取得不可: "+e.message)}
+  }
+  $("named-refresh").onclick=()=>{namedRefresh()};
+  $("named-open").onclick=()=>act(()=>{
+    if(namedBusy)return;
+    const entry=named.read().find(e=>e.id===$("named-list").value);
+    if(!entry)throw Error("プロジェクトがありません。一覧を更新してください");
+    detachedSideGeometry(entry.project,catalog,footprints);
+    if(!replaceAllowed())return;
+    install(entry.project,false,{resetRouteDraft:true});
+    activeNamed={id:entry.id,revision:entry.revision};
+    namedRefresh();$("named-list").value=entry.id;
+    namedSay("プロジェクトを開きました: "+entry.project.name+"（製造未承認）");
+  });
+  async function saveNamed(copy){
+    if(namedBusy||(!copy&&!activeNamed))return;
+    const base=project,revision=epoch,generation=projectGeneration;
+    namedBusy=true;
+    try{
+      $("named-open").disabled=$("named-update").disabled=$("named-copy").disabled=$("named-refresh").disabled=true;
+      detachedSideGeometry(base,catalog,footprints);
+      const target=copy?{id:doc.defaultView.crypto.randomUUID(),revision:null}:activeNamed;
+      const saved=await named.save(target.id,target.revision,base);
+      if(generation===projectGeneration){
+        activeNamed=saved;
+        if(project===base&&epoch===revision){dirty=false;say("設計を表示しました（製造未承認）")}
+      }
+      namedSay("プロジェクト保存済み: "+base.name+(project===base&&epoch===revision?"":"（以降の編集は未保存）"));
+      namedBusy=false;namedRefresh();$("named-list").value=saved.id;
+    }catch(e){namedSay("プロジェクト未保存: "+e.message+"。再度開くかコピー/JSON保存してください。")}
+    finally{namedBusy=false;namedRefresh()}
+  }
+  $("named-copy").onclick=()=>saveNamed(true);
+  $("named-update").onclick=()=>saveNamed(false);
   $("save").onclick=()=>act(()=>{
     const blob=new Blob([JSON.stringify(project,null,2)+"\n"],{type:"application/json"});
     const url=URL.createObjectURL(blob),a=doc.createElement("a");a.href=url;a.download="detached-side-project.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -581,7 +632,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("route").onclick=()=>act(()=>{edit(routeEdit());$("waypoints").value="";$("gesture").value="none";svg.dataset.dragMode="false";drawRoutePreview()});
   $("delete-route").onclick=()=>act(()=>edit({type:"remove-route",id:$("routes").value}));
   doc.defaultView.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
-  install(blank(),false);$("controls").hidden=false;
+  install(blank(),false);namedRefresh();$("controls").hidden=false;
 }
 if(typeof document!=="undefined"){
   const load=async path=>{const r=await fetch(path);if(!r.ok)throw Error(path+" HTTP "+r.status);return r.json()};
