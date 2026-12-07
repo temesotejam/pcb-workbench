@@ -122,7 +122,23 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     const c=project.components.find(c=>c.ref===$("ref").value);
     $("place").disabled=$("remove").disabled=!c;
     $("x").value=c?.pcb.x??"";$("y").value=c?.pcb.y??"";
+    $("schematic-place").disabled=!c;
+    $("schematic-x").value=c?.schematic.x??"";$("schematic-y").value=c?.schematic.y??"";
+    $("schematic-angle").value=String(c?.schematic.rotation??0);
     $("angle").value=String(c?.pcb.rotation??0);$("placement").value=c?.pcb.side??"top";
+  }
+  function syncLogicalPin(){
+    const selected=pin("net-pin");
+    const assigned=project.nets.find(n=>n.pins.some(p=>p.ref===selected.ref&&p.pin===selected.pin));
+    $("net-membership").value=assigned?.name??"";
+    $("net-assign").disabled=!selected.ref;
+  }
+  function syncLogicalNet(){
+    const name=$("net-selected").value;
+    $("net-rename").disabled=$("net-delete").disabled=!name;
+    $("net-name").value=name;
+    select("net-target",project.nets.filter(n=>n.name!==name).map(n=>[n.name,n.name]));
+    $("net-merge").disabled=!name||!$("net-target").value;
   }
   function syncZone(){
     const z=(project.zones??[]).find(z=>z.id===$("zones").value);
@@ -139,6 +155,10 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     select("ref",project.components.map(c=>[c.ref,c.ref+" / "+(c.pcb.side??"top")]));
     const pins=g.pads.map(p=>[p.ref+":"+p.pin,p.ref+":"+p.pin+" / "+p.layer]);
     select("from",pins);select("to",pins);
+    select("net-pin",g.pads.map(p=>[p.ref+":"+p.pin,p.ref+":"+p.pin]));
+    select("net-selected",project.nets.map(n=>[n.name,n.name]));
+    select("net-membership",[["","未接続"],...project.nets.map(n=>[n.name,n.name])]);
+    syncLogicalNet();syncLogicalPin();
     select("routes",(project.routes??[]).map(r=>[r.id,r.id+" / "+r.net]));
     $("delete-route").disabled=!(project.routes??[]).length;
     select("zone-net",project.nets.map(n=>[n.name,n.name]));
@@ -483,6 +503,14 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
 
   for(const id of ["gesture","from","to","waypoints","track-width"])$(id).addEventListener("input",()=>act(drawRoutePreview));
   $("connect").onclick=()=>act(()=>edit({type:"connect-pins",from:pin("from"),to:pin("to")}));
+  $("schematic-place").onclick=()=>act(()=>edit({type:"place",ref:$("ref").value,view:"schematic",x:$("schematic-x").valueAsNumber,y:$("schematic-y").valueAsNumber,rotation:Number($("schematic-angle").value)}));
+  $("net-selected").onchange=syncLogicalNet;
+  $("net-pin").onchange=syncLogicalPin;
+  $("net-add").onclick=()=>act(()=>{const name=$("net-new").value.trim();edit({type:"add-net",name});$("net-selected").value=name;syncLogicalNet();$("net-new").value=""});
+  $("net-rename").onclick=()=>act(()=>{const newName=$("net-name").value.trim();edit({type:"rename-net",name:$("net-selected").value,newName});$("net-selected").value=newName;syncLogicalNet()});
+  $("net-delete").onclick=()=>act(()=>{const name=$("net-selected").value;if(doc.defaultView.confirm("ネット "+name+" を削除しますか？"))edit({type:"remove-net",name})});
+  $("net-merge").onclick=()=>act(()=>{const name=$("net-selected").value,target=$("net-target").value;if(doc.defaultView.confirm(name+" を "+target+" に統合しますか？")){edit({type:"merge-net",name,target});$("net-selected").value=target;syncLogicalNet()}});
+  $("net-assign").onclick=()=>act(()=>{const name=$("net-membership").value||null;try{edit({type:"assign-pin",...pin("net-pin"),name})}finally{syncLogicalPin()}});
   $("route").onclick=()=>act(()=>{edit(routeEdit());$("waypoints").value="";$("gesture").value="none";svg.dataset.dragMode="false";drawRoutePreview()});
   $("delete-route").onclick=()=>act(()=>edit({type:"remove-route",id:$("routes").value}));
   doc.defaultView.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
