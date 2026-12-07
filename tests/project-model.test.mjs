@@ -643,7 +643,7 @@ test("detached assembly tables preserve side and model angle, reject legacy bott
   }
 });
 
-import {migrateLegacySideProject,detachedSideGeometry} from "../site/detached-side-editor.js";
+import {migrateLegacySideProject,migrateFourLayerBundle,detachedSideGeometry} from "../site/detached-side-editor.js";
 test("explicit detached migration retains legacy copper, nets, positions and zones on RR/RC",()=>{
   for(const second of ["C17414","C14663"]){
     let p=createProject("Legacy migration",30,20);
@@ -701,5 +701,41 @@ test("detached logical edits preserve routed mixed-side RR/RC geometry and rejec
     assert.deepEqual(q.routes[0].waypoints,p.routes[0].waypoints);
     assert.equal(JSON.stringify(p),snapshot);
     assert.deepEqual(validateDetachedSideProject(JSON.parse(JSON.stringify(q)),catalog),q);
+  }
+});
+
+import {fourLayerWorkspaceHash,makeFourLayerBundle,remapFourLayerPaths} from "../site/four-layer-route.js";
+import {webcrypto as bundleCrypto} from "node:crypto";
+test("legacy four-layer bundle becomes native editable RR/RC with exact routed copper",async()=>{
+  for(const second of ["C17414","C14663"]){
+    let p=createProject("Reference bundle",30,20);
+    for(const lcsc of ["C17414",second])p=edit(p,{type:"add-component",lcsc});
+    const [a,b]=p.components.map(c=>c.ref);
+    p=edit(p,{type:"place",ref:a,view:"pcb",x:-8,y:0,rotation:0});
+    p=edit(p,{type:"place",ref:b,view:"pcb",x:8,y:0,rotation:90});
+    p=edit(p,{type:"add-net",name:"SIGNAL"});
+    for(const ref of [a,b])p=edit(p,{type:"assign-pin",ref,pin:"1",name:"SIGNAL"});
+    p=edit(p,{type:"add-route",from:{ref:a,pin:"1"},to:{ref:b,pin:"1"},width:.25,
+      waypoints:[{x:-4,y:0,via:{diameter:.8,drill:.4}},{x:0,y:1},{x:4,y:0,via:{diameter:.9,drill:.5}}]});
+    const pads=[{pin:"1",x:-1,y:0,rotation:0,shape:"rect",width:1,height:1},{pin:"2",x:1,y:0,rotation:0,shape:"rect",width:1,height:1}];
+    const fp={version:1,parts:Object.fromEntries(["C17414",second].map(id=>[id,{source:"exact LCSC footprint resolver",pads}]))};
+    const [h,ch,fh]=await Promise.all([p,catalog,fp].map(v=>fourLayerWorkspaceHash(v,bundleCrypto)));
+    const paths=p.routes.map(t=>({net:t.net,...nativeCopper(p,fp,t)}));
+    for(const inner of ["inner1","inner2"]){
+      const map={format:"pcbwb-four-layer-route-map",version:1,workspaceSha256:h,routes:[{id:p.routes[0].id,toLayers:[inner,"top"]}]};
+      const bundle=makeFourLayerBundle(p,map,h,ch,fh),before=JSON.stringify(bundle);
+      const q=await migrateFourLayerBundle(bundle,catalog,fp,bundleCrypto);
+      assert.equal(q.schemaVersion,2);assert.deepEqual(q.components,p.components);assert.deepEqual(q.nets,p.nets);
+      assert.deepEqual(detachedSideGeometry(q,catalog,fp).routes.map(({id,...path})=>path),remapFourLayerPaths(p,paths,map,h).paths);
+      const changed=applyDetachedSideEdit(q,{type:"rename-net",name:"SIGNAL",newName:"DATA"},catalog);
+      assert.equal(changed.routes[0].net,"DATA");
+      for(const bad of [{...bundle,catalogSha256:"0".repeat(64)},{...bundle,footprintsSha256:"0".repeat(64)},
+        {...bundle,workspace:{...p,name:"stale"}},{...bundle,routeMap:{...map,routes:[]}},
+        {...bundle,routeMap:{...map,routes:[{id:p.routes[0].id,toLayers:["bottom","top"]}]}},
+        {...bundle,routeMap:{...map,routes:[{id:p.routes[0].id,toLayers:[inner,"bottom"]}]}},
+        {...bundle,workspace:{format:"pcbwb-draft-workspace",project:p,evidence:[]}},map])
+        await assert.rejects(()=>migrateFourLayerBundle(bad,catalog,fp,bundleCrypto));
+      assert.equal(JSON.stringify(bundle),before);
+    }
   }
 });
