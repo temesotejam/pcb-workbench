@@ -982,6 +982,19 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             page.reload()
             expect(wire).to_have_count(1)
             assert saved() == drawn
+            # Double-click an interior horizontal segment; projection preserves its shape.
+            sch.scroll_into_view_if_needed()
+            xy = sch.evaluate("(svg, xy) => { const p = new DOMPoint(...xy).matrixTransform(svg.getScreenCTM()); return [p.x,p.y]; }", [1.5, -7])
+            page.mouse.dblclick(*xy)
+            expect(sch.locator("[data-schematic-waypoint]")).to_have_count(3)
+            inserted = saved()
+            points = inserted["nets"][0]["schematicWires"][0]["waypoints"]
+            assert points[0] == {"x":0,"y":7} and points[2] == {"x":3,"y":7}
+            assert abs(points[1]["x"]-1.5) < .15 and points[1]["y"] == 7
+            assert inserted["nets"][0]["pins"] == drawn["nets"][0]["pins"]
+            assert inserted["components"] == drawn["components"]
+            sch.locator('[data-schematic-waypoint="W1:1"]').press("Delete")
+            assert saved() == drawn
             handle = sch.locator('[data-schematic-waypoint="W1:0"]')
             handle.press("ArrowRight")
             moved = saved()
