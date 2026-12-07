@@ -1635,7 +1635,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 # Connect a previously unassigned pin directly from the drawing.
                 sch.locator('[data-ref="R1"] [data-pin="2"]').click()
                 expect(sch.locator("[data-selected]")).to_have_count(1)
-                side_page.keyboard.press("Escape")
+                sch.locator('[data-ref="R1"] [data-pin="2"]').press("Escape")
                 expect(sch.locator("[data-selected]")).to_have_count(0)
                 sch.locator('[data-ref="R1"] [data-pin="2"]').click()
                 symbol.locator('[data-pin="2"]').click()
@@ -1652,6 +1652,23 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 with side_page.expect_download() as graphical_undo:
                     side("save").click()
                 assert json.loads(Path(graphical_undo.value.path()).read_text()) == logical
+                # Pointer movement is an independent schematic edit, even on a routed part.
+                symbol.scroll_into_view_if_needed()
+                points = symbol.evaluate("""el => {
+                    const m = el.ownerSVGElement.getScreenCTM();
+                    const a = new DOMPoint(10, 5).matrixTransform(m);
+                    const b = new DOMPoint(11, 5).matrixTransform(m);
+                    return [a.x,a.y,b.x,b.y];
+                }""")
+                side_page.mouse.move(points[0], points[1])
+                side_page.mouse.down()
+                side_page.mouse.move(points[2], points[3], steps=5)
+                side_page.mouse.up()
+                expect(side("schematic-x")).to_have_value("11")
+                side("undo").click()
+                with side_page.expect_download() as drag_undo:
+                    side("save").click()
+                assert json.loads(Path(drag_undo.value.path()).read_text()) == logical
                 assert saved() == legacy_saved
             def drag_pad(pad, dx, dy, *, preview=True, cancel=False):
                 pad.scroll_into_view_if_needed()
