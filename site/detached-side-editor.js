@@ -218,7 +218,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     $("review-status").textContent="";$("autoroute-status").textContent="";$("assembly-status").textContent="";
     if(resetRouteDraft){$("waypoints").value="";$("track-width").value="0.25";$("layer").value="all";$("gesture").value="none";$("via-diameter").value="0.6";$("via-drill").value="0.3";$("via-layer").value="bottom";}
     svg.dataset.dragMode=$("gesture").value==="drag"?"true":"false";
-    render(g);$("named-update").disabled=namedBusy||!activeNamed;say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
+    render(g);syncNamedTarget();say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
   }
   function edit(e){
     const next=Array.isArray(e)?applyDetachedSideTransaction(project,{version:1,baseProject:project,edits:e},catalog):applyDetachedSideEdit(project,e,catalog);
@@ -277,17 +277,21 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
       await draft.save(base);
       observed=JSON.stringify(base);ownsDraft=generation===projectGeneration;
       if(project===base&&epoch===revision&&!activeNamed){dirty=false;draftSay("共有4層下書き保存済み（製造未承認）");say("設計を表示しました（製造未承認）")}
-      else draftSay("共有4層下書き保存済み。以降の変更は未保存です。");
+      else draftSay("共有4層下書き保存済み。名前付きプロジェクトや以降の変更は別途保存してください。");
     }catch(e){draftSay("共有4層下書き未保存: "+e.message+"。JSON保存または復元してください。")}
     finally{$("draft-save").disabled=$("draft-restore").disabled=false}
   };
   // A named save is explicit; a new/imported design never inherits the previous ID.
   const namedSay=s=>{$("named-status").textContent=s};
+  function syncNamedTarget(){
+    $("named-update").disabled=namedBusy||!activeNamed;
+    $("named-target").textContent=activeNamed?"更新先: "+activeNamed.id.slice(0,8)+" / r"+activeNamed.revision:"更新先なし（新規保存してください）";
+  }
   function refreshNamed(){
     const entries=named.read();
     select("named-list",entries.map(e=>[e.id,e.project.name+" / "+e.id.slice(0,8)+" / r"+e.revision]));
     $("named-open").disabled=namedBusy||!entries.length;
-    $("named-update").disabled=namedBusy||!activeNamed;
+    syncNamedTarget();
     $("named-copy").disabled=namedBusy;
     $("named-refresh").disabled=namedBusy;
   }
