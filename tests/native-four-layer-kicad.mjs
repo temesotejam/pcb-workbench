@@ -205,7 +205,8 @@ from pathlib import Path
 from http.server import HTTPServer
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
-from scripts.manufacturing_server import ROOT,DETACHED_ZONE_API,make_handler
+from scripts.manufacturing_server import ROOT,DETACHED_ZONE_API,DETACHED_ZONED_PLOT_API,make_handler
+import hashlib,io,zipfile
 source=Path(sys.argv[1]).read_bytes()
 with HTTPServer(("127.0.0.1",0),make_handler("http://unused",ROOT/"dist")) as server:
  origin="http://127.0.0.1:"+str(server.server_port)
@@ -231,10 +232,50 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",ROOT/"dist")) as se
    data=response.read(4*1024*1024+1)
    assert len(data)<=4*1024*1024
    print(data.decode())
+  endpoint=origin+DETACHED_ZONED_PLOT_API
+  with urlopen(endpoint,timeout=5) as response:
+   assert json.load(response)=={"service":"pcbwb-detached-zoned-plots-v1","orderReady":False,"copperLayers":4,"zoneFill":True,"assemblyVerified":False,"assemblyAnchorAudit":True}
+  with urlopen(Request(endpoint,method="HEAD"),timeout=5) as response:
+   assert response.read()==b""
+  for body,request_origin,status in [(source,"https://foreign.invalid",403),(b"{}",origin,422),(json.dumps(dict(json.loads(source),zones=[])).encode(),origin,422)]:
+   try:
+    submit(body,request_origin).close()
+    raise AssertionError("Invalid zoned plot request accepted")
+   except HTTPError as e:
+    assert e.code==status,(e.code,e.read())
+  digest=lambda data:hashlib.sha256(data).hexdigest()
+  try:
+   response=submit(source)
+  except HTTPError as e:
+   raise AssertionError(("Zoned review ZIP request failed",e.code,e.read(4096).decode("utf-8","replace"))) from e
+  with response:
+   assert response.headers["Content-Type"]=="application/zip"
+   assert "DO-NOT-ORDER" in response.headers["Content-Disposition"]
+   blob=response.read(32*1024*1024+1)
+   assert len(blob)<=32*1024*1024
+   assert response.headers["X-PCBWB-Source-SHA256"]==digest(source)
+   assert response.headers["X-PCBWB-Bundle-SHA256"]==digest(blob)
+  with zipfile.ZipFile(io.BytesIO(blob)) as z:
+   assert z.testzip() is None
+   assert z.read("source-project.json")==source
+   assert json.loads(z.read("fill/model.json"))==json.loads(source)
+   e=json.loads(z.read("zone-model-review.json"))
+   m=json.loads(z.read("review/manifest.json"))
+   a=json.loads(z.read("assembly-review/anchor-audit.json"))
+   assert e["gerberVerified"] is True and m["independentDrcExecuted"] is True
+   assert len(m["layers"])==11 and a["anchorParity"] is True and a["modelAngleParity"] is True
+   assert all(x["orderReady"] is False and x["assemblyVerified"] is False for x in (e,m,a))
+   assert a["centroidVerified"] is False and a["rotationVerified"] is False
+   assert a["boardSha256"]==e["filledBoardSha256"]==digest(z.read("review/filled-4layer.kicad_pcb"))
+   assert a["zoneModelReviewSha256"]==digest(z.read("zone-model-review.json"))
+   assert a["reviewPartsSha256"]==digest(z.read("assembly-review/review-parts.csv"))
+   assert a["placementSha256"]==digest(z.read("assembly-review/review-placement.csv"))
+   for name,sha in m["files"].items():
+    assert digest(z.read("review/plots/"+name))==sha
  finally:
   server.shutdown()
   thread.join()
-`,source],{encoding:"utf8",timeout:420000,maxBuffer:5*1024*1024}));
+`,source],{encoding:"utf8",timeout:800000,maxBuffer:5*1024*1024}));
         const hostedRows=await inspectDetachedZonePreview(hosted,zoned,catalog,read(fp));
         assert.equal(hostedRows.length,rows.length);
         for(const row of hostedRows){

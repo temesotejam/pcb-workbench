@@ -1,3 +1,14 @@
+### Zoned ZIP integration correction (2026-12-07 JST)
+
+- PR #190 initial head 1ebf412 passed [build](https://github.com/temesotejam/pcb-workbench/actions/runs/47766175473) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47766175458) but [real manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47766175489) returned HTTP 422 for the first valid zoned review ZIP request after the real preview succeeded. Original HTTP fixture did not print the rejection body; root cause not confirmed. No merge.
+- Separate native zone-fill KiCad scratch directory from the exact published evidence directory. Copy only the audited board, DRC and rules with hash checks; keep strict ZIP inventory and all safety flags. This removes a potential incidental KiCad project/settings file mismatch without allowing unexpected ZIP content. Add a mock KiCad sidecar regression and expose bounded HTTP rejection text in the real RR/RC regression. No production approval. Local git DNS unavailable; Bun/KiCad absent. Fresh CI required; next diagnose any remaining rejection, then browser ZIP download.
+
+### Detached zoned review ZIP endpoint (2026-12-07 JST)
+
+- PR #189 head b6a66c2 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47758595630), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47758595649), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47758595695); squash merged 35101c8.
+- New explicit GET/HEAD/POST /api/detached-zoned-plots uses the existing protected same-origin single-job service, fixed catalog/pad snapshots, fresh private combined zone fill/plot and independent KiCad POS audit. Strict inventory and byte limits, exact source/model and fill/plot/assembly SHA-256 bindings, all 11 Gerber layer identities, contour count parity and review-only flags. Returns PCBWB-DETACHED-ZONED-DO-NOT-ORDER.zip with original source, fill/plot evidence and audited model anchor CSVs, not factory BOM/CPL. Ordinary zone-free endpoint unchanged. No production approval or deployment.
+- Added synthetic bundle inventory/tamper/stage-failure tests and real RR/RC HTTP integration with source and ZIP digest checks. Local git DNS unavailable; Bun and KiCad absent; full CI pending. Next: verify/fix CI, connect detached browser download with explicit capability and stale-response checks, then unified editor and deployment. No new dependencies, user data changes or orders.
+
 ### Detached zoned assembly anchor audit (2026-12-07 JST)
 
 - PR #188 head 0639e24 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47751559828), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47751559719), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47751559750); squash merged 0687de2.
