@@ -1135,7 +1135,7 @@ $("import").onchange=async e=>{
 import {mountNativeRoutePanel} from "./native-route-panel.js";
 mountNativeRoutePanel($("four-layer-panel"),()=>{if(!project||!baseCatalog||recoveryRaw!==null)throw Error("設計を先に復元してください");return {project,catalog:baseCatalog,footprints:baseFootprints,evidence}},downloadSavedReviewText);
 
-// Named v2 directory is read-only. Editing remains in the full side-aware editor.
+// Named v2 directory and explicit one-way copy; editing remains in the full side-aware editor.
 import {createNativeProjectStore,nativeProjectsKey} from "./native-draft-storage.js";
 const namedDirectoryStore=createNativeProjectStore(()=>window.localStorage,window.navigator.locks);
 function refreshNamedDirectory(){
@@ -1156,3 +1156,25 @@ function refreshNamedDirectory(){
 $("named-directory-refresh").onclick=refreshNamedDirectory;
 window.addEventListener("storage",e=>{if(e.key===nativeProjectsKey||e.key===null)refreshNamedDirectory()});
 refreshNamedDirectory();
+
+import {migrateLegacySideProject} from "./detached-side-migration.js";
+$("named-directory-copy").onclick=async()=>{
+  const button=$("named-directory-copy"),message=$("named-copy-status");
+  if(button.disabled)return;
+  try{
+    if(!project||!baseCatalog||!baseFootprints||recoveryRaw!==null)
+      throw Error("設計と登録済み実パッドを先に読み込んでください");
+    if(evidence.length)throw Error("ローカル部品付き設計の移行は未対応です");
+    // Convert and fully validate an independent snapshot before requesting a write.
+    const before=workspaceSnapshot(),next=migrateLegacySideProject(project,baseCatalog,baseFootprints);
+    if(!confirm(next.name+" を新しい4層保存版としてコピーしますか？ 元の設計・既存保存版は変更しません。")){
+      message.textContent="コピーを中止しました";return;
+    }
+    button.disabled=true;
+    const saved=await namedDirectoryStore.save(window.crypto.randomUUID(),null,next);
+    message.textContent="4層プロジェクト保存済み: "+next.name+" / "+saved.id.slice(0,8)+" / r"+saved.revision+
+      (before===workspaceSnapshot()?"":"（クリック時点の設計）")+"。一覧から開いてください（製造未承認）";
+    refreshNamedDirectory();
+  }catch(e){message.textContent="コピー不可: "+e.message}
+  finally{button.disabled=false}
+};
