@@ -92,7 +92,17 @@ function drawComponent(parent,c,p,view,netNames,footprint,catalog){
   return g;
 }
 export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null){
-  let project,footprintData,drag=null,selected=null,draft=null,overlay=null;
+  let project,footprintData,drag=null,selected=null,draft=null,overlay=null,schematicDraft=null;
+  let schematicPoints=[];
+  if(view==="schematic")svg.setAttribute("tabindex","0");
+  const polyPoints=(a,waypoints,b)=>[a,...waypoints.map(modelToSvg),...(b?[b]:[])].map(p=>p.x+","+p.y).join(" ");
+  function drawSchematicDraft(){
+    schematicDraft?.remove();schematicDraft=null;
+    if(!selected||!schematicPoints.length)return;
+    const c=project.components.find(c=>c.ref===selected.pin.ref);
+    const a=schematicPinPoint(c.schematic,selected.pin.pin,pinsByRef.get(c.ref));
+    schematicDraft=node("polyline",{points:polyPoints(a,schematicPoints),fill:"none",stroke:"#ffd166","stroke-width":.23,"stroke-dasharray":".4 .2","pointer-events":"none","data-schematic-draft":"true"},svg);
+  }
   const pinsByRef=new Map();
   const routeMode=()=>view==="pcb"&&Boolean(routing?.enabled());
   function clearDraft(){
@@ -135,18 +145,18 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
   }
   function clearPin(){
     if(selected)selected.element.removeAttribute("data-selected");
-    selected=null;
+    selected=null;schematicPoints=[];schematicDraft?.remove();schematicDraft=null;
   }
   function choosePin(element){
     const pin={ref:element.closest("[data-ref]").dataset.ref,pin:element.dataset.pin};
     if(!selected){
       selected={pin,element};element.setAttribute("data-selected","true");
-      onStatus(pin.ref+":"+pin.pin+" を選択。接続先のピンを選んでください（Escで解除）");
+      onStatus(pin.ref+":"+pin.pin+" を選択。Shift+空白クリックで経由点、接続先ピンで確定（Escで解除）");
       return;
     }
-    const from=selected.pin;clearPin();
+    const from=selected.pin,waypoints=schematicPoints.slice();clearPin();
     if(from.ref===pin.ref&&from.pin===pin.pin){onStatus("ピン選択を解除しました");return}
-    onEdit({type:"connect-pins",from,to:pin});
+    onEdit({type:"connect-pins",from,to:pin,...(waypoints.length?{waypoints}:{})});
   }
   const groups=new Map(),edges=[];
   function redrawLinks(ref,pos){
@@ -154,7 +164,10 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
       for(const [endpoint,suffix] of [[edge.from,"1"],[edge.to,"2"]]){
         if(endpoint.ref!==ref)continue;
         const p=view==="schematic"?schematicPinPoint(pos,endpoint.pin,pinsByRef.get(endpoint.ref)):padPoint(pos,endpoint.pad);
-        edge.line.setAttribute("x"+suffix,p.x);edge.line.setAttribute("y"+suffix,p.y);
+        if(edge.wireId){
+          if(suffix==="1")edge.a=p;else edge.b=p;
+          edge.line.setAttribute("points",polyPoints(edge.a,edge.waypoints,edge.b));
+        }else{edge.line.setAttribute("x"+suffix,p.x);edge.line.setAttribute("y"+suffix,p.y)}
       }
     }
   }
@@ -173,7 +186,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
   svg.addEventListener("pointerdown",e=>{
     if(drag||e.button!==0||!project)return;
     if(routeMode())return;
-    if(view==="schematic"&&e.target.closest?.("[data-pin]"))return;
+    if(view==="schematic"&&(e.target.closest?.("[data-pin],[data-schematic-wire],[data-schematic-waypoint]")||(selected&&e.shiftKey&&e.target===svg)))return;
     clearPin();
     const g=group(e),p=point(e);if(!g||!p)return;
     const c=project.components.find(c=>c.ref===g.dataset.ref);if(!c)return;
@@ -215,6 +228,18 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
       }
       return;
     }
+    if(view==="schematic"&&selected&&e.shiftKey&&e.target===svg){
+      const p=point(e);if(!p)return;
+      const q={x:Math.round(p.x*2)/2,y:Math.round(-p.y*2)/2},last=schematicPoints.at(-1);
+      if(schematicPoints.length>=100){onStatus("経由点は最大100個");return}
+      if(Math.abs(q.x)>10000||Math.abs(q.y)>10000||(last&&last.x===q.x&&last.y===q.y))return;
+      schematicPoints.push(q);drawSchematicDraft();svg.focus();
+      onStatus("回路図経由点 "+schematicPoints.length+" 個 · ピンで確定、Backspaceで取消");return;
+    }
+    const handle=e.target.closest?.("[data-schematic-waypoint]");
+    if(view==="schematic"&&handle&&svg.contains(handle)){clearPin();handle.focus();onStatus("矢印キーで経由点移動（Shiftで2 mm）、Deleteで経由点のみ削除");return}
+    const wire=e.target.closest?.("[data-schematic-wire]");
+    if(view==="schematic"&&wire&&svg.contains(wire)){clearPin();wire.focus();onStatus("Deleteで描画経路のみ削除（論理ネットは保持）");return}
     const pin=e.target.closest?.("[data-pin]");
     if(view==="schematic"&&pin&&svg.contains(pin)&&!drag){choosePin(pin);e.stopPropagation()}
   });
@@ -231,6 +256,29 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
       return;
     }
     if(e.key==="Escape"&&selected){clearPin();onStatus("ピン選択を解除しました");return}
+    if(view==="schematic"&&selected&&e.key==="Backspace"&&schematicPoints.length){e.preventDefault();schematicPoints.pop();drawSchematicDraft();return}
+    const handle=e.target.closest?.("[data-schematic-waypoint]");
+    if(view==="schematic"&&handle){
+      const [id,indexText]=handle.dataset.schematicWaypoint.split(":"),index=Number(indexText);
+      const w=project.nets.flatMap(n=>n.schematicWires??[]).find(w=>w.id===id);
+      if(!w||!w.waypoints[index])return;
+      const step=e.shiftKey?2:.5,points=w.waypoints.map(p=>({...p})),p=points[index];
+      switch(e.key){
+        case "ArrowLeft":p.x-=step;break;
+        case "ArrowRight":p.x+=step;break;
+        case "ArrowUp":p.y+=step;break;
+        case "ArrowDown":p.y-=step;break;
+        case "Delete":points.splice(index,1);break;
+        default:return;
+      }
+      e.preventDefault();
+      onEdit({type:"update-schematic-wire",id,waypoints:points});
+      const current=svg.querySelector('[data-schematic-waypoint="'+id+':'+Math.min(index,points.length-1)+'"]');
+      (current??svg.querySelector('[data-schematic-wire="'+id+'"]'))?.focus();
+      return;
+    }
+    const wire=e.target.closest?.("[data-schematic-wire]");
+    if(view==="schematic"&&wire&&e.key==="Delete"){e.preventDefault();onEdit({type:"remove-schematic-wire",id:wire.dataset.schematicWire});return}
     if(e.key==="Escape"&&drag){cancel();return}
     const pin=e.target.closest?.("[data-pin]");
     if(pin){
@@ -300,8 +348,18 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
       for(const link of schematicLinks(project)){
         const a=schematicPinPoint(byRef.get(link.from.ref).schematic,link.from.pin,pinsByRef.get(link.from.ref));
         const b=schematicPinPoint(byRef.get(link.to.ref).schematic,link.to.pin,pinsByRef.get(link.to.ref));
-        const line=node("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:"#61d1b3","stroke-width":.16,"stroke-dasharray":".5 .3","pointer-events":"none"},svg);
-        node("title",{},line,link.name);edges.push({...link,line});
+        if(link.wireId){
+          const line=node("polyline",{points:polyPoints(a,link.waypoints,b),fill:"none",stroke:"#61d1b3","stroke-width":.24,"pointer-events":"stroke","data-schematic-wire":link.wireId,tabindex:0,role:"button","aria-label":link.wireId+" "+link.name+" schematic layout; Delete removes layout only"},svg);
+          node("title",{},line,link.name+" / explicit drawing; crossings do not connect");edges.push({...link,line,a,b});
+          for(const [index,p] of link.waypoints.entries()){
+            const q=modelToSvg(p);
+            const handle=node("rect",{x:q.x-.27,y:q.y-.27,width:.54,height:.54,fill:"#ffd166",stroke:"#24333b","stroke-width":.07,tabindex:0,role:"button","data-schematic-waypoint":link.wireId+":"+index,"aria-label":link.wireId+" waypoint "+(index+1)+"; arrow keys move, Delete removes"},svg);
+            node("title",{},handle,"経由点 "+(index+1)+" · 矢印で移動 / Deleteで削除");
+          }
+        }else{
+          const line=node("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:"#61d1b3","stroke-width":.16,"stroke-dasharray":".5 .3","pointer-events":"none"},svg);
+          node("title",{},line,link.name);edges.push({...link,line});
+        }
       }
     }
     const [x,y,w,h]=fitView(project,view);
