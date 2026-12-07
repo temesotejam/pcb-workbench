@@ -1134,3 +1134,25 @@ $("import").onchange=async e=>{
 // Native routing copy is intentionally isolated from legacy two-layer actions.
 import {mountNativeRoutePanel} from "./native-route-panel.js";
 mountNativeRoutePanel($("four-layer-panel"),()=>{if(!project||!baseCatalog||recoveryRaw!==null)throw Error("設計を先に復元してください");return {project,catalog:baseCatalog,footprints:baseFootprints,evidence}},downloadSavedReviewText);
+
+// Named v2 directory is read-only. Editing remains in the full side-aware editor.
+import {createNativeProjectStore,nativeProjectsKey} from "./native-draft-storage.js";
+const namedDirectoryStore=createNativeProjectStore(()=>window.localStorage,window.navigator.locks);
+function refreshNamedDirectory(){
+  const list=$("named-directory"),message=$("named-directory-status");
+  list.replaceChildren();
+  try{
+    const entries=namedDirectoryStore.read();
+    for(const entry of entries){
+      const row=document.createElement("li"),link=document.createElement("a");
+      link.textContent=entry.project.name+" / "+entry.id.slice(0,8)+" / r"+entry.revision;
+      link.href="detached-side-editor.html#project="+entry.id;
+      link.target="_blank";link.rel="noopener";
+      row.append(link);list.append(row);
+    }
+    message.textContent=entries.length?entries.length+" 件の保存版（リンク先で開いてください）":"保存済み4層プロジェクトはありません。";
+  }catch(e){list.replaceChildren();message.textContent="一覧取得不可: "+e.message}
+}
+$("named-directory-refresh").onclick=refreshNamedDirectory;
+window.addEventListener("storage",e=>{if(e.key===nativeProjectsKey||e.key===null)refreshNamedDirectory()});
+refreshNamedDirectory();
