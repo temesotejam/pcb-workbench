@@ -2098,6 +2098,37 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             side_page.close()
             assert saved() == legacy_saved
             assert page.evaluate("(k) => JSON.parse(localStorage.getItem(k)).name", draft_key) == "Second tab winner"
+            # Explicit shared v2 draft, no implicit writes; stale cooperating tabs fail closed.
+            first = context.new_page()
+            second = context.new_page()
+            for tab in (first, second):
+                tab.on("dialog", lambda dialog: dialog.accept())
+                tab.goto(f"http://127.0.0.1:{server.server_port}/detached-side-editor.html")
+                expect(tab.locator("#side-controls")).to_be_visible()
+                tab.locator("#side-file").set_input_files({"name": "side.json", "mimeType": "application/json", "buffer": raw})
+                tab.locator("#side-load").click()
+                expect(tab.locator("#side-status")).to_contain_text("設計を表示しました")
+            first.locator("#side-name").fill("Shared draft winner")
+            first.locator("#side-properties").click()
+            assert page.evaluate("(k) => JSON.parse(localStorage.getItem(k)).name", draft_key) == "Second tab winner"
+            first.locator("#side-draft-save").click()
+            expect(first.locator("#side-draft-status")).to_contain_text("保存済み")
+            second.locator("#side-name").fill("Stale loser")
+            second.locator("#side-properties").click()
+            second.locator("#side-draft-save").click()
+            expect(second.locator("#side-draft-status")).to_contain_text("未保存")
+            assert page.evaluate("(k) => JSON.parse(localStorage.getItem(k)).name", draft_key) == "Shared draft winner"
+            second.locator("#side-draft-restore").click()
+            expect(second.locator("#side-name")).to_have_value("Shared draft winner")
+            expect(second.locator("#side-undo")).to_be_disabled()
+            second.locator("#side-name").fill("Restored revision")
+            second.locator("#side-properties").click()
+            second.locator("#side-draft-save").click()
+            expect(second.locator("#side-draft-status")).to_contain_text("保存済み")
+            assert page.evaluate("(k) => JSON.parse(localStorage.getItem(k)).name", draft_key) == "Restored revision"
+            assert saved() == legacy_saved
+            first.close()
+            second.close()
             assert not errors, errors
             context.close()
             browser.close()
