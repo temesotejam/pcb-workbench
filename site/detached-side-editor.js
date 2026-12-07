@@ -5,6 +5,8 @@ import {routeCopper,routeEndpoint,appendRouteWaypoint,parseNativeWaypoints,forma
 import {detachedAssemblyReviewTables} from "./assembly-review.js";
 import {inspectDetachedRouteCandidate} from "./native-route-candidate.js";
 
+import {PREVIEW_LIMIT,inspectDetachedZonePreview,zoneContourPath} from "./detached-zone-preview.js";
+
 const colors={top:"#cf732c",inner1:"#4ca47d",inner2:"#9c75da",bottom:"#548ae0"};
 export function detachedSideGeometry(project,catalog,footprints){
   validateDetachedSideProject(project,catalog);
@@ -53,7 +55,7 @@ export function detachedHistory(history,action,project,limit=32){
 
 export function mountDetachedSideEditor(doc,catalog,footprints){
   const $=id=>doc.getElementById("side-"+id);
-  let project=null,dirty=false,epoch=0,drag=null,history=null;
+  let project=null,dirty=false,epoch=0,drag=null,history=null,fillPreview=[],fillRequest=0;
   const say=s=>{$("status").textContent=s};
   const select=(id,items)=>{
     const el=$(id),old=el.value;el.replaceChildren();
@@ -68,6 +70,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     const {width,height}=project.board,layer=$("layer").value,visible=l=>layer==="all"||layer===l;
     cancelDrag();svg.replaceChildren();svg.setAttribute("viewBox",[-width/2,-height/2,width,height].join(" "));
     node("rect",{x:-width/2,y:-height/2,width,height,fill:"#203c34"});
+    for(const z of fillPreview)if(visible(z.layer))node("path",{d:zoneContourPath(z.contours),fill:colors[z.layer],"fill-opacity":.48,"fill-rule":"evenodd","data-filled-zone":z.id,"data-layer":z.layer,"pointer-events":"none"});
     for(const z of g.zones)if(visible(z.layer)){
       const b=z.bounds;
       node("rect",{x:b.xMin,y:-b.yMax,width:b.xMax-b.xMin,height:b.yMax-b.yMin,fill:"none",stroke:colors[z.layer],"stroke-width":.12,"stroke-dasharray":".5 .25","data-zone":z.id,"data-layer":z.layer,"pointer-events":"none"});
@@ -138,7 +141,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   function install(next,changed,{resetRouteDraft=false,nextHistory=null}={}){
     const g=detachedSideGeometry(next,catalog,footprints);
     history=nextHistory??detachedHistory(history,"reset",next);
-    project=next;dirty=changed;epoch++;
+    project=next;dirty=changed;epoch++;fillRequest++;fillPreview=[];$("fill-status").textContent="";
     $("review-status").textContent="";$("autoroute-status").textContent="";$("assembly-status").textContent="";
     if(resetRouteDraft){$("waypoints").value="";$("track-width").value="0.25";$("layer").value="all";$("gesture").value="none";$("via-diameter").value="0.6";$("via-drill").value="0.3";$("via-layer").value="bottom";}
     svg.dataset.dragMode=$("gesture").value==="drag"?"true":"false";
@@ -274,6 +277,21 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
       status.textContent="自動配線を反映しました（独立DRC未実施・発注不可）";
     }catch(e){if(current())status.textContent="自動配線不可: "+e.message}
     finally{if(!current()&&project===base)status.textContent="設計が変更されたため結果を破棄しました";button.disabled=false}
+  };
+  const clearFill=()=>{fillRequest++;fillPreview=[];$("fill-status").textContent="";draw()};
+  $("fill-clear").onclick=()=>act(clearFill);
+  $("fill-file").onchange=()=>act(clearFill);
+  $("fill-load").onclick=async()=>{
+    const token=++fillRequest,base=project,revision=epoch,current=()=>token===fillRequest&&base===project&&revision===epoch;
+    fillPreview=[];draw();$("fill-status").textContent="読込中…";
+    try{
+      const file=$("fill-file").files[0];
+      if(!file||file.size>PREVIEW_LIMIT)throw Error("プレビューJSONは4 MiB以下");
+      const rows=await inspectDetachedZonePreview(JSON.parse(await file.text()),base,catalog,footprints);
+      if(!current())return;
+      fillPreview=rows;draw();
+      $("fill-status").textContent=rows.length+" 件の充填形状（外部表示データ・真正性未確認・発注不可）";
+    }catch(e){if(current()){fillPreview=[];draw();$("fill-status").textContent="表示不可: "+e.message}}
   };
   $("zones").onchange=syncZone;
   $("zone-add").onclick=()=>act(()=>edit(zoneEdit("add-zone")));
