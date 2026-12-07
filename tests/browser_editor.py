@@ -1670,7 +1670,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 side("redo").click()
                 expect(side("pcb").locator('[data-zone="Z1"]')).to_have_attribute("x", "-2")
                 side("review").click()
-                expect(side("review-status")).to_contain_text("銅箔ゾーン")
+                expect(side("review-status")).to_contain_text("サービス未接続")
                 side("autoroute").click()
                 expect(side("autoroute-status")).to_contain_text("銅箔ゾーン")
                 side("assembly-bom").click()
@@ -1682,6 +1682,47 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 side("file").set_input_files({"name":"zones.json","mimeType":"application/json","buffer":zone_file})
                 side("load").click()
                 expect(side("pcb").locator("[data-zone]")).to_have_count(4)
+                # Zoned download selects the distinct endpoint, never the zone-free service.
+                import hashlib, io, zipfile
+                zoned_endpoint = "**/api/detached-zoned-plots"
+                zoned_info = {"service":"pcbwb-detached-zoned-plots-v1","orderReady":False,
+                              "copperLayers":4,"zoneFill":False,"assemblyVerified":False,
+                              "assemblyAnchorAudit":True}
+                zoned_state = {"posts":0,"mode":"source"}
+                def zoned_response(route):
+                    if route.request.method == "GET":
+                        route.fulfill(json=zoned_info)
+                        return
+                    zoned_state["posts"] += 1
+                    source = route.request.post_data_buffer
+                    assert json.loads(source) == json.loads(zone_file)
+                    buffer = io.BytesIO()
+                    with zipfile.ZipFile(buffer,"w") as archive:
+                        archive.writestr("source-project.json",source)
+                    body = buffer.getvalue()
+                    route.fulfill(body=body, content_type="application/zip",headers={
+                        "X-PCBWB-Source-SHA256": "0"*64 if zoned_state["mode"]=="source" else hashlib.sha256(source).hexdigest(),
+                        "X-PCBWB-Bundle-SHA256": "0"*64 if zoned_state["mode"]=="bundle" else hashlib.sha256(body).hexdigest()})
+                side_page.route(zoned_endpoint,zoned_response)
+                side("review").click()
+                expect(side("review-status")).to_contain_text("未対応")
+                assert zoned_state["posts"] == 0
+                zoned_info["zoneFill"] = True
+                side("review").click()
+                expect(side("review-status")).to_contain_text("入力照合に失敗")
+                zoned_state["mode"] = "bundle"
+                side("review").click()
+                expect(side("review-status")).to_contain_text("内容が一致しません")
+                zoned_state["mode"] = "valid"
+                with side_page.expect_download() as zoned_download:
+                    side("review").click()
+                assert zoned_download.value.suggested_filename == "PCBWB-DETACHED-ZONED-DO-NOT-ORDER.zip"
+                with zipfile.ZipFile(zoned_download.value.path()) as archive:
+                    assert json.loads(archive.read("source-project.json")) == json.loads(zone_file)
+                expect(side("review-status")).to_contain_text("銅箔充填")
+                expect(side("review-status")).to_contain_text("発注不可")
+                assert zoned_state["posts"] == 3
+                side_page.unroute(zoned_endpoint,zoned_response)
                 # Synthetic display-only input; real contour generation is covered by KiCad CI.
                 import hashlib
                 hashes = side_page.evaluate("""async () => {

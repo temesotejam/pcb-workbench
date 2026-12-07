@@ -131,7 +131,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     select("zone-net",project.nets.map(n=>[n.name,n.name]));
     select("zones",g.zones.map(z=>[z.id,z.id+" / "+z.net+" / "+z.layer]));
     $("zone-add").disabled=!project.nets.length;
-    $("zone-status").textContent=g.zones.length?g.zones.length+" 件の未充填ゾーン。自動配線・製造レビュー・参考CSVは利用不可。":"ゾーンなし";
+    $("zone-status").textContent=g.zones.length?g.zones.length+" 件の銅箔ゾーン。自動配線・単体参考CSVは利用不可。専用サーバーで充填付き参考ZIPを取得できます。":"ゾーンなし";
     syncZone();
     $("connect").disabled=$("route").disabled=pins.length<2;
     $("nets").textContent=project.nets.map(n=>n.name+": "+n.pins.map(p=>p.ref+":"+p.pin).join(", ")).join(" | ");
@@ -205,21 +205,37 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("review").onclick=async()=>{
     const base=project,token=epoch,current=()=>token===epoch&&base===project;
     const status=$("review-status"),button=$("review");
-    if(base.zones?.length){status.textContent="取得不可: 銅箔ゾーン付き設計の独立充填・製造検証は未対応";return}
+    const zoned=Boolean(base.zones?.length);
+    const service=zoned?"pcbwb-detached-zoned-plots-v1":"pcbwb-detached-side-plots-v1";
+    const filename=zoned?"PCBWB-DETACHED-ZONED-DO-NOT-ORDER.zip":"PCBWB-DETACHED-SIDE-DO-NOT-ORDER.zip";
     button.disabled=true;status.textContent="参考ZIPサービスを確認中…";
     try{
       if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
       const source=new TextEncoder().encode(JSON.stringify(base));
       if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
       const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
-      const sourceHash=await hash(source),endpoint=new URL("/api/detached-side-plots",doc.defaultView.location.origin);
+      const sourceHash=await hash(source),endpoint=new URL(zoned?"/api/detached-zoned-plots":"/api/detached-side-plots",doc.defaultView.location.origin);
+      if(!current())return;
       const probe=await fetch(endpoint,{cache:"no-store",redirect:"error",credentials:"same-origin"});
       if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("参考ZIPサービス未接続（GitHub Pages単体では利用不可）");
-      const info=await probe.json();
-      if(info.service!=="pcbwb-detached-side-plots-v1"||info.orderReady!==false||info.copperLayers!==4||info.assemblyVerified!==false)throw Error("未対応の両面4層サービス");
+      // The capability response is bounded separately from the binary ZIP.
+      const capabilityReader=probe.body?.getReader();
+      if(!capabilityReader)throw Error("参考ZIPサービス応答がありません");
+      let capabilitySize=0,capabilityText="";
+      const decoder=new TextDecoder("utf-8",{fatal:true});
+      try{
+        for(;;){const {done,value}=await capabilityReader.read();if(done)break;
+          capabilitySize+=value.byteLength;
+          if(capabilitySize>8192){await capabilityReader.cancel();throw Error("サービス応答が大きすぎます")}
+          capabilityText+=decoder.decode(value,{stream:true});
+        }
+        capabilityText+=decoder.decode();
+      }finally{capabilityReader.releaseLock()}
+      const info=JSON.parse(capabilityText);
+      if(info?.service!==service||info.orderReady!==false||info.copperLayers!==4||info.assemblyVerified!==false||(zoned&&info.zoneFill!==true))throw Error("未対応の両面4層サービス");
       if(info.assemblyAnchorAudit!==true)throw Error("実装基準点監査に対応した新しい参考ZIPサービスが必要です");
       if(!current())return;
-      status.textContent="独立DRC・Gerber・ドリル・実装基準点照合中…";
+      status.textContent=(zoned?"銅箔充填・":"")+"独立DRC・Gerber・ドリル・実装基準点照合中…";
       const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error",credentials:"same-origin"});
       const max=32*1024*1024,declared=response.headers.get("Content-Length");
       if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max))throw Error("レスポンスサイズが不正です");
@@ -239,8 +255,8 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
       if(!digest||!/^[0-9a-f]{64}$/.test(digest)||size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||await hash(bytes)!==digest)throw Error("参考ZIPの内容が一致しません");
       if(!current())return;
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=doc.createElement("a");
-      a.href=url;a.download="PCBWB-DETACHED-SIDE-DO-NOT-ORDER.zip";doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      status.textContent="検証付き参考ZIP取得（PCB DRC・11種Gerber・ドリル・参考部品表と配置基準点照合、ERC・実装適合性未確認、発注不可）";
+      a.href=url;a.download=filename;doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      status.textContent="検証付き参考ZIP取得（"+(zoned?"銅箔充填・":"")+"PCB DRC・11種Gerber・ドリル・参考部品表と配置基準点照合、ERC・実装適合性未確認、発注不可）";
     }catch(e){if(current())status.textContent="取得不可: "+e.message}
     finally{if(!current())status.textContent="設計が変更されたため、以前の結果を破棄しました";button.disabled=false}
   };
