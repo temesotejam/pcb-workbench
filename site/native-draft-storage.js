@@ -37,7 +37,7 @@ export function createNativeDraftStore(storage, locks) {
 
 // Named projects are independent from the single shared draft and the ordinary v1 slot.
 export const nativeProjectsKey = "pcbwb.native-four-layer.projects.v1";
-const validId = id => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id);
+const validId = id => typeof id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
 const validProject = p => p?.schemaVersion === 2 && p.board?.copperLayerCount === 4 &&
   typeof p.name === "string" && p.name.trim().length > 0 && p.name.length <= 100;
 export function createNativeProjectStore(storage, locks) {
