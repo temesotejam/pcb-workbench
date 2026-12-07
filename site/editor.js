@@ -1178,3 +1178,20 @@ $("named-directory-copy").onclick=async()=>{
   }catch(e){message.textContent="コピー不可: "+e.message}
   finally{button.disabled=false}
 };
+
+ // Create a separate named project without replacing the current ordinary workspace.
+$("named-new-form").onsubmit=async event=>{
+  event.preventDefault();
+  const button=$("named-new-submit"),message=$("named-new-status");
+  if(button.disabled)return;
+  button.disabled=true;
+  try{
+    if(!baseCatalog||!baseFootprints)throw Error("登録済み部品情報を先に読み込んでください");
+    const source=createProject($("named-new-name").value.trim(),$("named-new-width").valueAsNumber,$("named-new-height").valueAsNumber);
+    const next=migrateLegacySideProject(source,baseCatalog,baseFootprints);
+    const saved=await namedDirectoryStore.save(window.crypto.randomUUID(),null,next);
+    message.textContent="4層プロジェクト保存済み: "+next.name+" / "+saved.id.slice(0,8)+" / r"+saved.revision+"。一覧から開いてください（製造未承認）";
+    refreshNamedDirectory();
+  }catch(e){message.textContent="新規作成不可: "+e.message}
+  finally{button.disabled=false}
+};
