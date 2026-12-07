@@ -988,6 +988,29 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert moved["nets"][0]["schematicWires"][0]["waypoints"] == [{"x":.5,"y":7},{"x":3,"y":7}]
             assert moved["components"] == drawn["components"]
             assert moved["nets"][0]["pins"] == drawn["nets"][0]["pins"]
+            # Drag must preview only until release; cancellation restores the path.
+            handle.scroll_into_view_if_needed()
+            def drag_coords(x, y):
+                return sch.evaluate("(svg, xy) => { const p = new DOMPoint(...xy).matrixTransform(svg.getScreenCTM()); return [p.x,p.y]; }", [x, -y])
+            start_xy, end_xy = drag_coords(.5, 7), drag_coords(1.5, 9)
+            original_points = wire.get_attribute("points")
+            page.mouse.move(*start_xy)
+            page.mouse.down()
+            page.mouse.move(*end_xy, steps=4)
+            assert wire.get_attribute("points") != original_points
+            assert saved() == moved
+            page.keyboard.press("Escape")
+            page.mouse.up()
+            assert wire.get_attribute("points") == original_points
+            assert saved() == moved
+            page.mouse.move(*start_xy)
+            page.mouse.down()
+            page.mouse.move(*end_xy, steps=4)
+            page.mouse.up()
+            dragged = saved()
+            assert dragged["nets"][0]["schematicWires"][0]["waypoints"] == [{"x":1.5,"y":9},{"x":3,"y":7}]
+            assert dragged["components"] == moved["components"]
+            assert dragged["nets"][0]["pins"] == moved["nets"][0]["pins"]
             handle.press("Delete")
             expect(sch.locator("[data-schematic-waypoint]")).to_have_count(1)
             assert saved()["nets"][0]["schematicWires"][0]["waypoints"] == [{"x":3,"y":7}]
@@ -1743,6 +1766,26 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert moved["nets"][0]["schematicWires"][0]["waypoints"] == [{"x":0,"y":9}]
                 assert moved["routes"] == logical["routes"]
                 assert moved["components"] == logical["components"]
+                handle.scroll_into_view_if_needed()
+                coords = sch.evaluate("""svg => [[0,-9],[2,-8]].map(xy => {
+                    const p = new DOMPoint(...xy).matrixTransform(svg.getScreenCTM());
+                    return [p.x,p.y];
+                })""")
+                side_page.mouse.move(*coords[0])
+                side_page.mouse.down()
+                side_page.mouse.move(*coords[1], steps=4)
+                side_page.mouse.up()
+                with side_page.expect_download() as drag_download:
+                    side("save").click()
+                dragged = json.loads(Path(drag_download.value.path()).read_text())
+                assert dragged["nets"][0]["schematicWires"][0]["waypoints"] == [{"x":2,"y":8}]
+                assert dragged["routes"] == moved["routes"]
+                assert dragged["components"] == moved["components"]
+                assert dragged["nets"][0]["pins"] == moved["nets"][0]["pins"]
+                side("undo").click()
+                with side_page.expect_download() as drag_undo:
+                    side("save").click()
+                assert json.loads(Path(drag_undo.value.path()).read_text()) == moved
                 side("undo").click()
                 with side_page.expect_download() as move_undo:
                     side("save").click()
