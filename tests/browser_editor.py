@@ -2144,6 +2144,36 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             expect(second.locator("#side-named-status")).to_contain_text("保存済み")
             b_id = second.locator("#side-named-list").input_value()
             assert a_id != b_id
+            # Ordinary editor lists both revisions without touching either legacy slot.
+            page.locator("#named-directory-refresh").click()
+            links = page.locator("#named-directory a")
+            expect(links).to_have_count(2)
+            expect(links.filter(has_text="Named A")).to_have_attribute("href","detached-side-editor.html#project="+a_id)
+            expect(links.filter(has_text="Named B")).to_have_attribute("href","detached-side-editor.html#project="+b_id)
+            before_directory = page.evaluate("(k) => localStorage.getItem(k)", named_key)
+            with context.expect_page() as opened:
+                links.filter(has_text="Named B").click()
+            directory_tab = opened.value
+            expect(directory_tab.locator("#side-controls")).to_be_visible()
+            expect(directory_tab.locator("#side-named-list")).to_have_value(b_id)
+            expect(directory_tab.locator("#side-named-update")).to_be_disabled()
+            expect(directory_tab.locator("#side-pcb").locator("[data-zone]")).to_have_count(0)
+            directory_tab.locator("#side-named-open").click()
+            expect(directory_tab.locator("#side-name")).to_have_value("Named B")
+            expect(directory_tab.locator("#side-pcb").locator("[data-zone]")).to_have_count(4)
+            assert page.evaluate("(k) => localStorage.getItem(k)", named_key) == before_directory
+            directory_tab.close()
+            missing_tab = context.new_page()
+            missing_tab.goto(f"http://127.0.0.1:{server.server_port}/detached-side-editor.html#project=missing")
+            expect(missing_tab.locator("#side-controls")).to_be_visible()
+            expect(missing_tab.locator("#side-named-status")).to_contain_text("指定された保存版がありません")
+            assert missing_tab.locator("#side-named-list").evaluate("(el) => el.selectedIndex") == -1
+            missing_tab.locator("#side-named-open").click()
+            expect(missing_tab.locator("#side-status")).to_contain_text("拒否")
+            expect(missing_tab.locator("#side-named-update")).to_be_disabled()
+            missing_tab.close()
+            assert saved() == legacy_saved
+            assert page.evaluate("(k) => JSON.parse(localStorage.getItem(k)).name", draft_key) == "Restored revision"
             first.locator("#side-named-refresh").click()
             expect(first.locator("#side-named-list option")).to_have_count(2)
             first.locator("#side-named-list").select_option(b_id)
