@@ -34,3 +34,50 @@ export function createNativeDraftStore(storage, locks) {
   }
   return {read, begin, save, get pending(){return pending}};
 }
+
+// Named projects are independent from the single shared draft and the ordinary v1 slot.
+export const nativeProjectsKey = "pcbwb.native-four-layer.projects.v1";
+const validId = id => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id);
+const validProject = p => p?.schemaVersion === 2 && p.board?.copperLayerCount === 4 &&
+  typeof p.name === "string" && p.name.trim().length > 0 && p.name.length <= 100;
+export function createNativeProjectStore(storage, locks) {
+  function read() {
+    const raw = storage().getItem(nativeProjectsKey);
+    if (raw === null) return [];
+    if (new TextEncoder().encode(raw).length > limit) throw Error("Project archive exceeds 4 MiB");
+    const data = JSON.parse(raw);
+    if (data?.version !== 1 || !Array.isArray(data.entries) || data.entries.length > 20)
+      throw Error("Invalid project archive");
+    const ids = new Set();
+    for (const e of data.entries) {
+      if (!validId(e?.id) || ids.has(e.id) || !Number.isSafeInteger(e.revision) ||
+          e.revision < 1 || !validProject(e.project)) throw Error("Invalid project archive entry");
+      ids.add(e.id);
+    }
+    return data.entries;
+  }
+  async function save(id, expectedRevision, project) {
+    if (typeof locks?.request !== "function") throw Error("Project storage unavailable; export JSON");
+    if (!validId(id) || !validProject(project) ||
+        !(expectedRevision === null || (Number.isSafeInteger(expectedRevision) && expectedRevision > 0)))
+      throw Error("Invalid project save");
+    const snapshot = JSON.stringify(project);
+    if (new TextEncoder().encode(snapshot).length > limit) throw Error("Project exceeds 4 MiB");
+    return locks.request(nativeProjectsKey, {mode:"exclusive"}, () => {
+      const entries = read(), index = entries.findIndex(e => e.id === id);
+      const previous = entries[index];
+      if ((previous?.revision ?? null) !== expectedRevision)
+        throw Error("Project changed in another tab; reopen or save a copy");
+      if (index < 0 && entries.length >= 20) throw Error("Project archive limit: 20");
+      const revision = (expectedRevision ?? 0) + 1;
+      if (!Number.isSafeInteger(revision)) throw Error("Project revision limit");
+      const entry = {id, revision, project:JSON.parse(snapshot)};
+      if (index < 0) entries.push(entry); else entries[index] = entry;
+      const raw = JSON.stringify({version:1,entries});
+      if (new TextEncoder().encode(raw).length > limit) throw Error("Project archive exceeds 4 MiB; export JSON");
+      storage().setItem(nativeProjectsKey,raw);
+      return {id,revision};
+    });
+  }
+  return {read,save};
+}
