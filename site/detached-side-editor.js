@@ -1,10 +1,11 @@
-import {createProject,designPartSpec,canDraftRoute,validateDetachedSideProject,applyDetachedSideEdit,applyDetachedSideTransaction} from "./project-model.js";
+import {createProject,designPartSpec,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {createNativeDraftStore,createNativeProjectStore} from "./native-draft-storage.js";
-import {upgradeFourLayerProject} from "./native-four-layer.js";
+import {detachedSideGeometry,migrateLegacySideProject} from "./detached-side-migration.js";
+export {detachedSideGeometry,migrateLegacySideProject} from "./detached-side-migration.js";
 import {fourLayerWorkspaceHash,inspectFourLayerBundle,remapFourLayerPaths} from "./four-layer-route.js";
 import {savedWorkspaceReviewGeometry} from "./saved-workspace-review.js";
-import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
+import {completePinPads} from "./footprint-preview.js";
 import {routeCopper,routeEndpoint,appendRouteWaypoint,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
 
 import {detachedAssemblyReviewTables} from "./assembly-review.js";
@@ -13,33 +14,6 @@ import {inspectDetachedRouteCandidate} from "./native-route-candidate.js";
 import {PREVIEW_LIMIT,inspectDetachedZonePreview,zoneContourPath} from "./detached-zone-preview.js";
 
 const colors={top:"#cf732c",inner1:"#4ca47d",inner2:"#9c75da",bottom:"#548ae0"};
-export function detachedSideGeometry(project,catalog,footprints){
-  validateDetachedSideProject(project,catalog);
-  if(project.components.length>100||project.nets.length>200)throw Error("最大100部品・200ネット");
-  if((project.routes??[]).reduce((n,r)=>n+r.waypoints.length+1,0)>5000)throw Error("配線表示上限");
-  const pads=[];
-  for(const c of project.components){
-    const part=catalog.parts.find(p=>p.lcsc===c.lcsc),spec=designPartSpec(part);
-    const exact=canDraftRoute(part)&&completePinPads(footprints?.parts?.[c.lcsc]?.pads,spec.pins);
-    if(!exact)throw Error("実パッド未対応: "+c.ref);
-    for(const p of exact)pads.push({...p,...placedPadGeometry(c.pcb,p),ref:c.ref});
-  }
-  const routes=(project.routes??[]).map(r=>({id:r.id,net:r.net,...routeCopper(project,footprints,r,{allowBottom:true})}));
-  return {pads,routes,zones:(project.zones??[]).map(z=>({...z,bounds:{...z.bounds}}))};
-}
-
-// Explicit one-way copy; never flatten evidence-bearing workspaces or unsupported artwork.
-export function migrateLegacySideProject(source,catalog,footprints){
-  const allowed=new Set(["schemaVersion","name","board","components","nets","routes","zones","silkscreen","silkLabels"]);
-  if(source?.schemaVersion!==1||Object.keys(source).some(k=>!allowed.has(k)))
-    throw Error("登録部品のみの通常2層設計JSON（schemaVersion 1）が必要です");
-  if(source.silkscreen?.length||source.silkLabels?.length)
-    throw Error("シルク付き設計の移行は未対応です");
-  const next=upgradeFourLayerProject(source,catalog);
-  detachedSideGeometry(next,catalog,footprints);
-  return next;
-}
-
 // Adopt the former reference-only bundle as a separate editable native copy.
 export async function migrateFourLayerBundle(bundle,catalog,footprints,crypto=globalThis.crypto){
   if(!bundle?.workspace||bundle.workspace.schemaVersion!==1)
