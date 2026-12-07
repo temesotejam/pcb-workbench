@@ -133,3 +133,30 @@ test("four-layer explicit schematic paths preserve routes and omit only layout f
   assert.throws(()=>validateDetachedSideProject(bad,catalog),/endpoints/);
   assert.deepEqual(applyDetachedSideEdit(drawn,{type:"remove-schematic-wire",id:"W1"},catalog),routed);
 });
+
+for(const other of ["C1","C2"])for(const v2 of [false,true])test("edit schematic waypoints "+other+" v2="+v2,()=>{
+  let p=createProject();
+  for(const lcsc of ["C1",other])p=applyEdit(p,{type:"add-component",lcsc},catalog);
+  const a={ref:"R1",pin:"1"},b={ref:other==="C1"?"R2":"C1",pin:"2"};
+  p=applyEdit(p,{type:"connect-pins",from:a,to:b,waypoints:[{x:0,y:7},{x:3,y:7}]},catalog);
+  if(v2){
+    p={...p,schemaVersion:2,board:{...p.board,copperLayerCount:4}};
+    p=applyDetachedSideEdit(p,{type:"add-route",from:a,to:b,width:.25,waypoints:[]},catalog);
+  }
+  const edit=(p,id,waypoints)=>(v2?applyDetachedSideEdit:applyEdit)(p,{type:"update-schematic-wire",id,waypoints},catalog);
+  const before=JSON.stringify(p),points=[{x:.5,y:7},{x:3,y:9}];
+  const q=edit(p,"W1",points);
+  assert.equal(JSON.stringify(p),before);
+  assert.deepEqual(q.components,p.components);
+  assert.deepEqual(q.routes,p.routes);
+  assert.deepEqual(q.nets[0].pins,p.nets[0].pins);
+  assert.deepEqual(q.nets[0].schematicWires[0],{id:"W1",from:a,to:b,waypoints:points});
+  points[0].x=100;
+  assert.equal(q.nets[0].schematicWires[0].waypoints[0].x,.5);
+  assert.deepEqual(edit(q,"W1",[]).nets[0].schematicWires[0],{id:"W1",from:a,to:b,waypoints:[]});
+  assert.throws(()=>edit(q,"W9",[]),/Unknown schematic wire/);
+  assert.throws(()=>edit(q,"W1",null),/waypoints/);
+  assert.throws(()=>edit(q,"W1",[{x:10001,y:0}]),/coordinate/);
+  assert.throws(()=>edit(q,"W1",[{x:0,y:0},{x:0,y:0}]),/Repeated/);
+  assert.deepEqual(JSON.parse(JSON.stringify(q)),q);
+});

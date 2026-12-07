@@ -982,6 +982,15 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             page.reload()
             expect(wire).to_have_count(1)
             assert saved() == drawn
+            handle = sch.locator('[data-schematic-waypoint="W1:0"]')
+            handle.press("ArrowRight")
+            moved = saved()
+            assert moved["nets"][0]["schematicWires"][0]["waypoints"] == [{"x":.5,"y":7},{"x":3,"y":7}]
+            assert moved["components"] == drawn["components"]
+            assert moved["nets"][0]["pins"] == drawn["nets"][0]["pins"]
+            handle.press("Delete")
+            expect(sch.locator("[data-schematic-waypoint]")).to_have_count(1)
+            assert saved()["nets"][0]["schematicWires"][0]["waypoints"] == [{"x":3,"y":7}]
             wire.press("Delete")
             expect(wire).to_have_count(0)
             assert saved() == original_layout
@@ -1726,6 +1735,18 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert drawn["routes"] == logical["routes"]
                 assert drawn["components"] == logical["components"]
                 assert drawn["nets"][0]["pins"] == logical["nets"][0]["pins"]
+                handle = sch.locator('[data-schematic-waypoint="W1:0"]')
+                handle.press("Shift+ArrowUp")
+                with side_page.expect_download() as moved_download:
+                    side("save").click()
+                moved = json.loads(Path(moved_download.value.path()).read_text())
+                assert moved["nets"][0]["schematicWires"][0]["waypoints"] == [{"x":0,"y":9}]
+                assert moved["routes"] == logical["routes"]
+                assert moved["components"] == logical["components"]
+                side("undo").click()
+                with side_page.expect_download() as move_undo:
+                    side("save").click()
+                assert json.loads(Path(move_undo.value.path()).read_text()) == drawn
                 wire.press("Delete")
                 expect(wire).to_have_count(0)
                 side("undo").click()

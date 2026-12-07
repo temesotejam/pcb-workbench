@@ -368,6 +368,13 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
     case "remove-net":
       check(!(net().schematicWires?.length),"Delete schematic wire layouts before deleting this net");
       p.nets=p.nets.filter(n=>n.name!==edit.name);break;
+    case "update-schematic-wire":{
+      const wire=p.nets.flatMap(n=>n.schematicWires??[]).find(w=>w.id===edit.id);
+      check(wire,"Unknown schematic wire");
+      check(Array.isArray(edit.waypoints)&&edit.waypoints.length<=100,"Invalid schematic wire waypoints");
+      wire.waypoints=edit.waypoints.map(q=>({x:q?.x,y:q?.y}));
+      break;
+    }
     case "remove-schematic-wire":{
       const owner=p.nets.find(n=>n.schematicWires?.some(w=>w.id===edit.id));
       check(owner,"Unknown schematic wire");
