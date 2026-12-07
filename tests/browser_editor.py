@@ -1622,6 +1622,36 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(side("nets")).to_contain_text("SIGNAL")
                 side("redo").click()
                 expect(side("nets")).not_to_contain_text("SIGNAL")
+                # Shared graphical editor must edit this exact snapshot, not the normal editor.
+                sch = side("schematic")
+                symbol = sch.locator(f'[data-ref="{ref}"]')
+                expect(symbol.locator("[data-pin]")).to_have_count(2)
+                expect(sch.locator('line:has(title:text-is("SPARE"))')).to_have_count(2)
+                symbol.press("ArrowRight")
+                expect(side("ref")).to_have_value(ref)
+                expect(side("schematic-x")).to_have_value("10.5")
+                symbol.press("r")
+                expect(side("schematic-angle")).to_have_value("270")
+                # Connect a previously unassigned pin directly from the drawing.
+                sch.locator('[data-ref="R1"] [data-pin="2"]').click()
+                expect(sch.locator("[data-selected]")).to_have_count(1)
+                side_page.keyboard.press("Escape")
+                expect(sch.locator("[data-selected]")).to_have_count(0)
+                sch.locator('[data-ref="R1"] [data-pin="2"]').click()
+                symbol.locator('[data-pin="2"]').click()
+                expect(sch.locator('line:has(title:text-is("SPARE"))')).to_have_count(3)
+                with side_page.expect_download() as graphical_download:
+                    side("save").click()
+                graphical = json.loads(Path(graphical_download.value.path()).read_text())
+                assert graphical["components"][1]["schematic"] == {"x":10.5,"y":-5,"rotation":270}
+                assert [c["pcb"] for c in graphical["components"]] == [c["pcb"] for c in logical["components"]]
+                assert graphical["routes"] == logical["routes"]
+                assert len(graphical["nets"][0]["pins"]) == 4
+                for _ in range(3):
+                    side("undo").click()
+                with side_page.expect_download() as graphical_undo:
+                    side("save").click()
+                assert json.loads(Path(graphical_undo.value.path()).read_text()) == logical
                 assert saved() == legacy_saved
             def drag_pad(pad, dx, dy, *, preview=True, cancel=False):
                 pad.scroll_into_view_if_needed()
