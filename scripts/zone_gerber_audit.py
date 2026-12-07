@@ -8,7 +8,7 @@ import sys
 
 from .inner_copper_audit import INNER, expected_copper, parse_inner, region_contour
 from .zone_fill import parse_board, children, one
-from .top_copper_audit import expected_top
+from .top_copper_audit import expected_top, expected_smd_pads
 
 COPPER_TAGS = {"F.Cu": "Copper,L1,Top", "In1.Cu": "Copper,L2,Inr",
                "In2.Cu": "Copper,L3,Inr", "B.Cu": "Copper,L4,Bot"}
@@ -41,20 +41,25 @@ def expected_regions(filled, layer):
     return result
 
 
-def audit_zone_layer(original, filled, gerber, layer):
+def audit_zone_layer(original, filled, gerber, layer, *, detached_outer=False):
     expected = expected_regions(filled, layer)
     tags = re.findall(r"TF\.FileFunction,([^*]+)\*", gerber)
     if len(tags) != 1 or not re.fullmatch(re.escape(COPPER_TAGS[layer]) + r"(?:,[^*]*)?", tags[0]):
         raise ValueError("Unexpected copper Gerber file function")
     top = layer == "F.Cu"
-    if top:
+    outer = top or (detached_outer and layer == "B.Cu")
+    if detached_outer:
+        by_layer, vias = expected_copper(original, (layer,), detached_outer=True)
+        tracks = by_layer[layer]
+        pads = expected_smd_pads(original, detached_outer=True).get(layer, Counter())
+    elif top:
         tracks, vias, pads = expected_top(original)
     else:
         by_layer, vias = expected_copper(original, (layer,))
         tracks, pads = by_layer[layer], Counter()
     regions = Counter()
     actual_tracks, actual_flashes = parse_inner(
-        gerber, regions=regions, allow_rect=top, allow_roundrect=top, allow_oval=top)
+        gerber, regions=regions, allow_rect=outer, allow_roundrect=outer, allow_oval=outer)
     if actual_tracks != tracks or actual_flashes != vias + pads:
         raise ValueError("Copper track/via/pad mismatch")
     if regions != expected:
@@ -63,9 +68,10 @@ def audit_zone_layer(original, filled, gerber, layer):
               "tracks": sum(tracks.values()), "viaFlashes": sum(vias.values()),
               "scope": "exact linear contour, original tracks and vias only",
               "orderReady": False}
-    if top:
+    if outer:
         result["padFlashes"] = sum(pads.values())
-        result["scope"] = "exact linear contour, original tracks, vias and top SMD pads"
+        result["scope"] = ("exact linear contour, original tracks, vias and outer SMD pads"
+                           if detached_outer else "exact linear contour, original tracks, vias and top SMD pads")
     return result
 
 

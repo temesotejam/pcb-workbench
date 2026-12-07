@@ -229,3 +229,24 @@ G37*
                 self.audit(board, filled, bad, "B.Cu")
         with self.assertRaises(ValueError):
             self.audit(board.replace('(layers "F.Cu" "F.Paste" "F.Mask")','(layers "B.Cu" "B.Paste" "B.Mask")'), filled, gerber, "B.Cu")
+
+
+    def test_detached_bottom_shapes_and_regions(self):
+        for original, plot in ((BOARD, GERBER), (ROUND_BOARD, ROUND_GERBER),
+                               (BOARD.replace("smd rect", "smd oval"), GERBER.replace("ADD10R,", "ADD10O,"))):
+            # Serialized local pad coordinates remain the geometry reference.
+            board = original.replace('(layer "F.Cu")', '(layer "B.Cu")').replace(
+                '(layers "F.Cu" "F.Paste" "F.Mask")', '(layers "B.Cu" "B.Paste" "B.Mask")')
+            filled = self.filled(board, "B.Cu")
+            gerber = '%TF.FileFunction,Copper,L4,Bot*%\n' + plot.replace('M02*', self.REGION + 'M02*')
+            result = self.audit(board, filled, gerber, "B.Cu", detached_outer=True)
+            self.assertEqual((result["regions"], result["tracks"], result["viaFlashes"], result["padFlashes"]), (1, 1, 1, 2))
+            self.assertFalse(result["orderReady"])
+            for bad in (gerber.replace(self.REGION, ""),
+                        gerber.replace('X101000000Y-100000000D03*', ''),
+                        gerber.replace('X99000000Y-99000000D01*','X99000001Y-99000000D01*'),
+                        gerber.replace('Copper,L4,Bot','Copper,L1,Top')):
+                with self.assertRaises(ValueError):
+                    self.audit(board, filled, bad, "B.Cu", detached_outer=True)
+            with self.assertRaises(ValueError):
+                self.audit(board, filled, gerber, "B.Cu")
