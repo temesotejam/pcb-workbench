@@ -1682,6 +1682,33 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 side("file").set_input_files({"name":"zones.json","mimeType":"application/json","buffer":zone_file})
                 side("load").click()
                 expect(side("pcb").locator("[data-zone]")).to_have_count(4)
+                # Synthetic display-only input; real contour generation is covered by KiCad CI.
+                import hashlib
+                hashes = side_page.evaluate("""async () => {
+                    const {previewSnapshotHash} = await import('./detached-zone-preview.js');
+                    return Promise.all(['catalog.json','footprint-preview.json'].map(async p => previewSnapshotHash(await (await fetch(p)).json())));
+                }""")
+                preview = {"format":"pcbwb-detached-zone-preview","version":1,"orderReady":False,
+                           "modelSha256":hashlib.sha256(zone_file).hexdigest(),
+                           "catalogSha256":hashes[0],"footprintsSha256":hashes[1],
+                           "filledBoardSha256":"a"*64,"zones":[
+                               {"id":z["id"],"net":z["net"],"layer":z["layer"],
+                                "contours":[[[0,0],[1,0],[1,1],[0,1]]]}
+                               for z in json.loads(zone_file)["zones"]]}
+                side("fill-file").set_input_files({"name":"preview.json","mimeType":"application/json","buffer":json.dumps(preview).encode()})
+                side("fill-load").click()
+                expect(side("pcb").locator("[data-filled-zone]")).to_have_count(4)
+                expect(side("fill-status")).to_contain_text("真正性未確認")
+                side("layer").select_option("inner1")
+                expect(side("pcb").locator("[data-filled-zone]")).to_have_count(1)
+                side("layer").select_option("all")
+                side("zone-xmin").fill("-1")
+                side("zone-update").click()
+                expect(side("pcb").locator("[data-filled-zone]")).to_have_count(0)
+                side("fill-load").click()
+                expect(side("fill-status")).to_contain_text("リビジョン不一致")
+                side("undo").click()
+                expect(side("pcb").locator("[data-filled-zone]")).to_have_count(0)
                 for zid in ("Z1", "Z2", "Z3", "Z4"):
                     side("zones").select_option(zid)
                     side("zone-delete").click()
