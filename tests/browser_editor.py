@@ -1587,6 +1587,34 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 with side_page.expect_download() as unchanged_download:
                     side("save").click()
                 assert json.loads(Path(unchanged_download.value.path()).read_text()) == migrated
+                # Import an actual hash-bound reference bundle, not just a layer map.
+                bundle = side_page.evaluate("""async project => {
+                    const {fourLayerWorkspaceHash: hash, makeFourLayerBundle: make} =
+                        await import("./four-layer-route.js");
+                    const [cat,fp] = await Promise.all(["catalog.json","footprint-preview.json"].map(
+                        async path => (await fetch(path)).json()));
+                    const [h,ch,fh] = await Promise.all([project,cat,fp].map(v=>hash(v)));
+                    const map = {format:"pcbwb-four-layer-route-map",version:1,workspaceSha256:h,
+                        routes:[{id:"T1",toLayers:["inner2","top"]}]};
+                    return make(project,map,h,ch,fh);
+                }""", legacy)
+                side("file").set_input_files({"name":"reference.json","mimeType":"application/json","buffer":json.dumps(bundle,ensure_ascii=False).encode()})
+                side("migrate-bundle").click()
+                expect(side("status")).to_contain_text("旧4層参考設計を編集可能")
+                expect(side("undo")).to_be_disabled()
+                with side_page.expect_download() as native_download:
+                    side("save").click()
+                native = json.loads(Path(native_download.value.path()).read_text())
+                assert native["components"] == legacy["components"] and native["nets"] == legacy["nets"]
+                assert [w["via"]["toLayer"] for w in native["routes"][0]["waypoints"]] == ["inner2","top"]
+                invalid_bundle = dict(bundle, catalogSha256="0"*64)
+                side("file").set_input_files({"name":"stale.json","mimeType":"application/json","buffer":json.dumps(invalid_bundle).encode()})
+                side("migrate-bundle").click()
+                expect(side("status")).to_contain_text("拒否")
+                with side_page.expect_download() as retained_download:
+                    side("save").click()
+                assert json.loads(Path(retained_download.value.path()).read_text()) == native
+                migrated = native
                 # Logical and schematic edits share the same four-layer model.
                 side("ref").select_option(ref)
                 side("schematic-x").fill("10")
