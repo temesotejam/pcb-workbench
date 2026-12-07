@@ -642,3 +642,35 @@ test("detached assembly tables preserve side and model angle, reject legacy bott
     assert.throws(()=>detachedAssemblyReviewTables(project,catalog,"bad"),/revision/);
   }
 });
+
+import {migrateLegacySideProject,detachedSideGeometry} from "../site/detached-side-editor.js";
+test("explicit detached migration retains legacy copper, nets, positions and zones on RR/RC",()=>{
+  for(const second of ["C17414","C14663"]){
+    let p=createProject("Legacy migration",30,20);
+    for(const lcsc of ["C17414",second])p=edit(p,{type:"add-component",lcsc});
+    const [a,b]=p.components.map(c=>c.ref);
+    p=edit(p,{type:"place",ref:a,view:"pcb",x:-8,y:0,rotation:0});
+    p=edit(p,{type:"place",ref:b,view:"pcb",x:8,y:0,rotation:90});
+    p=edit(p,{type:"add-net",name:"GND"});
+    for(const ref of [a,b])p=edit(p,{type:"assign-pin",ref,pin:"1",name:"GND"});
+    p=edit(p,{type:"add-route",from:{ref:a,pin:"1"},to:{ref:b,pin:"1"},width:.25,
+      waypoints:[{x:-4,y:0,via:{diameter:.8,drill:.4}},{x:4,y:0,via:{diameter:.8,drill:.4}}]});
+    p=edit(p,zoneEdit);
+    const pads=[{pin:"1",x:-1,y:0,rotation:0,shape:"rect",width:1,height:1},{pin:"2",x:1,y:0,rotation:0,shape:"rect",width:1,height:1}];
+    const fp={version:1,parts:Object.fromEntries(["C17414",second].map(id=>[id,{source:"exact LCSC footprint resolver",pads}]))};
+    const before=JSON.stringify(p),q=migrateLegacySideProject(p,catalog,fp);
+    assert.equal(JSON.stringify(p),before);
+    assert.deepEqual(q.components,p.components);assert.deepEqual(q.nets,p.nets);assert.deepEqual(q.zones,p.zones);
+    assert.equal(q.schemaVersion,2);assert.equal(q.board.copperLayerCount,4);
+    const oldCopper=nativeCopper(p,fp,p.routes[0]),newCopper=detachedSideGeometry(q,catalog,fp).routes[0];
+    assert.deepEqual(newCopper.segments,oldCopper.segments);assert.deepEqual(newCopper.vias,oldCopper.vias);
+    assert.deepEqual(q.routes[0].waypoints.map(w=>w.via.toLayer),["bottom","top"]);
+    assert.throws(()=>validateProject(q,catalog),/schema/);
+    assert.throws(()=>migrateLegacySideProject(q,catalog,fp));
+    assert.throws(()=>migrateLegacySideProject({format:"pcbwb-draft-workspace",project:p,evidence:[]},catalog,fp));
+    assert.throws(()=>migrateLegacySideProject({...p,orderReady:true},catalog,fp));
+    assert.throws(()=>migrateLegacySideProject({...p,silkscreen:[{}]},catalog,fp),/シルク/);
+    assert.throws(()=>migrateLegacySideProject(p,catalog,{parts:{}}),/実パッド/);
+    assert.equal(JSON.stringify(p),before);
+  }
+});
