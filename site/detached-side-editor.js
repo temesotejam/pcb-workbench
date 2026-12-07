@@ -1,4 +1,5 @@
 import {createProject,designPartSpec,canDraftRoute,validateDetachedSideProject,applyDetachedSideEdit,applyDetachedSideTransaction} from "./project-model.js";
+import {upgradeFourLayerProject} from "./native-four-layer.js";
 import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
 import {routeCopper,routeEndpoint,appendRouteWaypoint,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
 
@@ -21,6 +22,18 @@ export function detachedSideGeometry(project,catalog,footprints){
   }
   const routes=(project.routes??[]).map(r=>({id:r.id,net:r.net,...routeCopper(project,footprints,r,{allowBottom:true})}));
   return {pads,routes,zones:(project.zones??[]).map(z=>({...z,bounds:{...z.bounds}}))};
+}
+
+// Explicit one-way copy; never flatten evidence-bearing workspaces or unsupported artwork.
+export function migrateLegacySideProject(source,catalog,footprints){
+  const allowed=new Set(["schemaVersion","name","board","components","nets","routes","zones","silkscreen","silkLabels"]);
+  if(source?.schemaVersion!==1||Object.keys(source).some(k=>!allowed.has(k)))
+    throw Error("登録部品のみの通常2層設計JSON（schemaVersion 1）が必要です");
+  if(source.silkscreen?.length||source.silkLabels?.length)
+    throw Error("シルク付き設計の移行は未対応です");
+  const next=upgradeFourLayerProject(source,catalog);
+  detachedSideGeometry(next,catalog,footprints);
+  return next;
 }
 
 // PCB-world coordinates (positive Y up). Preserve the grabbed pad offset and side.
@@ -165,15 +178,20 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("add").disabled=!$("part").value;
   $("new").onclick=()=>act(()=>{if(replaceAllowed())install(blank(),true,{resetRouteDraft:true})});
   $("file").onchange=()=>{epoch++};
-  $("load").onclick=async()=>{
+  async function readDesign(migrate=false){
     const token=++epoch;
     try{
       const file=$("file").files[0];if(!file||file.size>4*1024*1024)throw Error("JSONは4 MiB以下");
       if(!replaceAllowed())return;
-      const next=JSON.parse(await file.text());
-      if(epoch===token)install(next,false,{resetRouteDraft:true});
+      const source=JSON.parse(await file.text());
+      if(epoch!==token)return;
+      const next=migrate?migrateLegacySideProject(source,catalog,footprints):source;
+      install(next,migrate,{resetRouteDraft:true});
+      if(migrate)say("2層設計のコピーを4層に変換しました（元データ未変更・未保存・製造未承認）");
     }catch(e){if(epoch===token)say("拒否: "+e.message)}
-  };
+  }
+  $("load").onclick=()=>readDesign(false);
+  $("migrate").onclick=()=>readDesign(true);
   $("save").onclick=()=>act(()=>{
     const blob=new Blob([JSON.stringify(project,null,2)+"\n"],{type:"application/json"});
     const url=URL.createObjectURL(blob),a=doc.createElement("a");a.href=url;a.download="detached-side-project.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
