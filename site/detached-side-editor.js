@@ -281,6 +281,50 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   const clearFill=()=>{fillRequest++;fillPreview=[];$("fill-status").textContent="";draw()};
   $("fill-clear").onclick=()=>act(clearFill);
   $("fill-file").onchange=()=>act(clearFill);
+  $("fill-run").onclick=async()=>{
+    const token=++fillRequest,base=project,revision=epoch,current=()=>token===fillRequest&&base===project&&revision===epoch;
+    const status=$("fill-status"),button=$("fill-run");
+    fillPreview=[];draw();button.disabled=true;status.textContent="銅箔充填サービスを確認中…";
+    try{
+      if(!base.zones?.length)throw Error("銅箔ゾーンを作成してください");
+      if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
+      const source=new TextEncoder().encode(JSON.stringify(base));
+      if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+      const endpoint=new URL("/api/detached-zone-preview",doc.defaultView.location.origin);
+      const options={cache:"no-store",redirect:"error",credentials:"same-origin"};
+      const boundedJson=async(response,max)=>{
+        if(!response.headers.get("content-type")?.includes("application/json"))throw Error("銅箔充填サービス未接続（GitHub Pages単体では利用不可）");
+        const declared=response.headers.get("Content-Length");
+        if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max))throw Error("応答サイズ不正");
+        if(!response.body)throw Error("応答がありません");
+        const reader=response.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
+        let size=0,body="";
+        try{
+          for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;
+            if(size>max){await reader.cancel();throw Error("応答が大きすぎます")}
+            body+=decoder.decode(value,{stream:true});
+          }
+          body+=decoder.decode();
+        }finally{reader.releaseLock()}
+        const data=JSON.parse(body);
+        if(!response.ok)throw Error(typeof data?.error==="string"?data.error:("HTTP "+response.status));
+        return data;
+      };
+      const info=await boundedJson(await fetch(endpoint,options),8192);
+      if(info.service!=="pcbwb-detached-zone-preview-v1"||info.orderReady!==false||info.copperLayers!==4||info.previewOnly!==true)
+        throw Error("未対応の銅箔充填サービス");
+      if(!current())return;
+      status.textContent="KiCadで銅箔充填・独立DRC・形状照合中…";
+      const response=await fetch(endpoint,{...options,method:"POST",headers:{"Content-Type":"application/json"},body:source});
+      const data=await boundedJson(response,PREVIEW_LIMIT);
+      if(!current())return;
+      const rows=await inspectDetachedZonePreview(data,base,catalog,footprints);
+      if(!current())return;
+      fillPreview=rows;draw();
+      status.textContent=rows.length+" 件のサーバー充填形状（表示専用・製造未承認・発注不可）";
+    }catch(e){if(current()){fillPreview=[];draw();status.textContent="充填不可: "+e.message}}
+    finally{button.disabled=false}
+  };
   $("fill-load").onclick=async()=>{
     const token=++fillRequest,base=project,revision=epoch,current=()=>token===fillRequest&&base===project&&revision===epoch;
     fillPreview=[];draw();$("fill-status").textContent="読込中…";
