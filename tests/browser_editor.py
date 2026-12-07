@@ -2299,6 +2299,33 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert ordinary.evaluate("(k) => localStorage.getItem(k)", named_key) == archive_before
             assert ordinary.evaluate("(k) => localStorage.getItem(k)", KEY) == original
             assert ordinary.evaluate("(k) => localStorage.getItem(k)", draft_key) is None
+            # A blank named project is independent even when ordinary artwork cannot migrate.
+            ordinary.locator("#named-new-name").fill("  ")
+            ordinary.locator("#named-new-submit").click()
+            expect(ordinary.locator("#named-new-status")).to_contain_text("新規作成不可")
+            assert ordinary.evaluate("(k) => localStorage.getItem(k)", named_key) == archive_before
+            ordinary.locator("#named-new-name").fill("Fresh four-layer")
+            ordinary.locator("#named-new-width").fill("32.5")
+            ordinary.locator("#named-new-height").fill("24")
+            ordinary.locator("#named-new-submit").click()
+            expect(ordinary.locator("#named-new-status")).to_contain_text("保存済み")
+            entries = ordinary.evaluate("(k) => JSON.parse(localStorage.getItem(k)).entries", named_key)
+            fresh = next(e for e in entries if e["project"]["name"] == "Fresh four-layer")
+            assert len(entries) == 3 and fresh["revision"] == 1
+            assert fresh["project"]["board"] == {"width":32.5,"height":24,"copperLayerCount":4}
+            assert fresh["project"]["components"] == [] and fresh["project"]["nets"] == []
+            assert ordinary.evaluate("(k) => localStorage.getItem(k)", KEY) == original
+            assert ordinary.evaluate("(k) => localStorage.getItem(k)", draft_key) is None
+            assert [e for e in entries if e["id"] != fresh["id"]] == json.loads(archive_before)["entries"]
+            with copy_context.expect_page() as opened:
+                ordinary.locator("#named-directory a").filter(has_text="Fresh four-layer").click()
+            fresh_tab = opened.value
+            expect(fresh_tab.locator("#side-controls")).to_be_visible()
+            expect(fresh_tab.locator("#side-named-list")).to_have_value(fresh["id"])
+            fresh_tab.locator("#side-named-open").click()
+            expect(fresh_tab.locator("#side-name")).to_have_value("Fresh four-layer")
+            expect(fresh_tab.locator("#side-pcb").locator("[data-ref]")).to_have_count(0)
+            fresh_tab.close()
             copy_context.close()
             assert not errors, errors
             browser.close()
