@@ -76,3 +76,32 @@ test("named archive limits, invalid projects and missing locks",async()=>{
   await assert.rejects(a.save(namedId(1),1,{...project("large"),extra:"x".repeat(4*1024*1024)}),/4 MiB/);
   assert.equal(e.values.get(nativeProjectsKey),raw);
 });
+
+test("named removal rejects stale backups and preserves unrelated and legacy data",async()=>{
+  const e=namedEnv(),a=e.store(),b=e.store(),id=namedId(1),other=namedId(2);
+  await a.save(id,null,project("RR"));await a.save(other,null,project("RC"));
+  const backup=a.read()[0];
+  await b.save(id,1,project("winner"));
+  const raw=e.values.get(nativeProjectsKey);
+  await assert.rejects(a.remove(id,backup.revision),/another tab/);
+  await assert.rejects(a.remove(id,null),/Invalid/);
+  assert.equal(e.values.get(nativeProjectsKey),raw);
+  await a.remove(id,2);
+  assert.deepEqual(a.read().map(e=>e.id),[other]);
+  await assert.rejects(b.save(id,2,project("stale")),/another tab/);
+  await assert.rejects(b.remove(id,2),/another tab/);
+  assert.equal(e.values.get(nativeDraftKey),"shared draft");assert.equal(e.values.get("legacy"),"unchanged");
+  await a.save(namedId(3),null,backup.project);
+  assert.equal(a.read().find(e=>e.id===namedId(3)).project.name,"RR");
+});
+test("named removal quota failure, missing locks and corrupt archives fail closed",async()=>{
+  const e=namedEnv(),a=e.store(),id=namedId(1);
+  await a.save(id,null,project("RR"));
+  const raw=e.values.get(nativeProjectsKey);
+  await assert.rejects(createNativeProjectStore(()=>e.storage,null).remove(id,1),/unavailable/);
+  e.storage.setItem=()=>{throw Error("quota")};
+  await assert.rejects(a.remove(id,1),/quota/);assert.equal(e.values.get(nativeProjectsKey),raw);
+  e.values.set(nativeProjectsKey,"{}");
+  await assert.rejects(a.remove(id,1),/Invalid project archive/);
+  assert.equal(e.values.get(nativeProjectsKey),"{}");
+});
