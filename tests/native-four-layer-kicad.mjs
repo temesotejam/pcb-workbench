@@ -279,6 +279,30 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",ROOT/"dist")) as se
           assert.equal(plotReport.stackParity.copper[side+".Cu"].padFlashes,2);
           assert.equal(plotReport.stackParity.paste[side+".Paste"].padFlashes,2);
         }
+        // Review tables must bind to the exact FILLED board, not its unfilled projection.
+        const assemblyArgs=["scripts/detached-assembly-audit.mjs","--zoned",combined];
+        const assembly=JSON.parse(execFileSync("node",assemblyArgs,{encoding:"utf8",timeout:100000}));
+        assert.equal(assembly.format,"pcbwb-detached-zoned-review-anchor-audit");
+        assert.equal(assembly.anchorParity,true);
+        assert.equal(assembly.modelAngleParity,true);
+        assert.equal(assembly.reviewPartsPlacementParity,true);
+        assert.equal(assembly.boardSha256,evidence.filledBoardSha256);
+        assert.equal(assembly.revisionSha256,evidence.inputs["model.json"]);
+        assert.equal(assembly.zoneModelReviewSha256,createHash("sha256").update(readFileSync(join(combined,"zone-model-review.json"))).digest("hex"));
+        for(const key of ["orderReady","assemblyVerified","centroidVerified","rotationVerified","sourceModelParityVerified"])
+          assert.equal(assembly[key],false);
+        assert.equal(assembly.placements.length,zoned.components.length);
+        for(const row of assembly.placements){
+          const c=zoned.components.find(c=>c.ref===row.ref);
+          assert.equal(row.side,c.pcb.side==="bottom"?"Bottom":"Top");
+          assert.equal(row.modelRotationDeg,c.pcb.rotation);
+        }
+        assert.throws(()=>detachedAssemblyReviewTables(zoned,catalog,evidence.inputs["model.json"]),/zone-free/);
+        const filledPath=join(zonePack,"filled-4layer.kicad_pcb"),filledOriginal=readFileSync(filledPath);
+        try{
+          writeFileSync(filledPath,readFileSync(join(target,"unfilled-4layer.kicad_pcb")));
+          assert.throws(()=>execFileSync("node",assemblyArgs,{stdio:"pipe",timeout:100000}),/hash mismatch/);
+        }finally{writeFileSync(filledPath,filledOriginal)}
         assert.throws(()=>execFileSync("python3",plotArgs,{stdio:"pipe",timeout:60000}));
         // Replacing filled board with original must fail rather than silently export no zones.
         const noFillPack=join(dir,label+"-detached-unfilled-pack");

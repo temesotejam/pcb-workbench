@@ -16,6 +16,13 @@ export function detachedAssemblyReviewTables(project,catalog,revision){
     throw Error("Detached assembly review requires zone-free four-layer model");
   return reviewTables(project,catalog,revision,true);
 }
+// Explicit zoned candidate; no change to the ordinary detached table gate.
+export function detachedZonedAssemblyReviewTables(project,catalog,revision){
+  if(project?.schemaVersion!==2||project.board?.copperLayerCount!==4||
+     !Array.isArray(project.zones)||!project.zones.length||project.zones.length>16)
+    throw Error("Detached zoned assembly review requires 1–16 zones");
+  return reviewTables(project,catalog,revision,true);
+}
 function reviewTables(project,catalog,revision,allowBottom){
   if(!/^[0-9a-f]{64}$/.test(revision)||!Array.isArray(project?.components)||
      !project.components.length||project.components.length>100||!Array.isArray(catalog?.parts))
