@@ -1,3 +1,9 @@
+### Named project backup and guarded removal (2026-12-08 JST)
+
+- PR #197 head a2af526 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47844832825), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47844832924) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47844832930); squash merged at 4e33f69.
+- Candidate: export the selected stored v2 JSON revision (not unsaved canvas) with UUID/revision filename. Explicit confirmation and a backup request for the exact latest revision in the current tab are required for deletion; the store rechecks revision under the existing exclusive lock. A stale backup cannot delete a newer record; stale writers cannot overwrite a deleted record. Deleting the active record keeps the current editable canvas and marks it unsaved. Recovery via existing validated JSON load and new named copy (fresh UUID); no automatic trash, no guarantee the browser download was actually saved, so confirmation instructs the user to verify it. Shared v2 draft and ordinary v1 slots untouched. No schema or dependency change.
+- Fetched committed storage and tests: 9/9 isolated V8 cases, 154 assertions using mock storage/locks/encoder and assertion adapter; adapted editor syntax parsed. Added real Chromium regression for backup, stale removal refusal, active canvas retention and zoned JSON recovery; actual CI pending. No user design modified, no fabrication gate changes or orders. Next: CI, ordinary editor integration and schematic wire geometry; hosted manufacturing and JLCPCB assembly qualification still outstanding.
+
 ### Named native four-layer projects (2026-12-07 JST)
 
 - PR #196 head d782fff passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47832447141) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47832447116); squash merged at 00bb178.

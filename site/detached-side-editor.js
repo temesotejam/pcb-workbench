@@ -99,7 +99,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   const draft=createNativeDraftStore(()=>doc.defaultView.localStorage,doc.defaultView.navigator.locks);
   let observed, ownsDraft=false;
   const named=createNativeProjectStore(()=>doc.defaultView.localStorage,doc.defaultView.navigator.locks);
-  let activeNamed=null, projectGeneration=0, namedBusy=false;
+  let activeNamed=null, projectGeneration=0, namedBusy=false, namedBackup=null;
   const draftSay=s=>{$("draft-status").textContent=s};
   try{observed=draft.read()}catch{/* JSON export remains available */}
   draft.begin(observed);
@@ -290,7 +290,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   function refreshNamed(){
     const entries=named.read();
     select("named-list",entries.map(e=>[e.id,e.project.name+" / "+e.id.slice(0,8)+" / r"+e.revision]));
-    $("named-open").disabled=namedBusy||!entries.length;
+    $("named-open").disabled=$("named-backup").disabled=$("named-delete").disabled=namedBusy||!entries.length;
     syncNamedTarget();
     $("named-copy").disabled=namedBusy;
     $("named-refresh").disabled=namedBusy;
@@ -315,7 +315,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     const base=project,revision=epoch,generation=projectGeneration;
     namedBusy=true;
     try{
-      $("named-open").disabled=$("named-update").disabled=$("named-copy").disabled=$("named-refresh").disabled=true;
+      $("named-open").disabled=$("named-update").disabled=$("named-copy").disabled=$("named-refresh").disabled=$("named-backup").disabled=$("named-delete").disabled=true;
       detachedSideGeometry(base,catalog,footprints);
       const target=copy?{id:doc.defaultView.crypto.randomUUID(),revision:null}:activeNamed;
       const saved=await named.save(target.id,target.revision,base);
@@ -328,6 +328,40 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     }catch(e){namedSay("プロジェクト未保存: "+e.message+"。再度開くかコピー/JSON保存してください。")}
     finally{namedBusy=false;namedRefresh()}
   }
+  // Export the stored revision, not the possibly unsaved canvas.
+  $("named-backup").onclick=()=>{
+    if(namedBusy)return;
+    try{
+      namedBackup=null;
+      const entry=named.read().find(e=>e.id===$("named-list").value);
+      if(!entry)throw Error("プロジェクトがありません。一覧を更新してください");
+      const blob=new Blob([JSON.stringify(entry.project,null,2)+"\n"],{type:"application/json"});
+      const url=URL.createObjectURL(blob),a=doc.createElement("a");
+      a.href=url;a.download="pcbwb-"+entry.id+"-r"+entry.revision+".json";
+      try{a.click()}finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}
+      namedBackup={id:entry.id,revision:entry.revision};
+      namedSay("バックアップのダウンロードを開始しました: "+entry.project.name+" / r"+entry.revision+"。保存完了を確認してください。");
+    }catch(e){namedSay("バックアップ不可: "+e.message)}
+  };
+  $("named-delete").onclick=async()=>{
+    if(namedBusy)return;
+    try{
+      const entry=named.read().find(e=>e.id===$("named-list").value);
+      if(!entry||!namedBackup||namedBackup.id!==entry.id||namedBackup.revision!==entry.revision)
+        throw Error("対象の最新保存版を先にバックアップしてください");
+      if(!doc.defaultView.confirm(entry.project.name+" / r"+entry.revision+" を削除しますか？ JSONの保存完了を確認してください。開いている設計は残ります。"))return;
+      namedBusy=true;
+      refreshNamed();
+      await named.remove(entry.id,entry.revision);
+      namedBackup=null;
+      if(activeNamed?.id===entry.id){
+        activeNamed=null;dirty=true;
+        say("開いている設計は保持しました。新規保存してください（未保存）");
+      }
+      namedSay("プロジェクト削除済み: "+entry.project.name+"。JSON読込から新規保存で復元できます。");
+    }catch(e){namedSay("プロジェクト未削除: "+e.message)}
+    finally{namedBusy=false;namedRefresh()}
+  };
   $("named-copy").onclick=()=>saveNamed(true);
   $("named-update").onclick=()=>saveNamed(false);
   $("save").onclick=()=>act(()=>{
