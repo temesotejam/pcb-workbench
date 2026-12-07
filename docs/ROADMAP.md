@@ -1,3 +1,8 @@
+### Explicit migration from ordinary design to detached four-layer editor (2026-12-07 JST)
+
+- PR #191 head b8dee99 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47782397398) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47782397390); squash merged ab0cea5. No separate manufacturing run for this browser-only change.
+- Add explicit schema-v1 copy operation in the detached editor and link from the normal editor. Reuse native upgrade and geometry validation; preserve source placements, logical nets, outer copper, via sizes and zone outlines; no auto-upgrade or source/storage overwrite. Reject non-plain workspace, unregistered/unsupported pads and nonempty silk. No new dependency or relaxed manufacturing gate. RR/RC model and Chromium migration regressions added, CI pending. Next: verify tests, support explicit legacy layer-map import with snapshot parity, then converge schematic editing and detached PCB editing. No deployment, user data edits or orders.
+
 ### Detached browser zoned review download (2026-12-07 JST)
 
 - PR #190 corrected head 0b32314 passed [build](https://github.com/temesotejam/pcb-workbench/actions/runs/47773567746), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47773567700) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47773567694); squash merged 136c070. The previous HTTP 422 no longer reproduces in the real RR/RC CI; the initial rejection body was not recorded, so the exact original cause is not established.
