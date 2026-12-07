@@ -9,6 +9,7 @@ import {validateProject,validateDetachedSideProject,applyDetachedSideEdit,applyD
 import {inspectNativeRouteCandidate,inspectDetachedRouteCandidate} from "../site/native-route-candidate.js";
 import {upgradeFourLayerProject,editFourLayerProject} from "../site/native-four-layer.js";
 import {serializeSideAwareReferenceBoard,serializeReferenceBoard,referenceReviewRules} from "../site/reference-review-board.js";
+import {inspectDetachedZonePreview} from "../site/detached-zone-preview.js";
 import {detachedAssemblyReviewTables} from "../site/assembly-review.js";
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const catalog=read("dist/catalog.json"),fp="dist/footprint-preview.json";
@@ -193,6 +194,23 @@ print(json.dumps(results))
           assert.equal(createHash("sha256").update(readFileSync(join(target,name))).digest("hex"),digest);
         assert.equal(createHash("sha256").update(readFileSync(join(target,"reference-4layer.kicad_pcb"))).digest("hex"),result.filledBoardSha256);
         assert.deepEqual(read(join(target,"zone-provenance.json")),result);
+        const previewArgs=["-m","scripts.detached_zone_preview",target];
+        const preview=JSON.parse(execFileSync("python3",previewArgs,{encoding:"utf8",timeout:60000,maxBuffer:5*1024*1024}));
+        const rows=await inspectDetachedZonePreview(preview,zoned,catalog,read(fp));
+        assert.equal(rows.length,4);
+        assert.equal(preview.filledBoardSha256,result.filledBoardSha256);
+        for(const row of rows){
+          const z=result.zoneParity.find(z=>z.id===row.id);
+          assert.equal(row.contours.length,z.filledPolygons);
+          const area=ps=>Math.abs(ps.reduce((n,[x,y],i)=>{const [u,v]=ps[(i+1)%ps.length];return n+x*v-y*u},0))/2;
+          assert.ok(Math.abs(row.contours.reduce((n,ps)=>n+area(ps),0)-z.polygonAreaMm2)<1e-4);
+        }
+        await assert.rejects(inspectDetachedZonePreview(preview,{...zoned,name:"stale"},catalog,read(fp)),/リビジョン/);
+        const drcPath=join(target,"drc.json"),drcOriginal=readFileSync(drcPath);
+        try{
+          writeFileSync(drcPath,Buffer.concat([drcOriginal,Buffer.from(" ")]));
+          assert.throws(()=>execFileSync("python3",previewArgs,{stdio:"pipe",timeout:60000}));
+        }finally{writeFileSync(drcPath,drcOriginal)}
         // Plot the actual filled board, retaining the original for exact pad/track/drill parity.
         const plotArgs=["-m","scripts.detached_review_plot","--filled",
           join(target,"reference-4layer.kicad_pcb"),join(target,"unfilled-4layer.kicad_pcb"),
