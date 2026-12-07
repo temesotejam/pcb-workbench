@@ -666,7 +666,18 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("route").onclick=()=>act(()=>{edit(routeEdit());$("waypoints").value="";$("gesture").value="none";svg.dataset.dragMode="false";drawRoutePreview()});
   $("delete-route").onclick=()=>act(()=>edit({type:"remove-route",id:$("routes").value}));
   doc.defaultView.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
-  install(blank(),false);namedRefresh();$("controls").hidden=false;
+  install(blank(),false);namedRefresh();
+  // A directory link only selects a saved ID; it never loads or saves a design.
+  const fragment=doc.defaultView.location.hash;
+  if(fragment.startsWith("#project=")){
+    const id=fragment.slice("#project=".length),list=$("named-list");
+    if(Array.from(list.options).some(option=>option.value===id)){
+      list.value=id;namedSay("一覧から対象を選択しました。開くボタンで編集を開始してください。");
+    }else{
+      list.selectedIndex=-1;namedSay("指定された保存版がありません。一覧を更新し対象を選択してください。");
+    }
+  }
+  $("controls").hidden=false;
 }
 if(typeof document!=="undefined"){
   const load=async path=>{const r=await fetch(path);if(!r.ok)throw Error(path+" HTTP "+r.status);return r.json()};
