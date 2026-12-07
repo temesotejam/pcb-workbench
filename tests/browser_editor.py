@@ -1557,6 +1557,37 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             expect(side_page.locator("#side-controls")).to_be_visible()
             def side(id):
                 return side_page.locator("#side-" + id)
+            # Explicit schema-v1 migration never changes the normal editor storage.
+            for lcsc, ref in [("C17414", "R2"), ("C14663", "C1")]:
+                legacy = {"schemaVersion":1,"name":"Migration test","board":{"width":20,"height":15},
+                          "components":[{"ref":r,"lcsc":part,"schematic":{"x":x,"y":0,"rotation":0},
+                                         "pcb":{"x":x,"y":0,"rotation":0}}
+                                        for r,part,x in [("R1","C17414",-4),(ref,lcsc,4)]],
+                          "nets":[{"name":"N","pins":[{"ref":r,"pin":"1"} for r in ["R1",ref]]}],
+                          "routes":[{"id":"T1","net":"N","layer":"top","width":.25,
+                                     "from":{"ref":"R1","pin":"1"},"to":{"ref":ref,"pin":"1"},
+                                     "waypoints":[{"x":-2,"y":0,"via":{"diameter":.8,"drill":.4}},
+                                                  {"x":2,"y":0,"via":{"diameter":.8,"drill":.4}}]}]}
+                side("file").set_input_files({"name":"legacy.json","mimeType":"application/json","buffer":json.dumps(legacy).encode()})
+                side("load").click()
+                expect(side("status")).to_contain_text("拒否")
+                side("migrate").click()
+                expect(side("status")).to_contain_text("4層に変換")
+                expect(side("undo")).to_be_disabled()
+                with side_page.expect_download() as migrated_download:
+                    side("save").click()
+                migrated = json.loads(Path(migrated_download.value.path()).read_text())
+                assert migrated["schemaVersion"] == 2 and migrated["board"]["copperLayerCount"] == 4
+                assert migrated["components"] == legacy["components"] and migrated["nets"] == legacy["nets"]
+                assert [w["via"]["toLayer"] for w in migrated["routes"][0]["waypoints"]] == ["bottom","top"]
+                bad = dict(legacy, orderReady=True)
+                side("file").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
+                side("migrate").click()
+                expect(side("status")).to_contain_text("拒否")
+                with side_page.expect_download() as unchanged_download:
+                    side("save").click()
+                assert json.loads(Path(unchanged_download.value.path()).read_text()) == migrated
+                assert saved() == legacy_saved
             def drag_pad(pad, dx, dy, *, preview=True, cancel=False):
                 pad.scroll_into_view_if_needed()
                 points = pad.evaluate("""(el, d) => {
