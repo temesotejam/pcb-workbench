@@ -1,3 +1,9 @@
+### Shared graphical schematic in detached four-layer editor (2026-12-07 JST)
+
+- PR #193 head 0312595 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47802170258) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47802170446); squash merged 89f97af. No separate manufacturing workflow run for that browser-only change.
+- Reuse the ordinary SVG schematic editor, symbols, pin anchors, drag and keyboard controls in the detached editor. All edits go through its existing immutable side-aware edit/history and revision invalidation; graphical schematic placement updates the numeric selection without changing PCB placement. Pin pairs connect through the shared net edit; no silent net merge. Dashed links are logical relationships, not explicit wire geometry or ERC. No dependencies, storage changes, manufacturing approval or orders.
+- 20/20 isolated checks on fetched branch code (shared renderer, model, exact new adapter, mock DOM; RR and RC with existing mixed-side route) passed. Added Chromium regression for both migrated fixtures: keyboard movement/rotation, pin connect/cancel, routed-part schematic drag, saved snapshot parity, undo and ordinary editor storage preservation. Actual Chromium CI pending. Local git DNS unavailable; Bun/KiCad absent. Next verify CI, then explicit old four-layer map import with geometry parity and common project storage; full schematic wires, broader part coverage and hosted deployment remain open.
+
 ### Detached logical net editing and schematic coordinates (2026-12-07 JST)
 
 - PR #192 head 14e6dc9 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47792874172), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47792874120), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47792874103); squash merged 6167d1a.

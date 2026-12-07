@@ -1,4 +1,5 @@
 import {createProject,designPartSpec,canDraftRoute,validateDetachedSideProject,applyDetachedSideEdit,applyDetachedSideTransaction} from "./project-model.js";
+import {attachGraphicEditor} from "./editor-graphics.js";
 import {upgradeFourLayerProject} from "./native-four-layer.js";
 import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
 import {routeCopper,routeEndpoint,appendRouteWaypoint,parseNativeWaypoints,formatNativeWaypoints} from "./route-geometry.js";
@@ -150,6 +151,11 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   function zoneEdit(type){
     return {type,id:$("zones").value,net:$("zone-net").value,layer:$("zone-layer").value,clearance:$("zone-clearance").valueAsNumber,bounds:{xMin:$("zone-xmin").valueAsNumber,yMin:$("zone-ymin").valueAsNumber,xMax:$("zone-xmax").valueAsNumber,yMax:$("zone-ymax").valueAsNumber}};
   }
+  // Reuse the ordinary schematic renderer; every edit still passes through the side-aware model and history.
+  const renderSchematic=attachGraphicEditor($("schematic"),"schematic",e=>act(()=>{
+    edit(e);
+    if(e.type==="place"){$("ref").value=e.ref;syncPlacement()}
+  }),say);
   function render(g){
     $("name").value=project.name;$("width").value=project.board.width;$("height").value=project.board.height;
     select("ref",project.components.map(c=>[c.ref,c.ref+" / "+(c.pcb.side??"top")]));
@@ -169,7 +175,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     $("connect").disabled=$("route").disabled=pins.length<2;
     $("nets").textContent=project.nets.map(n=>n.name+": "+n.pins.map(p=>p.ref+":"+p.pin).join(", ")).join(" | ");
     $("undo").disabled=!history.past.length;$("redo").disabled=!history.future.length;
-    syncPlacement();draw(g);
+    syncPlacement();draw(g);renderSchematic(project,catalog,footprints);
   }
   function install(next,changed,{resetRouteDraft=false,nextHistory=null}={}){
     const g=detachedSideGeometry(next,catalog,footprints);
