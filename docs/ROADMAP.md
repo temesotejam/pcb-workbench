@@ -1,3 +1,10 @@
+### Detached hosted copper fill preview (2026-12-07 JST)
+
+- PR #187 head a86b366 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47743917607), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47743917512), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47743917525); squash merged 392cc7f.
+- New explicit same-origin GET/HEAD/POST /api/detached-zone-preview in the existing protected single-user service. POST accepts a schema-v2 four-layer model with 1–16 zones, uses fixed server catalog/footprint snapshots and private temporary directory, calls the existing validated KiCad fill and preview audit in separate bounded subprocess stages, checks model identity and four snapshot hashes, and returns only bounded display JSON. Existing auth/origin, request-size, one-job lock and review-only gates remain unchanged. No production approval, public deployment or order.
+- Detached editor button now probes capability, submits the current model, streams at most 4 MiB and validates all snapshot hashes/zone geometry through the existing browser module. Project edits, undo/redo, file selection and explicit clear invalidate pending results; manual import remains. No automatic ZIP export for zoned models. Static GitHub Pages alone cannot run KiCad.
+- Added mocked-stage unit tests, RR/RC real HTTP-to-KiCad-to-browser-validator regressions and synthetic Chromium success/stale/capability tests. Local git DNS unavailable; Bun/KiCad absent; full CI pending. Next: verify CI and fix failures, then integrate the existing filled Gerber and assembly audit into an explicit zoned review ZIP endpoint; continue editor unification and deployment separately. No new dependencies or existing user design changes.
+
 ### Detached imported filled copper display (2026-12-07 JST)
 
 - PR #186 head 314e11b passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47736838549), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47736838593), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47736838527); squash merged 19a7309.
