@@ -2169,6 +2169,48 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             expect(second.locator("#side-undo")).to_be_disabled()
             second.locator("#side-new").click()
             expect(second.locator("#side-named-update")).to_be_disabled()
+            # Back up the saved revision (not the unsaved canvas); a stale backup cannot delete.
+            first.locator("#side-named-refresh").click()
+            first.locator("#side-named-list").select_option(b_id)
+            first.locator("#side-named-delete").click()
+            expect(first.locator("#side-named-status")).to_contain_text("未削除")
+            with first.expect_download() as backup_download:
+                first.locator("#side-named-backup").click()
+            backup = backup_download.value.path().read_bytes()
+            assert json.loads(backup)["name"] == "Named B winner"
+            second.locator("#side-named-refresh").click()
+            second.locator("#side-named-list").select_option(b_id)
+            second.locator("#side-named-open").click()
+            second.locator("#side-name").fill("Named B latest")
+            second.locator("#side-properties").click()
+            second.locator("#side-named-update").click()
+            expect(second.locator("#side-named-status")).to_contain_text("保存済み")
+            first.locator("#side-named-list").select_option(b_id)
+            first.locator("#side-named-delete").click()
+            expect(first.locator("#side-named-status")).to_contain_text("未削除")
+            first.locator("#side-named-list").select_option(b_id)
+            with first.expect_download() as latest_download:
+                first.locator("#side-named-backup").click()
+            latest = latest_download.value.path().read_bytes()
+            assert json.loads(latest)["name"] == "Named B latest"
+            first.locator("#side-named-delete").click()
+            expect(first.locator("#side-named-status")).to_contain_text("削除済み")
+            expect(first.locator("#side-name")).to_have_value("Named B winner")
+            expect(first.locator("#side-named-update")).to_be_disabled()
+            assert [e["id"] for e in page.evaluate("(k) => JSON.parse(localStorage.getItem(k)).entries", named_key)] == [a_id]
+            second.locator("#side-named-update").click()
+            expect(second.locator("#side-named-status")).to_contain_text("未保存")
+            first.locator("#side-file").set_input_files({"name":"backup.json","mimeType":"application/json","buffer":latest})
+            first.locator("#side-load").click()
+            expect(first.locator("#side-name")).to_have_value("Named B latest")
+            expect(first.locator("#side-pcb").locator("[data-zone]")).to_have_count(4)
+            first.locator("#side-named-copy").click()
+            expect(first.locator("#side-named-status")).to_contain_text("保存済み")
+            entries = page.evaluate("(k) => JSON.parse(localStorage.getItem(k)).entries", named_key)
+            assert len(entries) == 2 and b_id not in [e["id"] for e in entries]
+            assert next(e["project"] for e in entries if e["id"] != a_id) == json.loads(latest)
+            assert page.evaluate("(k) => JSON.parse(localStorage.getItem(k)).name", draft_key) == "Restored revision"
+            assert saved() == legacy_saved
             first.close()
             second.close()
             assert not errors, errors
