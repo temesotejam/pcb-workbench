@@ -239,5 +239,7 @@ for(const other of ["C1","C2"])for(const v2 of [false,true])test("explicit pin n
   const invalid=JSON.parse(JSON.stringify(q));
   invalid.nets[0].schematicLabels.push(a);
   assert.throws(()=>apply(invalid,{type:"rename",name:"test"}),/label/);
+  invalid.nets[0].schematicLabels=[{ref:[a.ref],pin:a.pin}];
+  assert.throws(()=>apply(invalid,{type:"rename",name:"test"}),/label/);
   if(!v2)assert.deepEqual(exportLogicalNetlist(q,catalog),exportLogicalNetlist(apply(apply(q,{type:"remove-schematic-label",...a}),{type:"remove-schematic-label",...b}),catalog));
 });
