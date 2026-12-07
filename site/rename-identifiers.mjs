@@ -10,6 +10,7 @@ export function renameComponentReference(p,ref,newRef){
   for(const n of p.nets)for(const pin of n.pins)if(pin.ref===ref)pin.ref=newRef;
   for(const route of p.routes??[])for(const pin of [route.from,route.to])if(pin.ref===ref)pin.ref=newRef;
   for(const n of p.nets)for(const wire of n.schematicWires??[])for(const pin of [wire.from,wire.to])if(pin.ref===ref)pin.ref=newRef;
+  for(const n of p.nets)for(const pin of n.schematicLabels??[])if(pin.ref===ref)pin.ref=newRef;
 }
 
 export function renameNet(p,name,newName){
