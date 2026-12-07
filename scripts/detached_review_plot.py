@@ -18,7 +18,7 @@ from .silkscreen_audit import audit_silkscreen
 PLOT_LAYERS = (*ALL_LAYERS, "Edge.Cuts", "F.SilkS", "B.SilkS")
 
 
-def plot_detached(board, rules, output):
+def plot_detached(board, rules, output, *, filled_board=None):
     board, rules, output = map(Path, (board, rules, output))
     if output.exists() or output.is_symlink():
         raise ValueError("Refusing existing detached review output")
@@ -26,6 +26,12 @@ def plot_detached(board, rules, output):
            for p in (board, rules)):
         raise ValueError("Invalid detached board or rules input")
     before = {"board": sha(board), "rules": sha(rules)}
+    if filled_board is not None:
+        filled_board = Path(filled_board)
+        if (not filled_board.is_file() or filled_board.is_symlink()
+                or not 0 < filled_board.stat().st_size <= 4*1024*1024):
+            raise ValueError("Invalid detached filled board input")
+        before["filledBoard"] = sha(filled_board)
     with TemporaryDirectory(prefix=".detached-review-", dir=output.parent) as temp:
         root = Path(temp)
         work, stage = root / "work", root / "review"
@@ -42,6 +48,13 @@ def plot_detached(board, rules, output):
             raise ValueError("Native reference board required")
         if any(line.strip().startswith("(zone ") for line in source.splitlines()):
             raise ValueError("Detached zone fill not supported")
+        filled = None
+        if filled_board is not None:
+            shutil.copyfile(filled_board, copied)
+            if sha(copied) != before["filledBoard"]:
+                raise ValueError("Detached filled input changed during copy")
+            filled = copied.read_text(encoding="utf8")
+            shutil.copyfile(copied, stage / "filled-4layer.kicad_pcb")
         drc = stage / "drc.json"
         plots = stage / "plots"
         plots.mkdir()
@@ -69,12 +82,14 @@ def plot_detached(board, rules, output):
             return (plots / layers[layer]["file"]).read_text(encoding="ascii")
         stack = audit_full_stack(source, {layer: read(layer) for layer in ALL_LAYERS},
                                  drills[0].read_text(encoding="ascii") if drills else None,
-                                 via_policy="tented")
+                                 via_policy="tented", filled_board=filled)
         outline = audit_rectangular_outline(source, read("Edge.Cuts"))
         silk = {side: audit_silkscreen(source, read(layer), side=side, detached_outer=True)
                 for side, layer in (("Top", "F.SilkS"), ("Bot", "B.SilkS"))}
-        if (sha(copied) != before["board"] or sha(copied_rules) != before["rules"]
-                or sha(board) != before["board"] or sha(rules) != before["rules"]):
+        if (sha(copied) != before.get("filledBoard", before["board"]) or sha(copied_rules) != before["rules"]
+                or sha(board) != before["board"] or sha(rules) != before["rules"]
+                or (filled_board is not None and (sha(filled_board) != before["filledBoard"]
+                    or sha(stage / "filled-4layer.kicad_pcb") != before["filledBoard"]))):
             raise ValueError("Detached inputs changed during plotting")
         files = {p.name: sha(p) for p in paths}
         if any(files[value["file"]] != value["sha256"] for value in layers.values()):
@@ -86,6 +101,10 @@ def plot_detached(board, rules, output):
                   "silkscreenParity": silk, "independentDrcExecuted": True,
                   "sourceModelParityVerified": False, "assemblyVerified": False,
                   "stackupQualified": False, "orderReady": False}
+        if filled_board is not None:
+            report.update({"format": "pcbwb-detached-filled-four-layer-review",
+                           "scope": "serialized PCB geometry, filled copper contour and independent PCB DRC review only",
+                           "filledBoardSha256": before["filledBoard"]})
         (stage / "manifest.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")
         (stage / "DO_NOT_ORDER.txt").write_text(
             "REVIEW ONLY. No schematic parity, stackup, process, assembly or order approval.\n",
@@ -97,6 +116,10 @@ def plot_detached(board, rules, output):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        sys.exit("Usage: python3 -m scripts.detached_review_plot BOARD RULES NEW_DIRECTORY")
-    print(json.dumps(plot_detached(*sys.argv[1:]), indent=2))
+    args = sys.argv[1:]
+    if len(args) == 5 and args[0] == "--filled":
+        print(json.dumps(plot_detached(*args[2:], filled_board=args[1]), indent=2))
+    elif len(args) == 3:
+        print(json.dumps(plot_detached(*args), indent=2))
+    else:
+        sys.exit("Usage: python3 -m scripts.detached_review_plot [--filled FILLED_BOARD] BOARD RULES NEW_DIRECTORY")
