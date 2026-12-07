@@ -23,6 +23,57 @@ def gerber_zip(entries):
 
 
 class ManufacturingServerTests(unittest.TestCase):
+
+    def test_detached_zone_preview_stages_and_identity(self):
+        from unittest.mock import patch
+        from scripts.manufacturing_server import detached_zone_preview
+        doc = {"schemaVersion":2, "board":{"copperLayerCount":4}, "zones":[{"id":"Z1"}]}
+        source = json.dumps(doc).encode()
+        snapshots = {"model.json":source, "catalog.json":b"{}", "footprints.json":b"{}",
+                     "reference-4layer.kicad_pcb":b"filled"}
+        keys = {"modelSha256":"model.json", "catalogSha256":"catalog.json",
+                "footprintsSha256":"footprints.json", "filledBoardSha256":"reference-4layer.kicad_pcb"}
+        preview = {"format":"pcbwb-detached-zone-preview","version":1,"orderReady":False,
+                   "zones":[{"id":"Z1"}], **{k:hashlib.sha256(snapshots[n]).hexdigest() for k,n in keys.items()}}
+        state = {"response":preview, "stage1":0, "stage2":0}
+        def run(command, cwd, env, stdout=None):
+            self.assertNotIn("PCBWB_HOSTED_PASSWORD", env)
+            if command[0] == "node":
+                self.assertTrue(command[1].endswith("/scripts/detached-zone-fill.mjs"))
+                self.assertEqual(Path(command[-3]).read_bytes(),source)
+                fill = Path(command[-1])
+                if state["stage1"]:
+                    return 1
+                fill.mkdir()
+                for name,data in snapshots.items():
+                    (fill/name).write_bytes(data)
+            else:
+                self.assertEqual(command[1:3],["-m","scripts.detached_zone_preview"])
+                if state["stage2"]:
+                    return 1
+                stdout.write(json.dumps(state["response"]).encode())
+            return 0
+        with patch("scripts.manufacturing_server.run_stage",side_effect=run) as stage:
+            self.assertEqual(json.loads(detached_zone_preview(source)),preview)
+            self.assertEqual(stage.call_count,2)
+            for bad in ([],{},dict(doc,zones=[]),dict(doc,zones=[{}]*17),
+                        dict(doc,schemaVersion=True),dict(doc,board={"copperLayerCount":2})):
+                stage.reset_mock()
+                with self.assertRaises(Rejected):
+                    detached_zone_preview(json.dumps(bad).encode())
+                stage.assert_not_called()
+            for bad in ([],dict(preview,orderReady=True),dict(preview,zones=[]),
+                        dict(preview,modelSha256="0"*64),dict(preview,filledBoardSha256="0"*64)):
+                state["response"]=bad
+                with self.assertRaises(Rejected):
+                    detached_zone_preview(source)
+            state["response"]=preview
+            for key in ("stage1","stage2"):
+                state[key]=1
+                with self.assertRaises(Rejected):
+                    detached_zone_preview(source)
+                state[key]=0
+
     def test_accepts_protel_and_standard(self):
         for top, edge in [('board.gtl','board.gko'), ('board-F_Cu.gbr','board-Edge_Cuts.gbr')]:
             with self.subTest(top=top):

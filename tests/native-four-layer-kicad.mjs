@@ -199,6 +199,53 @@ print(json.dumps(results))
         const rows=await inspectDetachedZonePreview(preview,zoned,catalog,read(fp));
         assert.equal(rows.length,4);
         assert.equal(preview.filledBoardSha256,result.filledBoardSha256);
+        // Fresh real HTTP fill (not the saved CLI output); validate with the actual browser module.
+        const hosted=JSON.parse(execFileSync("python3",["-c",`import json,sys,threading
+from pathlib import Path
+from http.server import HTTPServer
+from urllib.request import Request,urlopen
+from urllib.error import HTTPError
+from scripts.manufacturing_server import ROOT,DETACHED_ZONE_API,make_handler
+source=Path(sys.argv[1]).read_bytes()
+with HTTPServer(("127.0.0.1",0),make_handler("http://unused",ROOT/"dist")) as server:
+ origin="http://127.0.0.1:"+str(server.server_port)
+ server.RequestHandlerClass=make_handler(origin,ROOT/"dist")
+ thread=threading.Thread(target=server.serve_forever,daemon=True)
+ thread.start()
+ try:
+  endpoint=origin+DETACHED_ZONE_API
+  with urlopen(endpoint,timeout=5) as response:
+   assert json.load(response)=={"service":"pcbwb-detached-zone-preview-v1","orderReady":False,"copperLayers":4,"previewOnly":True}
+  with urlopen(Request(endpoint,method="HEAD"),timeout=5) as response:
+   assert response.read()==b""
+  def submit(body,request_origin=origin):
+   return urlopen(Request(endpoint,body,{"Origin":request_origin,"Content-Type":"application/json"}),timeout=380)
+  for body,request_origin,status in [(source,"https://foreign.invalid",403),(b"{}",origin,422),(json.dumps(dict(json.loads(source),zones=[])).encode(),origin,422)]:
+   try:
+    submit(body,request_origin).close()
+    raise AssertionError("Invalid fill request accepted")
+   except HTTPError as e:
+    assert e.code==status,(e.code,e.read())
+  with submit(source) as response:
+   assert response.headers["Content-Type"]=="application/json"
+   data=response.read(4*1024*1024+1)
+   assert len(data)<=4*1024*1024
+   print(data.decode())
+ finally:
+  server.shutdown()
+  thread.join()
+`,source],{encoding:"utf8",timeout:420000,maxBuffer:5*1024*1024}));
+        const hostedRows=await inspectDetachedZonePreview(hosted,zoned,catalog,read(fp));
+        assert.equal(hostedRows.length,rows.length);
+        for(const row of hostedRows){
+          const expected=rows.find(z=>z.id===row.id);
+          assert.ok(expected);
+          assert.equal(row.layer,expected.layer);
+          assert.equal(row.net,expected.net);
+          const area=ps=>Math.abs(ps.reduce((n,[x,y],i)=>{const [u,v]=ps[(i+1)%ps.length];return n+x*v-y*u},0))/2;
+          assert.ok(Math.abs(row.contours.reduce((n,ps)=>n+area(ps),0)-expected.contours.reduce((n,ps)=>n+area(ps),0))<1e-4);
+        }
+
         for(const row of rows){
           const z=result.zoneParity.find(z=>z.id===row.id);
           assert.equal(row.contours.length,z.filledPolygons);

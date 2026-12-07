@@ -1695,6 +1695,35 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                                {"id":z["id"],"net":z["net"],"layer":z["layer"],
                                 "contours":[[[0,0],[1,0],[1,1],[0,1]]]}
                                for z in json.loads(zone_file)["zones"]]}
+                # Mock only the HTTP transport; use actual browser validation/rendering.
+                fill_calls = []
+                fill_info = {"service":"pcbwb-detached-zone-preview-v1","orderReady":False,"copperLayers":4,"previewOnly":True}
+                def fill_response(route):
+                    if route.request.method == "GET":
+                        route.fulfill(json=fill_info)
+                    else:
+                        fill_calls.append(json.loads(route.request.post_data))
+                        route.fulfill(json=preview)
+                side_page.route("**/api/detached-zone-preview", fill_response)
+                side("fill-run").click()
+                expect(side("pcb").locator("[data-filled-zone]")).to_have_count(4)
+                expect(side("fill-status")).to_contain_text("サーバー充填形状")
+                assert fill_calls == [json.loads(zone_file)]
+                side("fill-clear").click()
+                expect(side("pcb").locator("[data-filled-zone]")).to_have_count(0)
+                # Reject incompatible service and stale preview without displaying copper.
+                fill_info["previewOnly"] = False
+                side("fill-run").click()
+                expect(side("fill-status")).to_contain_text("未対応")
+                assert len(fill_calls) == 1
+                fill_info["previewOnly"] = True
+                original_hash = preview["modelSha256"]
+                preview["modelSha256"] = "b"*64
+                side("fill-run").click()
+                expect(side("fill-status")).to_contain_text("リビジョン不一致")
+                expect(side("pcb").locator("[data-filled-zone]")).to_have_count(0)
+                preview["modelSha256"] = original_hash
+                side_page.unroute("**/api/detached-zone-preview", fill_response)
                 side("fill-file").set_input_files({"name":"preview.json","mimeType":"application/json","buffer":json.dumps(preview).encode()})
                 side("fill-load").click()
                 expect(side("pcb").locator("[data-filled-zone]")).to_have_count(4)
