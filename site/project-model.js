@@ -76,7 +76,7 @@ function validateProjectInternal(p,catalog,allowFourLayer,allowBottom){
     const members=new Set(n.pins.map(q=>q.ref+":"+q.pin)),seen=new Set();
     for(const label of n.schematicLabels){
       const key=label?.ref+":"+label?.pin;
-      check(isObject(label)&&members.has(key)&&!seen.has(key),"Schematic label must reference a unique member pin");
+      check(isObject(label)&&typeof label.ref==="string"&&typeof label.pin==="string"&&members.has(key)&&!seen.has(key),"Schematic label must reference a unique member pin");
       seen.add(key);check(++labelCount<=2000,"Schematic label limit");
     }
   }
