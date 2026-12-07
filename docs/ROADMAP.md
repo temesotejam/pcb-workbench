@@ -1,3 +1,9 @@
+### Detached one-run zone model review (2026-12-07 JST)
+
+- PR #185 head 085e566 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47730520950), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47730520966), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47730520938); squash merged 6c7d6fd.
+- Candidate: `node scripts/detached-zone-review.mjs CATALOG.json MODEL.json FOOTPRINTS.json NEW_DIRECTORY` performs validated model-to-fill-to-Gerber review in one private staging run. Retains fill/ and review/ subdirectories and zone-model-review.json linking exact input and evidence hashes, four-layer filled contour counts, 11 Gerber layer identities and actual plot hashes. Fails closed; no existing directory overwritten or partial final output after failure under normal exclusive local use. No new dependencies, no factory approval, no full source semantic parity, no external evidence authenticity claim.
+- Existing RR/RC real KiCad mixed-side regression now exercises the one-run entry point, checks all layers, exact hashes, no-zone refusal, overwrite refusal and unchanged source. CI pending. Local git DNS fails, Bun/KiCad absent. Next: verify CI, browser-facing preview of filled polygons with strict revision binding, then explicit hosted zoned export endpoint. Existing zone-free hosted export and autorouter gates unchanged. No orders.
+
 ### Detached filled Gerber review (2026-12-07 JST)
 
 - PR #184 passed [build](https://github.com/temesotejam/pcb-workbench/actions/runs/47723408611), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47723408699), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47723408567); squash merged 0f16607.

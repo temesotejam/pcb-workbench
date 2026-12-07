@@ -161,11 +161,27 @@ print(json.dumps(results))
         for(const layer of ["top","inner1","inner2","bottom"])
           zoned=applyDetachedSideEdit(zoned,{type:"add-zone",net:p.routes[0].net,layer,clearance:.3,
             bounds:{xMin:via.x-1.5,yMin:via.y-2,xMax:via.x+1.5,yMax:via.y+2}},catalog);
-        const source=join(dir,label+"-detached-zoned.json"),target=join(dir,label+"-detached-filled");
+        const source=join(dir,label+"-detached-zoned.json"),combined=join(dir,label+"-detached-zone-review");
+        const target=join(combined,"fill"),zonePack=join(combined,"review");
         const snapshot=JSON.stringify(zoned);
         writeFileSync(source,snapshot);
         const args=["scripts/detached-zone-fill.mjs","dist/catalog.json",source,fp,target];
-        const result=JSON.parse(execFileSync("node",args,{encoding:"utf8",timeout:200000}));
+        const combinedArgs=["scripts/detached-zone-review.mjs","dist/catalog.json",source,fp,combined];
+        const evidence=JSON.parse(execFileSync("node",combinedArgs,{encoding:"utf8",timeout:400000}));
+        assert.equal(evidence.format,"pcbwb-detached-zone-model-review");
+        assert.equal(evidence.orderReady,false);
+        assert.equal(evidence.assemblyVerified,false);
+        assert.equal(evidence.sourceModelParityVerified,false);
+        assert.equal(evidence.stackupQualified,false);
+        assert.equal(evidence.gerberVerified,true);
+        assert.deepEqual(read(join(combined,"zone-model-review.json")),evidence);
+        const result=read(join(target,"zone-provenance.json"));
+        assert.deepEqual(evidence.inputs,result.inputs);
+        assert.deepEqual(evidence.zoneParity,result.zoneParity);
+        assert.equal(evidence.filledBoardSha256,result.filledBoardSha256);
+        assert.equal(evidence.fillProvenanceSha256,createHash("sha256").update(readFileSync(join(target,"zone-provenance.json"))).digest("hex"));
+        assert.equal(evidence.reviewManifestSha256,createHash("sha256").update(readFileSync(join(zonePack,"manifest.json"))).digest("hex"));
+        assert.throws(()=>execFileSync("node",combinedArgs,{stdio:"pipe",timeout:60000}));
         assert.equal(result.format,"pcbwb-detached-zone-fill-review");
         assert.equal(result.orderReady,false);
         assert.equal(result.gerberVerified,false);
@@ -178,11 +194,10 @@ print(json.dumps(results))
         assert.equal(createHash("sha256").update(readFileSync(join(target,"reference-4layer.kicad_pcb"))).digest("hex"),result.filledBoardSha256);
         assert.deepEqual(read(join(target,"zone-provenance.json")),result);
         // Plot the actual filled board, retaining the original for exact pad/track/drill parity.
-        const zonePack=join(dir,label+"-detached-zone-pack");
         const plotArgs=["-m","scripts.detached_review_plot","--filled",
           join(target,"reference-4layer.kicad_pcb"),join(target,"unfilled-4layer.kicad_pcb"),
           join(target,"reference-4layer.kicad_dru"),zonePack];
-        const plotReport=JSON.parse(execFileSync("python3",plotArgs,{encoding:"utf8",timeout:180000}));
+        const plotReport=read(join(zonePack,"manifest.json"));
         assert.equal(plotReport.format,"pcbwb-detached-filled-four-layer-review");
         assert.equal(plotReport.filledBoardSha256,result.filledBoardSha256);
         assert.equal(plotReport.inputSha256.board,result.inputs["unfilled-4layer.kicad_pcb"]);
@@ -210,6 +225,10 @@ print(json.dumps(results))
         writeFileSync(blank,JSON.stringify(p));
         assert.throws(()=>execFileSync("node",[args[0],args[1],blank,fp,bad],{stdio:"pipe",timeout:60000}));
         assert.ok(!existsSync(bad));
+        assert.throws(()=>execFileSync("node",[combinedArgs[0],combinedArgs[1],blank,fp,bad],{stdio:"pipe",timeout:60000}));
+        assert.ok(!existsSync(bad));
+        assert.equal(readFileSync(source,"utf8"),snapshot);
+        assert.deepEqual(read(join(combined,"zone-model-review.json")),evidence);
         assert.throws(()=>serializeSideAwareReferenceBoard(zoned,parts),/zone-free/);
       }
       assert.equal(JSON.stringify(original),originalSnapshot);
