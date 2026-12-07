@@ -959,6 +959,32 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert saved()["nets"][0]["pins"] == [
                 {"ref": "R1", "pin": "2"}, {"ref": "R2", "pin": "1"}
             ]
+            # Explicit drawing geometry is independent of logical and PCB connectivity.
+            original_layout = saved()
+            sch.locator('[data-ref="R1"] [data-pin="2"]').click()
+            sch.scroll_into_view_if_needed()
+            for x, y in [(0, 7), (3, 7), (3, 5)]:
+                xy = sch.evaluate("(svg, xy) => { const p = new DOMPoint(...xy).matrixTransform(svg.getScreenCTM()); return [p.x,p.y]; }", [x, -y])
+                page.keyboard.down("Shift")
+                try:
+                    page.mouse.click(*xy)
+                finally:
+                    page.keyboard.up("Shift")
+            expect(sch.locator("[data-schematic-draft]")).to_have_count(1)
+            page.keyboard.press("Backspace")
+            sch.locator('[data-ref="R2"] [data-pin="1"]').click()
+            wire = sch.locator('[data-schematic-wire="W1"]')
+            expect(wire).to_have_count(1)
+            drawn = saved()
+            assert drawn["nets"][0]["schematicWires"][0]["waypoints"] == [{"x":0,"y":7},{"x":3,"y":7}]
+            assert drawn["components"] == original_layout["components"]
+            assert drawn["nets"][0]["pins"] == original_layout["nets"][0]["pins"]
+            page.reload()
+            expect(wire).to_have_count(1)
+            assert saved() == drawn
+            wire.press("Delete")
+            expect(wire).to_have_count(0)
+            assert saved() == original_layout
             pcb = page.locator("#pcb-view")
             ratlines = pcb.locator("[data-ratline]")
             expect(ratlines).to_have_count(1)
@@ -1680,6 +1706,34 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 with side_page.expect_download() as graphical_undo:
                     side("save").click()
                 assert json.loads(Path(graphical_undo.value.path()).read_text()) == logical
+                # Explicit wire geometry also persists in the same detached 4-layer model.
+                sch.locator('[data-ref="R1"] [data-pin="1"]').click()
+                sch.scroll_into_view_if_needed()
+                xy = sch.evaluate("(svg, xy) => { const p = new DOMPoint(...xy).matrixTransform(svg.getScreenCTM()); return [p.x,p.y]; }", [0, -7])
+                side_page.keyboard.down("Shift")
+                try:
+                    side_page.mouse.click(*xy)
+                finally:
+                    side_page.keyboard.up("Shift")
+                expect(sch.locator("[data-schematic-draft]")).to_have_count(1)
+                symbol.locator('[data-pin="1"]').click()
+                wire = sch.locator('[data-schematic-wire="W1"]')
+                expect(wire).to_have_count(1)
+                with side_page.expect_download() as wire_download:
+                    side("save").click()
+                drawn = json.loads(Path(wire_download.value.path()).read_text())
+                assert drawn["nets"][0]["schematicWires"][0]["waypoints"] == [{"x":0,"y":7}]
+                assert drawn["routes"] == logical["routes"]
+                assert drawn["components"] == logical["components"]
+                assert drawn["nets"][0]["pins"] == logical["nets"][0]["pins"]
+                wire.press("Delete")
+                expect(wire).to_have_count(0)
+                side("undo").click()
+                expect(wire).to_have_count(1)
+                side("undo").click()
+                with side_page.expect_download() as wire_undo:
+                    side("save").click()
+                assert json.loads(Path(wire_undo.value.path()).read_text()) == logical
                 # Pointer movement is an independent schematic edit, even on a routed part.
                 symbol.scroll_into_view_if_needed()
                 points = symbol.evaluate("""el => {

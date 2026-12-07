@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinPoint,schematicLinks} from "../site/editor-geometry.js";
-import {createProject,applyEdit} from "../site/project-model.js";
+import {createProject,applyEdit,applyDetachedSideEdit,validateDetachedSideProject,exportLogicalNetlist} from "../site/project-model.js";
 const catalog={parts:[{lcsc:"C1",kind:"resistor"},{lcsc:"C2",kind:"capacitor"}]};
 test("SVG y axis is reversed; drag snaps to half mm and preserves rotation",()=>{
  assert.deepEqual(modelToSvg({x:3,y:5}),{x:3,y:-5});
@@ -113,4 +113,23 @@ for(const other of ["C1","C2"])test("explicit schematic wire layout "+other+" ro
   const removed=applyEdit(q,{type:"remove-schematic-wire",id:"W1"},catalog);
   assert.deepEqual(removed.nets,[{name:"Net_1",pins:[a,b]}]);
   assert.deepEqual(schematicLinks(removed),[{name:"Net_1",from:a,to:b}]);
+});
+
+test("four-layer explicit schematic paths preserve routes and omit only layout from logical export",()=>{
+  let p=createProject();
+  for(const lcsc of ["C1","C2"])p=applyEdit(p,{type:"add-component",lcsc},catalog);
+  const a={ref:"R1",pin:"1"},b={ref:"C1",pin:"1"};
+  p=applyEdit(p,{type:"connect-pins",from:a,to:b},catalog);
+  const q=applyEdit(p,{type:"connect-pins",from:a,to:b,waypoints:[{x:0,y:9}]},catalog);
+  assert.deepEqual(exportLogicalNetlist(q,catalog),exportLogicalNetlist(p,catalog));
+  const v2={...p,schemaVersion:2,board:{...p.board,copperLayerCount:4}};
+  const routed=applyDetachedSideEdit(v2,{type:"add-route",from:a,to:b,width:.25,waypoints:[]},catalog);
+  const drawn=applyDetachedSideEdit(routed,{type:"connect-pins",from:a,to:b,waypoints:[{x:0,y:9}]},catalog);
+  assert.deepEqual(drawn.routes,routed.routes);
+  assert.deepEqual(drawn.components,routed.components);
+  assert.deepEqual(validateDetachedSideProject(JSON.parse(JSON.stringify(drawn)),catalog),drawn);
+  const bad=JSON.parse(JSON.stringify(drawn));
+  bad.nets[0].schematicWires[0].to.pin="2";
+  assert.throws(()=>validateDetachedSideProject(bad,catalog),/endpoints/);
+  assert.deepEqual(applyDetachedSideEdit(drawn,{type:"remove-schematic-wire",id:"W1"},catalog),routed);
 });

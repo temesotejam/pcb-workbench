@@ -94,6 +94,7 @@ function drawComponent(parent,c,p,view,netNames,footprint,catalog){
 export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null){
   let project,footprintData,drag=null,selected=null,draft=null,overlay=null,schematicDraft=null;
   let schematicPoints=[];
+  if(view==="schematic")svg.setAttribute("tabindex","0");
   const polyPoints=(a,waypoints,b)=>[a,...waypoints.map(modelToSvg),...(b?[b]:[])].map(p=>p.x+","+p.y).join(" ");
   function drawSchematicDraft(){
     schematicDraft?.remove();schematicDraft=null;
