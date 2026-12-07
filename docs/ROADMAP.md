@@ -1,3 +1,8 @@
+### Detached logical net editing and schematic coordinates (2026-12-07 JST)
+
+- PR #192 head 14e6dc9 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47792874172), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47792874120), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47792874103); squash merged 6167d1a.
+- Expose existing immutable side-aware model edits in the detached browser: create/rename/delete/explicitly merge nets, assign/unassign pins, and edit independent schematic coordinates. Existing route and zone references follow rename/merge; invalid dangling edits rejected. Same history and revision invalidation as PCB edits. No graphical schematic drawing yet; no changes to manufacturing approval or storage. Added RR/RC model and Chromium regressions; CI pending. Next: verify CI and extend schematic drawing/shared editor, then explicit legacy layer-map import with snapshot parity. No new dependency, user design edits or orders.
+
 ### Explicit migration from ordinary design to detached four-layer editor (2026-12-07 JST)
 
 - PR #191 head b8dee99 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47782397398) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47782397390); squash merged ab0cea5. No separate manufacturing run for this browser-only change.

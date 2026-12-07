@@ -1587,6 +1587,41 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 with side_page.expect_download() as unchanged_download:
                     side("save").click()
                 assert json.loads(Path(unchanged_download.value.path()).read_text()) == migrated
+                # Logical and schematic edits share the same four-layer model.
+                side("ref").select_option(ref)
+                side("schematic-x").fill("10")
+                side("schematic-y").fill("-5")
+                side("schematic-angle").select_option("180")
+                side("schematic-place").click()
+                side("net-selected").select_option("N")
+                side("net-name").fill("SIGNAL")
+                side("net-rename").click()
+                expect(side("nets")).to_contain_text("SIGNAL")
+                side("net-pin").select_option("R1:1")
+                expect(side("net-membership")).to_have_value("SIGNAL")
+                side("net-membership").select_option("")
+                side("net-assign").click()
+                expect(side("status")).to_contain_text("Route endpoint")
+                expect(side("net-membership")).to_have_value("SIGNAL")
+                side("net-new").fill("SPARE")
+                side("net-add").click()
+                side("net-pin").select_option("R1:2")
+                side("net-membership").select_option("SPARE")
+                side("net-assign").click()
+                side("net-selected").select_option("SIGNAL")
+                side("net-target").select_option("SPARE")
+                side("net-merge").click()
+                with side_page.expect_download() as logical_download:
+                    side("save").click()
+                logical = json.loads(Path(logical_download.value.path()).read_text())
+                assert logical["components"][1]["schematic"] == {"x":10,"y":-5,"rotation":180}
+                assert logical["components"][1]["pcb"] == migrated["components"][1]["pcb"]
+                assert logical["routes"][0] == dict(migrated["routes"][0], net="SPARE")
+                assert len(logical["nets"]) == 1 and len(logical["nets"][0]["pins"]) == 3
+                side("undo").click()
+                expect(side("nets")).to_contain_text("SIGNAL")
+                side("redo").click()
+                expect(side("nets")).not_to_contain_text("SIGNAL")
                 assert saved() == legacy_saved
             def drag_pad(pad, dx, dy, *, preview=True, cancel=False):
                 pad.scroll_into_view_if_needed()

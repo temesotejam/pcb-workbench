@@ -674,3 +674,32 @@ test("explicit detached migration retains legacy copper, nets, positions and zon
     assert.equal(JSON.stringify(p),before);
   }
 });
+
+test("detached logical edits preserve routed mixed-side RR/RC geometry and reject dangling references",()=>{
+  for(const lcsc of ["C17414","C14663"]){
+    let p=upgradeFourLayerProject(createProject("Logical editor"),catalog);
+    const e=(p,x)=>applyDetachedSideEdit(p,x,catalog);
+    for(const id of ["C17414",lcsc])p=e(p,{type:"add-component",lcsc:id});
+    const [a,b]=p.components.map(c=>c.ref);
+    p=e(p,{type:"place",ref:b,view:"pcb",x:4,y:0,rotation:90,side:"bottom"});
+    p=e(p,{type:"connect-pins",from:{ref:a,pin:"1"},to:{ref:b,pin:"1"}});
+    p=e(p,{type:"add-route",from:{ref:a,pin:"1"},to:{ref:b,pin:"1"},width:.25,waypoints:[{x:2,y:0,via:{diameter:.6,drill:.3,toLayer:"bottom"}}]});
+    p=e(p,{...zoneEdit,net:"Net_1",layer:"inner1"});
+    const snapshot=JSON.stringify(p);
+    let q=e(p,{type:"place",ref:b,view:"schematic",x:10,y:-5,rotation:180});
+    assert.deepEqual(q.components[1].pcb,p.components[1].pcb);
+    assert.deepEqual(q.routes,p.routes);
+    q=e(q,{type:"rename-net",name:"Net_1",newName:"SIGNAL"});
+    assert.equal(q.routes[0].net,"SIGNAL");assert.equal(q.zones[0].net,"SIGNAL");
+    assert.throws(()=>e(q,{type:"assign-pin",ref:a,pin:"1",name:null}),/Route endpoint/);
+    assert.throws(()=>e(q,{type:"remove-net",name:"SIGNAL"}),/unknown net/i);
+    q=e(q,{type:"add-net",name:"SPARE"});
+    q=e(q,{type:"assign-pin",ref:a,pin:"2",name:"SPARE"});
+    assert.deepEqual(q.nets.find(n=>n.name==="SPARE").pins,[{ref:a,pin:"2"}]);
+    q=e(q,{type:"merge-net",name:"SIGNAL",target:"SPARE"});
+    assert.equal(q.routes[0].net,"SPARE");assert.equal(q.zones[0].net,"SPARE");
+    assert.deepEqual(q.routes[0].waypoints,p.routes[0].waypoints);
+    assert.equal(JSON.stringify(p),snapshot);
+    assert.deepEqual(validateDetachedSideProject(JSON.parse(JSON.stringify(q)),catalog),q);
+  }
+});
