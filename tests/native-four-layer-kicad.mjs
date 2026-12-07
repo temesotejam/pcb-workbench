@@ -177,6 +177,34 @@ print(json.dumps(results))
           assert.equal(createHash("sha256").update(readFileSync(join(target,name))).digest("hex"),digest);
         assert.equal(createHash("sha256").update(readFileSync(join(target,"reference-4layer.kicad_pcb"))).digest("hex"),result.filledBoardSha256);
         assert.deepEqual(read(join(target,"zone-provenance.json")),result);
+        // Plot the actual filled board, retaining the original for exact pad/track/drill parity.
+        const zonePack=join(dir,label+"-detached-zone-pack");
+        const plotArgs=["-m","scripts.detached_review_plot","--filled",
+          join(target,"reference-4layer.kicad_pcb"),join(target,"unfilled-4layer.kicad_pcb"),
+          join(target,"reference-4layer.kicad_dru"),zonePack];
+        const plotReport=JSON.parse(execFileSync("python3",plotArgs,{encoding:"utf8",timeout:180000}));
+        assert.equal(plotReport.format,"pcbwb-detached-filled-four-layer-review");
+        assert.equal(plotReport.filledBoardSha256,result.filledBoardSha256);
+        assert.equal(plotReport.inputSha256.board,result.inputs["unfilled-4layer.kicad_pcb"]);
+        assert.equal(plotReport.orderReady,false);
+        assert.equal(plotReport.assemblyVerified,false);
+        assert.equal(Object.keys(plotReport.layers).length,11);
+        assert.equal(plotReport.stackParity.drill.platedViaHoles,viaCount);
+        for(const z of result.zoneParity){
+          const c=plotReport.stackParity.zoneCopperParity[z.layer];
+          assert.equal(c.regions,z.filledPolygons);
+          assert.equal(c.viaFlashes,viaCount);
+        }
+        for(const side of ["F","B"]){
+          assert.equal(plotReport.stackParity.copper[side+".Cu"].padFlashes,2);
+          assert.equal(plotReport.stackParity.paste[side+".Paste"].padFlashes,2);
+        }
+        assert.throws(()=>execFileSync("python3",plotArgs,{stdio:"pipe",timeout:60000}));
+        // Replacing filled board with original must fail rather than silently export no zones.
+        const noFillPack=join(dir,label+"-detached-unfilled-pack");
+        assert.throws(()=>execFileSync("python3",[...plotArgs.slice(0,3),plotArgs[4],...plotArgs.slice(4,-1),noFillPack],
+          {stdio:"pipe",timeout:180000}));
+        assert.ok(!existsSync(noFillPack));
         assert.throws(()=>execFileSync("node",args,{stdio:"pipe",timeout:60000}));
         const blank=join(dir,label+"-detached-no-zones.json"),bad=join(dir,label+"-detached-fill-rejected");
         writeFileSync(blank,JSON.stringify(p));
