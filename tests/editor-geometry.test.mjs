@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinPoint,schematicLinks} from "../site/editor-geometry.js";
+import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinPoint,schematicLinks,insertSchematicWaypoint} from "../site/editor-geometry.js";
 import {createProject,applyEdit,applyDetachedSideEdit,validateDetachedSideProject,exportLogicalNetlist} from "../site/project-model.js";
 const catalog={parts:[{lcsc:"C1",kind:"resistor"},{lcsc:"C2",kind:"capacitor"}]};
 test("SVG y axis is reversed; drag snaps to half mm and preserves rotation",()=>{
@@ -159,4 +159,41 @@ for(const other of ["C1","C2"])for(const v2 of [false,true])test("edit schematic
   assert.throws(()=>edit(q,"W1",[{x:10001,y:0}]),/coordinate/);
   assert.throws(()=>edit(q,"W1",[{x:0,y:0},{x:0,y:0}]),/Repeated/);
   assert.deepEqual(JSON.parse(JSON.stringify(q)),q);
+});
+
+test("insert schematic waypoint projects onto the selected segment without changing its shape",()=>{
+  const a={x:0,y:0},b={x:6,y:0},p=[{x:2,y:2},{x:4,y:2}];
+  assert.deepEqual(insertSchematicWaypoint(a,[],b,{x:3,y:.1}),{index:0,waypoints:[{x:3,y:0}]});
+  assert.deepEqual(insertSchematicWaypoint(a,p,b,{x:3,y:-2.1}),{index:1,waypoints:[p[0],{x:3,y:2},p[1]]});
+  assert.deepEqual(insertSchematicWaypoint(a,p,b,{x:1,y:-1}),{index:0,waypoints:[{x:1,y:1},...p]});
+  assert.deepEqual(insertSchematicWaypoint(a,p,b,{x:5,y:-1}),{index:2,waypoints:[...p,{x:5,y:1}]});
+  assert.equal(insertSchematicWaypoint(a,p,b,{x:2,y:-2}),null);
+  assert.equal(insertSchematicWaypoint(a,[],b,{x:.1,y:0}),null);
+  assert.equal(insertSchematicWaypoint(a,[],a,a),null);
+  assert.equal(insertSchematicWaypoint(a,Array(100).fill(a),b,{x:3,y:0}),null);
+  assert.equal(insertSchematicWaypoint(a,p,b,{x:NaN,y:0}),null);
+  assert.equal(insertSchematicWaypoint({x:10001,y:0},[],{x:10003,y:0},{x:10002,y:0}),null);
+  const result=insertSchematicWaypoint(a,p,b,{x:3,y:-2});
+  result.waypoints[0].x=9;
+  assert.deepEqual(p,[{x:2,y:2},{x:4,y:2}]);
+});
+for(const other of ["C1","C2"])for(const v2 of [false,true])test("insert waypoint preserves model topology "+other+" v2="+v2,()=>{
+  let p=createProject();
+  for(const lcsc of ["C1",other])p=applyEdit(p,{type:"add-component",lcsc},catalog);
+  const a={ref:"R1",pin:"1"},b={ref:other==="C1"?"R2":"C1",pin:"2"};
+  p=applyEdit(p,{type:"connect-pins",from:a,to:b,waypoints:[{x:0,y:7},{x:4,y:7}]},catalog);
+  if(v2){
+    p={...p,schemaVersion:2,board:{...p.board,copperLayerCount:4}};
+    p=applyDetachedSideEdit(p,{type:"add-route",from:a,to:b,width:.25,waypoints:[]},catalog);
+  }
+  const w=p.nets[0].schematicWires[0],end=pin=>schematicPinPoint(p.components.find(c=>c.ref===pin.ref).schematic,pin.pin);
+  const added=insertSchematicWaypoint(end(a),w.waypoints,end(b),{x:2,y:-7});
+  assert.equal(added.index,1);
+  const before=JSON.stringify(p);
+  const q=(v2?applyDetachedSideEdit:applyEdit)(p,{type:"update-schematic-wire",id:w.id,waypoints:added.waypoints},catalog);
+  assert.deepEqual(q.nets[0].schematicWires[0].waypoints,[{x:0,y:7},{x:2,y:7},{x:4,y:7}]);
+  assert.deepEqual(q.components,p.components);
+  assert.deepEqual(q.routes,p.routes);
+  assert.deepEqual(q.nets[0].pins,p.nets[0].pins);
+  assert.equal(JSON.stringify(p),before);
 });
