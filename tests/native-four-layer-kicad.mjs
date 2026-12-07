@@ -152,6 +152,38 @@ print(json.dumps(results))
           waypoints:bothBottom?[]:throughInner?[{x:(x1+x2)/2,y:-1,via:{diameter:.6,drill:.3,toLayer:"inner1"}},{x:(x1+x2)/2,y:1,via:{diameter:.6,drill:.3,toLayer:"bottom"}}]:[{x:(x1+x2)/2,y:0,via:{diameter:.6,drill:.3,toLayer:"bottom"}}]};
       });
       for(const edit of routeEdits)p=applyDetachedSideEdit(p,edit,catalog);
+      // Actual mixed-side registered-pad fill through the explicit detached CLI.
+      // A through-via of a connected net anchors a zone on each copper layer.
+      if(mode==="mixed"){
+        const via=p.routes[0].waypoints.find(w=>w.via);
+        assert.ok(via);
+        let zoned=p;
+        for(const layer of ["top","inner1","inner2","bottom"])
+          zoned=applyDetachedSideEdit(zoned,{type:"add-zone",net:p.routes[0].net,layer,clearance:.3,
+            bounds:{xMin:via.x-1.5,yMin:via.y-2,xMax:via.x+1.5,yMax:via.y+2}},catalog);
+        const source=join(dir,label+"-detached-zoned.json"),target=join(dir,label+"-detached-filled");
+        const snapshot=JSON.stringify(zoned);
+        writeFileSync(source,snapshot);
+        const args=["scripts/detached-zone-fill.mjs","dist/catalog.json",source,fp,target];
+        const result=JSON.parse(execFileSync("node",args,{encoding:"utf8",timeout:200000}));
+        assert.equal(result.format,"pcbwb-detached-zone-fill-review");
+        assert.equal(result.orderReady,false);
+        assert.equal(result.gerberVerified,false);
+        assert.deepEqual(result.zoneParity.map(z=>z.layer).sort(),["F.Cu","In1.Cu","In2.Cu","B.Cu"].sort());
+        assert.ok(result.zoneParity.every(z=>z.polygonAreaMm2>0&&z.net===p.routes[0].net));
+        assert.equal(readFileSync(source,"utf8"),snapshot);
+        assert.deepEqual(read(join(target,"model.json")),zoned);
+        for(const [name,digest] of Object.entries(result.inputs))
+          assert.equal(createHash("sha256").update(readFileSync(join(target,name))).digest("hex"),digest);
+        assert.equal(createHash("sha256").update(readFileSync(join(target,"reference-4layer.kicad_pcb"))).digest("hex"),result.filledBoardSha256);
+        assert.deepEqual(read(join(target,"zone-provenance.json")),result);
+        assert.throws(()=>execFileSync("node",args,{stdio:"pipe",timeout:60000}));
+        const blank=join(dir,label+"-detached-no-zones.json"),bad=join(dir,label+"-detached-fill-rejected");
+        writeFileSync(blank,JSON.stringify(p));
+        assert.throws(()=>execFileSync("node",[args[0],args[1],blank,fp,bad],{stdio:"pipe",timeout:60000}));
+        assert.ok(!existsSync(bad));
+        assert.throws(()=>serializeSideAwareReferenceBoard(zoned,parts),/zone-free/);
+      }
       assert.equal(JSON.stringify(original),originalSnapshot);
       const before=JSON.stringify(p),pcb=serializeSideAwareReferenceBoard(p,parts);
       assert.equal(JSON.stringify(p),before);

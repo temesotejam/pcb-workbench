@@ -1,3 +1,9 @@
+### Detached mixed-side isolated zone fill (2026-12-07 JST)
+
+- PR #183 [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47717882325) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47717882305) passed; squash merged 939c0f4.
+- New explicit CLI: `node scripts/detached-zone-fill.mjs CATALOG.json MODEL.json FOOTPRINTS.json NEW_DIRECTORY`. Validate the full detached model, serialize a zone-free projection with existing exact registered footprint and route geometry, bind exact zone specs and original model hash, reuse existing KiCad refill/DRC/polygon audit in a private staging directory. Preserve source snapshots, filled board and DRC, hash-bound provenance and review-only flags. No change to existing browser manufacturing/autorouter rejection or standard serializer.
+- Added real mixed-side resistor and RC CI regressions with all four zone layers, source hashes, no overwrite and no-zone refusal. CI pending; local GitHub DNS unavailable and Bun/KiCad missing. No new dependencies. Next: inspect real CI, integrate mixed-side Gerber polygon parity and mask/paste/drill audits, then browser fill preview and hosted endpoint. No manufacturing approval or orders.
+
 ### Detached reusable assembly evidence catalog (2026-12-07 JST)
 
 - PR #181 head c7f7975 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47705429958), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47705429920), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47705429912); squash merged e36ae0e.
