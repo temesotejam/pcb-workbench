@@ -8,7 +8,6 @@ import {inspectDetachedRouteCandidate} from "./native-route-candidate.js";
 const colors={top:"#cf732c",inner1:"#4ca47d",inner2:"#9c75da",bottom:"#548ae0"};
 export function detachedSideGeometry(project,catalog,footprints){
   validateDetachedSideProject(project,catalog);
-  if(project.zones?.length)throw Error("銅箔ゾーン付き設計は未対応");
   if(project.components.length>100||project.nets.length>200)throw Error("最大100部品・200ネット");
   if((project.routes??[]).reduce((n,r)=>n+r.waypoints.length+1,0)>5000)throw Error("配線表示上限");
   const pads=[];
@@ -19,7 +18,7 @@ export function detachedSideGeometry(project,catalog,footprints){
     for(const p of exact)pads.push({...p,...placedPadGeometry(c.pcb,p),ref:c.ref});
   }
   const routes=(project.routes??[]).map(r=>({id:r.id,net:r.net,...routeCopper(project,footprints,r,{allowBottom:true})}));
-  return {pads,routes};
+  return {pads,routes,zones:(project.zones??[]).map(z=>({...z,bounds:{...z.bounds}}))};
 }
 
 // PCB-world coordinates (positive Y up). Preserve the grabbed pad offset and side.
@@ -69,6 +68,10 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     const {width,height}=project.board,layer=$("layer").value,visible=l=>layer==="all"||layer===l;
     cancelDrag();svg.replaceChildren();svg.setAttribute("viewBox",[-width/2,-height/2,width,height].join(" "));
     node("rect",{x:-width/2,y:-height/2,width,height,fill:"#203c34"});
+    for(const z of g.zones)if(visible(z.layer)){
+      const b=z.bounds;
+      node("rect",{x:b.xMin,y:-b.yMax,width:b.xMax-b.xMin,height:b.yMax-b.yMin,fill:"none",stroke:colors[z.layer],"stroke-width":.12,"stroke-dasharray":".5 .25","data-zone":z.id,"data-layer":z.layer,"pointer-events":"none"});
+    }
     for(const r of g.routes)for(const s of r.segments)if(visible(s.layer))node("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-route":r.id,"data-layer":s.layer,"pointer-events":"none"});
     for(const p of g.pads)if(visible(p.layer)){
       const attrs={fill:colors[p.layer],"data-pad":p.ref+":"+p.pin,"data-layer":p.layer,"data-x":p.x,"data-y":p.y};
@@ -105,6 +108,16 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     $("x").value=c?.pcb.x??"";$("y").value=c?.pcb.y??"";
     $("angle").value=String(c?.pcb.rotation??0);$("placement").value=c?.pcb.side??"top";
   }
+  function syncZone(){
+    const z=(project.zones??[]).find(z=>z.id===$("zones").value);
+    $("zone-update").disabled=$("zone-delete").disabled=!z;
+    if(!z)return;
+    $("zone-net").value=z.net;$("zone-layer").value=z.layer;$("zone-clearance").value=z.clearance;
+    for(const [id,key] of [["xmin","xMin"],["ymin","yMin"],["xmax","xMax"],["ymax","yMax"]])$("zone-"+id).value=z.bounds[key];
+  }
+  function zoneEdit(type){
+    return {type,id:$("zones").value,net:$("zone-net").value,layer:$("zone-layer").value,clearance:$("zone-clearance").valueAsNumber,bounds:{xMin:$("zone-xmin").valueAsNumber,yMin:$("zone-ymin").valueAsNumber,xMax:$("zone-xmax").valueAsNumber,yMax:$("zone-ymax").valueAsNumber}};
+  }
   function render(g){
     $("name").value=project.name;$("width").value=project.board.width;$("height").value=project.board.height;
     select("ref",project.components.map(c=>[c.ref,c.ref+" / "+(c.pcb.side??"top")]));
@@ -112,6 +125,11 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     select("from",pins);select("to",pins);
     select("routes",(project.routes??[]).map(r=>[r.id,r.id+" / "+r.net]));
     $("delete-route").disabled=!(project.routes??[]).length;
+    select("zone-net",project.nets.map(n=>[n.name,n.name]));
+    select("zones",g.zones.map(z=>[z.id,z.id+" / "+z.net+" / "+z.layer]));
+    $("zone-add").disabled=!project.nets.length;
+    $("zone-status").textContent=g.zones.length?g.zones.length+" 件の未充填ゾーン。自動配線・製造レビュー・参考CSVは利用不可。":"ゾーンなし";
+    syncZone();
     $("connect").disabled=$("route").disabled=pins.length<2;
     $("nets").textContent=project.nets.map(n=>n.name+": "+n.pins.map(p=>p.ref+":"+p.pin).join(", ")).join(" | ");
     $("undo").disabled=!history.past.length;$("redo").disabled=!history.future.length;
@@ -166,6 +184,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
       button.disabled=true;status.textContent="参考CSVを生成中…";
       try{
         if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
+        if(base.zones?.length)throw Error("銅箔ゾーン付き設計の参考CSVは未対応");
         detachedSideGeometry(base,catalog,footprints);
         // Same bytes as the JSON save operation, not a production revision.
         const source=new TextEncoder().encode(JSON.stringify(base,null,2)+"\n");
@@ -183,6 +202,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("review").onclick=async()=>{
     const base=project,token=epoch,current=()=>token===epoch&&base===project;
     const status=$("review-status"),button=$("review");
+    if(base.zones?.length){status.textContent="取得不可: 銅箔ゾーン付き設計の独立充填・製造検証は未対応";return}
     button.disabled=true;status.textContent="参考ZIPサービスを確認中…";
     try{
       if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
@@ -224,6 +244,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("autoroute").onclick=async()=>{
     const base=project,token=epoch,current=()=>token===epoch&&base===project;
     const button=$("autoroute"),status=$("autoroute-status");
+    if(base.zones?.length){status.textContent="自動配線不可: 銅箔ゾーンの予約は未対応";return}
     button.disabled=true;status.textContent="自動配線サービスを確認中…";
     try{
       if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
@@ -254,6 +275,10 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     }catch(e){if(current())status.textContent="自動配線不可: "+e.message}
     finally{if(!current()&&project===base)status.textContent="設計が変更されたため結果を破棄しました";button.disabled=false}
   };
+  $("zones").onchange=syncZone;
+  $("zone-add").onclick=()=>act(()=>edit(zoneEdit("add-zone")));
+  $("zone-update").onclick=()=>act(()=>edit(zoneEdit("update-zone")));
+  $("zone-delete").onclick=()=>act(()=>edit({type:"remove-zone",id:$("zones").value}));
   $("properties").onclick=()=>act(()=>edit([{type:"rename",name:$("name").value.trim()},{type:"board",width:$("width").valueAsNumber,height:$("height").valueAsNumber}]));
   $("add").onclick=()=>act(()=>edit({type:"add-component",lcsc:$("part").value}));
   $("remove").onclick=()=>act(()=>edit({type:"remove-component",ref:$("ref").value}));
