@@ -959,6 +959,20 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert saved()["nets"][0]["pins"] == [
                 {"ref": "R1", "pin": "2"}, {"ref": "R2", "pin": "1"}
             ]
+            # Explicit named labels are pin-attached and share the existing logical net.
+            before_labels = saved()
+            for ref, pin in (("R1", "2"), ("R2", "1")):
+                page.once("dialog", lambda dialog: dialog.accept("Net_1"))
+                sch.locator(f'[data-ref="{ref}"] [data-pin="{pin}"]').press("l")
+            expect(sch.locator("[data-schematic-label]")).to_have_count(2)
+            assert saved()["nets"][0]["pins"] == before_labels["nets"][0]["pins"]
+            assert saved()["nets"][0]["schematicLabels"] == before_labels["nets"][0]["pins"]
+            page.reload()
+            expect(sch.locator("[data-schematic-label]")).to_have_count(2)
+            for ref, pin in (("R1", "2"), ("R2", "1")):
+                sch.locator(f'[data-ref="{ref}"] [data-pin="{pin}"]').press("Shift+l")
+            expect(sch.locator("[data-schematic-label]")).to_have_count(0)
+            assert saved() == before_labels
             # Explicit drawing geometry is independent of logical and PCB connectivity.
             original_layout = saved()
             sch.locator('[data-ref="R1"] [data-pin="2"]').click()
