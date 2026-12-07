@@ -1,3 +1,9 @@
+### Detached filled Gerber review (2026-12-07 JST)
+
+- PR #184 passed [build](https://github.com/temesotejam/pcb-workbench/actions/runs/47723408611), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47723408699), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47723408567); squash merged 0f16607.
+- Candidate: explicit `python3 -m scripts.detached_review_plot --filled FILLED_BOARD ORIGINAL_BOARD RULES NEW_DIRECTORY` plots filled copper with fresh DRC and exact four-layer contour, original track/via and both-side pad parity, mask/paste/drill/outline/silk audits. Distinct review-only manifest with original/filled hashes; existing zone-free default and hosted ZIP gate unchanged. No source-to-filled full semantic parity or factory approval claimed. Caller must supply original and filled from the same trusted fill run; hash bindings record inputs, not provenance authentication.
+- Added actual mixed-side RR/RC integration regressions for all 11 layers, all four region counts, pads/via counts and no-fill/overwrite refusal. CI pending; local DNS unavailable and KiCad/Bun absent. Next: bind fill provenance in an explicit orchestration and browser preview; hosted endpoint only after tests. No orders.
+
 ### Detached mixed-side isolated zone fill (2026-12-07 JST)
 
 - PR #183 [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47717882325) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47717882305) passed; squash merged 939c0f4.
