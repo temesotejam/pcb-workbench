@@ -210,6 +210,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   }
   function install(next,changed,{resetRouteDraft=false,nextHistory=null}={}){
     const g=detachedSideGeometry(next,catalog,footprints);
+    if(!nextHistory)ownsDraft=false; // replacement is not an implicit grant to overwrite the shared slot
     history=nextHistory??detachedHistory(history,"reset",next);
     project=next;dirty=changed;epoch++;fillRequest++;fillPreview=[];$("fill-status").textContent="";
     $("review-status").textContent="";$("autoroute-status").textContent="";$("assembly-status").textContent="";
