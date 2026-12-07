@@ -75,3 +75,42 @@ test("three numbered schematic pins rotate with their exact visual anchors",()=>
   assert.deepEqual(schematicPinPoint({...pos,rotation:90},"1",pins),{x:9.25,y:0});
   assert.throws(()=>schematicPinPoint(pos,"4",pins),/Unknown/);
 });
+
+
+// Layout-only geometry must not mutate PCB placement or infer junctions.
+for(const other of ["C1","C2"])test("explicit schematic wire layout "+other+" round-trip, guards and partial links",()=>{
+  let p=createProject();
+  for(const lcsc of ["C1",other,"C1"])p=applyEdit(p,{type:"add-component",lcsc},catalog);
+  const a={ref:"R1",pin:"1"},b={ref:other==="C1"?"R2":"C1",pin:"2"},c={ref:other==="C1"?"R3":"R2",pin:"1"};
+  const waypoints=[{x:20,y:30},{x:25,y:30}];
+  const connect=(p,from,to,waypoints)=>applyEdit(p,{type:"connect-pins",from,to,...(waypoints===undefined?{}:{waypoints})},catalog);
+  const q=connect(p,a,b,waypoints);
+  assert.deepEqual(p.nets,[]);
+  assert.deepEqual(q.components,p.components);
+  assert.deepEqual(q.nets[0].schematicWires,[{id:"W1",from:a,to:b,waypoints}]);
+  assert.deepEqual(schematicLinks(q),[{name:"Net_1",from:a,to:b,wireId:"W1",waypoints}]);
+  const extent=fitView(q,"schematic");
+  assert.ok(extent[1]<=-30&&extent[0]+extent[2]>=25);
+  const extended=connect(q,b,c,undefined);
+  assert.equal(schematicLinks(extended).length,2);
+  assert.equal(schematicLinks(extended)[1].wireId,undefined);
+  const complete=connect(extended,b,c,[{x:30,y:0}]);
+  assert.equal(schematicLinks(complete).length,2);
+  assert.ok(schematicLinks(complete).every(l=>l.wireId));
+  assert.deepEqual(JSON.parse(JSON.stringify(complete)),complete);
+  assert.throws(()=>connect(q,b,a,waypoints),/already exists/);
+  assert.throws(()=>connect(p,a,b,[{x:Infinity,y:0}]),/coordinate/);
+  assert.throws(()=>connect(p,a,b,[{x:1,y:1},{x:1,y:1}]),/Repeated/);
+  assert.throws(()=>applyEdit(q,{type:"assign-pin",...a,name:null},catalog),/endpoints/);
+  assert.throws(()=>applyEdit(q,{type:"remove-net",name:"Net_1"},catalog),/wire layouts/);
+  assert.throws(()=>applyEdit(q,{type:"remove-component",ref:a.ref},catalog),/endpoints/);
+  const renamed=applyEdit(q,{type:"rename-component",ref:"R1",newRef:"R99"},catalog);
+  assert.equal(renamed.nets[0].schematicWires[0].from.ref,"R99");
+  let merged=applyEdit(q,{type:"add-net",name:"GND"},catalog);
+  merged=applyEdit(merged,{type:"merge-net",name:"Net_1",target:"GND"},catalog);
+  assert.equal(schematicLinks(merged)[0].name,"GND");
+  assert.deepEqual(merged.nets[0].schematicWires,q.nets[0].schematicWires);
+  const removed=applyEdit(q,{type:"remove-schematic-wire",id:"W1"},catalog);
+  assert.deepEqual(removed.nets,[{name:"Net_1",pins:[a,b]}]);
+  assert.deepEqual(schematicLinks(removed),[{name:"Net_1",from:a,to:b}]);
+});

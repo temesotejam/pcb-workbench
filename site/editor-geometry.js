@@ -9,6 +9,7 @@ function fitView(project,view){
   const xs=[-10,10],ys=[-8,8];
   if(view==="pcb"){xs.push(-project.board.width/2,project.board.width/2);ys.push(-project.board.height/2,project.board.height/2)}
   for(const c of project.components){const p=modelToSvg(c[view]);xs.push(p.x);ys.push(p.y)}
+  if(view==="schematic")for(const n of project.nets??[])for(const w of n.schematicWires??[])for(const p of w.waypoints){xs.push(p.x);ys.push(-p.y)}
   const margin=view==="schematic"?10:4;
   const x=Math.min(...xs)-margin,y=Math.min(...ys)-margin;
   return [x,y,Math.max(...xs)+margin-x,Math.max(...ys)+margin-y];
@@ -41,7 +42,16 @@ function schematicLinks(project){
   const refs=new Set(project.components.map(c=>c.ref)),links=[];
   for(const net of project.nets){
     const pins=net.pins.filter(p=>refs.has(p.ref));
-    for(let i=1;i<pins.length;i++)links.push({name:net.name,from:pins[0],to:pins[i]});
+    const key=p=>p.ref+":"+p.pin,parents=new Map(pins.map(p=>[key(p),key(p)]));
+    const root=k=>{while(parents.get(k)!==k)k=parents.get(k);return k};
+    const unite=(a,b)=>{const x=root(key(a)),y=root(key(b));if(x===y)return false;parents.set(y,x);return true};
+    for(const w of net.schematicWires??[]){
+      if(!parents.has(key(w.from))||!parents.has(key(w.to)))continue;
+      unite(w.from,w.to);
+      links.push({name:net.name,from:w.from,to:w.to,wireId:w.id,waypoints:w.waypoints});
+    }
+    // Dashed fallback links show still-undrawn logical connections only.
+    for(let i=1;i<pins.length;i++)if(unite(pins[0],pins[i]))links.push({name:net.name,from:pins[0],to:pins[i]});
   }
   return links;
 }
