@@ -38,14 +38,17 @@ def fill_reference(source, output):
     if len(injected.encode("utf8")) > LIMIT:
         raise ValueError("Zone-fill board too large")
     with TemporaryDirectory(prefix=".native-zone-fill-", dir=output.parent) as tmp:
-        stage = Path(tmp) / "review"
+        # KiCad may create auxiliary project/settings files beside the board.
+        # Keep its working directory separate from the strict delivery inventory.
+        work, stage = Path(tmp) / "work", Path(tmp) / "review"
+        work.mkdir()
         stage.mkdir()
-        target = stage / board.name
+        target = work / board.name
         target.write_text(injected, encoding="utf8")
-        shutil.copyfile(rules, stage / rules.name)
-        if sha(stage / rules.name) != before[rules.name]:
+        shutil.copyfile(rules, work / rules.name)
+        if sha(work / rules.name) != before[rules.name]:
             raise ValueError("Zone-fill rules changed")
-        drc = stage / "drc.json"
+        drc = work / "drc.json"
         subprocess.run(["kicad-cli", "pcb", "drc", "--severity-all", "--format", "json",
                         "--refill-zones", "--save-board", "-o", str(drc), str(target)],
                        check=True, timeout=120, stdout=sys.stderr)
@@ -54,8 +57,16 @@ def fill_reference(source, output):
             raise ValueError("Invalid zone-fill result file")
         check_drc(json.loads(drc.read_text(encoding="utf8")))
         parity = audit_filled_zones(target.read_text(encoding="utf8"), zones, native_four_layer=True)
-        if any(sha(p) != before[p.name] for p in inputs) or sha(stage / rules.name) != before[rules.name]:
+        if any(sha(p) != before[p.name] for p in inputs) or sha(work / rules.name) != before[rules.name]:
             raise ValueError("Zone-fill input changed")
+        # Copy only the audited result files; never publish incidental KiCad files.
+        for path in (target, drc, work / rules.name):
+            if not path.is_file() or path.is_symlink():
+                raise ValueError("Invalid zone-fill delivery file")
+            expected = sha(path)
+            shutil.copyfile(path, stage / path.name)
+            if sha(stage / path.name) != expected or sha(path) != expected:
+                raise ValueError("Zone-fill result changed during copy")
         report = {"format": "pcbwb-native-four-layer-zone-fill-review", "version": 1,
                   "scope": "KiCad filled board and bounded polygon audit only",
                   "inputSha256": before, "filledBoardSha256": sha(target), "drcSha256": sha(drc),

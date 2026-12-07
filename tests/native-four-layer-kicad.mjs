@@ -244,7 +244,11 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",ROOT/"dist")) as se
    except HTTPError as e:
     assert e.code==status,(e.code,e.read())
   digest=lambda data:hashlib.sha256(data).hexdigest()
-  with submit(source) as response:
+  try:
+   response=submit(source)
+  except HTTPError as e:
+   raise AssertionError(("Zoned review ZIP request failed",e.code,e.read(4096).decode("utf-8","replace"))) from e
+  with response:
    assert response.headers["Content-Type"]=="application/zip"
    assert "DO-NOT-ORDER" in response.headers["Content-Disposition"]
    blob=response.read(32*1024*1024+1)

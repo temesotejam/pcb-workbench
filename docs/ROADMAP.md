@@ -1,3 +1,8 @@
+### Zoned ZIP integration correction (2026-12-07 JST)
+
+- PR #190 initial head 1ebf412 passed [build](https://github.com/temesotejam/pcb-workbench/actions/runs/47766175473) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47766175458) but [real manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47766175489) returned HTTP 422 for the first valid zoned review ZIP request after the real preview succeeded. Original HTTP fixture did not print the rejection body; root cause not confirmed. No merge.
+- Separate native zone-fill KiCad scratch directory from the exact published evidence directory. Copy only the audited board, DRC and rules with hash checks; keep strict ZIP inventory and all safety flags. This removes a potential incidental KiCad project/settings file mismatch without allowing unexpected ZIP content. Add a mock KiCad sidecar regression and expose bounded HTTP rejection text in the real RR/RC regression. No production approval. Local git DNS unavailable; Bun/KiCad absent. Fresh CI required; next diagnose any remaining rejection, then browser ZIP download.
+
 ### Detached zoned review ZIP endpoint (2026-12-07 JST)
 
 - PR #189 head b6a66c2 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/47758595630), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/47758595649), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/47758595695); squash merged 35101c8.
