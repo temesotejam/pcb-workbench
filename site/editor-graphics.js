@@ -306,7 +306,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     const wire=e.target.closest?.("[data-schematic-wire]");
     if(view==="schematic"&&wire&&svg.contains(wire)){
       if(selected){const cursor=point(e);if(!cursor)return;const pin=selected.pin,waypoints=schematicPoints.slice();clearPin();onEdit({type:"branch-schematic-wire",...pin,id:wire.dataset.schematicWire,cursor:{x:cursor.x,y:cursor.y},waypoints});return}
-      clearPin();wire.focus();onStatus("ダブルクリックで経由点追加、Deleteで描画経路のみ削除（論理ネットは保持）");return}
+      clearPin();wire.focus();onStatus("ダブルクリックで経由点追加、Deleteで描画のみ削除、Shift+Deleteで電気的ネット分割");return}
     const pin=e.target.closest?.("[data-pin]");
     if(view==="schematic"&&pin&&svg.contains(pin)&&!drag){choosePin(pin);e.stopPropagation()}
   });
@@ -372,7 +372,18 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
       return;
     }
     const wire=e.target.closest?.("[data-schematic-wire]");
-    if(view==="schematic"&&wire&&e.key==="Delete"){e.preventDefault();onEdit({type:"remove-schematic-wire",id:wire.dataset.schematicWire});return}
+    if(view==="schematic"&&wire&&e.key==="Delete"){
+      e.preventDefault();
+      if(e.ctrlKey||e.metaKey||e.altKey||e.repeat||selected)return;
+      const id=wire.dataset.schematicWire;
+      if(e.shiftKey){
+        const owner=project.nets.find(n=>n.schematicWires?.some(w=>w.id===id));
+        if(!owner)return;
+        const newName=window.prompt("配線を電気的に切断し、分離側に新しいネット名を付けます。既存ラベル側（ラベルなしなら先頭ピン側）は元の名前を保持します。既存PCB配線・銅箔は削除しません。新しいネット名：","");
+        if(newName!==null)onEdit({type:"split-schematic-wire",id,newName:newName.trim()});
+      }else onEdit({type:"remove-schematic-wire",id});
+      return;
+    }
     const junction=e.target.closest?.("[data-schematic-junction]");
     if(view==="schematic"&&junction){
       if(selected&&(e.key==="Enter"||e.key===" ")){
@@ -490,7 +501,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
       for(const link of schematicLinks(project)){
         const a=endpoint(link.from),b=endpoint(link.to);
         if(link.wireId){
-          const line=node("polyline",{points:polyPoints(a,link.waypoints,b),fill:"none",stroke:"#61d1b3","stroke-width":.24,"pointer-events":"stroke","data-schematic-wire":link.wireId,tabindex:0,role:"button","aria-label":link.wireId+" "+link.name+" schematic layout; double-click adds waypoint; Delete removes layout only"},svg);
+          const line=node("polyline",{points:polyPoints(a,link.waypoints,b),fill:"none",stroke:"#61d1b3","stroke-width":.24,"pointer-events":"stroke","data-schematic-wire":link.wireId,tabindex:0,role:"button","aria-label":link.wireId+" "+link.name+" schematic layout; double-click adds waypoint; Delete removes layout only; Shift+Delete splits electrical net"},svg);
           node("title",{},line,link.name+" / explicit drawing; crossings do not connect");edges.push({...link,line,a,b});
           for(const [index,p] of link.waypoints.entries()){
             const q=modelToSvg(p);
