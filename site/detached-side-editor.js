@@ -2,7 +2,7 @@ import {exportDetachedLogicalNetlist,createProject,designPartSpec,canDraftRoute,
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {attachGraphicEditor,schematicConnectivityText} from "./editor-graphics.js";
 import {createNativeDraftStore,createNativeProjectStore} from "./native-draft-storage.js";
-import {detachedSideGeometry,migrateLegacySideProject,importDetachedLogicalNetlist,prepareDetachedTransaction} from "./detached-side-migration.js";
+import {detachedSideGeometry,migrateLegacySideProject,importDetachedLogicalNetlist,prepareDetachedTransaction,formatDetachedChanges} from "./detached-side-migration.js";
 export {detachedSideGeometry,migrateLegacySideProject} from "./detached-side-migration.js";
 import {fourLayerWorkspaceHash,inspectFourLayerBundle,remapFourLayerPaths} from "./four-layer-route.js";
 import {savedWorkspaceReviewGeometry} from "./saved-workspace-review.js";
@@ -60,6 +60,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     pendingTransaction=null;
     $("transaction-apply").disabled=true;
     $("transaction-result").value="";
+    $("transaction-summary").textContent="";
     $("transaction-status").textContent=message;
   }
   // Share only the existing native v2 slot; the ordinary v1 project is never written.
@@ -292,6 +293,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
       const candidate=prepareDetachedTransaction(project,input,catalog,footprints);
       pendingTransaction={input,base:project,epoch,...candidate};
       $("transaction-result").value=candidate.preview;
+      $("transaction-summary").textContent=formatDetachedChanges(candidate.summary);
       $("transaction-status").textContent=candidate.count+" 操作の候補（未反映・独立ERC/DRC未実施）";
       $("transaction-apply").disabled=false;
     }catch(e){clearTransaction("拒否: "+e.message)}
