@@ -99,6 +99,8 @@ def run():
             tx_input.fill(json.dumps(tx))
             tx_page.locator("#side-transaction-preview").click()
             expect(tx_page.locator("#side-transaction-status")).to_contain_text("3 操作")
+            expect(tx_page.locator("#side-transaction-summary")).to_contain_text("部品: 追加 2 [R1, C1]")
+            expect(tx_page.locator("#side-transaction-summary")).to_contain_text("論理ネット: 追加 1")
             expect(tx_page.locator("#side-pcb [data-pad]")).to_have_count(0)
             assert len(json.loads(tx_page.locator("#side-transaction-result").input_value())["components"]) == 2
             tx_page.locator("#side-transaction-apply").click()
@@ -109,6 +111,7 @@ def run():
             expect(tx_page.locator("#side-transaction-apply")).to_be_enabled()
             tx_page.locator("#side-redo").click()
             expect(tx_page.locator("#side-transaction-apply")).to_be_disabled()
+            expect(tx_page.locator("#side-transaction-summary")).to_have_text("")
             tx_page.locator("#side-transaction-preview").click()
             expect(tx_page.locator("#side-transaction-status")).to_contain_text("Stale")
             assert tx_page.evaluate("JSON.stringify(localStorage)") == storage_before
