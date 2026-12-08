@@ -526,6 +526,32 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
       }
       break;
     }
+    // Explicit electrical detach, unlike deleting a drawn wire. Preserve other
+    // logical members and copper; never infer a net split from a drawing.
+    case "disconnect-schematic-pin":{
+      const pin={ref:edit.ref,pin:edit.pin};
+      check(pinExists(p,catalog,pin),"Unknown component pin");
+      const same=q=>q.ref===pin.ref&&q.pin===pin.pin;
+      const owner=p.nets.find(n=>n.pins.some(same));
+      check(owner,"Pin is not assigned to a net");
+      check(!(p.routes??[]).some(t=>same(t.from)||same(t.to)),"Delete attached PCB routes before disconnecting this pin");
+      check(!(p.zones??[]).some(z=>z.net===owner.name),"Delete copper zones on this net before disconnecting this pin");
+      owner.pins=owner.pins.filter(q=>!same(q));
+      if(owner.schematicLabels){
+        owner.schematicLabels=owner.schematicLabels.filter(q=>!same(q));
+        if(!owner.schematicLabels.length)delete owner.schematicLabels;
+      }
+      if(owner.schematicWires){
+        owner.schematicWires=owner.schematicWires.filter(w=>!same(w.from)&&!same(w.to));
+        if(!owner.schematicWires.length)delete owner.schematicWires;
+      }
+      if(owner.schematicJunctions){
+        const used=new Set((owner.schematicWires??[]).flatMap(w=>[w.from.junction,w.to.junction]));
+        owner.schematicJunctions=owner.schematicJunctions.filter(j=>used.has(j.id));
+        if(!owner.schematicJunctions.length)delete owner.schematicJunctions;
+      }
+      break;
+    }
     case "assign-pin":{
       component();check(pinExists(p,catalog,edit),"Unknown pin");
       const target=edit.name===null?null:net();
