@@ -1,6 +1,7 @@
 import {routeCopper} from "./route-geometry.js";
+import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
 
-// Advisory geometry only: capsule tracks and disks for via outer copper.
+// Advisory geometry only: capsule tracks, via disks and optionally exact SMD rectangles/disks.
 // Never replace independent KiCad ERC/DRC or infer pad connectivity.
 export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,maxItems=5000,maxFindings=100,copperLayerCount=2}={}){
   if(!Number.isFinite(clearance)||clearance<0||clearance>5)throw new Error("Invalid draft clearance");
@@ -22,7 +23,26 @@ export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,ma
     if(opposite(cross(a,b,c),cross(a,b,d))&&opposite(cross(c,d,a),cross(c,d,b)))return 0;
     return Math.min(dist(a,c,d),dist(b,c,d),dist(c,a,b),dist(d,a,b));
   };
+  const edges=vertices=>vertices.map((p,i)=>[p,vertices[(i+1)%vertices.length]]);
+  const inside=(p,polygon)=>edges(polygon).every(([a,b])=>cross(a,b,p)>=0);
+  const gapBetween=(a,b)=>{
+    if(!a.vertices&&!b.vertices)return separation(a.a,a.b,b.a,b.b)-a.radius-b.radius;
+    if(!a.vertices)[a,b]=[b,a];
+    if(b.vertices){
+      if(inside(a.vertices[0],b.vertices)||inside(b.vertices[0],a.vertices))return 0;
+      return Math.min(...edges(a.vertices).flatMap(([p,q])=>edges(b.vertices).map(([u,v])=>separation(p,q,u,v))));
+    }
+    if(inside(b.a,a.vertices)||inside(b.b,a.vertices))return -b.radius;
+    return Math.min(...edges(a.vertices).map(([p,q])=>separation(p,q,b.a,b.b)))-b.radius;
+  };
   const shapes=items.map(s=>{
+    if(s.rectangle!==undefined){
+      const {width,height,rotation}=s.rectangle;
+      if(!finitePoint(s.a)||![width,height,rotation].every(Number.isFinite)||width<=0||height<=0||!layers.includes(s.layer)||typeof s.net!=="string"||!s.net)throw Error("Invalid draft copper rectangle");
+      const angle=rotation*Math.PI/180,c=Math.cos(angle),sin=Math.sin(angle);
+      const vertices=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([u,v])=>({x:s.a.x+u*width/2*c-v*height/2*sin,y:s.a.y+u*width/2*sin+v*height/2*c}));
+      return {...s,vertices,minX:Math.min(...vertices.map(p=>p.x)),maxX:Math.max(...vertices.map(p=>p.x)),minY:Math.min(...vertices.map(p=>p.y)),maxY:Math.max(...vertices.map(p=>p.y))};
+    }
     if(!finitePoint(s.a)||!finitePoint(s.b)||!Number.isFinite(s.radius)||s.radius<=0||!layers.includes(s.layer)||typeof s.net!=="string"||!s.net)throw new Error("Invalid draft copper primitive");
     return {...s,minX:Math.min(s.a.x,s.b.x)-s.radius,maxX:Math.max(s.a.x,s.b.x)+s.radius,minY:Math.min(s.a.y,s.b.y)-s.radius,maxY:Math.max(s.a.y,s.b.y)+s.radius};
   }).sort((a,b)=>a.minX-b.minX);
@@ -34,8 +54,8 @@ export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,ma
       if(b.minX>a.maxX+clearance+eps)break;
       if(result.checkedPairs>=maxComparisons)return {...result,complete:false,reason:"comparison limit"};
       result.checkedPairs++;
-      if(a.layer!==b.layer||a.net===b.net||b.minY>a.maxY+clearance+eps||a.minY>b.maxY+clearance+eps)continue;
-      const gap=separation(a.a,a.b,b.a,b.b)-a.radius-b.radius;
+      if(a.layer!==b.layer||(!a.unassigned&&!b.unassigned&&a.net===b.net)||b.minY>a.maxY+clearance+eps||a.minY>b.maxY+clearance+eps)continue;
+      const gap=gapBetween(a,b);
       if(gap>eps&&gap+eps>=clearance)continue;
       result.totalFindings++;
       if(result.findings.length<maxFindings)result.findings.push({a:a.id,b:b.id,netA:a.net,netB:b.net,layer:a.layer,gapMm:gap,kind:gap<=eps?"overlap":"clearance"});
@@ -44,7 +64,7 @@ export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,ma
   return result;
 }
 
-export function inspectDraftClearance(project,footprints,clearance=.2,{allowBottom=false}={}){
+export function inspectDraftClearance(project,footprints,clearance=.2,{allowBottom=false,padPinsByRef=null}={}){
   const copperLayerCount=project.schemaVersion===2&&project.board?.copperLayerCount===4?4:2;
   const layers=copperLayerCount===4?["top","inner1","inner2","bottom"]:["top","bottom"];
   const items=[],unavailable=[];
@@ -55,8 +75,27 @@ export function inspectDraftClearance(project,footprints,clearance=.2,{allowBott
     for(const [i,v] of copper.vias.entries())for(const layer of layers)items.push({id:route.id+":V"+(i+1),net:route.net,layer,a:v,b:v,radius:v.diameter/2});
     if(items.length>5000)break;
   }
+  if(padPinsByRef!==null&&items.length<=5000){
+    const byPin=new Map();
+    for(const net of project.nets??[])for(const pin of net.pins)byPin.set(pin.ref+":"+pin.pin,net.name);
+    for(const component of project.components){
+      const pins=padPinsByRef.get(component.ref);
+      const pads=Array.isArray(pins)&&pins.length?completePinPads(footprints?.parts?.[component.lcsc]?.pads,pins):null;
+      if(!pads){unavailable.push({id:component.ref,message:"Exact pad set unavailable"});continue}
+      for(const pad of pads){
+        const id=component.ref+":"+pad.pin;
+        try{
+          const a=placedPadGeometry(component.pcb,pad);
+          if(a.layer==="bottom"&&(!allowBottom||copperLayerCount!==4))throw Error("Bottom pad requires side-aware geometry");
+          const net=byPin.get(id);
+          items.push({id:"pad:"+id,net:net??"未割当",unassigned:net===undefined,layer:a.layer,a,b:a,...(pad.shape==="circle"?{radius:pad.radius}:{rectangle:{width:pad.width,height:pad.height,rotation:a.rotation}})});
+        }catch(e){unavailable.push({id,message:e.message})}
+      }
+      if(items.length>5000)break;
+    }
+  }
   const result=scanCopperClearance(items,clearance,{copperLayerCount});
-  return {...result,complete:result.complete&&!unavailable.length,unavailable,scope:"different-net manual track and via copper only; excludes pads, board rules, holes and connectivity"};
+  return {...result,complete:result.complete&&!unavailable.length,unavailable,scope:padPinsByRef===null?"different-net manual track and via copper only; excludes pads, board rules, holes and connectivity":"manual track, via and exact SMD pad copper; includes unassigned pads; excludes zones, board rules, holes and connectivity"};
 }
 
 // Bounded advisory: incomplete scans never read as a pass.
