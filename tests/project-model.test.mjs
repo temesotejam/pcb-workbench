@@ -1194,3 +1194,29 @@ test("side-aware clearance scans bottom tracks and through-vias on all four laye
     assert.throws(()=>inspectSideClearance(p,fp,NaN,{allowBottom:true}),/Invalid draft clearance/);
   }
 });
+
+test("exact SMD clearance uses rotated rectangles, circles, nets and placed sides",()=>{
+  for(const lcsc of ["C17414","C14663"]){
+    const pads=[{pin:"1",x:1,y:0,shape:"rect",width:.8,height:.4,rotation:0},{pin:"2",x:0,y:0,shape:"circle",radius:.2,rotation:0}];
+    const fp={parts:{C17414:{pads},C14663:{pads}}};
+    const p={schemaVersion:2,board:{copperLayerCount:4,width:20,height:20},components:[{ref:"R1",lcsc:"C17414",pcb:{x:0,y:0,rotation:0,side:"bottom"}},{ref:"X1",lcsc,pcb:{x:0,y:0,rotation:90,side:"bottom"}}],nets:[],routes:[]};
+    const opts={allowBottom:true,padPinsByRef:new Map([["R1",["1","2"]],["X1",["1","2"]]])};
+    const before=JSON.stringify(p),scan=()=>inspectSideClearance(p,fp,.2,opts);
+    let x=scan();assert.equal(x.complete,true);assert.equal(x.totalFindings,1);assert.equal(x.findings[0].layer,"bottom");assert.equal(x.findings[0].kind,"overlap");assert.equal(x.orderReady,false);assert.match(formatSideClearance(x),/pad:/);
+    assert.equal(JSON.stringify(p),before);assert.equal(inspectSideClearance(p,{parts:{}},.2,opts).complete,false);
+    assert.equal(inspectSideClearance(p,fp,.2,{allowBottom:true}).totalFindings,0);
+    p.nets=[{name:"A",pins:[{ref:"R1",pin:"2"},{ref:"X1",pin:"2"}]}];assert.equal(scan().totalFindings,0);
+    p.components[1].pcb.side="top";p.nets=[];assert.equal(scan().totalFindings,0);
+    p.components[1].pcb.side="bottom";
+    p.components.push(...[-3,3].map((y,i)=>({ref:"R"+(i+2),lcsc:"C17414",pcb:{x:0,y,rotation:0,side:"bottom"}})));
+    for(const c of p.components.slice(2))opts.padPinsByRef.set(c.ref,["1","2"]);
+    const from={ref:"R2",pin:"2"},to={ref:"R3",pin:"2"};
+    p.nets=[{name:"TRACK",pins:[from,to]}];
+    p.routes=[{id:"T1",net:"TRACK",width:.2,layer:"bottom",from,to,waypoints:[]}];
+    x=scan();assert.equal(x.complete,true);assert.ok(x.findings.some(f=>[f.a,f.b].includes("pad:X1:1")&&[f.a,f.b].includes("T1:S1")));
+    assert.ok(!x.findings.some(f=>[f.a,f.b].includes("pad:R2:2")&&[f.a,f.b].includes("T1:S1")));
+    p.components[1].pcb.side="top";
+    p.routes[0].waypoints=[{x:0,y:-1,via:{diameter:.6,drill:.3,toLayer:"inner1"}},{x:0,y:1,via:{diameter:.6,drill:.3,toLayer:"bottom"}}];
+    x=scan();assert.equal(x.complete,true);assert.ok(x.findings.some(f=>f.layer==="top"&&[f.a,f.b].includes("pad:X1:1")&&[f.a,f.b].includes("T1:V2")));
+  }
+});
