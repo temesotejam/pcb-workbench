@@ -1,4 +1,11 @@
 
+### Evidence-scoped pin-role electrical advisories (2026-12-08 JST)
+
+- PR #211 head cbdd841 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48032329060), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48032329051) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48032329224); squash merged e90018f.
+- Candidate: shared read-only logical pin-role inspector for both schemas; exact existing catalog identity and pinout gate for SN74LVC1G125DBVR only, R/C passives classified, other pins unknown. Flag absent/singleton input or supply connection and multiple three-state outputs for human review (OE arbitration may be intentional). Net names never imply drivers or voltages. Full structured findings, display bounded to 20 findings and eight output endpoints per finding. No release-gate changes, no dependencies, no design edits or orders.
+- Isolated V8 on actual candidate model and registered catalog: 44 assertions passed, two layers/four layers with resistor or capacitor plus documented buffers and unknown MOSFET roles; regression includes tampered pin evidence and immutable inspection. Added model and both-browser display regressions. Full Chromium and independent manufacturing/container CI pending. Next: CI, junction/wire labels, broaden evidence-backed electrical rules, and hosted manufacturing.
+
+
 
 ### Shared schematic topology diagnostics (2026-12-08 JST)
 

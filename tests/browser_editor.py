@@ -1743,6 +1743,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 side("migrate").click()
                 expect(side("status")).to_contain_text("4層に変換")
                 expect(side("schematic-connectivity")).to_contain_text("N: 論理接続のみ (2 グループ)")
+                expect(side("schematic-connectivity")).to_contain_text("ピン属性の参考検査")
                 expect(side("undo")).to_be_disabled()
                 with side_page.expect_download() as migrated_download:
                     side("save").click()
@@ -2639,6 +2640,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 wire = split_page.locator('[data-schematic-wire="W1"]')
                 expect(wire).to_have_count(1)
                 expect(split_page.locator("#schematic-connectivity")).to_contain_text("明示接続完了 1")
+                expect(split_page.locator("#schematic-connectivity")).to_contain_text("ピン属性の参考検査")
                 before = split_page.evaluate("(k) => JSON.parse(localStorage.getItem(k))", KEY)
                 dialog_policy["accept"] = False
                 try:

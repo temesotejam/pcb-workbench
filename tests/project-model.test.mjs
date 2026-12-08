@@ -2,7 +2,7 @@ import test from "node:test";
 import {assemblyReviewTables,detachedAssemblyReviewTables} from "../site/assembly-review.js";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,validateDetachedSideProject,projectHistory,inspectSchematicConnectivity} from "../site/project-model.js";
+import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,validateDetachedSideProject,projectHistory,inspectSchematicConnectivity,inspectSchematicElectrical} from "../site/project-model.js";
 const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
 const edit=(p,e)=>applyEdit(p,e,catalog);
 test("schematic graph diagnostics distinguish implicit, partial, labelled and junction-only groups",()=>{
@@ -840,5 +840,34 @@ test("shared project history restores immutable RR and RC model edits, bounds an
     for(let i=0;i<4;i++)history=projectHistory(history,"edit",edit(history.current,{type:"rename",name:"History "+i}),2);
     assert.equal(history.past.length,2);assert.equal(JSON.stringify(p),original);
     assert.deepEqual(projectHistory(history,"reset",q,2),{past:[],current:q,future:[]});
+  }
+});
+
+test("pin role advisories use exact documented buffer, not net names or arbitrary pin evidence",()=>{
+  for(const multi of [false,true])for(const passive of ["C17414","C14663"]){
+    const e=(p,x)=>multi?applyDetachedSideEdit(p,x,catalog):applyEdit(p,x,catalog);
+    let p=createProject("electrical advisory");
+    if(multi){p.schemaVersion=2;p.board.copperLayerCount=4}
+    for(const lcsc of ["C23654","C23654",passive,"C65189"])p=e(p,{type:"add-component",lcsc});
+    const inspect=q=>inspectSchematicElectrical(q,catalog);
+    assert.deepEqual(inspect(p).counts,{classified:12,unknown:3});
+    assert.equal(inspect(p).findings.length,8);
+    p=e(p,{type:"connect-pins",from:{ref:"U1",pin:"4"},to:{ref:"U2",pin:"4"}});
+    const outputNet=p.nets[0].name;
+    assert.deepEqual(inspect(p).findings.at(-1),{code:"shared-tristate-outputs",severity:"advisory",net:outputNet,endpoints:["U1:4","U2:4"]});
+    p=e(p,{type:"add-net",name:"VCC"});
+    p=e(p,{type:"assign-pin",ref:"U1",pin:"5",name:"VCC"});
+    assert.ok(inspect(p).findings.some(f=>f.endpoint==="U1:5"&&f.net==="VCC"));
+    p=e(p,{type:"assign-pin",ref:"U2",pin:"5",name:"VCC"});
+    assert.ok(!inspect(p).findings.some(f=>f.endpoint==="U1:5"||f.endpoint==="U2:5"));
+    const before=JSON.stringify(p);
+    assert.deepEqual(inspect(JSON.parse(before)),inspect(p));
+    assert.equal(inspect(p).orderReady,false);
+    assert.equal(JSON.stringify(p),before);
+    const altered=JSON.parse(JSON.stringify(catalog));
+    altered.parts.find(x=>x.lcsc==="C23654").pinoutEvidence.pins["4"]="A";
+    assert.deepEqual(inspectSchematicElectrical(p,altered).counts,{classified:2,unknown:13});
+    assert.equal(inspectSchematicElectrical(p,altered).findings.length,0);
+    assert.throws(()=>inspect({...p,schemaVersion:99}),/Unsupported project schema/);
   }
 });
