@@ -1822,7 +1822,11 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(side("status")).to_contain_text("4層に変換")
                 expect(side("clearance-status")).to_have_text("未確認")
                 side("check-clearance").click()
-                expect(side("clearance-status")).to_contain_text("確認完了: 0 件")
+                # The old track-only assertion missed an actual short: the first
+                # segment crosses R1's unassigned pin 2 on its way to the via.
+                expect(side("clearance-status")).to_contain_text("確認完了:")
+                expect(side("clearance-status")).to_contain_text("T1:S1 (N) / pad:R1:2 (未割当)")
+                expect(side("clearance-status")).to_contain_text("銅箔接触・重なり")
                 side("clearance").fill("0.3")
                 expect(side("clearance-status")).to_have_text("未確認")
                 side("check-clearance").click()
@@ -1837,8 +1841,13 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert migrated["components"] == legacy["components"] and migrated["nets"] == legacy["nets"]
                 assert [w["via"]["toLayer"] for w in migrated["routes"][0]["waypoints"]] == ["bottom","top"]
                 # Actual imported pads, including coincident unassigned pads, must be checked.
-                overlap = json.loads(json.dumps(migrated))
-                overlap["routes"] = []
+                separated = json.loads(json.dumps(migrated))
+                separated["routes"] = []
+                side("file").set_input_files({"name":"separated.json","mimeType":"application/json","buffer":json.dumps(separated).encode()})
+                side("load").click()
+                side("check-clearance").click()
+                expect(side("clearance-status")).to_contain_text("確認完了: 0 件")
+                overlap = json.loads(json.dumps(separated))
                 overlap["components"][1]["pcb"] = dict(overlap["components"][0]["pcb"])
                 side("file").set_input_files({"name":"overlap.json","mimeType":"application/json","buffer":json.dumps(overlap).encode()})
                 side("load").click()
