@@ -1032,7 +1032,7 @@ test("wire interior labels reuse a junction without adding logical pins or coppe
   }
 });
 
-import {importDetachedLogicalNetlist,prepareDetachedTransaction} from "../site/detached-side-migration.js";
+import {importDetachedLogicalNetlist,prepareDetachedTransaction,summarizeDetachedChanges,formatDetachedChanges} from "../site/detached-side-migration.js";
 
 test("detached portable logical netlist round-trips registered RR/RC without copper or placement",()=>{
   for(const second of ["C17414","C14663"]){
@@ -1128,6 +1128,11 @@ test("detached AI edit preview is atomic, geometry guarded and undoable for RR/R
     const before=JSON.stringify(p),input=encode(edits);
     const result=prepareDetachedTransaction(p,input,catalog,fp);
     assert.equal(result.count,6);
+    assert.deepEqual(result.summary.components,{added:["R1",ref],removed:[],changed:[]});
+    assert.equal(result.summary.nets.added.length,1);
+    assert.equal(result.summary.routes.added.length,1);
+    assert.deepEqual(result.summary.vias,{before:0,after:1});
+    assert.match(formatDetachedChanges(result.summary),/ビア数: 0 → 1/);
     assert.equal(result.project.components.length,2);
     assert.equal(result.project.components[1].pcb.side,"bottom");
     assert.equal(result.project.routes[0].waypoints[0].via.toLayer,"bottom");
@@ -1145,4 +1150,30 @@ test("detached AI edit preview is atomic, geometry guarded and undoable for RR/R
     assert.throws(()=>prepareDetachedTransaction(p," ".repeat(2000001),catalog,fp),/200万/);
     assert.equal(JSON.stringify(p),before);
   }
+});
+
+
+test("AI summary distinguishes logical changes, drawing changes, copper and removal",()=>{
+  const before={name:"before",board:{width:20},components:[{ref:"R1",pcb:{x:0}},{ref:"R2"}],
+    nets:[{name:"N",pins:[{ref:"R1",pin:"1"},{ref:"R2",pin:"1"}]}],
+    routes:[{id:"T1",waypoints:[{via:{}}]}],zones:[{id:"Z1"}],silkscreen:[{id:"S1"}],silkLabels:[{id:"L1"}]};
+  const after=JSON.parse(JSON.stringify(before)),snapshot=JSON.stringify(before);
+  after.name="after";after.board.width=30;
+  after.components=[{ref:"R1",pcb:{x:1}},{ref:"C1"}];
+  after.nets[0].pins.reverse();after.nets[0].schematicLabels=[{ref:"R1",pin:"1"}];
+  after.routes=[{id:"T2",waypoints:[]}];after.zones=[];after.silkscreen[0].width=1;after.silkLabels=[];
+  const s=summarizeDetachedChanges(before,after);
+  assert.equal(s.nameChanged,true);assert.equal(s.boardChanged,true);
+  assert.deepEqual(s.components,{added:["C1"],removed:["R2"],changed:["R1"]});
+  assert.deepEqual(s.nets,{added:[],removed:[],changed:[]});
+  assert.deepEqual(s.schematic.added,["N"]);
+  assert.deepEqual(s.routes.added,["T2"]);assert.deepEqual(s.routes.removed,["T1"]);
+  assert.deepEqual(s.zones.removed,["Z1"]);assert.deepEqual(s.silkscreen.changed,["S1"]);
+  assert.deepEqual(s.silkLabels.removed,["L1"]);assert.deepEqual(s.vias,{before:1,after:0});
+  assert.equal(JSON.stringify(before),snapshot);
+  assert.match(formatDetachedChanges(s),/ビア数: 1 → 0/);
+  assert.match(formatDetachedChanges(summarizeDetachedChanges(before,before)),/分類対象/);
+  assert.deepEqual(summarizeDetachedChanges(before,{...before,nets:[{name:"N",pins:[]}]}).nets.changed,["N"]);
+  assert.match(formatDetachedChanges(summarizeDetachedChanges({...before,components:[]},
+    {...before,components:Array.from({length:20},(_,i)=>({ref:"R"+(i+1)}))})),/他8件/);
 });
