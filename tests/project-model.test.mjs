@@ -940,3 +940,50 @@ test("input-only net advisory is conservative and follows both schematic models"
     assert.equal(inspectSchematicElectrical(p,catalog).orderReady,false);
   }
 });
+
+
+test("junction-attached labels preserve explicit topology and reject dangling anchors",()=>{
+  for(const multi of [false,true])for(const ids of [["C17414","C17414"],["C17414","C14663"]]){
+    const e=(p,x)=>multi?applyDetachedSideEdit(p,x,catalog):applyEdit(p,x,catalog);
+    let p=createProject("Junction labels");
+    if(multi){p.schemaVersion=2;p.board.copperLayerCount=4}
+    for(const lcsc of ids)p=e(p,{type:"add-component",lcsc});
+    const a={ref:p.components[0].ref,pin:"1"}, b={ref:p.components[1].ref,pin:"1"}, c={ref:p.components[1].ref,pin:"2"}, d={ref:p.components[0].ref,pin:"2"};
+    p=e(p,{type:"connect-pins",from:a,to:b,waypoints:[{x:3,y:4}]});
+    p=e(p,{type:"branch-schematic-wire",...c,id:"W1",waypointIndex:0,waypoints:[]});
+    const name=p.nets[0].name;
+    p=e(p,{type:"assign-pin",...d,name});
+    p=e(p,{type:"set-schematic-label",...d,name});
+    const before=JSON.stringify(p);
+    const set={type:"set-schematic-junction-label",id:"J1",name};
+    let q=e(p,set);
+    assert.equal(JSON.stringify(p),before);
+    assert.deepEqual(q.nets[0].schematicLabels,[d,{junction:"J1"}]);
+    assert.deepEqual(q.nets[0].schematicWires,p.nets[0].schematicWires);
+    assert.deepEqual(q.components,p.components);
+    assert.equal(inspectSchematicConnectivity(p,catalog).nets[0].state,"partial");
+    assert.equal(inspectSchematicConnectivity(q,catalog).nets[0].state,"complete");
+    assert.deepEqual(e(q,set),q);
+    assert.throws(()=>e(q,{...set,name:"OTHER"}),/different net/);
+    assert.throws(()=>e(q,{...set,id:"J999"}),/Unknown schematic junction/);
+    const bad=JSON.parse(JSON.stringify(q));
+    bad.nets[0].schematicLabels.push({junction:"J999"});
+    assert.throws(()=>e(bad,set),/unique member pin or junction/);
+    bad.nets[0].schematicLabels[2]={junction:"J1"};
+    assert.throws(()=>e(bad,set),/unique member pin or junction/);
+    const moved=e(q,{type:"move-schematic-junction",id:"J1",x:40,y:20});
+    assert.deepEqual(moved.nets[0].schematicLabels,q.nets[0].schematicLabels);
+    const renamed=e(moved,{type:"rename-net",name,newName:"RENAMED"});
+    assert.equal(renamed.nets[0].name,"RENAMED");
+    assert.deepEqual(renamed.nets[0].schematicLabels,q.nets[0].schematicLabels);
+    assert.deepEqual(multi?validateDetachedSideProject(JSON.parse(JSON.stringify(renamed)),catalog):validateProject(JSON.parse(JSON.stringify(renamed)),catalog),renamed);
+    const cut=e(q,{type:"split-schematic-wire",id:"W1",newName:"OTHER"});
+    assert.deepEqual(cut.nets[0].schematicLabels,q.nets[0].schematicLabels);
+    assert.deepEqual(cut.nets[1].pins,[a]);
+    q=e(e(q,{type:"remove-schematic-wire",id:"W1"}),{type:"remove-schematic-wire",id:"W2"});
+    assert.throws(()=>e(q,{type:"remove-schematic-wire",id:"W3"}),/unique member pin or junction/);
+    q=e(q,{type:"remove-schematic-junction-label",id:"J1"});
+    assert.deepEqual(q.nets[0].schematicLabels,[d]);
+    assert.doesNotThrow(()=>e(q,{type:"remove-schematic-wire",id:"W3"}));
+  }
+});
