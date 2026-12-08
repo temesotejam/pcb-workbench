@@ -1071,3 +1071,44 @@ test("detached portable logical netlist round-trips registered RR/RC without cop
     assert.equal(JSON.stringify(logical),before);
   }
 });
+
+import {spawnSync} from "node:child_process";
+import {mkdtempSync,writeFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+
+test("detached logical CLI exchanges RR/RC JSON without changing inputs",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-logical-cli-"));
+  try{
+    const save=(name,data)=>{const path=join(dir,name);writeFileSync(path,JSON.stringify(data));return path};
+    const cp=save("catalog.json",catalog);
+    const pads=[{pin:"1",x:-1,y:0,rotation:0,shape:"rect",width:1,height:1},{pin:"2",x:1,y:0,rotation:0,shape:"rect",width:1,height:1}];
+    const fp=save("footprints.json",{version:1,parts:Object.fromEntries(["C17414","C14663"].map(id=>[id,{source:"test footprint",pads}]))});
+    const run=(...args)=>spawnSync(process.execPath,["scripts/workspace-detached-logical.mjs",...args],{encoding:"utf8",timeout:20000});
+    const bad=(...args)=>{const res=run(...args);assert.equal(res.status,1,res.stderr);assert.equal(res.stdout,"");};
+    for(const second of ["C17414","C14663"]){
+      let p=createProject("CLI portable",30,20);
+      for(const lcsc of ["C17414",second])p=edit(p,{type:"add-component",lcsc});
+      p=edit(p,{type:"add-net",name:"SIGNAL"});
+      for(const c of p.components)p=edit(p,{type:"assign-pin",ref:c.ref,pin:"1",name:"SIGNAL"});
+      const logical=exportLogicalNetlist(p,catalog),source=save("logical.json",logical),snapshot=readFileSync(source,"utf8");
+      const imported=run("import",cp,source,fp);
+      assert.equal(imported.status,0,imported.stderr);
+      const model=JSON.parse(imported.stdout);
+      assert.equal(model.schemaVersion,2);assert.equal(model.board.copperLayerCount,4);
+      assert.equal((model.routes??[]).length,0);
+      const modelPath=save("model.json",model),modelSnapshot=readFileSync(modelPath,"utf8");
+      const exported=run("export",cp,modelPath,fp);
+      assert.equal(exported.status,0,exported.stderr);
+      assert.deepEqual(JSON.parse(exported.stdout),logical);
+      assert.equal(readFileSync(source,"utf8"),snapshot);
+      assert.equal(readFileSync(modelPath,"utf8"),modelSnapshot);
+      bad("import",cp,save("approved.json",{...logical,orderReady:true}),fp);
+      bad("import",cp,source,save("missing-pads.json",{version:1,parts:{}}));
+      bad("export",cp,save("v1.json",p),fp);
+      bad("export",cp,modelPath,save("wrong-version.json",{version:2,parts:{}}));
+    }
+    bad("unknown",cp,fp,fp);
+    bad("import",cp,fp,fp,"extra");
+  }finally{rmSync(dir,{recursive:true,force:true})}
+});

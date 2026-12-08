@@ -1,3 +1,9 @@
+### Detached logical exchange CLI (2026-12-09 JST)
+
+- PR #218 head c9a44e2 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48121058899), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48121059086), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48121059054); squash merged at 8162b14.
+- Candidate: `node scripts/workspace-detached-logical.mjs import|export CATALOG.json INPUT.json FOOTPRINTS.json` emits new JSON to stdout, with bounded file/output sizes and registered exact-pad checks using the browser's shared model. Import creates provisional schema-v2 placement with no copper or approval; export is logical connectivity only. Use a **different** output filename if redirecting stdout. No dependencies or release gates changed.
+- Isolated V8 execution of committed CLI/model/catalog (adapted ESM, mock file reads/process, synthetic RR/RC pads): 38 assertions passed, including round-trip and rejected inputs. Added real Node subprocess regressions and adapted existing mixed-side RR/RC independent manufacturing path to import portable connectivity, explicitly place, route and review. Full CI pending; local git DNS unavailable, Bun/KiCad absent. No user design edits or orders. Next: verify CI, expand evidence-backed part admission and four-layer manufacturing/assembly qualification.
+
 ### Interior schematic wire labels (2026-12-08 JST)
 
 - PR #215 head 3d6fb7a passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48073617763), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48073617920), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48073617895); squash merged a70d019.
