@@ -850,8 +850,8 @@ test("pin role advisories use exact documented buffer, not net names or arbitrar
     if(multi){p.schemaVersion=2;p.board.copperLayerCount=4}
     for(const lcsc of ["C23654","C23654",passive,"C65189"])p=e(p,{type:"add-component",lcsc});
     const inspect=q=>inspectSchematicElectrical(q,catalog);
-    assert.deepEqual(inspect(p).counts,{classified:12,unknown:3});
-    assert.equal(inspect(p).findings.length,8);
+    assert.deepEqual(inspect(p).counts,{classified:15,unknown:0});
+    assert.equal(inspect(p).findings.length,9);
     p=e(p,{type:"connect-pins",from:{ref:"U1",pin:"4"},to:{ref:"U2",pin:"4"}});
     const outputNet=p.nets[0].name;
     assert.deepEqual(inspect(p).findings.at(-1),{code:"shared-tristate-outputs",severity:"advisory",net:outputNet,endpoints:["U1:4","U2:4"]});
@@ -866,8 +866,44 @@ test("pin role advisories use exact documented buffer, not net names or arbitrar
     assert.equal(JSON.stringify(p),before);
     const altered=JSON.parse(JSON.stringify(catalog));
     altered.parts.find(x=>x.lcsc==="C23654").pinoutEvidence.pins["4"]="A";
+    altered.parts.find(x=>x.lcsc==="C65189").pinoutEvidence.pins["1"]="D";
     assert.deepEqual(inspectSchematicElectrical(p,altered).counts,{classified:2,unknown:13});
     assert.equal(inspectSchematicElectrical(p,altered).findings.length,0);
     assert.throws(()=>inspect({...p,schemaVersion:99}),/Unsupported project schema/);
+  }
+});
+
+test("documented opamp and MOSFET roles flag missing gates, same-device supplies and shared active outputs",()=>{
+  for(const multi of [false,true])for(const passive of ["C17414","C14663"]){
+    const e=(p,x)=>multi?applyDetachedSideEdit(p,x,catalog):applyEdit(p,x,catalog);
+    let p=createProject("Extended electrical advisory");
+    if(multi){p.schemaVersion=2;p.board.copperLayerCount=4}
+    for(const lcsc of ["C5423","C23654","C65189","C8545",passive])p=e(p,{type:"add-component",lcsc});
+    const inspect=q=>inspectSchematicElectrical(q,catalog);
+    assert.deepEqual(inspect(p).counts,{classified:18,unknown:3});
+    const findings=inspect(p).findings;
+    assert.equal(findings.length,11);
+    assert.ok(findings.some(f=>f.endpoint==="Q1:1"&&f.role==="gate"));
+    assert.ok(!findings.some(f=>["Q1:2","Q1:3","U1:1","U1:7"].includes(f.endpoint)));
+    assert.deepEqual(findings.filter(f=>f.endpoint.startsWith("U1:")).map(f=>f.endpoint),["U1:2","U1:3","U1:4","U1:5","U1:6","U1:8"]);
+    const connect=(from,to)=>{p=e(p,{type:"connect-pins",from,to});};
+    connect({ref:"Q1",pin:"1"},{ref:p.components.at(-1).ref,pin:"1"});
+    assert.ok(!inspect(p).findings.some(f=>f.endpoint==="Q1:1"));
+    connect({ref:"U1",pin:"4"},{ref:"U1",pin:"8"});
+    connect({ref:"U1",pin:"1"},{ref:"U2",pin:"4"});
+    connect({ref:"U1",pin:"1"},{ref:"U1",pin:"7"});
+    assert.deepEqual(inspect(p).findings.find(f=>f.code==="same-device-supply-net").endpoints,["U1:4","U1:8"]);
+    assert.deepEqual(inspect(p).findings.find(f=>f.code==="shared-active-outputs").endpoints,["U1:1","U2:4","U1:7"]);
+    const before=JSON.stringify(p);
+    assert.deepEqual(inspect(JSON.parse(before)),inspect(p));
+    assert.equal(inspect(p).orderReady,false);
+    assert.equal(JSON.stringify(p),before);
+    const bad=JSON.parse(JSON.stringify(catalog));
+    bad.parts.find(x=>x.lcsc==="C5423").pinoutEvidence.pins["1"]="IN1_N";
+    assert.deepEqual(inspectSchematicElectrical(p,bad).counts,{classified:10,unknown:11});
+    assert.ok(!inspectSchematicElectrical(p,bad).findings.some(f=>["same-device-supply-net","shared-active-outputs"].includes(f.code)));
+    const badIdentity=JSON.parse(JSON.stringify(catalog));
+    badIdentity.parts.find(x=>x.lcsc==="C5423").manufacturerPart="LM358OTHER";
+    assert.deepEqual(inspectSchematicElectrical(p,badIdentity).counts,{classified:10,unknown:11});
   }
 });
