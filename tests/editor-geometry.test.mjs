@@ -312,3 +312,32 @@ for(const other of ["C1","C2"])for(const v2 of [false,true])test("junction movem
   assert.equal(JSON.stringify(p),before);
   if(!v2)assert.deepEqual(exportLogicalNetlist(q,catalog),exportLogicalNetlist(p,catalog));
 });
+
+
+// Existing vertices become shared endpoints, without changing either half's path.
+for(const other of ["C1","C2"])for(const v2 of [false,true])for(const index of [0,1,2])test("branch at explicit waypoint "+other+" v2="+v2+" index="+index,()=>{
+  let p=createProject();
+  for(const lcsc of ["C1",other,"C1"])p=applyEdit(p,{type:"add-component",lcsc},catalog);
+  if(v2)p={...p,schemaVersion:2,board:{...p.board,copperLayerCount:4}};
+  const apply=(p,e)=>(v2?applyDetachedSideEdit:applyEdit)(p,e,catalog);
+  const a={ref:"R1",pin:"1"},b={ref:other==="C1"?"R2":"C1",pin:"2"},c={ref:other==="C1"?"R3":"R2",pin:"1"};
+  p=apply(p,{type:"place",ref:b.ref,view:"schematic",x:14,y:0,rotation:0});
+  const points=[{x:0,y:4},{x:5.125,y:4.25},{x:10,y:4}];
+  p=apply(p,{type:"connect-pins",from:a,to:b,waypoints:points});
+  if(v2)p=apply(p,{type:"add-route",from:a,to:b,width:.25,waypoints:[]});
+  const before=JSON.stringify(p),branch={type:"branch-schematic-wire",...c,id:"W1",waypointIndex:index,waypoints:[{x:5,y:8}]};
+  const q=apply(p,branch);
+  assert.deepEqual(q.nets[0].schematicJunctions,[{id:"J1",...points[index]}]);
+  assert.deepEqual(q.nets[0].schematicWires,[{id:"W1",from:a,to:{junction:"J1"},waypoints:points.slice(0,index)},{id:"W2",from:{junction:"J1"},to:b,waypoints:points.slice(index+1)},{id:"W3",from:c,to:{junction:"J1"},waypoints:branch.waypoints}]);
+  assert.deepEqual(q.nets[0].pins,[a,b,c]);
+  assert.deepEqual(q.components,p.components);
+  assert.deepEqual(q.routes,p.routes);
+  assert.equal(JSON.stringify(p),before);
+  assert.deepEqual(apply(JSON.parse(JSON.stringify(q)),{type:"rename",name:q.name}),q);
+  for(const bad of [-1,3,1.5,"1",null,NaN])assert.throws(()=>apply(p,{...branch,waypointIndex:bad}),/waypoint index/);
+  assert.throws(()=>apply(p,{...branch,cursor:{x:0,y:-4}}),/not both/);
+  assert.throws(()=>apply(p,{...branch,...a}),/endpoints/);
+  const conflict=apply(p,{type:"set-schematic-label",...c,name:"OTHER"});
+  assert.throws(()=>apply(conflict,branch),/different net/);
+  assert.equal(JSON.stringify(p),before);
+});
