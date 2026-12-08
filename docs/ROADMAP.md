@@ -1,4 +1,11 @@
 
+### Input-only logical net advisory (2026-12-08 JST)
+
+- PR #213 head 602fd08 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48052017970), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48052018102) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48052018036); squash merged 76c79d5.
+- Candidate: shared logical ERC flags multi-pin nets consisting solely of evidence-classified signal inputs and MOSFET gates. Report net name and exact endpoints; never infer a source from a net name or label. Passive, unknown, supply, conduction terminal or output membership suppresses this specific advisory, not a proof of valid drive. External wiring may be intentional. Both editor views share bounded display. No schema, manufacturing gate or dependencies changed.
+- Isolated V8 using exact candidate model and registered catalog: 64 new assertions (both schemas, R/C variants, labels, output/passive/unknown/supply/MOSFET terminal exclusion, rename, persistence and immutability), 100 prior ERC assertions and one shared display assertion passed; adapted ESM syntax parsed. Actual Node/Chromium and independent KiCad CI pending. Local git DNS unavailable; Bun and KiCad absent. Next: CI, wire/junction-attached labels, more evidence-backed roles and hosted manufacturing. No user design edits or orders.
+
+
 
 ### Extended evidence-scoped electrical advisories (2026-12-08 JST)
 

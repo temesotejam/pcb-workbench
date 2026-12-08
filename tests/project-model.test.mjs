@@ -907,3 +907,36 @@ test("documented opamp and MOSFET roles flag missing gates, same-device supplies
     assert.deepEqual(inspectSchematicElectrical(p,badIdentity).counts,{classified:10,unknown:11});
   }
 });
+
+test("input-only net advisory is conservative and follows both schematic models",()=>{
+  for(const multi of [false,true])for(const passive of ["C17414","C14663"]){
+    const e=(p,x)=>multi?applyDetachedSideEdit(p,x,catalog):applyEdit(p,x,catalog);
+    let p=createProject("Input only net advisory");
+    if(multi){p.schemaVersion=2;p.board.copperLayerCount=4}
+    for(const lcsc of ["C23654","C5423","C65189","C8545",passive])p=e(p,{type:"add-component",lcsc});
+    const pin=(ref,pin)=>({ref,pin}), a=pin("U1","2"),b=pin("U2","2"),gate=pin("Q1","1");
+    const check=q=>inspectSchematicElectrical(q,catalog).findings.filter(f=>f.code==="input-only-net");
+    assert.equal(check(p).length,0);
+    p=e(p,{type:"set-schematic-label",...a,name:"EXTERNAL_SIGNAL"});
+    assert.equal(check(p).length,0);
+    p=e(p,{type:"set-schematic-label",...b,name:"EXTERNAL_SIGNAL"});
+    assert.deepEqual(check(p),[{code:"input-only-net",severity:"advisory",net:"EXTERNAL_SIGNAL",endpoints:["U1:2","U2:2"]}]);
+    p=e(p,{type:"connect-pins",from:a,to:gate,waypoints:[]});
+    assert.deepEqual(check(p)[0].endpoints,["U1:2","U2:2","Q1:1"]);
+    const before=JSON.stringify(p);
+    // These connections might supply, bias or drive the signal. Unknown
+    // evidence must suppress this narrow advisory, not establish validity.
+    for(const other of [pin("U1","4"),pin("U2","1"),pin("U1","5"),pin("Q1","2"),pin("Q1","3"),pin(p.components[3].ref,"1"),pin(p.components.at(-1).ref,"1")]){
+      const q=e(p,{type:"connect-pins",from:a,to:other});
+      assert.equal(check(q).length,0);
+    }
+    const changed=e(p,{type:"rename-net",name:"EXTERNAL_SIGNAL",newName:"VCC"});
+    assert.equal(check(changed)[0].net,"VCC");
+    const bad=JSON.parse(JSON.stringify(catalog));
+    bad.parts.find(x=>x.lcsc==="C5423").pinoutEvidence.pins["1"]="IN1_N";
+    assert.equal(inspectSchematicElectrical(p,bad).findings.filter(f=>f.code==="input-only-net").length,0);
+    assert.deepEqual(check(JSON.parse(before)),check(p));
+    assert.equal(JSON.stringify(p),before);
+    assert.equal(inspectSchematicElectrical(p,catalog).orderReady,false);
+  }
+});

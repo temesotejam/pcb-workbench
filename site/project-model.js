@@ -672,6 +672,11 @@ export function inspectSchematicElectrical(project,catalog){
   }
   for(const n of project.nets){
     const keys=n.pins.map(schematicEndpointKey);
+    // Only fully classified, load-only signal nets are candidates. A passive,
+    // unknown pin, supply, or transistor conduction terminal may be part of
+    // an intentional drive path; never infer that path from a net name.
+    if(keys.length>1&&keys.every(k=>["input","gate"].includes(roles.get(k))))
+      findings.push({code:"input-only-net",severity:"advisory",net:n.name,endpoints:keys});
     const outputs=keys.filter(k=>["tri-state-output","analog-output"].includes(roles.get(k)));
     // OE can deliberately arbitrate a bus. Do not report this as a proven short.
     if(outputs.length>1){

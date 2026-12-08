@@ -24,6 +24,7 @@ export function schematicConnectivityText(project,catalog){
     else {
       const description=({ "shared-tristate-outputs":"複数の三状態出力（OE制御を確認）",
         "shared-active-outputs":"複数の能動出力（出力競合を確認）",
+        "input-only-net":"入力・ゲート端子のみ（信号源・外部接続を確認）",
         "same-device-supply-net":"同一ICの正負電源が同一ネット（意図を確認）" })[finding.code]??finding.code;
       lines.push(finding.net+": "+description+" "+finding.endpoints.slice(0,8).join(", ")+(finding.endpoints.length>8?" …":""));
     }
