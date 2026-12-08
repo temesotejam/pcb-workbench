@@ -1032,7 +1032,7 @@ test("wire interior labels reuse a junction without adding logical pins or coppe
   }
 });
 
-import {importDetachedLogicalNetlist} from "../site/detached-side-migration.js";
+import {importDetachedLogicalNetlist,prepareDetachedTransaction} from "../site/detached-side-migration.js";
 
 test("detached portable logical netlist round-trips registered RR/RC without copper or placement",()=>{
   for(const second of ["C17414","C14663"]){
@@ -1111,4 +1111,38 @@ test("detached logical CLI exchanges RR/RC JSON without changing inputs",()=>{
     bad("unknown",cp,fp,fp);
     bad("import",cp,fp,fp,"extra");
   }finally{rmSync(dir,{recursive:true,force:true})}
+});
+
+
+test("detached AI edit preview is atomic, geometry guarded and undoable for RR/RC",()=>{
+  for(const [second,ref] of [["C17414","R2"],["C14663","C1"]]){
+    const p={...createProject("Batch preview",30,20),schemaVersion:2,board:{width:30,height:20,copperLayerCount:4}};
+    const pads=[{pin:"1",x:-1,y:0,rotation:0,shape:"rect",width:1,height:1},{pin:"2",x:1,y:0,rotation:0,shape:"rect",width:1,height:1}];
+    const fp={version:1,parts:Object.fromEntries(["C17414",second].map(id=>[id,{pads}]))};
+    const edits=[{type:"add-component",lcsc:"C17414"},{type:"add-component",lcsc:second},
+      {type:"place",ref:"R1",view:"pcb",x:-8,y:0,rotation:0},
+      {type:"place",ref,view:"pcb",x:8,y:0,rotation:0,side:"bottom"},
+      {type:"connect-pins",from:{ref:"R1",pin:"1"},to:{ref,pin:"1"}},
+      {type:"add-route",from:{ref:"R1",pin:"1"},to:{ref,pin:"1"},width:.25,waypoints:[{x:0,y:0,via:{diameter:.8,drill:.4,toLayer:"bottom"}}]}];
+    const encode=(edits,baseProject=p)=>JSON.stringify({version:1,baseProject,edits});
+    const before=JSON.stringify(p),input=encode(edits);
+    const result=prepareDetachedTransaction(p,input,catalog,fp);
+    assert.equal(result.count,6);
+    assert.equal(result.project.components.length,2);
+    assert.equal(result.project.components[1].pcb.side,"bottom");
+    assert.equal(result.project.routes[0].waypoints[0].via.toLayer,"bottom");
+    assert.deepEqual(JSON.parse(result.preview),result.project);
+    assert.equal(JSON.stringify(p),before);
+    const h=projectHistory(projectHistory(null,"reset",p),"edit",result.project);
+    assert.deepEqual(projectHistory(h,"undo").current,p);
+    assert.deepEqual(projectHistory(projectHistory(h,"undo"),"redo").current,result.project);
+    assert.throws(()=>prepareDetachedTransaction(result.project,input,catalog,fp),/Stale/);
+    assert.throws(()=>prepareDetachedTransaction(p,encode([...edits,{type:"place",ref,view:"pcb",x:2,y:0,rotation:0}]),catalog,fp),/Edit 7/);
+    assert.throws(()=>prepareDetachedTransaction(p,input,catalog,{parts:{}}),/実パッド/);
+    assert.throws(()=>prepareDetachedTransaction(p,encode([{type:"add-component",lcsc:"C5423"}]),catalog,fp),/実パッド/);
+    assert.throws(()=>prepareDetachedTransaction(p,encode([{type:"rename",name:p.name}]),catalog,fp),/変更がありません/);
+    assert.throws(()=>prepareDetachedTransaction(p,JSON.stringify({...JSON.parse(input),orderReady:true}),catalog,fp),/未対応/);
+    assert.throws(()=>prepareDetachedTransaction(p," ".repeat(2000001),catalog,fp),/200万/);
+    assert.equal(JSON.stringify(p),before);
+  }
 });

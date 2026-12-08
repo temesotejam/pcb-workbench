@@ -1,3 +1,9 @@
+### Detached browser AI transaction preview (2026-12-09 JST)
+
+- PR #219 head 9244ab8 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48133558741), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48133558670), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48133558683); squash merged at 016fb67.
+- Candidate: four-layer editor generates version-1 baseProject/edit templates, validates a whole transaction through the existing shared side-aware model and exact-pad geometry gate, shows full resulting JSON without mutating the project, then applies only an unchanged candidate as one Undo step. Edits, history restores and input changes invalidate pending candidates. No implicit save, dependencies, manufacturing gate changes or orders. Limits: 128 edits, 2 million input characters, 4 million preview characters. Not ERC/DRC or production approval.
+- Isolated V8 on actual candidate model and registered catalog with synthetic RR/RC pads: 32 assertions passed (adapted ESM; unused native upgrade stubbed). UI syntax parsed; added real Chromium preview/apply/undo/stale/storage regression. Full CI pending. Local git DNS unavailable; Bun/KiCad absent. Next: CI, evidence-backed part admission, broader fabrication and assembly qualification.
+
 ### Detached logical exchange CLI (2026-12-09 JST)
 
 - PR #218 head c9a44e2 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48121058899), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48121059086), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48121059054); squash merged at 8162b14.

@@ -1,5 +1,5 @@
 // Pure validation and one-way conversion shared by both browser editors.
-import {designPartSpec,canDraftRoute,validateDetachedSideProject,importLogicalNetlist} from "./project-model.js";
+import {designPartSpec,canDraftRoute,validateDetachedSideProject,importLogicalNetlist,applyDetachedSideTransaction} from "./project-model.js";
 import {upgradeFourLayerProject} from "./native-four-layer.js";
 import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
 import {routeCopper} from "./route-geometry.js";
@@ -38,4 +38,19 @@ export function importDetachedLogicalNetlist(source,catalog,footprints){
   const next=upgradeFourLayerProject(importLogicalNetlist(source,catalog),catalog);
   detachedSideGeometry(next,catalog,footprints);
   return next;
+}
+
+// The AI edit candidate uses exactly the same model and physical preview gate as
+// individual detached editor operations. No storage, server request or approval.
+export function prepareDetachedTransaction(project,input,catalog,footprints){
+  if(typeof input!=="string"||input.length>2000000)throw Error("編集JSONは200万文字以下にしてください");
+  const transaction=JSON.parse(input);
+  if(!transaction||Object.keys(transaction).some(k=>!["version","baseProject","edits"].includes(k)))
+    throw Error("未対応の一括編集フィールド");
+  const next=applyDetachedSideTransaction(project,transaction,catalog);
+  detachedSideGeometry(next,catalog,footprints);
+  if(JSON.stringify(next)===JSON.stringify(project))throw Error("設計に変更がありません");
+  const preview=JSON.stringify(next,null,2);
+  if(preview.length>4000000)throw Error("編集結果は400万文字以下にしてください");
+  return {project:next,preview,count:transaction.edits.length};
 }

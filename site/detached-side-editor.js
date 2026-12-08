@@ -2,7 +2,7 @@ import {exportDetachedLogicalNetlist,createProject,designPartSpec,canDraftRoute,
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {attachGraphicEditor,schematicConnectivityText} from "./editor-graphics.js";
 import {createNativeDraftStore,createNativeProjectStore} from "./native-draft-storage.js";
-import {detachedSideGeometry,migrateLegacySideProject,importDetachedLogicalNetlist} from "./detached-side-migration.js";
+import {detachedSideGeometry,migrateLegacySideProject,importDetachedLogicalNetlist,prepareDetachedTransaction} from "./detached-side-migration.js";
 export {detachedSideGeometry,migrateLegacySideProject} from "./detached-side-migration.js";
 import {fourLayerWorkspaceHash,inspectFourLayerBundle,remapFourLayerPaths} from "./four-layer-route.js";
 import {savedWorkspaceReviewGeometry} from "./saved-workspace-review.js";
@@ -55,6 +55,13 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   const $=id=>doc.getElementById("side-"+id);
   let project=null,dirty=false,epoch=0,drag=null,history=null,fillPreview=[],fillRequest=0;
   const say=s=>{$("status").textContent=s};
+  let pendingTransaction=null;
+  function clearTransaction(message=""){
+    pendingTransaction=null;
+    $("transaction-apply").disabled=true;
+    $("transaction-result").value="";
+    $("transaction-status").textContent=message;
+  }
   // Share only the existing native v2 slot; the ordinary v1 project is never written.
   // Observe its revision on mount. No implicit saving or replacement of existing data.
   const draft=createNativeDraftStore(()=>doc.defaultView.localStorage,doc.defaultView.navigator.locks);
@@ -176,7 +183,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     const g=detachedSideGeometry(next,catalog,footprints);
     if(!nextHistory){ownsDraft=false;activeNamed=null;projectGeneration++;} // replacement is not an implicit grant to overwrite any slot
     history=nextHistory??detachedHistory(history,"reset",next);
-    project=next;dirty=changed;epoch++;fillRequest++;fillPreview=[];$("fill-status").textContent="";
+    project=next;dirty=changed;epoch++;clearTransaction();fillRequest++;fillPreview=[];$("fill-status").textContent="";
     $("review-status").textContent="";$("autoroute-status").textContent="";$("assembly-status").textContent="";
     if(resetRouteDraft){$("waypoints").value="";$("track-width").value="0.25";$("layer").value="all";$("gesture").value="none";$("via-diameter").value="0.6";$("via-drill").value="0.3";$("via-layer").value="bottom";}
     svg.dataset.dragMode=$("gesture").value==="drag"?"true":"false";
@@ -246,7 +253,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     finally{submit.disabled=false}
   };
   $("new").onclick=()=>act(()=>{if(replaceAllowed())install(blank(),true,{resetRouteDraft:true})});
-  $("file").onchange=()=>{epoch++};
+  $("file").onchange=()=>{epoch++;clearTransaction()};
   async function readDesign(migrate=false){
     const token=++epoch;
     try{
@@ -270,6 +277,36 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     a.href=url;a.download="pcbwb-logical-netlist.json";doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     say("論理ネットリストのダウンロードを開始しました（配置・配線・製造承認なし）");
   });
+  $("transaction-template").onclick=()=>{
+    clearTransaction();
+    const input=JSON.stringify({version:1,baseProject:project,edits:[]},null,2);
+    if(input.length>2000000){clearTransaction("設計が大きすぎます");return}
+    $("transaction-input").value=input;
+    $("transaction-status").textContent="edits を編集してください。baseProject は変更しないでください。";
+  };
+  $("transaction-input").oninput=()=>clearTransaction();
+  $("transaction-preview").onclick=()=>{
+    clearTransaction();
+    try{
+      const input=$("transaction-input").value;
+      const candidate=prepareDetachedTransaction(project,input,catalog,footprints);
+      pendingTransaction={input,base:project,epoch,...candidate};
+      $("transaction-result").value=candidate.preview;
+      $("transaction-status").textContent=candidate.count+" 操作の候補（未反映・独立ERC/DRC未実施）";
+      $("transaction-apply").disabled=false;
+    }catch(e){clearTransaction("拒否: "+e.message)}
+  };
+  $("transaction-apply").onclick=()=>{
+    const pending=pendingTransaction;
+    if(!pending)return;
+    try{
+      if(pending.epoch!==epoch||pending.base!==project||pending.input!==$("transaction-input").value)
+        throw Error("設計または編集JSONが変更されました。再検証してください");
+      const next=pending.project;
+      install(next,true,{resetRouteDraft:true,nextHistory:detachedHistory(history,"edit",next)});
+      $("transaction-status").textContent="一括編集を反映しました（未保存・独立製造検証が必要）";
+    }catch(e){clearTransaction("拒否: "+e.message)}
+  };
   $("draft-restore").onclick=()=>act(()=>{
     if(draft.pending)throw Error("下書き保存中です");
     const raw=draft.read();
