@@ -771,6 +771,15 @@ function searchDesignParts(catalog,query="",kind=""){
 // Portable logical netlist for review and AI/tool handoff. Never a PCB or ERC result.
 function exportLogicalNetlist(project,catalog){
   validateProject(project,catalog);
+  return serializeLogicalNetlist(project,catalog);
+}
+
+export function exportDetachedLogicalNetlist(project,catalog){
+  validateDetachedSideProject(project,catalog);
+  return serializeLogicalNetlist(project,catalog);
+}
+
+function serializeLogicalNetlist(project,catalog){
   const byPin=new Map();
   for(const n of project.nets)for(const p of n.pins)byPin.set(p.ref+":"+p.pin,n.name);
   const cmp=(a,b)=>a<b?-1:a>b?1:0;
