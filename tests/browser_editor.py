@@ -987,9 +987,11 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert saved() == before_labels
             finally:
                 dialog_policy["accept"] = True
-            sch.locator('[data-ref="R1"] [data-pin="2"]').press("Shift+Delete")
-            assert saved()["nets"][0]["pins"] == [{"ref":"R2","pin":"1"}]
-            page.locator("#undo").click()
+            sch.locator('[data-ref="R2"] [data-pin="1"]').press("Shift+Delete")
+            assert saved()["nets"][0]["pins"] == [{"ref":"R1","pin":"2"}]
+            # The ordinary editor has no history control; reconnect explicitly.
+            sch.locator('[data-ref="R1"] [data-pin="2"]').click()
+            sch.locator('[data-ref="R2"] [data-pin="1"]').click()
             assert saved() == before_labels
             # Explicit drawing geometry is independent of logical and PCB connectivity.
             original_layout = saved()
