@@ -465,6 +465,13 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
       wires.push({id:nextId(wireIds,"W"),from:pin,to:{junction},waypoints:edit.waypoints.map(q=>({x:q?.x,y:q?.y}))});
       break;
     }
+    case "move-schematic-junction":{
+      const junction=p.nets.flatMap(n=>n.schematicJunctions??[]).find(j=>j.id===edit.id);
+      check(junction,"Unknown schematic junction");
+      check(coord(edit.x)&&coord(edit.y),"Invalid schematic junction position");
+      junction.x=edit.x;junction.y=edit.y;
+      break;
+    }
     case "update-schematic-wire":{
       const wire=p.nets.flatMap(n=>n.schematicWires??[]).find(w=>w.id===edit.id);
       check(wire,"Unknown schematic wire");
