@@ -1,4 +1,4 @@
-import {createProject,designPartSpec,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction} from "./project-model.js";
+import {createProject,designPartSpec,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,projectHistory as detachedHistory} from "./project-model.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {createNativeDraftStore,createNativeProjectStore} from "./native-draft-storage.js";
 import {detachedSideGeometry,migrateLegacySideProject} from "./detached-side-migration.js";
@@ -48,21 +48,7 @@ export function dragPlacementEdit(project,ref,start,end){
   return {type:"place",ref,view:"pcb",x,y,rotation:c.pcb.rotation,...(c.pcb.side===undefined?{}:{side:c.pcb.side})};
 }
 
-// In-memory immutable snapshot history. Reset at project replacement, never persisted.
-export function detachedHistory(history,action,project,limit=32){
-  if(!Number.isInteger(limit)||limit<1||limit>128)throw Error("Invalid history limit");
-  if(action==="reset")return {past:[],current:project,future:[]};
-  if(action==="edit")return {past:[...history.past,history.current].slice(-limit),current:project,future:[]};
-  if(action==="undo"){
-    if(!history.past.length)return history;
-    return {past:history.past.slice(0,-1),current:history.past.at(-1),future:[history.current,...history.future].slice(0,limit)};
-  }
-  if(action==="redo"){
-    if(!history.future.length)return history;
-    return {past:[...history.past,history.current].slice(-limit),current:history.future[0],future:history.future.slice(1)};
-  }
-  throw Error("Unknown history action");
-}
+export {projectHistory as detachedHistory} from "./project-model.js";
 
 export function mountDetachedSideEditor(doc,catalog,footprints){
   const $=id=>doc.getElementById("side-"+id);

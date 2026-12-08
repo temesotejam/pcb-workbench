@@ -671,3 +671,20 @@ function importLogicalNetlist(data,catalog){
 }
 
 export { importLogicalNetlist, exportLogicalNetlist, designPartSpec, canDraftRoute, canEditDraftRoute, withLocalDraftRoutes, createProject, validateProject, applyEdit, inspectProject, applyTransaction, searchDesignParts };
+
+// In-memory immutable snapshot history. Reset at project replacement, never persisted.
+export function projectHistory(history,action,project,limit=32){
+  if(!Number.isInteger(limit)||limit<1||limit>128)throw Error("Invalid history limit");
+  if(action==="reset")return {past:[],current:project,future:[]};
+  if(action==="edit")return {past:[...history.past,history.current].slice(-limit),current:project,future:[]};
+  if(action==="undo"){
+    if(!history.past.length)return history;
+    return {past:history.past.slice(0,-1),current:history.past.at(-1),future:[history.current,...history.future].slice(0,limit)};
+  }
+  if(action==="redo"){
+    if(!history.future.length)return history;
+    return {past:[...history.past,history.current].slice(-limit),current:history.future[0],future:history.future.slice(1)};
+  }
+  throw Error("Unknown history action");
+}
+

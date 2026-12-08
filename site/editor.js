@@ -2,7 +2,7 @@ import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
 import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableRegisteredDraft,disableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
-import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute} from "./project-model.js";
+import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute,projectHistory} from "./project-model.js";
 import {attachGraphicEditor,drawFourLayerPreview} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
@@ -18,6 +18,7 @@ const key="pcb-workbench.native-project.v1";
 let catalog,project,footprints,baseCatalog,baseFootprints,evidence=[],recoveryRaw=null,pendingTransaction=null;
 let referencePlan=null,referenceDrcReport=null,referencePlanEpoch=0,referenceDrcEpoch=0;
 let savedDrcEpoch=0;
+let history=null,workspaceRevision=0,lastStored;
 const workspaceSnapshot=()=>JSON.stringify(workspaceDocument(project,evidence));
 async function resolveDocument(data){
   const importer=data?.format==="pcbwb-draft-workspace"?(await import("./browser-reviewed-part-import.js")).importReviewedPart:null;
@@ -33,26 +34,41 @@ function activateWorkspace(next){
   $("part-query").dispatchEvent(new Event("input"));
 }
 function replaceWorkspace(next,message){
-  activateWorkspace(next);recoveryRaw=null;setProject(next.project,message);
+  activateWorkspace(next);recoveryRaw=null;setProject(next.project,message,{resetHistory:true});
 }
 const el=(tag,text,parent)=>{const node=document.createElement(tag);if(text!==null)node.textContent=text;if(parent)parent.append(node);return node};
 function option(select,value,text){const o=el("option",text,select);o.value=value;return o}
 function button(parent,text,click){const b=el("button",text,parent);b.type="button";b.onclick=click;return b}
 function status(message){$("status").textContent=message}
-function setProject(next,message){
+function setProject(next,message,{resetHistory=false,nextHistory=null}={}){
   if(recoveryRaw!==null)throw Error("保存データを先にJSON保存し、新規作成またはJSON読込で置換してください");
   validateProject(next,catalog);
   validateLocalRouteGeometry(next,footprints);
-  project=next;
+  history=nextHistory??(resetHistory||!history?projectHistory(null,"reset",next):
+    JSON.stringify(project)===JSON.stringify(next)?history:projectHistory(history,"edit",next));
+  if(resetHistory||nextHistory){resetZoneEdit();resetSilkEdit();resetSilkLabelEdit();}
+  project=next;workspaceRevision++;
   clearFourLayerPanel();
   clearPartAudit();
   clearReferencePlan();
   clearSavedDrc();
   clearTransactionPreview();
-  try{localStorage.setItem(key,workspaceSnapshot());status(message+" · ブラウザ保存済み")}
+  try{const raw=workspaceSnapshot();localStorage.setItem(key,raw);lastStored=raw;status(message+" · ブラウザ保存済み")}
   catch{status(message+" · 自動保存不可。JSON保存してください")}
   render();
 }
+function restoreHistory(action){
+  try{
+    if(!history||recoveryRaw!==null)return;
+    const next=projectHistory(history,action);
+    if(next===history)return;
+    // Ordinary autosave is not cross-tab locked; refuse a known stale saved revision.
+    if(lastStored!==undefined&&localStorage.getItem(key)!==lastStored)throw Error("別の画面で保存内容が変わりました。JSONを退避し再読込してください");
+    setProject(next.current,action==="undo"?"元に戻しました（製造未承認）":"やり直しました（製造未承認）",{nextHistory:next});
+  }catch(e){status(e.message)}
+}
+$("undo").onclick=()=>restoreHistory("undo");
+$("redo").onclick=()=>restoreHistory("redo");
 function action(edit){try{setProject(applyEdit(project,edit,catalog),"変更を反映しました")}catch(e){status(e.message)}}
 const renderSchematic=attachGraphicEditor($("schematic-view"),"schematic",action,status);
 const renderPcbGraphic=attachGraphicEditor($("pcb-view"),"pcb",action,status,{
@@ -128,6 +144,8 @@ function assignOrdinaryPin(select,ref,pin){
   }finally{select.value=membership()}
 }
 function render(){
+  $("undo").disabled=recoveryRaw!==null||!history?.past.length;
+  $("redo").disabled=recoveryRaw!==null||!history?.future.length;
   $("registered-draft-active").textContent=evidence.filter(e=>e.registeredDraft===true).map(e=>e.candidate.lcsc).join(", ")||"なし";
   $("project-name").value=project.name;$("width").value=project.board.width;$("height").value=project.board.height;
   const parts=table($("components"),["Ref / LCSC","値 / Package","回路図 x,y,角度","PCB x,y,角度","論理ピン / ネット","操作"]);
@@ -416,8 +434,9 @@ try{
   $("part-kind").onchange=refreshParts;
   refreshParts();
   project=createProject();let message="新規プロジェクト";
-  try{const stored=localStorage.getItem(key);if(stored){recoveryRaw=stored;const next=await resolveDocument(JSON.parse(stored));activateWorkspace(next);project=next.project;recoveryRaw=null;message="保存済みプロジェクトを復元しました"}}
+  try{const stored=localStorage.getItem(key);lastStored=stored;if(stored){recoveryRaw=stored;const next=await resolveDocument(JSON.parse(stored));activateWorkspace(next);project=next.project;recoveryRaw=null;message="保存済みプロジェクトを復元しました"}}
   catch(e){message="保存データを復元できません: "+e.message+"。JSON保存で原本を退避し、新規作成または読込で置換してください。既存データは変更していません";}
+  history=projectHistory(null,"reset",project);
   $("controls").hidden=false;status(message);render();
 }catch(e){status("初期化失敗: "+e.message)}
 $("board-form").onsubmit=e=>{e.preventDefault();try{const next=applyEdit(applyEdit(project,{type:"rename",name:$("project-name").value},catalog),{type:"board",width:$("width").valueAsNumber,height:$("height").valueAsNumber},catalog);setProject(next,"プロジェクト更新")}catch(err){status(err.message)}};
@@ -462,7 +481,7 @@ $("review-import-form").onsubmit=async e=>{
   const submit=$("review-import-submit"),message=$("review-import-status");
   if(submit.disabled)return;
   const request=$("review-import-request").files[0],candidate=$("review-import-candidate").files[0];
-  const add=e.submitter?.id==="review-import-add",before=workspaceSnapshot();
+  const add=e.submitter?.id==="review-import-add",before=workspaceSnapshot(),revision=workspaceRevision;
   if(add&&recoveryRaw!==null){message.textContent="保存データの退避・置換が必要です";return}
   const addButton=$("review-import-add");addButton.disabled=true;
   submit.disabled=true;message.textContent="候補を検査中…";
@@ -470,7 +489,7 @@ $("review-import-form").onsubmit=async e=>{
     const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
     const result=await prepareReviewedCatalogFiles(catalog,request,candidate,importReviewedPart);
     if(add){
-      if(workspaceSnapshot()!==before)throw Error("検査中に設計が変更されました");
+      if(workspaceRevision!==revision||workspaceSnapshot()!==before)throw Error("検査中に設計が変更されました");
       const next=resolveWorkspace(baseCatalog,workspaceDocument(project,[...evidence,result.evidence]),importReviewedPart);
       replaceWorkspace(next,"論理設計用部品を追加しました");
       $("part-query").value=result.evidence.candidate.lcsc;$("part-kind").value="";$("part-query").dispatchEvent(new Event("input"));
@@ -486,7 +505,7 @@ $("review-import-form").onsubmit=async e=>{
 $("draft-preview-form").onsubmit=async e=>{
   e.preventDefault();
   if(!project||!catalog||recoveryRaw!==null)return status("保存データの退避・置換が必要です");
-  const before=workspaceSnapshot(),file=$("draft-preview-file").files[0],submit=$("draft-preview-submit");
+  const before=workspaceSnapshot(),revision=workspaceRevision,file=$("draft-preview-file").files[0],submit=$("draft-preview-submit");
   if(submit.disabled)return;
   submit.disabled=true;
   try{
@@ -494,7 +513,7 @@ $("draft-preview-form").onsubmit=async e=>{
     const raw=await file.text();
     if(new TextEncoder().encode(raw).length>128*1024)throw Error("JSONは128 KiB以下にしてください");
     const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
-    if(workspaceSnapshot()!==before||recoveryRaw!==null)throw Error("読込中に設計が変更されました");
+    if(workspaceRevision!==revision||workspaceSnapshot()!==before||recoveryRaw!==null)throw Error("読込中に設計が変更されました");
     const editable=$("draft-preview-editable").checked;
     const next=resolveWorkspace(baseCatalog,workspaceDocument(project,attachDraftPreview(evidence,JSON.parse(raw),editable,project)),importReviewedPart);
     replaceWorkspace(next,editable?"参考パッドの仮配線編集を許可しました（製造不可）":"参考パッドを取り込みました（配線・製造不可）");
@@ -506,10 +525,10 @@ $("registered-draft-form").onsubmit=async e=>{
   e.preventDefault();
   const message=$("registered-draft-status");
   if(!project||recoveryRaw!==null||!$("registered-draft-consent").checked)return;
-  const before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints,id=$("registered-draft-id").value.trim();
+  const before=workspaceSnapshot(),revision=workspaceRevision,base=baseCatalog,fp=baseFootprints,id=$("registered-draft-id").value.trim();
   try{
     const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
-    if(before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)
+    if(workspaceRevision!==revision||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)
       throw Error("検査中に設計が変更されました");
     const nextEvidence=enableRegisteredDraft(base,project,evidence,fp,id);
     const next=resolveWorkspace(base,workspaceDocument(project,nextEvidence),importReviewedPart);
@@ -521,10 +540,10 @@ $("registered-draft-form").onsubmit=async e=>{
 $("registered-draft-disable").onclick=async()=>{
   const message=$("registered-draft-status");
   if(!project||recoveryRaw!==null)return;
-  const before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints,id=$("registered-draft-id").value.trim();
+  const before=workspaceSnapshot(),revision=workspaceRevision,base=baseCatalog,fp=baseFootprints,id=$("registered-draft-id").value.trim();
   try{
     const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
-    if(before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)
+    if(workspaceRevision!==revision||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)
       throw Error("検査中に設計が変更されました");
     const nextEvidence=disableRegisteredDraft(project,evidence,id);
     const next=resolveWorkspace(base,workspaceDocument(project,nextEvidence),importReviewedPart);
@@ -1124,7 +1143,7 @@ $("import").onchange=async e=>{
   const epoch=++importEpoch;
   try{
     if(file.size>2000000)throw Error("JSONが大きすぎます");
-    const before=workspaceSnapshot(),raw=await file.text();
+    const before=workspaceSnapshot(),revision=workspaceRevision,raw=await file.text();
     if(epoch!==importEpoch)return;
     const data=JSON.parse(raw);
     if(data?.format==="pcbwb-four-layer-workspace")throw Error("4層ワークスペースは4層配線パネルから開いてください（2層への自動変換なし）");
@@ -1133,7 +1152,7 @@ $("import").onchange=async e=>{
     const next=migration?migrateRegisteredWorkspace(baseCatalog,data,(await import("./browser-reviewed-part-import.js")).importReviewedPart,baseFootprints):
       logical?{project:importLogicalNetlist(data,catalog),catalog,evidence}:await resolveDocument(data);
     if(epoch!==importEpoch)return;
-    if(workspaceSnapshot()!==before)throw Error("読込中に設計が変更されました");
+    if(workspaceRevision!==revision||workspaceSnapshot()!==before)throw Error("読込中に設計が変更されました");
     const prompt=migration?"保存済みローカル部品を現在の登録部品に移行します。元ファイルは変更せず、移行後の設計では旧資料を除外します。製造未承認です。現在のプロジェクトを置換しますか？":
       logical?"論理ネットリストから新規設計を作成します。配置は仮のグリッド、配線・銅箔なしです。現在のプロジェクトを置換しますか？":"現在のプロジェクトを置換しますか？";
     if(confirm(prompt)){

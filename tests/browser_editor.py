@@ -47,6 +47,41 @@ def run():
                 field.fill(str(x))
                 field.locator("..").get_by_role("button", name="適用").click()
 
+            # Ordinary history uses a separate browser context; never touch user storage.
+            history_context = browser.new_context()
+            history_page = history_context.new_page()
+            history_page.on("pageerror", lambda error: errors.append(str(error)))
+            history_page.on("dialog", lambda dialog: dialog.accept())
+            history_page.goto(f"http://127.0.0.1:{server.server_port}/editor.html")
+            expect(history_page.locator("#controls")).to_be_visible()
+            undo, redo = history_page.locator("#undo"), history_page.locator("#redo")
+            expect(undo).to_be_disabled()
+            expect(redo).to_be_disabled()
+            history_page.locator("#part").select_option("C17414")
+            history_page.locator("#add-component button").click()
+            first = history_page.evaluate("(key) => JSON.parse(localStorage.getItem(key))", KEY)
+            history_page.locator("#part").select_option("C14663")
+            history_page.locator("#add-component button").click()
+            second = history_page.evaluate("(key) => JSON.parse(localStorage.getItem(key))", KEY)
+            assert len(second["components"]) == 2
+            undo.click()
+            assert history_page.evaluate("(key) => JSON.parse(localStorage.getItem(key))", KEY) == first
+            redo.click()
+            assert history_page.evaluate("(key) => JSON.parse(localStorage.getItem(key))", KEY) == second
+            undo.click()
+            history_page.locator("#part").select_option("C17414")
+            history_page.locator("#add-component button").click()
+            expect(redo).to_be_disabled()
+            # A changed storage value must not be overwritten by a history restore.
+            history_page.evaluate("(key) => localStorage.setItem(key, 'external revision')", KEY)
+            undo.click()
+            expect(history_page.locator("#status")).to_contain_text("別の画面で保存内容が変わりました")
+            assert history_page.evaluate("(key) => localStorage.getItem(key)", KEY) == "external revision"
+            history_page.locator("#new").click()
+            expect(undo).to_be_disabled()
+            expect(redo).to_be_disabled()
+            history_context.close()
+
             # Deterministic external-search browser interaction; no live stock
             # or supplier data is claimed. The real local catalog is unchanged.
             search_url = "https://jlcsearch.tscircuit.com/api/search?**"
