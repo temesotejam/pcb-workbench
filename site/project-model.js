@@ -502,6 +502,52 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
       }
       break;
     }
+    // Explicit electrical split. Legacy implicit membership is not enough to
+    // infer a partition; require a complete drawing graph before cutting.
+    case "split-schematic-wire":{
+      const owner=p.nets.find(n=>n.schematicWires?.some(w=>w.id===edit.id));
+      check(owner,"Unknown schematic wire");
+      check(nameOk(edit.newName)&&!p.nets.some(n=>n.name===edit.newName),"Choose an unused valid net name");
+      check(!(p.routes??[]).some(t=>t.net===owner.name)&&!(p.zones??[]).some(z=>z.net===owner.name),"Remove PCB routes and zones on this net before splitting");
+      const key=q=>q.junction!==undefined?"junction:"+q.junction:q.ref+":"+q.pin;
+      const labels=owner.schematicLabels??[], junctions=owner.schematicJunctions??[];
+      const nodes=[...owner.pins.map(key),...junctions.map(j=>"junction:"+j.id)];
+      const groups=wires=>{
+        const adj=new Map(nodes.map(n=>[n,[]]));
+        const link=(a,b)=>{adj.get(a).push(b);adj.get(b).push(a)};
+        for(const w of wires)link(key(w.from),key(w.to));
+        // All same-name labels are electrically connected, regardless of geometry.
+        for(let i=1;i<labels.length;i++)link(key(labels[0]),key(labels[i]));
+        const seen=new Set(), result=[];
+        for(const n of nodes){
+          if(seen.has(n))continue;
+          const members=new Set([n]), queue=[n];seen.add(n);
+          for(let i=0;i<queue.length;i++)for(const v of adj.get(queue[i])){
+            if(!seen.has(v)){seen.add(v);members.add(v);queue.push(v)}
+          }
+          result.push(members);
+        }
+        return result;
+      };
+      check(groups(owner.schematicWires).length===1,"Existing net has implicit or disconnected schematic membership; complete its drawing first");
+      const remaining=owner.schematicWires.filter(w=>w.id!==edit.id);
+      const partitions=groups(remaining);
+      check(partitions.length===2&&partitions.every(g=>owner.pins.some(q=>g.has(key(q)))),"Selected wire does not separate two pin-bearing groups");
+      // Keep the existing name on the labelled group, otherwise on the group
+      // containing the first pin in the existing logical net.
+      const anchor=key(labels[0]??owner.pins[0]);
+      const first=partitions.find(g=>g.has(anchor)), second=partitions.find(g=>g!==first);
+      const build=(name,g)=>{
+        const pins=owner.pins.filter(q=>g.has(key(q)));
+        const wires=remaining.filter(w=>g.has(key(w.from)));
+        const js=junctions.filter(j=>g.has("junction:"+j.id));
+        const ls=labels.filter(q=>g.has(key(q)));
+        return {name,pins,...(wires.length?{schematicWires:wires}:{}),...(js.length?{schematicJunctions:js}:{}),...(ls.length?{schematicLabels:ls}:{})};
+      };
+      p.nets[p.nets.indexOf(owner)]=build(owner.name,first);
+      p.nets.push(build(edit.newName,second));
+      break;
+    }
     case "connect-pins":{
       const endpoints=[edit.from,edit.to];
       for(const pin of endpoints)check(isObject(pin)&&pinExists(p,catalog,pin),"Unknown component pin");
