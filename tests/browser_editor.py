@@ -980,6 +980,17 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             remaining_label.press("Delete")
             expect(sch.locator("[data-schematic-label]")).to_have_count(0)
             assert saved() == before_labels
+            # Deliberate pin disconnect is different from label or drawing removal.
+            dialog_policy["accept"] = False
+            try:
+                sch.locator('[data-ref="R1"] [data-pin="2"]').press("Shift+Delete")
+                assert saved() == before_labels
+            finally:
+                dialog_policy["accept"] = True
+            sch.locator('[data-ref="R1"] [data-pin="2"]').press("Shift+Delete")
+            assert saved()["nets"][0]["pins"] == [{"ref":"R2","pin":"1"}]
+            page.locator("#undo").click()
+            assert saved() == before_labels
             # Explicit drawing geometry is independent of logical and PCB connectivity.
             original_layout = saved()
             sch.locator('[data-ref="R1"] [data-pin="2"]').click()
@@ -1845,6 +1856,24 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 extended = json.loads(Path(extended_download.value.path()).read_text())
                 assert len(extended["nets"][0]["pins"]) == 4
                 assert extended["routes"] == drawn["routes"]
+                # Explicit detach protects the routed pin and removes only the selected unrouted branch.
+                sch.locator('[data-ref="R1"] [data-pin="1"]').press("Shift+Delete")
+                expect(side("status")).to_contain_text("attached PCB routes")
+                with side_page.expect_download() as protected_pin_download:
+                    side("save").click()
+                assert json.loads(Path(protected_pin_download.value.path()).read_text()) == extended
+                symbol.locator('[data-pin="2"]').press("Shift+Delete")
+                expect(sch.locator("[data-schematic-wire]")).to_have_count(3)
+                with side_page.expect_download() as disconnected_download:
+                    side("save").click()
+                disconnected = json.loads(Path(disconnected_download.value.path()).read_text())
+                assert disconnected["nets"][0]["pins"] == [p for p in extended["nets"][0]["pins"] if p != {"ref":ref,"pin":"2"}]
+                assert disconnected["routes"] == extended["routes"]
+                assert disconnected["components"] == extended["components"]
+                side("undo").click()
+                with side_page.expect_download() as disconnected_undo:
+                    side("save").click()
+                assert json.loads(Path(disconnected_undo.value.path()).read_text()) == extended
                 # Moving the shared junction changes all incident endpoints but not the netlist.
                 old_j = extended["nets"][0]["schematicJunctions"][0]
                 junction.press("Shift+ArrowUp")
