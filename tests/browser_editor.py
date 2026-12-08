@@ -1801,6 +1801,32 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 with side_page.expect_download() as unchanged_download:
                     side("save").click()
                 assert json.loads(Path(unchanged_download.value.path()).read_text()) == migrated
+                # Portable netlist exchange is independent of physical PCB data.
+                with side_page.expect_download() as portable_download:
+                    side("logical-save").click()
+                portable = json.loads(Path(portable_download.value.path()).read_text())
+                assert portable["format"] == "pcbwb-logical-netlist" and portable["orderReady"] is False
+                assert "routes" not in portable and "board" not in portable
+                side("file").set_input_files({"name":"logical.json","mimeType":"application/json","buffer":json.dumps(portable).encode()})
+                side("logical-load").click()
+                expect(side("status")).to_contain_text("新規4層設計")
+                expect(side("undo")).to_be_disabled()
+                with side_page.expect_download() as fresh_download:
+                    side("save").click()
+                fresh = json.loads(Path(fresh_download.value.path()).read_text())
+                assert fresh["schemaVersion"] == 2 and fresh["board"]["copperLayerCount"] == 4
+                assert len(fresh["components"]) == 2 and len(fresh["nets"]) == 1
+                assert not fresh.get("routes") and not fresh.get("zones")
+                with side_page.expect_download() as portable_again:
+                    side("logical-save").click()
+                assert json.loads(Path(portable_again.value.path()).read_text()) == portable
+                invalid = dict(portable, orderReady=True)
+                side("file").set_input_files({"name":"bad-logical.json","mimeType":"application/json","buffer":json.dumps(invalid).encode()})
+                side("logical-load").click()
+                expect(side("status")).to_contain_text("拒否")
+                with side_page.expect_download() as fresh_unchanged:
+                    side("save").click()
+                assert json.loads(Path(fresh_unchanged.value.path()).read_text()) == fresh
                 # Import an actual hash-bound reference bundle, not just a layer map.
                 bundle = side_page.evaluate("""async project => {
                     const {fourLayerWorkspaceHash: hash, makeFourLayerBundle: make} =
