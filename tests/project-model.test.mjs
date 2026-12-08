@@ -2,9 +2,47 @@ import test from "node:test";
 import {assemblyReviewTables,detachedAssemblyReviewTables} from "../site/assembly-review.js";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,validateDetachedSideProject,projectHistory} from "../site/project-model.js";
+import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,validateDetachedSideProject,projectHistory,inspectSchematicConnectivity} from "../site/project-model.js";
 const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
 const edit=(p,e)=>applyEdit(p,e,catalog);
+test("schematic graph diagnostics distinguish implicit, partial, labelled and junction-only groups",()=>{
+  for(const multi of [false,true])for(const ids of [["C17414","C17414"],["C17414","C14663"]]){
+    const edit=(p,e)=>multi?applyDetachedSideEdit(p,e,catalog):applyEdit(p,e,catalog);
+    let p=createProject("graph diagnostics");
+    if(multi){p.schemaVersion=2;p.board.copperLayerCount=4}
+    for(const lcsc of ids)p=edit(p,{type:"add-component",lcsc});
+    const a={ref:p.components[0].ref,pin:"1"},b={ref:p.components[1].ref,pin:"1"},c={ref:p.components[1].ref,pin:"2"};
+    const state=q=>inspectSchematicConnectivity(q,catalog).nets[0];
+    p=edit(p,{type:"add-net",name:"N"});
+    assert.equal(state(p).state,"empty");
+    p=edit(p,{type:"assign-pin",...a,name:"N"});
+    assert.equal(state(p).state,"single");
+    p=edit(p,{type:"connect-pins",from:a,to:b});
+    p=edit(p,{type:"connect-pins",from:b,to:c});
+    assert.equal(state(p).state,"implicit");
+    assert.equal(state(p).groups.length,3);
+    p=edit(p,{type:"connect-pins",from:a,to:b,waypoints:[]});
+    assert.equal(state(p).state,"partial");
+    assert.deepEqual(state(p).groups,[[a.ref+":1",b.ref+":1"],[c.ref+":2"]]);
+    p=edit(p,{type:"set-schematic-label",...b,name:"N"});
+    p=edit(p,{type:"set-schematic-label",...c,name:"N"});
+    assert.equal(state(p).state,"complete");
+    assert.equal(state(p).groups.length,1);
+    const snapshot=JSON.stringify(p);
+    assert.equal(inspectSchematicConnectivity(p,catalog).orderReady,false);
+    assert.equal(JSON.stringify(p),snapshot);
+    const q=edit(p,{type:"split-schematic-wire",id:"W1",newName:"OTHER"});
+    assert.deepEqual(inspectSchematicConnectivity(q,catalog).nets.map(n=>n.state),["complete","single"]);
+    assert.deepEqual(q.nets[0].pins,[b,c]);
+    const j=JSON.parse(snapshot);
+    j.nets[0].schematicJunctions=[{id:"J1",x:0,y:0},{id:"J2",x:0,y:0}];
+    j.nets[0].schematicWires.push({id:"W2",from:{junction:"J1"},to:{junction:"J2"},waypoints:[]});
+    assert.equal(state(j).state,"partial");
+    assert.deepEqual(state(j).groups[1],["junction:J1","junction:J2"]);
+    assert.throws(()=>inspectSchematicConnectivity({...j,schemaVersion:99},catalog),/Unsupported project schema/);
+  }
+});
+
 test("explicit wire cut partitions complete RR/RC graphs in both schemas without changing copper",()=>{
   for(const multi of [false,true])for(const ids of [["C17414","C17414"],["C17414","C14663"]]){
     const edit=(p,e)=>multi?applyDetachedSideEdit(p,e,catalog):applyEdit(p,e,catalog);
