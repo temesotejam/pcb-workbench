@@ -151,7 +151,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     const pin={ref:element.closest("[data-ref]").dataset.ref,pin:element.dataset.pin};
     if(!selected){
       selected={pin,element};element.setAttribute("data-selected","true");
-      onStatus(pin.ref+":"+pin.pin+" を選択。Shift+空白クリックで経由点、接続先ピン・配線途中・接続点で確定。Lでネットラベル、Shift+Lでラベル削除（Escで解除）");
+      onStatus(pin.ref+":"+pin.pin+" を選択。Shift+空白クリックで経由点、接続先ピン・配線途中・接続点で確定。Lでネットラベル、Shift+Lでラベル削除、Shift+Deleteで電気的接続解除（Escで解除）");
       return;
     }
     const from=selected.pin,waypoints=schematicPoints.slice();clearPin();
@@ -399,6 +399,19 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     }
     const pin=e.target.closest?.("[data-pin]");
     if(pin){
+      if(view==="schematic"&&e.key==="Delete"&&e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+        e.preventDefault();
+        if(e.repeat)return;
+        const endpoint={ref:pin.closest("[data-ref]").dataset.ref,pin:pin.dataset.pin};
+        clearPin();
+        const current=project.nets.find(n=>n.pins.some(q=>q.ref===endpoint.ref&&q.pin===endpoint.pin));
+        if(!current){onStatus("このピンは未接続です");return}
+        if(window.confirm(endpoint.ref+":"+endpoint.pin+" を "+current.name+" から電気的に切り離しますか？ このピンの回路図配線・ラベルも削除します。PCB配線・銅箔は自動削除しません。")){
+          onEdit({type:"disconnect-schematic-pin",...endpoint});
+          svg.querySelector('[data-ref="'+endpoint.ref+'"] [data-pin="'+endpoint.pin+'"]')?.focus();
+        }
+        return;
+      }
       if(view==="schematic"&&e.key.toLowerCase()==="l"&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
         e.preventDefault();
         const endpoint={ref:pin.closest("[data-ref]").dataset.ref,pin:pin.dataset.pin};
