@@ -68,7 +68,7 @@ function validateProjectInternal(p,catalog,allowFourLayer,allowBottom){
       check(!pins.has(key),"Pin is assigned more than once: "+key);pins.add(key);
     }
   }
-  // Pin-attached net labels are explicit drawing metadata. Electrical membership
+  // Pin- or junction-attached net labels are explicit drawing metadata. Electrical membership
   // remains authoritative; labels may never refer to a different net.
   let labelCount=0;
   for(const n of p.nets){
@@ -76,8 +76,12 @@ function validateProjectInternal(p,catalog,allowFourLayer,allowBottom){
     check(Array.isArray(n.schematicLabels)&&n.schematicLabels.length<=2000,"Invalid schematic label collection");
     const members=new Set(n.pins.map(q=>q.ref+":"+q.pin)),seen=new Set();
     for(const label of n.schematicLabels){
-      const key=label?.ref+":"+label?.pin;
-      check(isObject(label)&&typeof label.ref==="string"&&typeof label.pin==="string"&&members.has(key)&&!seen.has(key),"Schematic label must reference a unique member pin");
+      check(isObject(label),"Invalid schematic label");
+      const key=schematicEndpointKey(label);
+      const valid=Object.hasOwn(label,"junction")
+        ? Object.keys(label).length===1&&typeof label.junction==="string"&&Array.isArray(n.schematicJunctions)&&n.schematicJunctions.some(j=>j?.id===label.junction)
+        : typeof label.ref==="string"&&typeof label.pin==="string"&&members.has(key);
+      check(valid&&!seen.has(key),"Schematic label must reference a unique member pin or junction");
       seen.add(key);check(++labelCount<=2000,"Schematic label limit");
     }
   }
@@ -413,6 +417,22 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
       if(!current)target.pins.push(pin);
       const labels=target.schematicLabels??(target.schematicLabels=[]);
       if(!labels.some(same))labels.push({...pin});
+      break;
+    }
+    case "set-schematic-junction-label":
+    case "remove-schematic-junction-label":{
+      const owner=p.nets.find(n=>n.schematicJunctions?.some(j=>j.id===edit.id));
+      check(owner,"Unknown schematic junction");
+      const same=q=>q.junction===edit.id;
+      if(edit.type==="set-schematic-junction-label"){
+        check(edit.name===owner.name,"Junction belongs to a different net; rename or merge explicitly");
+        const labels=owner.schematicLabels??(owner.schematicLabels=[]);
+        if(!labels.some(same))labels.push({junction:edit.id});
+      }else{
+        check(owner.schematicLabels?.some(same),"Unknown schematic junction label");
+        owner.schematicLabels=owner.schematicLabels.filter(q=>!same(q));
+        if(!owner.schematicLabels.length)delete owner.schematicLabels;
+      }
       break;
     }
     case "remove-schematic-label":{

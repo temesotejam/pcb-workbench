@@ -1,4 +1,10 @@
 
+### Junction-attached net labels (2026-12-08 JST)
+
+- PR #214 head e734c97 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48062260949), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48062261074), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48062260903); squash merged 6061ac2.
+- Candidate: attach existing net name to an explicit junction ID with L; Shift+L or label Delete removes display metadata only. Shared model accepts junction endpoints alongside legacy pin labels; explicit graph and dashed-link renderer already use the common endpoint key. Reject cross-net names, missing/duplicate anchors and deletion of the last attached wire while a junction label remains. Preserve copper, geometry and logical membership. New label anchor form in existing schema is not readable by old validators; portable logical export still excludes layout. Arbitrary interior wire label placement and actual Chromium interaction test remain outstanding.
+- Isolated V8 on actual model, geometry, registered catalog and three regression test bodies: 208 assertions passed (adapted imports and assertion adapter). Full CI pending; no manufacturing approval, existing user design changes or orders.
+
 ### Input-only logical net advisory (2026-12-08 JST)
 
 - PR #213 head 602fd08 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48052017970), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48052018102) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48052018036); squash merged 76c79d5.
