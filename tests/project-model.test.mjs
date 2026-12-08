@@ -2,7 +2,7 @@ import test from "node:test";
 import {assemblyReviewTables,detachedAssemblyReviewTables} from "../site/assembly-review.js";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,validateDetachedSideProject,projectHistory,inspectSchematicConnectivity,inspectSchematicElectrical} from "../site/project-model.js";
+import {importLogicalNetlist,exportLogicalNetlist,exportDetachedLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,validateDetachedSideProject,projectHistory,inspectSchematicConnectivity,inspectSchematicElectrical} from "../site/project-model.js";
 const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
 const edit=(p,e)=>applyEdit(p,e,catalog);
 test("schematic graph diagnostics distinguish implicit, partial, labelled and junction-only groups",()=>{
@@ -1029,5 +1029,45 @@ test("wire interior labels reuse a junction without adding logical pins or coppe
     assert.throws(()=>e(p,{...base,cursor:{x:2,y:0}}),/interior wire/);
     assert.throws(()=>e(p,{...base,id:"W999",waypointIndex:0}),/Unknown schematic wire/);
     assert.equal(JSON.stringify(p),snapshot);
+  }
+});
+
+import {importDetachedLogicalNetlist} from "../site/detached-side-migration.js";
+
+test("detached portable logical netlist round-trips registered RR/RC without copper or placement",()=>{
+  for(const second of ["C17414","C14663"]){
+    let p=createProject("Portable netlist",30,20);
+    for(const lcsc of ["C17414",second])p=edit(p,{type:"add-component",lcsc});
+    const [a,b]=p.components.map(c=>c.ref);
+    p=edit(p,{type:"place",ref:a,view:"pcb",x:-8,y:0,rotation:0});
+    p=edit(p,{type:"place",ref:b,view:"pcb",x:8,y:0,rotation:90});
+    p=edit(p,{type:"add-net",name:"SIGNAL"});
+    for(const ref of [a,b])p=edit(p,{type:"assign-pin",ref,pin:"1",name:"SIGNAL"});
+    const pads=[{pin:"1",x:-1,y:0,rotation:0,shape:"rect",width:1,height:1},{pin:"2",x:1,y:0,rotation:0,shape:"rect",width:1,height:1}];
+    const fp={version:1,parts:Object.fromEntries(["C17414",second].map(id=>[id,{source:"test footprint",pads}]))};
+    const logical=exportLogicalNetlist(p,catalog),before=JSON.stringify(logical);
+    let q=importDetachedLogicalNetlist(logical,catalog,fp);
+    assert.equal(q.schemaVersion,2);assert.equal(q.board.copperLayerCount,4);
+    assert.equal(q.components.length,2);assert.equal(q.nets.length,1);
+    assert.equal((q.routes??[]).length,0);assert.equal((q.zones??[]).length,0);
+    assert.deepEqual(exportDetachedLogicalNetlist(q,catalog),logical);
+    assert.deepEqual(exportLogicalNetlist(importLogicalNetlist(logical,catalog),catalog),logical);
+    assert.notDeepEqual(q.components.map(c=>c.pcb),p.components.map(c=>c.pcb));
+    q=applyDetachedSideEdit(q,{type:"place",ref:a,view:"pcb",x:-8,y:0,rotation:0,side:"bottom"},catalog);
+    q=applyDetachedSideEdit(q,{type:"place",ref:b,view:"pcb",x:8,y:0,rotation:90},catalog);
+    q=applyDetachedSideEdit(q,{type:"add-route",from:{ref:a,pin:"1"},to:{ref:b,pin:"1"},width:.25,waypoints:[{x:0,y:0,via:{diameter:.8,drill:.4,toLayer:"top"}}]},catalog);
+    const routed=JSON.stringify(q);
+    assert.deepEqual(exportDetachedLogicalNetlist(q,catalog),logical);
+    assert.equal(JSON.stringify(q),routed);
+    assert.throws(()=>exportLogicalNetlist(q,catalog),/schema/);
+    assert.throws(()=>exportDetachedLogicalNetlist(p,catalog),/schema/);
+    assert.throws(()=>importDetachedLogicalNetlist({...logical,orderReady:true},catalog,fp));
+    assert.throws(()=>importDetachedLogicalNetlist(logical,catalog,{parts:{}}),/実パッド/);
+    const bad=JSON.parse(before);bad.components[0].manufacturerPart="not the same";
+    assert.throws(()=>importDetachedLogicalNetlist(bad,catalog,fp),/identity mismatch/);
+    const conflict=JSON.parse(before);conflict.components[0].pins[0].net=null;
+    assert.throws(()=>importDetachedLogicalNetlist(conflict,catalog,fp),/Conflicting/);
+    assert.throws(()=>importDetachedLogicalNetlist({...logical,components:Array(101).fill(logical.components[0])},catalog,fp),/最大/);
+    assert.equal(JSON.stringify(logical),before);
   }
 });

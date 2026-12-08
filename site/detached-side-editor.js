@@ -1,8 +1,8 @@
-import {createProject,designPartSpec,canDraftRoute,searchDesignParts,applyDetachedSideEdit,applyDetachedSideTransaction,projectHistory as detachedHistory} from "./project-model.js";
+import {exportDetachedLogicalNetlist,createProject,designPartSpec,canDraftRoute,searchDesignParts,applyDetachedSideEdit,applyDetachedSideTransaction,projectHistory as detachedHistory} from "./project-model.js";
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {attachGraphicEditor,schematicConnectivityText} from "./editor-graphics.js";
 import {createNativeDraftStore,createNativeProjectStore} from "./native-draft-storage.js";
-import {detachedSideGeometry,migrateLegacySideProject} from "./detached-side-migration.js";
+import {detachedSideGeometry,migrateLegacySideProject,importDetachedLogicalNetlist} from "./detached-side-migration.js";
 export {detachedSideGeometry,migrateLegacySideProject} from "./detached-side-migration.js";
 import {fourLayerWorkspaceHash,inspectFourLayerBundle,remapFourLayerPaths} from "./four-layer-route.js";
 import {savedWorkspaceReviewGeometry} from "./saved-workspace-review.js";
@@ -254,15 +254,22 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
       if(!replaceAllowed())return;
       const source=JSON.parse(await file.text());
       if(epoch!==token)return;
-      const next=migrate==="bundle"?await migrateFourLayerBundle(source,catalog,footprints):migrate?migrateLegacySideProject(source,catalog,footprints):source;
+      const next=migrate==="logical"?importDetachedLogicalNetlist(source,catalog,footprints):migrate==="bundle"?await migrateFourLayerBundle(source,catalog,footprints):migrate?migrateLegacySideProject(source,catalog,footprints):source;
       if(epoch!==token)return;
       install(next,Boolean(migrate),{resetRouteDraft:true});
-      if(migrate)say((migrate==="bundle"?"旧4層参考設計を編集可能なコピーに変換しました":"2層設計のコピーを4層に変換しました")+"（元データ未変更・未保存・製造未承認）");
+      if(migrate)say((migrate==="logical"?"論理ネットリストから新規4層設計を作成しました（仮配置・配線なし）":migrate==="bundle"?"旧4層参考設計を編集可能なコピーに変換しました":"2層設計のコピーを4層に変換しました")+"（元データ未変更・未保存・製造未承認）");
     }catch(e){if(epoch===token)say("拒否: "+e.message)}
   }
   $("load").onclick=()=>readDesign(false);
   $("migrate").onclick=()=>readDesign(true);
   $("migrate-bundle").onclick=()=>readDesign("bundle");
+  $("logical-load").onclick=()=>readDesign("logical");
+  $("logical-save").onclick=()=>act(()=>{
+    const data=exportDetachedLogicalNetlist(project,catalog);
+    const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)+"\n"],{type:"application/json"})),a=doc.createElement("a");
+    a.href=url;a.download="pcbwb-logical-netlist.json";doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    say("論理ネットリストのダウンロードを開始しました（配置・配線・製造承認なし）");
+  });
   $("draft-restore").onclick=()=>act(()=>{
     if(draft.pending)throw Error("下書き保存中です");
     const raw=draft.read();
