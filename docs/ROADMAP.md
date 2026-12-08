@@ -1,3 +1,9 @@
+### Detached AI candidate object diff (2026-12-09 JST)
+
+- PR #220 original head 82045db passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48144846432); [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48144846498) failed during KiCad dependency installation (Ubuntu security mirror returned HTTP 404 for three GStreamer packages). Failed job rerun requested successfully; no verification or dependency gate relaxed.
+- Extend the existing PR with an actual before/after object delta in the 4-layer transaction preview: references for added/removed/changed parts, logical nets (pin-order insensitive), schematic drawing, PCB routes, zones and silkscreen, board/name change flags and via count. The preview derives from validated snapshots, not the requested operation list; display at most 12 IDs per classification and retain complete candidate JSON. Stable IDs/name are comparison keys; rename appears as removal/addition; record serialization changes can be reported as changes. Clear summary on invalidation, no storage changes, no ERC/DRC claim.
+- 16 isolated V8 assertions passed on the fetched committed helper and synthetic snapshots; candidate editor JS parsed with imports/exports adapted. Added RR/RC integration assertions and actual Chromium summary/invalidation checks, not executed in this environment. Latest CI pending. Next: verify latest PR head, then evidence-backed part admission and broader manufacturing/assembly qualification. No user designs or orders.
+
 ### Detached browser AI transaction preview (2026-12-09 JST)
 
 - PR #219 head 9244ab8 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48133558741), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48133558670), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48133558683); squash merged at 016fb67.
