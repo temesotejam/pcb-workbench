@@ -445,23 +445,28 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
     }
     // Branch from a real pin into an explicitly selected wire or junction. No
     // intersection inference, no implicit net merge, no changes to PCB geometry.
+    case "set-schematic-wire-label":
     case "branch-schematic-wire":
     case "connect-schematic-junction":{
+      const labelOnly=edit.type==="set-schematic-wire-label";
       const pin={ref:edit.ref,pin:edit.pin};
-      check(pinExists(p,catalog,pin),"Unknown component pin");
-      const split=edit.type==="branch-schematic-wire";
+      if(!labelOnly)check(pinExists(p,catalog,pin),"Unknown component pin");
+      const split=labelOnly||edit.type==="branch-schematic-wire";
       const target=p.nets.find(n=>split?n.schematicWires?.some(w=>w.id===edit.id):n.schematicJunctions?.some(j=>j.id===edit.id));
       check(target,"Unknown schematic wire or junction");
       const current=p.nets.find(n=>n.pins.some(q=>q.ref===pin.ref&&q.pin===pin.pin));
-      check(!current||current===target,"Pin belongs to a different net; merge explicitly");
-      check(Array.isArray(edit.waypoints)&&edit.waypoints.length<=100,"Invalid schematic wire waypoints");
+      if(labelOnly)check(edit.name===target.name,"Wire belongs to a different net; rename or merge explicitly");
+      else{
+        check(!current||current===target,"Pin belongs to a different net; merge explicitly");
+        check(Array.isArray(edit.waypoints)&&edit.waypoints.length<=100,"Invalid schematic wire waypoints");
+      }
       const wires=target.schematicWires;
       const wireIds=new Set(p.nets.flatMap(n=>(n.schematicWires??[]).map(w=>w.id)));
       const nextId=(ids,prefix)=>{let i=1;while(ids.has(prefix+i))i++;const id=prefix+i;ids.add(id);return id};
       let junction=edit.id;
       if(split){
         const w=wires.find(w=>w.id===edit.id);
-        check(![w.from,w.to].some(q=>q.ref===pin.ref&&q.pin===pin.pin),"Choose a pin other than the wire endpoints");
+        if(!labelOnly)check(![w.from,w.to].some(q=>q.ref===pin.ref&&q.pin===pin.pin),"Choose a pin other than the wire endpoints");
         const endpoint=q=>{
           if(q.junction)return modelToSvg(target.schematicJunctions.find(j=>j.id===q.junction));
           const c=p.components.find(c=>c.ref===q.ref);
@@ -490,6 +495,10 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
         const end=w.to;
         w.to={junction};w.waypoints=w.waypoints.slice(0,index);
         wires.push({id:nextId(wireIds,"W"),from:{junction},to:end,waypoints:remaining});
+      }
+      if(labelOnly){
+        (target.schematicLabels??(target.schematicLabels=[])).push({junction});
+        break;
       }
       check(!wires.some(w=>[w.from,w.to].some(q=>q.junction===junction)&&[w.from,w.to].some(q=>q.ref===pin.ref&&q.pin===pin.pin)),"Schematic branch already exists");
       if(!current)target.pins.push(pin);
