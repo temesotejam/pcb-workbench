@@ -1353,6 +1353,24 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 {"id":"T2","net":"B","layer":"top","width":.25,
                  "from":{"ref":"R1","pin":"2"},"to":{"ref":"R2","pin":"1"},"waypoints":[]},
             ]
+            # Ordinary editor uses the same pad scanner on demand. Preserve the
+            # legacy track-only scope when unchecked and never change the design.
+            pad_overlap = json.loads(json.dumps(crossed))
+            pad_overlap["routes"] = []
+            pad_overlap["components"][1]["pcb"] = dict(pad_overlap["components"][0]["pcb"])
+            page.evaluate("([key, p]) => localStorage.setItem(key, JSON.stringify(p))", [KEY, pad_overlap])
+            page.reload()
+            expect(page.locator("#controls")).to_be_visible()
+            toggle = page.locator("#draft-clearance-pads")
+            expect(toggle).not_to_be_checked()
+            expect(page.locator("#copper-diagnostics")).to_contain_text("仮配線同士の検査: 0 件")
+            toggle.check()
+            expect(page.locator("#copper-diagnostics")).to_contain_text("仮配線・SMDパッド検査:")
+            expect(page.locator("#copper-diagnostics")).to_contain_text("pad:R1:")
+            expect(page.locator("#copper-diagnostics")).to_contain_text("銅箔接触・重なり")
+            assert saved() == pad_overlap
+            toggle.uncheck()
+            expect(page.locator("#copper-diagnostics")).to_contain_text("仮配線同士の検査: 0 件")
             page.evaluate("([key, p]) => localStorage.setItem(key, JSON.stringify(p))", [KEY, crossed])
             page.reload()
             expect(page.locator("#controls")).to_be_visible()
