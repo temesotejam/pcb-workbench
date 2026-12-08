@@ -1836,6 +1836,18 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert migrated["schemaVersion"] == 2 and migrated["board"]["copperLayerCount"] == 4
                 assert migrated["components"] == legacy["components"] and migrated["nets"] == legacy["nets"]
                 assert [w["via"]["toLayer"] for w in migrated["routes"][0]["waypoints"]] == ["bottom","top"]
+                # Actual imported pads, including coincident unassigned pads, must be checked.
+                overlap = json.loads(json.dumps(migrated))
+                overlap["routes"] = []
+                overlap["components"][1]["pcb"] = dict(overlap["components"][0]["pcb"])
+                side("file").set_input_files({"name":"overlap.json","mimeType":"application/json","buffer":json.dumps(overlap).encode()})
+                side("load").click()
+                side("check-clearance").click()
+                expect(side("clearance-status")).to_contain_text("pad:")
+                expect(side("clearance-status")).to_contain_text("銅箔接触・重なり")
+                side("file").set_input_files({"name":"migrated.json","mimeType":"application/json","buffer":json.dumps(migrated).encode()})
+                side("load").click()
+                expect(side("clearance-status")).to_have_text("未確認")
                 bad = dict(legacy, orderReady=True)
                 side("file").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
                 side("migrate").click()
