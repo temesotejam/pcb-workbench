@@ -1858,24 +1858,49 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 extended = json.loads(Path(extended_download.value.path()).read_text())
                 assert len(extended["nets"][0]["pins"]) == 4
                 assert extended["routes"] == drawn["routes"]
+                # Inspect the actual save-button Blob without adding three rapid disk
+                # downloads to the already download-heavy browser scenario. All
+                # existing real download roundtrips below remain in place.
+                def side_snapshot():
+                    return side("save").evaluate("""button => {
+                        const create = URL.createObjectURL;
+                        const click = HTMLAnchorElement.prototype.click;
+                        let blob, filename;
+                        URL.createObjectURL = value => {
+                            blob = value;
+                            return create.call(URL, value);
+                        };
+                        HTMLAnchorElement.prototype.click = function() {
+                            filename = this.download;
+                        };
+                        try { button.click(); }
+                        finally {
+                            URL.createObjectURL = create;
+                            HTMLAnchorElement.prototype.click = click;
+                        }
+                        if (!(blob instanceof Blob) || filename !== "detached-side-project.json")
+                            throw Error("Expected the editor's project JSON download");
+                        return blob.text().then(JSON.parse);
+                    }""")
                 # Explicit detach protects the routed pin and removes only the selected unrouted branch.
                 sch.locator('[data-ref="R1"] [data-pin="1"]').press("Shift+Delete")
                 expect(side("status")).to_contain_text("attached PCB routes")
-                with side_page.expect_download() as protected_pin_download:
-                    side("save").click()
-                assert json.loads(Path(protected_pin_download.value.path()).read_text()) == extended
+                assert side_snapshot() == extended
                 symbol.locator('[data-pin="2"]').press("Shift+Delete")
                 expect(sch.locator("[data-schematic-wire]")).to_have_count(3)
-                with side_page.expect_download() as disconnected_download:
-                    side("save").click()
-                disconnected = json.loads(Path(disconnected_download.value.path()).read_text())
+                disconnected = side_snapshot()
                 assert disconnected["nets"][0]["pins"] == [p for p in extended["nets"][0]["pins"] if p != {"ref":ref,"pin":"2"}]
                 assert disconnected["routes"] == extended["routes"]
                 assert disconnected["components"] == extended["components"]
                 side("undo").click()
-                with side_page.expect_download() as disconnected_undo:
-                    side("save").click()
-                assert json.loads(Path(disconnected_undo.value.path()).read_text()) == extended
+                assert side_snapshot() == extended
+                # Numeric pin editing must use the same explicit guarded detach.
+                side("net-pin").select_option(ref+":2")
+                side("net-membership").select_option("")
+                side("net-assign").click()
+                assert side_snapshot() == disconnected
+                side("undo").click()
+                assert side_snapshot() == extended
                 # Moving the shared junction changes all incident endpoints but not the netlist.
                 old_j = extended["nets"][0]["schematicJunctions"][0]
                 junction.press("Shift+ArrowUp")
