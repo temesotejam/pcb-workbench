@@ -1,3 +1,9 @@
+### Interior schematic wire labels (2026-12-09 JST)
+
+- PR #215 head 3d6fb7a passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48073617763), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48073617920), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48073617895); squash merged a70d019.
+- Candidate: shared `set-schematic-wire-label` operation promotes an explicit waypoint or projects a nearby cursor onto the selected interior segment, reusing the existing branch split without adding a pin or branch. Same net name only; preserves logical membership, geometry and PCB data. Shift-click wire or L on waypoint (no selected pin); existing junction label deletion leaves the junction, Undo restores original topology. No new schema form or manufacturing gate changes.
+- Isolated V8: 132 assertions on actual candidate model, geometry and registered catalog with RR/RC in both schemas (adapted imports, assertion adapter); graphics syntax parsed. Added real detached Chromium waypoint/Shift-click, deletion and Undo tests; CI pending. Next: CI, ordinary editor interaction parity, evidence-backed parts and hosted manufacturing. No orders or user design changes.
+
 
 ### Junction-attached net labels (2026-12-08 JST)
 
