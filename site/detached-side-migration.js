@@ -1,5 +1,5 @@
 // Pure validation and one-way conversion shared by both browser editors.
-import {designPartSpec,canDraftRoute,validateDetachedSideProject} from "./project-model.js";
+import {designPartSpec,canDraftRoute,validateDetachedSideProject,importLogicalNetlist} from "./project-model.js";
 import {upgradeFourLayerProject} from "./native-four-layer.js";
 import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
 import {routeCopper} from "./route-geometry.js";
@@ -31,3 +31,11 @@ export function migrateLegacySideProject(source,catalog,footprints){
   return next;
 }
 
+
+// Explicit connectivity-only import; existing project and library remain untouched.
+export function importDetachedLogicalNetlist(source,catalog,footprints){
+  if(source?.components?.length>100||source?.nets?.length>200)throw Error("最大100部品・200ネット");
+  const next=upgradeFourLayerProject(importLogicalNetlist(source,catalog),catalog);
+  detachedSideGeometry(next,catalog,footprints);
+  return next;
+}
