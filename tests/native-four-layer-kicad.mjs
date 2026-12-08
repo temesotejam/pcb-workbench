@@ -118,23 +118,48 @@ print(json.dumps(results))
         const raw=join(dir,label+"-"+mode+"-auto-input.json");
         const output=join(dir,label+"-"+mode+"-auto-output.json");
         const review=join(dir,label+"-"+mode+"-auto-review");
-        const snapshot=JSON.stringify(p);
+        // The mixed-side path starts with portable connectivity, then explicitly
+        // places the parts before routing. Bottom-only path retains prior coverage.
+        let autoInput=p;
+        if(mode==="mixed"){
+          const sourcePath=join(dir,label+"-logical-source.json"),logicalPath=join(dir,label+"-logical.json");
+          const sourceSnapshot=JSON.stringify(p);
+          writeFileSync(sourcePath,sourceSnapshot);
+          const exchange=(mode,input)=>execFileSync("node",["scripts/workspace-detached-logical.mjs",mode,"dist/catalog.json",input,fp],{encoding:"utf8",timeout:20000});
+          const logical=exchange("export",sourcePath);
+          writeFileSync(logicalPath,logical);
+          const imported=JSON.parse(exchange("import",logicalPath));
+          assert.equal(imported.schemaVersion,2);
+          assert.equal((imported.routes??[]).length,0);
+          assert.equal((imported.zones??[]).length,0);
+          const importedPath=join(dir,label+"-logical-imported.json");
+          writeFileSync(importedPath,JSON.stringify(imported));
+          assert.deepEqual(JSON.parse(exchange("export",importedPath)),JSON.parse(logical));
+          assert.equal(readFileSync(sourcePath,"utf8"),sourceSnapshot);
+          assert.equal(readFileSync(logicalPath,"utf8"),logical);
+          autoInput=applyDetachedSideTransaction(imported,{version:1,baseProject:imported,edits:[
+            {type:"board",width:p.board.width,height:p.board.height},
+            ...p.components.map(c=>({type:"place",ref:c.ref,view:"pcb",...c.pcb}))
+          ]},catalog);
+          console.log("Portable logical CLI import, placement and route input: "+label);
+        }
+        const snapshot=JSON.stringify(autoInput);
         writeFileSync(raw,snapshot);
         const candidate=JSON.parse(execFileSync("bun",["run","scripts/workspace-detached-four-layer-route.mjs","dist/catalog.json",raw,fp],{encoding:"utf8",timeout:60000}));
         assert.equal(readFileSync(raw,"utf8"),snapshot);
         const hosted=JSON.parse(execFileSync("python3",["-c","import sys; from scripts.manufacturing_server import detached_four_layer_route; sys.stdout.buffer.write(detached_four_layer_route(sys.stdin.buffer.read()))"],{input:snapshot,encoding:"utf8",timeout:200000}));
         const digest=createHash("sha256").update(snapshot).digest("hex");
-        const delivered=inspectDetachedRouteCandidate(p,hosted,digest,catalog,read(fp)).project;
-        assert.deepEqual(delivered.components,p.components);
-        assert.deepEqual(delivered.nets,p.nets);
-        assert.equal(delivered.routes.length,p.nets.length);
-        assert.throws(()=>inspectDetachedRouteCandidate(p,{...hosted,sourceSha256:"0".repeat(64)},digest,catalog,read(fp)));
-        assert.throws(()=>inspectDetachedRouteCandidate(p,{...hosted,project:{...hosted.project,name:"mutated"}},digest,catalog,read(fp)));
+        const delivered=inspectDetachedRouteCandidate(autoInput,hosted,digest,catalog,read(fp)).project;
+        assert.deepEqual(delivered.components,autoInput.components);
+        assert.deepEqual(delivered.nets,autoInput.nets);
+        assert.equal(delivered.routes.length,autoInput.nets.length);
+        assert.throws(()=>inspectDetachedRouteCandidate(autoInput,{...hosted,sourceSha256:"0".repeat(64)},digest,catalog,read(fp)));
+        assert.throws(()=>inspectDetachedRouteCandidate(autoInput,{...hosted,project:{...hosted.project,name:"mutated"}},digest,catalog,read(fp)));
         assert.equal(validateDetachedSideProject(candidate,catalog),candidate);
-        assert.deepEqual(candidate.components,p.components);
-        assert.deepEqual(candidate.nets,p.nets);
-        assert.equal(candidate.routes.length,p.nets.length);
-        assert.equal(candidate.routes.reduce((n,r)=>n+r.waypoints.filter(w=>w.via).length,0),bothBottom?0:p.nets.length);
+        assert.deepEqual(candidate.components,autoInput.components);
+        assert.deepEqual(candidate.nets,autoInput.nets);
+        assert.equal(candidate.routes.length,autoInput.nets.length);
+        assert.equal(candidate.routes.reduce((n,r)=>n+r.waypoints.filter(w=>w.via).length,0),bothBottom?0:autoInput.nets.length);
         writeFileSync(output,JSON.stringify(delivered));
         const provenance=JSON.parse(execFileSync("node",["scripts/detached-model-review.mjs","dist/catalog.json",output,fp,review],{encoding:"utf8",timeout:200000}));
         const manifest=read(join(review,"manifest.json"));
