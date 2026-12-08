@@ -1792,6 +1792,31 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert drawn["routes"] == logical["routes"]
                 assert drawn["components"] == logical["components"]
                 assert drawn["nets"][0]["pins"] == logical["nets"][0]["pins"]
+                # A selected pin may promote an exact existing waypoint without moving it.
+                for via_keyboard in [False, True]:
+                    sch.locator('[data-ref="R1"] [data-pin="2"]').click()
+                    waypoint = sch.locator('[data-schematic-waypoint="W1:0"]')
+                    if via_keyboard:
+                        waypoint.press("Enter")
+                    else:
+                        waypoint.click()
+                    expect(sch.locator('[data-schematic-junction="J1"]')).to_have_count(1)
+                    expect(sch.locator("[data-schematic-waypoint]")).to_have_count(0)
+                    with side_page.expect_download() as waypoint_branch_download:
+                        side("save").click()
+                    promoted = json.loads(Path(waypoint_branch_download.value.path()).read_text())
+                    assert promoted["nets"][0]["schematicJunctions"] == [{"id":"J1","x":0,"y":7}]
+                    assert promoted["nets"][0]["schematicWires"][0]["waypoints"] == []
+                    assert promoted["nets"][0]["schematicWires"][1]["waypoints"] == []
+                    assert promoted["nets"][0]["schematicWires"][2]["from"] == {"ref":"R1","pin":"2"}
+                    assert promoted["routes"] == drawn["routes"]
+                    assert promoted["components"] == drawn["components"]
+                    assert promoted["nets"][0]["pins"] == drawn["nets"][0]["pins"]
+                    side("undo").click()
+                    expect(sch.locator('[data-schematic-junction="J1"]')).to_have_count(0)
+                    with side_page.expect_download() as promotion_undo_download:
+                        side("save").click()
+                    assert json.loads(Path(promotion_undo_download.value.path()).read_text()) == drawn
                 # Select a pin, then click the interior of the second explicit segment.
                 sch.locator('[data-ref="R1"] [data-pin="2"]').click()
                 sch.scroll_into_view_if_needed()
