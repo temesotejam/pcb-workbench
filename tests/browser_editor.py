@@ -1742,6 +1742,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(side("status")).to_contain_text("拒否")
                 side("migrate").click()
                 expect(side("status")).to_contain_text("4層に変換")
+                expect(side("schematic-connectivity")).to_contain_text("N: 論理接続のみ (2 グループ)")
                 expect(side("undo")).to_be_disabled()
                 with side_page.expect_download() as migrated_download:
                     side("save").click()
@@ -2637,6 +2638,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(split_page.locator("#project-name")).to_have_value(source["name"])
                 wire = split_page.locator('[data-schematic-wire="W1"]')
                 expect(wire).to_have_count(1)
+                expect(split_page.locator("#schematic-connectivity")).to_contain_text("明示接続完了 1")
                 before = split_page.evaluate("(k) => JSON.parse(localStorage.getItem(k))", KEY)
                 dialog_policy["accept"] = False
                 try:
@@ -2657,6 +2659,9 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 split_page.reload()
                 expect(split_page.locator('[data-schematic-wire="W2"]')).to_have_count(1)
                 assert split_page.evaluate("(k) => JSON.parse(localStorage.getItem(k))", KEY) == after
+                expect(split_page.locator("#schematic-connectivity")).to_contain_text("N: 単独ピン")
+                split_page.locator('[data-schematic-wire="W2"]').press("Delete")
+                expect(split_page.locator("#schematic-connectivity")).to_contain_text("OTHER: 論理接続のみ (2 グループ)")
             split_context.close()
             assert not errors, errors
             # Fresh browser context: direct ordinary-to-named copy of two generic
