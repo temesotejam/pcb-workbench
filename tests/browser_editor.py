@@ -1726,6 +1726,49 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             expect(side_page.locator("#side-controls")).to_be_visible()
             def side(id):
                 return side_page.locator("#side-" + id)
+            # Four-layer discovery uses the same registered search, but never admits
+            # external-only or geometry-ineligible parts. Search alone is not an edit.
+            expect(side("part").locator("option[value=C17414]")).to_have_count(1)
+            side("part-query").fill("C14663")
+            expect(side("part").locator("option")).to_have_count(1)
+            expect(side("part")).to_have_value("C14663")
+            side("part-query").fill("not-a-real-part")
+            expect(side("part").locator("option")).to_have_count(0)
+            expect(side("add")).to_be_disabled()
+            side_page.route(search_url, lambda route: route.fulfill(
+                json={"components":[{"lcsc":17414,"mfr":"0805W8F1002T5E","package":"0805","stock":0},
+                                    {"lcsc":5423,"mfr":"LM358DR","package":"SOIC-8"},
+                                    {"lcsc":99,"mfr":"unknown","package":"SOT-23"}]},
+                headers={"Access-Control-Allow-Origin":"*"}))
+            side("live-part-query").fill("test")
+            side("live-part-submit").click()
+            expect(side("live-part-status")).to_contain_text("3 件")
+            expect(side("live-part-results")).to_contain_text("4層編集用パッド未対応")
+            expect(side("live-part-results")).to_contain_text("未登録")
+            review_buttons = side("live-part-results").get_by_role("button", name="確認依頼JSON")
+            expect(review_buttons).to_have_count(1)
+            side("live-part-query").fill("changed after search")
+            with side_page.expect_download() as side_review_download:
+                review_buttons.click()
+            assert side_review_download.value.suggested_filename == "pcbwb-review-C99.json"
+            side_review = json.loads(Path(side_review_download.value.path()).read_text())
+            assert side_review["format"] == "pcbwb-part-review-request"
+            assert side_review["query"] == "test" and side_review["orderReady"] is False
+            assert side_review["candidate"]["lcsc"] == "C99" and "stock" not in side_review["candidate"]
+            assert side_review["reason"] == "not-registered"
+            assert len(side_review["requiredReview"]) == 3
+            expect(side("undo")).to_be_disabled()
+            expect(side("add")).to_be_disabled()
+            expect(side("live-part-results").get_by_role("button",name="登録部品を選択")).to_have_count(1)
+            side("live-part-results").get_by_role("button",name="登録部品を選択").click()
+            expect(side("part")).to_have_value("C17414")
+            expect(side("add")).to_be_enabled()
+            expect(side("undo")).to_be_disabled()
+            side("add").click()
+            expect(side("undo")).to_be_enabled()
+            side("undo").click()
+            side("part-query").fill("")
+            side_page.unroute(search_url)
             # Explicit schema-v1 migration never changes the normal editor storage.
             for lcsc, ref in [("C17414", "R2"), ("C14663", "C1")]:
                 legacy = {"schemaVersion":1,"name":"Migration test","board":{"width":20,"height":15},

@@ -1,4 +1,5 @@
-import {createProject,designPartSpec,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,projectHistory as detachedHistory} from "./project-model.js";
+import {createProject,designPartSpec,canDraftRoute,searchDesignParts,applyDetachedSideEdit,applyDetachedSideTransaction,projectHistory as detachedHistory} from "./project-model.js";
+import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {attachGraphicEditor,schematicConnectivityText} from "./editor-graphics.js";
 import {createNativeDraftStore,createNativeProjectStore} from "./native-draft-storage.js";
 import {detachedSideGeometry,migrateLegacySideProject} from "./detached-side-migration.js";
@@ -195,8 +196,55 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("redo").onclick=()=>act(()=>restoreHistory("redo"));
   const pin=id=>{const [ref,pin]=$ (id).value.split(":");return {ref,pin}};
   const blank=()=>({...createProject("New side-aware project",20,15),schemaVersion:2,board:{width:20,height:15,copperLayerCount:4}});
-  select("part",catalog.parts.filter(p=>canDraftRoute(p)&&completePinPads(footprints.parts?.[p.lcsc]?.pads,designPartSpec(p).pins)).map(p=>[p.lcsc,p.lcsc+" / "+p.value]));
-  $("add").disabled=!$("part").value;
+  // Search is read-only. Keep the existing exact-pad admission predicate for both paths.
+  const eligibleParts=catalog.parts.filter(p=>canDraftRoute(p)&&completePinPads(footprints.parts?.[p.lcsc]?.pads,designPartSpec(p).pins));
+  const eligibleIds=new Set(eligibleParts.map(p=>p.lcsc));
+  const filterParts=()=>{
+    const hits=searchDesignParts({...catalog,parts:eligibleParts},$("part-query").value);
+    select("part",hits.map(p=>[p.lcsc,p.lcsc+" / "+p.value+" / "+p.package+" / "+p.manufacturerPart]));
+    $("add").disabled=!$("part").value;
+    $("part-status").textContent=hits.length+" 件（登録済み・在庫未確認）";
+  };
+  $("part-query").oninput=filterParts;
+  filterParts();
+  $("live-part-form").onsubmit=async e=>{
+    e.preventDefault();
+    const query=$("live-part-query").value.trim(),submit=$("live-part-submit"),target=$("live-part-results"),message=$("live-part-status");
+    if(submit.disabled)return;
+    submit.disabled=true;target.replaceChildren();message.textContent="外部検索中…";
+    try{
+      const hits=await requestParts(query,catalog,{signal:AbortSignal.timeout(15000)});
+      const observedAt=new Date().toISOString();
+      message.textContent=query+" : "+hits.length+" 件（非公式・取得 "+new Date(observedAt).toLocaleString("ja-JP")+"）。在庫は参考値です。";
+      for(const hit of hits){
+        const row=doc.createElement("p"),link=doc.createElement("a");
+        link.href="https://jlcpcb.com/partdetail/"+hit.id;link.target="_blank";link.rel="noopener noreferrer";link.textContent=hit.id;
+        row.append(link,doc.createTextNode(" / "+(hit.mfr??"型番未確認")+" / "+(hit.pkg??"Package未確認")+" / 参考在庫 "+(hit.stock??"未確認")+" "));
+        if(hit.selectable&&eligibleIds.has(hit.id)){
+          const button=doc.createElement("button");button.type="button";button.textContent="登録部品を選択";
+          button.onclick=()=>{
+            $("part-query").value=hit.id;filterParts();$("part").value=hit.id;
+            $("add").disabled=!$("part").value;
+            message.textContent=hit.id+" を選択しました。部品追加ボタンで設計に反映します。";
+          };
+          row.append(button);
+        }else {
+          row.append(doc.createTextNode(hit.selectable?"4層編集用パッド未対応":hit.registered?"型番・パッケージ要確認":"未登録・公式確認が必要"));
+          if(!hit.selectable){
+            const button=doc.createElement("button");button.type="button";button.textContent="確認依頼JSON";
+            button.onclick=()=>act(()=>{
+              const request=partReviewRequest(hit,query,observedAt);
+              const url=URL.createObjectURL(new Blob([JSON.stringify(request,null,2)],{type:"application/json"})),a=doc.createElement("a");
+              a.href=url;a.download="pcbwb-review-"+hit.id+".json";doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+            });
+            row.append(button);
+          }
+        }
+        target.append(row);
+      }
+    }catch(err){message.textContent="外部検索失敗: "+err.message+"。登録済み検索は引き続き使用できます。"}
+    finally{submit.disabled=false}
+  };
   $("new").onclick=()=>act(()=>{if(replaceAllowed())install(blank(),true,{resetRouteDraft:true})});
   $("file").onchange=()=>{epoch++};
   async function readDesign(migrate=false){
@@ -509,7 +557,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("zone-update").onclick=()=>act(()=>edit(zoneEdit("update-zone")));
   $("zone-delete").onclick=()=>act(()=>edit({type:"remove-zone",id:$("zones").value}));
   $("properties").onclick=()=>act(()=>edit([{type:"rename",name:$("name").value.trim()},{type:"board",width:$("width").valueAsNumber,height:$("height").valueAsNumber}]));
-  $("add").onclick=()=>act(()=>edit({type:"add-component",lcsc:$("part").value}));
+  $("add").onclick=()=>act(()=>{const lcsc=$("part").value;if(!eligibleIds.has(lcsc))throw Error("4層編集用の登録部品を選択してください");edit({type:"add-component",lcsc})});
   $("remove").onclick=()=>act(()=>edit({type:"remove-component",ref:$("ref").value}));
   $("ref").onchange=()=>{cancelDrag();syncPlacement()};
   $("place").onclick=()=>act(()=>edit({type:"place",ref:$("ref").value,view:"pcb",x:$("x").valueAsNumber,y:$("y").valueAsNumber,rotation:Number($("angle").value),side:$("placement").value}));
