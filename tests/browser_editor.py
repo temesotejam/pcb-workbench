@@ -32,7 +32,7 @@ def run():
             dialog_policy = {"accept": True}
             def handle_dialog(dialog):
                 if dialog_policy["accept"]:
-                    dialog.accept()
+                    dialog.accept(dialog_policy.get("prompt_text") if dialog.type == "prompt" else None)
                 else:
                     dialog.dismiss()
             page.on("dialog", handle_dialog)
@@ -959,6 +959,27 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert saved()["nets"][0]["pins"] == [
                 {"ref": "R1", "pin": "2"}, {"ref": "R2", "pin": "1"}
             ]
+            # Explicit named labels are pin-attached and share the existing logical net.
+            before_labels = saved()
+            dialog_policy["prompt_text"] = before_labels["nets"][0]["name"]
+            try:
+                for ref, pin in (("R1", "2"), ("R2", "1")):
+                    sch.locator(f'[data-ref="{ref}"] [data-pin="{pin}"]').press("l")
+            finally:
+                dialog_policy.pop("prompt_text", None)
+            expect(sch.locator("[data-schematic-label]")).to_have_count(2)
+            assert saved()["nets"][0]["pins"] == before_labels["nets"][0]["pins"]
+            assert saved()["nets"][0]["schematicLabels"] == before_labels["nets"][0]["pins"]
+            page.reload()
+            expect(sch.locator("[data-schematic-label]")).to_have_count(2)
+            sch.locator('[data-ref="R2"] [data-pin="1"]').press("Shift+l")
+            remaining_label = sch.locator('[data-schematic-label="R1:2"]')
+            expect(remaining_label).to_have_count(1)
+            remaining_label.click()
+            expect(remaining_label).to_be_focused()
+            remaining_label.press("Delete")
+            expect(sch.locator("[data-schematic-label]")).to_have_count(0)
+            assert saved() == before_labels
             # Explicit drawing geometry is independent of logical and PCB connectivity.
             original_layout = saved()
             sch.locator('[data-ref="R1"] [data-pin="2"]').click()

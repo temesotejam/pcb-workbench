@@ -10,6 +10,15 @@ function fitView(project,view){
   if(view==="pcb"){xs.push(-project.board.width/2,project.board.width/2);ys.push(-project.board.height/2,project.board.height/2)}
   for(const c of project.components){const p=modelToSvg(c[view]);xs.push(p.x);ys.push(p.y)}
   if(view==="schematic")for(const n of project.nets??[])for(const w of n.schematicWires??[])for(const p of w.waypoints){xs.push(p.x);ys.push(-p.y)}
+  if(view==="schematic"){
+    const byRef=new Map(project.components.map(c=>[c.ref,c]));
+    for(const n of project.nets??[])for(const p of n.schematicLabels??[]){
+      const c=byRef.get(p.ref);if(!c)continue;
+      const reach=9+n.name.length;
+      xs.push(c.schematic.x-reach,c.schematic.x+reach);
+      ys.push(-c.schematic.y-9,-c.schematic.y+9);
+    }
+  }
   const margin=view==="schematic"?10:4;
   const x=Math.min(...xs)-margin,y=Math.min(...ys)-margin;
   return [x,y,Math.max(...xs)+margin-x,Math.max(...ys)+margin-y];
@@ -50,6 +59,9 @@ function schematicLinks(project){
       unite(w.from,w.to);
       links.push({name:net.name,from:w.from,to:w.to,wireId:w.id,waypoints:w.waypoints});
     }
+    // A matching explicit net label represents a connection without a drawn wire.
+    const labels=(net.schematicLabels??[]).filter(p=>parents.has(key(p)));
+    for(let i=1;i<labels.length;i++)unite(labels[0],labels[i]);
     // Dashed fallback links show still-undrawn logical connections only.
     for(let i=1;i<pins.length;i++)if(unite(pins[0],pins[i]))links.push({name:net.name,from:pins[0],to:pins[i]});
   }

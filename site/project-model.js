@@ -67,6 +67,19 @@ function validateProjectInternal(p,catalog,allowFourLayer,allowBottom){
       check(!pins.has(key),"Pin is assigned more than once: "+key);pins.add(key);
     }
   }
+  // Pin-attached net labels are explicit drawing metadata. Electrical membership
+  // remains authoritative; labels may never refer to a different net.
+  let labelCount=0;
+  for(const n of p.nets){
+    if(n.schematicLabels===undefined)continue;
+    check(Array.isArray(n.schematicLabels)&&n.schematicLabels.length<=2000,"Invalid schematic label collection");
+    const members=new Set(n.pins.map(q=>q.ref+":"+q.pin)),seen=new Set();
+    for(const label of n.schematicLabels){
+      const key=label?.ref+":"+label?.pin;
+      check(isObject(label)&&typeof label.ref==="string"&&typeof label.pin==="string"&&members.has(key)&&!seen.has(key),"Schematic label must reference a unique member pin");
+      seen.add(key);check(++labelCount<=2000,"Schematic label limit");
+    }
+  }
   // Explicit schematic drawing paths are optional and do not replace the logical netlist.
   // A crossing or coincident coordinate never creates a connection.
   const wireIds=new Set();let wirePoints=0;
@@ -360,6 +373,7 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
       check(target&&target!==source,"Choose a different existing target net");
       target.pins.push(...source.pins);
       if(source.schematicWires?.length)target.schematicWires=[...(target.schematicWires??[]),...source.schematicWires];
+      if(source.schematicLabels?.length)target.schematicLabels=[...(target.schematicLabels??[]),...source.schematicLabels];
       for(const route of p.routes??[])if(route.net===source.name)route.net=target.name;
       for(const zone of p.zones??[])if(zone.net===source.name)zone.net=target.name;
       p.nets=p.nets.filter(n=>n!==source);
@@ -367,7 +381,30 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
     }
     case "remove-net":
       check(!(net().schematicWires?.length),"Delete schematic wire layouts before deleting this net");
+      check(!(net().schematicLabels?.length),"Delete schematic labels before deleting this net");
       p.nets=p.nets.filter(n=>n.name!==edit.name);break;
+    case "set-schematic-label":{
+      const pin={ref:edit.ref,pin:edit.pin};
+      check(pinExists(p,catalog,pin),"Unknown component pin");
+      check(nameOk(edit.name),"Invalid net name");
+      const same=q=>q.ref===pin.ref&&q.pin===pin.pin;
+      const current=p.nets.find(n=>n.pins.some(same));
+      check(!current||current.name===edit.name,"Pin belongs to a different net; merge or reassign explicitly");
+      let target=p.nets.find(n=>n.name===edit.name);
+      if(!target){target={name:edit.name,pins:[]};p.nets.push(target)}
+      if(!current)target.pins.push(pin);
+      const labels=target.schematicLabels??(target.schematicLabels=[]);
+      if(!labels.some(same))labels.push({...pin});
+      break;
+    }
+    case "remove-schematic-label":{
+      const same=q=>q.ref===edit.ref&&q.pin===edit.pin;
+      const owner=p.nets.find(n=>n.schematicLabels?.some(same));
+      check(owner,"Unknown schematic label");
+      owner.schematicLabels=owner.schematicLabels.filter(q=>!same(q));
+      if(!owner.schematicLabels.length)delete owner.schematicLabels;
+      break;
+    }
     case "update-schematic-wire":{
       const wire=p.nets.flatMap(n=>n.schematicWires??[]).find(w=>w.id===edit.id);
       check(wire,"Unknown schematic wire");
