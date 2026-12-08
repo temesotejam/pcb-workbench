@@ -1820,6 +1820,45 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 extended = json.loads(Path(extended_download.value.path()).read_text())
                 assert len(extended["nets"][0]["pins"]) == 4
                 assert extended["routes"] == drawn["routes"]
+                # Moving the shared junction changes all incident endpoints but not the netlist.
+                old_j = extended["nets"][0]["schematicJunctions"][0]
+                junction.press("Shift+ArrowUp")
+                with side_page.expect_download() as junction_key_download:
+                    side("save").click()
+                key_moved = json.loads(Path(junction_key_download.value.path()).read_text())
+                expected_j = json.loads(json.dumps(extended))
+                expected_j["nets"][0]["schematicJunctions"][0]["y"] += 2
+                assert key_moved == expected_j
+                junction.scroll_into_view_if_needed()
+                target_x = round((old_j["x"] + 2) * 2) / 2
+                target_y = round((old_j["y"] + 3) * 2) / 2
+                xy = junction.evaluate("""(dot, target) => {
+                    const m = dot.getScreenCTM();
+                    return [[dot.cx.baseVal.value,dot.cy.baseVal.value],target].map(xy => {
+                        const p=new DOMPoint(...xy).matrixTransform(m);return [p.x,p.y];
+                    });
+                }""", [target_x, -target_y])
+                side_page.mouse.move(*xy[0])
+                side_page.mouse.down()
+                side_page.mouse.move(*xy[1], steps=4)
+                # Preview must keep the junction and every wire endpoint coincident.
+                actual = junction.evaluate("""dot => {
+                    const x=dot.cx.baseVal.value,y=dot.cy.baseVal.value;
+                    const wires=Array.from(dot.ownerSVGElement.querySelectorAll('[data-schematic-wire]'));
+                    return wires.filter(w => [w.points.getItem(0),w.points.getItem(w.points.numberOfItems-1)].some(p => Math.abs(p.x-x)<1e-5 && Math.abs(p.y-y)<1e-5)).length;
+                }""")
+                assert actual == 4
+                side_page.mouse.up()
+                with side_page.expect_download() as junction_drag_download:
+                    side("save").click()
+                drag_moved = json.loads(Path(junction_drag_download.value.path()).read_text())
+                expected_j["nets"][0]["schematicJunctions"][0].update(x=target_x,y=target_y)
+                assert drag_moved == expected_j
+                side("undo").click()
+                side("undo").click()
+                with side_page.expect_download() as junction_undo:
+                    side("save").click()
+                assert json.loads(Path(junction_undo.value.path()).read_text()) == extended
                 side("undo").click()
                 side("undo").click()
                 expect(junction).to_have_count(0)
