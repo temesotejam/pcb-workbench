@@ -1745,6 +1745,20 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             expect(side("live-part-status")).to_contain_text("3 件")
             expect(side("live-part-results")).to_contain_text("4層編集用パッド未対応")
             expect(side("live-part-results")).to_contain_text("未登録")
+            review_buttons = side("live-part-results").get_by_role("button", name="確認依頼JSON")
+            expect(review_buttons).to_have_count(1)
+            side("live-part-query").fill("changed after search")
+            with side_page.expect_download() as side_review_download:
+                review_buttons.click()
+            assert side_review_download.value.suggested_filename == "pcbwb-review-C99.json"
+            side_review = json.loads(Path(side_review_download.value.path()).read_text())
+            assert side_review["format"] == "pcbwb-part-review-request"
+            assert side_review["query"] == "test" and side_review["orderReady"] is False
+            assert side_review["candidate"]["lcsc"] == "C99" and "stock" not in side_review["candidate"]
+            assert side_review["reason"] == "not-registered"
+            assert len(side_review["requiredReview"]) == 3
+            expect(side("undo")).to_be_disabled()
+            expect(side("add")).to_be_disabled()
             expect(side("live-part-results").get_by_role("button",name="登録部品を選択")).to_have_count(1)
             side("live-part-results").get_by_role("button",name="登録部品を選択").click()
             expect(side("part")).to_have_value("C17414")
