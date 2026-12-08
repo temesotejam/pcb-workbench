@@ -5,6 +5,49 @@ import {readFileSync} from "node:fs";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,validateDetachedSideProject,projectHistory} from "../site/project-model.js";
 const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
 const edit=(p,e)=>applyEdit(p,e,catalog);
+test("explicit wire cut partitions complete RR/RC graphs in both schemas without changing copper",()=>{
+  for(const multi of [false,true])for(const ids of [["C17414","C17414"],["C17414","C14663"]]){
+    const edit=(p,e)=>multi?applyDetachedSideEdit(p,e,catalog):applyEdit(p,e,catalog);
+    let p=createProject("wire split");
+    if(multi){p.schemaVersion=2;p.board.copperLayerCount=4}
+    for(const lcsc of ids)p=edit(p,{type:"add-component",lcsc});
+    const a={ref:p.components[0].ref,pin:"1"},b={ref:p.components[1].ref,pin:"1"},c={ref:p.components[1].ref,pin:"2"};
+    p=edit(p,{type:"connect-pins",from:a,to:b,waypoints:[{x:1,y:2}]});
+    p=edit(p,{type:"connect-pins",from:b,to:c,waypoints:[]});
+    const src=p.nets[0].name, snapshot=JSON.stringify(p),cut={type:"split-schematic-wire",id:"W1",newName:"OTHER"};
+    let q=edit(p,cut);
+    assert.deepEqual(q.nets.map(n=>n.pins),[[a],[b,c]]);
+    assert.deepEqual(q.nets[1].schematicWires,[p.nets[0].schematicWires[1]]);
+    assert.deepEqual(q.components,p.components);
+    assert.equal(JSON.stringify(p),snapshot);
+    assert.throws(()=>edit(p,{...cut,newName:src}),/unused/);
+    assert.throws(()=>edit(p,{...cut,id:"W999"}),/Unknown/);
+    let labeled=edit(p,{type:"set-schematic-label",...b,name:src});
+    q=edit(labeled,cut);
+    assert.deepEqual(q.nets[0].pins,[b,c]);
+    assert.deepEqual(q.nets[0].schematicLabels,[b]);
+    labeled=edit(labeled,{type:"set-schematic-label",...a,name:src});
+    assert.throws(()=>edit(labeled,cut),/does not separate/);
+    assert.throws(()=>edit(edit(p,{type:"connect-pins",from:a,to:c,waypoints:[]}),cut),/does not separate/);
+    assert.throws(()=>edit(edit(p,{type:"remove-schematic-wire",id:"W2"}),cut),/implicit/);
+    assert.throws(()=>edit(edit(p,{type:"add-route",from:a,to:b,width:.2,waypoints:[]}),cut),/PCB routes/);
+    const zoned=edit(p,{type:"add-zone",net:src,layer:"bottom",clearance:.2,bounds:{xMin:-5,yMin:-4,xMax:5,yMax:4}});
+    assert.throws(()=>edit(zoned,cut),/PCB routes and zones/);
+    const branched=JSON.parse(snapshot);
+    branched.nets[0].schematicJunctions=[{id:"J1",x:2,y:3}];
+    branched.nets[0].schematicWires=[
+      {id:"W1",from:a,to:{junction:"J1"},waypoints:[]},
+      {id:"W2",from:{junction:"J1"},to:b,waypoints:[{x:3,y:4}]},
+      {id:"W3",from:c,to:{junction:"J1"},waypoints:[]}];
+    q=edit(branched,cut);
+    assert.deepEqual(q.nets[0].pins,[a]);
+    assert.deepEqual(q.nets[1].schematicJunctions,branched.nets[0].schematicJunctions);
+    assert.deepEqual(q.nets[1].schematicWires,branched.nets[0].schematicWires.slice(1));
+    const roundtrip=JSON.parse(JSON.stringify(q));
+    assert.deepEqual(multi?validateDetachedSideProject(roundtrip,catalog):validateProject(roundtrip,catalog),q);
+  }
+});
+
 function rc(){let p=createProject("RC");for(const lcsc of ["C17414","C14663"])p=edit(p,{type:"add-component",lcsc});for(const name of ["SIGNAL","GND"])p=edit(p,{type:"add-net",name});return p}
 test("blank project and immutable part creation with exact catalog identity",()=>{const p=createProject();const q=edit(p,{type:"add-component",lcsc:"C17414"});assert.equal(p.components.length,0);assert.equal(q.components[0].ref,"R1");assert.equal(q.components[0].lcsc,"C17414");assert.throws(()=>edit(p,{type:"add-component",lcsc:"C999999"}))});
 test("connect, reassign, disconnect and remove component without dangling pins",()=>{let p=rc();p=edit(p,{type:"assign-pin",ref:"R1",pin:"1",name:"SIGNAL"});p=edit(p,{type:"assign-pin",ref:"C1",pin:"1",name:"SIGNAL"});p=edit(p,{type:"assign-pin",ref:"R1",pin:"1",name:"GND"});assert.deepEqual(p.nets[0].pins,[{ref:"C1",pin:"1"}]);p=edit(p,{type:"assign-pin",ref:"R1",pin:"1",name:null});assert.equal(p.nets[1].pins.length,0);p=edit(p,{type:"remove-component",ref:"C1"});assert.equal(p.nets[0].pins.length,0);p=edit(p,{type:"remove-net",name:"GND"});assert.equal(p.nets.length,1)});
