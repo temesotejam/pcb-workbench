@@ -1,4 +1,11 @@
 
+
+### Extended evidence-scoped electrical advisories (2026-12-08 JST)
+
+- PR #212 head 5df7ecc passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48042568386), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48042568411), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48042568385); squash merged 3d3f956.
+- Candidate: shared logical ERC advisory adds exact LM358DR (TI SLOS068AB p.3 Table 4-1, https://www.ti.com/lit/ds/symlink/lm358.pdf) and Nexperia 2N7002,215 (Rev.7 p.1 Table 2, https://assets.nexperia.com/documents/data-sheet/2N7002.pdf) role mapping. Missing gate, same-device supply pair on one net, multiple active outputs involving analog output are advisory only. Unknown or changed evidence is not classified. No assumption about rail voltages, actual drive or intentional parallel outputs. Both editor views share display. No part eligibility, dependency or release gate changes.
+- Isolated V8, actual model/catalog and both regression test bodies: 100 assertions passed across RR/RC passive choices and both schemas. Graphics syntax parsed after import/export adaptation; full browser, Node, KiCad and container CI pending. Next: CI, junction/wire labels, further evidence-backed ERC and hosted manufacturing. No orders or existing user design edits.
+
 ### Evidence-scoped pin-role electrical advisories (2026-12-08 JST)
 
 - PR #211 head cbdd841 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48032329060), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48032329051) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48032329224); squash merged e90018f.
