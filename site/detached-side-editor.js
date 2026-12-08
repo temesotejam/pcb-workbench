@@ -205,7 +205,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("clearance").oninput=()=>{$("clearance-status").textContent="未確認"};
   $("check-clearance").onclick=()=>{
     const status=$("clearance-status");
-    try{status.textContent=formatSideClearance(inspectDraftClearance(project,footprints,$("clearance").valueAsNumber,{allowBottom:true}))}
+    try{status.textContent=formatSideClearance(inspectDraftClearance(project,footprints,$("clearance").valueAsNumber,{allowBottom:true,padPinsByRef:new Map(project.components.map(c=>[c.ref,designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc))?.pins]))}))}
     catch(e){status.textContent="検査不可: "+e.message}
   };
   $("undo").onclick=()=>act(()=>restoreHistory("undo"));
