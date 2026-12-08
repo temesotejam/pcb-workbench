@@ -993,6 +993,28 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             sch.locator('[data-ref="R1"] [data-pin="2"]').click()
             sch.locator('[data-ref="R2"] [data-pin="1"]').click()
             assert saved() == before_labels
+            # Numeric ordinary-editor detachment uses the same guarded edit and restores
+            # the select on cancellation. The attached label must be removed on success.
+            membership = page.get_by_label("R2:1 所属ネット", exact=True)
+            dialog_policy["prompt_text"] = before_labels["nets"][0]["name"]
+            try:
+                sch.locator('[data-ref="R2"] [data-pin="1"]').press("l")
+            finally:
+                dialog_policy.pop("prompt_text", None)
+            labelled = saved()
+            dialog_policy["accept"] = False
+            try:
+                membership.select_option("")
+                expect(membership).to_have_value(before_labels["nets"][0]["name"])
+                assert saved() == labelled
+            finally:
+                dialog_policy["accept"] = True
+            membership.select_option("")
+            expect(membership).to_have_value("")
+            expect(sch.locator("[data-schematic-label]")).to_have_count(0)
+            assert saved()["nets"][0]["pins"] == [{"ref":"R1","pin":"2"}]
+            membership.select_option(before_labels["nets"][0]["name"])
+            assert saved() == before_labels
             # Explicit drawing geometry is independent of logical and PCB connectivity.
             original_layout = saved()
             sch.locator('[data-ref="R1"] [data-pin="2"]').click()
@@ -1121,6 +1143,13 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             page.reload()
             expect(page.locator("#controls")).to_be_visible()
             expect(ratlines).to_have_count(0)
+            assert saved() == project
+
+            # Refused electrical detach must preserve routed copper and the visible membership.
+            membership = page.get_by_label("R2:1 所属ネット", exact=True)
+            membership.select_option("")
+            expect(page.locator("#status")).to_contain_text("attached PCB routes")
+            expect(membership).to_have_value(project["nets"][0]["name"])
             assert saved() == project
 
             with tempfile.TemporaryDirectory() as directory:
@@ -1734,7 +1763,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(side("net-membership")).to_have_value("SIGNAL")
                 side("net-membership").select_option("")
                 side("net-assign").click()
-                expect(side("status")).to_contain_text("Route endpoint")
+                expect(side("status")).to_contain_text("attached PCB routes")
                 expect(side("net-membership")).to_have_value("SIGNAL")
                 side("net-new").fill("SPARE")
                 side("net-add").click()
