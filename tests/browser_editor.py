@@ -972,8 +972,12 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert saved()["nets"][0]["schematicLabels"] == before_labels["nets"][0]["pins"]
             page.reload()
             expect(sch.locator("[data-schematic-label]")).to_have_count(2)
-            for ref, pin in (("R1", "2"), ("R2", "1")):
-                sch.locator(f'[data-ref="{ref}"] [data-pin="{pin}"]').press("Shift+l")
+            sch.locator('[data-ref="R2"] [data-pin="1"]').press("Shift+l")
+            remaining_label = sch.locator('[data-schematic-label="R1:2"]')
+            expect(remaining_label).to_have_count(1)
+            remaining_label.click()
+            expect(remaining_label).to_be_focused()
+            remaining_label.press("Delete")
             expect(sch.locator("[data-schematic-label]")).to_have_count(0)
             assert saved() == before_labels
             # Explicit drawing geometry is independent of logical and PCB connectivity.
