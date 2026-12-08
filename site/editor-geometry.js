@@ -14,10 +14,13 @@ function fitView(project,view){
   if(view==="schematic"){
     const byRef=new Map(project.components.map(c=>[c.ref,c]));
     for(const n of project.nets??[])for(const p of n.schematicLabels??[]){
-      const c=byRef.get(p.ref);if(!c)continue;
+      const at=p.junction!==undefined
+        ? (n.schematicJunctions??[]).find(j=>j.id===p.junction)
+        : byRef.get(p.ref)?.schematic;
+      if(!at)continue;
       const reach=9+n.name.length;
-      xs.push(c.schematic.x-reach,c.schematic.x+reach);
-      ys.push(-c.schematic.y-9,-c.schematic.y+9);
+      xs.push(at.x-reach,at.x+reach);
+      ys.push(-at.y-9,-at.y+9);
     }
   }
   const margin=view==="schematic"?10:4;
