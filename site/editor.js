@@ -116,6 +116,17 @@ function renderPinInspector(parent,c,p){
       (row.diameter!==undefined?"φ"+row.diameter.toFixed(3):row.width.toFixed(3)+"×"+row.height.toFixed(3))+" mm / "+row.rotation+"°");
   }
 }
+function assignOrdinaryPin(select,ref,pin){
+  const membership=()=>project.nets.find(n=>n.pins.some(p=>p.ref===ref&&p.pin===pin))?.name??"";
+  const before=membership(),name=select.value||null;
+  try{
+    if((before||null)===name)return;
+    if(name===null){
+      if(window.confirm(ref+":"+pin+" を "+before+" から電気的に切り離しますか？ 回路図配線・ラベルも削除します。PCB配線・銅箔は自動削除しません。"))
+        action({type:"disconnect-schematic-pin",ref,pin});
+    }else action({type:"assign-pin",ref,pin,name});
+  }finally{select.value=membership()}
+}
 function render(){
   $("registered-draft-active").textContent=evidence.filter(e=>e.registeredDraft===true).map(e=>e.candidate.lcsc).join(", ")||"なし";
   $("project-name").value=project.name;$("width").value=project.board.width;$("height").value=project.board.height;
@@ -127,8 +138,9 @@ function render(){
     const cell=el("td",null,row);
     for(const pin of designPartSpec(p).pins){const label=el("label","Pin "+pinDisplay(p,pin),cell),select=el("select",null,label);option(select,"","未接続");
       for(const n of project.nets)option(select,n.name,n.name);
+      select.setAttribute("aria-label",c.ref+":"+pin+" 所属ネット");
       select.value=project.nets.find(n=>n.pins.some(x=>x.ref===c.ref&&x.pin===pin))?.name??"";
-      select.onchange=()=>action({type:"assign-pin",ref:c.ref,pin,name:select.value||null});
+      select.onchange=()=>assignOrdinaryPin(select,c.ref,pin);
     }
     renderPinInspector(cell,c,p);
     const operations=el("td",null,row);

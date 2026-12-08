@@ -636,7 +636,17 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("net-rename").onclick=()=>act(()=>{const newName=$("net-name").value.trim();edit({type:"rename-net",name:$("net-selected").value,newName});$("net-selected").value=newName;syncLogicalNet()});
   $("net-delete").onclick=()=>act(()=>{const name=$("net-selected").value;if(doc.defaultView.confirm("ネット "+name+" を削除しますか？"))edit({type:"remove-net",name})});
   $("net-merge").onclick=()=>act(()=>{const name=$("net-selected").value,target=$("net-target").value;if(doc.defaultView.confirm(name+" を "+target+" に統合しますか？")){edit({type:"merge-net",name,target});$("net-selected").value=target;syncLogicalNet()}});
-  $("net-assign").onclick=()=>act(()=>{const name=$("net-membership").value||null;try{edit({type:"assign-pin",...pin("net-pin"),name})}finally{syncLogicalPin()}});
+  $("net-assign").onclick=()=>act(()=>{
+    const name=$("net-membership").value||null,endpoint=pin("net-pin");
+    try{
+      const owner=project.nets.find(n=>n.pins.some(p=>p.ref===endpoint.ref&&p.pin===endpoint.pin));
+      if((owner?.name??null)===name)return;
+      if(name===null){
+        if(doc.defaultView.confirm(endpoint.ref+":"+endpoint.pin+" を "+owner.name+" から電気的に切り離しますか？ 回路図配線・ラベルも削除します。PCB配線・銅箔は自動削除しません。"))
+          edit({type:"disconnect-schematic-pin",...endpoint});
+      }else edit({type:"assign-pin",...endpoint,name});
+    }finally{syncLogicalPin()}
+  });
   $("route").onclick=()=>act(()=>{edit(routeEdit());$("waypoints").value="";$("gesture").value="none";svg.dataset.dragMode="false";drawRoutePreview()});
   $("delete-route").onclick=()=>act(()=>edit({type:"remove-route",id:$("routes").value}));
   doc.defaultView.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});

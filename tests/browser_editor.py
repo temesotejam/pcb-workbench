@@ -980,6 +980,41 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             remaining_label.press("Delete")
             expect(sch.locator("[data-schematic-label]")).to_have_count(0)
             assert saved() == before_labels
+            # Deliberate pin disconnect is different from label or drawing removal.
+            dialog_policy["accept"] = False
+            try:
+                sch.locator('[data-ref="R1"] [data-pin="2"]').press("Shift+Delete")
+                assert saved() == before_labels
+            finally:
+                dialog_policy["accept"] = True
+            sch.locator('[data-ref="R2"] [data-pin="1"]').press("Shift+Delete")
+            assert saved()["nets"][0]["pins"] == [{"ref":"R1","pin":"2"}]
+            # The ordinary editor has no history control; reconnect explicitly.
+            sch.locator('[data-ref="R1"] [data-pin="2"]').click()
+            sch.locator('[data-ref="R2"] [data-pin="1"]').click()
+            assert saved() == before_labels
+            # Numeric ordinary-editor detachment uses the same guarded edit and restores
+            # the select on cancellation. The attached label must be removed on success.
+            membership = page.get_by_label("R2:1 所属ネット", exact=True)
+            dialog_policy["prompt_text"] = before_labels["nets"][0]["name"]
+            try:
+                sch.locator('[data-ref="R2"] [data-pin="1"]').press("l")
+            finally:
+                dialog_policy.pop("prompt_text", None)
+            labelled = saved()
+            dialog_policy["accept"] = False
+            try:
+                membership.select_option("")
+                expect(membership).to_have_value(before_labels["nets"][0]["name"])
+                assert saved() == labelled
+            finally:
+                dialog_policy["accept"] = True
+            membership.select_option("")
+            expect(membership).to_have_value("")
+            expect(sch.locator("[data-schematic-label]")).to_have_count(0)
+            assert saved()["nets"][0]["pins"] == [{"ref":"R1","pin":"2"}]
+            membership.select_option(before_labels["nets"][0]["name"])
+            assert saved() == before_labels
             # Explicit drawing geometry is independent of logical and PCB connectivity.
             original_layout = saved()
             sch.locator('[data-ref="R1"] [data-pin="2"]').click()
@@ -1108,6 +1143,13 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             page.reload()
             expect(page.locator("#controls")).to_be_visible()
             expect(ratlines).to_have_count(0)
+            assert saved() == project
+
+            # Refused electrical detach must preserve routed copper and the visible membership.
+            membership = page.get_by_label("R2:1 所属ネット", exact=True)
+            membership.select_option("")
+            expect(page.locator("#status")).to_contain_text("attached PCB routes")
+            expect(membership).to_have_value(project["nets"][0]["name"])
             assert saved() == project
 
             with tempfile.TemporaryDirectory() as directory:
@@ -1721,7 +1763,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(side("net-membership")).to_have_value("SIGNAL")
                 side("net-membership").select_option("")
                 side("net-assign").click()
-                expect(side("status")).to_contain_text("Route endpoint")
+                expect(side("status")).to_contain_text("attached PCB routes")
                 expect(side("net-membership")).to_have_value("SIGNAL")
                 side("net-new").fill("SPARE")
                 side("net-add").click()
@@ -1845,6 +1887,49 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 extended = json.loads(Path(extended_download.value.path()).read_text())
                 assert len(extended["nets"][0]["pins"]) == 4
                 assert extended["routes"] == drawn["routes"]
+                # Inspect the actual save-button Blob without adding three rapid disk
+                # downloads to the already download-heavy browser scenario. All
+                # existing real download roundtrips below remain in place.
+                def side_snapshot():
+                    return side("save").evaluate("""button => {
+                        const create = URL.createObjectURL;
+                        const click = HTMLAnchorElement.prototype.click;
+                        let blob, filename;
+                        URL.createObjectURL = value => {
+                            blob = value;
+                            return create.call(URL, value);
+                        };
+                        HTMLAnchorElement.prototype.click = function() {
+                            filename = this.download;
+                        };
+                        try { button.click(); }
+                        finally {
+                            URL.createObjectURL = create;
+                            HTMLAnchorElement.prototype.click = click;
+                        }
+                        if (!(blob instanceof Blob) || filename !== "detached-side-project.json")
+                            throw Error("Expected the editor's project JSON download");
+                        return blob.text().then(JSON.parse);
+                    }""")
+                # Explicit detach protects the routed pin and removes only the selected unrouted branch.
+                sch.locator('[data-ref="R1"] [data-pin="1"]').press("Shift+Delete")
+                expect(side("status")).to_contain_text("attached PCB routes")
+                assert side_snapshot() == extended
+                symbol.locator('[data-pin="2"]').press("Shift+Delete")
+                expect(sch.locator("[data-schematic-wire]")).to_have_count(3)
+                disconnected = side_snapshot()
+                assert disconnected["nets"][0]["pins"] == [p for p in extended["nets"][0]["pins"] if p != {"ref":ref,"pin":"2"}]
+                assert disconnected["routes"] == extended["routes"]
+                assert disconnected["components"] == extended["components"]
+                side("undo").click()
+                assert side_snapshot() == extended
+                # Numeric pin editing must use the same explicit guarded detach.
+                side("net-pin").select_option(ref+":2")
+                side("net-membership").select_option("")
+                side("net-assign").click()
+                assert side_snapshot() == disconnected
+                side("undo").click()
+                assert side_snapshot() == extended
                 # Moving the shared junction changes all incident endpoints but not the netlist.
                 old_j = extended["nets"][0]["schematicJunctions"][0]
                 junction.press("Shift+ArrowUp")
