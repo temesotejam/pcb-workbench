@@ -2581,6 +2581,49 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             second.close()
             assert not errors, errors
             context.close()
+            # Electrical wire split is explicit, and distinct from drawing deletion.
+            split_context = browser.new_context(viewport={"width":1440,"height":1000})
+            split_page = split_context.new_page()
+            split_page.on("pageerror", lambda error: errors.append(str(error)))
+            split_page.on("dialog", handle_dialog)
+            split_page.goto(f"http://127.0.0.1:{server.server_port}/editor.html")
+            expect(split_page.locator("#controls")).to_be_visible()
+            for lcsc, ref in [("C17414","R2"),("C14663","C1")]:
+                a,b,c = {"ref":"R1","pin":"1"},{"ref":ref,"pin":"1"},{"ref":ref,"pin":"2"}
+                source = {"schemaVersion":1,"name":"Split "+ref,"board":{"width":20,"height":15},
+                          "components":[{"ref":r,"lcsc":part,"schematic":{"x":x,"y":0,"rotation":0},
+                                         "pcb":{"x":x,"y":0,"rotation":0}}
+                                        for r,part,x in [("R1","C17414",-4),(ref,lcsc,4)]],
+                          "nets":[{"name":"N","pins":[a,b,c],"schematicWires":[
+                              {"id":"W1","from":a,"to":b,"waypoints":[{"x":0,"y":3}]},
+                              {"id":"W2","from":b,"to":c,"waypoints":[{"x":4,"y":-3}]}]}]}
+                split_page.locator("#import").set_input_files({"name":"split.json","mimeType":"application/json",
+                                                               "buffer":json.dumps(source).encode()})
+                expect(split_page.locator("#project-name")).to_have_value(source["name"])
+                wire = split_page.locator('[data-schematic-wire="W1"]')
+                expect(wire).to_have_count(1)
+                before = split_page.evaluate("(k) => JSON.parse(localStorage.getItem(k))", KEY)
+                dialog_policy["accept"] = False
+                try:
+                    wire.press("Shift+Delete")
+                finally:
+                    dialog_policy["accept"] = True
+                assert split_page.evaluate("(k) => JSON.parse(localStorage.getItem(k))", KEY) == before
+                dialog_policy["prompt_text"] = "OTHER"
+                try:
+                    wire.press("Shift+Delete")
+                finally:
+                    dialog_policy.pop("prompt_text", None)
+                expect(wire).to_have_count(0)
+                after = split_page.evaluate("(k) => JSON.parse(localStorage.getItem(k))", KEY)
+                assert after["components"] == before["components"]
+                assert after["nets"] == [{"name":"N","pins":[a]},
+                                         {"name":"OTHER","pins":[b,c],"schematicWires":[source["nets"][0]["schematicWires"][1]]}]
+                split_page.reload()
+                expect(split_page.locator('[data-schematic-wire="W2"]')).to_have_count(1)
+                assert split_page.evaluate("(k) => JSON.parse(localStorage.getItem(k))", KEY) == after
+            split_context.close()
+            assert not errors, errors
             # Fresh browser context: direct ordinary-to-named copy of two generic
             # routed designs, with explicit cancellation and unsupported-artwork refusal.
             copy_context = browser.new_context(viewport={"width":1440,"height":1000})
