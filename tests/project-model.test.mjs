@@ -2,7 +2,7 @@ import test from "node:test";
 import {assemblyReviewTables,detachedAssemblyReviewTables} from "../site/assembly-review.js";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,validateDetachedSideProject} from "../site/project-model.js";
+import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,validateDetachedSideProject,projectHistory} from "../site/project-model.js";
 const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
 const edit=(p,e)=>applyEdit(p,e,catalog);
 function rc(){let p=createProject("RC");for(const lcsc of ["C17414","C14663"])p=edit(p,{type:"add-component",lcsc});for(const name of ["SIGNAL","GND"])p=edit(p,{type:"add-net",name});return p}
@@ -737,5 +737,27 @@ test("legacy four-layer bundle becomes native editable RR/RC with exact routed c
         await assert.rejects(()=>migrateFourLayerBundle(bad,catalog,fp,bundleCrypto));
       assert.equal(JSON.stringify(bundle),before);
     }
+  }
+});
+
+
+test("shared project history restores immutable RR and RC model edits, bounds and branch",()=>{
+  for(const ids of [["C17414","C17414"],["C17414","C14663"]]){
+    let p=createProject("History");for(const lcsc of ids)p=edit(p,{type:"add-component",lcsc});
+    const second=p.components[1].ref;
+    p=edit(p,{type:"connect-pins",from:{ref:"R1",pin:"1"},to:{ref:second,pin:"1"}});
+    const original=JSON.stringify(p),q=edit(p,{type:"disconnect-schematic-pin",ref:second,pin:"1"});
+    let history=projectHistory(null,"reset",p,2);
+    assert.equal(projectHistory(history,"undo",null,2),history);
+    history=projectHistory(history,"edit",q,2);
+    history=projectHistory(history,"undo",null,2);assert.deepEqual(history.current,p);
+    assert.deepEqual(validateProject(history.current,catalog),p);
+    history=projectHistory(history,"redo",null,2);assert.deepEqual(history.current,q);
+    history=projectHistory(history,"undo",null,2);
+    const moved=edit(p,{type:"place",ref:"R1",view:"schematic",x:1,y:2,rotation:90});
+    history=projectHistory(history,"edit",moved,2);assert.equal(history.future.length,0);
+    for(let i=0;i<4;i++)history=projectHistory(history,"edit",edit(history.current,{type:"rename",name:"History "+i}),2);
+    assert.equal(history.past.length,2);assert.equal(JSON.stringify(p),original);
+    assert.deepEqual(projectHistory(history,"reset",q,2),{past:[],current:q,future:[]});
   }
 });
