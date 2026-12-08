@@ -1,5 +1,5 @@
 import {createProject,designPartSpec,canDraftRoute,searchDesignParts,applyDetachedSideEdit,applyDetachedSideTransaction,projectHistory as detachedHistory} from "./project-model.js";
-import {requestParts} from "./live-part-search.js";
+import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {attachGraphicEditor,schematicConnectivityText} from "./editor-graphics.js";
 import {createNativeDraftStore,createNativeProjectStore} from "./native-draft-storage.js";
 import {detachedSideGeometry,migrateLegacySideProject} from "./detached-side-migration.js";
@@ -214,7 +214,8 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     submit.disabled=true;target.replaceChildren();message.textContent="外部検索中…";
     try{
       const hits=await requestParts(query,catalog,{signal:AbortSignal.timeout(15000)});
-      message.textContent=query+" : "+hits.length+" 件（非公式・取得 "+new Date().toLocaleString("ja-JP")+"）。在庫は参考値です。";
+      const observedAt=new Date().toISOString();
+      message.textContent=query+" : "+hits.length+" 件（非公式・取得 "+new Date(observedAt).toLocaleString("ja-JP")+"）。在庫は参考値です。";
       for(const hit of hits){
         const row=doc.createElement("p"),link=doc.createElement("a");
         link.href="https://jlcpcb.com/partdetail/"+hit.id;link.target="_blank";link.rel="noopener noreferrer";link.textContent=hit.id;
@@ -227,7 +228,18 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
             message.textContent=hit.id+" を選択しました。部品追加ボタンで設計に反映します。";
           };
           row.append(button);
-        }else row.append(doc.createTextNode(hit.selectable?"4層編集用パッド未対応":hit.registered?"型番・パッケージ要確認":"未登録・公式確認が必要"));
+        }else {
+          row.append(doc.createTextNode(hit.selectable?"4層編集用パッド未対応":hit.registered?"型番・パッケージ要確認":"未登録・公式確認が必要"));
+          if(!hit.selectable){
+            const button=doc.createElement("button");button.type="button";button.textContent="確認依頼JSON";
+            button.onclick=()=>act(()=>{
+              const request=partReviewRequest(hit,query,observedAt);
+              const url=URL.createObjectURL(new Blob([JSON.stringify(request,null,2)],{type:"application/json"})),a=doc.createElement("a");
+              a.href=url;a.download="pcbwb-review-"+hit.id+".json";doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+            });
+            row.append(button);
+          }
+        }
         target.append(row);
       }
     }catch(err){message.textContent="外部検索失敗: "+err.message+"。登録済み検索は引き続き使用できます。"}
