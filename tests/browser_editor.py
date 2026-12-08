@@ -1792,6 +1792,41 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert drawn["routes"] == logical["routes"]
                 assert drawn["components"] == logical["components"]
                 assert drawn["nets"][0]["pins"] == logical["nets"][0]["pins"]
+                # Select a pin, then click the interior of the second explicit segment.
+                sch.locator('[data-ref="R1"] [data-pin="2"]').click()
+                sch.scroll_into_view_if_needed()
+                branch_xy = wire.evaluate("""line => {
+                    const a=line.points.getItem(1), b=line.points.getItem(2);
+                    const p=new DOMPoint((a.x+b.x)/2,(a.y+b.y)/2).matrixTransform(line.getScreenCTM());
+                    return [p.x,p.y];
+                }""")
+                side_page.mouse.click(*branch_xy)
+                junction = sch.locator('[data-schematic-junction="J1"]')
+                expect(junction).to_have_count(1)
+                expect(sch.locator("[data-schematic-wire]")).to_have_count(3)
+                with side_page.expect_download() as branch_download:
+                    side("save").click()
+                branched = json.loads(Path(branch_download.value.path()).read_text())
+                assert branched["routes"] == drawn["routes"]
+                assert branched["components"] == drawn["components"]
+                assert branched["nets"][0]["pins"] == drawn["nets"][0]["pins"]
+                assert branched["nets"][0]["schematicWires"][0]["to"] == {"junction":"J1"}
+                assert branched["nets"][0]["schematicWires"][2]["from"] == {"ref":"R1","pin":"2"}
+                symbol.locator('[data-pin="2"]').click()
+                junction.click()
+                expect(sch.locator("[data-schematic-wire]")).to_have_count(4)
+                with side_page.expect_download() as extended_download:
+                    side("save").click()
+                extended = json.loads(Path(extended_download.value.path()).read_text())
+                assert len(extended["nets"][0]["pins"]) == 4
+                assert extended["routes"] == drawn["routes"]
+                side("undo").click()
+                side("undo").click()
+                expect(junction).to_have_count(0)
+                expect(sch.locator("[data-schematic-wire]")).to_have_count(1)
+                with side_page.expect_download() as branch_undo:
+                    side("save").click()
+                assert json.loads(Path(branch_undo.value.path()).read_text()) == drawn
                 handle = sch.locator('[data-schematic-waypoint="W1:0"]')
                 handle.press("Shift+ArrowUp")
                 with side_page.expect_download() as moved_download:

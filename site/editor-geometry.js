@@ -9,6 +9,7 @@ function fitView(project,view){
   const xs=[-10,10],ys=[-8,8];
   if(view==="pcb"){xs.push(-project.board.width/2,project.board.width/2);ys.push(-project.board.height/2,project.board.height/2)}
   for(const c of project.components){const p=modelToSvg(c[view]);xs.push(p.x);ys.push(p.y)}
+  if(view==="schematic")for(const n of project.nets??[])for(const j of n.schematicJunctions??[]){xs.push(j.x);ys.push(-j.y)}
   if(view==="schematic")for(const n of project.nets??[])for(const w of n.schematicWires??[])for(const p of w.waypoints){xs.push(p.x);ys.push(-p.y)}
   if(view==="schematic"){
     const byRef=new Map(project.components.map(c=>[c.ref,c]));
@@ -51,7 +52,8 @@ function schematicLinks(project){
   const refs=new Set(project.components.map(c=>c.ref)),links=[];
   for(const net of project.nets){
     const pins=net.pins.filter(p=>refs.has(p.ref));
-    const key=p=>p.ref+":"+p.pin,parents=new Map(pins.map(p=>[key(p),key(p)]));
+    const key=p=>p.junction!==undefined?"junction:"+p.junction:p.ref+":"+p.pin,parents=new Map(pins.map(p=>[key(p),key(p)]));
+    for(const j of net.schematicJunctions??[])parents.set(key({junction:j.id}),key({junction:j.id}));
     const root=k=>{while(parents.get(k)!==k)k=parents.get(k);return k};
     const unite=(a,b)=>{const x=root(key(a)),y=root(key(b));if(x===y)return false;parents.set(y,x);return true};
     for(const w of net.schematicWires??[]){
