@@ -20,8 +20,13 @@ export function schematicConnectivityText(project,catalog){
   const electrical=inspectSchematicElectrical(project,catalog);
   lines.push("ピン属性の参考検査（完全なERCではありません）: 分類済み "+electrical.counts.classified+" / 未分類 "+electrical.counts.unknown+" / 指摘 "+electrical.findings.length);
   for(const finding of electrical.findings.slice(0,20)){
-    if(finding.code==="unconnected-required-pin")lines.push(finding.endpoint+": "+(finding.role==="supply"?"電源端子":"入力端子")+" の接続先なし");
-    else lines.push(finding.net+": 複数の三状態出力（OE制御を確認） "+finding.endpoints.slice(0,8).join(", ")+(finding.endpoints.length>8?" …":""));
+    if(finding.code==="unconnected-required-pin")lines.push(finding.endpoint+": "+({supply:"電源端子",gate:"ゲート端子",input:"入力端子"})[finding.role]+" の接続先なし");
+    else {
+      const description=({ "shared-tristate-outputs":"複数の三状態出力（OE制御を確認）",
+        "shared-active-outputs":"複数の能動出力（出力競合を確認）",
+        "same-device-supply-net":"同一ICの正負電源が同一ネット（意図を確認）" })[finding.code]??finding.code;
+      lines.push(finding.net+": "+description+" "+finding.endpoints.slice(0,8).join(", ")+(finding.endpoints.length>8?" …":""));
+    }
   }
   if(electrical.findings.length>20)lines.push("ピン属性の指摘は先頭20件のみ表示");
   return lines.join("\n");

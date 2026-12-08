@@ -1,5 +1,5 @@
 import {schematicPinPoint,insertSchematicWaypoint,modelToSvg} from "./editor-geometry.js";
-import {qualifiedManualDraftPart} from "./pin-functions.js";
+import {qualifiedManualDraftPart,qualifiedManualManufacturingPart,documentedPinFunctions} from "./pin-functions.js";
 import {renameComponentReference,renameNet} from "./rename-identifiers.mjs";
 
 function check(condition,message){if(!condition)throw new Error(message)}
@@ -630,18 +630,29 @@ export function inspectSchematicConnectivity(project,catalog){
 
 
 // Preliminary electrical advisories, not a complete ERC. Never infer a role
-// from a pin name or project-supplied metadata. The existing exact catalog
-// identity/pinout gate identifies the documented TI three-state buffer.
+// from a pin name or project-supplied metadata. Exact catalog identities
+// and documented pin maps gate each supported active device independently.
 export function inspectSchematicElectrical(project,catalog){
   if(project?.schemaVersion===2)validateDetachedSideProject(project,catalog);
   else validateProject(project,catalog);
   const roles=new Map(), membership=new Map(), findings=[];
-  const counts={classified:0,unknown:0};
+  const counts={classified:0,unknown:0},supplyPairs=[];
   for(const c of project.components){
     const part=partFor(catalog,c.lcsc), spec=designPartSpec(part);
     const buffer=part.lcsc==="C23654"&&qualifiedManualDraftPart(part);
+    const mosfet=qualifiedManualManufacturingPart(part);
+    let opamp=false;
+    if(part.lcsc==="C5423"&&part.manufacturer==="Texas Instruments"&&part.manufacturerPart==="LM358DR"&&
+      part.package==="SOIC-8"&&part.kind==="ic"&&part.designOnly===true&&part.assembly==="smd"&&
+      part.pinCount===8&&part.footprint==="jlcpcb:C5423"){
+      try{opamp=JSON.stringify(documentedPinFunctions(part))===JSON.stringify({"1":"OUT1","2":"IN1_N","3":"IN1_P","4":"V_N","5":"IN2_P","6":"IN2_N","7":"OUT2","8":"V_P"})}
+      catch{}
+    }
+    if(buffer||opamp)supplyPairs.push({ref:c.ref,pins:buffer?["3","5"]:["4","8"]});
     for(const pin of spec.pins){
       const role=buffer?({"1":"input","2":"input","3":"supply","4":"tri-state-output","5":"supply"})[pin]:
+        opamp?({"1":"analog-output","2":"input","3":"input","4":"supply","5":"input","6":"input","7":"analog-output","8":"supply"})[pin]:
+        mosfet?({"1":"gate","2":"source","3":"drain"})[pin]:
         (part.kind==="resistor"||part.kind==="capacitor")?"passive":"unknown";
       const endpoint=c.ref+":"+pin;
       roles.set(endpoint,role);
@@ -650,14 +661,23 @@ export function inspectSchematicElectrical(project,catalog){
   }
   for(const n of project.nets)for(const pin of n.pins)membership.set(schematicEndpointKey(pin),n);
   for(const [endpoint,role] of roles){
-    if(role!=="input"&&role!=="supply")continue;
+    if(role!=="input"&&role!=="supply"&&role!=="gate")continue;
     const n=membership.get(endpoint);
     if(!n||n.pins.length===1)findings.push({code:"unconnected-required-pin",severity:"advisory",endpoint,role,net:n?.name??null});
   }
+  for(const {ref,pins} of supplyPairs){
+    const endpoints=pins.map(pin=>ref+":"+pin),n=membership.get(endpoints[0]);
+    if(n&&membership.get(endpoints[1])===n)
+      findings.push({code:"same-device-supply-net",severity:"advisory",net:n.name,endpoints});
+  }
   for(const n of project.nets){
-    const outputs=n.pins.map(schematicEndpointKey).filter(k=>roles.get(k)==="tri-state-output");
+    const keys=n.pins.map(schematicEndpointKey);
+    const outputs=keys.filter(k=>["tri-state-output","analog-output"].includes(roles.get(k)));
     // OE can deliberately arbitrate a bus. Do not report this as a proven short.
-    if(outputs.length>1)findings.push({code:"shared-tristate-outputs",severity:"advisory",net:n.name,endpoints:outputs});
+    if(outputs.length>1){
+      const analog=outputs.some(k=>roles.get(k)==="analog-output");
+      findings.push({code:analog?"shared-active-outputs":"shared-tristate-outputs",severity:"advisory",net:n.name,endpoints:outputs});
+    }
   }
   return {counts,findings,orderReady:false,scope:"logical pin-role advisories; no drive, voltage, OE timing, physical connectivity or manufacturing verification"};
 }
