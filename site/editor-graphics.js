@@ -205,7 +205,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
       drag={waypoint:true,edge,index,handle,id:e.pointerId,position,start:p,moved:false};
       onStatus("経由点をドラッグで移動（Escで取消）");return;
     }
-    if(view==="schematic"&&(e.target.closest?.("[data-pin],[data-schematic-wire],[data-schematic-waypoint]")||(selected&&e.shiftKey&&e.target===svg)))return;
+    if(view==="schematic"&&(e.target.closest?.("[data-pin],[data-schematic-wire],[data-schematic-waypoint],[data-schematic-label]")||(selected&&e.shiftKey&&e.target===svg)))return;
     clearPin();
     const g=group(e),p=point(e);if(!g||!p)return;
     const c=project.components.find(c=>c.ref===g.dataset.ref);if(!c)return;
@@ -264,6 +264,8 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
       schematicPoints.push(q);drawSchematicDraft();svg.focus();
       onStatus("回路図経由点 "+schematicPoints.length+" 個 · ピンで確定、Backspaceで取消");return;
     }
+    const netLabel=e.target.closest?.("[data-schematic-label]");
+    if(view==="schematic"&&netLabel&&svg.contains(netLabel)){clearPin();netLabel.focus();onStatus("Deleteでラベル表示のみ削除（論理ネットは保持）");return}
     const handle=e.target.closest?.("[data-schematic-waypoint]");
     if(view==="schematic"&&handle&&svg.contains(handle)){clearPin();handle.focus();onStatus("ドラッグまたは矢印キーで経由点移動（Shiftで2 mm）、Deleteで経由点のみ削除");return}
     const wire=e.target.closest?.("[data-schematic-wire]");
@@ -316,6 +318,16 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
       onEdit({type:"update-schematic-wire",id,waypoints:points});
       const current=svg.querySelector('[data-schematic-waypoint="'+id+':'+Math.min(index,points.length-1)+'"]');
       (current??svg.querySelector('[data-schematic-wire="'+id+'"]'))?.focus();
+      return;
+    }
+    const netLabel=e.target.closest?.("[data-schematic-label]");
+    if(view==="schematic"&&netLabel){
+      if(e.key==="Delete"){
+        e.preventDefault();clearPin();
+        const ref=netLabel.closest("[data-ref]").dataset.ref,pin=netLabel.dataset.schematicLabel.split(":")[1];
+        onEdit({type:"remove-schematic-label",ref,pin});
+        svg.querySelector('[data-ref="'+ref+'"] [data-pin="'+pin+'"]')?.focus();
+      }
       return;
     }
     const wire=e.target.closest?.("[data-schematic-wire]");
@@ -434,6 +446,10 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
         node("line",{x1:a.x,y1:a.y,x2:x,y2:y,stroke:"#61d1b3","stroke-width":.18,"pointer-events":"none"},g);
         const text=label(g,x+(dx||1)*.2,y+(dy<0?-.3:.4),item.name,1.0,dx<0?"end":"start");
         text.setAttribute("data-schematic-label",c.ref+":"+item.pin);
+        text.setAttribute("pointer-events","auto");
+        text.setAttribute("tabindex","0");
+        text.setAttribute("role","button");
+        text.setAttribute("aria-label",c.ref+":"+item.pin+" "+item.name+" net label; Delete removes label only");
         text.setAttribute("fill","#61d1b3");
       }
     }
