@@ -1948,6 +1948,39 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                             throw Error("Expected the editor's project JSON download");
                         return blob.text().then(JSON.parse);
                     }""")
+                # Wire labels promote a waypoint without adding pins or touching copper.
+                sch.locator('[data-schematic-waypoint="W1:0"]').press("l")
+                expect(sch.locator('[data-schematic-junction-label="J2"]')).to_have_count(1)
+                labelled = side_snapshot()
+                assert labelled["nets"][0]["pins"] == extended["nets"][0]["pins"]
+                assert labelled["routes"] == extended["routes"]
+                assert labelled["components"] == extended["components"]
+                assert labelled["nets"][0]["schematicJunctions"][-1] == {"id":"J2","x":0,"y":7}
+                assert len(labelled["nets"][0]["schematicWires"]) == 5
+                side("undo").click()
+                assert side_snapshot() == extended
+                # Shift-click an interior segment of the original W1.
+                sch.scroll_into_view_if_needed()
+                label_xy = wire.evaluate("""line => {
+                    const a=line.points.getItem(0), b=line.points.getItem(1);
+                    const p=new DOMPoint((a.x+b.x)/2,(a.y+b.y)/2).matrixTransform(line.getScreenCTM());
+                    return [p.x,p.y];
+                }""")
+                side_page.keyboard.down("Shift")
+                try:
+                    side_page.mouse.click(*label_xy)
+                finally:
+                    side_page.keyboard.up("Shift")
+                expect(sch.locator('[data-schematic-junction-label="J2"]')).to_have_count(1)
+                labelled = side_snapshot()
+                assert labelled["nets"][0]["pins"] == extended["nets"][0]["pins"]
+                assert labelled["routes"] == extended["routes"]
+                sch.locator('[data-schematic-junction-label="J2"]').press("Delete")
+                expect(sch.locator('[data-schematic-junction-label="J2"]')).to_have_count(0)
+                side("undo").click()
+                assert side_snapshot() == labelled
+                side("undo").click()
+                assert side_snapshot() == extended
                 # Explicit detach protects the routed pin and removes only the selected unrouted branch.
                 sch.locator('[data-ref="R1"] [data-pin="1"]').press("Shift+Delete")
                 expect(side("status")).to_contain_text("attached PCB routes")
