@@ -1,3 +1,9 @@
+### Detached four-layer draft copper clearance (2026-12-09 JST)
+
+- PR #220 head deb0bec passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48157110990) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48157111093); squash merged at 8db8eb2. No separate manufacturing workflow for that UI-only change.
+- Candidate: reuse bounded advisory copper scanner with explicit side-aware opt-in on schema-v2 four-layer boards. Check committed different-net segments and through-via outer disks on all four layers, independent of visibility; configurable 0–5 mm, bounded textual findings. Clear after design/history or threshold changes. No pads/holes/board edge/zones/connectivity checks or approval; no implicit edits or storage writes.
+- 30 isolated V8 assertions passed using actual geometry/scanner code, synthetic RR/RC endpoint pads and crossing/alternate layers/through-via/missing geometry/invalid threshold cases. Adapted editor JS syntax parsed; added actual Chromium status/invalidation regression and Node test. Full CI pending. Next: CI, evidence-backed part admission and broader assembly qualification. No user designs or orders.
+
 ### Detached AI candidate object diff (2026-12-09 JST)
 
 - PR #220 original head 82045db passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48144846432); [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48144846498) failed during KiCad dependency installation (Ubuntu security mirror returned HTTP 404 for three GStreamer packages). Failed job rerun requested successfully; no verification or dependency gate relaxed.

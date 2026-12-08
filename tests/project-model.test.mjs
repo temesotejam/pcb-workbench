@@ -1177,3 +1177,20 @@ test("AI summary distinguishes logical changes, drawing changes, copper and remo
   assert.match(formatDetachedChanges(summarizeDetachedChanges({...before,components:[]},
     {...before,components:Array.from({length:20},(_,i)=>({ref:"R"+(i+1)}))})),/他8件/);
 });
+
+import {inspectDraftClearance as inspectSideClearance,formatSideClearance} from "../site/copper-clearance.js";
+test("side-aware clearance scans bottom tracks and through-vias on all four layers without mutation",()=>{
+  for(const lcsc of ["C17414","C14663"]){
+    const fp={parts:Object.fromEntries(["C17414","C14663"].map(id=>[id,{pads:[{pin:"1",x:0,y:0},{pin:"2",x:.6,y:0}]}]))};
+    const components=[["R1","C17414",-4,0,"bottom"],[lcsc==="C17414"?"R2":"C1",lcsc,4,0,"bottom"],["R3","C17414",0,-4,"bottom"],["R4","C17414",0,4,"bottom"]].map(([ref,lcsc,x,y,side])=>({ref,lcsc,pcb:{x,y,side,rotation:0}}));
+    const route=(id,net,a,b,waypoints=[])=>({id,net,width:.25,layer:components[a].pcb.side,from:{ref:components[a].ref,pin:"1"},to:{ref:components[b].ref,pin:"1"},waypoints});
+    const p={schemaVersion:2,board:{width:20,height:15,copperLayerCount:4},components,routes:[route("T1","A",0,1),route("T2","B",2,3)]};
+    const before=JSON.stringify(p),scan=q=>inspectSideClearance(q,fp,.2,{allowBottom:true});
+    const crossing=scan(p);assert.equal(crossing.complete,true);assert.equal(crossing.totalFindings,1);assert.equal(crossing.findings[0].layer,"bottom");assert.equal(crossing.findings[0].kind,"overlap");assert.equal(crossing.orderReady,false);assert.match(formatSideClearance(crossing),/bottom T[12]:S1/);
+    assert.equal(JSON.stringify(p),before);assert.equal(inspectSideClearance(p,fp).complete,false);
+    const top=JSON.parse(before);top.components[2].pcb.side=top.components[3].pcb.side="top";top.routes[1].layer="top";assert.equal(scan(top).totalFindings,0);
+    const via=JSON.parse(JSON.stringify(top));via.routes[0].waypoints=[{x:0,y:0,via:{diameter:.6,drill:.3,toLayer:"inner1"}},{x:2,y:0,via:{diameter:.6,drill:.3,toLayer:"bottom"}}];const mixed=scan(via);assert.equal(mixed.complete,true);assert.ok(mixed.findings.some(f=>f.layer==="top"&&[f.a,f.b].includes("T1:V1")));
+    const unavailable=inspectSideClearance(p,{parts:{}},.2,{allowBottom:true});assert.equal(unavailable.complete,false);assert.equal(unavailable.unavailable.length,2);assert.match(formatSideClearance(unavailable),/検査未完了/);
+    assert.throws(()=>inspectSideClearance(p,fp,NaN,{allowBottom:true}),/Invalid draft clearance/);
+  }
+});

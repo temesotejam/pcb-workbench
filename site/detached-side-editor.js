@@ -1,5 +1,6 @@
 import {exportDetachedLogicalNetlist,createProject,designPartSpec,canDraftRoute,searchDesignParts,applyDetachedSideEdit,applyDetachedSideTransaction,projectHistory as detachedHistory} from "./project-model.js";
 import {requestParts,partReviewRequest} from "./live-part-search.js";
+import {inspectDraftClearance,formatSideClearance} from "./copper-clearance.js";
 import {attachGraphicEditor,schematicConnectivityText} from "./editor-graphics.js";
 import {createNativeDraftStore,createNativeProjectStore} from "./native-draft-storage.js";
 import {detachedSideGeometry,migrateLegacySideProject,importDetachedLogicalNetlist,prepareDetachedTransaction,formatDetachedChanges} from "./detached-side-migration.js";
@@ -186,6 +187,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     history=nextHistory??detachedHistory(history,"reset",next);
     project=next;dirty=changed;epoch++;clearTransaction();fillRequest++;fillPreview=[];$("fill-status").textContent="";
     $("review-status").textContent="";$("autoroute-status").textContent="";$("assembly-status").textContent="";
+    $("clearance-status").textContent="未確認";
     if(resetRouteDraft){$("waypoints").value="";$("track-width").value="0.25";$("layer").value="all";$("gesture").value="none";$("via-diameter").value="0.6";$("via-drill").value="0.3";$("via-layer").value="bottom";}
     svg.dataset.dragMode=$("gesture").value==="drag"?"true":"false";
     render(g);syncNamedTarget();say("設計を表示しました（製造未承認）"+(dirty?"・未保存":""));
@@ -200,6 +202,12 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     install(next.current,true,{resetRouteDraft:true,nextHistory:next});
     say((action==="undo"?"元に戻しました":"やり直しました")+"（製造未承認・未保存）");
   }
+  $("clearance").oninput=()=>{$("clearance-status").textContent="未確認"};
+  $("check-clearance").onclick=()=>{
+    const status=$("clearance-status");
+    try{status.textContent=formatSideClearance(inspectDraftClearance(project,footprints,$("clearance").valueAsNumber,{allowBottom:true}))}
+    catch(e){status.textContent="検査不可: "+e.message}
+  };
   $("undo").onclick=()=>act(()=>restoreHistory("undo"));
   $("redo").onclick=()=>act(()=>restoreHistory("redo"));
   const pin=id=>{const [ref,pin]=$ (id).value.split(":");return {ref,pin}};
