@@ -220,6 +220,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     }
     const handle=e.target.closest?.("[data-schematic-waypoint]");
     if(view==="schematic"&&handle&&svg.contains(handle)){
+      if(selected)return;
       const [id,indexText]=handle.dataset.schematicWaypoint.split(":"),index=Number(indexText);
       const edge=edges.find(edge=>edge.wireId===id),position=edge?.waypoints[index],p=point(e);
       if(!position||!p)return;
@@ -292,7 +293,10 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     const netLabel=e.target.closest?.("[data-schematic-label]");
     if(view==="schematic"&&netLabel&&svg.contains(netLabel)){clearPin();netLabel.focus();onStatus("Deleteでラベル表示のみ削除（論理ネットは保持）");return}
     const handle=e.target.closest?.("[data-schematic-waypoint]");
-    if(view==="schematic"&&handle&&svg.contains(handle)){clearPin();handle.focus();onStatus("ドラッグまたは矢印キーで経由点移動（Shiftで2 mm）、Deleteで経由点のみ削除");return}
+    if(view==="schematic"&&handle&&svg.contains(handle)){
+      if(selected){const [id,index]=handle.dataset.schematicWaypoint.split(":"),pin=selected.pin,waypoints=schematicPoints.slice();clearPin();onEdit({type:"branch-schematic-wire",...pin,id,waypointIndex:Number(index),waypoints});return}
+      handle.focus();onStatus("ドラッグまたは矢印キーで経由点移動（Shiftで2 mm）、Deleteで経由点のみ削除");return;
+    }
     const junction=e.target.closest?.("[data-schematic-junction]");
     if(view==="schematic"&&junction&&svg.contains(junction)){
       if(selected){const pin=selected.pin,waypoints=schematicPoints.slice();clearPin();onEdit({type:"connect-schematic-junction",...pin,id:junction.dataset.schematicJunction,waypoints})}
@@ -338,6 +342,10 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
       const [id,indexText]=handle.dataset.schematicWaypoint.split(":"),index=Number(indexText);
       const w=project.nets.flatMap(n=>n.schematicWires??[]).find(w=>w.id===id);
       if(!w||!w.waypoints[index])return;
+      if(selected){
+        if(e.key==="Enter"||e.key===" "){e.preventDefault();const pin=selected.pin,waypoints=schematicPoints.slice();clearPin();onEdit({type:"branch-schematic-wire",...pin,id,waypointIndex:index,waypoints})}
+        return;
+      }
       const step=e.shiftKey?2:.5,points=w.waypoints.map(p=>({...p})),p=points[index];
       switch(e.key){
         case "ArrowLeft":p.x-=step;break;
@@ -473,7 +481,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
           node("title",{},line,link.name+" / explicit drawing; crossings do not connect");edges.push({...link,line,a,b});
           for(const [index,p] of link.waypoints.entries()){
             const q=modelToSvg(p);
-            const handle=node("rect",{x:q.x-.27,y:q.y-.27,width:.54,height:.54,fill:"#ffd166",stroke:"#24333b","stroke-width":.07,tabindex:0,role:"button","data-schematic-waypoint":link.wireId+":"+index,"aria-label":link.wireId+" waypoint "+(index+1)+"; drag or arrow keys move, Delete removes"},svg);
+            const handle=node("rect",{x:q.x-.27,y:q.y-.27,width:.54,height:.54,fill:"#ffd166",stroke:"#24333b","stroke-width":.07,tabindex:0,role:"button","data-schematic-waypoint":link.wireId+":"+index,"aria-label":link.wireId+" waypoint "+(index+1)+"; drag or arrow keys move, Delete removes; select a pin first to branch"},svg);
             node("title",{},handle,"経由点 "+(index+1)+" · ドラッグまたは矢印で移動 / Deleteで削除");
           }
         }else{
