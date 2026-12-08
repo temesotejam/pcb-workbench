@@ -82,6 +82,41 @@ def run():
             expect(redo).to_be_disabled()
             history_context.close()
 
+            # Detached AI transaction: preview is read-only, apply is one undo step.
+            tx_context = browser.new_context()
+            tx_page = tx_context.new_page()
+            tx_page.on("pageerror", lambda error: errors.append(str(error)))
+            tx_page.goto(f"http://127.0.0.1:{server.server_port}/detached-side-editor.html")
+            expect(tx_page.locator("#side-controls")).to_be_visible()
+            tx_page.locator("#side-transaction-template").click()
+            tx_input = tx_page.locator("#side-transaction-input")
+            tx = json.loads(tx_input.input_value())
+            tx["edits"] = [{"type": "add-component", "lcsc": "C17414"},
+                           {"type": "add-component", "lcsc": "C14663"},
+                           {"type": "connect-pins", "from": {"ref": "R1", "pin": "1"},
+                            "to": {"ref": "C1", "pin": "1"}}]
+            storage_before = tx_page.evaluate("JSON.stringify(localStorage)")
+            tx_input.fill(json.dumps(tx))
+            tx_page.locator("#side-transaction-preview").click()
+            expect(tx_page.locator("#side-transaction-status")).to_contain_text("3 操作")
+            expect(tx_page.locator("#side-transaction-summary")).to_contain_text("部品: 追加 2 [R1, C1]")
+            expect(tx_page.locator("#side-transaction-summary")).to_contain_text("論理ネット: 追加 1")
+            expect(tx_page.locator("#side-pcb [data-pad]")).to_have_count(0)
+            assert len(json.loads(tx_page.locator("#side-transaction-result").input_value())["components"]) == 2
+            tx_page.locator("#side-transaction-apply").click()
+            expect(tx_page.locator("#side-pcb [data-pad]")).to_have_count(4)
+            tx_page.locator("#side-undo").click()
+            expect(tx_page.locator("#side-pcb [data-pad]")).to_have_count(0)
+            tx_page.locator("#side-transaction-preview").click()
+            expect(tx_page.locator("#side-transaction-apply")).to_be_enabled()
+            tx_page.locator("#side-redo").click()
+            expect(tx_page.locator("#side-transaction-apply")).to_be_disabled()
+            expect(tx_page.locator("#side-transaction-summary")).to_have_text("")
+            tx_page.locator("#side-transaction-preview").click()
+            expect(tx_page.locator("#side-transaction-status")).to_contain_text("Stale")
+            assert tx_page.evaluate("JSON.stringify(localStorage)") == storage_before
+            tx_context.close()
+
             # Deterministic external-search browser interaction; no live stock
             # or supplier data is claimed. The real local catalog is unchanged.
             search_url = "https://jlcsearch.tscircuit.com/api/search?**"
