@@ -447,17 +447,28 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
           const c=p.components.find(c=>c.ref===q.ref);
           return schematicPinPoint(c.schematic,q.pin,designPartSpec(partFor(catalog,c.lcsc)).pins);
         };
-        const cursor=edit.cursor;
-        check(isObject(cursor)&&coord(cursor.x)&&coord(cursor.y),"Invalid branch cursor");
-        const inserted=insertSchematicWaypoint(endpoint(w.from),w.waypoints,endpoint(w.to),cursor);
-        check(inserted,"Select an interior wire segment away from existing vertices");
-        const at=inserted.waypoints[inserted.index];
-        check(Math.hypot(at.x-cursor.x,-at.y-cursor.y)<=.75,"Branch cursor is not on the selected wire");
+        // An explicitly selected waypoint is promoted, not duplicated. A cursor
+        // still selects only an interior segment; never infer a junction from a crossing.
+        let index,at,remaining;
+        if(Object.hasOwn(edit,"waypointIndex")){
+          check(!Object.hasOwn(edit,"cursor"),"Choose a waypoint or a branch cursor, not both");
+          index=edit.waypointIndex;
+          check(Number.isInteger(index)&&index>=0&&index<w.waypoints.length,"Invalid schematic branch waypoint index");
+          at=w.waypoints[index];remaining=w.waypoints.slice(index+1);
+        }else{
+          const cursor=edit.cursor;
+          check(isObject(cursor)&&coord(cursor.x)&&coord(cursor.y),"Invalid branch cursor");
+          const inserted=insertSchematicWaypoint(endpoint(w.from),w.waypoints,endpoint(w.to),cursor);
+          check(inserted,"Select an interior wire segment away from existing vertices");
+          index=inserted.index;at=inserted.waypoints[index];
+          check(Math.hypot(at.x-cursor.x,-at.y-cursor.y)<=.75,"Branch cursor is not on the selected wire");
+          remaining=w.waypoints.slice(index);
+        }
         const ids=new Set(p.nets.flatMap(n=>(n.schematicJunctions??[]).map(j=>j.id)));
         junction=nextId(ids,"J");
         (target.schematicJunctions??(target.schematicJunctions=[])).push({id:junction,...at});
-        const end=w.to,remaining=w.waypoints.slice(inserted.index);
-        w.to={junction};w.waypoints=w.waypoints.slice(0,inserted.index);
+        const end=w.to;
+        w.to={junction};w.waypoints=w.waypoints.slice(0,index);
         wires.push({id:nextId(wireIds,"W"),from:{junction},to:end,waypoints:remaining});
       }
       check(!wires.some(w=>[w.from,w.to].some(q=>q.junction===junction)&&[w.from,w.to].some(q=>q.ref===pin.ref&&q.pin===pin.pin)),"Schematic branch already exists");
