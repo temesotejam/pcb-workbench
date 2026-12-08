@@ -628,6 +628,40 @@ export function inspectSchematicConnectivity(project,catalog){
   return {nets,orderReady:false,scope:"explicit schematic graph only; logical membership unchanged; not ERC/DRC"};
 }
 
+
+// Preliminary electrical advisories, not a complete ERC. Never infer a role
+// from a pin name or project-supplied metadata. The existing exact catalog
+// identity/pinout gate identifies the documented TI three-state buffer.
+export function inspectSchematicElectrical(project,catalog){
+  if(project?.schemaVersion===2)validateDetachedSideProject(project,catalog);
+  else validateProject(project,catalog);
+  const roles=new Map(), membership=new Map(), findings=[];
+  const counts={classified:0,unknown:0};
+  for(const c of project.components){
+    const part=partFor(catalog,c.lcsc), spec=designPartSpec(part);
+    const buffer=part.lcsc==="C23654"&&qualifiedManualDraftPart(part);
+    for(const pin of spec.pins){
+      const role=buffer?({"1":"input","2":"input","3":"supply","4":"tri-state-output","5":"supply"})[pin]:
+        (part.kind==="resistor"||part.kind==="capacitor")?"passive":"unknown";
+      const endpoint=c.ref+":"+pin;
+      roles.set(endpoint,role);
+      counts[role==="unknown"?"unknown":"classified"]++;
+    }
+  }
+  for(const n of project.nets)for(const pin of n.pins)membership.set(schematicEndpointKey(pin),n);
+  for(const [endpoint,role] of roles){
+    if(role!=="input"&&role!=="supply")continue;
+    const n=membership.get(endpoint);
+    if(!n||n.pins.length===1)findings.push({code:"unconnected-required-pin",severity:"advisory",endpoint,role,net:n?.name??null});
+  }
+  for(const n of project.nets){
+    const outputs=n.pins.map(schematicEndpointKey).filter(k=>roles.get(k)==="tri-state-output");
+    // OE can deliberately arbitrate a bus. Do not report this as a proven short.
+    if(outputs.length>1)findings.push({code:"shared-tristate-outputs",severity:"advisory",net:n.name,endpoints:outputs});
+  }
+  return {counts,findings,orderReady:false,scope:"logical pin-role advisories; no drive, voltage, OE timing, physical connectivity or manufacturing verification"};
+}
+
 function inspectProject(p,catalog){
   validateProject(p,catalog);
   const issues=[],assigned=new Set(p.nets.flatMap(n=>n.pins.map(x=>x.ref+":"+x.pin)));
