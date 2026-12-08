@@ -40,6 +40,45 @@ export function importDetachedLogicalNetlist(source,catalog,footprints){
   return next;
 }
 
+// Compare the validated before/after snapshots, not the requested operation list.
+export function summarizeDetachedChanges(before,after){
+  const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const compare=(a,b,key)=>{
+    const old=new Map((a??[]).map(v=>[v[key],v])),next=new Map((b??[]).map(v=>[v[key],v]));
+    return {added:[...next.keys()].filter(k=>!old.has(k)),
+      removed:[...old.keys()].filter(k=>!next.has(k)),
+      changed:[...next.keys()].filter(k=>old.has(k)&&!equal(old.get(k),next.get(k)))};
+  };
+  const pinNets=p=>p.nets.map(n=>({name:n.name,pins:n.pins.map(q=>q.ref+":"+q.pin).sort()}));
+  const drawing=p=>p.nets.flatMap(n=>n.schematicWires?.length||n.schematicJunctions?.length||n.schematicLabels?.length?
+    [{name:n.name,wires:n.schematicWires??[],junctions:n.schematicJunctions??[],labels:n.schematicLabels??[]}]:[]);
+  const vias=p=>(p.routes??[]).reduce((n,r)=>n+r.waypoints.filter(w=>w.via!==undefined).length,0);
+  return {nameChanged:before.name!==after.name,boardChanged:!equal(before.board,after.board),
+    components:compare(before.components,after.components,"ref"),
+    nets:compare(pinNets(before),pinNets(after),"name"),
+    schematic:compare(drawing(before),drawing(after),"name"),
+    routes:compare(before.routes,after.routes,"id"),
+    zones:compare(before.zones,after.zones,"id"),
+    silkscreen:compare(before.silkscreen,after.silkscreen,"id"),
+    silkLabels:compare(before.silkLabels,after.silkLabels,"id"),
+    vias:{before:vias(before),after:vias(after)}};
+}
+
+// Bounded human-readable view; the full candidate JSON remains available.
+export function formatDetachedChanges(s){
+  const lines=[];
+  if(s.nameChanged)lines.push("設計名: 変更");
+  if(s.boardChanged)lines.push("基板寸法・設定: 変更");
+  const display=ids=>ids.length?ids.slice(0,12).join(", ")+(ids.length>12?" … 他"+(ids.length-12)+"件":""):"—";
+  for(const [key,label] of [["components","部品"],["nets","論理ネット"],["schematic","回路図配線・ラベル"],["routes","PCB配線"],["zones","銅箔"],["silkscreen","シルク線"],["silkLabels","シルクラベル"]]){
+    const {added,removed,changed}=s[key];
+    if(added.length||removed.length||changed.length)
+      lines.push(label+": 追加 "+added.length+" ["+display(added)+"] / 削除 "+removed.length+" ["+display(removed)+"] / 変更 "+changed.length+" ["+display(changed)+"]");
+  }
+  if(s.vias.before!==s.vias.after)lines.push("ビア数: "+s.vias.before+" → "+s.vias.after);
+  return lines.join("\n")||"分類対象の変更なし（設計JSONを確認してください）";
+}
+
 // The AI edit candidate uses exactly the same model and physical preview gate as
 // individual detached editor operations. No storage, server request or approval.
 export function prepareDetachedTransaction(project,input,catalog,footprints){
@@ -52,5 +91,5 @@ export function prepareDetachedTransaction(project,input,catalog,footprints){
   if(JSON.stringify(next)===JSON.stringify(project))throw Error("設計に変更がありません");
   const preview=JSON.stringify(next,null,2);
   if(preview.length>4000000)throw Error("編集結果は400万文字以下にしてください");
-  return {project:next,preview,count:transaction.edits.length};
+  return {project:next,preview,count:transaction.edits.length,summary:summarizeDetachedChanges(project,next)};
 }
