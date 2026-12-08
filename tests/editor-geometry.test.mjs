@@ -287,3 +287,28 @@ for(const other of ["C1","C2"])for(const v2 of [false,true])test("explicit branc
   assert.deepEqual(apply(JSON.parse(JSON.stringify(q)),{type:"rename",name:q.name}),q);
   if(!v2)assert.deepEqual(exportLogicalNetlist(q,catalog),exportLogicalNetlist(cleaned,catalog));
 });
+
+for(const other of ["C1","C2"])for(const v2 of [false,true])test("junction movement preserves connectivity "+other+" v2="+v2,()=>{
+  let p=createProject();
+  for(const lcsc of ["C1",other,"C1","C1"])p=applyEdit(p,{type:"add-component",lcsc},catalog);
+  if(v2)p={...p,schemaVersion:2,board:{...p.board,copperLayerCount:4}};
+  const apply=(p,e)=>(v2?applyDetachedSideEdit:applyEdit)(p,e,catalog);
+  const a={ref:"R1",pin:"1"},b={ref:other==="C1"?"R2":"C1",pin:"2"},c={ref:other==="C1"?"R3":"R2",pin:"1"},d={ref:other==="C1"?"R4":"R3",pin:"1"};
+  p=apply(p,{type:"place",ref:b.ref,view:"schematic",x:14,y:0,rotation:0});
+  p=apply(p,{type:"connect-pins",from:a,to:b,waypoints:[{x:0,y:4},{x:10,y:4}]});
+  if(v2)p=apply(p,{type:"add-route",from:a,to:b,width:.25,waypoints:[]});
+  p=apply(p,{type:"branch-schematic-wire",...c,id:"W1",cursor:{x:5,y:-4},waypoints:[{x:5,y:8}]});
+  p=apply(p,{type:"connect-schematic-junction",...d,id:"J1",waypoints:[]});
+  const before=JSON.stringify(p),edit={type:"move-schematic-junction",id:"J1",x:7.5,y:-3};
+  const q=apply(p,edit);
+  const expected=JSON.parse(before);expected.nets[0].schematicJunctions[0]={id:"J1",x:7.5,y:-3};
+  assert.deepEqual(q,expected);
+  assert.equal(JSON.stringify(p),before);
+  assert.deepEqual(schematicLinks(q),schematicLinks(p));
+  assert.deepEqual(apply(JSON.parse(JSON.stringify(q)),edit),q);
+  assert.deepEqual(apply(q,{...edit,x:5,y:4}),p);
+  for(const bad of [{id:"J99"},{x:NaN},{y:Infinity},{x:"7"},{y:10001},{x:null}])
+    assert.throws(()=>apply(p,{...edit,...bad}),/Unknown schematic junction|Invalid schematic junction position/);
+  assert.equal(JSON.stringify(p),before);
+  if(!v2)assert.deepEqual(exportLogicalNetlist(q,catalog),exportLogicalNetlist(p,catalog));
+});
