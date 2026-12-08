@@ -243,3 +243,47 @@ for(const other of ["C1","C2"])for(const v2 of [false,true])test("explicit pin n
   assert.throws(()=>apply(invalid,{type:"rename",name:"test"}),/label/);
   if(!v2)assert.deepEqual(exportLogicalNetlist(q,catalog),exportLogicalNetlist(apply(apply(q,{type:"remove-schematic-label",...a}),{type:"remove-schematic-label",...b}),catalog));
 });
+
+
+for(const other of ["C1","C2"])for(const v2 of [false,true])test("explicit branch junction "+other+" v2="+v2,()=>{
+  let p=createProject();
+  for(const lcsc of ["C1",other,"C1","C1"])p=applyEdit(p,{type:"add-component",lcsc},catalog);
+  if(v2)p={...p,schemaVersion:2,board:{...p.board,copperLayerCount:4}};
+  const apply=(p,e)=>(v2?applyDetachedSideEdit:applyEdit)(p,e,catalog);
+  const a={ref:"R1",pin:"1"},b={ref:other==="C1"?"R2":"C1",pin:"2"},c={ref:other==="C1"?"R3":"R2",pin:"1"},d={ref:other==="C1"?"R4":"R3",pin:"1"};
+  p=apply(p,{type:"place",ref:b.ref,view:"schematic",x:14,y:0,rotation:0});
+  p=apply(p,{type:"connect-pins",from:a,to:b,waypoints:[{x:0,y:4},{x:10,y:4}]});
+  if(v2)p=apply(p,{type:"add-route",from:a,to:b,width:.25,waypoints:[]});
+  const snapshot=JSON.stringify(p),branch={type:"branch-schematic-wire",...c,id:"W1",cursor:{x:5,y:-4},waypoints:[{x:5,y:8}]};
+  const q=apply(p,branch);
+  assert.equal(JSON.stringify(p),snapshot);
+  assert.deepEqual(q.nets[0].schematicJunctions,[{id:"J1",x:5,y:4}]);
+  assert.deepEqual(q.nets[0].schematicWires,[{id:"W1",from:a,to:{junction:"J1"},waypoints:[{x:0,y:4}]},{id:"W2",from:{junction:"J1"},to:b,waypoints:[{x:10,y:4}]},{id:"W3",from:c,to:{junction:"J1"},waypoints:[{x:5,y:8}]}]);
+  assert.deepEqual(q.nets[0].pins,[a,b,c]);
+  assert.deepEqual(q.routes,p.routes);
+  assert.deepEqual(q.components,p.components);
+  assert.equal(schematicLinks(q).length,3);
+  assert.ok(schematicLinks(q).every(l=>l.wireId));
+  assert.throws(()=>apply(p,{...branch,cursor:{x:5,y:-20}}),/not on|interior/);
+  assert.throws(()=>apply(p,{...branch,...a}),/endpoints/);
+  let conflict=apply(p,{type:"set-schematic-label",...c,name:"OTHER"});
+  assert.throws(()=>apply(conflict,branch),/different net/);
+  const extended=apply(q,{type:"connect-schematic-junction",...d,id:"J1",waypoints:[]});
+  assert.equal(schematicLinks(extended).length,4);
+  assert.throws(()=>apply(extended,{type:"connect-schematic-junction",...d,id:"J1",waypoints:[]}),/already exists/);
+  const renamed=apply(q,{type:"rename-component",ref:a.ref,newRef:"R99"});
+  assert.equal(renamed.nets[0].schematicWires[0].from.ref,"R99");
+  let cleaned=q;
+  for(const id of ["W1","W2","W3"])cleaned=apply(cleaned,{type:"remove-schematic-wire",id});
+  assert.equal(cleaned.nets[0].schematicJunctions,undefined);
+  assert.deepEqual(cleaned.nets[0].pins,q.nets[0].pins);
+  assert.deepEqual(cleaned.routes,q.routes);
+  const invalid=JSON.parse(JSON.stringify(q));
+  invalid.nets[0].schematicWires[0].to.junction="J99";
+  assert.throws(()=>apply(invalid,{type:"rename",name:"bad"}),/endpoints/);
+  const orphan=JSON.parse(JSON.stringify(q));
+  orphan.nets[0].schematicJunctions.push({id:"J2",x:2,y:2});
+  assert.throws(()=>apply(orphan,{type:"rename",name:"bad"}),/Unused/);
+  assert.deepEqual(apply(JSON.parse(JSON.stringify(q)),{type:"rename",name:q.name}),q);
+  if(!v2)assert.deepEqual(exportLogicalNetlist(q,catalog),exportLogicalNetlist(cleaned,catalog));
+});

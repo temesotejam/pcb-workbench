@@ -1,3 +1,4 @@
+import {schematicPinPoint,insertSchematicWaypoint,modelToSvg} from "./editor-geometry.js";
 import {qualifiedManualDraftPart} from "./pin-functions.js";
 import {renameComponentReference,renameNet} from "./rename-identifiers.mjs";
 
@@ -82,16 +83,31 @@ function validateProjectInternal(p,catalog,allowFourLayer,allowBottom){
   }
   // Explicit schematic drawing paths are optional and do not replace the logical netlist.
   // A crossing or coincident coordinate never creates a connection.
-  const wireIds=new Set();let wirePoints=0;
+  const wireIds=new Set(),junctionIds=new Set();let wirePoints=0;
   for(const n of p.nets){
-    if(n.schematicWires===undefined)continue;
+    const junctions=n.schematicJunctions??[];
+    check(n.schematicJunctions===undefined||Array.isArray(n.schematicJunctions),"Invalid schematic junction collection");
+    const local=new Set(),used=new Set();
+    for(const j of junctions){
+      check(isObject(j)&&typeof j.id==="string"&&/^J[1-9][0-9]{0,5}$/.test(j.id)&&!junctionIds.has(j.id)&&coord(j.x)&&coord(j.y),"Invalid or duplicate schematic junction");
+      local.add(j.id);junctionIds.add(j.id);check(junctionIds.size<=2000,"Schematic junction limit");
+    }
+    if(n.schematicWires===undefined){check(!local.size,"Unused schematic junction");continue}
     check(Array.isArray(n.schematicWires)&&n.schematicWires.length<=2000,"Invalid schematic wire collection");
-    const pairs=new Set(),member=pin=>isObject(pin)&&n.pins.some(q=>q.ref===pin.ref&&q.pin===pin.pin);
+    const pairs=new Set(),member=pin=>{
+      if(!isObject(pin))return false;
+      if(Object.hasOwn(pin,"junction")){
+        if(Object.keys(pin).length!==1||!local.has(pin.junction))return false;
+        used.add(pin.junction);return true;
+      }
+      return typeof pin.ref==="string"&&typeof pin.pin==="string"&&n.pins.some(q=>q.ref===pin.ref&&q.pin===pin.pin);
+    };
+    const endpointKey=p=>p.junction!==undefined?"junction:"+p.junction:p.ref+":"+p.pin;
     for(const w of n.schematicWires){
       check(isObject(w)&&typeof w.id==="string"&&/^W[1-9][0-9]{0,5}$/.test(w.id)&&!wireIds.has(w.id),"Invalid or duplicate schematic wire ID");
       wireIds.add(w.id);
       check(wireIds.size<=2000&&member(w.from)&&member(w.to),"Schematic wire endpoints must belong to their logical net");
-      const a=w.from.ref+":"+w.from.pin,b=w.to.ref+":"+w.to.pin,pair=[a,b].sort().join("|");
+      const a=endpointKey(w.from),b=endpointKey(w.to),pair=[a,b].sort().join("|");
       check(a!==b&&!pairs.has(pair),"Duplicate or identical schematic wire endpoints");pairs.add(pair);
       check(Array.isArray(w.waypoints)&&w.waypoints.length<=100,"Invalid schematic wire waypoints");
       wirePoints+=w.waypoints.length;
@@ -102,6 +118,7 @@ function validateProjectInternal(p,catalog,allowFourLayer,allowBottom){
         check(!prev||prev.x!==pt.x||prev.y!==pt.y,"Repeated schematic wire waypoint");prev=pt;
       }
     }
+    check(used.size===local.size,"Unused schematic junction");
   }
   if(p.routes!==undefined){
     check(Array.isArray(p.routes)&&p.routes.length<=2000,"Invalid route collection");
@@ -373,6 +390,7 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
       check(target&&target!==source,"Choose a different existing target net");
       target.pins.push(...source.pins);
       if(source.schematicWires?.length)target.schematicWires=[...(target.schematicWires??[]),...source.schematicWires];
+      if(source.schematicJunctions?.length)target.schematicJunctions=[...(target.schematicJunctions??[]),...source.schematicJunctions];
       if(source.schematicLabels?.length)target.schematicLabels=[...(target.schematicLabels??[]),...source.schematicLabels];
       for(const route of p.routes??[])if(route.net===source.name)route.net=target.name;
       for(const zone of p.zones??[])if(zone.net===source.name)zone.net=target.name;
@@ -405,6 +423,48 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
       if(!owner.schematicLabels.length)delete owner.schematicLabels;
       break;
     }
+    // Branch from a real pin into an explicitly selected wire or junction. No
+    // intersection inference, no implicit net merge, no changes to PCB geometry.
+    case "branch-schematic-wire":
+    case "connect-schematic-junction":{
+      const pin={ref:edit.ref,pin:edit.pin};
+      check(pinExists(p,catalog,pin),"Unknown component pin");
+      const split=edit.type==="branch-schematic-wire";
+      const target=p.nets.find(n=>split?n.schematicWires?.some(w=>w.id===edit.id):n.schematicJunctions?.some(j=>j.id===edit.id));
+      check(target,"Unknown schematic wire or junction");
+      const current=p.nets.find(n=>n.pins.some(q=>q.ref===pin.ref&&q.pin===pin.pin));
+      check(!current||current===target,"Pin belongs to a different net; merge explicitly");
+      check(Array.isArray(edit.waypoints)&&edit.waypoints.length<=100,"Invalid schematic wire waypoints");
+      const wires=target.schematicWires;
+      const wireIds=new Set(p.nets.flatMap(n=>(n.schematicWires??[]).map(w=>w.id)));
+      const nextId=(ids,prefix)=>{let i=1;while(ids.has(prefix+i))i++;const id=prefix+i;ids.add(id);return id};
+      let junction=edit.id;
+      if(split){
+        const w=wires.find(w=>w.id===edit.id);
+        check(![w.from,w.to].some(q=>q.ref===pin.ref&&q.pin===pin.pin),"Choose a pin other than the wire endpoints");
+        const endpoint=q=>{
+          if(q.junction)return modelToSvg(target.schematicJunctions.find(j=>j.id===q.junction));
+          const c=p.components.find(c=>c.ref===q.ref);
+          return schematicPinPoint(c.schematic,q.pin,designPartSpec(partFor(catalog,c.lcsc)).pins);
+        };
+        const cursor=edit.cursor;
+        check(isObject(cursor)&&coord(cursor.x)&&coord(cursor.y),"Invalid branch cursor");
+        const inserted=insertSchematicWaypoint(endpoint(w.from),w.waypoints,endpoint(w.to),cursor);
+        check(inserted,"Select an interior wire segment away from existing vertices");
+        const at=inserted.waypoints[inserted.index];
+        check(Math.hypot(at.x-cursor.x,-at.y-cursor.y)<=.75,"Branch cursor is not on the selected wire");
+        const ids=new Set(p.nets.flatMap(n=>(n.schematicJunctions??[]).map(j=>j.id)));
+        junction=nextId(ids,"J");
+        (target.schematicJunctions??(target.schematicJunctions=[])).push({id:junction,...at});
+        const end=w.to,remaining=w.waypoints.slice(inserted.index);
+        w.to={junction};w.waypoints=w.waypoints.slice(0,inserted.index);
+        wires.push({id:nextId(wireIds,"W"),from:{junction},to:end,waypoints:remaining});
+      }
+      check(!wires.some(w=>[w.from,w.to].some(q=>q.junction===junction)&&[w.from,w.to].some(q=>q.ref===pin.ref&&q.pin===pin.pin)),"Schematic branch already exists");
+      if(!current)target.pins.push(pin);
+      wires.push({id:nextId(wireIds,"W"),from:pin,to:{junction},waypoints:edit.waypoints.map(q=>({x:q?.x,y:q?.y}))});
+      break;
+    }
     case "update-schematic-wire":{
       const wire=p.nets.flatMap(n=>n.schematicWires??[]).find(w=>w.id===edit.id);
       check(wire,"Unknown schematic wire");
@@ -417,6 +477,11 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
       check(owner,"Unknown schematic wire");
       owner.schematicWires=owner.schematicWires.filter(w=>w.id!==edit.id);
       if(!owner.schematicWires.length)delete owner.schematicWires;
+      if(owner.schematicJunctions){
+        const used=new Set((owner.schematicWires??[]).flatMap(w=>[w.from.junction,w.to.junction]));
+        owner.schematicJunctions=owner.schematicJunctions.filter(j=>used.has(j.id));
+        if(!owner.schematicJunctions.length)delete owner.schematicJunctions;
+      }
       break;
     }
     case "connect-pins":{
