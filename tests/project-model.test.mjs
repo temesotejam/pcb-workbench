@@ -987,3 +987,47 @@ test("junction-attached labels preserve explicit topology and reject dangling an
     assert.doesNotThrow(()=>e(q,{type:"remove-schematic-wire",id:"W3"}));
   }
 });
+
+test("wire interior labels reuse a junction without adding logical pins or copper",()=>{
+  for(const multi of [false,true])for(const ids of [["C17414","C17414"],["C17414","C14663"]]){
+    const e=(p,x)=>multi?applyDetachedSideEdit(p,x,catalog):applyEdit(p,x,catalog);
+    let p=createProject("Wire labels");
+    if(multi){p.schemaVersion=2;p.board.copperLayerCount=4}
+    for(const lcsc of ids)p=e(p,{type:"add-component",lcsc});
+    const a={ref:p.components[0].ref,pin:"1"}, b={ref:p.components[1].ref,pin:"1"}, c={ref:p.components[0].ref,pin:"2"};
+    p=e(p,{type:"place",ref:a.ref,view:"schematic",x:0,y:0,rotation:0});
+    p=e(p,{type:"place",ref:b.ref,view:"schematic",x:20,y:0,rotation:0});
+    p=e(p,{type:"connect-pins",from:a,to:b,waypoints:[{x:2,y:0},{x:7,y:0}]});
+    const name=p.nets[0].name;
+    p=e(p,{type:"set-schematic-label",...c,name});
+    const snapshot=JSON.stringify(p);
+    const base={type:"set-schematic-wire-label",id:"W1",name};
+    for(const [position,point,left,right] of [
+      [{waypointIndex:0},{x:2,y:0},[],[{x:7,y:0}]],
+      [{cursor:{x:4,y:0}},{x:4,y:0},[{x:2,y:0}],[{x:7,y:0}]]
+    ]){
+      const q=e(p,{...base,...position});
+      assert.equal(JSON.stringify(p),snapshot);
+      assert.deepEqual(q.nets[0].pins,p.nets[0].pins);
+      assert.deepEqual(q.components,p.components);
+      assert.deepEqual(q.routes,p.routes);
+      assert.deepEqual(q.zones,p.zones);
+      assert.deepEqual(q.nets[0].schematicJunctions,[{id:"J1",...point}]);
+      assert.deepEqual(q.nets[0].schematicWires,[{id:"W1",from:a,to:{junction:"J1"},waypoints:left},{id:"W2",from:{junction:"J1"},to:b,waypoints:right}]);
+      assert.deepEqual(q.nets[0].schematicLabels,[c,{junction:"J1"}]);
+      assert.equal(inspectSchematicConnectivity(q,catalog).nets[0].state,"complete");
+      assert.equal(inspectSchematicConnectivity(p,catalog).nets[0].state,"partial");
+      assert.deepEqual(multi?validateDetachedSideProject(JSON.parse(JSON.stringify(q)),catalog):validateProject(JSON.parse(JSON.stringify(q)),catalog),q);
+      const removed=e(q,{type:"remove-schematic-junction-label",id:"J1"});
+      assert.deepEqual(removed.nets[0].schematicWires,q.nets[0].schematicWires);
+      assert.equal(inspectSchematicConnectivity(removed,catalog).nets[0].state,"partial");
+    }
+    assert.throws(()=>e(p,{...base,waypointIndex:0,name:"OTHER"}),/different net/);
+    assert.throws(()=>e(p,{...base,waypointIndex:5}),/waypoint index/);
+    assert.throws(()=>e(p,{...base,waypointIndex:0,cursor:{x:4,y:0}}),/not both/);
+    assert.throws(()=>e(p,{...base,cursor:{x:4,y:9}}),/not on|interior wire/);
+    assert.throws(()=>e(p,{...base,cursor:{x:2,y:0}}),/interior wire/);
+    assert.throws(()=>e(p,{...base,id:"W999",waypointIndex:0}),/Unknown schematic wire/);
+    assert.equal(JSON.stringify(p),snapshot);
+  }
+});
