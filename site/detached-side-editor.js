@@ -1,5 +1,5 @@
 import {createProject,designPartSpec,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,projectHistory as detachedHistory} from "./project-model.js";
-import {attachGraphicEditor} from "./editor-graphics.js";
+import {attachGraphicEditor,schematicConnectivityText} from "./editor-graphics.js";
 import {createNativeDraftStore,createNativeProjectStore} from "./native-draft-storage.js";
 import {detachedSideGeometry,migrateLegacySideProject} from "./detached-side-migration.js";
 export {detachedSideGeometry,migrateLegacySideProject} from "./detached-side-migration.js";
@@ -166,6 +166,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     $("zone-status").textContent=g.zones.length?g.zones.length+" 件の銅箔ゾーン。自動配線・単体参考CSVは利用不可。専用サーバーで充填付き参考ZIPを取得できます。":"ゾーンなし";
     syncZone();
     $("connect").disabled=$("route").disabled=pins.length<2;
+    $("schematic-connectivity").textContent=schematicConnectivityText(project,catalog);
     $("nets").textContent=project.nets.map(n=>n.name+": "+n.pins.map(p=>p.ref+":"+p.pin).join(", ")).join(" | ");
     $("undo").disabled=!history.past.length;$("redo").disabled=!history.future.length;
     syncPlacement();draw(g);renderSchematic(project,catalog,footprints);

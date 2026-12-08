@@ -2,7 +2,24 @@ import {pinDisplay} from "./pin-functions.js";
 import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks,insertSchematicWaypoint} from "./editor-geometry.js";
 import {padPoint,pcbPadLinks,completePinPads} from "./footprint-preview.js";
 import {routeCopper,beginRouteDraft,appendRouteWaypoint,finishRouteDraft,snapRoutePoint,routeDraftCopper} from "./route-geometry.js";
-import {designPartSpec,canEditDraftRoute} from "./project-model.js";
+import {designPartSpec,canEditDraftRoute,inspectSchematicConnectivity} from "./project-model.js";
+// Bound displayed details for large imported designs.
+export function schematicConnectivityText(project,catalog){
+  const {nets}=inspectSchematicConnectivity(project,catalog);
+  const counts={complete:0,partial:0,implicit:0,single:0,empty:0};
+  for(const n of nets)counts[n.state]++;
+  const lines=["明示接続完了 "+counts.complete+" / 部分接続 "+counts.partial+" / 論理接続のみ "+counts.implicit+" / 単独ピン "+counts.single+" / 空ネット "+counts.empty,
+    "論理ネットは保持されます。座標の交差・一致は接続とみなしません。ERC/DRC・製造可否は未確認。"];
+  const pending=nets.filter(n=>n.state!=="complete");
+  const labels={partial:"部分接続",implicit:"論理接続のみ",single:"単独ピン",empty:"空ネット"};
+  for(const n of pending.slice(0,20)){
+    const groups=n.groups.slice(0,6).map(g=>g.slice(0,8).join(", ")+(g.length>8?" …":""));
+    lines.push(n.name+": "+labels[n.state]+" ("+n.groups.length+" グループ)"+(groups.length?" — "+groups.join(" | "):"")+(n.groups.length>6?" …":""));
+  }
+  if(pending.length>20)lines.push("詳細は先頭20ネットのみ表示");
+  return lines.join("\n");
+}
+
 const NS="http://www.w3.org/2000/svg";
 const routeColors={top:"#db8251",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"};
 const routeNames={top:"F.Cu",inner1:"In1.Cu",inner2:"In2.Cu",bottom:"B.Cu"};

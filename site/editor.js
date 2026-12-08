@@ -3,7 +3,7 @@ import {prepareReviewedCatalogFiles} from "./review-import-files.js";
 import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableRegisteredDraft,disableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute,projectHistory} from "./project-model.js";
-import {attachGraphicEditor,drawFourLayerPreview} from "./editor-graphics.js";
+import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance} from "./copper-clearance.js";
@@ -205,6 +205,7 @@ function render(){
     readiness.ready.length?"参考配線用形状あり: "+readiness.ready.join(", ")+"（配線成功・製造の保証なし）。":"",
     readiness.blocked.length?"参考配線用形状または根拠不足: "+readiness.blocked.join(", ")+"。":""
   ].filter(Boolean).join(" ");
+  $("schematic-connectivity").textContent=schematicConnectivityText(project,catalog);
   const report=inspectProject(project,catalog);$("diagnostics").textContent=report.issues.length?report.issues.join("\n"):"論理検査の指摘なし（製造可否は未確認）";
   if(project.components.some(c=>c.lcsc==="C23654"))$("diagnostics").textContent+="\nC23654（SN74LVC1G125DBVR）は全自動配線のレビュー用製造試験候補。実パッドを使用した手動仮配線の編集・保存は可能。全手動配線と、完全な手動ネット・未配線2端子ネットの両面自動補完はレビュー用製造試験候補。手動配線を含む基板の矩形銅箔ゾーンは配線完了後の独立充填・検証候補。部分配線ネット・全自動配線時のゾーン・発注は不可。独立検証が必須。";
   if(project.components.some(c=>c.lcsc==="C65189"))$("diagnostics").textContent+="\nC65189（2N7002,215）は自動配線、手動両面配線（ビア外径0.6 mm以上・穴径0.3 mm以上・環幅0.15 mm以上）、完全な手動ネットと未配線2端子ネットの両面自動補完のレビュー用試験候補。手動配線を含む基板の矩形銅箔ゾーンは、配線完了後の独立充填・検証候補。部分配線ネットと全自動配線時のゾーンは非対応。独立検証が必須で、発注は不可。";

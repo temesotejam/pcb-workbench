@@ -509,26 +509,9 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
       check(owner,"Unknown schematic wire");
       check(nameOk(edit.newName)&&!p.nets.some(n=>n.name===edit.newName),"Choose an unused valid net name");
       check(!(p.routes??[]).some(t=>t.net===owner.name)&&!(p.zones??[]).some(z=>z.net===owner.name),"Remove PCB routes and zones on this net before splitting");
-      const key=q=>q.junction!==undefined?"junction:"+q.junction:q.ref+":"+q.pin;
+      const key=schematicEndpointKey;
       const labels=owner.schematicLabels??[], junctions=owner.schematicJunctions??[];
-      const nodes=[...owner.pins.map(key),...junctions.map(j=>"junction:"+j.id)];
-      const groups=wires=>{
-        const adj=new Map(nodes.map(n=>[n,[]]));
-        const link=(a,b)=>{adj.get(a).push(b);adj.get(b).push(a)};
-        for(const w of wires)link(key(w.from),key(w.to));
-        // All same-name labels are electrically connected, regardless of geometry.
-        for(let i=1;i<labels.length;i++)link(key(labels[0]),key(labels[i]));
-        const seen=new Set(), result=[];
-        for(const n of nodes){
-          if(seen.has(n))continue;
-          const members=new Set([n]), queue=[n];seen.add(n);
-          for(let i=0;i<queue.length;i++)for(const v of adj.get(queue[i])){
-            if(!seen.has(v)){seen.add(v);members.add(v);queue.push(v)}
-          }
-          result.push(members);
-        }
-        return result;
-      };
+      const groups=wires=>schematicNetGroups(owner,wires);
       check(groups(owner.schematicWires).length===1,"Existing net has implicit or disconnected schematic membership; complete its drawing first");
       const remaining=owner.schematicWires.filter(w=>w.id!==edit.id);
       const partitions=groups(remaining);
@@ -607,6 +590,42 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
     default:throw new Error("Unsupported edit: "+edit.type);
   }
   return validate(p);
+}
+
+// Shared explicit topology. Coordinate coincidence never creates a connection.
+const schematicEndpointKey=q=>q.junction!==undefined?"junction:"+q.junction:q.ref+":"+q.pin;
+function schematicNetGroups(net,wires=net.schematicWires??[]){
+  const key=schematicEndpointKey, labels=net.schematicLabels??[];
+  const nodes=[...net.pins.map(key),...(net.schematicJunctions??[]).map(j=>"junction:"+j.id)];
+  const adj=new Map(nodes.map(n=>[n,[]]));
+  const link=(a,b)=>{adj.get(a).push(b);adj.get(b).push(a)};
+  for(const w of wires)link(key(w.from),key(w.to));
+  for(let i=1;i<labels.length;i++)link(key(labels[0]),key(labels[i]));
+  const seen=new Set(), result=[];
+  for(const n of nodes){
+    if(seen.has(n))continue;
+    const members=new Set([n]), queue=[n];seen.add(n);
+    for(let i=0;i<queue.length;i++)for(const v of adj.get(queue[i])){
+      if(!seen.has(v)){seen.add(v);members.add(v);queue.push(v)}
+    }
+    result.push(members);
+  }
+  return result;
+}
+
+// Shared read-only report for AI and browser; not ERC.
+export function inspectSchematicConnectivity(project,catalog){
+  if(project?.schemaVersion===2)validateDetachedSideProject(project,catalog);
+  else validateProject(project,catalog);
+  const nets=project.nets.map(n=>{
+    const groups=schematicNetGroups(n).map(g=>Array.from(g));
+    const hasDrawing=Boolean(n.schematicWires?.length||n.schematicLabels?.length);
+    const state=n.pins.length===0?(groups.length?"partial":"empty"):
+      groups.length===1?(n.pins.length===1?"single":"complete"):
+      hasDrawing?"partial":"implicit";
+    return {name:n.name,state,pinCount:n.pins.length,groups};
+  });
+  return {nets,orderReady:false,scope:"explicit schematic graph only; logical membership unchanged; not ERC/DRC"};
 }
 
 function inspectProject(p,catalog){

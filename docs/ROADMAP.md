@@ -1,3 +1,10 @@
+
+
+### Shared schematic topology diagnostics (2026-12-08 JST)
+
+- PR #210 head 4622ddb passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48022659586), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48022659582) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48022659574); squash merged 0cb250e.
+- Candidate: reuse explicit wire split graph in a validated read-only inspector and expose the same connectivity summary in ordinary and detached editors. Report complete/partial/implicit/single/empty nets with connected endpoint groups, including junction-only islands. Label equivalence respected; coordinate coincidence never connects. Logical membership and copper unchanged. UI capped at 20 nets, six groups and eight endpoints per group; full structured result for AI. Not ERC/DRC, no release-gate changes.
+- Isolated V8 on candidate model and real catalog, RR/RC in both schemas: 63 assertions passed (including bounded display). Added Chromium ordinary split/drawing-delete and detached legacy migration diagnostic checks. Full CI pending. Next: CI, labels at junctions/wires and pin-type ERC, qualified parts and hosted manufacturing. No user design change or orders.
 ### Ordinary editor bounded undo/redo (2026-12-08 JST)
 
 - PR #208 head 0f03d255 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48003711347), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48003711352) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48003711353); squash merged 8cbf31c.
