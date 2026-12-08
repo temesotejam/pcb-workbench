@@ -2,7 +2,7 @@ import {pinDisplay} from "./pin-functions.js";
 import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks,insertSchematicWaypoint} from "./editor-geometry.js";
 import {padPoint,pcbPadLinks,completePinPads} from "./footprint-preview.js";
 import {routeCopper,beginRouteDraft,appendRouteWaypoint,finishRouteDraft,snapRoutePoint,routeDraftCopper} from "./route-geometry.js";
-import {designPartSpec,canEditDraftRoute,inspectSchematicConnectivity} from "./project-model.js";
+import {designPartSpec,canEditDraftRoute,inspectSchematicConnectivity,inspectSchematicElectrical} from "./project-model.js";
 // Bound displayed details for large imported designs.
 export function schematicConnectivityText(project,catalog){
   const {nets}=inspectSchematicConnectivity(project,catalog);
@@ -17,6 +17,13 @@ export function schematicConnectivityText(project,catalog){
     lines.push(n.name+": "+labels[n.state]+" ("+n.groups.length+" グループ)"+(groups.length?" — "+groups.join(" | "):"")+(n.groups.length>6?" …":""));
   }
   if(pending.length>20)lines.push("詳細は先頭20ネットのみ表示");
+  const electrical=inspectSchematicElectrical(project,catalog);
+  lines.push("ピン属性の参考検査（完全なERCではありません）: 分類済み "+electrical.counts.classified+" / 未分類 "+electrical.counts.unknown+" / 指摘 "+electrical.findings.length);
+  for(const finding of electrical.findings.slice(0,20)){
+    if(finding.code==="unconnected-required-pin")lines.push(finding.endpoint+": "+(finding.role==="supply"?"電源端子":"入力端子")+" の接続先なし");
+    else lines.push(finding.net+": 複数の三状態出力（OE制御を確認） "+finding.endpoints.slice(0,8).join(", ")+(finding.endpoints.length>8?" …":""));
+  }
+  if(electrical.findings.length>20)lines.push("ピン属性の指摘は先頭20件のみ表示");
   return lines.join("\n");
 }
 
