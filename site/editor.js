@@ -1,6 +1,6 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
-import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableRegisteredDraft,disableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
+import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableRegisteredDraft,registeredDraftChoices,disableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute,projectHistory} from "./project-model.js";
 import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from "./editor-graphics.js";
@@ -146,6 +146,7 @@ function assignOrdinaryPin(select,ref,pin){
 function render(){
   $("undo").disabled=recoveryRaw!==null||!history?.past.length;
   $("redo").disabled=recoveryRaw!==null||!history?.future.length;
+  renderRegisteredDraftChoices();
   $("registered-draft-active").textContent=evidence.filter(e=>e.registeredDraft===true).map(e=>e.candidate.lcsc).join(", ")||"なし";
   $("project-name").value=project.name;$("width").value=project.board.width;$("height").value=project.board.height;
   const parts=table($("components"),["Ref / LCSC","値 / Package","回路図 x,y,角度","PCB x,y,角度","論理ピン / ネット","操作"]);
@@ -209,6 +210,26 @@ function render(){
   const report=inspectProject(project,catalog);$("diagnostics").textContent=report.issues.length?report.issues.join("\n"):"論理検査の指摘なし（製造可否は未確認）";
   if(project.components.some(c=>c.lcsc==="C23654"))$("diagnostics").textContent+="\nC23654（SN74LVC1G125DBVR）は全自動配線のレビュー用製造試験候補。実パッドを使用した手動仮配線の編集・保存は可能。全手動配線と、完全な手動ネット・未配線2端子ネットの両面自動補完はレビュー用製造試験候補。手動配線を含む基板の矩形銅箔ゾーンは配線完了後の独立充填・検証候補。部分配線ネット・全自動配線時のゾーン・発注は不可。独立検証が必須。";
   if(project.components.some(c=>c.lcsc==="C65189"))$("diagnostics").textContent+="\nC65189（2N7002,215）は自動配線、手動両面配線（ビア外径0.6 mm以上・穴径0.3 mm以上・環幅0.15 mm以上）、完全な手動ネットと未配線2端子ネットの両面自動補完のレビュー用試験候補。手動配線を含む基板の矩形銅箔ゾーンは、配線完了後の独立充填・検証候補。部分配線ネットと全自動配線時のゾーンは非対応。独立検証が必須で、発注は不可。";
+}
+function renderRegisteredDraftChoices(){
+  const host=$("registered-draft-choices");
+  host.replaceChildren();
+  if(!project||!baseCatalog)return;
+  const choices=registeredDraftChoices(baseCatalog,project,evidence,baseFootprints);
+  if(!choices.length){el("p","配置済みの参考配線候補はありません。",host);return;}
+  const rows=table(host,["C番号 / 型番","配置","状態","操作"]);
+  for(const item of choices){
+    const row=el("tr",null,rows);
+    el("td",item.lcsc+" / "+item.manufacturerPart,row);
+    el("td",item.refs.join(", "),row);
+    el("td",item.status==="active"?"許可中（製造不可）":item.status==="available"?"参考形状あり・許可待ち":"許可不可: "+item.reason,row);
+    const action=el("td",null,row);
+    if(item.status!=="blocked")button(action,item.lcsc+" を選択",()=>{
+      $("registered-draft-id").value=item.lcsc;
+      $("registered-draft-consent").checked=false;
+      $("registered-draft-status").textContent="選択のみ: "+item.lcsc+"（設計は未変更）";
+    });
+  }
 }
 function renderClearance(){
   const output=$("copper-diagnostics");
@@ -549,6 +570,9 @@ $("draft-preview-form").onsubmit=async e=>{
   }catch(err){$("draft-preview-status").textContent="取込失敗: "+err.message}
   finally{submit.disabled=false}
 };
+$("registered-draft-id").addEventListener("input",()=>{
+  $("registered-draft-consent").checked=false;
+});
 $("registered-draft-form").onsubmit=async e=>{
   e.preventDefault();
   const message=$("registered-draft-status");
