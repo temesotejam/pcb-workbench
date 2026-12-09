@@ -582,6 +582,8 @@ $("registered-draft-form").onsubmit=async e=>{
     const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
     if(workspaceRevision!==revision||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)
       throw Error("検査中に設計が変更されました");
+    if($("registered-draft-id").value.trim()!==id||!$("registered-draft-consent").checked)
+      throw Error("選択または同意が変更されました");
     const nextEvidence=enableRegisteredDraft(base,project,evidence,fp,id);
     const next=resolveWorkspace(base,workspaceDocument(project,nextEvidence),importReviewedPart);
     replaceWorkspace(next,"登録部品の参考形状を固定し仮配線編集を許可しました（製造不可）");
