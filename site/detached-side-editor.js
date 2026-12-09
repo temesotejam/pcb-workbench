@@ -208,6 +208,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("clearance-width").onchange=$("min-track-width").oninput=()=>{$("clearance-status").textContent="未確認"};
   for(const key of ["drill","annular","gap"])$("via-rule-"+key).oninput=()=>{$("clearance-status").textContent="未確認"};
   $("track-spacing-enabled").onchange=$("track-spacing").oninput=()=>{$("clearance-status").textContent="未確認"};
+  $("hole-copper-enabled").onchange=$("hole-copper-gap").oninput=()=>{$("clearance-status").textContent="未確認"};
   $("track-preset").onclick=()=>{
     const rule=jlcTrackReference(4,Number($("track-oz").value));
     $("min-track-width").value=String(rule.minWidth);
@@ -222,7 +223,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   };
   $("check-clearance").onclick=()=>{
     const status=$("clearance-status");
-    try{status.textContent=formatSideClearance(inspectDraftClearance(project,footprints,$("clearance").valueAsNumber,{allowBottom:true,includeBoardEdge:$("clearance-edge").checked,trackClearance:$("track-spacing-enabled").checked?$("track-spacing").valueAsNumber:null,padPinsByRef:new Map(project.components.map(c=>[c.ref,designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc))?.pins]))}));
+    try{status.textContent=formatSideClearance(inspectDraftClearance(project,footprints,$("clearance").valueAsNumber,{allowBottom:true,includeBoardEdge:$("clearance-edge").checked,trackClearance:$("track-spacing-enabled").checked?$("track-spacing").valueAsNumber:null,holeClearance:$("hole-copper-enabled").checked?$("hole-copper-gap").valueAsNumber:null,padPinsByRef:new Map(project.components.map(c=>[c.ref,designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc))?.pins]))}));
       if($("clearance-width").checked)status.textContent+="\n"+formatTrackWidths(inspectDraftTrackWidths(project,{minWidth:$("min-track-width").valueAsNumber}));
       if($("clearance-holes").checked)status.textContent+="\n"+formatViaHoles(inspectDraftViaHoles(project,footprints,{allowBottom:true,minDrill:$("via-rule-drill").valueAsNumber,minAnnular:$("via-rule-annular").valueAsNumber,minGap:$("via-rule-gap").valueAsNumber}));}
     catch(e){status.textContent="検査不可: "+e.message}

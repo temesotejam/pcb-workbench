@@ -1395,7 +1395,7 @@ test("JLC selected track values and scoped track spacing preserve other clearanc
     const a={id:"T1",net:"N",layer,a:{x:0,y:0},b:{x:1,y:0},radius:.1,track:true};
     const b={...a,id:"T2",net:"M",a:{x:0,y:.34},b:{x:1,y:.34}};
     const items=[a,b],before=JSON.stringify(items);
-    const scan=(shapes,trackClearance)=>scanCopperClearance(shapes,.2,{copperLayerCount,trackClearance});
+    const scan=(shapes,trackClearance)=>scanEdgeCopper(shapes,.2,{copperLayerCount,trackClearance});
     assert.equal(scan(items,null).totalFindings,1);
     assert.equal(scan(items,.1).totalFindings,0);
     assert.equal(scan(items,.15).findings[0].minimumMm,.15);
@@ -1405,7 +1405,53 @@ test("JLC selected track values and scoped track spacing preserve other clearanc
     assert.equal(scan([a,{...b,a:{x:0,y:.2},b:{x:1,y:.2}}],0).totalFindings,1);
     assert.equal(scan(items,.1).orderReady,false);
     assert.equal(JSON.stringify(items),before);
-    assert.equal(scanCopperClearance([a],.2,{copperLayerCount,trackClearance:.05,boardEdge:{width:2.5,height:2}}).findings[0].kind,"board-edge");
+    assert.equal(scanEdgeCopper([a],.2,{copperLayerCount,trackClearance:.05,boardEdge:{width:2.5,height:2}}).findings[0].kind,"board-edge");
     for(const value of [NaN,-1,5.1])assert.throws(()=>scan(items,value),/Invalid reference track spacing/);
+  }
+});
+
+
+test("optional hole-to-copper check uses drill radius and separate gap on each layer",()=>{
+  for(const copperLayerCount of [2,4])for(const layer of copperLayerCount===2?["top","bottom"]:["top","inner1","inner2","bottom"]){
+    const hole={id:"V1:hole",net:"A",layer,a:{x:0,y:0},b:{x:0,y:0},radius:.1,hole:true};
+    const via={...hole,id:"V1",radius:.2,hole:false};
+    const track={id:"T2",net:"B",layer,a:{x:.45,y:-1},b:{x:.45,y:1},radius:.1,track:true};
+    const pad={id:"pad:R1:1",net:"B",layer,a:{x:.45,y:0},rectangle:{width:.2,height:.4,rotation:0}};
+    const items=[hole,via,track],before=JSON.stringify(items);
+    const scan=(shapes,gap)=>scanEdgeCopper(shapes,.1,{copperLayerCount,holeClearance:gap});
+    assert.equal(scan(items,null).totalFindings,0);
+    assert.equal(scan(items,.25).totalFindings,0);
+    const report=scan(items,.26);
+    assert.equal(report.totalFindings,1);
+    assert.equal(report.findings[0].kind,"hole-copper");
+    assert.ok(Math.abs(report.findings[0].gapMm-.25)<1e-9);
+    assert.equal(scan([hole,pad],.26).totalFindings,1);
+    assert.equal(scan([hole,{...pad,net:"A"}],.26).totalFindings,0);
+    assert.equal(scan([hole,{...pad,net:"A",unassigned:true}],.26).totalFindings,1);
+    assert.equal(scan([hole,{...track,layer:layer==="top"?"bottom":"top"}],.26).totalFindings,0);
+    assert.equal(scan([hole,{...hole,id:"V2:hole",net:"B"}],.26).totalFindings,0);
+    assert.equal(scan([hole,{...track,a:{x:.2,y:-1},b:{x:.2,y:1}}],0).totalFindings,1);
+    assert.equal(report.orderReady,false);
+    assert.equal(JSON.stringify(items),before);
+    assert.throws(()=>scan(items,NaN),/Invalid reference hole-to-copper/);
+    assert.equal(scanEdgeCopper(items,.1,{copperLayerCount,holeClearance:.26,maxComparisons:0}).complete,false);
+  }
+});
+test("RR/RC manual drill geometry propagates to both stack inspections",()=>{
+  for(const schemaVersion of [1,2])for(const lcsc of ["C17414","C14663"]){
+    const explicit=schemaVersion===2;
+    const pads=[{pin:"1",x:0,y:0,shape:"rect",width:.2,height:.2,rotation:0},{pin:"2",x:0,y:2,shape:"circle",radius:.1,rotation:0}];
+    const fp={parts:{C17414:{pads},[lcsc]:{pads}}};
+    const p={schemaVersion,board:{width:10,height:8,...(explicit?{copperLayerCount:4}:{})},components:[{ref:"R1",lcsc:"C17414",pcb:{x:-3,y:0,rotation:0}},{ref:"X1",lcsc,pcb:{x:3,y:0,rotation:0}},{ref:"R2",lcsc:"C17414",pcb:{x:0,y:.45,rotation:0}}],nets:[{name:"N",pins:[{ref:"R1",pin:"1"},{ref:"X1",pin:"1"}]}],routes:[{id:"T1",net:"N",width:.1,from:{ref:"R1",pin:"1"},to:{ref:"X1",pin:"1"},waypoints:[{x:0,y:0,via:{diameter:.4,drill:.2,...(explicit?{toLayer:"inner1"}:{})}},{x:1,y:0,via:{diameter:.4,drill:.2,...(explicit?{toLayer:"top"}:{})}}]}]};
+    const opts={allowBottom:explicit,padPinsByRef:new Map(p.components.map(c=>[c.ref,["1","2"]]))};
+    const before=JSON.stringify(p);
+    const base=inspectSideClearance(p,fp,.1,opts);
+    const report=inspectSideClearance(p,fp,.1,{...opts,holeClearance:.26});
+    assert.equal(report.complete,true);
+    assert.equal(report.totalFindings,base.totalFindings+1);
+    assert.ok(report.findings.some(f=>f.kind==="hole-copper"&&[f.a,f.b].includes("T1:V1:hole")&&[f.a,f.b].includes("pad:R2:1")));
+    assert.match(formatSideClearance(report),/穴と銅箔の間隔不足/);
+    assert.equal(inspectSideClearance(p,{parts:{}},.1,{...opts,holeClearance:.26}).complete,false);
+    assert.equal(JSON.stringify(p),before);
   }
 });
