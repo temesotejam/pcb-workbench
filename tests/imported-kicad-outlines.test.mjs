@@ -120,6 +120,17 @@ test("assembly layer inventory matches independent rendered paste centers withou
     assert.deepEqual(g.issues,[]);
     assert.equal(g.components[0].matchedPasteCenters,1);
     assert.equal(g.components[0].maskPins.length,2);
+    const mask=g.components[0].mask;
+    assert.deepEqual(mask.map(a=>a.pin),["1","2"]);
+    for(let i=0;i<mask.length;i++){
+      const q=localPads[i],a=mask[i];
+      assert.equal(a.shape,"rect");
+      assert.equal(a.rotation,angle);
+      assert.equal(a.width,1.2);
+      assert.equal(a.height,.5);
+      assert.ok(Math.abs(a.x-(3+Math.cos(t)*q.x-Math.sin(t)*q.y))<1e-8);
+      assert.ok(Math.abs(a.y-(4+Math.sin(t)*q.x+Math.cos(t)*q.y))<1e-8);
+    }
     assert.equal(g.assemblyVerified,false);
     assert.equal(g.orderReady,false);
     assert.equal(JSON.stringify(json),before);
