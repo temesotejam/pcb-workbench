@@ -205,3 +205,18 @@ test("workspace-local exact preview CLI retrieves eight pads, not routing or app
     await expect(reviewedDraftFootprintPreview({...part("C5423"),geometryReviewed:true})).rejects.toThrow();
   } finally {rmSync(dir,{recursive:true,force:true})}
 },150000);
+
+test("C7836 exact Schmitt buffer structural probe on two layouts, no fabrication admission",async()=>{
+  const p=part("C7836");
+  expect(qualifiedManualDraftPart(p)).toBe(false);
+  expect(()=>qualifiedAutoChipProps(p)).toThrow(/no qualified/);
+  const report=await probeNumberedChip("C7836");
+  expect(report.orderReady).toBe(false);
+  expect(report.reports.map(r=>[r.components,r.pins,r.importedPadCenters])).toEqual([[2,10,10],[2,10,10]]);
+  for(const layout of report.reports){
+    expect(layout.importedPadGeometry.matched).toBe(10);
+    expect(layout.importedPadGeometry.issues).toEqual([]);
+    expect(layout.serializedPadGeometry.matched).toBe(10);
+    expect(layout.serializedPadGeometry.issues).toEqual([]);
+  }
+},120000)

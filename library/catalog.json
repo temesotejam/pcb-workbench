@@ -286,6 +286,43 @@
           "8": "V_P"
         }
       }
+    },
+    {
+      "lcsc": "C7836",
+      "manufacturer": "Texas Instruments",
+      "manufacturerPart": "SN74LVC1G17DBVR",
+      "kind": "ic",
+      "value": "SN74LVC1G17",
+      "package": "SOT-23-5",
+      "tier": "Extended",
+      "description": "Single Schmitt-trigger buffer; documented numbered pinout, logical design only",
+      "assembly": "smd",
+      "footprint": "jlcpcb:C7836",
+      "officialUrl": "https://jlcpcb.com/partdetail/C7836",
+      "identityChecked": "2026-12-09",
+      "stock": null,
+      "priceUsd": null,
+      "availabilityChecked": null,
+      "geometryReviewed": false,
+      "datasheetReviewed": false,
+      "designOnly": true,
+      "pinCount": 5,
+      "pinoutEvidence": {
+        "manufacturer": "Texas Instruments",
+        "manufacturerPart": "SN74LVC1G17DBVR",
+        "lcsc": "C7836",
+        "package": "SOT-23-5",
+        "datasheetUrl": "https://www.ti.com/lit/ds/symlink/sn74lvc1g17.pdf",
+        "orderingUrl": "https://www.ti.com/product/SN74LVC1G17/part-details/SN74LVC1G17DBVR",
+        "reference": "SCES351Y p. 3, section 4, DBV package",
+        "pins": {
+          "1": "NC",
+          "2": "A",
+          "3": "GND",
+          "4": "Y",
+          "5": "VCC"
+        }
+      }
     }
   ]
 }
