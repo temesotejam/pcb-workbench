@@ -952,6 +952,29 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             page.reload()
             expect(page.locator('#pcb-view [data-ref="U2"] [data-pad]')).to_have_count(5)
             assert saved() == mixed_saved
+            # Delete one placed IC. Its frozen reference remains until explicitly
+            # released; cancelling the cleanup must leave storage unchanged.
+            page.locator("#components tr").filter(has_text="C7836").get_by_role("button",name="削除",exact=True).click()
+            reduced = saved()
+            assert len(reduced["project"]["components"]) == 2
+            assert {e["candidate"]["lcsc"] for e in reduced["evidence"]} == {"C5423","C7836"}
+            details = page.locator("#registered-draft-form").locator("..")
+            if details.get_attribute("open") is None:
+                details.locator("summary").click()
+            cleanup = page.locator("#registered-draft-choices").get_by_role("button",name="未配置の 1 型番の参考形状を解除")
+            expect(cleanup).to_be_visible()
+            dialog_policy["accept"] = False
+            cleanup.click()
+            dialog_policy["accept"] = True
+            assert saved() == reduced
+            cleanup.click()
+            expect(page.locator("#registered-draft-status")).to_contain_text("未配置参考形状を解除済み")
+            cleaned = saved()
+            assert cleaned["project"] == reduced["project"]
+            assert cleaned["evidence"] == [e for e in reduced["evidence"] if e["candidate"]["lcsc"] == "C5423"]
+            page.reload()
+            expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
+            assert saved() == cleaned
             page.locator("#new").click()
             assert saved()["components"] == []
             page.locator("#part-kind").select_option("")
