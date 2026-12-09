@@ -6,7 +6,7 @@ import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,
 import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
-import {inspectDraftClearance} from "./copper-clearance.js";
+import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision} from "./reference-route-preview.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc,referencePlanReviewBoard} from "./reference-drc-preview.js";
 import {assemblyReviewTables} from "./assembly-review.js";
@@ -223,12 +223,14 @@ function renderClearance(){
     for(const f of report.unavailable.slice(0,20))lines.push(f.id+": "+f.message);
     if($("draft-clearance-edge").checked)lines.unshift("矩形基板端も検査（選択した銅箔対象のみ）");
     if(project.zones?.length)lines.unshift("銅箔ゾーンは未充填・検査対象外です。");
+    if($("draft-clearance-holes").checked)lines.push(formatViaHoles(inspectDraftViaHoles(project,footprints)));
     output.textContent=lines.join("\n");
   }catch(e){output.textContent="検査できません: "+e.message}
 }
 $("draft-clearance").oninput=renderClearance;
 $("draft-clearance-pads").onchange=renderClearance;
 $("draft-clearance-edge").onchange=renderClearance;
+$("draft-clearance-holes").onchange=renderClearance;
 function renderRoutes(){
   const selects=[$("route-from"),$("route-to")];
   for(const select of selects){
