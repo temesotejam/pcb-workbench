@@ -62,8 +62,7 @@ jobs:
       - name: Install official KiCad 10 stable packages
         run: |
           bash tests/test-install-kicad10.sh
-          sudo add-apt-repository --yes --no-update ppa:kicad/kicad-10.0-releases
-          sudo bash scripts/install-kicad10.sh
+          sudo bash scripts/install-kicad10.sh --add-ppa
       - name: Independently check detached reference routes on local and mixed boards
         env:
           QT_QPA_PLATFORM: offscreen

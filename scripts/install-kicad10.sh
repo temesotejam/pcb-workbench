@@ -2,6 +2,24 @@
 # Shared CI/container installer. Never silently fall back to Ubuntu's older KiCad.
 set -euo pipefail
 export LC_ALL=C
+# The Launchpad API used by add-apt-repository can return transient HTTP 504.
+# Retry only the official PPA registration; exhaustion must still fail closed.
+if [[ ${1:-} == --add-ppa && $# == 1 ]]; then
+  for attempt in 1 2 3 4; do
+    if add-apt-repository --yes --no-update ppa:kicad/kicad-10.0-releases; then
+      break
+    fi
+    if [[ $attempt == 4 ]]; then
+      printf 'KiCad 10 PPA registration failed after %s attempts\n' "$attempt" >&2
+      exit 1
+    fi
+    printf 'KiCad 10 PPA registration attempt %s failed; retrying\n' "$attempt" >&2
+    sleep "$((attempt * 10))"
+  done
+elif [[ $# != 0 ]]; then
+  printf 'Usage: %s [--add-ppa]\n' "$0" >&2
+  exit 2
+fi
 apt_options=(-o Acquire::Retries=3 -o Acquire::Languages=none)
 apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update
 packages=()

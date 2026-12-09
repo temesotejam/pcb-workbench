@@ -21,8 +21,17 @@ cat > "$dir/kicad-cli" <<'MOCK'
 #!/usr/bin/env bash
 printf '%s\n' "${CLI_VERSION:-10.0.8}"
 MOCK
-chmod +x "$dir/apt-get" "$dir/apt-cache" "$dir/kicad-cli"
-run() { : > "$LOG"; bash "$installer" > "$dir/out" 2>&1; }
+cat > "$dir/add-apt-repository" <<'MOCK'
+#!/usr/bin/env bash
+printf 'ppa %s\n' "$*" >> "$LOG"
+[[ $(grep -c '^ppa ' "$LOG") -gt ${PPA_FAILURES:-0} ]]
+MOCK
+cat > "$dir/sleep" <<'MOCK'
+#!/usr/bin/env bash
+printf 'sleep %s\n' "$*" >> "$LOG"
+MOCK
+chmod +x "$dir/apt-get" "$dir/apt-cache" "$dir/kicad-cli" "$dir/add-apt-repository" "$dir/sleep"
+run() { : > "$LOG"; bash "$installer" "$@" > "$dir/out" 2>&1; }
 run
 grep -q 'APT::Update::Error-Mode=any update' "$LOG"
 grep -q 'kicad=10.0.8~ubuntu24.04.1 kicad-symbols=10.0.8~ubuntu24.04.1 kicad-footprints=10.0.8~ubuntu24.04.1' "$LOG"
@@ -37,4 +46,17 @@ if FAIL_UPDATE=1 run; then exit 1; fi
 if grep -q ' install ' "$LOG"; then exit 1; fi
 if CLI_VERSION=7.0.11 run; then exit 1; fi
 grep -q 'KiCad CLI major version must be 10' "$dir/out"
-echo '7 installer scenarios passed'
+run --add-ppa
+[[ $(grep -c '^ppa --yes --no-update ppa:kicad/kicad-10.0-releases$' "$LOG") == 1 ]]
+if grep -q '^sleep ' "$LOG"; then exit 1; fi
+PPA_FAILURES=3 run --add-ppa
+[[ $(grep -c '^ppa ' "$LOG") == 4 ]]
+[[ $(grep '^sleep ' "$LOG" | paste -sd, -) == 'sleep 10,sleep 20,sleep 30' ]]
+grep -q ' install ' "$LOG"
+if PPA_FAILURES=4 run --add-ppa; then exit 1; fi
+[[ $(grep -c '^ppa ' "$LOG") == 4 ]]
+grep -q 'PPA registration failed after 4 attempts' "$dir/out"
+if grep -q 'APT::Update\| install ' "$LOG"; then exit 1; fi
+if run --typo; then exit 1; fi
+[[ ! -s "$LOG" ]]
+echo '11 installer scenarios passed'

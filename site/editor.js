@@ -592,19 +592,26 @@ $("part-audit-file").onchange=clearPartAudit;
 $("part-audit-form").onsubmit=async e=>{
   e.preventDefault();
   if(!project||!baseCatalog||recoveryRaw!==null)return status("保存データの退避・置換が必要です");
-  const submit=$("part-audit-submit");
+  const submit=$("part-audit-submit"),builtin=$("part-audit-c7836");
+  const useBuiltin=e.submitter===builtin;
   if(submit.disabled)return;
   clearPartAudit();
   const epoch=partAuditEpoch,before=workspaceSnapshot(),file=$("part-audit-file").files[0];
   const base=baseCatalog,fp=baseFootprints;
   const current=()=>epoch===partAuditEpoch&&workspaceSnapshot()===before&&base===baseCatalog&&fp===baseFootprints&&recoveryRaw===null;
   const message=$("part-audit-status");
-  submit.disabled=true;
+  submit.disabled=builtin.disabled=true;
   message.textContent="照合中…";
   try{
-    if(!file||file.size<1||file.size>128*1024)throw Error("JSONは128 KiB以下にしてください");
-    const raw=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
-    if(new TextEncoder().encode(raw).length>128*1024)throw Error("JSONは128 KiB以下にしてください");
+    let raw;
+    if(useBuiltin){
+      const {c7836Reference}=await import("./part-reference-c7836.js");
+      raw=JSON.stringify(c7836Reference);
+    }else{
+      if(!file||file.size<1||file.size>128*1024)throw Error("JSONは128 KiB以下にしてください");
+      raw=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
+      if(new TextEncoder().encode(raw).length>128*1024)throw Error("JSONは128 KiB以下にしてください");
+    }
     const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
     const {inspectWorkspaceParts}=await import("./part-diagnostics.js");
     if(!current())return;
@@ -644,7 +651,7 @@ $("part-audit-form").onsubmit=async e=>{
     partAuditReport=report;
     $("part-audit-export").disabled=false;
   }catch(err){if(current())message.textContent="照合失敗: "+err.message}
-  finally{submit.disabled=false}
+  finally{submit.disabled=builtin.disabled=false}
 };
 $("part-audit-export").onclick=()=>{
   if(!partAuditReport||recoveryRaw!==null)return;

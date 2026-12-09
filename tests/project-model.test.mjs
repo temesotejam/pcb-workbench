@@ -1455,3 +1455,42 @@ test("RR/RC manual drill geometry propagates to both stack inspections",()=>{
     assert.equal(JSON.stringify(p),before);
   }
 });
+
+test("C7836 evidence, logical editing and NC/push-pull advisory without route admission",()=>{
+  const evidence=JSON.parse(readFileSync(new URL("../library/candidates/sn74lvc1g17dbvr.json",import.meta.url),"utf8"));
+  assert.equal(verifyDraftCatalog(catalog,evidence).verified,1);
+  const part=catalog.parts.find(p=>p.lcsc==="C7836");
+  assert.equal(searchDesignParts(catalog,"SN74LVC1G17DBVR","ic")[0].lcsc,"C7836");
+  assert.deepEqual(documentedPinFunctions(part),{"1":"NC","2":"A","3":"GND","4":"Y","5":"VCC"});
+  assert.equal(canDraftRoute(part),false);
+  for(const multi of [false,true])for(const passive of ["C17414","C14663"]){
+    const e=(p,x)=>multi?applyDetachedSideEdit(p,x,catalog):applyEdit(p,x,catalog);
+    let p=createProject("Schmitt buffer reference");
+    if(multi){p.schemaVersion=2;p.board.copperLayerCount=4}
+    for(const lcsc of ["C7836","C7836",passive])p=e(p,{type:"add-component",lcsc});
+    const ref=p.components[2].ref;
+    const report=q=>inspectSchematicElectrical(q,catalog);
+    assert.deepEqual(report(p).counts,{classified:12,unknown:0});
+    assert.equal(report(p).findings.filter(f=>f.code==="unconnected-required-pin").length,6);
+    for(const [name,pins] of [["NC_TEST",[["U1","1"],[ref,"1"]]],["OUTPUT",[["U1","4"],["U2","4"]]],["SUPPLY",[["U1","3"],["U1","5"]]],["INPUT",[["U1","2"],["U2","2"]]]]){
+      p=e(p,{type:"add-net",name});
+      for(const [ref,pin] of pins)p=e(p,{type:"assign-pin",ref,pin,name});
+    }
+    const before=JSON.stringify(p),findings=report(p).findings;
+    assert.ok(findings.some(f=>f.code==="connected-nc-pin"&&f.net==="NC_TEST"&&f.endpoints.join()==="U1:1"));
+    assert.ok(findings.some(f=>f.code==="shared-active-outputs"&&f.net==="OUTPUT"));
+    assert.ok(findings.some(f=>f.code==="same-device-supply-net"&&f.net==="SUPPLY"));
+    assert.ok(findings.some(f=>f.code==="input-only-net"&&f.net==="INPUT"));
+    assert.equal(JSON.stringify(p),before);
+    const altered=JSON.parse(JSON.stringify(catalog));
+    altered.parts.find(p=>p.lcsc==="C7836").pinoutEvidence.pins["1"]="A";
+    assert.deepEqual(inspectSchematicElectrical(p,altered).counts,{classified:2,unknown:10});
+    assert.equal(inspectSchematicElectrical(p,altered).findings.some(f=>f.code==="connected-nc-pin"),false);
+    if(!multi){
+      const logical=exportLogicalNetlist(p,catalog);
+      assert.deepEqual(exportLogicalNetlist(importLogicalNetlist(logical,catalog),catalog),logical);
+      assert.throws(()=>e(p,{type:"add-route",from:{ref:"U1",pin:"4"},to:{ref:"U2",pin:"4"},width:.25,waypoints:[]}),/Draft-only/);
+      assert.equal(inspectProject(p,catalog).orderReady,false);
+    }
+  }
+});

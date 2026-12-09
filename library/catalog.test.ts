@@ -205,3 +205,34 @@ test("workspace-local exact preview CLI retrieves eight pads, not routing or app
     await expect(reviewedDraftFootprintPreview({...part("C5423"),geometryReviewed:true})).rejects.toThrow();
   } finally {rmSync(dir,{recursive:true,force:true})}
 },150000);
+
+test("C7836 exact Schmitt buffer structural probe on two layouts, no fabrication admission",async()=>{
+  const p=part("C7836");
+  expect(qualifiedManualDraftPart(p)).toBe(false);
+  expect(()=>qualifiedAutoChipProps(p)).toThrow(/no qualified/);
+  const report=await probeNumberedChip("C7836");
+  expect(report.orderReady).toBe(false);
+  expect(report.reports.map(r=>[r.components,r.pins,r.importedPadCenters])).toEqual([[2,10,10],[2,10,10]]);
+  for(const layout of report.reports){
+    expect(layout.importedPadGeometry.matched).toBe(10);
+    expect(layout.importedPadGeometry.issues).toEqual([]);
+    expect(layout.serializedPadGeometry.matched).toBe(10);
+    expect(layout.serializedPadGeometry.issues).toEqual([]);
+  }
+},120000)
+
+
+import {c7836Reference} from "../site/part-reference-c7836.js";
+import {auditPinout} from "../site/part-diagnostics.js";
+test("C7836 TI nominal reference compares actual retrieved footprint without approval",async()=>{
+  const p=part("C7836"), ref=c7836Reference.parts[0];
+  const preview=await reviewedDraftFootprintPreview(p);
+  const pin=auditPinout(p,ref.pinout), land=auditLandPattern(preview,ref.landPattern);
+  expect(pin.matchedCount).toBe(5);
+  expect(land.rows.length).toBe(5);
+  expect(Number.isFinite(land.maxCenterErrorMm)).toBe(true);
+  expect(Number.isFinite(land.maxDimensionErrorMm)).toBe(true);
+  expect(land.geometryReviewed).toBe(false);
+  expect(land.orderReady).toBe(false);
+  console.log("C7836 independent nominal diagnostic",JSON.stringify(land));
+},120000);

@@ -670,6 +670,13 @@ export function inspectSchematicElectrical(project,catalog){
     const part=partFor(catalog,c.lcsc), spec=designPartSpec(part);
     const buffer=part.lcsc==="C23654"&&qualifiedManualDraftPart(part);
     const mosfet=qualifiedManualManufacturingPart(part);
+    let schmitt=false;
+    if(part.lcsc==="C7836"&&part.manufacturer==="Texas Instruments"&&part.manufacturerPart==="SN74LVC1G17DBVR"&&
+      part.package==="SOT-23-5"&&part.kind==="ic"&&part.designOnly===true&&part.assembly==="smd"&&
+      part.pinCount===5&&part.footprint==="jlcpcb:C7836"){
+      try{schmitt=JSON.stringify(documentedPinFunctions(part))===JSON.stringify({"1":"NC","2":"A","3":"GND","4":"Y","5":"VCC"})}
+      catch{}
+    }
     let opamp=false;
     if(part.lcsc==="C5423"&&part.manufacturer==="Texas Instruments"&&part.manufacturerPart==="LM358DR"&&
       part.package==="SOIC-8"&&part.kind==="ic"&&part.designOnly===true&&part.assembly==="smd"&&
@@ -677,9 +684,10 @@ export function inspectSchematicElectrical(project,catalog){
       try{opamp=JSON.stringify(documentedPinFunctions(part))===JSON.stringify({"1":"OUT1","2":"IN1_N","3":"IN1_P","4":"V_N","5":"IN2_P","6":"IN2_N","7":"OUT2","8":"V_P"})}
       catch{}
     }
-    if(buffer||opamp)supplyPairs.push({ref:c.ref,pins:buffer?["3","5"]:["4","8"]});
+    if(buffer||opamp||schmitt)supplyPairs.push({ref:c.ref,pins:opamp?["4","8"]:["3","5"]});
     for(const pin of spec.pins){
       const role=buffer?({"1":"input","2":"input","3":"supply","4":"tri-state-output","5":"supply"})[pin]:
+        schmitt?({"1":"no-connect","2":"input","3":"supply","4":"push-pull-output","5":"supply"})[pin]:
         opamp?({"1":"analog-output","2":"input","3":"input","4":"supply","5":"input","6":"input","7":"analog-output","8":"supply"})[pin]:
         mosfet?({"1":"gate","2":"source","3":"drain"})[pin]:
         (part.kind==="resistor"||part.kind==="capacitor")?"passive":"unknown";
@@ -706,11 +714,13 @@ export function inspectSchematicElectrical(project,catalog){
     // an intentional drive path; never infer that path from a net name.
     if(keys.length>1&&keys.every(k=>["input","gate"].includes(roles.get(k))))
       findings.push({code:"input-only-net",severity:"advisory",net:n.name,endpoints:keys});
-    const outputs=keys.filter(k=>["tri-state-output","analog-output"].includes(roles.get(k)));
+    const nc=keys.filter(k=>roles.get(k)==="no-connect");
+    if(keys.length>1&&nc.length)findings.push({code:"connected-nc-pin",severity:"advisory",net:n.name,endpoints:nc});
+    const outputs=keys.filter(k=>["tri-state-output","analog-output","push-pull-output"].includes(roles.get(k)));
     // OE can deliberately arbitrate a bus. Do not report this as a proven short.
     if(outputs.length>1){
-      const analog=outputs.some(k=>roles.get(k)==="analog-output");
-      findings.push({code:analog?"shared-active-outputs":"shared-tristate-outputs",severity:"advisory",net:n.name,endpoints:outputs});
+      const active=outputs.some(k=>roles.get(k)!=="tri-state-output");
+      findings.push({code:active?"shared-active-outputs":"shared-tristate-outputs",severity:"advisory",net:n.name,endpoints:outputs});
     }
   }
   return {counts,findings,orderReady:false,scope:"logical pin-role advisories; no drive, voltage, OE timing, physical connectivity or manufacturing verification"};
