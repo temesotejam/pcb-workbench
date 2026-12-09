@@ -1495,7 +1495,7 @@ test("C7836 evidence, logical editing and NC/push-pull advisory without route ad
   }
 });
 
-import {registeredDraftChoices,enableRegisteredDraft,enableRegisteredDraftBatch} from "../site/draft-workspace.js";
+import {registeredDraftChoices,enableRegisteredDraft,enableRegisteredDraftBatch,unusedRegisteredDraftIds,pruneUnusedRegisteredDrafts} from "../site/draft-workspace.js";
 test("registered draft picker lists placed parts, uses the real enable gate and never grants routing",()=>{
   const p={components:[{ref:"U1",lcsc:"C7836"},{ref:"U2",lcsc:"C7836"},{ref:"U3",lcsc:"C5423"},{ref:"R1",lcsc:"C17414"},{ref:"Q1",lcsc:"C65189"}]};
   const makePads=n=>Array.from({length:n},(_,i)=>({pin:String(i+1),x:i,y:0,rotation:0,shape:"rect",width:1,height:.6}));
@@ -1537,4 +1537,21 @@ test("registered draft batch is atomic, bounded and reference-only",()=>{
   assert.throws(()=>enableRegisteredDraftBatch(catalog,p,full,fp,["C7836","C5423"]),/evidence limit/);
   assert.equal(JSON.stringify(full),fullBefore);
   assert.equal(JSON.stringify([p,fp,catalog,evidence]),before);
+});
+
+test("unused registered draft cleanup preserves placed and historical evidence atomically",()=>{
+  const p={components:[{ref:"U1",lcsc:"C7836"}],routes:[],zones:[{}]};
+  const placed={registeredDraft:true,candidate:{lcsc:"C7836"}};
+  const unused={registeredDraft:true,candidate:{lcsc:"C5423"}};
+  const another={registeredDraft:true,candidate:{lcsc:"C987654"}};
+  const historical={candidate:{lcsc:"C999999"}};
+  const evidence=[placed,unused,historical,another];
+  const before=JSON.stringify([p,evidence]);
+  assert.deepEqual(unusedRegisteredDraftIds(p,evidence),["C5423","C987654"]);
+  assert.deepEqual(pruneUnusedRegisteredDrafts(p,evidence,["C5423"]),[placed,historical,another]);
+  assert.deepEqual(pruneUnusedRegisteredDrafts(p,evidence,["C5423","C987654"]),[placed,historical]);
+  for(const ids of [[],["C7836"],["C999999"],["C5423","C5423"],["C5423","C7836"],null,["C888888"]])
+    assert.throws(()=>pruneUnusedRegisteredDrafts(p,evidence,ids),/unused registered/);
+  assert.equal(JSON.stringify([p,evidence]),before);
+  assert.deepEqual(unusedRegisteredDraftIds({components:[]},evidence),["C7836","C5423","C987654"]);
 });
