@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {auditImportedKicadOutlines,requireCompleteCopperOutline} from "../scripts/imported-kicad-outlines.js";
+import {auditImportedKicadOutlines,auditImportedKicadAssemblyLayers,requireCompleteCopperOutline} from "../scripts/imported-kicad-outlines.js";
 
 const p={name:"U1",pcbX:3,pcbY:4,pcbRotation:90};
 const pads=[
@@ -106,4 +106,26 @@ test("filled pad overlay uses exact board-instance angle and rotated local cente
     board.replace("(size .8 .8)","(size .8 .8) (offset 1 0)"),board.slice(0,-1)
   ])assert.throws(()=>filledPadGeometry(invalid,project));
   assert.deepEqual(filledPadGeometry('(kicad_pcb)',{...project,components:[]}),[]);
+});
+
+test("assembly layer inventory matches independent rendered paste centers without claiming stencil approval",()=>{
+  for(const angle of [0,90,180,270]){
+    const placement={...p,pcbRotation:angle};
+    const localPads=pads.slice(0,2).map(p=>({...p,shape:"rect"}));
+    const copper=localPads.map(p=>`(pad "${p.pin}" smd rect (at ${p.x} ${-p.y} ${angle}) (size 1.2 .5) (layers F.Cu F.Mask))`).join(" ");
+    const board=`(kicad_pcb (footprint "probe" (at 103 96 ${angle}) (property "Reference" "U1") ${copper} ${aperture}))`;
+    const t=angle*Math.PI/180,x=3+Math.cos(t)-2*Math.sin(t),y=4+Math.sin(t)+2*Math.cos(t);
+    const json=[{type:"source_component",name:"U1",source_component_id:"s"},{type:"pcb_component",source_component_id:"s",pcb_component_id:"b"},{type:"pcb_smtpad",pcb_component_id:"b",pcb_smtpad_id:"p"},{type:"pcb_solder_paste",pcb_smtpad_id:"p",layer:"top",x,y}];
+    const before=JSON.stringify(json),g=auditImportedKicadAssemblyLayers(board,json,[placement],localPads);
+    assert.deepEqual(g.issues,[]);
+    assert.equal(g.components[0].matchedPasteCenters,1);
+    assert.equal(g.components[0].maskPins.length,2);
+    assert.equal(g.assemblyVerified,false);
+    assert.equal(g.orderReady,false);
+    assert.equal(JSON.stringify(json),before);
+    for(const bad of [board.replace("F.Cu F.Mask","F.Cu"),board.replace(aperture,""),board.replace(aperture,aperture+aperture),board.replace("size .8 .3","size 0 .3"),board.slice(0,-1)])
+      assert.ok(auditImportedKicadAssemblyLayers(bad,json,[placement],localPads).issues.length);
+    assert.ok(auditImportedKicadAssemblyLayers(board,json.slice(0,-1),[placement],localPads).issues.length);
+    assert.ok(auditImportedKicadAssemblyLayers(board,[...json,{...json.at(-1)}],[placement],localPads).issues.length);
+  }
 });

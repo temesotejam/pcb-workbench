@@ -218,6 +218,15 @@ test("C7836 exact Schmitt buffer structural probe on two layouts, no fabrication
     expect(layout.importedPadGeometry.issues).toEqual([]);
     expect(layout.serializedPadGeometry.matched).toBe(10);
     expect(layout.serializedPadGeometry.issues).toEqual([]);
+    const assembly=layout.serializedAssemblyLayers;
+    expect(assembly.assemblyVerified).toBe(false);
+    expect(assembly.orderReady).toBe(false);
+    expect(assembly.components.map(c=>c.ref)).toEqual(["U1","U2"]);
+    for(const component of assembly.components){
+      expect([...component.maskPins,...component.missingMaskPins].sort()).toEqual(["1","2","3","4","5"]);
+      expect(component.matchedPasteCenters).toBeLessThanOrEqual(component.expectedPasteCenters);
+    }
+    console.log("C7836 serialized assembly layer diagnostic",JSON.stringify({rotations:layout.rotations,...assembly}));
   }
 },120000)
 

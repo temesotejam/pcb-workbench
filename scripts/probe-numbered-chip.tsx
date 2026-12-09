@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { CircuitJsonToKicadPcbConverter, CircuitJsonToKicadProConverter } from "circuit-json-to-kicad"
 import { injectManualRoutes, verifyKicadManualSegments } from "./manual-route-export.js"
-import { auditImportedKicadOutlines, requireCompleteCopperOutline, routedProbeCopper } from "./imported-kicad-outlines.js"
+import { auditImportedKicadOutlines, auditImportedKicadAssemblyLayers, requireCompleteCopperOutline, routedProbeCopper } from "./imported-kicad-outlines.js"
 import { buildMixedAutorouterInput } from "./autorouter-input.js"
 import { appendCandidate, solveQualifiedMixedCandidates } from "./obstacle-solver.js"
 import { routeCopper } from "../site/route-geometry.js"
@@ -49,13 +49,15 @@ export async function probeNumberedChip(lcsc:string,{route=false,routedExportDir
     const importedPadGeometry={matched:geometry.reduce((n,g)=>n+g.matched,0),expected:importedPadCenters,issues:geometry.flatMap(g=>g.issues),orderReady:false}
     // Serialize a separate unrouted structural probe only. A converter failure
     // or shape mismatch is diagnostic, never manufacture eligibility.
-    let serializedPadGeometry
+    let serializedPadGeometry, serializedAssemblyLayers
     try{
       const pcb=new CircuitJsonToKicadPcbConverter(json)
       pcb.runUntilFinished()
       serializedPadGeometry=auditImportedKicadOutlines(pcb.getOutputString(),placements,expected)
+      serializedAssemblyLayers=auditImportedKicadAssemblyLayers(pcb.getOutputString(),json,placements,expected)
     }catch(error){
       serializedPadGeometry={matched:0,expected:importedPadCenters,issues:[{ref:"board",reason:"Converter: "+String(error)}],orderReady:false}
+      serializedAssemblyLayers={components:[],issues:[{ref:"board",reason:"Converter: "+String(error)}],centerParityOnly:true,assemblyVerified:false,orderReady:false}
     }
     // Exercise the real imported rounded-pad geometry in the routing adapter,
     // but do not invoke a solver or qualify this structural test for manufacture.
@@ -114,7 +116,7 @@ export async function probeNumberedChip(lcsc:string,{route=false,routedExportDir
       }
       if(JSON.stringify({automaticDraft,autoInput})!==before)throw Error("Automatic route probe mutated inputs")
     }
-    reports.push({rotations,...audit,importedPadCenters,importedPadGeometry,serializedPadGeometry,obstacleProbe,...(routingProbe?{routingProbe}:{}),...(routedSerialization?{routedSerialization}:{})})
+    reports.push({rotations,...audit,importedPadCenters,importedPadGeometry,serializedPadGeometry,serializedAssemblyLayers,obstacleProbe,...(routingProbe?{routingProbe}:{}),...(routedSerialization?{routedSerialization}:{})})
   }
   return {lcsc,manufacturer:entry.manufacturer,manufacturerPart:entry.manufacturerPart,
     reports,scope:"Numbered structural probe only; no electrical pinout or manufacture approval",orderReady:false}
