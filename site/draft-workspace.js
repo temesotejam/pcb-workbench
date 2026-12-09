@@ -108,6 +108,22 @@ export function disableRegisteredDraft(project,evidence,id){
   return evidence.filter(e=>e!==item);
 }
 
+// Registered reference snapshots can outlive their last placed component.
+// Keep them until an explicit cleanup; never discard historical local imports.
+export function unusedRegisteredDraftIds(project,evidence){
+  const placed=new Set(project.components.map(c=>c.lcsc));
+  return evidence.filter(e=>e.registeredDraft===true&&!placed.has(e.candidate.lcsc)).map(e=>e.candidate.lcsc);
+}
+export function pruneUnusedRegisteredDrafts(project,evidence,ids){
+  const unused=unusedRegisteredDraftIds(project,evidence);
+  if(!Array.isArray(ids)||!ids.length||new Set(ids).size!==ids.length||
+     ids.some(id=>!unused.includes(id)))
+    throw Error("Select only unused registered reference snapshots");
+  let next=evidence;
+  for(const id of ids)next=disableRegisteredDraft(project,next,id);
+  return next;
+}
+
 // Re-derive local parts from bounded evidence; never trust an imported catalog.
 export function resolveWorkspace(base,data,importer,allowFourLayer=false){
   if(data?.format!==FORMAT) return {project:validateProject(data,base,allowFourLayer),catalog:base,evidence:[]};
