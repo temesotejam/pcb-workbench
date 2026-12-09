@@ -390,6 +390,7 @@ jobs:
         run: |
           bun run scripts/probe-numbered-chip.tsx C7836 --export-routed-probe routed-schmitt-probe
           python3 scripts/check_routed_probe.py routed-schmitt-probe --plot-mask-paste
+          python3 -m scripts.numbered_paste_audit routed-schmitt-probe
       - name: Upload Schmitt probe diagnostic evidence
         if: always()
         uses: actions/upload-artifact@v4
