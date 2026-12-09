@@ -832,3 +832,42 @@ test("explicit registered preview opt-in freezes draft copper without catalog pr
     assert.equal(JSON.stringify([base,project,fp]),before);
   }
 });
+
+test("retained unused registered opt-in does not block a passive-only review or route adoption",async()=>{
+  const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
+  const pads=landReference.pads.map(p=>({...p,shape:"pill",radius:.15}));
+  const fp={version:1,parts:{
+    C5423:{source:"exact LCSC footprint resolver",geometryReviewed:false,pads:[],previewPads:pads},
+    C17414:{source:"exact LCSC footprint resolver",pads:[
+      {pin:"1",x:-1,y:0,shape:"rect",rotation:0,width:1,height:1},
+      {pin:"2",x:1,y:0,shape:"rect",rotation:0,width:1,height:1}]}}};
+  const pos=(x,y)=>({x,y,rotation:0});
+  const original={schemaVersion:1,name:"Retained snapshot",board:{width:50,height:40},
+    components:[{ref:"U1",lcsc:"C5423",pcb:pos(0,10),schematic:pos(0,10)},
+      {ref:"R1",lcsc:"C17414",pcb:pos(-10,0),schematic:pos(-10,0)},
+      {ref:"R2",lcsc:"C17414",pcb:pos(10,0),schematic:pos(10,0)}],
+    nets:[{name:"LINK",pins:[{ref:"R1",pin:"2"},{ref:"R2",pin:"1"}]}]};
+  const evidence=enableRegisteredDraft(catalog,original,[],fp,"C5423");
+  const project={...original,components:original.components.filter(c=>c.ref!=="U1")};
+  const doc=workspaceDocument(project,evidence);
+  const before=JSON.stringify([catalog,doc,fp]);
+  class NoSolver {constructor(){throw Error("direct path should not call external solver")}}
+  const plan=planReferenceRoutes(catalog,doc,NoSolver,fp);
+  assert.equal(plan.version,2);
+  assert.equal(plan.scope,"untrusted-registered-preview-only");
+  assert.equal(plan.orderReady,false);
+  assert.deepEqual(plan.paths,planReferenceRoutes(catalog,project,NoSolver,fp).paths);
+  const hash=o=>createHash("sha256").update(JSON.stringify(o)).digest("hex");
+  const report={...plan,catalogSha256:hash(catalog),workspaceSha256:hash(doc),registeredFootprintsSha256:hash(fp)};
+  assert.equal(await inspectReferenceRoutePlan(catalog,doc,report,webcrypto,fp),report);
+  await assert.rejects(inspectReferenceRoutePlan(catalog,doc,{...report,scope:"untrusted-mixed-preview-only"},webcrypto,fp),/scope/);
+  await assert.rejects(inspectReferenceRoutePlan(catalog,project,report,webcrypto,fp),/revision mismatch/);
+  const adopted=await adoptWorkspaceRoutePlan(catalog,doc,report,webcrypto,fp,importReviewedPart);
+  assert.deepEqual(adopted.evidence,evidence);
+  assert.equal(adopted.project.routes.length,1);
+  const review=savedWorkspaceReviewBoard(catalog,adopted,fp,importReviewedPart);
+  assert.equal(review.registeredCount,2);
+  assert.equal(review.routes,1);
+  assert.doesNotMatch(review.source,/U1/);
+  assert.equal(JSON.stringify([catalog,doc,fp]),before);
+});

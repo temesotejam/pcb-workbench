@@ -36,6 +36,54 @@ try{
   const cp=join(dir,"catalog.json"),wp=join(dir,"workspace.json"),rp=join(dir,"plan.json"),fpp=join(dir,"footprints.json");
   writeFileSync(cp,JSON.stringify(base));writeFileSync(fpp,JSON.stringify(fp));
   const invoke=(exe,args)=>JSON.parse(execFileSync(exe,args,{encoding:"utf8",timeout:150000,maxBuffer:8*1024*1024}));
+  // Two different registered ICs plus a passive, using actual supplier
+  // pad geometry. Exercise both layouts through the same generic route,
+  // adoption and independent KiCad review as the browser.
+  {
+    const fullPath=join(dir,"mixed-ic-catalog.json"),inputPath=join(dir,"mixed-ic.json"),planPath=join(dir,"mixed-ic-plan.json");
+    writeFileSync(fullPath,JSON.stringify(full));
+    const geometry={parts:Object.fromEntries(["C5423","C7836","C17414"].map(id=>[id,{pads:id==="C17414"?fp.parts[id].pads:fp.parts[id].previewPads}]))};
+    for(const rotation of [0,180]){
+      const project={schemaVersion:1,name:"Mixed registered IC routing",board:{width:50,height:40},
+        components:[
+          {ref:"U1",lcsc:"C5423",pcb:pos(-15,0),schematic:pos(-15,0)},
+          {ref:"U2",lcsc:"C7836",pcb:{...pos(0,0),rotation},schematic:pos(0,0)},
+          {ref:"R1",lcsc:"C17414",pcb:pos(15,0),schematic:pos(15,0)}],nets:[]};
+      const extreme=(ref,sign)=>{
+        const component=project.components.find(c=>c.ref===ref);
+        return geometry.parts[component.lcsc].pads.map(p=>{
+          const pin={ref,pin:p.pin};return {pin,...routeEndpoint(project,geometry,pin)};
+        }).sort((a,b)=>sign*(b.x-a.x)||a.y-b.y)[0];
+      };
+      const left=extreme("U2",-1),right=extreme("U2",1),source=extreme("U1",1),sink=extreme("R1",-1);
+      assert.notEqual(left.pin.pin,right.pin.pin);
+      project.components[0].pcb.y=left.y-source.y;
+      project.components[2].pcb.y=right.y-sink.y;
+      project.nets=[{name:"LINK_A",pins:[source.pin,left.pin]},{name:"LINK_B",pins:[right.pin,sink.pin]}];
+      const evidence=enableRegisteredDraft(full,project,enableRegisteredDraft(full,project,[],fp,"C5423"),fp,"C7836");
+      const doc=workspaceDocument(project,evidence);
+      const original=JSON.stringify(doc);
+      writeFileSync(inputPath,original);
+      const plan=invoke("bun",["run","scripts/workspace-reference-route.mjs",fullPath,inputPath,fpp]);
+      assert.equal(plan.scope,"untrusted-mixed-preview-only");
+      assert.equal(plan.planned,2);
+      writeFileSync(planPath,JSON.stringify(plan));
+      const detached=invoke("node",["scripts/workspace-reference-drc.mjs",fullPath,inputPath,planPath,fpp]);
+      const adopted=await adoptWorkspaceRoutePlan(full,doc,plan,webcrypto,fp,importReviewedPart);
+      assert.deepEqual(adopted.evidence,evidence);
+      assert.deepEqual(adopted.project.nets,resolveWorkspace(full,doc,importReviewedPart).project.nets);
+      assert.equal(adopted.project.routes.length,2);
+      assert.equal(JSON.stringify(doc),original);
+      writeFileSync(inputPath,JSON.stringify(adopted));
+      const saved=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace",fullPath,inputPath,fpp]);
+      assert.equal(saved.boardSha256,detached.boardSha256);
+      assert.equal(saved.drc.unconnected_items.length,0,JSON.stringify(saved.drc.unconnected_items));
+      assert.deepEqual(saved.drc.violations.filter(v=>physical.has(v.type)),[]);
+      assert.equal(saved.orderReady,false);
+      assert.deepEqual(read(inputPath),adopted);
+      console.log(JSON.stringify({mixedRegistered:true,rotation,routes:saved.routes,findings:saved.findings,orderReady:saved.orderReady}));
+    }
+  }
   for(const scenario of ["local","mixed","multi"]){
     const mixed=scenario!=="local",multi=scenario==="multi";
     const target=mixed?[...fp.parts.C17414.pads].sort((a,b)=>a.x-b.x)[0]:left[0];

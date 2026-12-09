@@ -1,3 +1,10 @@
+### Retained registered snapshots and mixed-IC route adoption (2026-12-10 JST)
+
+- PR #238 final head c747e78 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48400710237), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48400709586), [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/48400709459); squash merged 41b44d5.
+- Candidate: allow a passive-only board to keep unused registered frozen IC snapshots while planning, inspecting, adopting and independently reviewing its copper. Unused snapshots do not become obstacles; the plan scope reflects actual geometry sources, not the workspace envelope. Keep historical local-import guard and all revision/hash, capability and order-readiness gates. Explicit cleanup remains available.
+- Added a Node regression for retained evidence, direct route, revision/scope rejection, adoption and saved review. Added two actual-supplier-geometry LM358DR/SN74LVC1G17DBVR/resistor layouts (0/180 degree U2), explicit opt-ins, two nets, plan adoption and independent KiCad saved-board hash/DRC comparison. Geometry coupons, not functional IC circuits. Manufacturing CI now triggers on the relevant modules and tests.
+- 12 isolated V8 assertions passed using committed footprint projection, geometry and plan inspector; model eligibility/validation and digest mocked, not actual full Node/Bun or cryptographic verification. Integration JS syntax parsed. Full CI pending; local GitHub DNS unavailable, Bun/KiCad absent. No merge until green. Next: verify CI, then actual functional IC/passive circuit coverage and broader physical admission/hosted review. No orders, user design changes or approval promotion.
+
 ### Explicit cleanup of unused registered reference snapshots (2026-12-10 JST)
 
 - PR #237 final head 7a6b02c passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48388636110), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48388635371), [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/48388635469); squash merged c3e8273.
