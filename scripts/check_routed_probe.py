@@ -43,7 +43,9 @@ def summarize_findings(drc):
             "clean": not violations and not unconnected}
 
 
-def check(root, plot=False):
+def check(root, plot=False, *, mask_paste=False):
+    if mask_paste and not plot:
+        raise ValueError("Mask/paste review requires plotting")
     report = read(root / "report.json")
     layouts = report["reports"]
     if report.get("orderReady") is not False or [x["rotations"] for x in layouts] != [[0, 0], [90, 180]]:
@@ -75,12 +77,14 @@ def check(root, plot=False):
     passed = all(not r["blockingFindings"] for r in results)
     if plot and passed:
         from probe_copper_plot import plot_review
-        result["copperReview"] = plot_review(root, results)
+        result["maskPasteReview" if mask_paste else "copperReview"] = plot_review(
+            root, results, mask_paste=mask_paste)
     print(json.dumps(result))
     return passed
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--plot-copper"):
-        raise SystemExit("Usage: python3 scripts/check_routed_probe.py PROBE_DIRECTORY [--plot-copper]")
-    raise SystemExit(0 if check(Path(sys.argv[1]).resolve(), plot=len(sys.argv) == 3) else 1)
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] not in ("--plot-copper", "--plot-mask-paste")):
+        raise SystemExit("Usage: python3 scripts/check_routed_probe.py PROBE_DIRECTORY [--plot-copper|--plot-mask-paste]")
+    raise SystemExit(0 if check(Path(sys.argv[1]).resolve(), plot=len(sys.argv) == 3,
+                                mask_paste=sys.argv[2:] == ["--plot-mask-paste"]) else 1)
