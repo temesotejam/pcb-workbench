@@ -27,28 +27,37 @@ def audit_rectangular_paste(inventory, gerber):
                 c["matchedPasteCenters"] != len(c["paste"])):
             raise ValueError("Incomplete paste center inventory")
         for p in c["paste"]:
-            if p["shape"] != "rect" or any(
-                    type(p[k]) not in (int, float) or not math.isfinite(p[k])
-                    for k in ("x", "y", "width", "height", "rotation")):
-                raise ValueError("Unsupported rectangular paste aperture")
-            w, h = p["width"], p["height"]
-            a = p["rotation"] % 180
-            if min(a, 180-a) <= 1e-5:
-                pass
-            elif abs(a-90) <= 1e-5:
-                w, h = h, w
-            else:
-                raise ValueError("Unsupported paste rotation")
-            if min(w, h) <= 0:
-                raise ValueError("Invalid paste dimensions")
-            expected.append((100+p["x"], -100+p["y"], w, h))
+            expected.append(rectangular_geometry(p))
+    return {**match_rectangular_flashes(expected, gerber),
+            "stencilQualified": False, "orderReady": False}
+
+
+def rectangular_geometry(p):
+    if p["shape"] != "rect" or any(
+            type(p[k]) not in (int, float) or not math.isfinite(p[k])
+            for k in ("x", "y", "width", "height", "rotation")):
+        raise ValueError("Unsupported rectangular aperture")
+    w, h = p["width"], p["height"]
+    a = p["rotation"] % 180
+    if min(a, 180-a) <= 1e-5:
+        pass
+    elif abs(a-90) <= 1e-5:
+        w, h = h, w
+    else:
+        raise ValueError("Unsupported aperture rotation")
+    if min(w, h) <= 0:
+        raise ValueError("Invalid aperture dimensions")
+    return (100+p["x"], -100+p["y"], w, h)
+
+
+def match_rectangular_flashes(expected, gerber):
     strokes, flashes = parse_inner(gerber, allow_rect=True)
     if strokes or sum(flashes.values()) != len(expected):
-        raise ValueError("Unexpected paste stroke or flash count")
+        raise ValueError("Unexpected aperture stroke or flash count")
     actual = []
     for (center, aperture), count in flashes.items():
         if not isinstance(aperture, tuple) or len(aperture) != 2 or count != 1:
-            raise ValueError("Nonrectangular or duplicate paste flash")
+            raise ValueError("Nonrectangular or duplicate aperture flash")
         actual.append(tuple(map(float, (*center, *aperture))))
     used = set()
     max_center, max_size = 0.0, 0.0
@@ -56,15 +65,14 @@ def audit_rectangular_paste(inventory, gerber):
         matches = [i for i, a in enumerate(actual)
                    if all(abs(x-y) <= TOL_MM for x, y in zip(e, a))]
         if len(matches) != 1 or matches[0] in used:
-            raise ValueError("Missing or ambiguous paste flash geometry")
+            raise ValueError("Missing or ambiguous aperture flash geometry")
         i = matches[0]
         used.add(i)
         a = actual[i]
         max_center = max(max_center, math.hypot(e[0]-a[0], e[1]-a[1]))
         max_size = max(max_size, abs(e[2]-a[2]), abs(e[3]-a[3]))
     return {"rectangularFlashes": len(used), "maxCenterErrorMm": max_center,
-            "maxAxisSizeErrorMm": max_size, "axisToleranceMm": TOL_MM,
-            "stencilQualified": False, "orderReady": False}
+            "maxAxisSizeErrorMm": max_size, "axisToleranceMm": TOL_MM}
 
 
 def audit_review(root):
