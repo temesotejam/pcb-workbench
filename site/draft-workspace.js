@@ -225,7 +225,11 @@ export function referenceRouteFootprints(base,project,evidence,baseFootprints){
       registeredCount++;
     }
   }
-  if(!localCount&&evidence.length)throw Error("Reference routing: at least one local component is required");
+  // Unused registered opt-ins are frozen, already validated snapshots. They
+  // may be retained for later placement without becoming routing obstacles.
+  // Preserve the historical local-import requirement for other evidence.
+  if(!localCount&&evidence.some(e=>e.registeredDraft!==true))
+    throw Error("Reference routing: at least one local component is required");
   return {parts,registeredCount,localCount};
 }
 
