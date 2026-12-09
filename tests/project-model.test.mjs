@@ -1495,7 +1495,7 @@ test("C7836 evidence, logical editing and NC/push-pull advisory without route ad
   }
 });
 
-import {registeredDraftChoices,enableRegisteredDraft} from "../site/draft-workspace.js";
+import {registeredDraftChoices,enableRegisteredDraft,enableRegisteredDraftBatch} from "../site/draft-workspace.js";
 test("registered draft picker lists placed parts, uses the real enable gate and never grants routing",()=>{
   const p={components:[{ref:"U1",lcsc:"C7836"},{ref:"U2",lcsc:"C7836"},{ref:"U3",lcsc:"C5423"},{ref:"R1",lcsc:"C17414"},{ref:"Q1",lcsc:"C65189"}]};
   const makePads=n=>Array.from({length:n},(_,i)=>({pin:String(i+1),x:i,y:0,rotation:0,shape:"rect",width:1,height:.6}));
@@ -1516,4 +1516,25 @@ test("registered draft picker lists placed parts, uses the real enable gate and 
   assert.equal(registeredDraftChoices(catalog,{components:[]},evidence,fp).length,0);
   assert.equal(registeredDraftChoices(catalog,p,Array.from({length:16},()=>({candidate:{lcsc:"C999"}})),fp).every(x=>x.status==="blocked"),true);
   assert.equal(JSON.stringify([p,fp,catalog]),before);
+});
+
+test("registered draft batch is atomic, bounded and reference-only",()=>{
+  const p={components:[{ref:"U1",lcsc:"C7836"},{ref:"U2",lcsc:"C5423"},{ref:"U3",lcsc:"C7836"}]};
+  const preview=n=>({source:"exact LCSC footprint resolver",geometryReviewed:false,pads:[],previewPads:Array.from({length:n},(_,i)=>({pin:String(i+1),x:i,y:0,rotation:0,shape:"rect",width:1,height:.6}))});
+  const fp={version:1,parts:{C7836:preview(5),C5423:preview(8)}}, evidence=[];
+  const before=JSON.stringify([p,fp,catalog,evidence]);
+  const result=enableRegisteredDraftBatch(catalog,p,evidence,fp,["C7836","C5423"]);
+  assert.deepEqual(result.map(x=>x.candidate.lcsc),["C7836","C5423"]);
+  assert.equal(result.every(x=>x.registeredDraft&&x.editableDraft&&!x.preview.orderReady&&!x.preview.geometryReviewed),true);
+  assert.notEqual(result[0].preview.previewPads,fp.parts.C7836.previewPads);
+  assert.equal(registeredDraftChoices(catalog,p,result,fp).every(x=>x.status==="active"),true);
+  for(const ids of [[],["C7836","C7836"],["C7836","C999999"],["C7836",null],Array(17).fill("C7836")])
+    assert.throws(()=>enableRegisteredDraftBatch(catalog,p,evidence,fp,ids));
+  const bad=structuredClone(fp);bad.parts.C5423.previewPads.pop();
+  assert.throws(()=>enableRegisteredDraftBatch(catalog,p,evidence,bad,["C7836","C5423"]),/Invalid reference-only/);
+  const full=Array.from({length:15},(_,i)=>({candidate:{lcsc:"C"+(900000+i)}}));
+  const fullBefore=JSON.stringify(full);
+  assert.throws(()=>enableRegisteredDraftBatch(catalog,p,full,fp,["C7836","C5423"]),/evidence limit/);
+  assert.equal(JSON.stringify(full),fullBefore);
+  assert.equal(JSON.stringify([p,fp,catalog,evidence]),before);
 });

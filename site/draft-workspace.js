@@ -63,6 +63,16 @@ export function enableRegisteredDraft(base,project,evidence,baseFootprints,id){
   return [...evidence,{candidate,editableDraft:true,registeredDraft:true,preview:JSON.parse(JSON.stringify(preview))}];
 }
 
+// Explicit multi-part opt-in: all requested IDs must pass the same single-part gate.
+// A failure never mutates the original evidence or partially commits the workspace.
+export function enableRegisteredDraftBatch(base,project,evidence,baseFootprints,ids){
+  if(!Array.isArray(ids)||!ids.length||ids.length>16||ids.some(id=>typeof id!=="string")||new Set(ids).size!==ids.length)
+    throw Error("Select unique registered draft part IDs");
+  let next=evidence;
+  for(const id of ids)next=enableRegisteredDraft(base,project,next,baseFootprints,id);
+  return next;
+}
+
 // Read-only picker: the same eligibility and exact geometry checks used by
 // explicit enablement decide whether a placed registered part can be selected.
 // Never mutate the current workspace or grant a capability from a UI label.

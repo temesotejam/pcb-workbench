@@ -854,13 +854,16 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 page.get_by_text("登録済み参考パッドで仮配線を編集（実験用）", exact=True).click()
                 picker = page.locator("#registered-draft-choices")
                 expect(picker).to_contain_text("参考形状あり・許可待ち")
+                dialog_policy["accept"] = False
+                picker.get_by_role("button", name="許可可能な 1 型番を一括選択・許可").click()
+                dialog_policy["accept"] = True
+                assert saved() == original
                 page.locator("#registered-draft-consent").check()
                 picker.get_by_role("button", name="C5423 を選択").click()
                 expect(page.locator("#registered-draft-id")).to_have_value("C5423")
                 expect(page.locator("#registered-draft-consent")).not_to_be_checked()
                 assert saved() == original
-                page.locator("#registered-draft-consent").check()
-                page.locator("#registered-draft-form button").click()
+                picker.get_by_role("button", name="許可可能な 1 型番を一括選択・許可").click()
                 expect(picker).to_contain_text("許可中（製造不可）")
                 expect(page.locator("#registered-draft-status")).to_contain_text("仮配線編集可")
                 expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
@@ -913,6 +916,42 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert saved() == plain
                 expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
                 expect(page.locator('#pcb-view [data-ref="U1"] [data-preview-pad]')).to_have_count(8)
+            # Two distinct reference-only IC identities plus a passive, using real
+            # published pad snapshots. The batch must survive a portable reload.
+            mixed = dict(schemaVersion=1, name="Mixed registered references",
+                board=dict(width=50, height=40),
+                components=[dict(ref=ref, lcsc=lcsc, pcb=dict(x=x,y=0,rotation=0),
+                                 schematic=dict(x=x,y=0,rotation=0))
+                            for ref,lcsc,x in [("U1","C5423",-12),("U2","C7836",0),("R1","C17414",12)]],
+                nets=[dict(name="SIGNAL", pins=[dict(ref="U1",pin="1"),dict(ref="U2",pin="2"),dict(ref="R1",pin="1")])])
+            page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
+            expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
+            assert saved() == mixed
+            details = page.locator("#registered-draft-form").locator("..")
+            if details.get_attribute("open") is None:
+                details.locator("summary").click()
+            picker = page.locator("#registered-draft-choices")
+            batch = picker.get_by_role("button", name="許可可能な 2 型番を一括選択・許可")
+            expect(batch).to_be_visible()
+            expect(picker.get_by_role("button",name="C5423 を選択")).to_be_visible()
+            expect(picker.get_by_role("button",name="C7836 を選択")).to_be_visible()
+            dialog_policy["accept"] = False
+            batch.click()
+            dialog_policy["accept"] = True
+            assert saved() == mixed
+            batch.click()
+            expect(page.locator("#registered-draft-status")).to_contain_text("一括仮配線編集可")
+            mixed_saved = saved()
+            assert mixed_saved["project"] == mixed
+            assert {e["candidate"]["lcsc"] for e in mixed_saved["evidence"]} == {"C5423","C7836"}
+            assert all(e["registeredDraft"] and e["editableDraft"] and not e["preview"]["orderReady"]
+                       and not e["preview"]["geometryReviewed"] for e in mixed_saved["evidence"])
+            expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
+            expect(page.locator('#pcb-view [data-ref="U2"] [data-pad]')).to_have_count(5)
+            expect(page.locator('#pcb-view [data-ref="R1"] [data-pad]')).to_have_count(2)
+            page.reload()
+            expect(page.locator('#pcb-view [data-ref="U2"] [data-pad]')).to_have_count(5)
+            assert saved() == mixed_saved
             page.locator("#new").click()
             assert saved()["components"] == []
             page.locator("#part-kind").select_option("")
