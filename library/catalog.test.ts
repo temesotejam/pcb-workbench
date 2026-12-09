@@ -210,7 +210,7 @@ test("C7836 exact Schmitt buffer structural probe on two layouts, no fabrication
   const p=part("C7836");
   expect(qualifiedManualDraftPart(p)).toBe(false);
   expect(()=>qualifiedAutoChipProps(p)).toThrow(/no qualified/);
-  const report=await probeNumberedChip("C7836");
+  const report=await probeNumberedChip("C7836",{route:true});
   expect(report.orderReady).toBe(false);
   expect(report.reports.map(r=>[r.components,r.pins,r.importedPadCenters])).toEqual([[2,10,10],[2,10,10]]);
   for(const layout of report.reports){
@@ -224,8 +224,22 @@ test("C7836 exact Schmitt buffer structural probe on two layouts, no fabrication
     expect(assembly.components.map(c=>c.ref)).toEqual(["U1","U2"]);
     for(const component of assembly.components){
       expect([...component.maskPins,...component.missingMaskPins].sort()).toEqual(["1","2","3","4","5"]);
-      expect(component.matchedPasteCenters).toBeLessThanOrEqual(component.expectedPasteCenters);
+      expect(component.expectedPasteCenters).toBe(5);
+      expect(component.matchedPasteCenters).toBe(5);
+      expect(component.missingMaskPins).toEqual([]);
+      const coverage=component.rectangularCoverage;
+      expect(coverage.complete).toBe(true);
+      expect(coverage.rows.map(r=>r.pin).sort()).toEqual(["1","2","3","4","5"]);
+      expect(coverage.rows.every(r=>Math.abs(r.areaRatio-.49)<.0001)).toBe(true);
+      expect(coverage.assemblyVerified).toBe(false);
+      expect(coverage.orderReady).toBe(false);
     }
+    expect(assembly.issues).toEqual([]);
+    const routing=layout.routingProbe!;
+    expect(routing.requested).toBe(5);
+    expect(routing.orderReady).toBe(false);
+    expect(routing.accepted).toBe(routing.error===null?5:0);
+    console.log("C7836 route diagnostic",JSON.stringify({rotations:layout.rotations,...routing}));
     console.log("C7836 serialized assembly layer diagnostic",JSON.stringify({rotations:layout.rotations,...assembly}));
   }
 },120000)

@@ -192,9 +192,42 @@ export function auditImportedKicadAssemblyLayers(pcbText,json,placements,expecte
         if(unused.length)issues.push({ref,reason:"Unserialized rendered paste centers",count:unused.length});
         if(!expected.length)issues.push({ref,reason:"No independent rendered paste centers"});
         if(missingMaskPins.length)issues.push({ref,reason:"Numbered pads without F.Mask",pins:missingMaskPins});
-        components.push({ref,maskPins,missingMaskPins,paste,expectedPasteCenters:expected.length,matchedPasteCenters:matched});
+        components.push({ref,maskPins,missingMaskPins,paste,expectedPasteCenters:expected.length,matchedPasteCenters:matched,rectangularCoverage:rectangularPasteCoverage(placement,expectedPads,paste)});
       }catch(e){issues.push({ref,reason:String(e.message??e)});}
     }
   }catch(e){issues.push({ref:"board",reason:String(e.message??e)});}
   return report();
+}
+
+// Nominal rectangular paste/copper area comparison only. This is not the
+// actual plotted stencil or a process rule; split, offset and nonrectangular
+// apertures are deliberately reported as unsupported rather than guessed.
+export function rectangularPasteCoverage(placement,expectedPads,paste){
+  const rows=[],issues=[],used=new Set();
+  const angle=placement.pcbRotation,t=angle*Math.PI/180,c=Math.cos(t),s=Math.sin(t);
+  for(const pad of expectedPads){
+    const pin=pad.pin;
+    if(!["rect","rotated_rect"].includes(pad.shape)||!pos(pad.width)||!pos(pad.height)||!Number.isFinite(pad.rotation)){
+      issues.push({pin,reason:"Unsupported copper rectangle"});continue;
+    }
+    const x=placement.pcbX+c*pad.x-s*pad.y,y=placement.pcbY+s*pad.x+c*pad.y;
+    const candidates=paste.map((a,i)=>({a,i})).filter(({a})=>near(a.x,x)&&near(a.y,y));
+    if(candidates.length!==1){issues.push({pin,reason:"Missing or ambiguous centered aperture"});continue;}
+    const {a,i}=candidates[0];
+    if(used.has(i)){issues.push({pin,reason:"Aperture shared by multiple copper pads"});continue;}
+    used.add(i);
+    if(a.shape!=="rect"||!pos(a.width)||!pos(a.height)||!Number.isFinite(a.rotation)||(a.pin!==null&&a.pin!==pin)){
+      issues.push({pin,reason:"Unsupported aperture geometry or pin"});continue;
+    }
+    const target=angle+pad.rotation;
+    const direct=angleNear(a.rotation,target),swapped=angleNear(a.rotation+90,target);
+    if(!direct&&!swapped){issues.push({pin,reason:"Aperture axes not aligned with copper"});continue;}
+    const width=direct?a.width:a.height,height=direct?a.height:a.width;
+    const areaRatio=(width*height)/(pad.width*pad.height);
+    if(!Number.isFinite(areaRatio)||!pos(areaRatio)){issues.push({pin,reason:"Invalid area ratio"});continue;}
+    rows.push({pin,copperWidth:pad.width,copperHeight:pad.height,pasteWidth:width,pasteHeight:height,areaRatio});
+  }
+  if(used.size!==paste.length)issues.push({reason:"Unassigned apertures",count:paste.length-used.size});
+  return {rows,issues,complete:expectedPads.length>0&&rows.length===expectedPads.length&&issues.length===0,
+    scope:"Centered aligned rectangular nominal aperture area only",assemblyVerified:false,orderReady:false};
 }

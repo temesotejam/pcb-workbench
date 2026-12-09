@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {auditImportedKicadOutlines,auditImportedKicadAssemblyLayers,requireCompleteCopperOutline} from "../scripts/imported-kicad-outlines.js";
+import {auditImportedKicadOutlines,auditImportedKicadAssemblyLayers,rectangularPasteCoverage,requireCompleteCopperOutline} from "../scripts/imported-kicad-outlines.js";
 
 const p={name:"U1",pcbX:3,pcbY:4,pcbRotation:90};
 const pads=[
@@ -127,5 +127,31 @@ test("assembly layer inventory matches independent rendered paste centers withou
       assert.ok(auditImportedKicadAssemblyLayers(bad,json,[placement],localPads).issues.length);
     assert.ok(auditImportedKicadAssemblyLayers(board,json.slice(0,-1),[placement],localPads).issues.length);
     assert.ok(auditImportedKicadAssemblyLayers(board,[...json,{...json.at(-1)}],[placement],localPads).issues.length);
+  }
+});
+
+test("nominal rectangular paste coverage is per pin and orientation aware, not approval",()=>{
+  for(const angle of [0,90,180,270]){
+    const placement={...p,pcbRotation:angle};
+    const rects=pads.slice(0,2).map(q=>({...q,shape:"rect",width:1.1,height:.6}));
+    const t=angle*Math.PI/180;
+    const apertures=rects.map(q=>({pin:null,shape:"rect",width:.77,height:.42,rotation:angle,
+      x:placement.pcbX+Math.cos(t)*q.x-Math.sin(t)*q.y,y:placement.pcbY+Math.sin(t)*q.x+Math.cos(t)*q.y}));
+    const before=JSON.stringify({placement,rects,apertures});
+    const g=rectangularPasteCoverage(placement,rects,apertures);
+    assert.equal(g.complete,true);
+    assert.equal(g.rows.length,2);
+    assert.ok(g.rows.every(q=>Math.abs(q.areaRatio-.49)<1e-10));
+    assert.equal(g.assemblyVerified,false);
+    assert.equal(g.orderReady,false);
+    assert.equal(JSON.stringify({placement,rects,apertures}),before);
+    const swapped=rectangularPasteCoverage(placement,rects,apertures.map(a=>({...a,width:a.height,height:a.width,rotation:a.rotation+90})));
+    assert.deepEqual(swapped,g);
+    for(const bad of [apertures.slice(1),[...apertures,apertures[0]],apertures.map(a=>({...a,x:a.x+.01})),
+      apertures.map(a=>({...a,rotation:a.rotation+45})),apertures.map(a=>({...a,shape:"oval"})),
+      apertures.map(a=>({...a,width:0})),apertures.map(a=>({...a,pin:"9"}))]){
+      assert.equal(rectangularPasteCoverage(placement,rects,bad).complete,false);
+    }
+    assert.equal(rectangularPasteCoverage(placement,rects.map(q=>({...q,shape:"pill"})),apertures).complete,false);
   }
 });
