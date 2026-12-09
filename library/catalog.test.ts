@@ -220,3 +220,19 @@ test("C7836 exact Schmitt buffer structural probe on two layouts, no fabrication
     expect(layout.serializedPadGeometry.issues).toEqual([]);
   }
 },120000)
+
+
+import {c7836Reference} from "../site/part-reference-c7836.js";
+import {auditPinout} from "../site/part-diagnostics.js";
+test("C7836 TI nominal reference compares actual retrieved footprint without approval",async()=>{
+  const p=part("C7836"), ref=c7836Reference.parts[0];
+  const preview=await reviewedDraftFootprintPreview(p);
+  const pin=auditPinout(p,ref.pinout), land=auditLandPattern(preview,ref.landPattern);
+  expect(pin.matchedCount).toBe(5);
+  expect(land.rows.length).toBe(5);
+  expect(Number.isFinite(land.maxCenterErrorMm)).toBe(true);
+  expect(Number.isFinite(land.maxDimensionErrorMm)).toBe(true);
+  expect(land.geometryReviewed).toBe(false);
+  expect(land.orderReady).toBe(false);
+  console.log("C7836 independent nominal diagnostic",JSON.stringify(land));
+},120000);
