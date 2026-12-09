@@ -1,6 +1,6 @@
 import {exportDetachedLogicalNetlist,createProject,designPartSpec,canDraftRoute,searchDesignParts,applyDetachedSideEdit,applyDetachedSideTransaction,projectHistory as detachedHistory} from "./project-model.js";
 import {requestParts,partReviewRequest} from "./live-part-search.js";
-import {inspectDraftClearance,formatSideClearance} from "./copper-clearance.js";
+import {inspectDraftClearance,formatSideClearance,inspectDraftViaHoles,formatViaHoles} from "./copper-clearance.js";
 import {attachGraphicEditor,schematicConnectivityText} from "./editor-graphics.js";
 import {createNativeDraftStore,createNativeProjectStore} from "./native-draft-storage.js";
 import {detachedSideGeometry,migrateLegacySideProject,importDetachedLogicalNetlist,prepareDetachedTransaction,formatDetachedChanges} from "./detached-side-migration.js";
@@ -204,9 +204,11 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   }
   $("clearance").oninput=()=>{$("clearance-status").textContent="未確認"};
   $("clearance-edge").onchange=()=>{$("clearance-status").textContent="未確認"};
+  $("clearance-holes").onchange=()=>{$("clearance-status").textContent="未確認"};
   $("check-clearance").onclick=()=>{
     const status=$("clearance-status");
-    try{status.textContent=formatSideClearance(inspectDraftClearance(project,footprints,$("clearance").valueAsNumber,{allowBottom:true,includeBoardEdge:$("clearance-edge").checked,padPinsByRef:new Map(project.components.map(c=>[c.ref,designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc))?.pins]))}))}
+    try{status.textContent=formatSideClearance(inspectDraftClearance(project,footprints,$("clearance").valueAsNumber,{allowBottom:true,includeBoardEdge:$("clearance-edge").checked,padPinsByRef:new Map(project.components.map(c=>[c.ref,designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc))?.pins]))}));
+      if($("clearance-holes").checked)status.textContent+="\n"+formatViaHoles(inspectDraftViaHoles(project,footprints,{allowBottom:true}));}
     catch(e){status.textContent="検査不可: "+e.message}
   };
   $("undo").onclick=()=>act(()=>restoreHistory("undo"));

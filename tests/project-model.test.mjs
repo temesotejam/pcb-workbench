@@ -1259,3 +1259,52 @@ test("board edge opt-in checks actual placed RR and RC pad geometry",()=>{
     assert.equal(JSON.stringify(p),before);
   }
 });
+
+import {scanViaHoles,inspectDraftViaHoles,formatViaHoles} from "../site/copper-clearance.js";
+test("through-via hole checks are physical, bounded, and independent of net and layer",()=>{
+  const a={id:"T1:V1",x:0,y:0,drill:.2,diameter:.45,net:"A"};
+  const b={id:"T1:V2",x:.4,y:0,drill:.2,diameter:.45,net:"A"};
+  const c={id:"T2:V1",x:3,y:0,drill:.3,diameter:.6,net:"B"};
+  const vias=[a,b,c],before=JSON.stringify(vias);
+  const report=scanViaHoles(vias);
+  assert.equal(report.totalFindings,5);
+  assert.equal(report.viaCount,3);
+  assert.equal(report.complete,true);
+  assert.equal(report.orderReady,false);
+  assert.equal(report.findings.filter(f=>f.kind==="drill").length,2);
+  assert.equal(report.findings.filter(f=>f.kind==="annular").length,2);
+  assert.equal(report.findings.filter(f=>f.kind==="hole-gap").length,1);
+  assert.ok(Math.abs(report.findings.find(f=>f.kind==="hole-gap").actualMm-.2)<1e-9);
+  assert.equal(scanViaHoles([c]).totalFindings,0);
+  assert.equal(scanViaHoles([c,{...c,id:"V2",x:3.55}]).totalFindings,0);
+  assert.equal(scanViaHoles([c,{...c,id:"V2",x:3.3}],{minGap:0}).totalFindings,1);
+  assert.equal(scanViaHoles([c,{...c,id:"V2",x:3}],{minGap:0}).totalFindings,1);
+  assert.equal(scanViaHoles([c,{...c,id:"V2",x:3.3,y:1}]).totalFindings,0);
+  assert.equal(scanViaHoles(vias,{maxFindings:1}).findings.length,1);
+  assert.equal(scanViaHoles(vias,{maxFindings:1}).totalFindings,5);
+  assert.equal(scanViaHoles(vias,{maxItems:2}).complete,false);
+  assert.equal(scanViaHoles(vias,{maxComparisons:0}).complete,false);
+  assert.throws(()=>scanViaHoles([{...a,drill:NaN}]),/Invalid through-via/);
+  assert.throws(()=>scanViaHoles([{...a,diameter:.1}]),/Invalid through-via/);
+  assert.throws(()=>scanViaHoles(vias,{minGap:-1}),/Invalid reference via rule/);
+  assert.throws(()=>scanViaHoles(vias,{maxItems:NaN}),/Invalid via scan limit/);
+  assert.equal(JSON.stringify(vias),before);
+});
+test("RR/RC through-via holes counted once per physical waypoint on both stacks",()=>{
+  for(const schemaVersion of [1,2])for(const lcsc of ["C17414","C14663"]){
+    const explicit=schemaVersion===2;
+    const pads=[{pin:"1",x:0,y:0,shape:"rect",width:1,height:.4,rotation:0},{pin:"2",x:1,y:0,shape:"circle",radius:.2,rotation:0}];
+    const fp={parts:{C17414:{pads},[lcsc]:{pads}}};
+    const p={schemaVersion,board:{width:10,height:8,...(explicit?{copperLayerCount:4}:{})},components:[{ref:"R1",lcsc:"C17414",pcb:{x:-3,y:0,rotation:0}},{ref:"X1",lcsc,pcb:{x:3,y:0,rotation:0}}],nets:[{name:"N",pins:[{ref:"R1",pin:"1"},{ref:"X1",pin:"1"}]}],routes:[{id:"T1",net:"N",width:.2,from:{ref:"R1",pin:"1"},to:{ref:"X1",pin:"1"},waypoints:[{x:0,y:0,via:{diameter:.45,drill:.2,...(explicit?{toLayer:"inner1"}:{})}},{x:.4,y:0,via:{diameter:.45,drill:.2,...(explicit?{toLayer:"top"}:{})}}]}]};
+    const before=JSON.stringify(p),opts={allowBottom:explicit};
+    const report=inspectDraftViaHoles(p,fp,opts);
+    assert.equal(report.viaCount,2);
+    assert.equal(report.totalFindings,5);
+    assert.equal(report.complete,true);
+    assert.match(formatViaHoles(report),/穴間隔不足/);
+    assert.equal(inspectDraftViaHoles(p,{parts:{}},opts).complete,false);
+    assert.match(formatViaHoles(inspectDraftViaHoles(p,{parts:{}},opts)),/検査未完了/);
+    assert.equal(inspectDraftViaHoles({...p,routes:[]},fp,opts).viaCount,0);
+    assert.equal(JSON.stringify(p),before);
+  }
+});
