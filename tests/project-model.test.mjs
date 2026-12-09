@@ -1350,3 +1350,36 @@ test("JLC selected reference via values are radial and not approval",()=>{
   assert.equal(scanViaHoles([a,b],jlcViaReference).orderReady,false);
   assert.equal(scanViaHoles([a,b]).totalFindings,5);
 });
+
+import {inspectDraftTrackWidths,formatTrackWidths} from "../site/copper-clearance.js";
+
+test("manual route width reference is independent of layer, geometry and saved design",()=>{
+  for(const schemaVersion of [1,2])for(const lcsc of ["C17414","C14663"]){
+    const p={schemaVersion,board:{width:20,height:15,...(schemaVersion===2?{copperLayerCount:4}:{})},components:[{ref:"R1",lcsc:"C17414"},{ref:"X1",lcsc}],routes:[
+      {id:"T1",net:"N",width:.15,layer:"top",waypoints:[{x:0,y:0,via:{diameter:.6,drill:.3}}]},
+      {id:"T2",net:"M",width:.2,layer:schemaVersion===2?"bottom":"top"},
+      {id:"T3",net:"N",width:.25}]};
+    const before=JSON.stringify(p),scan=opts=>inspectDraftTrackWidths(p,opts);
+    const report=scan();
+    assert.equal(report.routeCount,3);
+    assert.equal(report.checkedRoutes,3);
+    assert.equal(report.totalFindings,1);
+    assert.equal(report.findings[0].id,"T1");
+    assert.equal(report.complete,true);
+    assert.equal(report.orderReady,false);
+    assert.match(formatTrackWidths(report),/T1 \(N\): 配線幅不足 0.150 mm/);
+    assert.equal(scan({minWidth:.15}).totalFindings,0);
+    assert.equal(scan({minWidth:.25}).totalFindings,2);
+    assert.equal(scan({minWidth:0}).totalFindings,0);
+    assert.equal(scan({minWidth:.3,maxFindings:1}).totalFindings,3);
+    assert.equal(scan({minWidth:.3,maxFindings:1}).findings.length,1);
+    assert.equal(scan({maxRoutes:2}).complete,false);
+    assert.match(formatTrackWidths(scan({maxRoutes:2})),/検査未完了/);
+    for(const minWidth of [NaN,-1,5.1])assert.throws(()=>scan({minWidth}),/Invalid reference track width/);
+    const bad=inspectDraftTrackWidths({...p,routes:[...p.routes,{id:"T4",width:NaN}]});
+    assert.equal(bad.complete,false);
+    assert.equal(bad.unavailable,1);
+    assert.equal(inspectDraftTrackWidths({...p,routes:[]}).totalFindings,0);
+    assert.equal(JSON.stringify(p),before);
+  }
+});
