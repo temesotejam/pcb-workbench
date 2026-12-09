@@ -88,3 +88,65 @@ class ProbeCopperPlotTest(unittest.TestCase):
             drill.write_text("invalid", encoding="ascii")
             with self.assertRaises(ValueError):
                 audit_probe_drills([drill], [])
+
+
+    def test_mask_paste_review_plot_modes(self):
+        import json
+        from unittest.mock import patch
+        from scripts.probe_copper_plot import plot_review
+
+        spec = {
+            "F.Cu": ("board-F_Cu.gtl", "Copper,L1,Top"),
+            "B.Cu": ("board-B_Cu.gbl", "Copper,L2,Bot"),
+            "Edge.Cuts": ("board-Edge_Cuts.gm1", "Profile,NP"),
+            "F.Mask": ("board-F_Mask.gts", "Soldermask,Top"),
+            "B.Mask": ("board-B_Mask.gbs", "Soldermask,Bot"),
+            "F.Paste": ("board-F_Paste.gtp", "Paste,Top"),
+        }
+        for mode in (False, True):
+            for omit in (None, "F.Paste" if mode else "F.Cu"):
+                with self.subTest(mode=mode, omit=omit), TemporaryDirectory() as d:
+                    root = Path(d)
+                    source = root / "0-0"
+                    source.mkdir()
+                    (source / "board.kicad_pcb").write_text("fixture", encoding="ascii")
+                    (source / "drc.json").write_text("{}", encoding="ascii")
+                    (source / "parity.json").write_text(
+                        json.dumps({"vias": 0, "expectedViaDrills": []}), encoding="ascii")
+                    layouts = [{"rotations": [0, 0], "blockingFindings": 0}]
+
+                    def export(command, **kwargs):
+                        self.assertTrue(kwargs["check"])
+                        if command[3] == "gerbers":
+                            requested = command[command.index("--layers") + 1].split(",")
+                            self.assertEqual(set(requested), set(spec) if mode else
+                                             {"F.Cu", "B.Cu", "Edge.Cuts"})
+                            out = Path(command[command.index("-o") + 1])
+                            for layer in requested:
+                                if layer != omit:
+                                    filename, function = spec[layer]
+                                    (out / filename).write_text(
+                                        "%TF.FileFunction," + function + "*%\nM02*\n", encoding="ascii")
+                        else:
+                            self.assertEqual(command[3], "drill")
+
+                    dest = root / ("MASK-PASTE-REVIEW-NOT-FOR-ORDER" if mode else
+                                   "COPPER-REVIEW-NOT-FOR-ORDER")
+                    with patch("scripts.probe_copper_plot.subprocess.run", side_effect=export) as run:
+                        with self.assertRaisesRegex(ValueError, "Blocking"):
+                            plot_review(root, [{"blockingFindings": 1}], mask_paste=mode)
+                        run.assert_not_called()
+                        if omit:
+                            with self.assertRaisesRegex(ValueError, "Incomplete"):
+                                plot_review(root, layouts, mask_paste=mode)
+                            self.assertFalse(dest.exists())
+                        else:
+                            result = plot_review(root, layouts, mask_paste=mode)
+                            self.assertFalse(result["orderReady"])
+                            self.assertFalse(result["assemblyVerified"])
+                            self.assertEqual(len(result["layouts"][0]["layers"]), 6 if mode else 3)
+                            self.assertEqual(result["layouts"][0]["drillParity"]["platedViaHoles"], 0)
+                            self.assertTrue((dest / "DO_NOT_ORDER.txt").is_file())
+                            self.assertEqual(json.loads((dest / "manifest.json").read_text()), result)
+                            with self.assertRaisesRegex(ValueError, "existing"):
+                                plot_review(root, layouts, mask_paste=mode)
