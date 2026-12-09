@@ -169,19 +169,21 @@ export function auditImportedKicadAssemblyLayers(pcbText,json,placements,expecte
         const smtIds=new Set(json.filter(e=>e.type==="pcb_smtpad"&&e.pcb_component_id===body.pcb_component_id).map(e=>e.pcb_smtpad_id).filter(Boolean));
         const expected=json.filter(e=>e.type==="pcb_solder_paste"&&(e.pcb_component_id===body.pcb_component_id||smtIds.has(e.pcb_smtpad_id)));
         if(expected.some(e=>e.layer!=="top"||![e.x,e.y].every(Number.isFinite)))throw Error("Unsupported rendered paste center or layer");
-        const maskPins=[],missingMaskPins=[],paste=[];
+        const maskPins=[],missingMaskPins=[],mask=[],paste=[];
         for(const pad of children(fp,"pad")){
           const pin=atom(pad[1]),layers=one(children(pad,"layers"),"layers").slice(1).map(atom);
           if(pin){
             if(layers.includes("F.Mask"))maskPins.push(pin);else missingMaskPins.push(pin);
           }
-          if(!layers.includes("F.Paste"))continue;
+          if(!layers.includes("F.Paste")&&!layers.includes("F.Mask"))continue;
           const loc=at(pad),size=one(children(pad,"size"),"paste size"),shape=atom(pad[3]);
           if(size.length!==3||!["rect","roundrect","oval","circle"].includes(shape))throw Error("Unsupported serialized paste shape");
           const width=num(size[1]),height=num(size[2]);
           if(!pos(width)||!pos(height))throw Error("Nonpositive serialized paste size");
-          paste.push({pin:pin||null,shape,width,height,rotation:loc.angle,
-            x:origin.x+c*loc.x+s*loc.y-100,y:100-origin.y+s*loc.x-c*loc.y});
+          const geometry={pin:pin||null,shape,width,height,rotation:loc.angle,
+            x:origin.x+c*loc.x+s*loc.y-100,y:100-origin.y+s*loc.x-c*loc.y};
+          if(layers.includes("F.Mask"))mask.push(geometry);
+          if(layers.includes("F.Paste"))paste.push(geometry);
         }
         const unused=[...expected];let matched=0;
         for(const p of paste){
@@ -192,7 +194,7 @@ export function auditImportedKicadAssemblyLayers(pcbText,json,placements,expecte
         if(unused.length)issues.push({ref,reason:"Unserialized rendered paste centers",count:unused.length});
         if(!expected.length)issues.push({ref,reason:"No independent rendered paste centers"});
         if(missingMaskPins.length)issues.push({ref,reason:"Numbered pads without F.Mask",pins:missingMaskPins});
-        components.push({ref,maskPins,missingMaskPins,paste,expectedPasteCenters:expected.length,matchedPasteCenters:matched,rectangularCoverage:rectangularPasteCoverage(placement,expectedPads,paste)});
+        components.push({ref,maskPins,missingMaskPins,mask,paste,expectedPasteCenters:expected.length,matchedPasteCenters:matched,rectangularCoverage:rectangularPasteCoverage(placement,expectedPads,paste)});
       }catch(e){issues.push({ref,reason:String(e.message??e)});}
     }
   }catch(e){issues.push({ref:"board",reason:String(e.message??e)});}
