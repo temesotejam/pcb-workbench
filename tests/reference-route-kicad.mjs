@@ -112,7 +112,7 @@ try{
       const plan=invoke("bun",["run","scripts/workspace-reference-route.mjs",cp,wp,fpp]);
       assert.equal(plan.planned,4);
       assert.equal(plan.paths.length,6);
-      assert.ok(plan.paths.every(p=>!p.vias.length));
+      assert.ok(plan.paths.every(p=>p.vias.length%2===0&&p.segments[0].layer==="top"&&p.segments.at(-1).layer==="top"));
       writeFileSync(rp,JSON.stringify(plan));
       const detached=invoke("node",["scripts/workspace-reference-drc.mjs",cp,wp,rp,fpp]);
       const adopted=await adoptWorkspaceRoutePlan(full,doc,plan,webcrypto,fp,importReviewedPart);
@@ -122,10 +122,11 @@ try{
       writeFileSync(wp,JSON.stringify(adopted));
       const saved=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace",cp,wp,fpp]);
       assert.equal(saved.boardSha256,detached.boardSha256);
+      assert.equal(saved.vias,plan.paths.reduce((sum,p)=>sum+p.vias.length,0));
       assert.equal(saved.drc.unconnected_items.length,0,JSON.stringify(saved.drc.unconnected_items));
       assert.deepEqual(saved.drc.violations.filter(v=>physical.has(v.type)),[]);
       assert.equal(saved.orderReady,false);
-      console.log(JSON.stringify({schmittFunctionalTopology:true,rotation,routes:saved.routes,findings:saved.findings,orderReady:saved.orderReady}));
+      console.log(JSON.stringify({schmittFunctionalTopology:true,rotation,routes:saved.routes,vias:saved.vias,findings:saved.findings,orderReady:saved.orderReady}));
     }
   }
   for(const scenario of ["local","mixed","multi"]){
