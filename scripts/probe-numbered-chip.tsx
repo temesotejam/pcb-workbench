@@ -1,6 +1,7 @@
 import { Circuit } from "tscircuit"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { createHash } from "node:crypto"
 import { CircuitJsonToKicadPcbConverter, CircuitJsonToKicadProConverter } from "circuit-json-to-kicad"
 import { injectManualRoutes, verifyKicadManualSegments } from "./manual-route-export.js"
 import { auditImportedKicadOutlines, auditImportedKicadAssemblyLayers, requireCompleteCopperOutline, routedProbeCopper } from "./imported-kicad-outlines.js"
@@ -103,6 +104,8 @@ export async function probeNumberedChip(lcsc:string,{route=false,routedExportDir
           if(!Array.isArray(classes)||classes.length!==1||classes[0].name!=="Default"||classes[0].clearance!==.22)throw Error("Unexpected routed probe KiCad clearance")
           const dir=join(routedExportDir,rotations.join("-"));await mkdir(dir)
           routedSerialization={...parity,pins:blocks.pins,outlines,clearanceMm:.22,
+            boardSha256:createHash("sha256").update(pcbText,"utf8").digest("hex"),
+            assemblyLayers:auditImportedKicadAssemblyLayers(pcbText,compiled,placements,expected),
             expectedViaDrills:copper.flatMap(c=>c.vias.map(({x,y,drill})=>({x,y,drill}))),orderReady:false}
           await writeFile(join(dir,"board.kicad_pcb"),pcbText)
           await writeFile(join(dir,"board.kicad_pro"),proText)
