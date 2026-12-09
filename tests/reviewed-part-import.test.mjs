@@ -349,7 +349,7 @@ test("terminal contact bounds are conservative under offset and rounded copper",
   assert.equal(JSON.stringify([land,preview,ref]),before);
 });
 
-import {planReferenceRoutes,referenceTreeEdges} from "../scripts/reference-route-plan.js";
+import {planReferenceRoutes,referenceTreeEdges,planReferenceTreeBatch} from "../scripts/reference-route-plan.js";
 import {inspectReferenceRoutePlan,referenceRevision,adoptRegisteredRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan} from "../site/reference-route-preview.js";
 import {createHash,webcrypto} from "node:crypto";
 test("reference-only autorouter plans detached copper on local workspace geometry",async()=>{
@@ -870,4 +870,41 @@ test("retained unused registered opt-in does not block a passive-only review or 
   assert.equal(review.routes,1);
   assert.doesNotMatch(review.source,/U1/);
   assert.equal(JSON.stringify([catalog,doc,fp]),before);
+});
+
+
+test("reference tree retries a failed net from original copper and preserves report order",()=>{
+  const position=(x,y=0)=>({x,y,rotation:0});
+  const pin=i=>({ref:"R"+i,pin:"1"});
+  const project={schemaVersion:1,name:"Tree retry",board:{width:40,height:30},
+    components:Array.from({length:5},(_,i)=>({ref:"R"+(i+1),lcsc:"C17414",pcb:position(i*4-8),schematic:position(i*4-8)})),
+    nets:[{name:"A",pins:[pin(1),pin(2),pin(3)]},{name:"B",pins:[pin(4),pin(5)]}]};
+  const footprints={parts:{C17414:{pads:[{pin:"1",x:0,y:0,shape:"rect",width:1,height:1,rotation:0}]}}};
+  const points=new Map(project.components.map(c=>[c.ref+":1",{x:c.pcb.x,y:c.pcb.y,layer:"top"}]));
+  const input={connections:project.nets.map(n=>({name:n.name,pointsToConnect:n.pins.map(p=>points.get(p.ref+":"+p.pin))})),
+    obstacles:[],experimentalFastPaths:true};
+  const before=JSON.stringify([project,input,footprints]),calls=[];
+  const paths=planReferenceTreeBatch(project,input,points,footprints,null,(request,solver,deadline)=>{
+    const {name}=request.connections[0];
+    const prior=[...new Set(request.obstacles.flatMap(o=>o.connectedTo))];
+    calls.push({name,prior,deadline});
+    if(name==="B"&&prior.includes("A"))throw Error("Obstacle router: solver failed: synthetic blocked net");
+    return {width:.2,waypoints:[]};
+  });
+  assert.deepEqual(calls.map(({name,prior})=>[name,prior]),[["A",[]],["A",["A"]],["B",["A"]],["B",[]],["A",["B"]],["A",["B","A"]]]);
+  assert.deepEqual(paths.map(p=>p.net),["A","A","B"]);
+  assert.ok(paths.every(p=>p.segments.length===1&&p.vias.length===0));
+  assert.ok(calls.every(c=>Number.isFinite(c.deadline)));
+  assert.equal(JSON.stringify([project,input,footprints]),before);
+  let count=0;
+  assert.throws(()=>planReferenceTreeBatch(project,input,points,footprints,null,()=>{
+    count++;throw Error("invalid terminal identity");
+  }),/invalid terminal identity/);
+  assert.equal(count,1);
+  count=0;
+  assert.throws(()=>planReferenceTreeBatch(project,input,points,footprints,null,()=>{
+    count++;throw Error("Obstacle router: solver failed: impossible");
+  }),/routing orders failed/);
+  assert.equal(count,2);
+  assert.equal(JSON.stringify([project,input,footprints]),before);
 });
