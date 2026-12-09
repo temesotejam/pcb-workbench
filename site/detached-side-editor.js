@@ -205,10 +205,11 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
   $("clearance").oninput=()=>{$("clearance-status").textContent="未確認"};
   $("clearance-edge").onchange=()=>{$("clearance-status").textContent="未確認"};
   $("clearance-holes").onchange=()=>{$("clearance-status").textContent="未確認"};
+  for(const key of ["drill","annular","gap"])$("via-"+key).oninput=()=>{$("clearance-status").textContent="未確認"};
   $("check-clearance").onclick=()=>{
     const status=$("clearance-status");
     try{status.textContent=formatSideClearance(inspectDraftClearance(project,footprints,$("clearance").valueAsNumber,{allowBottom:true,includeBoardEdge:$("clearance-edge").checked,padPinsByRef:new Map(project.components.map(c=>[c.ref,designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc))?.pins]))}));
-      if($("clearance-holes").checked)status.textContent+="\n"+formatViaHoles(inspectDraftViaHoles(project,footprints,{allowBottom:true}));}
+      if($("clearance-holes").checked)status.textContent+="\n"+formatViaHoles(inspectDraftViaHoles(project,footprints,{allowBottom:true,minDrill:$("via-drill").valueAsNumber,minAnnular:$("via-annular").valueAsNumber,minGap:$("via-gap").valueAsNumber}));}
     catch(e){status.textContent="検査不可: "+e.message}
   };
   $("undo").onclick=()=>act(()=>restoreHistory("undo"));

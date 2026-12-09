@@ -1308,3 +1308,24 @@ test("RR/RC through-via holes counted once per physical waypoint on both stacks"
     assert.equal(JSON.stringify(p),before);
   }
 });
+
+
+test("custom reference via rules are independent and do not modify the project",()=>{
+  for(const schemaVersion of [1,2])for(const lcsc of ["C17414","C14663"]){
+    const explicit=schemaVersion===2;
+    const pads=[{pin:"1",x:0,y:0,shape:"rect",width:1,height:.4,rotation:0},{pin:"2",x:1,y:0,shape:"circle",radius:.2,rotation:0}];
+    const fp={parts:{C17414:{pads},[lcsc]:{pads}}};
+    const p={schemaVersion,board:{width:10,height:8,...(explicit?{copperLayerCount:4}:{})},components:[{ref:"R1",lcsc:"C17414",pcb:{x:-3,y:0,rotation:0}},{ref:"X1",lcsc,pcb:{x:3,y:0,rotation:0}}],nets:[{name:"N",pins:[{ref:"R1",pin:"1"},{ref:"X1",pin:"1"}]}],routes:[{id:"T1",net:"N",width:.2,from:{ref:"R1",pin:"1"},to:{ref:"X1",pin:"1"},waypoints:[{x:0,y:0,via:{diameter:.8,drill:.4,...(explicit?{toLayer:"inner1"}:{})}},{x:1,y:0,via:{diameter:.8,drill:.4,...(explicit?{toLayer:"top"}:{})}}]}]};
+    const before=JSON.stringify(p),scan=rules=>inspectDraftViaHoles(p,fp,{allowBottom:explicit,...rules});
+    assert.equal(scan({}).totalFindings,0);
+    assert.deepEqual(scan({minDrill:.5}).findings.map(f=>f.kind),["drill","drill"]);
+    assert.deepEqual(scan({minAnnular:.25}).findings.map(f=>f.kind),["annular","annular"]);
+    assert.deepEqual(scan({minGap:.7}).findings.map(f=>f.kind),["hole-gap"]);
+    assert.equal(scan({minDrill:.5,minAnnular:.25,minGap:.7}).totalFindings,5);
+    assert.equal(scan({minDrill:.4,minAnnular:.2,minGap:.6}).totalFindings,0);
+    assert.match(formatViaHoles(scan({minDrill:.5,minAnnular:.25,minGap:.7})),/0.5 \/ 環幅 0.25 \/ 穴間隔 0.7/);
+    for(const key of ["minDrill","minAnnular","minGap"])for(const value of [NaN,-.1,5.1])assert.throws(()=>scan({[key]:value}),/Invalid reference via rule/);
+    assert.equal(scan({minDrill:0,minAnnular:0,minGap:0}).orderReady,false);
+    assert.equal(JSON.stringify(p),before);
+  }
+});
