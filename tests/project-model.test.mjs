@@ -1302,6 +1302,12 @@ test("RR/RC through-via holes counted once per physical waypoint on both stacks"
     assert.equal(report.totalFindings,5);
     assert.equal(report.complete,true);
     assert.match(formatViaHoles(report),/穴間隔不足/);
+    const jlc=inspectDraftViaHoles(p,fp,{...opts,...jlcViaReference});
+    assert.equal(jlc.viaCount,2);
+    assert.equal(jlc.totalFindings,0);
+    assert.equal(jlc.complete,true);
+    assert.equal(jlc.orderReady,false);
+    assert.match(formatViaHoles(jlc),/最小穴径 0.2 \/ 環幅 0.075 \/ 穴間隔 0.2/);
     assert.equal(inspectDraftViaHoles(p,{parts:{}},opts).complete,false);
     assert.match(formatViaHoles(inspectDraftViaHoles(p,{parts:{}},opts)),/検査未完了/);
     assert.equal(inspectDraftViaHoles({...p,routes:[]},fp,opts).viaCount,0);
@@ -1330,7 +1336,7 @@ test("custom reference via rules are independent and do not modify the project",
   }
 });
 
- test("JLC selected reference via values are radial and not approval",()=>{
+test("JLC selected reference via values are radial and not approval",()=>{
   assert.deepEqual(jlcViaReference,{minDrill:.2,minAnnular:.075,minGap:.2});
   assert.ok(Object.isFrozen(jlcViaReference));
   const fields=Object.fromEntries(Object.keys(jlcViaReference).map(key=>[key,{value:"5"}]));
