@@ -63,6 +63,29 @@ export function enableRegisteredDraft(base,project,evidence,baseFootprints,id){
   return [...evidence,{candidate,editableDraft:true,registeredDraft:true,preview:JSON.parse(JSON.stringify(preview))}];
 }
 
+// Read-only picker: the same eligibility and exact geometry checks used by
+// explicit enablement decide whether a placed registered part can be selected.
+// Never mutate the current workspace or grant a capability from a UI label.
+export function registeredDraftChoices(base,project,evidence,baseFootprints){
+  const refs=new Map();
+  for(const c of project.components){
+    if(!refs.has(c.lcsc))refs.set(c.lcsc,[]);
+    refs.get(c.lcsc).push(c.ref);
+  }
+  const choices=[];
+  for(const part of base.parts){
+    if(!refs.has(part.lcsc)||!designPartSpec(part)?.designOnly||canDraftRoute(part))continue;
+    const active=evidence.some(e=>e.registeredDraft===true&&e.candidate.lcsc===part.lcsc);
+    let status=active?"active":"available",reason=null;
+    if(!active){
+      try{enableRegisteredDraft(base,project,evidence,baseFootprints,part.lcsc)}
+      catch(err){status="blocked";reason=err.message}
+    }
+    choices.push({lcsc:part.lcsc,manufacturerPart:part.manufacturerPart,refs:refs.get(part.lcsc),status,reason});
+  }
+  return choices;
+}
+
 // Revoke only the registered preview opt-in. Never delete copper implicitly.
 export function disableRegisteredDraft(project,evidence,id){
   const item=evidence.find(e=>e.candidate.lcsc===id&&e.registeredDraft===true);

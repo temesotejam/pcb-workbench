@@ -852,9 +852,16 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(page.locator("#reference-plan-rules-export")).to_be_disabled()
                 # Explicitly enable and save real published rounded-pad geometry.
                 page.get_by_text("登録済み参考パッドで仮配線を編集（実験用）", exact=True).click()
-                page.locator("#registered-draft-id").fill("C5423")
+                picker = page.locator("#registered-draft-choices")
+                expect(picker).to_contain_text("参考形状あり・許可待ち")
+                page.locator("#registered-draft-consent").check()
+                picker.get_by_role("button", name="C5423 を選択").click()
+                expect(page.locator("#registered-draft-id")).to_have_value("C5423")
+                expect(page.locator("#registered-draft-consent")).not_to_be_checked()
+                assert saved() == original
                 page.locator("#registered-draft-consent").check()
                 page.locator("#registered-draft-form button").click()
+                expect(picker).to_contain_text("許可中（製造不可）")
                 expect(page.locator("#registered-draft-status")).to_contain_text("仮配線編集可")
                 expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
                 page.locator("#route-from").select_option("U1:"+right["pin"])
