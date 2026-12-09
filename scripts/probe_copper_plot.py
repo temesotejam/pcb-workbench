@@ -139,9 +139,10 @@ def audit_probe_drills(paths, vias):
     return audit_manual_via_drills(paths, vias)
 
 
-def plot_review(root, layouts):
+def plot_review(root, layouts, *, mask_paste=False):
     """Run only after all independent DRC reports have passed the existing gate."""
-    dest = root / "COPPER-REVIEW-NOT-FOR-ORDER"
+    dest = root / ("MASK-PASTE-REVIEW-NOT-FOR-ORDER" if mask_paste else "COPPER-REVIEW-NOT-FOR-ORDER")
+    plot_layers = "F.Cu,B.Cu,Edge.Cuts" + (",F.Mask,B.Mask,F.Paste" if mask_paste else "")
     if dest.exists():
         raise ValueError("Refusing existing review plots")
     if not layouts or any(x["blockingFindings"] for x in layouts):
@@ -159,14 +160,14 @@ def plot_review(root, layouts):
             before = sha(board)
             out = stage / name
             out.mkdir()
-            for args in (["gerbers", "--layers", "F.Cu,B.Cu,Edge.Cuts"],
+            for args in (["gerbers", "--layers", plot_layers],
                          ["drill", "--format", "excellon"]):
                 subprocess.run(["kicad-cli", "pcb", "export", *args,
                                 "-o", str(out) + "/", str(board)], check=True, timeout=120)
             paths = sorted(out.iterdir())
             if any(not p.is_file() or not p.stat().st_size for p in paths):
                 raise ValueError("Empty or unexpected plot output")
-            layers = audit_plot_files(paths)
+            layers = audit_plot_files(paths, mask_paste=mask_paste)
             drills = audit_probe_drills(paths, vias)
             if sha(board) != before:
                 raise ValueError("Source board changed during plotting")
@@ -175,10 +176,13 @@ def plot_review(root, layouts):
                             "drillParity": drills,
                             "files": {p.name: sha(p) for p in paths},
                             "orderReady": False})
-        manifest = {"scope": "PCB copper and outline plotting review only",
+        manifest = {"scope": ("PCB copper, outline, solder mask and top paste plotting review only"
+                              if mask_paste else "PCB copper and outline plotting review only"),
                     "layouts": reports, "assemblyVerified": False, "orderReady": False}
         (stage / "DO_NOT_ORDER.txt").write_text(
-            "REVIEW ONLY. No solder mask, paste, assembly BOM/CPL or ERC approval.\n",
+            ("REVIEW ONLY. Mask/paste layer identity only; no aperture geometry, stencil, "
+             "assembly BOM/CPL or ERC approval.\n" if mask_paste else
+             "REVIEW ONLY. No solder mask, paste, assembly BOM/CPL or ERC approval.\n"),
             encoding="utf-8")
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         stage.rename(dest)
