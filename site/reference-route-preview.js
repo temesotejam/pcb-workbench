@@ -20,7 +20,7 @@ export async function inspectReferenceRoutePlan(base,doc,report,cryptoProvider=g
   const required="catalogSha256,clearanceMm,edgeClearanceMm,format,geometryReviewed,independentDrc,orderReady,paths,planned,"+(mixed?"registeredFootprintsSha256,":"")+"requested,scope,units,version,workspaceSha256";
   if(!keys(report,required)||
      report.format!=="pcbwb-reference-route-plan"||![1,2].includes(report.version)||report.units!=="mm"||
-     report.scope!==(mixed?(registered?"untrusted-registered-preview-only":"untrusted-mixed-preview-only"):"untrusted-local-preview-only")||report.geometryReviewed!==false||
+     !(mixed?["untrusted-registered-preview-only","untrusted-mixed-preview-only"]:["untrusted-local-preview-only"]).includes(report.scope)||report.geometryReviewed!==false||
      report.independentDrc!==false||report.orderReady!==false||report.clearanceMm!==.22||report.edgeClearanceMm!==.5)
     fail("invalid report format or approval flags");
   const [catalogHash,workspaceHash]=await Promise.all([referenceRevision(base,cryptoProvider),referenceRevision(doc,cryptoProvider)]);
@@ -30,8 +30,11 @@ export async function inspectReferenceRoutePlan(base,doc,report,cryptoProvider=g
      p.components.length<2||p.components.length>16||p.nets.length<1||p.nets.length>8||
      p.nets.some(n=>n.pins.length<2||n.pins.length>8)||report.requested!==p.nets.length||report.planned!==p.nets.length||
      !Array.isArray(report.paths)||report.paths.length>16||report.paths.length!==p.nets.reduce((sum,n)=>sum+n.pins.length-1,0))fail("unsupported workspace or incomplete paths");
-  const {parts,registeredCount}=referenceRouteFootprints(base,p,registered?[]:doc.evidence,baseFootprints);
-  if(mixed!==(registeredCount>0)||registered&&!mixed)fail("scope does not match workspace");
+  const {parts,registeredCount,localCount}=referenceRouteFootprints(base,p,registered?[]:doc.evidence,baseFootprints);
+  // Scope reflects the pads actually used, not the presence of unused
+  // frozen snapshots in a portable workspace envelope.
+  const scope=registeredCount?(localCount?"untrusted-mixed-preview-only":"untrusted-registered-preview-only"):"untrusted-local-preview-only";
+  if(mixed!==(registeredCount>0)||registered&&!mixed||report.scope!==scope)fail("scope does not match workspace");
   if(mixed&&report.registeredFootprintsSha256!==await referenceRevision(baseFootprints,cryptoProvider))fail("registered footprint revision mismatch");
   const fits=(q,w)=>Number.isFinite(q.x)&&Number.isFinite(q.y)&&Math.abs(q.x)+w/2+.5<=p.board.width/2+1e-6&&Math.abs(q.y)+w/2+.5<=p.board.height/2+1e-6;
   const multi=p.nets.some(n=>n.pins.length>2);
