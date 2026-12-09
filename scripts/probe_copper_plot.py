@@ -112,7 +112,9 @@ def _audit_plot_functions(paths, expected, protel, incomplete_message):
 
 def validate_vias(parity):
     vias = parity["expectedViaDrills"]
-    if not isinstance(vias, list) or len(vias) != parity["vias"] or not vias:
+    count = parity["vias"]
+    if (type(count) is not int or count < 0 or
+            not isinstance(vias, list) or len(vias) != count):
         raise ValueError("Missing model via expectations")
     for v in vias:
         if (not isinstance(v, dict) or set(v) != {"x", "y", "drill"} or
@@ -120,6 +122,21 @@ def validate_vias(parity):
                 v["drill"] <= 0):
             raise ValueError("Invalid model via expectation")
     return vias
+
+
+def audit_probe_drills(paths, vias):
+    """Allow via-free SMD probes without weakening the positive drill audit.
+
+    Called only after successful independent KiCad drill export and the
+    serialized SMD/route parity gate. No drill output is explicit evidence,
+    not a claim about arbitrary PCB holes. Any emitted drill file must still
+    pass the strict combined Excellon parser, including zero expected hits.
+    """
+    files = [p for p in paths if p.suffix.lower() == ".drl"]
+    if not vias and not files:
+        return {"file": None, "platedViaHoles": 0, "resolutionMm": None,
+                "coordinateSystem": None, "noDrillFileEmitted": True}
+    return audit_manual_via_drills(paths, vias)
 
 
 def plot_review(root, layouts):
@@ -150,7 +167,7 @@ def plot_review(root, layouts):
             if any(not p.is_file() or not p.stat().st_size for p in paths):
                 raise ValueError("Empty or unexpected plot output")
             layers = audit_plot_files(paths)
-            drills = audit_manual_via_drills(paths, vias)
+            drills = audit_probe_drills(paths, vias)
             if sha(board) != before:
                 raise ValueError("Source board changed during plotting")
             reports.append({"rotations": result["rotations"], "boardSha256": before,
