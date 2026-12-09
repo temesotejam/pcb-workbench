@@ -1494,3 +1494,26 @@ test("C7836 evidence, logical editing and NC/push-pull advisory without route ad
     }
   }
 });
+
+import {registeredDraftChoices,enableRegisteredDraft} from "../site/draft-workspace.js";
+test("registered draft picker lists placed parts, uses the real enable gate and never grants routing",()=>{
+  const p={components:[{ref:"U1",lcsc:"C7836"},{ref:"U2",lcsc:"C7836"},{ref:"U3",lcsc:"C5423"},{ref:"R1",lcsc:"C17414"},{ref:"Q1",lcsc:"C65189"}]};
+  const makePads=n=>Array.from({length:n},(_,i)=>({pin:String(i+1),x:i,y:0,rotation:0,shape:"rect",width:1,height:.6}));
+  const preview=n=>({source:"exact LCSC footprint resolver",geometryReviewed:false,pads:[],previewPads:makePads(n)});
+  const fp={version:1,parts:{C7836:preview(5),C5423:preview(8)}};
+  const before=JSON.stringify([p,fp,catalog]);
+  const rows=registeredDraftChoices(catalog,p,[],fp);
+  assert.deepEqual(rows.map(x=>[x.lcsc,x.refs,x.status]),[["C5423",["U3"],"available"],["C7836",["U1","U2"],"available"]]);
+  assert.equal(rows.every(x=>x.reason===null),true);
+  assert.equal(canDraftRoute(catalog.parts.find(x=>x.lcsc==="C7836")),false);
+  assert.equal(JSON.stringify([p,fp,catalog]),before);
+  const evidence=enableRegisteredDraft(catalog,p,[],fp,"C7836");
+  assert.equal(registeredDraftChoices(catalog,p,evidence,fp).find(x=>x.lcsc==="C7836").status,"active");
+  assert.equal(registeredDraftChoices(catalog,p,[],null).every(x=>x.status==="blocked"),true);
+  const bad=structuredClone(fp);bad.parts.C7836.previewPads[1].pin="1";
+  const blocked=registeredDraftChoices(catalog,p,[],bad).find(x=>x.lcsc==="C7836");
+  assert.equal(blocked.status,"blocked");assert.match(blocked.reason,/Invalid reference-only/);
+  assert.equal(registeredDraftChoices(catalog,{components:[]},evidence,fp).length,0);
+  assert.equal(registeredDraftChoices(catalog,p,Array.from({length:16},()=>({candidate:{lcsc:"C999"}})),fp).every(x=>x.status==="blocked"),true);
+  assert.equal(JSON.stringify([p,fp,catalog]),before);
+});
