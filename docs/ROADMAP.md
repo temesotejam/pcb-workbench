@@ -1,3 +1,9 @@
+### Atomic registered draft opt-in for mixed-part boards (2026-12-10 JST)
+
+- PR #236 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48364980031), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48364979986), and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/48364979953); squash merged 9e72d92.
+- Candidate: explicitly opt in all currently available placed registered reference-only part IDs with one confirmation naming every ID; respect remaining 16-entry evidence capacity, reuse the single-part gate atomically, revalidate workspace revision and cross-tab storage before applying. Existing single-part opt-in remains. No partial grant on failed batch. Confirmation discloses autosave/history reset; no manufacturing authorization or catalog promotion.
+- 24 isolated V8 assertions from actual committed picker and batch Node test bodies with fetched catalog/model/geometry passed (ESM adapted; JSON clone adapter; synthetic pads). Editor syntax parsed with async module adaptation. Chromium regression covers cancelled and accepted confirmation with existing real LM358 geometry; full CI pending. Local Node available, git DNS unavailable, Bun absent. Next: CI, mixed IC/passive boards and hosted review/deployment. No orders or user designs.
+
 ### Placed registered draft part picker (2026-12-10 JST)
 
 - PR #235 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48352670228), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48352670700) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/48352670346); squash merged 42f4c04. Actual two-layout KiCad mask audit: 20 top rectangular flashes, zero bottom flashes, maximum center error 1.34e-13 mm, maximum dimension error 2.0e-7 mm, zero-expansion comparison at 0.001 mm tolerance; maskQualified/orderReady false.
