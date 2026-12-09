@@ -1260,7 +1260,7 @@ test("board edge opt-in checks actual placed RR and RC pad geometry",()=>{
   }
 });
 
-import {scanViaHoles,inspectDraftViaHoles,formatViaHoles} from "../site/copper-clearance.js";
+import {scanViaHoles,inspectDraftViaHoles,formatViaHoles,jlcViaReference,applyJlcViaReference} from "../site/copper-clearance.js";
 test("through-via hole checks are physical, bounded, and independent of net and layer",()=>{
   const a={id:"T1:V1",x:0,y:0,drill:.2,diameter:.45,net:"A"};
   const b={id:"T1:V2",x:.4,y:0,drill:.2,diameter:.45,net:"A"};
@@ -1302,6 +1302,12 @@ test("RR/RC through-via holes counted once per physical waypoint on both stacks"
     assert.equal(report.totalFindings,5);
     assert.equal(report.complete,true);
     assert.match(formatViaHoles(report),/穴間隔不足/);
+    const jlc=inspectDraftViaHoles(p,fp,{...opts,...jlcViaReference});
+    assert.equal(jlc.viaCount,2);
+    assert.equal(jlc.totalFindings,0);
+    assert.equal(jlc.complete,true);
+    assert.equal(jlc.orderReady,false);
+    assert.match(formatViaHoles(jlc),/最小穴径 0.2 \/ 環幅 0.075 \/ 穴間隔 0.2/);
     assert.equal(inspectDraftViaHoles(p,{parts:{}},opts).complete,false);
     assert.match(formatViaHoles(inspectDraftViaHoles(p,{parts:{}},opts)),/検査未完了/);
     assert.equal(inspectDraftViaHoles({...p,routes:[]},fp,opts).viaCount,0);
@@ -1328,4 +1334,19 @@ test("custom reference via rules are independent and do not modify the project",
     assert.equal(scan({minDrill:0,minAnnular:0,minGap:0}).orderReady,false);
     assert.equal(JSON.stringify(p),before);
   }
+});
+
+test("JLC selected reference via values are radial and not approval",()=>{
+  assert.deepEqual(jlcViaReference,{minDrill:.2,minAnnular:.075,minGap:.2});
+  assert.ok(Object.isFrozen(jlcViaReference));
+  const fields=Object.fromEntries(Object.keys(jlcViaReference).map(key=>[key,{value:"5"}]));
+  applyJlcViaReference(key=>fields[key]);
+  assert.deepEqual(Object.values(fields).map(f=>f.value),["0.2","0.075","0.2"]);
+  const a={id:"V1",x:0,y:0,drill:.2,diameter:.35};
+  const b={...a,id:"V2",x:.4};
+  assert.equal(scanViaHoles([a,b],jlcViaReference).totalFindings,0);
+  assert.equal(scanViaHoles([{...a,drill:.19,diameter:.33}],jlcViaReference).totalFindings,2);
+  assert.equal(scanViaHoles([a,{...b,x:.39}],jlcViaReference).totalFindings,1);
+  assert.equal(scanViaHoles([a,b],jlcViaReference).orderReady,false);
+  assert.equal(scanViaHoles([a,b]).totalFindings,5);
 });

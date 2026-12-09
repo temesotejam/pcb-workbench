@@ -118,6 +118,16 @@ export function formatSideClearance(result){
   return lines.join("\n");
 }
 
+// Selected rigid-PCB through-via figures, not a complete fabrication rule profile.
+// JLCPCB Capabilities / Drilling, checked 2026-12-09:
+// https://jlcpcb.com/capabilities/Capabilities
+// Preferred drill 0.2 mm and preferred diameter difference 0.15 mm;
+// radial annular width is half the difference. Via-hole gap 0.2 mm.
+export const jlcViaReference=Object.freeze({minDrill:.2,minAnnular:.075,minGap:.2});
+export function applyJlcViaReference(getField){
+  for(const [key,value] of Object.entries(jlcViaReference))getField(key).value=String(value);
+}
+
 // Reference checks for committed circular through-vias only, independent of net and layer.
 export function scanViaHoles(vias,{minDrill=.3,minAnnular=.15,minGap=.25,maxItems=5000,maxComparisons=150000,maxFindings=100}={}){
   if(![minDrill,minAnnular,minGap].every(n=>Number.isFinite(n)&&n>=0&&n<=5))throw Error("Invalid reference via rule");

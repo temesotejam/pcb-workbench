@@ -6,7 +6,7 @@ import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,
 import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
-import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles} from "./copper-clearance.js";
+import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision} from "./reference-route-preview.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc,referencePlanReviewBoard} from "./reference-drc-preview.js";
 import {assemblyReviewTables} from "./assembly-review.js";
@@ -232,6 +232,11 @@ $("draft-clearance-pads").onchange=renderClearance;
 $("draft-clearance-edge").onchange=renderClearance;
 $("draft-clearance-holes").onchange=renderClearance;
 for(const key of ["drill","annular","gap"])$("draft-via-"+key).oninput=renderClearance;
+$("draft-via-preset").onclick=()=>{
+  applyJlcViaReference(key=>$("draft-via-"+({minDrill:"drill",minAnnular:"annular",minGap:"gap"}[key])));
+  $("draft-clearance-holes").checked=true;
+  renderClearance();
+};
 function renderRoutes(){
   const selects=[$("route-from"),$("route-to")];
   for(const select of selects){
