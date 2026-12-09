@@ -148,3 +148,53 @@ export function routedProbeCopper(pcbText,project){
   const serialize=node=>Array.isArray(node)?"("+node.map(serialize).join(" ")+")":node;
   return {segments:children(board,"segment").map(serialize),vias:children(board,"via").map(serialize),pins:seen.size};
 }
+
+// Diagnostic inventory of actual serialized assembly layers. Match paste
+// centers against independent rendered Circuit JSON, not the copper centers.
+// Does NOT prove mask opening size, stencil geometry or manufacturer approval.
+export function auditImportedKicadAssemblyLayers(pcbText,json,placements,expectedPads){
+  const issues=[],components=[];
+  const report=()=>({components,issues,centerParityOnly:true,assemblyVerified:false,orderReady:false});
+  try{
+    requireCompleteCopperOutline(auditImportedKicadOutlines(pcbText,placements,expectedPads),"assembly diagnostic");
+    const board=parseKicadBoard(pcbText),fps=children(board,"footprint");
+    for(const placement of placements){
+      const ref=placement.name;
+      try{
+        const fp=one(fps.filter(f=>children(f,"property").some(p=>atom(p[1])==="Reference"&&atom(p[2])===ref)),"footprint");
+        const origin=at(fp),a=origin.angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+        const source=one(json.filter(e=>e.type==="source_component"&&e.name===ref),"source component");
+        const body=one(json.filter(e=>e.type==="pcb_component"&&e.source_component_id===source.source_component_id),"PCB component");
+        if(!body.pcb_component_id)throw Error("Missing PCB component identity");
+        const smtIds=new Set(json.filter(e=>e.type==="pcb_smtpad"&&e.pcb_component_id===body.pcb_component_id).map(e=>e.pcb_smtpad_id).filter(Boolean));
+        const expected=json.filter(e=>e.type==="pcb_solder_paste"&&(e.pcb_component_id===body.pcb_component_id||smtIds.has(e.pcb_smtpad_id)));
+        if(expected.some(e=>e.layer!=="top"||![e.x,e.y].every(Number.isFinite)))throw Error("Unsupported rendered paste center or layer");
+        const maskPins=[],missingMaskPins=[],paste=[];
+        for(const pad of children(fp,"pad")){
+          const pin=atom(pad[1]),layers=one(children(pad,"layers"),"layers").slice(1).map(atom);
+          if(pin){
+            if(layers.includes("F.Mask"))maskPins.push(pin);else missingMaskPins.push(pin);
+          }
+          if(!layers.includes("F.Paste"))continue;
+          const loc=at(pad),size=one(children(pad,"size"),"paste size"),shape=atom(pad[3]);
+          if(size.length!==3||!["rect","roundrect","oval","circle"].includes(shape))throw Error("Unsupported serialized paste shape");
+          const width=num(size[1]),height=num(size[2]);
+          if(!pos(width)||!pos(height))throw Error("Nonpositive serialized paste size");
+          paste.push({pin:pin||null,shape,width,height,rotation:loc.angle,
+            x:origin.x+c*loc.x+s*loc.y-100,y:100-origin.y+s*loc.x-c*loc.y});
+        }
+        const unused=[...expected];let matched=0;
+        for(const p of paste){
+          const candidates=unused.filter(e=>near(e.x,p.x)&&near(e.y,p.y));
+          if(candidates.length!==1)issues.push({ref,reason:"Missing or ambiguous rendered paste center"});
+          else{unused.splice(unused.indexOf(candidates[0]),1);matched++;}
+        }
+        if(unused.length)issues.push({ref,reason:"Unserialized rendered paste centers",count:unused.length});
+        if(!expected.length)issues.push({ref,reason:"No independent rendered paste centers"});
+        if(missingMaskPins.length)issues.push({ref,reason:"Numbered pads without F.Mask",pins:missingMaskPins});
+        components.push({ref,maskPins,missingMaskPins,paste,expectedPasteCenters:expected.length,matchedPasteCenters:matched});
+      }catch(e){issues.push({ref,reason:String(e.message??e)});}
+    }
+  }catch(e){issues.push({ref:"board",reason:String(e.message??e)});}
+  return report();
+}
