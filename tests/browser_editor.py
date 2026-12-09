@@ -1246,6 +1246,16 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             expect(via_status).to_contain_text("異ネット配線同士の参考間隔 0.16 mm")
             page.locator("#draft-track-spacing-enabled").uncheck()
             width_toggle.uncheck()
+            hole_copper = page.locator("#draft-hole-copper-enabled")
+            expect(hole_copper).not_to_be_checked()
+            hole_copper.check()
+            expect(via_status).to_contain_text("貫通ビア穴と異ネット銅箔の参考間隔 0.25 mm")
+            page.locator("#draft-hole-copper-gap").fill("0.5")
+            expect(via_status).to_contain_text("貫通ビア穴と異ネット銅箔の参考間隔 0.5 mm")
+            page.locator("#draft-hole-copper-gap").fill("")
+            expect(via_status).to_contain_text("Invalid reference hole-to-copper spacing")
+            hole_copper.uncheck()
+            expect(via_status).not_to_contain_text("貫通ビア穴と異ネット銅箔の参考間隔")
             assert saved() == project
             assert project["routes"][0]["waypoints"] == [
                 {"x": -2, "y": 2, "via": {"diameter": .8, "drill": .4}},
