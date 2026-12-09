@@ -714,6 +714,12 @@ def run():
             expect(page.locator('[data-pin-inspector="U1"] [data-inspection-pin="4"]')).to_contain_text("Pin 4 Y")
             expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(0)
             schmitt_project = saved()
+            page.get_by_text("部品の独立資料照合", exact=True).click()
+            page.locator("#part-audit-c7836").click()
+            expect(page.locator("#part-audit-results")).to_contain_text("C7836 / SN74LVC1G17DBVR / U1")
+            expect(page.locator("#part-audit-results")).to_contain_text("ピン一致: 5/5")
+            expect(page.locator("#part-audit-status")).to_contain_text("配線/製造承認ではありません")
+            assert saved() == schmitt_project
             page.reload()
             expect(page.locator('#schematic-view [data-ref="U1"] [data-pin]')).to_have_count(5)
             assert saved() == schmitt_project
