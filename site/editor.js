@@ -6,7 +6,7 @@ import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,
 import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
-import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths} from "./copper-clearance.js";
+import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths,jlcTrackReference} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision} from "./reference-route-preview.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc,referencePlanReviewBoard} from "./reference-drc-preview.js";
 import {assemblyReviewTables} from "./assembly-review.js";
@@ -216,11 +216,12 @@ function renderClearance(){
   try{
     const includePads=$("draft-clearance-pads").checked;
     const padPinsByRef=includePads?new Map(project.components.map(c=>[c.ref,designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc))?.pins])):null;
-    const report=inspectDraftClearance(project,footprints,$("draft-clearance").valueAsNumber,{padPinsByRef,includeBoardEdge:$("draft-clearance-edge").checked});
+    const report=inspectDraftClearance(project,footprints,$("draft-clearance").valueAsNumber,{padPinsByRef,includeBoardEdge:$("draft-clearance-edge").checked,trackClearance:$("draft-track-spacing-enabled").checked?$("draft-track-spacing").valueAsNumber:null});
     const lines=[report.complete?(includePads?"仮配線・SMDパッド検査: ":"仮配線同士の検査: ")+report.totalFindings+" 件":"検査未完了（"+(report.reason??"実パッド・配線形状が未取得")+"）: 検出済み "+report.totalFindings+" 件"];
     for(const f of report.findings)lines.push(f.a+" ["+f.netA+"] / "+f.b+" ["+f.netB+"] "+(f.layer==="top"?"F.Cu":"B.Cu")+" "+(f.kind==="board-edge"?"基板端間隔不足・越境":f.kind==="overlap"?"銅箔接触・重なり":"間隔不足")+" "+f.gapMm.toFixed(3)+" mm");
     if(report.totalFindings>report.findings.length)lines.push("表示は先頭 "+report.findings.length+" 件");
     for(const f of report.unavailable.slice(0,20))lines.push(f.id+": "+f.message);
+    if(report.trackClearance!==undefined)lines.unshift("異ネット配線同士の参考間隔 "+report.trackClearance+" mm（その他・基板端は従来値）");
     if($("draft-clearance-edge").checked)lines.unshift("矩形基板端も検査（選択した銅箔対象のみ）");
     if(project.zones?.length)lines.unshift("銅箔ゾーンは未充填・検査対象外です。");
     if($("draft-clearance-width").checked)lines.push(formatTrackWidths(inspectDraftTrackWidths(project,{minWidth:$("draft-min-track-width").valueAsNumber})));
@@ -234,6 +235,14 @@ $("draft-clearance-edge").onchange=renderClearance;
 $("draft-clearance-holes").onchange=renderClearance;
 $("draft-clearance-width").onchange=renderClearance;
 $("draft-min-track-width").oninput=renderClearance;
+$("draft-track-spacing-enabled").onchange=$("draft-track-spacing").oninput=renderClearance;
+$("draft-track-preset").onclick=()=>{
+  const rule=jlcTrackReference(2,Number($("draft-track-oz").value));
+  $("draft-min-track-width").value=String(rule.minWidth);
+  $("draft-track-spacing").value=String(rule.minSpacing);
+  $("draft-clearance-width").checked=$("draft-track-spacing-enabled").checked=true;
+  renderClearance();
+};
 for(const key of ["drill","annular","gap"])$("draft-via-"+key).oninput=renderClearance;
 $("draft-via-preset").onclick=()=>{
   applyJlcViaReference(key=>$("draft-via-"+({minDrill:"drill",minAnnular:"annular",minGap:"gap"}[key])));

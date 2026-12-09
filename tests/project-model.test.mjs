@@ -1383,3 +1383,29 @@ test("manual route width reference is independent of layer, geometry and saved d
     assert.equal(JSON.stringify(p),before);
   }
 });
+
+import {jlcTrackReference} from "../site/copper-clearance.js";
+
+test("JLC selected track values and scoped track spacing preserve other clearance rules",()=>{
+  for(const [layers,oz,mm] of [[2,1,.10],[2,2,.16],[2,2.5,.20],[2,3.5,.25],[2,4.5,.30],[4,1,.09],[4,2,.15]]){
+    assert.deepEqual(jlcTrackReference(layers,oz),{minWidth:mm,minSpacing:mm});
+  }
+  for(const [layers,oz] of [[4,2.5],[3,1],[2,"1"],[2,NaN]])assert.throws(()=>jlcTrackReference(layers,oz),/Unsupported/);
+  for(const copperLayerCount of [2,4])for(const layer of copperLayerCount===2?["top","bottom"]:["top","inner1","inner2","bottom"]){
+    const a={id:"T1",net:"N",layer,a:{x:0,y:0},b:{x:1,y:0},radius:.1,track:true};
+    const b={...a,id:"T2",net:"M",a:{x:0,y:.34},b:{x:1,y:.34}};
+    const items=[a,b],before=JSON.stringify(items);
+    const scan=(shapes,trackClearance)=>scanCopperClearance(shapes,.2,{copperLayerCount,trackClearance});
+    assert.equal(scan(items,null).totalFindings,1);
+    assert.equal(scan(items,.1).totalFindings,0);
+    assert.equal(scan(items,.15).findings[0].minimumMm,.15);
+    assert.equal(scan([a,{...b,track:false}],.1).totalFindings,1);
+    assert.equal(scan([a,{...b,net:"N"}],.3).totalFindings,0);
+    assert.equal(scan([a,{...b,a:{x:1.45,y:0},b:{x:2,y:0}}],.3).totalFindings,1);
+    assert.equal(scan([a,{...b,a:{x:0,y:.2},b:{x:1,y:.2}}],0).totalFindings,1);
+    assert.equal(scan(items,.1).orderReady,false);
+    assert.equal(JSON.stringify(items),before);
+    assert.equal(scanCopperClearance([a],.2,{copperLayerCount,trackClearance:.05,boardEdge:{width:2.5,height:2}}).findings[0].kind,"board-edge");
+    for(const value of [NaN,-1,5.1])assert.throws(()=>scan(items,value),/Invalid reference track spacing/);
+  }
+});

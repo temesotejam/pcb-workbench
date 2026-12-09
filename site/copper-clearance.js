@@ -3,8 +3,10 @@ import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
 
 // Advisory geometry only: capsule tracks, via disks and optionally exact SMD rectangles/disks.
 // Never replace independent KiCad ERC/DRC or infer pad connectivity.
-export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,maxItems=5000,maxFindings=100,copperLayerCount=2,boardEdge=null}={}){
+export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,maxItems=5000,maxFindings=100,copperLayerCount=2,boardEdge=null,trackClearance=null}={}){
   if(!Number.isFinite(clearance)||clearance<0||clearance>5)throw new Error("Invalid draft clearance");
+  if(trackClearance!==null&&(!Number.isFinite(trackClearance)||trackClearance<0||trackClearance>5))throw Error("Invalid reference track spacing");
+  const searchGap=Math.max(clearance,trackClearance??clearance);
   if(copperLayerCount!==2&&copperLayerCount!==4)throw new Error("Invalid draft copper stack");
   if(boardEdge!==null&&(!Number.isFinite(boardEdge.width)||!Number.isFinite(boardEdge.height)||boardEdge.width<=0||boardEdge.height<=0))throw Error("Invalid rectangular board dimensions");
   const layers=copperLayerCount===4?["top","inner1","inner2","bottom"]:["top","bottom"];
@@ -62,27 +64,28 @@ export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,ma
     const a=shapes[i];
     for(let j=i+1;j<shapes.length;j++){
       const b=shapes[j];
-      if(b.minX>a.maxX+clearance+eps)break;
+      if(b.minX>a.maxX+searchGap+eps)break;
       if(result.checkedPairs>=maxComparisons)return {...result,complete:false,reason:"comparison limit"};
       result.checkedPairs++;
-      if(a.layer!==b.layer||(!a.unassigned&&!b.unassigned&&a.net===b.net)||b.minY>a.maxY+clearance+eps||a.minY>b.maxY+clearance+eps)continue;
+      const minimum=trackClearance!==null&&a.track===true&&b.track===true?trackClearance:clearance;
+      if(a.layer!==b.layer||(!a.unassigned&&!b.unassigned&&a.net===b.net)||b.minY>a.maxY+minimum+eps||a.minY>b.maxY+minimum+eps)continue;
       const gap=gapBetween(a,b);
-      if(gap>eps&&gap+eps>=clearance)continue;
+      if(gap>eps&&gap+eps>=minimum)continue;
       result.totalFindings++;
-      if(result.findings.length<maxFindings)result.findings.push({a:a.id,b:b.id,netA:a.net,netB:b.net,layer:a.layer,gapMm:gap,kind:gap<=eps?"overlap":"clearance"});
+      if(result.findings.length<maxFindings)result.findings.push({a:a.id,b:b.id,netA:a.net,netB:b.net,layer:a.layer,gapMm:gap,kind:gap<=eps?"overlap":"clearance",...(trackClearance!==null?{minimumMm:minimum}:{})});
     }
   }
   return result;
 }
 
-export function inspectDraftClearance(project,footprints,clearance=.2,{allowBottom=false,padPinsByRef=null,includeBoardEdge=false}={}){
+export function inspectDraftClearance(project,footprints,clearance=.2,{allowBottom=false,padPinsByRef=null,includeBoardEdge=false,trackClearance=null}={}){
   const copperLayerCount=project.schemaVersion===2&&project.board?.copperLayerCount===4?4:2;
   const layers=copperLayerCount===4?["top","inner1","inner2","bottom"]:["top","bottom"];
   const items=[],unavailable=[];
   for(const route of project.routes??[]){
     let copper;
     try{copper=routeCopper(project,footprints,route,{allowBottom:allowBottom&&copperLayerCount===4})}catch(e){unavailable.push({id:route.id,message:e.message});continue}
-    for(const [i,s] of copper.segments.entries())items.push({id:route.id+":S"+(i+1),net:route.net,layer:s.layer,a:s.from,b:s.to,radius:s.width/2});
+    for(const [i,s] of copper.segments.entries())items.push({id:route.id+":S"+(i+1),net:route.net,layer:s.layer,a:s.from,b:s.to,radius:s.width/2,track:true});
     for(const [i,v] of copper.vias.entries())for(const layer of layers)items.push({id:route.id+":V"+(i+1),net:route.net,layer,a:v,b:v,radius:v.diameter/2});
     if(items.length>5000)break;
   }
@@ -105,13 +108,14 @@ export function inspectDraftClearance(project,footprints,clearance=.2,{allowBott
       if(items.length>5000)break;
     }
   }
-  const result=scanCopperClearance(items,clearance,{copperLayerCount,boardEdge:includeBoardEdge?project.board:null});
-  return {...result,complete:result.complete&&!unavailable.length,unavailable,scope:(padPinsByRef===null?"different-net manual track and via copper only; excludes pads":"manual track, via and exact SMD pad copper; includes unassigned pads")+(includeBoardEdge?"; includes rectangular board edge":"; excludes board edge")+"; excludes zones, other board rules, holes and connectivity"};
+  const result=scanCopperClearance(items,clearance,{copperLayerCount,boardEdge:includeBoardEdge?project.board:null,trackClearance});
+  return {...result,complete:result.complete&&!unavailable.length,unavailable,...(trackClearance!==null?{trackClearance}:{}),scope:(padPinsByRef===null?"different-net manual track and via copper only; excludes pads":"manual track, via and exact SMD pad copper; includes unassigned pads")+(includeBoardEdge?"; includes rectangular board edge":"; excludes board edge")+"; excludes zones, other board rules, holes and connectivity"};
 }
 
 // Bounded advisory: incomplete scans never read as a pass.
 export function formatSideClearance(result){
   const lines=[(result.complete?"確認完了":"検査未完了")+": "+result.totalFindings+" 件 / "+result.clearance+" mm"];
+  if(result.trackClearance!==undefined)lines.push("異ネット配線同士の参考間隔 "+result.trackClearance+" mm（その他・基板端は従来値）");
   for(const f of result.findings.slice(0,20))lines.push(f.layer+" "+f.a+" ("+f.netA+") / "+f.b+" ("+f.netB+"): "+(f.kind==="board-edge"?"基板端間隔不足・越境":f.kind==="overlap"?"銅箔接触・重なり":"クリアランス不足")+" "+f.gapMm.toFixed(3)+" mm");
   if(result.totalFindings>20)lines.push("他 "+(result.totalFindings-20)+" 件");
   if(!result.complete)lines.push("比較上限・形状未取得等: "+(result.reason??"")+" / 形状未取得 "+result.unavailable.length+" 件");
@@ -212,4 +216,14 @@ export function formatTrackWidths(report){
   if(report.totalFindings>20)lines.push("他 "+(report.totalFindings-20)+" 件");
   if(!report.complete)lines.push((report.reason??"配線幅未取得")+" / 未取得 "+report.unavailable+" 件");
   return lines.join("\n");
+}
+
+// Selected rigid-board track width/spacing values only; not a process qualification.
+// JLCPCB Capabilities / Traces, checked 2026-12-09.
+// https://jlcpcb.com/capabilities/Capabilities
+export function jlcTrackReference(copperLayerCount,oz){
+  const values=copperLayerCount===2?new Map([[1,.10],[2,.16],[2.5,.20],[3.5,.25],[4.5,.30]]):copperLayerCount===4?new Map([[1,.09],[2,.15]]):null;
+  if(!values?.has(oz))throw Error("Unsupported JLC reference layer/weight");
+  const mm=values.get(oz);
+  return {minWidth:mm,minSpacing:mm};
 }
