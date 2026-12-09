@@ -1353,6 +1353,24 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 {"id":"T2","net":"B","layer":"top","width":.25,
                  "from":{"ref":"R1","pin":"2"},"to":{"ref":"R2","pin":"1"},"waypoints":[]},
             ]
+            # Ordinary editor uses the same pad scanner on demand. Preserve the
+            # legacy track-only scope when unchecked and never change the design.
+            pad_overlap = json.loads(json.dumps(crossed))
+            pad_overlap["routes"] = []
+            pad_overlap["components"][1]["pcb"] = dict(pad_overlap["components"][0]["pcb"])
+            page.evaluate("([key, p]) => localStorage.setItem(key, JSON.stringify(p))", [KEY, pad_overlap])
+            page.reload()
+            expect(page.locator("#controls")).to_be_visible()
+            toggle = page.locator("#draft-clearance-pads")
+            expect(toggle).not_to_be_checked()
+            expect(page.locator("#copper-diagnostics")).to_contain_text("仮配線同士の検査: 0 件")
+            toggle.check()
+            expect(page.locator("#copper-diagnostics")).to_contain_text("仮配線・SMDパッド検査:")
+            expect(page.locator("#copper-diagnostics")).to_contain_text("pad:R1:")
+            expect(page.locator("#copper-diagnostics")).to_contain_text("銅箔接触・重なり")
+            assert saved() == pad_overlap
+            toggle.uncheck()
+            expect(page.locator("#copper-diagnostics")).to_contain_text("仮配線同士の検査: 0 件")
             page.evaluate("([key, p]) => localStorage.setItem(key, JSON.stringify(p))", [KEY, crossed])
             page.reload()
             expect(page.locator("#controls")).to_be_visible()
@@ -1822,7 +1840,11 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(side("status")).to_contain_text("4層に変換")
                 expect(side("clearance-status")).to_have_text("未確認")
                 side("check-clearance").click()
-                expect(side("clearance-status")).to_contain_text("確認完了: 0 件")
+                # The old track-only assertion missed an actual short: the first
+                # segment crosses R1's unassigned pin 2 on its way to the via.
+                expect(side("clearance-status")).to_contain_text("確認完了:")
+                expect(side("clearance-status")).to_contain_text("T1:S1 (N) / pad:R1:2 (未割当)")
+                expect(side("clearance-status")).to_contain_text("銅箔接触・重なり")
                 side("clearance").fill("0.3")
                 expect(side("clearance-status")).to_have_text("未確認")
                 side("check-clearance").click()
@@ -1836,6 +1858,23 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert migrated["schemaVersion"] == 2 and migrated["board"]["copperLayerCount"] == 4
                 assert migrated["components"] == legacy["components"] and migrated["nets"] == legacy["nets"]
                 assert [w["via"]["toLayer"] for w in migrated["routes"][0]["waypoints"]] == ["bottom","top"]
+                # Actual imported pads, including coincident unassigned pads, must be checked.
+                separated = json.loads(json.dumps(migrated))
+                separated["routes"] = []
+                side("file").set_input_files({"name":"separated.json","mimeType":"application/json","buffer":json.dumps(separated).encode()})
+                side("load").click()
+                side("check-clearance").click()
+                expect(side("clearance-status")).to_contain_text("確認完了: 0 件")
+                overlap = json.loads(json.dumps(separated))
+                overlap["components"][1]["pcb"] = dict(overlap["components"][0]["pcb"])
+                side("file").set_input_files({"name":"overlap.json","mimeType":"application/json","buffer":json.dumps(overlap).encode()})
+                side("load").click()
+                side("check-clearance").click()
+                expect(side("clearance-status")).to_contain_text("pad:")
+                expect(side("clearance-status")).to_contain_text("銅箔接触・重なり")
+                side("file").set_input_files({"name":"migrated.json","mimeType":"application/json","buffer":json.dumps(migrated).encode()})
+                side("load").click()
+                expect(side("clearance-status")).to_have_text("未確認")
                 bad = dict(legacy, orderReady=True)
                 side("file").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":json.dumps(bad).encode()})
                 side("migrate").click()
