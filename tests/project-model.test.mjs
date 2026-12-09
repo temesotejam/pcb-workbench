@@ -1220,3 +1220,42 @@ test("exact SMD clearance uses rotated rectangles, circles, nets and placed side
     x=scan();assert.equal(x.complete,true);assert.ok(x.findings.some(f=>f.layer==="top"&&[f.a,f.b].includes("pad:X1:1")&&[f.a,f.b].includes("T1:V2")));
   }
 });
+
+import {scanCopperClearance as scanEdgeCopper} from "../site/copper-clearance.js";
+
+test("optional rectangular board edge checks exact copper extents on both stacks",()=>{
+  const boardEdge={width:10,height:8};
+  const rect={id:"pad:R1:1",net:"A",layer:"top",a:{x:4.7,y:0},rectangle:{width:1,height:.4,rotation:90}};
+  const disk={id:"V1",net:"A",layer:"bottom",a:{x:0,y:-3.8},b:{x:0,y:-3.8},radius:.3};
+  const track={id:"T1",net:"A",layer:"top",a:{x:-4.6,y:0},b:{x:0,y:0},radius:.2};
+  for(const copperLayerCount of [2,4]){
+    const opts={boardEdge,copperLayerCount},items=[rect,disk,track],before=JSON.stringify(items);
+    assert.equal(scanEdgeCopper(items,.2,{copperLayerCount}).totalFindings,0);
+    const x=scanEdgeCopper(items,.2,opts);
+    assert.equal(x.totalFindings,2);
+    assert.equal(x.complete,true);
+    assert.equal(x.orderReady,false);
+    assert.ok(x.findings.some(f=>f.a===rect.id&&f.b==="board-edge:right"&&Math.abs(f.gapMm-.1)<1e-9));
+    assert.ok(x.findings.some(f=>f.a===disk.id&&f.b==="board-edge:bottom"&&f.gapMm<0));
+    assert.equal(JSON.stringify(items),before);
+    assert.equal(scanEdgeCopper(items,.2,{...opts,maxFindings:1}).findings.length,1);
+    assert.equal(scanEdgeCopper(items,.2,{...opts,maxItems:1}).complete,false);
+    assert.equal(scanEdgeCopper([{...rect,a:{x:4.8,y:0}}],0,opts).totalFindings,1);
+    assert.throws(()=>scanEdgeCopper(items,.2,{...opts,boardEdge:{width:0,height:8}}),/Invalid rectangular board/);
+  }
+});
+test("board edge opt-in checks actual placed RR and RC pad geometry",()=>{
+  for(const schemaVersion of [1,2])for(const lcsc of ["C17414","C14663"]){
+    const pads=[{pin:"1",x:0,y:0,shape:"rect",width:1,height:.4,rotation:0},{pin:"2",x:-2,y:0,shape:"circle",radius:.2,rotation:0}];
+    const p={schemaVersion,board:{width:10,height:8,...(schemaVersion===2?{copperLayerCount:4}:{})},components:[{ref:"X1",lcsc,pcb:{x:4.7,y:0,rotation:0,...(schemaVersion===2?{side:"bottom"}:{})}}],nets:[],routes:[]};
+    const fp={parts:{[lcsc]:{pads}}},opts={allowBottom:schemaVersion===2,padPinsByRef:new Map([["X1",["1","2"]]])};
+    const before=JSON.stringify(p);
+    assert.equal(inspectSideClearance(p,fp,.2,opts).totalFindings,0);
+    const report=inspectSideClearance(p,fp,.2,{...opts,includeBoardEdge:true});
+    assert.equal(report.complete,true);
+    assert.ok(report.findings.some(f=>f.kind==="board-edge"&&f.layer===(schemaVersion===2?"bottom":"top")));
+    assert.match(formatSideClearance(report),/基板端間隔不足/);
+    assert.equal(inspectSideClearance(p,{parts:{}},.2,{...opts,includeBoardEdge:true}).complete,false);
+    assert.equal(JSON.stringify(p),before);
+  }
+});

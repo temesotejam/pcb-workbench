@@ -3,9 +3,10 @@ import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
 
 // Advisory geometry only: capsule tracks, via disks and optionally exact SMD rectangles/disks.
 // Never replace independent KiCad ERC/DRC or infer pad connectivity.
-export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,maxItems=5000,maxFindings=100,copperLayerCount=2}={}){
+export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,maxItems=5000,maxFindings=100,copperLayerCount=2,boardEdge=null}={}){
   if(!Number.isFinite(clearance)||clearance<0||clearance>5)throw new Error("Invalid draft clearance");
   if(copperLayerCount!==2&&copperLayerCount!==4)throw new Error("Invalid draft copper stack");
+  if(boardEdge!==null&&(!Number.isFinite(boardEdge.width)||!Number.isFinite(boardEdge.height)||boardEdge.width<=0||boardEdge.height<=0))throw Error("Invalid rectangular board dimensions");
   const layers=copperLayerCount===4?["top","inner1","inner2","bottom"]:["top","bottom"];
   const result={findings:[],checkedPairs:0,totalFindings:0,complete:true,clearance,orderReady:false};
   if(items.length>maxItems)return {...result,complete:false,reason:"primitive limit"};
@@ -47,6 +48,16 @@ export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,ma
     return {...s,minX:Math.min(s.a.x,s.b.x)-s.radius,maxX:Math.max(s.a.x,s.b.x)+s.radius,minY:Math.min(s.a.y,s.b.y)-s.radius,maxY:Math.max(s.a.y,s.b.y)+s.radius};
   }).sort((a,b)=>a.minX-b.minX);
   const eps=1e-9;
+  // Exact extrema of disks/capsules and oriented rectangles against the
+  // centered rectangular board. A through-via is reported per copper layer.
+  if(boardEdge!==null)for(const a of shapes){
+    const gaps=[["left",a.minX+boardEdge.width/2],["right",boardEdge.width/2-a.maxX],["bottom",a.minY+boardEdge.height/2],["top",boardEdge.height/2-a.maxY]];
+    for(const [edge,gap] of gaps){
+      if(gap>eps&&gap+eps>=clearance)continue;
+      result.totalFindings++;
+      if(result.findings.length<maxFindings)result.findings.push({a:a.id,b:"board-edge:"+edge,netA:a.net,netB:"",layer:a.layer,gapMm:gap,kind:"board-edge"});
+    }
+  }
   for(let i=0;i<shapes.length;i++){
     const a=shapes[i];
     for(let j=i+1;j<shapes.length;j++){
@@ -64,7 +75,7 @@ export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,ma
   return result;
 }
 
-export function inspectDraftClearance(project,footprints,clearance=.2,{allowBottom=false,padPinsByRef=null}={}){
+export function inspectDraftClearance(project,footprints,clearance=.2,{allowBottom=false,padPinsByRef=null,includeBoardEdge=false}={}){
   const copperLayerCount=project.schemaVersion===2&&project.board?.copperLayerCount===4?4:2;
   const layers=copperLayerCount===4?["top","inner1","inner2","bottom"]:["top","bottom"];
   const items=[],unavailable=[];
@@ -94,14 +105,14 @@ export function inspectDraftClearance(project,footprints,clearance=.2,{allowBott
       if(items.length>5000)break;
     }
   }
-  const result=scanCopperClearance(items,clearance,{copperLayerCount});
-  return {...result,complete:result.complete&&!unavailable.length,unavailable,scope:padPinsByRef===null?"different-net manual track and via copper only; excludes pads, board rules, holes and connectivity":"manual track, via and exact SMD pad copper; includes unassigned pads; excludes zones, board rules, holes and connectivity"};
+  const result=scanCopperClearance(items,clearance,{copperLayerCount,boardEdge:includeBoardEdge?project.board:null});
+  return {...result,complete:result.complete&&!unavailable.length,unavailable,scope:(padPinsByRef===null?"different-net manual track and via copper only; excludes pads":"manual track, via and exact SMD pad copper; includes unassigned pads")+(includeBoardEdge?"; includes rectangular board edge":"; excludes board edge")+"; excludes zones, other board rules, holes and connectivity"};
 }
 
 // Bounded advisory: incomplete scans never read as a pass.
 export function formatSideClearance(result){
   const lines=[(result.complete?"確認完了":"検査未完了")+": "+result.totalFindings+" 件 / "+result.clearance+" mm"];
-  for(const f of result.findings.slice(0,20))lines.push(f.layer+" "+f.a+" ("+f.netA+") / "+f.b+" ("+f.netB+"): "+(f.kind==="overlap"?"銅箔接触・重なり":"クリアランス不足")+" "+f.gapMm.toFixed(3)+" mm");
+  for(const f of result.findings.slice(0,20))lines.push(f.layer+" "+f.a+" ("+f.netA+") / "+f.b+" ("+f.netB+"): "+(f.kind==="board-edge"?"基板端間隔不足・越境":f.kind==="overlap"?"銅箔接触・重なり":"クリアランス不足")+" "+f.gapMm.toFixed(3)+" mm");
   if(result.totalFindings>20)lines.push("他 "+(result.totalFindings-20)+" 件");
   if(!result.complete)lines.push("比較上限・形状未取得等: "+(result.reason??"")+" / 形状未取得 "+result.unavailable.length+" 件");
   return lines.join("\n");
