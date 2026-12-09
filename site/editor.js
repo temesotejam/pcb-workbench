@@ -223,7 +223,7 @@ function renderClearance(){
     for(const f of report.unavailable.slice(0,20))lines.push(f.id+": "+f.message);
     if($("draft-clearance-edge").checked)lines.unshift("矩形基板端も検査（選択した銅箔対象のみ）");
     if(project.zones?.length)lines.unshift("銅箔ゾーンは未充填・検査対象外です。");
-    if($("draft-clearance-holes").checked)lines.push(formatViaHoles(inspectDraftViaHoles(project,footprints)));
+    if($("draft-clearance-holes").checked)lines.push(formatViaHoles(inspectDraftViaHoles(project,footprints,{minDrill:$("draft-via-drill").valueAsNumber,minAnnular:$("draft-via-annular").valueAsNumber,minGap:$("draft-via-gap").valueAsNumber})));
     output.textContent=lines.join("\n");
   }catch(e){output.textContent="検査できません: "+e.message}
 }
@@ -231,6 +231,7 @@ $("draft-clearance").oninput=renderClearance;
 $("draft-clearance-pads").onchange=renderClearance;
 $("draft-clearance-edge").onchange=renderClearance;
 $("draft-clearance-holes").onchange=renderClearance;
+for(const key of ["drill","annular","gap"])$("draft-via-"+key).oninput=renderClearance;
 function renderRoutes(){
   const selects=[$("route-from"),$("route-to")];
   for(const select of selects){
