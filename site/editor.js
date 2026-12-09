@@ -1,6 +1,6 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
-import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableRegisteredDraft,enableRegisteredDraftBatch,registeredDraftChoices,disableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
+import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableRegisteredDraft,enableRegisteredDraftBatch,registeredDraftChoices,unusedRegisteredDraftIds,pruneUnusedRegisteredDrafts,disableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute,projectHistory} from "./project-model.js";
 import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from "./editor-graphics.js";
@@ -216,6 +216,11 @@ function renderRegisteredDraftChoices(){
   host.replaceChildren();
   if(!project||!baseCatalog)return;
   const choices=registeredDraftChoices(baseCatalog,project,evidence,baseFootprints);
+  const unused=unusedRegisteredDraftIds(project,evidence);
+  if(unused.length){
+    el("p","未配置の登録参考形状: "+unused.join(", ")+"（資料枠を使用中）",host);
+    button(host,"未配置の "+unused.length+" 型番の参考形状を解除",()=>pruneUnusedRegisteredDraftsFromEditor(unused));
+  }
   if(!choices.length){el("p","配置済みの参考配線候補はありません。",host);return;}
   const available=choices.filter(item=>item.status==="available").map(item=>item.lcsc);
   if(available.length){
@@ -614,6 +619,23 @@ async function enableAvailableRegisteredDrafts(ids){
     $("registered-draft-consent").checked=false;
     message.textContent=ids.join(", ")+" 一括仮配線編集可（出典未認証・製造不可）";
   }catch(err){message.textContent="一括許可拒否: "+err.message}
+}
+async function pruneUnusedRegisteredDraftsFromEditor(ids){
+  const message=$("registered-draft-status");
+  if(!project||recoveryRaw!==null)return;
+  const before=workspaceSnapshot(),revision=workspaceRevision,base=baseCatalog,fp=baseFootprints;
+  if(!window.confirm(ids.join(", ")+" の未配置参考形状を解除します。現在の部品・ネット・配線は変更しません。保存と編集履歴の初期化を伴います。続行しますか？"))return;
+  try{
+    const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
+    if(workspaceRevision!==revision||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)
+      throw Error("検査中に設計が変更されました");
+    if(lastStored!==undefined&&localStorage.getItem(key)!==lastStored)throw Error("別の画面で保存内容が変わりました。JSONを退避し再読込してください");
+    const nextEvidence=pruneUnusedRegisteredDrafts(project,evidence,ids);
+    const next=resolveWorkspace(base,workspaceDocument(project,nextEvidence),importReviewedPart);
+    replaceWorkspace(next,"未配置の登録参考形状を解除しました（設計は変更していません）");
+    $("registered-draft-consent").checked=false;
+    message.textContent=ids.join(", ")+" 未配置参考形状を解除済み";
+  }catch(err){message.textContent="解除拒否: "+err.message}
 }
 $("registered-draft-disable").onclick=async()=>{
   const message=$("registered-draft-status");
