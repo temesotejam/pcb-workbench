@@ -9,12 +9,19 @@ cat > "$dir/apt-get" <<'MOCK'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$LOG"
 if [[ ${FAIL_UPDATE:-0} == 1 && $* == *update ]]; then exit 100; fi
+if [[ $* == *' install '* ]]; then
+  n=$(grep -c ' install ' "$LOG")
+  if [[ $n -le ${INSTALL_FAILURES:-0} ]]; then exit "${INSTALL_STATUS:-100}"; fi
+fi
 MOCK
 cat > "$dir/apt-cache" <<'MOCK'
 #!/usr/bin/env bash
 v=10.0.8~ubuntu24.04.1
 if [[ ${OLD_PACKAGE:-} == "$2" ]]; then v=7.0.11; fi
 if [[ ${MISSING_PACKAGE:-} == "$2" ]]; then v='(none)'; fi
+if [[ $(grep -c ' update$' "$LOG") -gt 1 ]]; then
+  v=${RETRY_VERSION:-$v}
+fi
 printf '  Candidate: %s\n' "$v"
 MOCK
 cat > "$dir/kicad-cli" <<'MOCK'
@@ -59,4 +66,20 @@ grep -q 'PPA registration failed after 4 attempts' "$dir/out"
 if grep -q 'APT::Update\| install ' "$LOG"; then exit 1; fi
 if run --typo; then exit 1; fi
 [[ ! -s "$LOG" ]]
-echo '11 installer scenarios passed'
+# Apt exits 100 for a stale dependency index or other package error.
+INSTALL_FAILURES=1 RETRY_VERSION=10.0.9 run
+[[ $(grep -c ' update$' "$LOG") == 2 && $(grep -c ' install ' "$LOG") == 2 ]]
+grep -q 'kicad=10.0.9 kicad-symbols=10.0.9 kicad-footprints=10.0.9' "$LOG"
+INSTALL_FAILURES=2 run
+[[ $(grep -c ' update$' "$LOG") == 3 && $(grep -c ' install ' "$LOG") == 3 ]]
+[[ $(grep '^sleep ' "$LOG" | paste -sd, -) == 'sleep 10,sleep 20' ]]
+if INSTALL_FAILURES=3 run; then exit 1; fi
+[[ $(grep -c ' install ' "$LOG") == 3 ]]
+grep -q 'installation failed (exit 100, attempt 3)' "$dir/out"
+if INSTALL_FAILURES=1 RETRY_VERSION=7.0.11 run; then exit 1; fi
+[[ $(grep -c ' update$' "$LOG") == 2 && $(grep -c ' install ' "$LOG") == 1 ]]
+grep -q 'KiCad 10 required: kicad candidate is 7.0.11' "$dir/out"
+if INSTALL_FAILURES=1 INSTALL_STATUS=42 run; then exit 1; fi
+[[ $(grep -c ' install ' "$LOG") == 1 ]]
+grep -q 'installation failed (exit 42, attempt 1)' "$dir/out"
+echo '16 installer scenarios passed'
