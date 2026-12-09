@@ -184,3 +184,32 @@ export function formatViaHoles(report){
   if(!report.complete)lines.push((report.reason??"配線形状未取得")+" / 形状未取得 "+(report.unavailable?.length??0)+" 件");
   return lines.join("\n");
 }
+
+// Every committed manual route currently has a single width for all its segments.
+// Inspect the declared width once per route; no claim about generated copper or geometry.
+export function inspectDraftTrackWidths(project,{minWidth=.2,maxRoutes=5000,maxFindings=100}={}){
+  if(!Number.isFinite(minWidth)||minWidth<0||minWidth>5)throw Error("Invalid reference track width");
+  if(![maxRoutes,maxFindings].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error("Invalid track width scan limit");
+  const routes=project.routes??[];
+  const report={minWidth,routeCount:routes.length,checkedRoutes:0,totalFindings:0,findings:[],unavailable:0,complete:true,orderReady:false};
+  if(routes.length>maxRoutes)return {...report,complete:false,reason:"route limit"};
+  for(const route of routes){
+    if(typeof route.id!=="string"||!route.id||!Number.isFinite(route.width)||route.width<.05||route.width>5){
+      report.unavailable++;report.complete=false;continue;
+    }
+    report.checkedRoutes++;
+    if(route.width+1e-9<minWidth){
+      report.totalFindings++;
+      if(report.findings.length<maxFindings)report.findings.push({id:route.id,net:route.net,actualMm:route.width,minimumMm:minWidth});
+    }
+  }
+  return report;
+}
+export function formatTrackWidths(report){
+  const lines=["手動配線幅（参考）: "+(report.complete?"確認完了":"検査未完了")+" / "+report.checkedRoutes+" / "+report.routeCount+" 配線 / "+report.totalFindings+" 件",
+    "参考最小配線幅 "+report.minWidth+" mm（製造規則ではありません）"];
+  for(const f of report.findings.slice(0,20))lines.push(f.id+" ("+f.net+"): 配線幅不足 "+f.actualMm.toFixed(3)+" mm");
+  if(report.totalFindings>20)lines.push("他 "+(report.totalFindings-20)+" 件");
+  if(!report.complete)lines.push((report.reason??"配線幅未取得")+" / 未取得 "+report.unavailable+" 件");
+  return lines.join("\n");
+}
