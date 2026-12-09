@@ -3,7 +3,7 @@
 import {resolveWorkspace,referenceRouteInput} from "../site/draft-workspace.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {routeCopper} from "../site/route-geometry.js";
-import {appendCandidate,solveQualifiedMixedCandidates,solveTopCandidate,batchCopperObstacles,retryExperimentalRoutingOrders} from "./obstacle-solver.js";
+import {appendCandidate,solveQualifiedMixedCandidates,solveTwoLayerCandidate,batchCopperObstacles,retryExperimentalRoutingOrders} from "./obstacle-solver.js";
 
 export function planReferenceRoutes(base,doc,Solver,baseFootprints){
   const {project,catalog,evidence}=resolveWorkspace(base,doc,importReviewedPart);
@@ -11,9 +11,9 @@ export function planReferenceRoutes(base,doc,Solver,baseFootprints){
   const {input,points,footprints,registeredCount,localCount,clearance,edge}=referenceRouteInput(base,project,evidence,baseFootprints);
   const draft={...project,routes:[]};
   // Preserve the established two-terminal/two-layer pipeline. For multi-terminal
-  // workspaces use a bounded top-only spanning tree, retaining every earlier
-  // foreign-net copper envelope. Same-net copper may join or overlap; no vias
-  // in this mode, and independent DRC is still required.
+  // workspaces use an audited two-layer spanning tree, retaining every earlier
+  // foreign-net track and through-via envelope. The branch solver tries top
+  // paths first, then a two-via escape; independent DRC is still required.
   let paths;
   if(project.nets.some(n=>n.pins.length>2)){
     paths=planReferenceTreeBatch(project,input,points,footprints,Solver);
@@ -35,7 +35,7 @@ export function planReferenceRoutes(base,doc,Solver,baseFootprints){
 // Retry whole net trees on pristine obstacles, not partial copper. Return
 // paths in the user's original net order even if the successful search order
 // differs. The existing experimental retry policy owns the shared 30s budget.
-export function planReferenceTreeBatch(project,input,points,footprints,Solver,solve=solveTopCandidate){
+export function planReferenceTreeBatch(project,input,points,footprints,Solver,solve=solveTwoLayerCandidate){
   const pinKey=p=>p.ref+":"+p.pin;
   const trees=new Map(project.nets.map(n=>{
     const terminals=n.pins.map(p=>points.get(pinKey(p)));
@@ -56,8 +56,8 @@ export function planReferenceTreeBatch(project,input,points,footprints,Solver,so
         }
         const route={net:name,from:{...n.pins[a]},to:{...n.pins[b]},width:candidate.width,waypoints:candidate.waypoints};
         const copper=routeCopper(project,footprints,route);
-        if(copper.vias.length||copper.segments.some(s=>s.layer!=="top"))
-          throw Error("Reference routing: multi-terminal path must be top-only");
+        if(copper.segments.some(s=>!["top","bottom"].includes(s.layer)))
+          throw Error("Reference routing: unsupported tree copper layer");
         paths.push({net:name,from:route.from,to:route.to,width:route.width,...copper});
         working.obstacles.push(...batchCopperObstacles(copper,true).map(o=>({...o,connectedTo:[name]})));
       }
