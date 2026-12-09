@@ -223,7 +223,8 @@ function renderRegisteredDraftChoices(){
     if(available.length>remaining)el("p","一括許可不可：残りの資料枠 "+remaining+" 件。個別に選択してください。",host);
     else button(host,"許可可能な "+available.length+" 型番を一括選択・許可",()=>enableAvailableRegisteredDrafts(available));
   }
-  const rows=table(host,["C番号 / 型番","配置","状態","操作"]);
+  // table() clears its parent, so keep the batch controls outside its container.
+  const rows=table(el("div",null,host),["C番号 / 型番","配置","状態","操作"]);
   for(const item of choices){
     const row=el("tr",null,rows);
     el("td",item.lcsc+" / "+item.manufacturerPart,row);
