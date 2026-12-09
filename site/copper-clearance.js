@@ -117,3 +117,60 @@ export function formatSideClearance(result){
   if(!result.complete)lines.push("比較上限・形状未取得等: "+(result.reason??"")+" / 形状未取得 "+result.unavailable.length+" 件");
   return lines.join("\n");
 }
+
+// Reference checks for committed circular through-vias only, independent of net and layer.
+export function scanViaHoles(vias,{minDrill=.3,minAnnular=.15,minGap=.25,maxItems=5000,maxComparisons=150000,maxFindings=100}={}){
+  if(![minDrill,minAnnular,minGap].every(n=>Number.isFinite(n)&&n>=0&&n<=5))throw Error("Invalid reference via rule");
+  if(![maxItems,maxComparisons,maxFindings].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error("Invalid via scan limit");
+  const result={findings:[],totalFindings:0,checkedPairs:0,complete:true,viaCount:vias.length,orderReady:false,rules:{minDrill,minAnnular,minGap}};
+  if(vias.length>maxItems)return {...result,complete:false,reason:"via limit"};
+  const eps=1e-9;
+  const add=(kind,a,b,actualMm,minimumMm)=>{
+    result.totalFindings++;
+    if(result.findings.length<maxFindings)result.findings.push({kind,a:a.id,b:b?.id??null,actualMm,minimumMm});
+  };
+  const sorted=vias.map(v=>{
+    if(typeof v.id!=="string"||!v.id||![v.x,v.y,v.diameter,v.drill].every(Number.isFinite)||v.drill<=0||v.diameter<=v.drill)throw Error("Invalid through-via geometry");
+    return {...v,left:v.x-v.drill/2,right:v.x+v.drill/2};
+  }).sort((a,b)=>a.left-b.left);
+  for(const v of sorted){
+    if(v.drill+eps<minDrill)add("drill",v,null,v.drill,minDrill);
+    const annular=(v.diameter-v.drill)/2;
+    if(annular+eps<minAnnular)add("annular",v,null,annular,minAnnular);
+  }
+  for(let i=0;i<sorted.length;i++){
+    const a=sorted[i];
+    for(let j=i+1;j<sorted.length;j++){
+      const b=sorted[j];
+      if(b.left>a.right+minGap+eps)break;
+      if(result.checkedPairs>=maxComparisons)return {...result,complete:false,reason:"via comparison limit"};
+      result.checkedPairs++;
+      const gap=Math.hypot(a.x-b.x,a.y-b.y)-(a.drill+b.drill)/2;
+      if(gap<=eps||gap+eps<minGap)add("hole-gap",a,b,gap,minGap);
+    }
+  }
+  return result;
+}
+export function inspectDraftViaHoles(project,footprints,{allowBottom=false,...rules}={}){
+  const vias=[],unavailable=[];
+  const sideAware=allowBottom&&project.schemaVersion===2&&project.board?.copperLayerCount===4;
+  for(const route of project.routes??[]){
+    try{
+      const copper=routeCopper(project,footprints,route,{allowBottom:sideAware});
+      for(const [i,v] of copper.vias.entries())vias.push({...v,id:route.id+":V"+(i+1)});
+    }catch(e){unavailable.push({id:route.id,message:e.message})}
+    if(vias.length>(rules.maxItems??5000))break;
+  }
+  const report=scanViaHoles(vias,rules);
+  return {...report,complete:report.complete&&!unavailable.length,unavailable};
+}
+export function formatViaHoles(report){
+  const {minDrill,minAnnular,minGap}=report.rules;
+  const lines=["貫通ビア穴（参考・手動配線のみ）: "+(report.complete?"確認完了":"検査未完了")+" / "+report.viaCount+" 穴 / "+report.totalFindings+" 件",
+    "最小穴径 "+minDrill+" / 環幅 "+minAnnular+" / 穴間隔 "+minGap+" mm（製造規則ではありません）"];
+  const labels={drill:"穴径不足",annular:"環幅不足","hole-gap":"穴間隔不足・接触"};
+  for(const f of report.findings.slice(0,20))lines.push(f.a+(f.b?" / "+f.b:"")+": "+labels[f.kind]+" "+f.actualMm.toFixed(3)+" mm (参考 "+f.minimumMm+" mm)");
+  if(report.totalFindings>20)lines.push("他 "+(report.totalFindings-20)+" 件");
+  if(!report.complete)lines.push((report.reason??"配線形状未取得")+" / 形状未取得 "+(report.unavailable?.length??0)+" 件");
+  return lines.join("\n");
+}
