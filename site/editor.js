@@ -8,7 +8,7 @@ import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths,jlcTrackReference} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision,referenceRouteMetrics} from "./reference-route-preview.js";
-import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc,referencePlanReviewBoard} from "./reference-drc-preview.js";
+import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc,referencePlanReviewBoard,drawDrcFinding} from "./reference-drc-preview.js";
 import {assemblyReviewTables} from "./assembly-review.js";
 import {savedWorkspaceReviewBoard,savedWorkspaceReviewGeometry} from "./saved-workspace-review.js";
 import {initialFourLayerRows,fourLayerNames,fourLayerWorkspaceHash,makeFourLayerMap,remapFourLayerPaths,fourLayerView,makeFourLayerBundle,inspectFourLayerBundle} from "./four-layer-route.js";
@@ -18,6 +18,7 @@ const key="pcb-workbench.native-project.v1";
 let catalog,project,footprints,baseCatalog,baseFootprints,evidence=[],recoveryRaw=null,pendingTransaction=null;
 let referencePlan=null,referenceDrcReport=null,referencePlanEpoch=0,referenceDrcEpoch=0;
 let savedDrcEpoch=0;
+let selectedDrcFinding=null;
 let history=null,workspaceRevision=0,lastStored;
 const workspaceSnapshot=()=>JSON.stringify(workspaceDocument(project,evidence));
 async function resolveDocument(data){
@@ -86,6 +87,7 @@ function referenceSelectedNet(){
 function renderReferenceNetView(){
   const net=referenceSelectedNet();
   drawReferenceRoutePlan($("pcb-view"),referencePlan,net);
+  drawDrcFinding($("pcb-view"),selectedDrcFinding?.row,selectedDrcFinding?.source);
   const m=referenceRouteMetrics(referencePlan,net);
   $("reference-route-metrics").textContent=referencePlan?
     m.nets+" ネット / "+m.branches+" 枝 / "+m.segments+" 区間 / "+m.vias+" ビア / 表面 "+m.topMm.toFixed(2)+" mm / 裏面 "+m.bottomMm.toFixed(2)+" mm（枝ごとの長さ合計・DRC未判定）":"";
@@ -100,7 +102,23 @@ function resetReferenceNetView(){
 }
 $("reference-route-net").onchange=renderReferenceNetView;
 function renderPcb(...args){renderPcbGraphic(...args);renderReferenceNetView()}
+function clearDrcFinding(source){
+  if(selectedDrcFinding?.source!==source)return;
+  selectedDrcFinding.button.setAttribute("aria-pressed","false");
+  selectedDrcFinding=null;
+  drawDrcFinding($("pcb-view"),null);
+}
+function selectDrcFinding(row,source,control){
+  const previous=selectedDrcFinding;
+  if(previous)clearDrcFinding(previous.source);
+  if(previous?.button===control)return;
+  selectedDrcFinding={row,source,button:control};
+  control.setAttribute("aria-pressed","true");
+  drawDrcFinding($("pcb-view"),row,source);
+  $("pcb-view").scrollIntoView({block:"nearest"});
+}
 function clearReferenceDrc(){
+  clearDrcFinding("reference");
   referenceDrcEpoch++;referenceDrcReport=null;
   $("reference-drc-status").textContent="";
   $("reference-drc-results").replaceChildren();
@@ -850,12 +868,14 @@ $("reference-route-run").onclick=async()=>{
   finally{submit.disabled=false}
 };
 function clearSavedDrc(){
+  clearDrcFinding("saved");
   savedDrcEpoch++;
   $("saved-drc-status").textContent="";
   $("saved-drc-results").replaceChildren();
   $("saved-review-export-status").textContent="";
 }
 function renderReferenceDrc(result,prefix="reference"){
+    clearDrcFinding(prefix);
     const body=table($(prefix+"-drc-results"),["種類","重要度","詳細","対象・モデル座標 (mm)"]);
     for(const row of result.rows){
       const tr=el("tr",null,body);
@@ -864,6 +884,11 @@ function renderReferenceDrc(result,prefix="reference"){
       for(const item of row.items){
         const position=item.position;
         el("div",(item.description||"対象")+(position?" (X "+position.x.toFixed(3)+", Y "+position.y.toFixed(3)+")":""),targets);
+      }
+      if(row.items.some(item=>item.position)){
+        const control=button(targets,"基板上に表示／解除",()=>selectDrcFinding(row,prefix,control));
+        control.setAttribute("aria-pressed","false");
+        control.title="参考位置のみ。基板の表示範囲外は見えない場合があります。";
       }
       if(row.omittedItems)el("div","対象表示省略 "+row.omittedItems+" 件",targets);
       if(!row.items.length)el("span","—",targets);
