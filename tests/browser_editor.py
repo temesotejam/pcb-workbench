@@ -1013,6 +1013,27 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
             expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
             assert saved() == mixed
+            # Array import must be atomic, including an invalid second reference.
+            if not page.locator("#draft-preview-form").is_visible():
+                page.locator("details:has(> #draft-preview-form) > summary").click()
+            def set_independent_batch(records):
+                page.locator("#draft-preview-file").set_input_files(dict(name="nominal-batch.json",
+                    mimeType="application/json", buffer=json.dumps(records).encode()))
+                page.locator("#draft-preview-editable").check()
+            set_independent_batch([refs[0], dict(refs[1], package="wrong")])
+            page.locator("#draft-preview-submit").click()
+            expect(page.locator("#draft-preview-status")).to_contain_text("取込失敗")
+            assert saved() == mixed
+            set_independent_batch(refs)
+            page.locator("#draft-preview-submit").click()
+            expect(page.locator("#draft-preview-status")).to_contain_text("独立資料の参考形状を固定")
+            assert saved() == selected
+            page.reload()
+            expect(page.locator('#pcb-view [data-ref="U2"] [data-pad]')).to_have_count(5)
+            assert saved() == selected
+            page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
+            expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
+            assert saved() == mixed
             details = page.locator("#registered-draft-form").locator("..")
             if details.get_attribute("open") is None:
                 details.locator("summary").click()
