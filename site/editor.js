@@ -304,7 +304,30 @@ $("draft-via-preset").onclick=()=>{
   $("draft-clearance-holes").checked=true;
   renderClearance();
 };
+function renderNetRouteRemoval(){
+  const select=$("route-remove-net"),submit=$("route-remove-net-submit");
+  const previous=select.value;
+  select.replaceChildren();option(select,"","ネットを選択");
+  const counts=new Map();
+  for(const t of project.routes??[])counts.set(t.net,(counts.get(t.net)??0)+1);
+  for(const net of project.nets)if(counts.has(net.name))option(select,net.name,net.name+" / "+counts.get(net.name)+" 枝");
+  if(Array.from(select.options).some(o=>o.value===previous))select.value=previous;
+  submit.disabled=!select.value;
+}
+$("route-remove-net").onchange=()=>{$("route-remove-net-submit").disabled=!$("route-remove-net").value};
+$("route-remove-net-submit").onclick=()=>{
+  try{
+    const name=$("route-remove-net").value,before=project,revision=workspaceRevision;
+    const routes=(before.routes??[]).filter(t=>t.net===name);
+    if(!routes.length)throw Error("削除する配線がありません");
+    if(!confirm(name+" の仮配線 "+routes.length+" 枝（付属ビアを含む）を削除しますか？ 回路図・ネット・他の配線は保持されます。"))return;
+    if(before!==project||revision!==workspaceRevision||(lastStored!==undefined&&localStorage.getItem(key)!==lastStored))
+      throw Error("設計または別画面の保存内容が変わりました。再読込してください");
+    setProject(applyEdit(before,{type:"remove-net-routes",name},catalog),"ネットの仮配線を削除しました（独立製造検証が必要）");
+  }catch(err){status(err.message)}
+};
 function renderRoutes(){
+  renderNetRouteRemoval();
   const selects=[$("route-from"),$("route-to")];
   for(const select of selects){
     select.replaceChildren();option(select,"","選択");
