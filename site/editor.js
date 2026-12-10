@@ -1,6 +1,6 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
-import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableIndependentRegisteredDraft,INDEPENDENT_PREVIEW_SOURCE,enableRegisteredDraft,enableRegisteredDraftBatch,registeredDraftChoices,unusedRegisteredDraftIds,pruneUnusedRegisteredDrafts,disableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
+import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableIndependentRegisteredDraftBatch,INDEPENDENT_PREVIEW_SOURCE,enableRegisteredDraft,enableRegisteredDraftBatch,registeredDraftChoices,unusedRegisteredDraftIds,pruneUnusedRegisteredDrafts,disableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute,projectHistory} from "./project-model.js";
 import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from "./editor-graphics.js";
@@ -637,13 +637,15 @@ $("draft-preview-form").onsubmit=async e=>{
     const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
     if(workspaceRevision!==revision||workspaceSnapshot()!==before||recoveryRaw!==null)throw Error("読込中に設計が変更されました");
     const editable=$("draft-preview-editable").checked,data=JSON.parse(raw);
-    const independent=data?.format==="pcbwb-exact-footprint-reference";
+    const independent=Array.isArray(data)||data?.format==="pcbwb-exact-footprint-reference";
+    const references=independent?(Array.isArray(data)?data:[data]):null;
     if(independent){
       if(!editable)throw Error("独立資料形状の仮配線編集を明示的に許可してください");
+      if(!references.length||references.length>16||references.some(r=>r?.format!=="pcbwb-exact-footprint-reference"||!/^C[1-9][0-9]{0,11}$/.test(r.lcsc)))throw Error("独立資料は1〜16部品の正しいC番号付きJSONを指定してください");
       if(lastStored!==undefined&&localStorage.getItem(key)!==lastStored)throw Error("別の画面で保存内容が変わりました。JSONを退避し再読込してください");
-      if(!window.confirm(data.lcsc+" の全配置にメーカー参考形状を固定します。出典・実装角度未認証、製造不可。現在の保存を更新し編集履歴を初期化します。続行しますか？"))return;
+      if(!window.confirm(references.map(r=>r.lcsc).join(", ")+" の全配置にメーカー参考形状を固定します。出典・実装角度未認証、製造不可。現在の保存を更新し編集履歴を初期化します。続行しますか？"))return;
     }
-    const nextEvidence=independent?enableIndependentRegisteredDraft(baseCatalog,project,evidence,data):
+    const nextEvidence=independent?enableIndependentRegisteredDraftBatch(baseCatalog,project,evidence,references):
       attachDraftPreview(evidence,data,editable,project);
     const next=resolveWorkspace(baseCatalog,workspaceDocument(project,nextEvidence),importReviewedPart);
     replaceWorkspace(next,editable?"参考パッドの仮配線編集を許可しました（製造不可）":"参考パッドを取り込みました（配線・製造不可）");
