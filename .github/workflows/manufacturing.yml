@@ -10,6 +10,8 @@ on:
       - 'tests/test-install-kicad10.sh'
       - 'site/route-geometry.js'
       - 'site/footprint-preview.js'
+      - 'site/independent-footprint.js'
+      - 'tests/independent-footprint-kicad.mjs'
       - 'site/project-model.js'
       - 'site/draft-workspace.js'
       - 'site/reference-route-preview.js'
@@ -35,6 +37,8 @@ on:
       - 'tests/test-install-kicad10.sh'
       - 'site/route-geometry.js'
       - 'site/footprint-preview.js'
+      - 'site/independent-footprint.js'
+      - 'tests/independent-footprint-kicad.mjs'
       - 'site/project-model.js'
       - 'site/draft-workspace.js'
       - 'site/reference-route-preview.js'
@@ -71,6 +75,10 @@ jobs:
         run: |
           bash tests/test-install-kicad10.sh
           sudo bash scripts/install-kicad10.sh --add-ppa
+      - name: Round-trip independent source footprint candidates through KiCad
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: node tests/independent-footprint-kicad.mjs
       - name: Independently check detached reference routes on local and mixed boards
         env:
           QT_QPA_PLATFORM: offscreen
