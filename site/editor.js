@@ -1211,27 +1211,29 @@ $("saved-drc-run").onclick=async()=>{
   }catch(err){if(current())message.textContent="検証失敗: "+err.message}
   finally{submit.disabled=false}
 };
-$("saved-plots-run").onclick=async()=>{
-  const message=$("saved-drc-status"),submit=$("saved-plots-run");
+async function fetchHostedReviewZip(independent=false){
+  const message=$(independent?"saved-review-export-status":"saved-drc-status"),submit=$(independent?"independent-review-project-hosted":"saved-plots-run");
   if(submit.disabled)return;
   clearSavedDrc();
   if(!project||!baseCatalog||recoveryRaw!==null){message.textContent="有効な設計を開いてください";return}
   const epoch=savedDrcEpoch,before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints;
   const current=()=>epoch===savedDrcEpoch&&before===workspaceSnapshot()&&base===baseCatalog&&fp===baseFootprints&&recoveryRaw===null;
-  submit.disabled=true;message.textContent="参考Gerberサービスを確認中…";
+  submit.disabled=true;message.textContent=independent?"独立プロジェクトサービスを確認中…":"参考Gerberサービスを確認中…";
   try{
     if(!globalThis.crypto?.subtle)throw Error("ZIP照合にはHTTPSまたはlocalhostが必要です");
     const sha256=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
-    const settings=savedReviewSettings(),source=new TextEncoder().encode(JSON.stringify({workspace:JSON.parse(before),...(settings?{settings}:{})}));
+    const settings=savedReviewSettings(),doc=JSON.parse(before);
+    if(independent&&(settings||doc.format!=="pcbwb-draft-workspace"||!doc.evidence.some(e=>e.preview?.source===INDEPENDENT_PREVIEW_SOURCE)))throw Error("独立資料を選択した設計を開き、開口設定を解除してください");
+    const source=new TextEncoder().encode(JSON.stringify({workspace:doc,...(settings?{settings}:{})}));
     if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
     const sourceHash=await sha256(source);
-    const endpoint=new URL("/api/reference-plots",location.origin);
+    const endpoint=new URL(independent?"/api/independent-review-project":"/api/reference-plots",location.origin);
     const probe=await fetch(endpoint,{cache:"no-store",redirect:"error"});
-    if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("参考Gerberサービス未接続（GitHub Pages単体では利用不可）");
+    if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("参考出力サービス未接続（GitHub Pages単体では利用不可）");
     const info=await probe.json();
-    if(info.service!=="pcbwb-reference-plots-v1"||info.orderReady!==false||info.layers!==8)throw Error("未対応の参考Gerberサービス");
+    if(info.orderReady!==false||(independent?(info.service!=="pcbwb-independent-review-project-v1"||info.independentDrc!==true):(info.service!=="pcbwb-reference-plots-v1"||info.layers!==8)))throw Error("未対応の参考出力サービス");
     if(!current())return;
-    message.textContent="独立DRC・8レイヤーGerber出力・再照合中…";
+    message.textContent=independent?"独立ライブラリ・KiCad DRC・ZIP照合中…":"独立DRC・8レイヤーGerber出力・再照合中…";
     const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
     const max=32*1024*1024,declared=response.headers.get("Content-Length");
     if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max))throw Error("レスポンスサイズが不正です");
@@ -1251,11 +1253,13 @@ $("saved-plots-run").onclick=async()=>{
     if(!bundleHash||!/^[0-9a-f]{64}$/.test(bundleHash)||size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||await sha256(bytes)!==bundleHash)throw Error("参考ZIPの内容が一致しません");
     if(!current())return;
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=el("a",null,document.body);
-    a.href=url;a.download="PCBWB-REFERENCE-PLOTS-DO-NOT-ORDER.zip";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    message.textContent="参考Gerber ZIP取得（8レイヤー・ドリル、サーバー再照合済み、発注不可）";
+    a.href=url;a.download=independent?"PCBWB-INDEPENDENT-VERIFIED-REVIEW-DO-NOT-ORDER.zip":"PCBWB-REFERENCE-PLOTS-DO-NOT-ORDER.zip";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    message.textContent=independent?"独立DRC実行済み参考プロジェクトZIP取得（指摘が残る場合があります。製造不可）":"参考Gerber ZIP取得（8レイヤー・ドリル、サーバー再照合済み、発注不可）";
   }catch(err){if(current())message.textContent="取得不可: "+err.message}
   finally{submit.disabled=false}
-};
+}
+$("saved-plots-run").onclick=()=>fetchHostedReviewZip();
+$("independent-review-project-hosted").onclick=()=>fetchHostedReviewZip(true);
 $("saved-drc-file").onchange=clearSavedDrc;
 $("saved-drc-clear").onclick=clearSavedDrc;
 $("saved-drc-form").onsubmit=async e=>{
