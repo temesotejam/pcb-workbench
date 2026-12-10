@@ -273,6 +273,38 @@ export function auditIndependentKicadModule(moduleText, candidate){
 // Report raw local copper geometry even when the strict comparator fails on
 // the first mismatch. Local coordinates use +Y up, independently of placement.
 // Axis dimensions/angles are raw, not optimized or used to grant approval.
+// Canonicalize signed zero at the report boundary: JSON cannot preserve -0.
+const reportZero=n=>n===0?0:n;
+const reportPoint=(x,y)=>({x:reportZero(x),y:reportZero(y)});
+
+// Fixed pin identities; compare only coordinate-frame hypotheses. A reflected
+// frame is diagnostic, never a valid top-side placement or a pin permutation.
+// The fitted translation is the mean residual, not a change to the design.
+function independentFrameHypotheses(rows,expected){
+  if(expected<2||rows.length!==expected||
+    new Set(rows.map(p=>p.pin)).size!==expected||
+    rows.some(p=>![p.expected.x,p.expected.y,p.observed.x,p.observed.y].every(Number.isFinite)))
+    return {complete:false};
+  const transforms=[
+    [0,(x,y)=>[x,y]], [90,(x,y)=>[-y,x]],
+    [180,(x,y)=>[-x,-y]], [270,(x,y)=>[y,-x]]
+  ];
+  const hypotheses=[];
+  for(const reflectedX of [false,true])for(const [rotationDeg,rotate] of transforms){
+    const deltas=rows.map(p=>{
+      const [x,y]=rotate(reflectedX?-p.expected.x:p.expected.x,p.expected.y);
+      return {x:p.observed.x-x,y:p.observed.y-y};
+    });
+    const offset=reportPoint(deltas.reduce((s,p)=>s+p.x,0)/expected,
+      deltas.reduce((s,p)=>s+p.y,0)/expected);
+    const distances=deltas.map(p=>Math.hypot(p.x-offset.x,p.y-offset.y));
+    const maxResidualMm=Math.max(...distances),rmsResidualMm=Math.hypot(...distances)/Math.sqrt(expected);
+    if(![offset.x,offset.y,maxResidualMm,rmsResidualMm].every(Number.isFinite))return {complete:false};
+    hypotheses.push({rotationDeg,reflectedX,offsetMm:offset,maxResidualMm,rmsResidualMm});
+  }
+  return {complete:true,scope:"pin-center-frame-diagnostic-only",hypotheses};
+}
+
 function independentPadDelta(actual,source,placement){
   const loc=at(actual),size=one(children(actual,"size"),"size");
   if(size.length!==3)throw Error("Invalid size");
@@ -280,18 +312,18 @@ function independentPadDelta(actual,source,placement){
   if(!pos(width)||!pos(height))throw Error("Nonpositive size");
   const radius=shape==="circle"||shape==="oval"?Math.min(width,height)/2:
     shape==="roundrect"?Math.min(width,height)*num(one(children(actual,"roundrect_rratio"),"roundrect ratio")[1]):null;
-  const expected={x:source.x,y:source.y,width:source.shape==="circle"?2*source.radius:source.width,
+  const expected={...reportPoint(source.x,source.y),width:source.shape==="circle"?2*source.radius:source.width,
     height:source.shape==="circle"?2*source.radius:source.height,rotation:source.rotation??0,
     shape:source.shape,radius:source.radius??null};
-  const observed={x:loc.x,y:-loc.y,width,height,rotation:((loc.angle-placement.pcbRotation)%360+360)%360,shape,radius};
-  const delta={x:observed.x-expected.x,y:observed.y-expected.y};
+  const observed={...reportPoint(loc.x,-loc.y),width,height,rotation:((loc.angle-placement.pcbRotation)%360+360)%360,shape,radius};
+  const delta=reportPoint(observed.x-expected.x,observed.y-expected.y);
   return {pin:source.pin,expected,observed,centerDeltaMm:delta,
     centerDistanceMm:Math.hypot(delta.x,delta.y)};
 }
 function independentCenterSummary(rows,expected){
   if(!expected||rows.length!==expected)return {complete:false};
-  const mean={x:rows.reduce((s,p)=>s+p.centerDeltaMm.x,0)/expected,
-    y:rows.reduce((s,p)=>s+p.centerDeltaMm.y,0)/expected};
+  const mean=reportPoint(rows.reduce((s,p)=>s+p.centerDeltaMm.x,0)/expected,
+    rows.reduce((s,p)=>s+p.centerDeltaMm.y,0)/expected);
   const maxResidualMm=Math.max(...rows.map(p=>Math.hypot(p.centerDeltaMm.x-mean.x,p.centerDeltaMm.y-mean.y)));
   return {complete:true,meanLocalOffsetMm:mean,maxResidualMm,
     uniformNonzeroOffset:Math.hypot(mean.x,mean.y)>eps&&maxResidualMm<=eps,
@@ -332,7 +364,7 @@ export function auditNativeIndependentOutlines(pcbText,entries){
         }catch(e){issues.push({pin:source.pin,reason:String(e.message??e)});}
       }
     }catch(e){issues.push({reason:String(e.message??e)});}
-    return {ref,lcsc:candidate?.lcsc,expected,matched,issues,padDeltas,centerSummary:independentCenterSummary(padDeltas,expected)};
+    return {ref,lcsc:candidate?.lcsc,expected,matched,issues,padDeltas,centerSummary:independentCenterSummary(padDeltas,expected),frameDiagnostic:independentFrameHypotheses(padDeltas,expected)};
   });
   return {instances:results,allSelectedMatch:results.every(x=>x.expected>0&&x.matched===x.expected&&!x.issues.length),
     scope:"selected-native-top-smd-copper-only",orderReady:false};
