@@ -15,6 +15,7 @@ import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {savedWorkspaceReviewBoard} from "../site/saved-workspace-review.js";
 import {auditWorkspaceIndependentCopper} from "../scripts/workspace-independent-copper-audit.mjs";
 import {createIndependentFootprintCandidate} from "../site/independent-footprint.js";
+import {auditIndependentProcessDeclarations} from "../scripts/independent-process-declarations.js";
 import {createProject,applyEdit} from "../site/project-model.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc} from "../site/reference-drc-preview.js";
 
@@ -109,6 +110,22 @@ try{
         assert.deepEqual(read(join(destination,"manifest.json")),manifest);
         assert.equal(manifest.library.parts.reduce((n,p)=>n+p.matchedPads,0),all?15:13);
         const board=readFileSync(join(destination,"reference.kicad_pcb"),"utf8");
+        const modules=new Map(manifest.library.parts.map(p=>[p.lcsc,readFileSync(join(destination,"library","PCBWB_Review.pretty",p.file),"utf8")]));
+        const auditProcess=(text=board,coverage=manifest.covered,files=modules)=>auditIndependentProcessDeclarations(text,refs,coverage,files);
+        assert.deepEqual(auditProcess(),manifest.processDeclarations);
+        assert.equal(manifest.processDeclarations.coveredPads,all?15:13);
+        assert.equal(manifest.processDeclarations.allComponentsCovered,all);
+        assert.equal(manifest.processDeclarations.maskPasteReviewed,false);
+        assert.equal(manifest.processDeclarations.gerberGeometryVerified,false);
+        assert.equal(manifest.processDeclarations.orderReady,false);
+        assert.throws(()=>auditProcess(board.replace('"F.Paste" "F.Mask"','"B.Paste" "F.Mask"')),/mask\/paste layer/);
+        assert.throws(()=>auditProcess(board.replace("(pad_to_mask_clearance 0)","(pad_to_mask_clearance 0.01)")),/nonzero/);
+        assert.throws(()=>auditProcess(board.replace('(pad "1" smd roundrect','(pad "1" smd roundrect (solder_paste_margin -0.02)')),/nonzero/);
+        const damaged=new Map(modules);
+        damaged.set("C5423",modules.get("C5423").replace(/\(layers\s+[^)]+\)/,'(layers "F.Cu" "F.Mask")'));
+        assert.throws(()=>auditProcess(board,manifest.covered,damaged),/mask\/paste layer/);
+        assert.throws(()=>auditProcess(board,[...manifest.covered,manifest.covered[0]]),/duplicate/);
+        console.log(JSON.stringify({geometrySource,rotation,processDeclarations:manifest.processDeclarations}));
         assert.ok(board.includes('(footprint "PCBWB_Review:PCBWB_REVIEW_C5423"'));
         assert.ok(board.includes('(footprint "PCBWB_Review:PCBWB_REVIEW_C7836"'));
         assert.equal(board.includes('(footprint "PCBWB:ReferenceOnly"'),!all);
@@ -154,6 +171,7 @@ try{
         assert.deepEqual(hostedManifest.covered,manifest.covered);
         assert.deepEqual(hostedManifest.uncovered,manifest.uncovered);
         assert.equal(hostedManifest.findings,manifest.findings);
+        assert.deepEqual(hostedManifest.processDeclarations,manifest.processDeclarations);
         for(const [name,digest] of Object.entries(hostedManifest.files))
           assert.equal(createHash("sha256").update(hosted["review/"+name]).digest("hex"),digest);
         for(const part of hostedManifest.library.parts)
