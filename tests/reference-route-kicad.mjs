@@ -186,7 +186,7 @@ def reject(bad):
     raise AssertionError("Corrupt aperture plot accepted")
 reject({**good,"F.Mask":good["B.Mask"]})
 reject({**good,"F.Paste":good["F.Paste"].replace(b"FilePolarity,Positive",b"FilePolarity,Negative")})
-bad, count = re.subn(rb"X(-?[0-9]+)Y(-?[0-9]+)D03\\*", b"", good["F.Paste"], count=1)
+bad, count = re.subn(rb"X(-?[0-9]+)Y(-?[0-9]+)D03[*]", b"", good["F.Paste"], count=1)
 assert count == 1
 reject({**good,"F.Paste":bad})
 `,join(destination,"reference.kicad_pcb"),plots],{timeout:30000});
