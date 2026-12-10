@@ -47,9 +47,13 @@ try{
     const fullPath=join(dir,"mixed-ic-catalog.json"),inputPath=join(dir,"mixed-ic.json"),planPath=join(dir,"mixed-ic-plan.json");
     writeFileSync(fullPath,JSON.stringify(full));
     const ti=read("tests/fixtures/ti-independent-land-patterns.json");
-    for(const geometrySource of ["supplier","manufacturer"]){
-    const nominal=geometrySource==="manufacturer";
-    const geometry={parts:Object.fromEntries(["C5423","C7836","C17414"].map(id=>[id,{pads:id==="C17414"?fp.parts[id].pads:nominal?createIndependentFootprintCandidate(ti.find(r=>r.lcsc===id)).pads:fp.parts[id].previewPads}]))};
+    const passive=read("tests/fixtures/uniroyal-independent-land-pattern.json");
+    for(const geometrySource of ["supplier","manufacturer","manufacturer-all"]){
+    const all=geometrySource==="manufacturer-all",nominal=geometrySource!=="supplier";
+    const refs=all?[...ti,passive]:ti;
+    const refsPath=join(dir,"independent-refs-"+geometrySource+".json");
+    writeFileSync(refsPath,JSON.stringify(refs));
+    const geometry={parts:Object.fromEntries(["C5423","C7836","C17414"].map(id=>[id,{pads:nominal&&refs.some(r=>r.lcsc===id)?createIndependentFootprintCandidate(refs.find(r=>r.lcsc===id)).pads:id==="C17414"?fp.parts[id].pads:fp.parts[id].previewPads}]))};
     for(const rotation of [0,180]){
       const project={schemaVersion:1,name:"Mixed registered IC routing",board:{width:50,height:40},
         components:[
@@ -67,13 +71,13 @@ try{
       project.components[0].pcb.y=left.y-source.y;
       project.components[2].pcb.y=right.y-sink.y;
       project.nets=[{name:"LINK_A",pins:[source.pin,left.pin]},{name:"LINK_B",pins:[right.pin,sink.pin]}];
-      const evidence=nominal?ti.reduce((items,reference)=>enableIndependentRegisteredDraft(full,project,items,reference),[]):
+      const evidence=nominal?refs.reduce((items,reference)=>enableIndependentRegisteredDraft(full,project,items,reference),[]):
         enableRegisteredDraft(full,project,enableRegisteredDraft(full,project,[],fp,"C5423"),fp,"C7836");
       const doc=workspaceDocument(project,evidence);
       const original=JSON.stringify(doc);
       writeFileSync(inputPath,original);
       const plan=invoke("bun",["run","scripts/workspace-reference-route.mjs",fullPath,inputPath,fpp]);
-      assert.equal(plan.scope,"untrusted-mixed-preview-only");
+      assert.equal(plan.scope,all?"untrusted-local-preview-only":"untrusted-mixed-preview-only");
       assert.equal(plan.planned,2);
       writeFileSync(planPath,JSON.stringify(plan));
       const detached=invoke("node",["scripts/workspace-reference-drc.mjs",fullPath,inputPath,planPath,fpp]);
@@ -89,26 +93,27 @@ try{
       assert.deepEqual(saved.drc.violations.filter(v=>physical.has(v.type)),[]);
       assert.equal(saved.orderReady,false);
       assert.deepEqual(read(inputPath),adopted);
-      const independent=auditWorkspaceIndependentCopper(full,adopted,fp,ti);
+      const independent=auditWorkspaceIndependentCopper(full,adopted,fp,refs);
       if(nominal){
         assert.equal(independent.allSelectedMatch,true,JSON.stringify(independent.instances));
-        assert.equal(independent.instances.reduce((n,p)=>n+p.matched,0),13);
+        assert.equal(independent.instances.reduce((n,p)=>n+p.matched,0),all?15:13);
       }
       if(nominal){
-        const destination=join(dir,"independent-project-"+rotation);
+        const destination=join(dir,"independent-project-"+geometrySource+"-"+rotation);
         const args=["scripts/workspace-independent-review-project.mjs",fullPath,inputPath,destination,fpp];
         const manifest=invoke("node",args);
         assert.equal(manifest.orderReady,false);
-        assert.deepEqual(manifest.covered,[{ref:"U1",lcsc:"C5423"},{ref:"U2",lcsc:"C7836"}]);
-        assert.deepEqual(manifest.uncovered,[{ref:"R1",lcsc:"C17414"}]);
+        assert.deepEqual(manifest.covered,[{ref:"U1",lcsc:"C5423"},{ref:"U2",lcsc:"C7836"},...(all?[{ref:"R1",lcsc:"C17414"}]:[])]);
+        assert.deepEqual(manifest.uncovered,all?[]:[{ref:"R1",lcsc:"C17414"}]);
         assert.equal(manifest.independentDrcExecuted,true);
         assert.deepEqual(read(join(destination,"manifest.json")),manifest);
-        assert.equal(manifest.library.parts.reduce((n,p)=>n+p.matchedPads,0),13);
+        assert.equal(manifest.library.parts.reduce((n,p)=>n+p.matchedPads,0),all?15:13);
         const board=readFileSync(join(destination,"reference.kicad_pcb"),"utf8");
         assert.ok(board.includes('(footprint "PCBWB_Review:PCBWB_REVIEW_C5423"'));
         assert.ok(board.includes('(footprint "PCBWB_Review:PCBWB_REVIEW_C7836"'));
-        assert.ok(board.includes('(footprint "PCBWB:ReferenceOnly"'));
-        assert.equal(board.replace(/PCBWB_Review:PCBWB_REVIEW_C(?:5423|7836)/g,"PCBWB:ReferenceOnly"),savedWorkspaceReviewBoard(full,adopted,fp,importReviewedPart).source);
+        assert.equal(board.includes('(footprint "PCBWB:ReferenceOnly"'),!all);
+        assert.equal(board.includes('(footprint "PCBWB_Review:PCBWB_REVIEW_C17414"'),all);
+        assert.equal(board.replace(/PCBWB_Review:PCBWB_REVIEW_C(?:5423|7836|17414)/g,"PCBWB:ReferenceOnly"),savedWorkspaceReviewBoard(full,adopted,fp,importReviewedPart).source);
         assert.match(readFileSync(join(destination,"fp-lib-table"),"utf8"),/KIPRJMOD/);
         const browserZip=await browserIndependentReviewZip(full,adopted,fp,importReviewedPart);
         const browserFiles=unzipSync(browserZip.bytes);
@@ -122,7 +127,7 @@ try{
         assert.equal(browserFiles["drc.json"],undefined);
         for(const [name,digest] of Object.entries(browserZip.manifest.files))
           assert.equal(createHash("sha256").update(browserFiles[name]).digest("hex"),digest);
-        for(const reference of ti){
+        for(const reference of refs){
           const module=createIndependentFootprintCandidate(reference);
           assert.equal(strFromU8(browserFiles["library/PCBWB_Review.pretty/"+module.moduleName+".kicad_mod"]),module.moduleText);
         }
@@ -131,6 +136,7 @@ try{
         assert.equal(drc.unconnected_items.length,0);
         assert.deepEqual(drc.violations.filter(v=>physical.has(v.type)),[]);
         assert.equal(manifest.findings,drc.violations.length+drc.unconnected_items.length);
+        if(all)assert.deepEqual(drc.violations.filter(v=>v.type==="lib_footprint_issues"),[],JSON.stringify(drc.violations));
         for(const [name,digest] of Object.entries(manifest.files))
           assert.equal(createHash("sha256").update(readFileSync(join(destination,name))).digest("hex"),digest);
         assert.throws(()=>invoke("node",args),/Refusing existing/);
@@ -162,13 +168,13 @@ try{
         assert.equal(summary.warnings,hostedDrc.violations.concat(hostedDrc.unconnected_items).filter(v=>v.severity==="warning").length);
         assert.deepEqual(summary.details.map(v=>v.type),hostedDrc.violations.concat(hostedDrc.unconnected_items).slice(0,5).map(v=>v.type));
         await assert.rejects(()=>hostedIndependentDrcSummary(hostedBytes,Buffer.from("wrong request")),/内部入力/);
-        console.log(JSON.stringify({rotation,hostedIndependentProject:true,...summary,orderReady:false}));
+        console.log(JSON.stringify({rotation,geometrySource,hostedIndependentProject:true,...summary,orderReady:false}));
 
       }
       assert.equal(independent.boardSha256,saved.boardSha256);
-      assert.deepEqual(independent.instances.map(p=>[p.ref,p.lcsc,p.expected]),[["U1","C5423",8],["U2","C7836",5]]);
-      assert.deepEqual(independent.uncovered,[{ref:"R1",lcsc:"C17414"}]);
-      assert.equal(independent.allComponentsCovered,false);
+      assert.deepEqual(independent.instances.map(p=>[p.ref,p.lcsc,p.expected]),[["U1","C5423",8],["U2","C7836",5],...(all?[["R1","C17414",2]]:[])]);
+      assert.deepEqual(independent.uncovered,all?[]:[{ref:"R1",lcsc:"C17414"}]);
+      assert.equal(independent.allComponentsCovered,all);
       assert.equal(independent.orderReady,false);
       assert.equal(independent.allSelectedMatch,independent.instances.every(p=>p.expected===p.matched&&!p.issues.length));
       for(const instance of independent.instances){
@@ -185,7 +191,7 @@ try{
       }
       assert.throws(()=>auditWorkspaceIndependentCopper(full,adopted,fp,[{...ti[0],manufacturerPart:"wrong"}]),/identity mismatch/);
       const auditCli=execFileSync;
-      const auditArgs=["scripts/workspace-independent-copper-audit.mjs",fullPath,inputPath,"tests/fixtures/ti-independent-land-patterns.json",fpp];
+      const auditArgs=["scripts/workspace-independent-copper-audit.mjs",fullPath,inputPath,refsPath,fpp];
       let cliReport,exitCode=0;
       try{cliReport=JSON.parse(auditCli("node",auditArgs,{encoding:"utf8",timeout:30000}));}
       catch(e){exitCode=e.status;assert.equal(exitCode,2,String(e.stderr));cliReport=JSON.parse(e.stdout);}

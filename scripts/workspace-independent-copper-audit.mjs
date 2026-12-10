@@ -5,6 +5,7 @@ import {readJson,LIMIT} from "./workspace-json.mjs";
 import {createIndependentFootprintCandidate} from "../site/independent-footprint.js";
 import {savedWorkspaceReviewGeometry} from "../site/saved-workspace-review.js";
 import {serializeReferenceBoard} from "../site/reference-review-board.js";
+import {designPartSpec} from "../site/project-model.js";
 import {auditNativeIndependentOutlines} from "./imported-kicad-outlines.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 const sha=v=>createHash("sha256").update(v).digest("hex");
@@ -20,7 +21,7 @@ export function auditWorkspaceIndependentCopper(base,doc,footprints,references){
     if(!c){uncovered.push({ref:component.ref,lcsc:component.lcsc});continue;}
     const registered=base.parts.filter(p=>p.lcsc===c.lcsc);
     if(registered.length!==1||registered[0].manufacturerPart!==c.manufacturerPart||
-       registered[0].package!==c.package||registered[0].pinCount!==c.pads.length)
+       registered[0].package!==c.package||designPartSpec(registered[0])?.pins.length!==c.pads.length)
       throw Error("Registered part identity mismatch "+c.lcsc);
     entries.push({ref:component.ref,placement:component.pcb,candidate:c});
   }
