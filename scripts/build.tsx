@@ -282,6 +282,8 @@ const zonePreview=await Bun.build({entrypoints:[resolve(root,"library/native-zon
 if(!zonePreview.success)throw new Error(zonePreview.logs.map(String).join("\n"))
 const reviewedImport=await Bun.build({entrypoints:[resolve(root,"library/reviewed-part-import.js")],target:"browser",format:"esm",outdir:out,naming:"browser-reviewed-part-import.js",minify:true})
 if(!reviewedImport.success)throw new Error(reviewedImport.logs.map(String).join("\n"))
+const reviewZip=await Bun.build({entrypoints:[resolve(root,"library/browser-independent-review-project.js")],target:"browser",format:"esm",outdir:out,naming:"browser-independent-review-project.js",minify:true})
+if(!reviewZip.success)throw new Error(reviewZip.logs.map(String).join("\n"))
 await cp(resolve(root,"library","catalog.json"),resolve(out,"catalog.json"))
 // Publish only supported numeric pad geometry, not raw library assets or model metadata.
 const parts:Record<string,unknown>={}
