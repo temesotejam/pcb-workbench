@@ -270,12 +270,40 @@ export function auditIndependentKicadModule(moduleText, candidate){
 
  // Compare native review-board instances against independent, normalized candidates.
  // Only caller-selected top SMD instances; never substitutes geometry or certifies DRC.
+// Report raw local copper geometry even when the strict comparator fails on
+// the first mismatch. Local coordinates use +Y up, independently of placement.
+// Axis dimensions/angles are raw, not optimized or used to grant approval.
+function independentPadDelta(actual,source,placement){
+  const loc=at(actual),size=one(children(actual,"size"),"size");
+  if(size.length!==3)throw Error("Invalid size");
+  const width=num(size[1]),height=num(size[2]),shape=atom(actual[3]);
+  if(!pos(width)||!pos(height))throw Error("Nonpositive size");
+  const radius=shape==="circle"||shape==="oval"?Math.min(width,height)/2:
+    shape==="roundrect"?Math.min(width,height)*num(one(children(actual,"roundrect_rratio"),"roundrect ratio")[1]):null;
+  const expected={x:source.x,y:source.y,width:source.shape==="circle"?2*source.radius:source.width,
+    height:source.shape==="circle"?2*source.radius:source.height,rotation:source.rotation??0,
+    shape:source.shape,radius:source.radius??null};
+  const observed={x:loc.x,y:-loc.y,width,height,rotation:((loc.angle-placement.pcbRotation)%360+360)%360,shape,radius};
+  const delta={x:observed.x-expected.x,y:observed.y-expected.y};
+  return {pin:source.pin,expected,observed,centerDeltaMm:delta,
+    centerDistanceMm:Math.hypot(delta.x,delta.y)};
+}
+function independentCenterSummary(rows,expected){
+  if(!expected||rows.length!==expected)return {complete:false};
+  const mean={x:rows.reduce((s,p)=>s+p.centerDeltaMm.x,0)/expected,
+    y:rows.reduce((s,p)=>s+p.centerDeltaMm.y,0)/expected};
+  const maxResidualMm=Math.max(...rows.map(p=>Math.hypot(p.centerDeltaMm.x-mean.x,p.centerDeltaMm.y-mean.y)));
+  return {complete:true,meanLocalOffsetMm:mean,maxResidualMm,
+    uniformNonzeroOffset:Math.hypot(mean.x,mean.y)>eps&&maxResidualMm<=eps,
+    maxCenterDistanceMm:Math.max(...rows.map(p=>p.centerDistanceMm))};
+}
+
 export function auditNativeIndependentOutlines(pcbText,entries){
   if(!Array.isArray(entries)||!entries.length||entries.length>100||
      new Set(entries.map(e=>e.ref)).size!==entries.length)throw Error("Invalid independent board selection");
   const fps=children(parseKicadBoard(pcbText),"footprint");
   const results=entries.map(({ref,placement,candidate})=>{
-    let matched=0;const issues=[],expected=candidate?.pads?.length??0;
+    let matched=0;const issues=[],padDeltas=[],expected=candidate?.pads?.length??0;
     try{
       if(typeof ref!=="string"||!ref||!expected||candidate.orderReady!==false||
         candidate.scope!=="smd-copper-pad-only-review"||!placement||
@@ -299,11 +327,12 @@ export function auditNativeIndependentOutlines(pcbText,entries){
         try{
           const actual=one(pads.filter(q=>atom(q[1])===source.pin),"pad");
           if(atom(actual[2])!=="smd")throw Error("Non-SMD pad");
+          padDeltas.push(independentPadDelta(actual,source,p));
           compareOutline(actual,source,p,origin);matched++;
         }catch(e){issues.push({pin:source.pin,reason:String(e.message??e)});}
       }
     }catch(e){issues.push({reason:String(e.message??e)});}
-    return {ref,lcsc:candidate?.lcsc,expected,matched,issues};
+    return {ref,lcsc:candidate?.lcsc,expected,matched,issues,padDeltas,centerSummary:independentCenterSummary(padDeltas,expected)};
   });
   return {instances:results,allSelectedMatch:results.every(x=>x.expected>0&&x.matched===x.expected&&!x.issues.length),
     scope:"selected-native-top-smd-copper-only",orderReady:false};
