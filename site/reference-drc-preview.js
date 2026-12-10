@@ -45,6 +45,20 @@ export async function inspectReferenceDrc(base,doc,plan,report,cryptoProvider=gl
   return diagnosticSummary(report,fail);
 }
 
+// KiCad reports item positions in board coordinates (+Y down). The reference
+// serializer uses a fixed 100 mm origin; expose model coordinates (+Y up).
+// Optional malformed item details never hide the parent finding.
+function diagnosticItems(value){
+  if(!Array.isArray(value))return {items:[],omittedItems:0};
+  const items=value.slice(0,8).map(item=>{
+    const p=item?.pos;
+    const position=record(p)&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&
+      Math.abs(p.x)<=10100&&Math.abs(p.y)<=10100?
+      {x:Math.round((p.x-100)*1000)/1000,y:Math.round((100-p.y)*1000)/1000}:null;
+    return {description:typeof item?.description==="string"?item.description.slice(0,500):"",position};
+  });
+  return {items,omittedItems:Math.max(0,value.length-8)};
+}
 function diagnosticSummary(report,fail){
   const drc=report.drc;
   if(!record(drc)||!Array.isArray(drc.violations)||!Array.isArray(drc.unconnected_items))
@@ -54,7 +68,7 @@ function diagnosticSummary(report,fail){
      report.status!==(rows.length?"findings":"no-reported-findings"))fail("invalid findings or summary");
   return {kicadVersion:report.kicadVersion,violations:drc.violations.length,
     unconnected:drc.unconnected_items.length,rows:rows.slice(0,200).map(o=>({
-      type:o.type,severity:o.severity,description:o.description.slice(0,1000)})),omitted:Math.max(0,rows.length-200),
+      type:o.type,severity:o.severity,description:o.description.slice(0,1000),...diagnosticItems(o.items)})),omitted:Math.max(0,rows.length-200),
     authenticated:false,geometryReviewed:false,orderReady:false};
 }
 

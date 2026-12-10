@@ -126,7 +126,7 @@ try{
       assert.equal(saved.drc.unconnected_items.length,0,JSON.stringify(saved.drc.unconnected_items));
       assert.deepEqual(saved.drc.violations.filter(v=>physical.has(v.type)),[]);
       assert.equal(saved.orderReady,false);
-      console.log(JSON.stringify({schmittFunctionalTopology:true,rotation,routes:saved.routes,vias:saved.vias,findings:saved.findings,orderReady:saved.orderReady}));
+      console.log(JSON.stringify({schmittFunctionalTopology:true,rotation,routes:saved.routes,vias:saved.vias,findings:saved.findings,findingDetails:[...saved.drc.violations,...saved.drc.unconnected_items].map(v=>({type:v.type,severity:v.severity,description:v.description})),orderReady:saved.orderReady}));
     }
   }
   for(const scenario of ["local","mixed","multi"]){
@@ -205,6 +205,16 @@ try{
     assert.equal(summary.violations,result.drc.violations.length);
     assert.equal(summary.unconnected,0);
     assert.equal(summary.authenticated,false);
+    const sample={type:"clearance",severity:"error",description:"test",items:[
+      {description:"pad",pos:{x:96.25,y:102.5}}, {description:"bad",pos:{x:"96",y:0}},
+      ...Array.from({length:7},()=>null)]};
+    const detailed=await inspect({...result,findings:1,status:"findings",drc:{violations:[sample],unconnected_items:[]}});
+    assert.deepEqual(detailed.rows[0].items[0],{description:"pad",position:{x:-3.75,y:-2.5}});
+    assert.equal(detailed.rows[0].items[1].position,null);
+    assert.equal(detailed.rows[0].items.length,8);
+    assert.equal(detailed.rows[0].omittedItems,1);
+    assert.equal(detailed.violations,1);
+    assert.equal(detailed.orderReady,false);
     assert.equal(summary.orderReady,false);
     // Actual KiCad diagnostics must survive detached save/restore without
     // converting the input design into editable copper or dropping findings.

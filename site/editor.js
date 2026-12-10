@@ -856,10 +856,17 @@ function clearSavedDrc(){
   $("saved-review-export-status").textContent="";
 }
 function renderReferenceDrc(result,prefix="reference"){
-    const body=table($(prefix+"-drc-results"),["種類","重要度","詳細"]);
+    const body=table($(prefix+"-drc-results"),["種類","重要度","詳細","対象・モデル座標 (mm)"]);
     for(const row of result.rows){
       const tr=el("tr",null,body);
       el("td",row.type,tr);el("td",row.severity,tr);el("td",row.description,tr);
+      const targets=el("td",null,tr);
+      for(const item of row.items){
+        const position=item.position;
+        el("div",(item.description||"対象")+(position?" (X "+position.x.toFixed(3)+", Y "+position.y.toFixed(3)+")":""),targets);
+      }
+      if(row.omittedItems)el("div","対象表示省略 "+row.omittedItems+" 件",targets);
+      if(!row.items.length)el("span","—",targets);
     }
     $(prefix+"-drc-status").textContent=(prefix==="saved"?"保存済み銅箔 "+result.routes+" 配線・"+result.segments+" 区間・"+result.vias+" ビア / ":"")+"KiCad "+result.kicadVersion+" / 報告された違反 "+result.violations+" 件・未接続 "+result.unconnected+" 件"+
       (result.omitted?" / 表示省略 "+result.omitted+" 件":"")+" · 入力ハッシュ一致・出典未認証・製造承認ではありません";
