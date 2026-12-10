@@ -1042,30 +1042,45 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert saved() == selected
             # Hosted transport test with a synthetic ZIP; actual KiCad is tested separately.
             import io
-            mock_zip = io.BytesIO()
-            with zipfile.ZipFile(mock_zip,"w") as archive:
-                archive.writestr("DO_NOT_ORDER.txt","synthetic browser transport fixture")
-            mock_body = mock_zip.getvalue()
-            hosted_state = {"valid": True, "posts": 0}
+            hosted_state = {"mode": "valid", "posts": 0, "body": None}
             def hosted_review(route):
                 if route.request.method == "GET":
                     return route.fulfill(json={"service":"pcbwb-independent-review-project-v1","orderReady":False,"independentDrc":True})
                 raw = route.request.post_data_buffer
                 assert json.loads(raw) == {"workspace":selected}
                 hosted_state["posts"] += 1
-                route.fulfill(status=200,body=mock_body,content_type="application/zip",headers={
+                mode = hosted_state["mode"]
+                drc = json.dumps({"violations":[{"type":"lib_footprint_issues","severity":"warning",
+                    "description":"Missing library","items":[{"description":"Footprint R1"}]}],
+                    "unconnected_items":[]}).encode()
+                manifest = dict(format="pcbwb-independent-review-project",version=1,scope="portable-review-only",
+                    independentDrcExecuted=True,sourceAuthenticated=False,geometryReviewed=False,
+                    maskPasteReviewed=False,orderReady=False,findings=0 if mode=="count" else 1,
+                    files={"drc.json":hashlib.sha256(drc).hexdigest() if mode!="drc_hash" else "0"*64})
+                mock_zip = io.BytesIO()
+                with zipfile.ZipFile(mock_zip,"w") as archive:
+                    archive.writestr("review/manifest.json",json.dumps(manifest))
+                    archive.writestr("review/drc.json",drc)
+                    archive.writestr("source-request.json",raw if mode!="source" else b"other")
+                body = hosted_state["body"] = mock_zip.getvalue()
+                route.fulfill(status=200,body=body,content_type="application/zip",headers={
                     "X-PCBWB-Source-SHA256":hashlib.sha256(raw).hexdigest(),
-                    "X-PCBWB-Bundle-SHA256":hashlib.sha256(mock_body).hexdigest() if hosted_state["valid"] else "0"*64})
+                    "X-PCBWB-Bundle-SHA256":hashlib.sha256(body).hexdigest() if mode!="bundle_hash" else "0"*64})
             page.route("**/api/independent-review-project",hosted_review)
             with page.expect_download() as hosted_download:
                 page.locator("#independent-review-project-hosted").click()
             assert hosted_download.value.suggested_filename == "PCBWB-INDEPENDENT-VERIFIED-REVIEW-DO-NOT-ORDER.zip"
-            assert Path(hosted_download.value.path()).read_bytes() == mock_body
+            assert Path(hosted_download.value.path()).read_bytes() == hosted_state["body"]
+            expect(page.locator("#saved-review-export-status")).to_contain_text("警告 1")
+            expect(page.locator("#saved-review-export-status")).to_contain_text("Footprint R1")
             assert saved() == selected
-            hosted_state["valid"] = False
-            page.locator("#independent-review-project-hosted").click()
-            expect(page.locator("#saved-review-export-status")).to_contain_text("内容が一致しません")
-            assert hosted_state["posts"] == 2 and saved() == selected
+            for mode, message in (("bundle_hash","内容が一致しません"),("source","内部入力が一致しません"),
+                                  ("count","DRCレポートが一致しません"),("drc_hash","DRCレポートが一致しません")):
+                hosted_state["mode"] = mode
+                page.locator("#independent-review-project-hosted").click()
+                expect(page.locator("#saved-review-export-status")).to_contain_text(message)
+                assert saved() == selected
+            assert hosted_state["posts"] == 5
             page.unroute("**/api/independent-review-project",hosted_review)
             page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
             expect(page.locator("#status")).to_contain_text("JSONを読み込みました")

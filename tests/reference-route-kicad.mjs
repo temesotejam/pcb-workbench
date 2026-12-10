@@ -9,7 +9,7 @@ import {routeEndpoint} from "../site/route-geometry.js";
 import {enableIndependentRegisteredDraft,enableRegisteredDraft,disableRegisteredDraft,workspaceDocument,resolveWorkspace} from "../site/draft-workspace.js";
 import {webcrypto,createHash} from "node:crypto";
 import {unzipSync,strFromU8} from "fflate";
-import {browserIndependentReviewZip} from "../library/browser-independent-review-project.js";
+import {browserIndependentReviewZip,hostedIndependentDrcSummary} from "../library/browser-independent-review-project.js";
 import {adoptWorkspaceRoutePlan} from "../site/reference-route-preview.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {savedWorkspaceReviewBoard} from "../site/saved-workspace-review.js";
@@ -154,7 +154,15 @@ try{
           assert.equal(createHash("sha256").update(hosted["review/library/PCBWB_Review.pretty/"+part.file]).digest("hex"),part.upgradedSha256);
         assert.equal(createHash("sha256").update(hosted["review/library/manifest.json"]).digest("hex"),hostedManifest.library.manifestSha256);
         assert.equal(Object.keys(hosted).length,10+hostedManifest.library.parts.length);
-        console.log(JSON.stringify({rotation,hostedIndependentProject:true,findings:hostedManifest.findings,orderReady:false}));
+        const hostedDrc=JSON.parse(strFromU8(hosted["review/drc.json"]));
+        const summary=await hostedIndependentDrcSummary(hostedBytes,requestBytes);
+        assert.equal(summary.findings,hostedManifest.findings);
+        assert.equal(summary.unconnected,hostedDrc.unconnected_items.length);
+        assert.equal(summary.errors,hostedDrc.violations.concat(hostedDrc.unconnected_items).filter(v=>v.severity==="error").length);
+        assert.equal(summary.warnings,hostedDrc.violations.concat(hostedDrc.unconnected_items).filter(v=>v.severity==="warning").length);
+        assert.deepEqual(summary.details.map(v=>v.type),hostedDrc.violations.concat(hostedDrc.unconnected_items).slice(0,5).map(v=>v.type));
+        await assert.rejects(()=>hostedIndependentDrcSummary(hostedBytes,Buffer.from("wrong request")),/内部入力/);
+        console.log(JSON.stringify({rotation,hostedIndependentProject:true,...summary,orderReady:false}));
 
       }
       assert.equal(independent.boardSha256,saved.boardSha256);

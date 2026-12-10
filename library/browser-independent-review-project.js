@@ -1,5 +1,5 @@
 // Offline browser ZIP. Unlike the CLI export, neither KiCad nor DRC has run.
-import {zipSync,strToU8} from "fflate";
+import {zipSync,strToU8,unzipSync} from "fflate";
 import {independentReviewProjectInput,localLibraryTable} from "../site/independent-review-project.js";
 import {createIndependentFootprintCandidate} from "../site/independent-footprint.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
@@ -29,4 +29,37 @@ export async function browserIndependentReviewZip(base,doc,footprints,importer){
     independentDrcExecuted:false,kicadRoundtripVerified:false,sourceAuthenticated:false,geometryReviewed:false,maskPasteReviewed:false,orderReady:false};
   bytes["manifest.json"]=strToU8(JSON.stringify(manifest,null,2)+"\n");
   return {bytes:zipSync(bytes,{level:6}),manifest};
+}
+
+// Read only the two bounded JSON records and exact request from the hosted ZIP.
+// The caller already checks the response bundle hash; this checks the inner binding.
+export async function hostedIndependentDrcSummary(bytes,source){
+  const limits=new Map([["review/manifest.json",4*1024*1024],["review/drc.json",4*1024*1024],["source-request.json",2000000]]);
+  const seen=new Set();
+  const files=unzipSync(bytes,{filter:entry=>{
+    if(!limits.has(entry.name))return false;
+    if(seen.has(entry.name)||!Number.isSafeInteger(entry.originalSize)||entry.originalSize<1||entry.originalSize>limits.get(entry.name))
+      throw Error("参考ZIPの検査ファイルサイズまたは構成が不正です");
+    seen.add(entry.name);return true;
+  }});
+  for(const [name,limit] of limits)if(!files[name]?.length||files[name].length>limit)
+    throw Error("参考ZIPの検査ファイルが不足または不正です");
+  const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
+  if(await sha(files["source-request.json"])!==await sha(source))throw Error("参考ZIPの内部入力が一致しません");
+  const parse=name=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(files[name]));
+  const m=parse("review/manifest.json"),d=parse("review/drc.json");
+  if(m?.format!=="pcbwb-independent-review-project"||m.version!==1||m.scope!=="portable-review-only"||
+    m.independentDrcExecuted!==true||["sourceAuthenticated","geometryReviewed","maskPasteReviewed","orderReady"].some(k=>m[k]!==false)||
+    m.files?.["drc.json"]!==await sha(files["review/drc.json"])||
+    !Array.isArray(d?.violations)||!Array.isArray(d.unconnected_items)||
+    m.findings!==d.violations.length+d.unconnected_items.length)
+    throw Error("参考ZIPのDRCレポートが一致しません");
+  const bounded=v=>typeof v==="string"?v.replace(/[\r\n\t]+/g," ").slice(0,240):"";
+  const entries=[...d.violations,...d.unconnected_items];
+  if(entries.some(v=>!v||typeof v!=="object"||Array.isArray(v)))throw Error("DRC指摘形式が不正です");
+  const count=severity=>entries.filter(v=>v.severity===severity).length;
+  const errors=count("error"),warnings=count("warning");
+  return {findings:m.findings,errors,warnings,other:m.findings-errors-warnings,unconnected:d.unconnected_items.length,
+    details:entries.slice(0,5).map(v=>({type:bounded(v.type),severity:bounded(v.severity),description:bounded(v.description),
+      items:Array.isArray(v.items)?v.items.slice(0,4).map(i=>bounded(i?.description)).filter(Boolean):[]}))};
 }

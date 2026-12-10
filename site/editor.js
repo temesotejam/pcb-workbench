@@ -1251,10 +1251,16 @@ async function fetchHostedReviewZip(independent=false){
     if(!response.headers.get("content-type")?.startsWith("application/zip")||response.headers.get("X-PCBWB-Source-SHA256")!==sourceHash)throw Error("参考ZIPの入力照合に失敗しました");
     const bundleHash=response.headers.get("X-PCBWB-Bundle-SHA256");
     if(!bundleHash||!/^[0-9a-f]{64}$/.test(bundleHash)||size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||await sha256(bytes)!==bundleHash)throw Error("参考ZIPの内容が一致しません");
+    const summary=independent?await (await import("./browser-independent-review-project.js")).hostedIndependentDrcSummary(bytes,source):null;
     if(!current())return;
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=el("a",null,document.body);
     a.href=url;a.download=independent?"PCBWB-INDEPENDENT-VERIFIED-REVIEW-DO-NOT-ORDER.zip":"PCBWB-REFERENCE-PLOTS-DO-NOT-ORDER.zip";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    message.textContent=independent?"独立DRC実行済み参考プロジェクトZIP取得（指摘が残る場合があります。製造不可）":"参考Gerber ZIP取得（8レイヤー・ドリル、サーバー再照合済み、発注不可）";
+    message.textContent=independent?"独立DRC実行済み参考プロジェクトZIP取得（製造不可）":"参考Gerber ZIP取得（8レイヤー・ドリル、サーバー再照合済み、発注不可）";
+    if(summary){
+      message.textContent+=" · 指摘 "+summary.findings+" 件（エラー "+summary.errors+" / 警告 "+summary.warnings+" / その他 "+summary.other+"、未接続 "+summary.unconnected+"）";
+      for(const v of summary.details)message.textContent+=" · "+[v.type,v.severity,v.description,...v.items].filter(Boolean).join(" / ");
+      if(summary.findings>summary.details.length)message.textContent+=" · 残りはZIP内のdrc.jsonを確認";
+    }
   }catch(err){if(current())message.textContent="取得不可: "+err.message}
   finally{submit.disabled=false}
 }
