@@ -988,3 +988,67 @@ test("all placed registered reference ICs are audited and saved pad datum drift 
   assert.equal(drift.orderReady,false);
   assert.equal(JSON.stringify([base,doc,full,fp]),before);
 });
+
+
+import {createIndependentFootprintCandidate} from "../site/independent-footprint.js";
+const exactSyntheticReference={
+  format:"pcbwb-exact-footprint-reference",version:1,units:"mm",lcsc:"C999999999",
+  manufacturerPart:"SYNTHETIC",package:"SYNTHETIC-3",source:"https://example.invalid/drawing",
+  drawing:"Synthetic geometry for regression only",datum:"body center, top view, +Y up",
+  pads:[{pin:"3",x:1.2,y:0,width:1,height:.5,rotation:90,shape:"pill",radius:.2},
+    {pin:"1",x:-1.2,y:.5,width:.9,height:.6,rotation:0,shape:"rect"},
+    {pin:"2",x:-1.2,y:-.5,width:.9,height:.6,rotation:0,shape:"rect"}]
+};
+const exactSyntheticPreview=(r=exactSyntheticReference)=>({
+  format:"pcbwb-draft-footprint-preview",version:1,scope:"reference-only",orderReady:false,geometryReviewed:false,
+  source:"exact LCSC footprint resolver",lcsc:r.lcsc,manufacturerPart:r.manufacturerPart,package:r.package,
+  pinCount:r.pads.length,pads:[],previewPads:r.pads.map(p=>({...p}))
+});
+test("independent exact footprint: source-only, ordered pads and KiCad coordinates",()=>{
+  const before=JSON.stringify(exactSyntheticReference);
+  const c=createIndependentFootprintCandidate(exactSyntheticReference);
+  assert.equal(c.moduleName,"PCBWB_REVIEW_C999999999");
+  assert.deepEqual(c.pads.map(p=>p.pin),["1","2","3"]);
+  assert.ok(c.moduleText.includes('(pad "1" smd rect (at -1.2 -0.5 0)'));
+  assert.ok(c.moduleText.includes('(pad "3" smd roundrect (at 1.2 0 90)'));
+  assert.ok(c.moduleText.includes("(roundrect_rratio 0.4)"));
+  assert.equal(c.comparison,null);
+  assert.equal(c.orderReady,false);
+  assert.equal(c.sourceAuthenticated,false);
+  assert.equal(c.geometryReviewed,false);
+  assert.equal(c.maskPasteReviewed,false);
+  assert.equal(JSON.stringify(exactSyntheticReference),before);
+});
+test("independent exact footprint: comparison does not align or infer shape",()=>{
+  const preview=exactSyntheticPreview();
+  preview.previewPads.reverse();
+  assert.equal(createIndependentFootprintCandidate(exactSyntheticReference,preview).comparison.exactGeometryMatch,true);
+  preview.previewPads.find(p=>p.pin==="1").x=-1.1;
+  const p=preview.previewPads.find(p=>p.pin==="3");p.radius=.15;p.rotation=0;
+  const c=createIndependentFootprintCandidate(exactSyntheticReference,preview);
+  assert.equal(c.comparison.exactGeometryMatch,false);
+  assert.deepEqual(c.comparison.differences,[{pin:"1",fields:["x"]},{pin:"3",fields:["rotation","radius"]}]);
+  assert.equal(c.comparison.physicalDatumAuthenticated,false);
+});
+test("independent exact footprint: fail closed on missing provenance or ambiguous geometry",()=>{
+  for(const patch of [{datum:""},{source:"http://example.invalid"},{orderReady:true},{lcsc:"../bad"},
+    {pads:exactSyntheticReference.pads.map(({shape,...p})=>p)},
+    {pads:[exactSyntheticReference.pads[0],exactSyntheticReference.pads[0]]},
+    {pads:exactSyntheticReference.pads.map(p=>({...p,x:0,y:0}))},
+    {pads:exactSyntheticReference.pads.map(p=>({...p,width:0}))},
+    {pads:exactSyntheticReference.pads.map(p=>({...p,rotation:0.0000001}))},
+    {pads:exactSyntheticReference.pads.map(p=>p.shape==="pill"?{...p,radius:.4}:p)}])
+    assert.throws(()=>createIndependentFootprintCandidate({...exactSyntheticReference,...patch}),/Independent footprint candidate/);
+  for(const patch of [{lcsc:"C123"},{pinCount:4},{geometryReviewed:true},{previewPads:exactSyntheticReference.pads.slice(1)}])
+    assert.throws(()=>createIndependentFootprintCandidate(exactSyntheticReference,{...exactSyntheticPreview(),...patch}),/Independent footprint candidate/);
+});
+test("independent exact footprint: 8-pin arbitrary datum and normalized rectangle rotation",()=>{
+  const r={...exactSyntheticReference,lcsc:"C999999998",pads:Array.from({length:8},(_,i)=>({
+    pin:String(i+1),x:i<4?-2:2,y:Number(((i%4)*1.27+.5).toFixed(6)),width:1.4,height:.6,rotation:-90,shape:"rotated_rect"
+  }))};
+  const preview=exactSyntheticPreview(r);preview.previewPads.forEach(p=>{p.shape="rect";p.rotation=270;});
+  const c=createIndependentFootprintCandidate(r,preview);
+  assert.equal(c.pads.length,8);
+  assert.equal(c.comparison.exactGeometryMatch,true);
+  assert.ok(c.moduleText.includes('(pad "8" smd rect (at 2 -4.31 270)'));
+});
