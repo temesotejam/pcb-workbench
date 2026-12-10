@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {topSolverInput,validateTopResult,solveTopCandidate,solveTopCandidates,appendCandidate,twoLayerSolverInput,validateTwoLayerResult,solveTwoLayerCandidate,solveTwoLayerCandidates,solveQualifiedMixedCandidates} from "../scripts/obstacle-solver.js";
+import {topSolverInput,validateTopResult,solveTopCandidate,solveTopCandidates,appendCandidate,twoLayerSolverInput,validateTwoLayerResult,solveTwoLayerCandidate,solveTwoLayerCandidates,solveQualifiedMixedCandidates,retryExperimentalRoutingOrders} from "../scripts/obstacle-solver.js";
 const input={layerCount:2,minTraceWidth:.2,bounds:{minX:-5,maxX:5,minY:-5,maxY:5},connections:[{name:"RETURN",pointsToConnect:[{x:-4,y:0,layer:"top"},{x:4,y:0,layer:"top"}]}],obstacles:[{type:"rect",layers:["top"],center:{x:0,y:0},width:1,height:2,connectedTo:[]},{type:"rect",layers:["bottom"],center:{x:0,y:2},width:1,height:1,connectedTo:[]}]};
 const out=points=>({traces:[{type:"pcb_trace",route:points.map(([x,y])=>({route_type:"wire",x,y,width:.2,layer:"top"}))}]});
 const detour=out([[-4,0],[-2,2],[2,2],[4,0]]);
@@ -357,4 +357,32 @@ test("explicit detached side-aware routing preserves terminal layer and all-stac
    getOutputSimpleRouteJson(){return output}
  }
  assert.equal(solveFourLayerCandidates({...p,experimentalFastPaths:false},MixedSolver,Date.now()+10000,{sideAware:true})[0].vias,1);
+});
+
+test("unsupported through-obstacle proposal is rejected, but experimental routing may retry a pristine order",()=>{
+ const blocked={layerCount:2,minTraceWidth:.2,minCopperClearance:.22,experimentalFastPaths:true,
+   bounds:{minX:-5,maxX:5,minY:-5,maxY:5},
+   connections:[{name:"A",pointsToConnect:[{x:-4,y:0,layer:"top"},{x:4,y:0,layer:"top"}]}],
+   obstacles:[{type:"rect",layers:["top","bottom"],center:{x:0,y:0},width:1,height:10,connectedTo:[]}]};
+ const proposal=trace([w(-4,"top"),{route_type:"through_obstacle",start:{x:-1,y:0},end:{x:1,y:0},from_layer:"bottom",to_layer:"top",width:.2},w(4,"top")]);
+ const before=JSON.stringify([blocked,proposal]),orders=[];
+ let calls=0;
+ class ObstacleCrossing{constructor(){calls++}step(){this.solved=true}getOutputSimpleRouteJson(){return proposal}}
+ assert.throws(()=>validateTwoLayerResult(blocked,proposal),/unsupported two-layer geometry.*through_obstacle/);
+ assert.throws(()=>solveTwoLayerCandidate(blocked,ObstacleCrossing),/solver failed:.*through_obstacle/);
+ assert.equal(calls,1);
+ assert.throws(()=>solveTwoLayerCandidate({...blocked,experimentalFastPaths:false},ObstacleCrossing),/^Error: Obstacle router: unsupported two-layer geometry/);
+ class Unknown extends ObstacleCrossing{getOutputSimpleRouteJson(){return trace([w(-4,"top"),{route_type:"unknown"},w(4,"top")])}}
+ assert.throws(()=>solveTwoLayerCandidate(blocked,Unknown),/^Error: Obstacle router: unsupported two-layer geometry/);
+ const result=retryExperimentalRoutingOrders([{name:"A"},{name:"B"}],(order,limit)=>{
+   orders.push(order.map(n=>n.name).join(""));
+   if(order[0].name==="A"){
+     try{return solveTwoLayerCandidate(blocked,ObstacleCrossing,limit)}
+     catch(error){error.routingNet="B";throw error}
+   }
+   return solveTwoLayerCandidate({...blocked,obstacles:[]},ObstacleCrossing,limit);
+ },Date.now()+30000);
+ assert.deepEqual(result,{name:"A",width:.2,waypoints:[],segments:1,vias:0});
+ assert.deepEqual(orders,["AB","BA"]);
+ assert.equal(JSON.stringify([blocked,proposal]),before);
 });
