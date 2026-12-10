@@ -97,6 +97,16 @@ export function enableIndependentRegisteredDraft(base,project,evidence,reference
   return [...evidence,{candidate,editableDraft:true,registeredDraft:true,preview}];
 }
 
+// Select one or more independent references atomically; no partial evidence
+// escapes if any identity, geometry or existing copper fails validation.
+export function enableIndependentRegisteredDraftBatch(base,project,evidence,references){
+  if(!Array.isArray(references)||references.length<1||references.length>16||
+     references.length+evidence.length>16||
+     new Set(references.map(r=>r?.lcsc)).size!==references.length)
+    throw Error("Independent reference batch requires 1–16 unique parts within the evidence limit");
+  return references.reduce((next,reference)=>enableIndependentRegisteredDraft(base,project,next,reference),evidence);
+}
+
 // Explicit multi-part opt-in: all requested IDs must pass the same single-part gate.
 // A failure never mutates the original evidence or partially commits the workspace.
 export function enableRegisteredDraftBatch(base,project,evidence,baseFootprints,ids){
