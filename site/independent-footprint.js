@@ -69,3 +69,21 @@ export function createIndependentFootprintCandidate(reference,preview){
     moduleName:name,moduleText:source,comparison,scope:"smd-copper-pad-only-review",
     sourceAuthenticated:false,geometryReviewed:false,maskPasteReviewed:false,orderReady:false};
 }
+
+// Explicit review-only change of coordinate convention, not a fitted alignment.
+// Rotate the entire numbered pad geometry about the original datum. The
+// original source and drawing remain intact; the derived datum is recorded.
+export function reorientIndependentFootprintReference(reference,rotationDeg){
+  const c=createIndependentFootprintCandidate(reference);
+  if(![0,90,180,270].includes(rotationDeg))fail("explicit quarter-turn required");
+  const turn=(x,y)=>rotationDeg===0?[x,y]:rotationDeg===90?[-y,x]:
+    rotationDeg===180?[-x,-y]:[y,-x];
+  const derived={...reference,datum:reference.datum+
+    "; explicit +Y-up CCW "+rotationDeg+" degree rotation about original datum (review only; not authenticated)",
+    pads:c.pads.map(p=>{
+      const [x,y]=turn(p.x,p.y);
+      return {...p,x:x||0,y:y||0,rotation:Number(((p.rotation+rotationDeg)%360).toFixed(6))%360};
+    })};
+  createIndependentFootprintCandidate(derived);
+  return derived;
+}
