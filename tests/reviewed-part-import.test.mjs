@@ -349,7 +349,7 @@ test("terminal contact bounds are conservative under offset and rounded copper",
   assert.equal(JSON.stringify([land,preview,ref]),before);
 });
 
-import {planReferenceRoutes,referenceTreeEdges} from "../scripts/reference-route-plan.js";
+import {planReferenceRoutes,referenceTreeEdges,planReferenceTreeBatch} from "../scripts/reference-route-plan.js";
 import {inspectReferenceRoutePlan,referenceRevision,adoptRegisteredRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan} from "../site/reference-route-preview.js";
 import {createHash,webcrypto} from "node:crypto";
 test("reference-only autorouter plans detached copper on local workspace geometry",async()=>{
@@ -536,14 +536,17 @@ test("registered route plans become atomic editable drafts without qualifying lo
     await assert.rejects(adoptRegisteredRoutePlan(base,next,bind(next,plan),webcrypto,fp),/existing|unsupported/);
     await assert.rejects(adoptRegisteredRoutePlan(base,workspaceDocument(project,[{request,candidate}]),report,webcrypto,fp),/Only registered/);
     await assert.rejects(adoptRegisteredRoutePlan(base,project,report,webcrypto,{...fp,version:2}),/registered footprint/);
-    if(count===2){
+    {
       const p=plan.paths[0],start=p.segments[0].from,end=p.segments.at(-1).to;
       const a={x:-3,y:0},b={x:3,y:0},width=p.width;
       const viaPlan={...plan,paths:[{...p,segments:[{from:start,to:a,layer:"top",width},{from:a,to:b,layer:"bottom",width},{from:b,to:end,layer:"top",width}],
-        vias:[{...a,diameter:.8,drill:.4},{...b,diameter:.8,drill:.4}]}]};
+        vias:[{...a,diameter:.8,drill:.4},{...b,diameter:.8,drill:.4}]},...plan.paths.slice(1)]};
       const two=await adoptRegisteredRoutePlan(base,project,bind(project,viaPlan),webcrypto,fp);
       assert.deepEqual(routeCopper(two,fp,two.routes[0]),{segments:viaPlan.paths[0].segments,vias:viaPlan.paths[0].vias});
       assert.equal(two.routes[0].waypoints.filter(q=>q.via).length,2);
+      assert.equal(two.routes.length,count-1);
+      const broken=structuredClone(viaPlan);broken.paths[0].vias.pop();
+      await assert.rejects(adoptRegisteredRoutePlan(base,project,bind(project,broken),webcrypto,fp),/via/);
       assert.equal(JSON.stringify(project),before);
     }
   }
@@ -870,4 +873,63 @@ test("retained unused registered opt-in does not block a passive-only review or 
   assert.equal(review.routes,1);
   assert.doesNotMatch(review.source,/U1/);
   assert.equal(JSON.stringify([catalog,doc,fp]),before);
+});
+
+
+test("reference tree retries a failed net from original copper and preserves report order",()=>{
+  const position=(x,y=0)=>({x,y,rotation:0});
+  const pin=i=>({ref:"R"+i,pin:"1"});
+  const project={schemaVersion:1,name:"Tree retry",board:{width:40,height:30},
+    components:Array.from({length:5},(_,i)=>({ref:"R"+(i+1),lcsc:"C17414",pcb:position(i*4-8),schematic:position(i*4-8)})),
+    nets:[{name:"A",pins:[pin(1),pin(2),pin(3)]},{name:"B",pins:[pin(4),pin(5)]}]};
+  const footprints={parts:{C17414:{pads:[{pin:"1",x:0,y:0,shape:"rect",width:1,height:1,rotation:0}]}}};
+  const points=new Map(project.components.map(c=>[c.ref+":1",{x:c.pcb.x,y:c.pcb.y,layer:"top"}]));
+  const input={connections:project.nets.map(n=>({name:n.name,pointsToConnect:n.pins.map(p=>points.get(p.ref+":"+p.pin))})),
+    obstacles:[],experimentalFastPaths:true};
+  const before=JSON.stringify([project,input,footprints]),calls=[];
+  const paths=planReferenceTreeBatch(project,input,points,footprints,null,(request,solver,deadline)=>{
+    const {name}=request.connections[0];
+    const prior=[...new Set(request.obstacles.flatMap(o=>o.connectedTo))];
+    calls.push({name,prior,deadline});
+    if(name==="B"&&prior.includes("A"))throw Error("Obstacle router: solver failed: synthetic blocked net");
+    return {width:.2,waypoints:[]};
+  });
+  assert.deepEqual(calls.map(({name,prior})=>[name,prior]),[["A",[]],["A",["A"]],["B",["A"]],["B",[]],["A",["B"]],["A",["B","A"]]]);
+  assert.deepEqual(paths.map(p=>p.net),["A","A","B"]);
+  assert.ok(paths.every(p=>p.segments.length===1&&p.vias.length===0));
+  assert.ok(calls.every(c=>Number.isFinite(c.deadline)));
+  assert.equal(JSON.stringify([project,input,footprints]),before);
+  let count=0;
+  assert.throws(()=>planReferenceTreeBatch(project,input,points,footprints,null,()=>{
+    count++;throw Error("invalid terminal identity");
+  }),/invalid terminal identity/);
+  assert.equal(count,1);
+  count=0;
+  assert.throws(()=>planReferenceTreeBatch(project,input,points,footprints,null,()=>{
+    count++;throw Error("Obstacle router: solver failed: impossible");
+  }),/routing orders failed/);
+  assert.equal(count,2);
+  assert.equal(JSON.stringify([project,input,footprints]),before);
+});
+
+test("reference tree crosses a top-only reservation with audited two-via escape",()=>{
+  const position=(x,y)=>({x,y,rotation:0}),pin=i=>({ref:"R"+i,pin:"1"});
+  const project={schemaVersion:1,name:"Tree crossing",board:{width:40,height:30},
+    components:[[-12,0],[12,0],[-12,4]].map(([x,y],i)=>({ref:"R"+(i+1),lcsc:"C17414",pcb:position(x,y),schematic:position(x,y)})),
+    nets:[{name:"A",pins:[pin(1),pin(2),pin(3)]}]};
+  const fp={parts:{C17414:{pads:[{pin:"1",x:0,y:0,shape:"rect",width:1,height:1,rotation:0}]}}};
+  const points=new Map(project.components.map(c=>[c.ref+":1",{x:c.pcb.x,y:c.pcb.y,layer:"top"}]));
+  const obstacle=(x,y,w,h,connectedTo)=>({type:"rect",layers:["top"],center:{x,y},width:w,height:h,ccwRotationDegrees:0,connectedTo});
+  const input={layerCount:2,minTraceWidth:.2,minCopperClearance:.22,experimentalFastPaths:true,
+    bounds:{minX:-20,maxX:20,minY:-15,maxY:15},
+    connections:project.nets.map(n=>({name:n.name,pointsToConnect:n.pins.map(p=>points.get(p.ref+":"+p.pin))})),
+    obstacles:[obstacle(0,0,2,30,[]),...project.components.map(c=>obstacle(c.pcb.x,c.pcb.y,1,1,["A"]))]};
+  const before=JSON.stringify([project,input,fp]);
+  class NoSolver {constructor(){throw Error("unexpected external solver")}}
+  const paths=planReferenceTreeBatch(project,input,points,fp,NoSolver);
+  assert.equal(paths.length,2);
+  assert.equal(paths.reduce((n,p)=>n+p.vias.length,0),2);
+  assert.ok(paths.some(p=>p.segments.some(s=>s.layer==="bottom")));
+  assert.ok(paths.every(p=>p.segments[0].layer==="top"&&p.segments.at(-1).layer==="top"));
+  assert.equal(JSON.stringify([project,input,fp]),before);
 });

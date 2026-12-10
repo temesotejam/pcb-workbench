@@ -37,7 +37,6 @@ export async function inspectReferenceRoutePlan(base,doc,report,cryptoProvider=g
   if(mixed!==(registeredCount>0)||registered&&!mixed||report.scope!==scope)fail("scope does not match workspace");
   if(mixed&&report.registeredFootprintsSha256!==await referenceRevision(baseFootprints,cryptoProvider))fail("registered footprint revision mismatch");
   const fits=(q,w)=>Number.isFinite(q.x)&&Number.isFinite(q.y)&&Math.abs(q.x)+w/2+.5<=p.board.width/2+1e-6&&Math.abs(q.y)+w/2+.5<=p.board.height/2+1e-6;
-  const multi=p.nets.some(n=>n.pins.length>2);
   // Independent endpoint graph check: every net must be a spanning tree.
   // Counting branches alone could admit a disconnected cycle.
   const graphs=new Map(p.nets.map(n=>[n.name,n.pins.map((_,i)=>i)]));
@@ -53,7 +52,6 @@ export async function inspectReferenceRoutePlan(base,doc,report,cryptoProvider=g
     const parents=graphs.get(path.net),a=root(parents,n.pins.findIndex(q=>samePin(q,path.from))),b=root(parents,n.pins.findIndex(q=>samePin(q,path.to)));
     if(a===b)fail("duplicate or cyclic net branch");
     parents[b]=a;
-    if(multi&&(path.vias.length||path.segments.some(s=>s?.layer!=="top")))fail("multi-terminal workspace requires top-only paths");
     const start=routeEndpoint(p,{parts},path.from),end=routeEndpoint(p,{parts},path.to);
     let prior=start,layer="top",vi=0;
     for(const s of path.segments){

@@ -84,6 +84,51 @@ try{
       console.log(JSON.stringify({mixedRegistered:true,rotation,routes:saved.routes,findings:saved.findings,orderReady:saved.orderReady}));
     }
   }
+  // A real pin-function topology: Schmitt input pull-down, output load,
+  // supply bypass. External supply/signal access is at the existing pads;
+  // no connector, simulation or hardware qualification is claimed.
+  {
+    const cp=join(dir,"buffer-catalog.json"),wp=join(dir,"buffer-workspace.json"),rp=join(dir,"buffer-plan.json");
+    writeFileSync(cp,JSON.stringify(full));
+    const part=full.parts.find(p=>p.lcsc==="C7836");
+    assert.deepEqual(part.pinoutEvidence.pins,{"1":"NC","2":"A","3":"GND","4":"Y","5":"VCC"});
+    const pin=(ref,pin)=>({ref,pin:String(pin)});
+    for(const rotation of [0,180]){
+      const place=(x,y)=>({x:rotation?-x:x,y:rotation?-y:y,rotation});
+      const project={schemaVersion:1,name:"Schmitt buffer with bypass and loads",board:{width:50,height:40},
+        components:[
+          {ref:"U1",lcsc:"C7836",pcb:place(0,0),schematic:pos(0,0)},
+          {ref:"R1",lcsc:"C17414",pcb:place(-10,0),schematic:pos(-10,0)},
+          {ref:"R2",lcsc:"C17414",pcb:place(10,0),schematic:pos(10,0)},
+          {ref:"C1",lcsc:"C14663",pcb:place(6,8),schematic:pos(6,8)}],
+        nets:[
+          {name:"IN",pins:[pin("U1",2),pin("R1",2)]},
+          {name:"OUT",pins:[pin("U1",4),pin("R2",1)]},
+          {name:"VCC",pins:[pin("U1",5),pin("C1",1)]},
+          {name:"GND",pins:[pin("U1",3),pin("R1",1),pin("R2",2),pin("C1",2)]}]};
+      const doc=workspaceDocument(project,enableRegisteredDraft(full,project,[],fp,"C7836"));
+      const original=JSON.stringify(doc);
+      writeFileSync(wp,original);
+      const plan=invoke("bun",["run","scripts/workspace-reference-route.mjs",cp,wp,fpp]);
+      assert.equal(plan.planned,4);
+      assert.equal(plan.paths.length,6);
+      assert.ok(plan.paths.every(p=>p.vias.length%2===0&&p.segments[0].layer==="top"&&p.segments.at(-1).layer==="top"));
+      writeFileSync(rp,JSON.stringify(plan));
+      const detached=invoke("node",["scripts/workspace-reference-drc.mjs",cp,wp,rp,fpp]);
+      const adopted=await adoptWorkspaceRoutePlan(full,doc,plan,webcrypto,fp,importReviewedPart);
+      assert.equal(adopted.project.routes.length,6);
+      assert.deepEqual(adopted.project.nets,project.nets);
+      assert.equal(JSON.stringify(doc),original);
+      writeFileSync(wp,JSON.stringify(adopted));
+      const saved=invoke("node",["scripts/workspace-reference-drc.mjs","--saved-workspace",cp,wp,fpp]);
+      assert.equal(saved.boardSha256,detached.boardSha256);
+      assert.equal(saved.vias,plan.paths.reduce((sum,p)=>sum+p.vias.length,0));
+      assert.equal(saved.drc.unconnected_items.length,0,JSON.stringify(saved.drc.unconnected_items));
+      assert.deepEqual(saved.drc.violations.filter(v=>physical.has(v.type)),[]);
+      assert.equal(saved.orderReady,false);
+      console.log(JSON.stringify({schmittFunctionalTopology:true,rotation,routes:saved.routes,vias:saved.vias,findings:saved.findings,orderReady:saved.orderReady}));
+    }
+  }
   for(const scenario of ["local","mixed","multi"]){
     const mixed=scenario!=="local",multi=scenario==="multi";
     const target=mixed?[...fp.parts.C17414.pads].sort((a,b)=>a.x-b.x)[0]:left[0];
