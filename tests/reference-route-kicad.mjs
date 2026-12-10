@@ -92,6 +92,32 @@ try{
         assert.equal(independent.allSelectedMatch,true,JSON.stringify(independent.instances));
         assert.equal(independent.instances.reduce((n,p)=>n+p.matched,0),13);
       }
+      if(nominal){
+        const destination=join(dir,"independent-project-"+rotation);
+        const args=["scripts/workspace-independent-review-project.mjs",fullPath,inputPath,destination,fpp];
+        const manifest=invoke("node",args);
+        assert.equal(manifest.orderReady,false);
+        assert.deepEqual(manifest.covered,[{ref:"U1",lcsc:"C5423"},{ref:"U2",lcsc:"C7836"}]);
+        assert.deepEqual(manifest.uncovered,[{ref:"R1",lcsc:"C17414"}]);
+        assert.equal(manifest.independentDrcExecuted,true);
+        assert.deepEqual(read(join(destination,"manifest.json")),manifest);
+        assert.equal(manifest.library.parts.reduce((n,p)=>n+p.matchedPads,0),13);
+        const board=readFileSync(join(destination,"reference.kicad_pcb"),"utf8");
+        assert.ok(board.includes('(footprint "PCBWB_Review:PCBWB_REVIEW_C5423"'));
+        assert.ok(board.includes('(footprint "PCBWB_Review:PCBWB_REVIEW_C7836"'));
+        assert.ok(board.includes('(footprint "PCBWB:ReferenceOnly"'));
+        assert.equal(board.replace(/PCBWB_Review:PCBWB_REVIEW_C(?:5423|7836)/g,"PCBWB:ReferenceOnly"),savedWorkspaceReviewBoard(full,adopted,fp,importReviewedPart).source);
+        assert.match(readFileSync(join(destination,"fp-lib-table"),"utf8"),/KIPRJMOD/);
+        const drc=read(join(destination,"drc.json"));
+        assert.equal(drc.unconnected_items.length,0);
+        assert.deepEqual(drc.violations.filter(v=>physical.has(v.type)),[]);
+        assert.equal(manifest.findings,drc.violations.length+drc.unconnected_items.length);
+        for(const [name,digest] of Object.entries(manifest.files))
+          assert.equal(createHash("sha256").update(readFileSync(join(destination,name))).digest("hex"),digest);
+        assert.throws(()=>invoke("node",args),/Refusing existing/);
+        assert.deepEqual(read(join(destination,"manifest.json")),manifest);
+        console.log(JSON.stringify({rotation,portableIndependentProject:true,findings:manifest.findings,types:drc.violations.map(v=>v.type)}));
+      }
       assert.equal(independent.boardSha256,saved.boardSha256);
       assert.deepEqual(independent.instances.map(p=>[p.ref,p.lcsc,p.expected]),[["U1","C5423",8],["U2","C7836",5]]);
       assert.deepEqual(independent.uncovered,[{ref:"R1",lcsc:"C17414"}]);
