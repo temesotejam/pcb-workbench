@@ -259,7 +259,14 @@ export function validateTwoLayerResult(input,output,{sideAware=false}={}){
   if(!Array.isArray(route)||route.length<2||route.length>306)fail("unsupported two-layer geometry: route length "+(Array.isArray(route)?route.length:"not an array"));
   const describe=(p,index)=>({index,route_type:p?.route_type,layer:p?.layer,from_layer:p?.from_layer,to_layer:p?.to_layer,x:p?.x,y:p?.y,width:p?.width,via_diameter:p?.via_diameter,diameter:p?.diameter,keys:p&&typeof p==="object"?Object.keys(p):[]});
   const invalid=route.findIndex(p=>!wire(p)&&!via(p));
-  if(invalid!==-1)fail("unsupported two-layer geometry: invalid token "+JSON.stringify(describe(route[invalid],invalid)));
+  if(invalid!==-1){
+    const error=Error("Obstacle router: unsupported two-layer geometry: invalid token "+JSON.stringify(describe(route[invalid],invalid)));
+    // The pinned router can emit this unsupported obstacle-crossing proposal.
+    // Never translate it into copper. Only the solver adapter may classify it
+    // as a failed search so a pristine, independently audited retry can run.
+    if(route[invalid]?.route_type==="through_obstacle")error.code="UNSUPPORTED_OBSTACLE_CROSSING";
+    throw error;
+  }
   if(!wire(route[0])||!wire(route.at(-1))||(!sideAware&&(route[0].layer!=="top"||route.at(-1).layer!=="top")))fail("unsupported two-layer geometry: invalid terminals "+JSON.stringify([describe(route[0],0),describe(route.at(-1),route.length-1)]));
   const solverWidth=route[0].width;
   if(route.some(p=>wire(p)&&Math.abs(p.width-solverWidth)>eps))fail("variable width");
@@ -415,7 +422,12 @@ export function solveTwoLayerCandidate(input,Solver,deadline=Date.now()+30000,{s
     solver.step();
   }
   if(solver.failed||!solver.solved)fail("solver failed: "+String(solver.error??"unknown"));
-  return validateTwoLayerResult(input,solver.getOutputSimpleRouteJson(),{sideAware});
+  try{return validateTwoLayerResult(input,solver.getOutputSimpleRouteJson(),{sideAware})}
+  catch(error){
+    if(input.experimentalFastPaths===true&&error?.code==="UNSUPPORTED_OBSTACLE_CROSSING")
+      throw Error("Obstacle router: solver failed: "+error.message,{cause:error});
+    throw error;
+  }
 }
 
  // Experimental two-layer batch; use the same per-net physical audit and
