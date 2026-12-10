@@ -297,6 +297,97 @@ class ManufacturingServerTests(unittest.TestCase):
                     server.shutdown()
                     thread.join()
 
+    def test_independent_project_http_dispatch(self):
+        from scripts.manufacturing_server import INDEPENDENT_PROJECT_API, INDEPENDENT_PROJECT_FILENAME
+        calls = []
+        def runner(source):
+            calls.append(source)
+            return b"review zip"
+        with tempfile.TemporaryDirectory() as directory:
+            with HTTPServer(("127.0.0.1", 0), make_handler("http://unused", directory)) as server:
+                origin = "http://127.0.0.1:" + str(server.server_port)
+                server.RequestHandlerClass = make_handler(origin, directory, independent_project_runner=runner)
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    url = origin + INDEPENDENT_PROJECT_API
+                    with urlopen(url) as response:
+                        self.assertFalse(json.load(response)["orderReady"])
+                    with urlopen(Request(url, method="HEAD")) as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertEqual(response.read(), b"")
+                    body = b'{"workspace":{}}'
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(Request(url, body, {"Content-Type":"application/json","Origin":"https://other.test"}))
+                    self.assertEqual(error.exception.code, 403)
+                    self.assertEqual(calls, [])
+                    with urlopen(Request(url, body, {"Content-Type":"application/json","Origin":origin})) as response:
+                        self.assertEqual(response.read(), b"review zip")
+                        self.assertIn(INDEPENDENT_PROJECT_FILENAME, response.headers["Content-Disposition"])
+                        self.assertEqual(response.headers["X-PCBWB-Source-SHA256"], hashlib.sha256(body).hexdigest())
+                        self.assertEqual(response.headers["X-PCBWB-Bundle-SHA256"], hashlib.sha256(b"review zip").hexdigest())
+                    self.assertEqual(calls, [body])
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    def test_independent_project_bundle_rejects_changed_files(self):
+        from scripts.manufacturing_server import independent_project_bundle, independent_review_project
+        flags = dict(sourceAuthenticated=False, geometryReviewed=False, maskPasteReviewed=False, orderReady=False)
+        sha = lambda data: hashlib.sha256(data).hexdigest()
+        files = {name:b"fixture" for name in ("reference.kicad_pcb","reference.kicad_dru","reference.kicad_pro",
+                 "fp-lib-table","references.json","DO_NOT_ORDER.txt")}
+        files["drc.json"] = b'{"violations":[{}],"unconnected_items":[]}'
+        module = "PCBWB_REVIEW_C5423.kicad_mod"
+        with tempfile.TemporaryDirectory() as directory:
+            review = Path(directory)
+            pretty = review / "library/PCBWB_Review.pretty"
+            pretty.mkdir(parents=True)
+            (pretty / module).write_bytes(b"module")
+            (review / "library/manifest.json").write_bytes(b"library manifest")
+            for name, data in files.items():
+                (review / name).write_bytes(data)
+            audit = dict(flags, format="pcbwb-independent-review-library-audit",version=1,
+                         manifestSha256=sha(b"library manifest"),parts=[dict(lcsc="C5423",file=module,upgradedSha256=sha(b"module"))])
+            manifest = dict(flags,format="pcbwb-independent-review-project",version=1,scope="portable-review-only",
+                            independentDrcExecuted=True,files={name:sha(data) for name,data in files.items()},findings=1,library=audit)
+            manifest_path = review / "manifest.json"
+            def save():
+                manifest_path.write_text(json.dumps(manifest))
+            save()
+            with zipfile.ZipFile(io.BytesIO(independent_project_bundle(review,b"source"))) as archive:
+                self.assertEqual(archive.read("source-request.json"),b"source")
+                self.assertEqual(archive.read("review/library/PCBWB_Review.pretty/"+module),b"module")
+                self.assertEqual(len(archive.namelist()),11)
+            for path, value in ((review/"reference.kicad_pcb",b"fixture"),(pretty/module,b"module"),
+                                (review/"library/manifest.json",b"library manifest")):
+                path.write_bytes(b"changed")
+                with self.assertRaisesRegex(Rejected,"hash mismatch"):
+                    independent_project_bundle(review,b"source")
+                path.write_bytes(value)
+            extra = pretty / "unexpected"
+            extra.write_bytes(b"extra")
+            with self.assertRaisesRegex(Rejected,"inventory"):
+                independent_project_bundle(review,b"source")
+            extra.unlink()
+            manifest["orderReady"] = True
+            save()
+            with self.assertRaisesRegex(Rejected,"manifest"):
+                independent_project_bundle(review,b"source")
+            manifest["orderReady"] = False
+            manifest["findings"] = 0
+            save()
+            with self.assertRaisesRegex(Rejected,"count mismatch"):
+                independent_project_bundle(review,b"source")
+            manifest["findings"] = 1
+            audit["parts"][0]["file"] = "../outside.kicad_mod"
+            save()
+            with self.assertRaisesRegex(Rejected,"module name"):
+                independent_project_bundle(review,b"source")
+        for bad in ({"workspace":{"schemaVersion":1}},{"workspace":{"schemaVersion":1},"settings":{}},{}):
+            with self.assertRaises(Rejected):
+                independent_review_project(json.dumps(bad).encode())
+
     def test_hosted_origin_configuration(self):
         password = "x" * 32
         self.assertIsNone(hosted_password("http://127.0.0.1:8765", 8765, None))
