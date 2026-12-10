@@ -113,3 +113,27 @@ export async function inspectReferenceReviewBundle(base,doc,bundle,cryptoProvide
     await inspectReferenceDrc(base,doc,plan,bundle.drcReport,cryptoProvider,footprints);
   return {plan,drcReport:bundle.drcReport,diagnostic};
 }
+
+// Display the selected, already revision-checked finding only. The raw
+ // report remains unauthenticated; this overlay is not an independent check.
+export function drawDrcFinding(svg,row,source){
+  svg.querySelector("[data-drc-finding]")?.remove();
+  if(!row||!["reference","saved"].includes(source))return;
+  const items=row.items.filter(item=>item.position&&Number.isFinite(item.position.x)&&Number.isFinite(item.position.y)).slice(0,8);
+  if(!items.length)return;
+  const node=(tag,attrs,parent)=>{
+    const e=svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg",tag);
+    for(const [key,value] of Object.entries(attrs))e.setAttribute(key,String(value));
+    parent.append(e);return e;
+  };
+  const group=node("g",{"data-drc-finding":source,"pointer-events":"none","aria-label":"Untrusted DRC finding locations"},svg);
+  const color=row.severity==="error"?"#ff6565":"#f5c451";
+  for(const item of items){
+    const {x,y}=item.position;
+    const marker=node("g",{"data-drc-marker":"","transform":"translate("+x+" "+(-y)+")"},group);
+    const style={fill:"none",stroke:color,"stroke-width":"2","vector-effect":"non-scaling-stroke"};
+    node("circle",{...style,cx:0,cy:0,r:1},marker);
+    node("path",{...style,d:"M -1.5 0 H -.5 M .5 0 H 1.5 M 0 -1.5 V -.5 M 0 .5 V 1.5"},marker);
+    node("title",{},marker).textContent=row.type+" / "+(item.description||"Target");
+  }
+}
