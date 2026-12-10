@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {mkdtempSync,writeFileSync,rmSync,readFileSync,readdirSync,existsSync} from "node:fs";
 import {createHash} from "node:crypto";
+import {auditReviewLibrary} from "../scripts/audit-independent-review-library.mjs";
 import {buildReviewLibrary} from "../scripts/independent-review-library.mjs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -66,7 +67,39 @@ try{
     assert.deepEqual(auditIndependentKicadModule(bytes.toString("utf8"),c).issues,[]);
     assert.equal(part.orderReady,false);
   }
-  const original=readFileSync(join(output,"manifest.json"),"utf8");
+  const report=auditReviewLibrary([ref,eight],output);
+  assert.deepEqual(report.parts.map(p=>p.matchedPads),[3,8]);
+  assert.equal(report.orderReady,false);
+  const cli=spawnSync(process.execPath,["scripts/audit-independent-review-library.mjs",source,output],{encoding:"utf8"});
+  assert.equal(cli.status,0,cli.stderr);
+  assert.deepEqual(JSON.parse(cli.stdout),report);
+  assert.throws(()=>auditReviewLibrary([ref],output),/manifest/);
+  assert.throws(()=>auditReviewLibrary([ref,{...eight,datum:"changed"}],output),/scope mismatch/);
+  assert.throws(()=>auditReviewLibrary([ref,ref],output),/duplicate/);
+  const modulePath=join(lib,manifest.parts[0].file);
+  const originalModule=readFileSync(modulePath,"utf8");
+  const changedModule=originalModule.replace(/\(size\s+[-.\d]+\s+[-.\d]+\)/g,"(size 0.001 0.001)");
+  assert.notEqual(originalModule,changedModule);
+  writeFileSync(modulePath,changedModule);
+  assert.throws(()=>auditReviewLibrary([ref,eight],output),/hash mismatch/);
+  const manifestPath=join(output,"manifest.json");
+  const original=readFileSync(manifestPath,"utf8");
+  const forged=JSON.parse(original);
+  forged.parts[0].upgradedSha256=createHash("sha256").update(changedModule).digest("hex");
+  writeFileSync(manifestPath,JSON.stringify(forged));
+  assert.throws(()=>auditReviewLibrary([ref,eight],output),/copper parity/);
+  writeFileSync(modulePath,originalModule);
+  writeFileSync(manifestPath,original);
+  const extra=join(lib,"unexpected.kicad_mod");
+  writeFileSync(extra,originalModule);
+  assert.throws(()=>auditReviewLibrary([ref,eight],output),/directory entries/);
+  rmSync(extra);
+  const promoted=JSON.parse(original);promoted.orderReady=true;
+  writeFileSync(manifestPath,JSON.stringify(promoted));
+  assert.throws(()=>auditReviewLibrary([ref,eight],output),/review scope/);
+  writeFileSync(manifestPath,original);
+  assert.deepEqual(auditReviewLibrary([ref,eight],output),report);
+  console.log("Independent review library transfer audit: positive, reference, hash, copper and scope gates passed");
   // Existing directory must remain untouched even when the new inputs are valid.
   assert.throws(()=>buildReviewLibrary([ref],output),/EEXIST/);
   assert.equal(readFileSync(join(output,"manifest.json"),"utf8"),original);
