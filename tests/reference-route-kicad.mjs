@@ -6,12 +6,13 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {searchResults,partReviewRequest} from "../site/live-part-search.js";
 import {routeEndpoint} from "../site/route-geometry.js";
-import {enableRegisteredDraft,disableRegisteredDraft,workspaceDocument,resolveWorkspace} from "../site/draft-workspace.js";
+import {enableIndependentRegisteredDraft,enableRegisteredDraft,disableRegisteredDraft,workspaceDocument,resolveWorkspace} from "../site/draft-workspace.js";
 import {webcrypto,createHash} from "node:crypto";
 import {adoptWorkspaceRoutePlan} from "../site/reference-route-preview.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {savedWorkspaceReviewBoard} from "../site/saved-workspace-review.js";
 import {auditWorkspaceIndependentCopper} from "../scripts/workspace-independent-copper-audit.mjs";
+import {createIndependentFootprintCandidate} from "../site/independent-footprint.js";
 import {createProject,applyEdit} from "../site/project-model.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc} from "../site/reference-drc-preview.js";
 
@@ -43,7 +44,10 @@ try{
   {
     const fullPath=join(dir,"mixed-ic-catalog.json"),inputPath=join(dir,"mixed-ic.json"),planPath=join(dir,"mixed-ic-plan.json");
     writeFileSync(fullPath,JSON.stringify(full));
-    const geometry={parts:Object.fromEntries(["C5423","C7836","C17414"].map(id=>[id,{pads:id==="C17414"?fp.parts[id].pads:fp.parts[id].previewPads}]))};
+    const ti=read("tests/fixtures/ti-independent-land-patterns.json");
+    for(const geometrySource of ["supplier","manufacturer"]){
+    const nominal=geometrySource==="manufacturer";
+    const geometry={parts:Object.fromEntries(["C5423","C7836","C17414"].map(id=>[id,{pads:id==="C17414"?fp.parts[id].pads:nominal?createIndependentFootprintCandidate(ti.find(r=>r.lcsc===id)).pads:fp.parts[id].previewPads}]))};
     for(const rotation of [0,180]){
       const project={schemaVersion:1,name:"Mixed registered IC routing",board:{width:50,height:40},
         components:[
@@ -61,7 +65,8 @@ try{
       project.components[0].pcb.y=left.y-source.y;
       project.components[2].pcb.y=right.y-sink.y;
       project.nets=[{name:"LINK_A",pins:[source.pin,left.pin]},{name:"LINK_B",pins:[right.pin,sink.pin]}];
-      const evidence=enableRegisteredDraft(full,project,enableRegisteredDraft(full,project,[],fp,"C5423"),fp,"C7836");
+      const evidence=nominal?ti.reduce((items,reference)=>enableIndependentRegisteredDraft(full,project,items,reference),[]):
+        enableRegisteredDraft(full,project,enableRegisteredDraft(full,project,[],fp,"C5423"),fp,"C7836");
       const doc=workspaceDocument(project,evidence);
       const original=JSON.stringify(doc);
       writeFileSync(inputPath,original);
@@ -82,8 +87,11 @@ try{
       assert.deepEqual(saved.drc.violations.filter(v=>physical.has(v.type)),[]);
       assert.equal(saved.orderReady,false);
       assert.deepEqual(read(inputPath),adopted);
-      const ti=read("tests/fixtures/ti-independent-land-patterns.json");
       const independent=auditWorkspaceIndependentCopper(full,adopted,fp,ti);
+      if(nominal){
+        assert.equal(independent.allSelectedMatch,true,JSON.stringify(independent.instances));
+        assert.equal(independent.instances.reduce((n,p)=>n+p.matched,0),13);
+      }
       assert.equal(independent.boardSha256,saved.boardSha256);
       assert.deepEqual(independent.instances.map(p=>[p.ref,p.lcsc,p.expected]),[["U1","C5423",8],["U2","C7836",5]]);
       assert.deepEqual(independent.uncovered,[{ref:"R1",lcsc:"C17414"}]);
@@ -111,8 +119,9 @@ try{
       assert.equal(exitCode,independent.allSelectedMatch?0:2);
       assert.deepEqual(cliReport,independent);
       assert.equal(JSON.stringify(doc),original);
-      console.log(JSON.stringify({rotation,independentManufacturerExampleCopper:independent}));
-      console.log(JSON.stringify({mixedRegistered:true,rotation,routes:saved.routes,findings:saved.findings,orderReady:saved.orderReady}));
+      console.log(JSON.stringify({geometrySource,rotation,independentManufacturerExampleCopper:independent}));
+      console.log(JSON.stringify({mixedRegistered:true,geometrySource,rotation,routes:saved.routes,findings:saved.findings,orderReady:saved.orderReady}));
+    }
     }
   }
   // A real pin-function topology: Schmitt input pull-down, output load,
