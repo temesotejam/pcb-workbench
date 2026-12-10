@@ -36,9 +36,9 @@ def audit_apertures(board, found):
         raise ValueError("Incomplete aperture plots")
     texts = {key: data.decode("ascii") for key, data in found.items()}
     for key, (function, _) in LAYERS.items():
-        if re.findall(r"TF\\.FileFunction,([^*]+)\\*", texts[key]) != [function]:
+        if re.findall(r"TF[.]FileFunction,([^*]+)[*]", texts[key]) != [function]:
             raise ValueError("Unexpected aperture layer function: " + key)
-    if re.findall(r"TF\\.FilePolarity,([^*]+)\\*", texts["F.Paste"]) != ["Positive"]:
+    if re.findall(r"TF[.]FilePolarity,([^*]+)[*]", texts["F.Paste"]) != ["Positive"]:
         raise ValueError("Expected positive top paste")
     # Reuse the exact Gerber flash comparison, including rounded rectangles.
     return {
