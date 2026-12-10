@@ -1085,6 +1085,9 @@ test("independent manufacturer reference selection survives routed workspace rel
     const copper=routeCopper(reload.project,workspaceEditingFootprints(null,reload.evidence),routed.routes[0]);
     assert.equal(copper.segments[0].from.x,-10+preview.previewPads[0].x);
     assert.equal(copper.segments[0].from.y,preview.previewPads[0].y);
+    const review=savedWorkspaceReviewBoard(base,saved,null,importReviewedPart);
+    assert.equal(review.routes,1);
+    assert.match(review.source,/roundrect/);
     assert.equal(inspectProject(routed,resolved.catalog).orderReady,false);
     assert.throws(()=>resolveWorkspace(base,routed,importReviewedPart));
     assert.throws(()=>enableIndependentRegisteredDraft(base,routed,[],reference),/copper-free/);
