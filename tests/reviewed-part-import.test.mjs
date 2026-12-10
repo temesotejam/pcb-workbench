@@ -946,3 +946,45 @@ test("reference tree crosses a top-only reservation with audited two-via escape"
   assert.ok(paths.every(p=>p.segments[0].layer==="top"&&p.segments.at(-1).layer==="top"));
   assert.equal(JSON.stringify([project,input,fp]),before);
 });
+
+
+import {c7836Reference} from "../site/part-reference-c7836.js";
+test("all placed registered reference ICs are audited and saved pad datum drift is visible",()=>{
+  const base=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
+  const lmPads=landReference.pads.map(p=>({...p,shape:"pill",radius:.15}));
+  const schmittPads=c7836Reference.parts[0].landPattern.pads.map(p=>({...p,shape:"rect"}));
+  const entry=previewPads=>({source:"exact LCSC footprint resolver",geometryReviewed:false,pads:[],previewPads});
+  const fp={version:1,parts:{C5423:entry(lmPads),C7836:entry(schmittPads)}};
+  const pos=(x,y)=>({x,y,rotation:0});
+  const project={schemaVersion:1,name:"Mixed audit",board:{width:50,height:40},
+    components:[{ref:"U1",lcsc:"C5423",pcb:pos(-10,0),schematic:pos(-10,0)},
+      {ref:"U2",lcsc:"C7836",pcb:pos(10,0),schematic:pos(10,0)}],nets:[]};
+  const partial={format:"pcbwb-independent-part-references",version:1,parts:[{lcsc:"C5423",pinout:independentPinReference,landPattern:landReference}]};
+  const full={...partial,parts:[...partial.parts,...c7836Reference.parts]};
+  const a=auditWorkspaceParts(base,project,partial,fp);
+  assert.equal(a.rows.length,2);
+  assert.equal(a.allNominalMatch,false);
+  assert.equal(a.rows.find(r=>r.lcsc==="C7836").status,"incomplete");
+  assert.deepEqual(a.rows.find(r=>r.lcsc==="C7836").missing,["pinout-reference","land-pattern-reference"]);
+  assert.equal(auditWorkspaceParts(base,project,full,fp).allNominalMatch,true);
+  const doc=workspaceDocument(project,enableRegisteredDraft(base,project,[],fp,"C5423"));
+  const before=JSON.stringify([base,doc,full,fp]);
+  const audit=footprints=>auditWorkspaceParts(base,doc,full,footprints);
+  const row=r=>r.rows.find(x=>x.lcsc==="C5423");
+  assert.equal(audit(fp).allNominalMatch,true);
+  assert.equal(row(audit(fp)).geometrySource,"frozen-registered");
+  assert.equal(row(audit(fp)).snapshotComparison,"identical");
+  const shifted={...fp,parts:{...fp.parts,C5423:entry(lmPads.map(p=>({...p,x:p.x+1})))}};
+  const drift=audit(shifted);
+  assert.equal(row(drift).landPattern.withinExampleTolerance,true);
+  assert.deepEqual(row(drift).differences,["registered-footprint-changed"]);
+  assert.equal(row(drift).snapshotComparison,"different");
+  assert.equal(drift.allNominalMatch,false);
+  const absent=audit({version:1,parts:{C7836:fp.parts.C7836}});
+  assert.equal(row(absent).snapshotComparison,"unavailable");
+  assert.ok(row(absent).missing.includes("current-registered-footprint"));
+  assert.equal(row(audit({...fp,parts:{...fp.parts,C5423:entry([...lmPads].reverse())}})).snapshotComparison,"identical");
+  assert.equal(row(audit({...fp,parts:{...fp.parts,C5423:entry(lmPads.map(p=>({...p,radius:.1})))} })).snapshotComparison,"different");
+  assert.equal(drift.orderReady,false);
+  assert.equal(JSON.stringify([base,doc,full,fp]),before);
+});

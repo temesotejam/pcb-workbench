@@ -762,6 +762,8 @@ $("part-audit-form").onsubmit=async e=>{
       el("td",row.lcsc+" / "+row.manufacturerPart+" / "+(row.usedBy.join(", ")||"未配置"),tr);
       el("td",{"nominal-match":"公称値一致","differences":"差異あり","incomplete":"資料不足"}[row.status],tr);
       const cell=el("td",null,tr);
+      el("div","形状の参照元: "+{"frozen-registered":"保存済み登録スナップショット","local-evidence":"ローカル資料","published-registered":"公開登録形状"}[row.geometrySource],cell);
+      if(row.snapshotComparison)el("div","公開形状との厳密照合: "+{identical:"一致",different:"差異あり",unavailable:"現行形状なし"}[row.snapshotComparison],cell);
       if(row.missing.length)el("div","不足: "+row.missing.join(", "),cell);
       if(row.differences.length)el("div","差異: "+row.differences.join(", "),cell);
       if(row.pinout){
@@ -780,7 +782,7 @@ $("part-audit-form").onsubmit=async e=>{
         }
       }
     }
-    message.textContent=(result.rows.length?(result.allNominalMatch?"照合対象部品の公称値一致":"差異または資料不足あり"):"照合対象部品なし")+" · 出典未認証・配線/製造承認ではありません";
+    message.textContent=(result.rows.length?(result.allNominalMatch?"対象の参考部品の公称値一致":"差異または資料不足あり"):"照合対象部品なし")+" · 出典未認証・配線/製造承認ではありません";
     partAuditReport=report;
     $("part-audit-export").disabled=false;
   }catch(err){if(current())message.textContent="照合失敗: "+err.message}

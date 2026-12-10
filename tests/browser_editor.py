@@ -922,6 +922,13 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 page.reload()
                 expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
                 assert saved() == edited
+                if not page.locator("#part-audit-form").is_visible():
+                    page.get_by_text("部品の独立資料照合", exact=True).click()
+                page.locator("#part-audit-file").set_input_files(dict(name="reference.json", mimeType="application/json", buffer=json.dumps(audit_bundle).encode()))
+                page.locator("#part-audit-submit").click()
+                expect(page.locator("#part-audit-results")).to_contain_text("保存済み登録スナップショット")
+                expect(page.locator("#part-audit-results")).to_contain_text("公開形状との厳密照合: 一致")
+                assert saved() == edited
                 # Export the actual portable document and restore into a blank workspace.
                 with page.expect_download() as workspace_download:
                     page.locator("#export").click()

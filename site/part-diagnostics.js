@@ -162,8 +162,8 @@ export function inspectWorkspaceParts(base,data,references,importer,footprints){
      !Array.isArray(references.parts)||references.parts.length>16)
     throw Error("Invalid reference bundle");
   const local=new Set(evidence.map(e=>e.candidate.lcsc));
-  // Explicitly referenced, placed registered numbered preview-only parts are
-  // audited alongside the original local evidence list. Unrelated parts stay out.
+  // Include every placed eligible registered preview-only part, even when its
+  // independent reference is missing. Never report a partial audit as complete.
   const registered=new Map();
   for(const c of project.components){
     if(local.has(c.lcsc))continue;
@@ -183,7 +183,7 @@ export function inspectWorkspaceParts(base,data,references,importer,footprints){
       throw Error("Unknown, duplicate or conflicting reference identity");
     byId.set(r.lcsc,r);
   }
-  const selected=[...evidence,...Array.from(byId.keys()).filter(id=>registered.has(id)).map(id=>{
+  const selected=[...evidence,...Array.from(registered.keys()).map(id=>{
     const part=registered.get(id);
     return {candidate:part,preview:registeredPreview(part,footprints)};
   })];
@@ -198,6 +198,22 @@ export function inspectWorkspaceParts(base,data,references,importer,footprints){
     if(!refs.landPattern)missing.push("land-pattern-reference");
     if(!e.preview)missing.push("footprint-preview");
     const differences=[];
+    // A saved registered opt-in uses frozen geometry, not the current catalog.
+    // Compare exact pad identity/shape/datum separately from the nominal audit,
+    // whose alignment deliberately removes translation and quarter-turn rotation.
+    let snapshotComparison=null;
+    if(e.registeredDraft===true){
+      const current=registeredPreview(part,footprints);
+      if(!current){
+        snapshotComparison="unavailable";
+        missing.push("current-registered-footprint");
+      }else{
+        const canonical=pads=>JSON.stringify(pads.slice().sort((a,b)=>Number(a.pin)-Number(b.pin)).map(p=>
+          [p.pin,p.x,p.y,p.shape,p.rotation,p.width??null,p.height??null,p.radius??null]));
+        snapshotComparison=canonical(e.preview.previewPads)===canonical(current.previewPads)?"identical":"different";
+        if(snapshotComparison==="different")differences.push("registered-footprint-changed");
+      }
+    }
     if(terminalContact&&!terminalContact.allPositive)differences.push("terminal-contact-not-established");
     if(terminalContact?.isolation?.possibleContacts.length)differences.push("foreign-pad-contact-possible");
     if(pinout&&!pinout.allMatch)differences.push("pinout");
@@ -205,7 +221,9 @@ export function inspectWorkspaceParts(base,data,references,importer,footprints){
     return {lcsc,manufacturerPart:part.manufacturerPart,
       usedBy:project.components.filter(c=>c.lcsc===lcsc).map(c=>c.ref),
       status:differences.length?"differences":missing.length?"incomplete":"nominal-match",
-      missing,differences,pinout,landPattern,terminalContact,geometryReviewed:false,orderReady:false};
+      missing,differences,pinout,landPattern,terminalContact,
+      geometrySource:e.registeredDraft===true?"frozen-registered":local.has(lcsc)?"local-evidence":"published-registered",
+      snapshotComparison,geometryReviewed:false,orderReady:false};
   });
   return {format:"pcbwb-workspace-part-diagnostic",version:1,
     scope:selected.length>evidence.length?"local-and-registered-drafts-nominal-comparisons-only":"local-drafts-nominal-comparisons-only",rows,
