@@ -170,6 +170,26 @@ try{
           assert.equal(aperture.reviewManifestSha256,createHash("sha256").update(readFileSync(join(destination,"manifest.json"))).digest("hex"));
           for(const layer of Object.values(aperture.layers))
             assert.equal(createHash("sha256").update(readFileSync(join(plots,layer.file))).digest("hex"),layer.sha256);
+          execFileSync("python3",["-c",`
+from pathlib import Path
+import re, sys
+from scripts.independent_aperture_plots import audit_apertures, LAYERS
+board = Path(sys.argv[1]).read_text()
+plots = Path(sys.argv[2])
+good = {k:(plots/("review"+suffix)).read_bytes() for k,(_,suffix) in LAYERS.items()}
+assert audit_apertures(board,good)["F.Paste"]["padFlashes"] == 15
+def reject(bad):
+    try:
+        audit_apertures(board,bad)
+    except ValueError:
+        return
+    raise AssertionError("Corrupt aperture plot accepted")
+reject({**good,"F.Mask":good["B.Mask"]})
+reject({**good,"F.Paste":good["F.Paste"].replace(b"FilePolarity,Positive",b"FilePolarity,Negative")})
+bad, count = re.subn(rb"X(-?[0-9]+)Y(-?[0-9]+)D03\\*", b"", good["F.Paste"], count=1)
+assert count == 1
+reject({**good,"F.Paste":bad})
+`,join(destination,"reference.kicad_pcb"),plots],{timeout:30000});
           assert.throws(()=>invoke("python3",plotArgs),/Refusing existing aperture output/);
           const tampered=join(dir,"rejected-apertures-"+rotation);
           const boardPath=join(destination,"reference.kicad_pcb");
