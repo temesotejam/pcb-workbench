@@ -373,7 +373,7 @@ def run():
                 planSha256:await sha(JSON.stringify(plan)),boardSha256:await sha(serializeReferenceBoard(doc.project,parts,plan)),
                 rulesSha256:await sha(referenceReviewRules),kicadVersion:'test-only',
                 findings:1,status:'findings',independentDrcExecuted:true,geometryReviewed:false,orderReady:false,
-                drc:{violations:[{type:'clearance',severity:'error',description:'Synthetic browser diagnostic'}],unconnected_items:[]}};
+                drc:{violations:[{type:'clearance',severity:'error',description:'Synthetic browser diagnostic',items:[{description:'Synthetic pad R1.1',pos:{x:96.25,y:102.5}}]}],unconnected_items:[]}};
             }""", {"base":base_catalog,"doc":saved(),"plan":json.loads(raw)})
             def set_drc(report):
                 review_page.locator("#reference-drc-file").set_input_files({
@@ -384,6 +384,7 @@ def run():
             set_drc(drc)
             expect(review_page.locator("#reference-drc-status")).to_contain_text("出典未認証")
             expect(review_page.locator("#reference-drc-results")).to_contain_text("Synthetic browser diagnostic")
+            expect(review_page.locator("#reference-drc-results")).to_contain_text("Synthetic pad R1.1 (X -3.750, Y -2.500)")
             assert saved() == placed
             with review_page.expect_download() as download_info:
                 review_page.locator("#reference-review-export").click()
@@ -402,6 +403,7 @@ def run():
             set_plan(bundle_raw)
             review_page.locator("#reference-route-submit").click()
             expect(review_page.locator("#reference-drc-results")).to_contain_text("Synthetic browser diagnostic")
+            expect(review_page.locator("#reference-drc-results")).to_contain_text("Synthetic pad R1.1 (X -3.750, Y -2.500)")
             expect(review_page.locator("#reference-review-export")).to_be_enabled()
             assert saved() == placed
             review_page.locator("#route-mode").check()
@@ -485,7 +487,7 @@ def run():
                     boardSha256:await hash(review.source),rulesSha256:await hash(referenceReviewRules),
                     routes:review.routes,segments:review.segments,vias:review.vias,kicadVersion:'Synthetic test',
                     findings:1,status:'findings',independentDrcExecuted:true,geometryReviewed:false,orderReady:false,
-                    drc:{violations:[],unconnected_items:[{type:'unconnected_items',severity:'error',description:'Synthetic saved copper diagnostic'}]}};
+                    drc:{violations:[],unconnected_items:[{type:'unconnected_items',severity:'error',description:'Synthetic saved copper diagnostic',items:[{description:'Synthetic via',pos:{x:100,y:100}}]}]}};
                 }""", {"base":base_catalog,"doc":cli,"fp":json.loads(fp_path.read_text())})
                 # Actual browser downloads must match the exact review DRC inputs.
                 import hashlib
@@ -541,6 +543,7 @@ def run():
                 set_saved_drc(adjusted_diagnostic)
                 expect(review_page.locator("#saved-drc-status")).to_contain_text("指定開口との照合")
                 expect(review_page.locator("#saved-drc-results")).to_contain_text("Synthetic saved copper diagnostic")
+                expect(review_page.locator("#saved-drc-results")).to_contain_text("Synthetic via (X 0.000, Y 0.000)")
                 review_page.locator("#saved-review-paste-margin").fill("0")
                 expect(review_page.locator("#saved-drc-status")).to_have_text("")
                 set_saved_drc(adjusted_diagnostic)
@@ -552,6 +555,7 @@ def run():
                 set_saved_drc(diagnostic)
                 expect(review_page.locator("#saved-drc-status")).to_contain_text("出典未認証")
                 expect(review_page.locator("#saved-drc-results")).to_contain_text("Synthetic saved copper diagnostic")
+                expect(review_page.locator("#saved-drc-results")).to_contain_text("Synthetic via (X 0.000, Y 0.000)")
                 assert saved() == cli
                 review_page.locator("#project-name").fill(cli["project"]["name"]+" changed")
                 review_page.locator("#board-form button").first.click()
