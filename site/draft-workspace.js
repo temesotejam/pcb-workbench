@@ -57,8 +57,16 @@ export function attachDraftPreview(evidence,raw,editable=false,project=null){
 }
 // Explicit registered preview opt-in. This is a frozen, untrusted workspace
 // snapshot, not a catalog promotion, search observation or manufacturing proof.
-function registeredDraftIdentity(part){
+function registeredDraftIdentity(part,independent=false){
   const spec=designPartSpec(part);
+  // Legacy passive catalog records have implicit pins 1/2. Only an explicit
+  // independent reference may freeze their geometry; never opt them into
+  // the supplier-preview path or change the production footprint map.
+  if(independent&&spec&&!spec.designOnly&&["resistor","capacitor"].includes(part.kind)&&
+     part.assembly==="smd"&&part.footprint==="jlcpcb:"+part.lcsc&&part.geometryReviewed===false&&
+     (part.pinCount===undefined||part.pinCount===2))
+    return {lcsc:part.lcsc,manufacturer:part.manufacturer,manufacturerPart:part.manufacturerPart,
+      package:part.package,pinCount:2,kind:part.kind,pins:null};
   if(!spec?.designOnly||canDraftRoute(part)||part.assembly!=="smd"||
      part.footprint!=="jlcpcb:"+part.lcsc||!documentedPinFunctions(part))
     throw Error("Registered part is not eligible for reference draft editing");
@@ -88,12 +96,12 @@ export function enableRegisteredDraft(base,project,evidence,baseFootprints,id){
 export function enableIndependentRegisteredDraft(base,project,evidence,reference){
   const part=base.parts.find(p=>p.lcsc===reference?.lcsc);
   if(!part)throw Error("Independent reference requires a registered part");
-  const candidate=registeredDraftIdentity(part);
+  const candidate=registeredDraftIdentity(part,true);
   if(!project.components.some(c=>c.lcsc===part.lcsc)||evidence.some(e=>e.candidate.lcsc===part.lcsc))
     throw Error("Select a placed registered reference-only part not already enabled");
   if(evidence.length>=16)throw Error("Draft workspace evidence limit");
   if(project.routes?.length||project.zones?.length)throw Error("Independent reference requires a copper-free workspace");
-  const preview=validateDraftPreview(independentPreview(reference,part),part);
+  const preview=validateDraftPreview(independentPreview(reference,candidate),candidate);
   return [...evidence,{candidate,editableDraft:true,registeredDraft:true,preview}];
 }
 
@@ -128,8 +136,9 @@ export function registeredDraftChoices(base,project,evidence,baseFootprints){
   }
   const choices=[];
   for(const part of base.parts){
-    if(!refs.has(part.lcsc)||!designPartSpec(part)?.designOnly||canDraftRoute(part))continue;
+    if(!refs.has(part.lcsc))continue;
     const active=evidence.some(e=>e.registeredDraft===true&&e.candidate.lcsc===part.lcsc);
+    if(!active&&(!designPartSpec(part)?.designOnly||canDraftRoute(part)))continue;
     let status=active?"active":"available",reason=null;
     if(!active){
       try{enableRegisteredDraft(base,project,evidence,baseFootprints,part.lcsc)}
@@ -187,8 +196,9 @@ export function resolveWorkspace(base,data,importer,allowFourLayer=false){
     if(item.registeredDraft===true){
       if(Object.keys(item).sort().join(",")!=="candidate,editableDraft,preview,registeredDraft"||item.editableDraft!==true)throw Error("Invalid registered draft evidence");
       const part=base.parts.find(p=>p.lcsc===id);
-      if(JSON.stringify(item.candidate)!==JSON.stringify(registeredDraftIdentity(part)))throw Error("Registered draft identity changed");
-      validateDraftPreview(item.preview,part);
+      const identity=registeredDraftIdentity(part,item.preview?.source===INDEPENDENT_PREVIEW_SOURCE);
+      if(JSON.stringify(item.candidate)!==JSON.stringify(identity))throw Error("Registered draft identity changed");
+      validateDraftPreview(item.preview,identity);
       editableIds.push(id);
       continue;
     }

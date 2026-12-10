@@ -1122,3 +1122,35 @@ test("independent reference batch is atomic and reloads both manufacturer geomet
     assert.throws(()=>enableIndependentRegisteredDraftBatch(base,project,evidence,bad));
   assert.equal(JSON.stringify([base,project,evidence,refs]),before);
 });
+
+test("explicit nonpolar passive manufacturer reference preserves review-only evidence",()=>{
+  const base=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
+  const reference=JSON.parse(readFileSync(new URL("./fixtures/uniroyal-independent-land-pattern.json",import.meta.url),"utf8"));
+  const part=base.parts.find(p=>p.lcsc===reference.lcsc);
+  const pos=(x,y)=>({x,y,rotation:0});
+  const project={schemaVersion:1,name:"Independent passive",board:{width:40,height:20},
+    components:[{ref:"R1",lcsc:part.lcsc,pcb:pos(-5,0),schematic:pos(-5,0)},
+      {ref:"R2",lcsc:part.lcsc,pcb:pos(5,0),schematic:pos(5,0)}],
+    nets:[{name:"LINK",pins:[{ref:"R1",pin:"2"},{ref:"R2",pin:"1"}]}]};
+  const original=JSON.stringify([base,project,reference]);
+  const evidence=enableIndependentRegisteredDraft(base,project,[],reference);
+  assert.equal(evidence[0].candidate.pinCount,2);
+  assert.equal(evidence[0].candidate.pins,null);
+  assert.equal(evidence[0].preview.source,INDEPENDENT_PREVIEW_SOURCE);
+  const resolved=resolveWorkspace(base,workspaceDocument(project,evidence),importReviewedPart);
+  const routed=applyEdit(resolved.project,{type:"add-route",from:{ref:"R1",pin:"2"},to:{ref:"R2",pin:"1"},width:.2,waypoints:[]},resolved.catalog);
+  const saved=JSON.parse(JSON.stringify(workspaceDocument(routed,evidence)));
+  assert.deepEqual(resolveWorkspace(base,saved,importReviewedPart).project,routed);
+  assert.deepEqual(workspaceFootprints(null,evidence).parts[part.lcsc].pads,[]);
+  assert.deepEqual(workspaceEditingFootprints(null,evidence).parts[part.lcsc].pads,createIndependentFootprintCandidate(reference).pads);
+  assert.equal(inspectProject(routed,resolved.catalog).orderReady,false);
+  assert.throws(()=>enableIndependentRegisteredDraft(base,routed,[],reference),/copper-free/);
+  assert.throws(()=>disableRegisteredDraft(routed,evidence,part.lcsc),/Delete copper/);
+  assert.throws(()=>enableRegisteredDraft(base,project,[],null,part.lcsc),/not eligible/);
+  const forged=structuredClone(saved);forged.evidence[0].preview.source="exact LCSC footprint resolver";delete forged.evidence[0].preview.independentReference;
+  assert.throws(()=>resolveWorkspace(base,forged,importReviewedPart),/not eligible/);
+  const changed=structuredClone(saved);changed.evidence[0].preview.previewPads[0].x+=.1;
+  assert.throws(()=>resolveWorkspace(base,changed,importReviewedPart));
+  assert.deepEqual(disableRegisteredDraft(project,evidence,part.lcsc),[]);
+  assert.equal(JSON.stringify([base,project,reference]),original);
+});
