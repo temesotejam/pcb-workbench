@@ -7,27 +7,15 @@ import {pathToFileURL} from "node:url";
 import {spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {readJson,LIMIT} from "./workspace-json.mjs";
-import {resolveWorkspace,INDEPENDENT_PREVIEW_SOURCE} from "../site/draft-workspace.js";
+import {independentReviewProjectInput as sharedProjectInput,localLibraryTable} from "../site/independent-review-project.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
-import {savedWorkspaceReviewGeometry} from "../site/saved-workspace-review.js";
-import {serializeReferenceBoard,referenceReviewRules} from "../site/reference-review-board.js";
-import {createIndependentFootprintCandidate} from "../site/independent-footprint.js";
+import {referenceReviewRules} from "../site/reference-review-board.js";
 import {buildReviewLibrary} from "./independent-review-library.mjs";
 import {auditReviewLibrary} from "./audit-independent-review-library.mjs";
 const sha=v=>createHash("sha256").update(v).digest("hex");
-export const localLibraryTable='(fp_lib_table (version 7) (lib (name "PCBWB_Review") (type "KiCad") (uri "${KIPRJMOD}/library/PCBWB_Review.pretty") (options "") (descr "Independent reference review only")))\n';
-
+export {localLibraryTable};
 export function independentReviewProjectInput(base,doc,footprints){
-  const {project,evidence}=resolveWorkspace(base,doc,importReviewedPart);
-  const references=evidence.filter(e=>e.preview?.source===INDEPENDENT_PREVIEW_SOURCE&&
-    project.components.some(c=>c.lcsc===e.candidate.lcsc)).map(e=>e.preview.independentReference);
-  if(!references.length)throw Error("No placed independent reference geometry");
-  const libraryIds=new Map(references.map(r=>[r.lcsc,"PCBWB_Review:"+createIndependentFootprintCandidate(r).moduleName]));
-  const {parts,paths}=savedWorkspaceReviewGeometry(base,doc,footprints,importReviewedPart);
-  const board=serializeReferenceBoard(project,parts,{paths},undefined,2,libraryIds);
-  if(Buffer.byteLength(board)>LIMIT)throw Error("Board exceeds review limit");
-  return {board,references,covered:project.components.filter(c=>libraryIds.has(c.lcsc)).map(c=>({ref:c.ref,lcsc:c.lcsc})),
-    uncovered:project.components.filter(c=>!libraryIds.has(c.lcsc)).map(c=>({ref:c.ref,lcsc:c.lcsc}))};
+  return sharedProjectInput(base,doc,footprints,importReviewedPart);
 }
 
 export function exportIndependentReviewProject(base,doc,footprints,output){
