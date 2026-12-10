@@ -385,6 +385,13 @@ def run():
             expect(review_page.locator("#reference-drc-status")).to_contain_text("出典未認証")
             expect(review_page.locator("#reference-drc-results")).to_contain_text("Synthetic browser diagnostic")
             expect(review_page.locator("#reference-drc-results")).to_contain_text("Synthetic pad R1.1 (X -3.750, Y -2.500)")
+            reference_marker = review_page.locator("#reference-drc-results button", has_text="基板上に表示／解除")
+            reference_marker.click()
+            expect(reference_marker).to_have_attribute("aria-pressed", "true")
+            expect(review_page.locator('#pcb-view [data-drc-finding="reference"] [data-drc-marker]')).to_have_attribute("transform", "translate(-3.75 2.5)")
+            reference_marker.click()
+            expect(review_page.locator("#pcb-view [data-drc-finding]")).to_have_count(0)
+            reference_marker.click()
             assert saved() == placed
             with review_page.expect_download() as download_info:
                 review_page.locator("#reference-review-export").click()
@@ -393,6 +400,7 @@ def run():
             assert bundle["plan"] == json.loads(raw) and bundle["drcReport"] == drc
             assert bundle["orderReady"] is False
             review_page.locator("#reference-route-clear").click()
+            expect(review_page.locator("#pcb-view [data-drc-finding]")).to_have_count(0)
             expect(review_page.locator("#reference-review-export")).to_be_disabled()
             expect(review_page.locator("#reference-route-net")).to_be_disabled()
             expect(review_page.locator("#reference-route-metrics")).to_have_text("")
@@ -406,7 +414,9 @@ def run():
             expect(review_page.locator("#reference-drc-results")).to_contain_text("Synthetic pad R1.1 (X -3.750, Y -2.500)")
             expect(review_page.locator("#reference-review-export")).to_be_enabled()
             assert saved() == placed
+            reference_marker.click()
             review_page.locator("#route-mode").check()
+            expect(review_page.locator('#pcb-view [data-drc-finding="reference"] [data-drc-marker]')).to_have_count(1)
             expect(review_page.locator("#pcb-view [data-reference-route-plan]")).to_have_count(1)
             review_page.locator("#route-mode").uncheck()
             review_page.locator("#project-name").fill("Stale plan")
@@ -414,6 +424,7 @@ def run():
             expect(review_page.locator("#pcb-view [data-reference-route-plan]")).to_have_count(0)
             expect(review_page.locator("#reference-drc-status")).to_have_text("")
             expect(review_page.locator("#reference-drc-results")).to_have_text("")
+            expect(review_page.locator("#pcb-view [data-drc-finding]")).to_have_count(0)
             review_page.locator("#reference-route-submit").click()
             expect(review_page.locator("#reference-route-status")).to_contain_text("revision mismatch")
             # Mixed actual LCSC geometry: one local IC and one registered passive.
@@ -544,7 +555,11 @@ def run():
                 expect(review_page.locator("#saved-drc-status")).to_contain_text("指定開口との照合")
                 expect(review_page.locator("#saved-drc-results")).to_contain_text("Synthetic saved copper diagnostic")
                 expect(review_page.locator("#saved-drc-results")).to_contain_text("Synthetic via (X 0.000, Y 0.000)")
+                saved_marker = review_page.locator("#saved-drc-results button", has_text="基板上に表示／解除")
+                saved_marker.click()
+                expect(review_page.locator('#pcb-view [data-drc-finding="saved"] [data-drc-marker]')).to_have_attribute("transform", "translate(0 0)")
                 review_page.locator("#saved-review-paste-margin").fill("0")
+                expect(review_page.locator("#pcb-view [data-drc-finding]")).to_have_count(0)
                 expect(review_page.locator("#saved-drc-status")).to_have_text("")
                 set_saved_drc(adjusted_diagnostic)
                 expect(review_page.locator("#saved-drc-status")).to_contain_text("取込拒否")
@@ -556,11 +571,14 @@ def run():
                 expect(review_page.locator("#saved-drc-status")).to_contain_text("出典未認証")
                 expect(review_page.locator("#saved-drc-results")).to_contain_text("Synthetic saved copper diagnostic")
                 expect(review_page.locator("#saved-drc-results")).to_contain_text("Synthetic via (X 0.000, Y 0.000)")
+                saved_marker.click()
+                expect(saved_marker).to_have_attribute("aria-pressed", "true")
                 assert saved() == cli
                 review_page.locator("#project-name").fill(cli["project"]["name"]+" changed")
                 review_page.locator("#board-form button").first.click()
                 expect(review_page.locator("#saved-drc-status")).to_have_text("")
                 expect(review_page.locator("#saved-drc-results")).to_have_text("")
+                expect(review_page.locator("#pcb-view [data-drc-finding]")).to_have_count(0)
                 set_saved_drc(diagnostic)
                 expect(review_page.locator("#saved-drc-status")).to_contain_text("取込拒否")
                 load_workspace(cli)
