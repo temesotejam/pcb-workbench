@@ -125,6 +125,35 @@ try{
   const positive=auditNativeIndependentOutlines(board,entries);
   assert.equal(positive.allSelectedMatch,true);
   assert.deepEqual(positive.instances.map(p=>p.matched),[8,5]);
+  for(const p of positive.instances){
+    assert.equal(p.padDeltas.length,p.expected);
+    assert.equal(p.centerSummary.complete,true);
+    assert.equal(p.centerSummary.uniformNonzeroOffset,false);
+    assert.ok(p.centerSummary.maxCenterDistanceMm<1e-10);
+  }
+  // Shift all U1 copper centers in local axes and also resize its first pad.
+  // Strict matching must still fail, while the report retains both differences.
+  const offset=board.replace(/(\(pad "\d+" smd roundrect \(at )([-\d.]+) ([-\d.]+)/g,
+    (_,prefix,x,y)=>prefix+(Number(x)+.2)+" "+(Number(y)-.3))
+    .replace("(size 1.55 0.6)","(size 1.5 0.6)");
+  const shifted=auditNativeIndependentOutlines(offset,entries);
+  assert.equal(shifted.allSelectedMatch,false);
+  for(const p of shifted.instances){
+    assert.equal(p.matched,0);
+    assert.equal(p.centerSummary.uniformNonzeroOffset,true);
+    assert.ok(Math.abs(p.centerSummary.meanLocalOffsetMm.x-.2)<1e-10);
+    assert.ok(Math.abs(p.centerSummary.meanLocalOffsetMm.y-.3)<1e-10);
+    assert.ok(p.centerSummary.maxResidualMm<1e-10);
+  }
+  assert.equal(shifted.instances[0].padDeltas[0].observed.width,1.5);
+  assert.equal(shifted.instances[0].padDeltas[0].expected.width,1.55);
+  const nonuniform=offset.replace(/(\(pad "1" smd roundrect \(at )([-\d.]+)/,
+    (_,prefix,x)=>prefix+(Number(x)+.1));
+  assert.equal(auditNativeIndependentOutlines(nonuniform,entries).instances[0].centerSummary.uniformNonzeroOffset,false);
+  const missingPin=auditNativeIndependentOutlines(board.replace('(pad "1"','(pad "999"'),entries);
+  assert.equal(missingPin.instances[0].centerSummary.complete,false);
+  assert.equal(missingPin.allSelectedMatch,false);
+
   for(const modified of [
     board.replace("(size 1.55 0.6)","(size 1.5 0.6)"),
     board.replace('reference "U1"','reference "U9"'),
