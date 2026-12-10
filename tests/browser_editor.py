@@ -1010,8 +1010,41 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
             expect(page.locator('#pcb-view [data-ref="U2"] [data-pad]')).to_have_count(5)
             assert saved() == selected
+            # Static browser export: exact stored copper with candidate library,
+            # no server or KiCad claims, no workspace mutation.
+            import hashlib, zipfile
+            if not page.locator("#independent-review-project-export").is_visible():
+                page.locator("#saved-drc-panel > summary").click()
+            with page.expect_download() as original_download:
+                page.locator("#saved-review-board-export").click()
+            original_board = Path(original_download.value.path()).read_text()
+            with page.expect_download() as portable_download:
+                page.locator("#independent-review-project-export").click()
+            assert portable_download.value.suggested_filename == "PCBWB-INDEPENDENT-PROJECT-UNVERIFIED-DO-NOT-ORDER.zip"
+            with zipfile.ZipFile(portable_download.value.path()) as archive:
+                manifest = json.loads(archive.read("manifest.json"))
+                assert manifest["format"] == "pcbwb-browser-independent-review-project"
+                assert manifest["independentDrcExecuted"] is False
+                assert manifest["kicadRoundtripVerified"] is False
+                assert manifest["orderReady"] is False
+                assert manifest["covered"] == [dict(ref="U1",lcsc="C5423"),dict(ref="U2",lcsc="C7836")]
+                assert manifest["uncovered"] == [dict(ref="R1",lcsc="C17414")]
+                assert set(archive.namelist()) == set(manifest["files"]) | {"manifest.json"}
+                assert "drc.json" not in archive.namelist()
+                for name, digest in manifest["files"].items():
+                    assert hashlib.sha256(archive.read(name)).hexdigest() == digest
+                board = archive.read("reference.kicad_pcb").decode()
+                assert "PCBWB_Review:PCBWB_REVIEW_C5423" in board and "PCBWB_Review:PCBWB_REVIEW_C7836" in board
+                assert board.replace("PCBWB_Review:PCBWB_REVIEW_C5423","PCBWB:ReferenceOnly").replace("PCBWB_Review:PCBWB_REVIEW_C7836","PCBWB:ReferenceOnly") == original_board
+                assert b"${KIPRJMOD}" in archive.read("fp-lib-table")
+                for lcsc in ("C5423","C7836"):
+                    assert archive.read("library/PCBWB_Review.pretty/PCBWB_REVIEW_"+lcsc+".kicad_mod").startswith(b"(footprint ")
+            assert saved() == selected
             page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
             expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
+            assert saved() == mixed
+            page.locator("#independent-review-project-export").click()
+            expect(page.locator("#saved-review-export-status")).to_contain_text("出力拒否")
             assert saved() == mixed
             # Array import must be atomic, including an invalid second reference.
             if not page.locator("#draft-preview-form").is_visible():
