@@ -8,7 +8,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {spawnSync} from "node:child_process";
 import {createIndependentFootprintCandidate} from "../site/independent-footprint.js";
-import {auditIndependentKicadModule} from "../scripts/imported-kicad-outlines.js";
+import {auditIndependentKicadModule,auditNativeIndependentOutlines} from "../scripts/imported-kicad-outlines.js";
 const ref={format:"pcbwb-exact-footprint-reference",version:1,units:"mm",lcsc:"C999999999",
   manufacturerPart:"SYNTHETIC",package:"SYNTHETIC-3",source:"https://example.invalid/drawing",
   drawing:"Synthetic only",datum:"body center top view +Y up",
@@ -110,4 +110,31 @@ try{
   assert.throws(()=>buildReviewLibrary([ref],absent,()=>{throw Error("synthetic KiCad failure");}),/synthetic KiCad failure/);
   assert.equal(existsSync(absent),false);
   console.log("Independent review library: two modules, hashes, no-overwrite and failure gates passed");
+
+  // Actual part identities, nominal example geometry transcribed from TI
+  // drawings (not source authentication or production qualification).
+  const ti=JSON.parse(readFileSync("tests/fixtures/ti-independent-land-patterns.json","utf8"));
+  const tiOut=join(dir,"ti-review-library");
+  const tiManifest=buildReviewLibrary(ti,tiOut);
+  assert.deepEqual(tiManifest.parts.map(p=>p.lcsc),["C5423","C7836"]);
+  assert.deepEqual(auditReviewLibrary(ti,tiOut).parts.map(p=>p.matchedPads),[8,5]);
+  const entries=ti.map((r,i)=>({ref:"U"+(i+1),placement:{x:i*10,y:2,rotation:i*90},candidate:createIndependentFootprintCandidate(r)}));
+  const board="(kicad_pcb "+entries.map(({ref,placement:p,candidate:c})=>
+    '(footprint "PCBWB:ReferenceOnly" (layer "F.Cu") (at '+(100+p.x)+' '+(100-p.y)+' '+p.rotation+') (fp_text reference "'+ref+'") '+
+    c.pads.map(q=>'(pad "'+q.pin+'" smd roundrect (at '+q.x+' '+(-q.y)+' '+(p.rotation+q.rotation)+') (size '+q.width+' '+q.height+') (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio '+(q.radius/Math.min(q.width,q.height))+'))').join(" ")+')').join(" ")+")";
+  const positive=auditNativeIndependentOutlines(board,entries);
+  assert.equal(positive.allSelectedMatch,true);
+  assert.deepEqual(positive.instances.map(p=>p.matched),[8,5]);
+  for(const modified of [
+    board.replace("(size 1.55 0.6)","(size 1.5 0.6)"),
+    board.replace('reference "U1"','reference "U9"'),
+    board.replace("(at 110 98 90)","(at 110 98 0)"),
+    board.replace('(layer "F.Cu")','(layer "B.Cu")'),
+    board.replace('(pad "1"','(pad "9"'),
+    board.replace("(at 100 98 0)","(at 100.01 98 0)"),
+    board.replace('(fp_text reference "U1")','(fp_text reference "U1") (property "Reference" "X")')
+  ])assert.equal(auditNativeIndependentOutlines(modified,entries).allSelectedMatch,false);
+  assert.throws(()=>auditNativeIndependentOutlines(board,[entries[0],entries[0]]),/Invalid independent board selection/);
+  assert.equal(auditNativeIndependentOutlines(board,[{...entries[0],placement:{...entries[0].placement,side:"bottom"}}]).allSelectedMatch,false);
+  console.log("TI nominal example library: 13 pads; placed-board positive and rejection checks passed; review only");
 }finally{rmSync(dir,{recursive:true,force:true});}
