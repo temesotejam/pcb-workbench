@@ -90,6 +90,18 @@ try{
       assert.equal(independent.allComponentsCovered,false);
       assert.equal(independent.orderReady,false);
       assert.equal(independent.allSelectedMatch,independent.instances.every(p=>p.expected===p.matched&&!p.issues.length));
+      for(const instance of independent.instances){
+        assert.equal(instance.padDeltas.length,instance.expected);
+        assert.equal(instance.centerSummary.complete,true);
+        const original=geometry.parts[instance.lcsc].pads;
+        for(const row of instance.padDeltas){
+          const pad=original.find(p=>p.pin===row.pin);
+          assert.ok(pad);
+          assert.ok(Math.abs(row.observed.x-pad.x)<1e-5);
+          assert.ok(Math.abs(row.observed.y-pad.y)<1e-5);
+          assert.equal(row.centerDistanceMm,Math.hypot(row.centerDeltaMm.x,row.centerDeltaMm.y));
+        }
+      }
       assert.throws(()=>auditWorkspaceIndependentCopper(full,adopted,fp,[{...ti[0],manufacturerPart:"wrong"}]),/identity mismatch/);
       const auditCli=execFileSync;
       const auditArgs=["scripts/workspace-independent-copper-audit.mjs",fullPath,inputPath,"tests/fixtures/ti-independent-land-patterns.json",fpp];
