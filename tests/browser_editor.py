@@ -994,6 +994,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 page.locator("#draft-preview-editable").check()
                 dialog_policy["accept"] = False
                 page.locator("#draft-preview-submit").click()
+                expect(page.locator("#draft-preview-submit")).to_be_enabled()
                 dialog_policy["accept"] = True
                 assert saved() == before_selection
                 page.locator("#draft-preview-submit").click()
