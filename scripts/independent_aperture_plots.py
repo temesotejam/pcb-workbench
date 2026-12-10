@@ -5,6 +5,7 @@ Geometry parity only; no fabrication or stencil qualification.
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -28,6 +29,23 @@ def read_bounded(path, limit=8*1024*1024):
     if not data or len(data) > limit:
         raise ValueError("Empty or oversized review input: " + path.name)
     return data
+
+
+def audit_apertures(board, found):
+    if set(found) != set(LAYERS):
+        raise ValueError("Incomplete aperture plots")
+    texts = {key: data.decode("ascii") for key, data in found.items()}
+    for key, (function, _) in LAYERS.items():
+        if re.findall(r"TF\\.FileFunction,([^*]+)\\*", texts[key]) != [function]:
+            raise ValueError("Unexpected aperture layer function: " + key)
+    if re.findall(r"TF\\.FilePolarity,([^*]+)\\*", texts["F.Paste"]) != ["Positive"]:
+        raise ValueError("Expected positive top paste")
+    # Reuse the exact Gerber flash comparison, including rounded rectangles.
+    return {
+        "F.Mask": audit_mask(board, texts["F.Mask"], side="Top", via_policy="tented"),
+        "B.Mask": audit_mask(board, texts["B.Mask"], side="Bot", via_policy="tented"),
+        "F.Paste": audit_front_paste(board, texts["F.Paste"]),
+    }
 
 
 def plot_independent_apertures(project, output):
@@ -86,12 +104,7 @@ def plot_independent_apertures(project, output):
             found[matches[0]] = data
         if set(found) != set(LAYERS):
             raise ValueError("Incomplete aperture plots")
-        # Existing strict X2 function/polarity and exact flash parsers.
-        results = {
-            "F.Mask": audit_mask(board, found["F.Mask"].decode("ascii"), side="Top", via_policy="tented"),
-            "B.Mask": audit_mask(board, found["B.Mask"].decode("ascii"), side="Bot", via_policy="tented"),
-            "F.Paste": audit_front_paste(board, found["F.Paste"].decode("ascii")),
-        }
+        results = audit_apertures(board, found)
         if any((stage / name).read_bytes() != files[name]
                for name in ("reference.kicad_pcb", "reference.kicad_pro")):
             raise ValueError("Staged review input changed during plotting")
@@ -107,14 +120,14 @@ def plot_independent_apertures(project, output):
                   "maskPasteReviewed": False, "stencilQualified": False, "orderReady": False}
         # Exclusive publication; never remove or overwrite preexisting data.
         output.mkdir()
-        try:
-            for key, data in found.items():
-                (output / report["layers"][key]["file"]).write_bytes(data)
-            (output / "DO_NOT_ORDER.txt").write_text("REVIEW ONLY. Aperture parity is not process qualification. Do not order.\n", encoding="utf8")
-            (output / "manifest.json").write_text(json.dumps(report, indent=2)+"\n", encoding="utf8")
-        except BaseException:
-            # Leave an incomplete directory rather than deleting another user's files.
-            raise
+        for key, data in found.items():
+            with (output / report["layers"][key]["file"]).open("xb") as f:
+                f.write(data)
+        with (output / "DO_NOT_ORDER.txt").open("x", encoding="utf8") as f:
+            f.write("REVIEW ONLY. Aperture parity is not process qualification. Do not order.\n")
+        # Publish the manifest last; an interrupted output is incomplete.
+        with (output / "manifest.json").open("x", encoding="utf8") as f:
+            f.write(json.dumps(report, indent=2)+"\n")
     return report
 
 
