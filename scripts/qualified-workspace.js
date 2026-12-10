@@ -1,7 +1,7 @@
 // Admit an old portable workspace only into the existing, explicitly qualified
 // manufacturing candidate path. Local evidence never adds a catalog entry.
 import {importReviewedPart} from "../library/reviewed-part-import.js";
-import {validateDraftPreview} from "../site/draft-workspace.js";
+import {validateDraftPreview,INDEPENDENT_PREVIEW_SOURCE} from "../site/draft-workspace.js";
 import {documentedPinFunctions,qualifiedManualDraftPart} from "../site/pin-functions.js";
 import {completePinPads} from "../site/footprint-preview.js";
 import {validateProject,designPartSpec} from "../site/project-model.js";
@@ -32,6 +32,7 @@ export async function qualifiedWorkspaceProject(catalog,doc,resolvePads){
     if(!["lcsc","manufacturer","manufacturerPart","package","kind","pinCount","value"].every(k=>part[k]===derived[k])||
        JSON.stringify(documentedPinFunctions(part))!==JSON.stringify(documentedPinFunctions(derived)))
       fail("registered identity or pinout mismatch: "+id);
+    if(item.preview?.source===INDEPENDENT_PREVIEW_SOURCE)fail("independent reference is review-only");
     validateDraftPreview(item.preview,derived);
     if(!p.components.some(c=>c.lcsc===id))fail("unused evidence: "+id);
     checks.push({id,part,preview:item.preview});
