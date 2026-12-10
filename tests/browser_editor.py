@@ -213,7 +213,7 @@ def run():
                            manufacturerPart=candidate["manufacturerPart"], package=candidate["package"],
                            pinCount=8, source="exact LCSC footprint resolver", scope="reference-only",
                            orderReady=False, geometryReviewed=False, pads=[], previewPads=actual["previewPads"])
-            review_page.get_by_text("ローカル部品・独立資料の参考パッドを取り込む", exact=True).click()
+            review_page.locator("details:has(> #draft-preview-form) > summary").click()
             def set_preview(data):
                 review_page.locator("#draft-preview-file").set_input_files({
                     "name": "preview.json", "mimeType": "application/json",
@@ -314,7 +314,7 @@ def run():
             load_workspace(placed)
             # Explicit opt-in for local copper, still not eligible for manufacturing.
             if not review_page.locator("#draft-preview-form").is_visible():
-                review_page.get_by_text("ローカル部品の参考パッドを取り込む", exact=True).click()
+                review_page.locator("details:has(> #draft-preview-form) > summary").click()
             review_page.locator("#draft-preview-editable").check()
             set_preview(preview)
             review_page.locator("#draft-preview-submit").click()
