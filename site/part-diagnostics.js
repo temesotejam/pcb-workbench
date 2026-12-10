@@ -1,6 +1,6 @@
 // Shared, read-only nominal diagnostics. No source authentication or manufacturing admission.
 import {documentedPinFunctions} from "./pin-functions.js";
-import {resolveWorkspace,validateDraftPreview} from "./draft-workspace.js";
+import {resolveWorkspace,validateDraftPreview,INDEPENDENT_PREVIEW_SOURCE} from "./draft-workspace.js";
 import {designPartSpec,canDraftRoute} from "./project-model.js";
 import {roundedContactLowerBound} from "./rounded-contact.js";
 import {possibleForeignPadContacts} from "./terminal-isolation.js";
@@ -191,18 +191,22 @@ export function inspectWorkspaceParts(base,data,references,importer,footprints){
     const lcsc=e.candidate.lcsc, refs=byId.get(lcsc)??{};
     const part=catalog.parts.find(p=>p.lcsc===lcsc);
     const pinout=refs.pinout?auditPinout(part,refs.pinout):null;
-    const landPattern=refs.landPattern&&e.preview?auditLandPattern(e.preview,refs.landPattern):null;
-    const terminalContact=refs.terminalContact&&e.preview?auditTerminalContact(e.preview,refs.landPattern,refs.terminalContact):null;
+    const independent=e.preview?.source===INDEPENDENT_PREVIEW_SOURCE;
+    // Do not treat selected manufacturer geometry as a supplier observation,
+    // or claim independent confirmation by comparing it to its own source.
+    const landPattern=!independent&&refs.landPattern&&e.preview?auditLandPattern(e.preview,refs.landPattern):null;
+    const terminalContact=!independent&&refs.terminalContact&&e.preview?auditTerminalContact(e.preview,refs.landPattern,refs.terminalContact):null;
     const missing=[];
     if(!refs.pinout)missing.push("pinout-reference");
     if(!refs.landPattern)missing.push("land-pattern-reference");
     if(!e.preview)missing.push("footprint-preview");
+    if(independent)missing.push("independent-geometry-qualification");
     const differences=[];
     // A saved registered opt-in uses frozen geometry, not the current catalog.
     // Compare exact pad identity/shape/datum separately from the nominal audit,
     // whose alignment deliberately removes translation and quarter-turn rotation.
     let snapshotComparison=null;
-    if(e.registeredDraft===true){
+    if(e.registeredDraft===true&&!independent){
       const current=registeredPreview(part,footprints);
       if(!current){
         snapshotComparison="unavailable";
@@ -222,7 +226,7 @@ export function inspectWorkspaceParts(base,data,references,importer,footprints){
       usedBy:project.components.filter(c=>c.lcsc===lcsc).map(c=>c.ref),
       status:differences.length?"differences":missing.length?"incomplete":"nominal-match",
       missing,differences,pinout,landPattern,terminalContact,
-      geometrySource:e.registeredDraft===true?"frozen-registered":local.has(lcsc)?"local-evidence":"published-registered",
+      geometrySource:independent?"independent-review":e.registeredDraft===true?"frozen-registered":local.has(lcsc)?"local-evidence":"published-registered",
       snapshotComparison,geometryReviewed:false,orderReady:false};
   });
   return {format:"pcbwb-workspace-part-diagnostic",version:1,
