@@ -213,7 +213,7 @@ def run():
                            manufacturerPart=candidate["manufacturerPart"], package=candidate["package"],
                            pinCount=8, source="exact LCSC footprint resolver", scope="reference-only",
                            orderReady=False, geometryReviewed=False, pads=[], previewPads=actual["previewPads"])
-            review_page.get_by_text("ローカル部品の参考パッドを取り込む", exact=True).click()
+            review_page.get_by_text("ローカル部品・独立資料の参考パッドを取り込む", exact=True).click()
             def set_preview(data):
                 review_page.locator("#draft-preview-file").set_input_files({
                     "name": "preview.json", "mimeType": "application/json",
@@ -975,6 +975,40 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                                  schematic=dict(x=x,y=0,rotation=0))
                             for ref,lcsc,x in [("U1","C5423",-12),("U2","C7836",0),("R1","C17414",12)]],
                 nets=[dict(name="SIGNAL", pins=[dict(ref="U1",pin="1"),dict(ref="U2",pin="2"),dict(ref="R1",pin="1")])])
+            page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
+            expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
+            assert saved() == mixed
+            # Select actual manufacturer nominal copper, not supplier geometry.
+            refs = json.loads((ROOT/"tests"/"fixtures"/"ti-independent-land-patterns.json").read_text())
+            preview_details = page.locator("#draft-preview-form").locator("..")
+            if preview_details.get_attribute("open") is None:
+                preview_details.locator("summary").click()
+            for index, reference in enumerate(refs):
+                page.locator("#draft-preview-file").set_input_files(dict(name="nominal.json",
+                    mimeType="application/json", buffer=json.dumps(reference).encode()))
+                before_selection = saved()
+                page.locator("#draft-preview-editable").uncheck()
+                page.locator("#draft-preview-submit").click()
+                expect(page.locator("#draft-preview-status")).to_contain_text("明示的に許可")
+                assert saved() == before_selection
+                page.locator("#draft-preview-editable").check()
+                dialog_policy["accept"] = False
+                page.locator("#draft-preview-submit").click()
+                dialog_policy["accept"] = True
+                assert saved() == before_selection
+                page.locator("#draft-preview-submit").click()
+                expect(page.locator("#draft-preview-status")).to_contain_text("独立資料の参考形状を固定")
+                selected = saved()
+                assert selected["project"] == mixed
+                assert len(selected["evidence"]) == index + 1
+                preview = selected["evidence"][-1]["preview"]
+                assert preview["independentReference"] == reference
+                assert preview["source"] == "independent manufacturer reference (review only)"
+                assert preview["pads"] == [] and preview["orderReady"] is False
+            page.reload()
+            expect(page.locator('#pcb-view [data-ref="U1"] [data-pad]')).to_have_count(8)
+            expect(page.locator('#pcb-view [data-ref="U2"] [data-pad]')).to_have_count(5)
+            assert saved() == selected
             page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
             expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
             assert saved() == mixed
