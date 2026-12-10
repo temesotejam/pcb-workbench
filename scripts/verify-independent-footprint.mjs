@@ -4,6 +4,7 @@ import {readJson,LIMIT} from "./workspace-json.mjs";
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,statSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {pathToFileURL} from "node:url";
 import {spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
 
@@ -14,7 +15,7 @@ function kicad(args){
   if(result.status!==0)throw Error("KiCad failed: "+String(result.stderr||result.stdout).slice(0,2000));
   return result.stdout.trim();
 }
-function verifyIndependentFootprint(reference){
+export function verifyIndependentFootprint(reference){
   const candidate=createIndependentFootprintCandidate(reference);
   const version=kicad(["version"]);
   if(!/^10\./.test(version))throw Error("KiCad 10 required");
@@ -37,7 +38,7 @@ function verifyIndependentFootprint(reference){
       sourceAuthenticated:false,geometryReviewed:false,maskPasteReviewed:false,orderReady:false};
   }finally{rmSync(temp,{recursive:true,force:true});}
 }
-try{
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
   const [path,...extra]=process.argv.slice(2);
   if(!path||extra.length)throw Error("Usage: node scripts/verify-independent-footprint.mjs EXACT_REFERENCE.json");
   const output=JSON.stringify(verifyIndependentFootprint(readJson(path)),null,2);
