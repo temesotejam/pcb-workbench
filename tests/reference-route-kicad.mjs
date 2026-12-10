@@ -136,6 +136,26 @@ try{
         assert.throws(()=>invoke("node",args),/Refusing existing/);
         assert.deepEqual(read(join(destination,"manifest.json")),manifest);
         console.log(JSON.stringify({rotation,portableIndependentProject:true,findings:manifest.findings,types:drc.violations.map(v=>v.type)}));
+        const requestBytes=Buffer.from(JSON.stringify({workspace:adopted}));
+        const hostedBytes=execFileSync("python3",["-c",
+          "import sys; from scripts.manufacturing_server import independent_review_project; sys.stdout.buffer.write(independent_review_project(sys.stdin.buffer.read()))"],
+          {input:requestBytes,timeout:180000,maxBuffer:32*1024*1024});
+        const hosted=unzipSync(hostedBytes), hostedManifest=JSON.parse(strFromU8(hosted["review/manifest.json"]));
+        assert.equal(strFromU8(hosted["source-request.json"]),requestBytes.toString());
+        assert.equal(strFromU8(hosted["review/reference.kicad_pcb"]),board);
+        assert.equal(hostedManifest.independentDrcExecuted,true);
+        assert.equal(hostedManifest.orderReady,false);
+        assert.deepEqual(hostedManifest.covered,manifest.covered);
+        assert.deepEqual(hostedManifest.uncovered,manifest.uncovered);
+        assert.equal(hostedManifest.findings,manifest.findings);
+        for(const [name,digest] of Object.entries(hostedManifest.files))
+          assert.equal(createHash("sha256").update(hosted["review/"+name]).digest("hex"),digest);
+        for(const part of hostedManifest.library.parts)
+          assert.equal(createHash("sha256").update(hosted["review/library/PCBWB_Review.pretty/"+part.file]).digest("hex"),part.upgradedSha256);
+        assert.equal(createHash("sha256").update(hosted["review/library/manifest.json"]).digest("hex"),hostedManifest.library.manifestSha256);
+        assert.equal(Object.keys(hosted).length,10+hostedManifest.library.parts.length);
+        console.log(JSON.stringify({rotation,hostedIndependentProject:true,findings:hostedManifest.findings,orderReady:false}));
+
       }
       assert.equal(independent.boardSha256,saved.boardSha256);
       assert.deepEqual(independent.instances.map(p=>[p.ref,p.lcsc,p.expected]),[["U1","C5423",8],["U2","C7836",5]]);

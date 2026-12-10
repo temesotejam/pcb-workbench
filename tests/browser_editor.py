@@ -1040,6 +1040,33 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 for lcsc in ("C5423","C7836"):
                     assert archive.read("library/PCBWB_Review.pretty/PCBWB_REVIEW_"+lcsc+".kicad_mod").startswith(b"(footprint ")
             assert saved() == selected
+            # Hosted transport test with a synthetic ZIP; actual KiCad is tested separately.
+            import io
+            mock_zip = io.BytesIO()
+            with zipfile.ZipFile(mock_zip,"w") as archive:
+                archive.writestr("DO_NOT_ORDER.txt","synthetic browser transport fixture")
+            mock_body = mock_zip.getvalue()
+            hosted_state = {"valid": True, "posts": 0}
+            def hosted_review(route):
+                if route.request.method == "GET":
+                    return route.fulfill(json={"service":"pcbwb-independent-review-project-v1","orderReady":False,"independentDrc":True})
+                raw = route.request.post_data_buffer
+                assert json.loads(raw) == {"workspace":selected}
+                hosted_state["posts"] += 1
+                route.fulfill(status=200,body=mock_body,content_type="application/zip",headers={
+                    "X-PCBWB-Source-SHA256":hashlib.sha256(raw).hexdigest(),
+                    "X-PCBWB-Bundle-SHA256":hashlib.sha256(mock_body).hexdigest() if hosted_state["valid"] else "0"*64})
+            page.route("**/api/independent-review-project",hosted_review)
+            with page.expect_download() as hosted_download:
+                page.locator("#independent-review-project-hosted").click()
+            assert hosted_download.value.suggested_filename == "PCBWB-INDEPENDENT-VERIFIED-REVIEW-DO-NOT-ORDER.zip"
+            assert Path(hosted_download.value.path()).read_bytes() == mock_body
+            assert saved() == selected
+            hosted_state["valid"] = False
+            page.locator("#independent-review-project-hosted").click()
+            expect(page.locator("#saved-review-export-status")).to_contain_text("内容が一致しません")
+            assert hosted_state["posts"] == 2 and saved() == selected
+            page.unroute("**/api/independent-review-project",hosted_review)
             page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
             expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
             assert saved() == mixed
