@@ -315,6 +315,10 @@ function applyEditInternal(project,edit,catalog,allowFourLayer,allowBottom){
       route.waypoints=edit.waypoints.map(waypoint);
       break;
     }
+    case "remove-net-routes":
+      net();
+      check((p.routes??[]).some(t=>t.net===edit.name),"Net has no routes");
+      p.routes=p.routes.filter(t=>t.net!==edit.name);break;
     case "remove-route":
       check((p.routes??[]).some(t=>t.id===edit.id),"Unknown route");
       p.routes=p.routes.filter(t=>t.id!==edit.id);break;

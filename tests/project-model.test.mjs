@@ -1555,3 +1555,32 @@ test("unused registered draft cleanup preserves placed and historical evidence a
   assert.equal(JSON.stringify([p,evidence]),before);
   assert.deepEqual(unusedRegisteredDraftIds({components:[]},evidence),["C7836","C5423","C987654"]);
 });
+
+
+test("atomic net copper removal preserves logical nets and other routes in both schemas",()=>{
+  for(const multi of [false,true]){
+    const apply=(p,e)=>multi?applyDetachedSideEdit(p,e,catalog):applyEdit(p,e,catalog);
+    let p=createProject("atomic net removal");
+    if(multi){p.schemaVersion=2;p.board.copperLayerCount=4}
+    for(const lcsc of ["C17414","C17414","C14663"])p=apply(p,{type:"add-component",lcsc});
+    const pin=(ref,pin)=>({ref,pin:String(pin)});
+    for(const [name,pins] of [["GND",[pin("R1",1),pin("R2",1),pin("C1",1)]],["SIG",[pin("R1",2),pin("R2",2)]]]){
+      p=apply(p,{type:"add-net",name});
+      for(const q of pins)p=apply(p,{type:"assign-pin",name,...q});
+    }
+    const via=toLayer=>({diameter:.6,drill:.3,...(multi?{toLayer}:{})});
+    p=apply(p,{type:"add-route",from:pin("R1",1),to:pin("R2",1),width:.2,waypoints:[{x:-2,y:0,via:via("bottom")},{x:2,y:0,via:via("top")}]});
+    p=apply(p,{type:"add-route",from:pin("R2",1),to:pin("C1",1),width:.2,waypoints:[]});
+    p=apply(p,{type:"add-route",from:pin("R1",2),to:pin("R2",2),width:.2,waypoints:[]});
+    const before=JSON.stringify(p),removed=apply(p,{type:"remove-net-routes",name:"GND"});
+    assert.deepEqual(removed,{...p,routes:[p.routes[2]]});
+    assert.equal(JSON.stringify(p),before);
+    assert.throws(()=>apply(removed,{type:"remove-net-routes",name:"GND"}),/Net has no routes/);
+    assert.throws(()=>apply(p,{type:"remove-net-routes",name:"UNKNOWN"}),/Unknown net/);
+    const transaction={version:1,baseProject:p,edits:[{type:"remove-net-routes",name:"GND"}]};
+    assert.deepEqual(multi?applyDetachedSideTransaction(p,transaction,catalog):applyTransaction(p,transaction,catalog),removed);
+    const history=projectHistory(projectHistory(null,"reset",p),"edit",removed);
+    assert.deepEqual(projectHistory(history,"undo").current,p);
+    assert.deepEqual(projectHistory(projectHistory(history,"undo"),"redo").current,removed);
+  }
+});
