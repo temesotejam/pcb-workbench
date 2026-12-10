@@ -12,6 +12,7 @@ import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {buildReviewLibrary} from "./independent-review-library.mjs";
 import {auditReviewLibrary} from "./audit-independent-review-library.mjs";
+import {auditIndependentProcessDeclarations} from "./independent-process-declarations.js";
 const sha=v=>createHash("sha256").update(v).digest("hex");
 export {localLibraryTable};
 export function independentReviewProjectInput(base,doc,footprints){
@@ -39,10 +40,12 @@ export function exportIndependentReviewProject(base,doc,footprints,output){
     for(const [name,content] of Object.entries(files))
       if(sha(readFileSync(join(stage,name)))!==sha(content))throw Error("Review input changed during DRC: "+name);
     if(JSON.stringify(auditReviewLibrary(references,library))!==JSON.stringify(audit))throw Error("Review library changed during DRC");
+    const processDeclarations=auditIndependentProcessDeclarations(readFileSync(join(stage,"reference.kicad_pcb"),"utf8"),
+      references,covered,new Map(audit.parts.map(p=>[p.lcsc,readFileSync(join(library,"PCBWB_Review.pretty",p.file),"utf8")])));
     const manifest={format:"pcbwb-independent-review-project",version:1,scope:"portable-review-only",
       workspaceSha256:sha(JSON.stringify(doc)),catalogSha256:sha(JSON.stringify(base)),
       footprintsSha256:footprints===undefined?null:sha(JSON.stringify(footprints)),
-      covered,uncovered,library:audit,files:Object.fromEntries([...Object.keys(files),"drc.json"].map(name=>[name,sha(readFileSync(join(stage,name)))])),
+      covered,uncovered,library:audit,processDeclarations,files:Object.fromEntries([...Object.keys(files),"drc.json"].map(name=>[name,sha(readFileSync(join(stage,name)))])),
       findings:drc.violations.length+drc.unconnected_items.length,independentDrcExecuted:true,
       sourceAuthenticated:false,geometryReviewed:false,maskPasteReviewed:false,orderReady:false};
     const manifestText=JSON.stringify(manifest,null,2)+"\n";
