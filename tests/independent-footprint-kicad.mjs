@@ -1,6 +1,8 @@
 // Synthetic geometry only; never a manufacturer-qualified library.
 import assert from "node:assert/strict";
-import {mkdtempSync,writeFileSync,rmSync} from "node:fs";
+import {mkdtempSync,writeFileSync,rmSync,readFileSync,readdirSync,existsSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {buildReviewLibrary} from "../scripts/independent-review-library.mjs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {spawnSync} from "node:child_process";
@@ -41,4 +43,38 @@ try{
     assert.ok(auditIndependentKicadModule(missing,c).issues.length);
     console.log(JSON.stringify({lcsc:reference.lcsc,parity:report.parity,kicadVersion:report.kicadVersion}));
   }
+  const output=join(dir,"library-bundle");
+  const source=join(dir,"references.json");
+  writeFileSync(source,JSON.stringify([ref,eight]));
+  const run=spawnSync(process.execPath,["scripts/independent-review-library.mjs",source,output],
+    {encoding:"utf8",timeout:180000,maxBuffer:4*1024*1024});
+  assert.equal(run.status,0,run.stderr||String(run.error));
+  const manifest=JSON.parse(readFileSync(join(output,"manifest.json"),"utf8"));
+  assert.deepEqual(JSON.parse(run.stdout),manifest);
+  assert.equal(manifest.orderReady,false);
+  assert.equal(manifest.sourceAuthenticated,false);
+  assert.equal(manifest.geometryReviewed,false);
+  assert.equal(manifest.maskPasteReviewed,false);
+  assert.equal(manifest.parts.length,2);
+  const lib=join(output,manifest.library);
+  assert.deepEqual(readdirSync(lib).sort(),manifest.parts.map(p=>p.file).sort());
+  for(const [i,part] of manifest.parts.entries()){
+    const c=createIndependentFootprintCandidate([ref,eight][i]);
+    const bytes=readFileSync(join(lib,part.file));
+    assert.equal(part.upgradedSha256,createHash("sha256").update(bytes).digest("hex"));
+    assert.equal(part.referenceSha256,createHash("sha256").update(JSON.stringify([ref,eight][i])).digest("hex"));
+    assert.deepEqual(auditIndependentKicadModule(bytes.toString("utf8"),c).issues,[]);
+    assert.equal(part.orderReady,false);
+  }
+  const original=readFileSync(join(output,"manifest.json"),"utf8");
+  // Existing directory must remain untouched even when the new inputs are valid.
+  assert.throws(()=>buildReviewLibrary([ref],output),/EEXIST/);
+  assert.equal(readFileSync(join(output,"manifest.json"),"utf8"),original);
+  const absent=join(dir,"must-not-exist");
+  assert.throws(()=>buildReviewLibrary([ref,ref],absent,()=>assert.fail("KiCad must not run")),/Duplicate/);
+  assert.throws(()=>buildReviewLibrary([ref,{...eight,datum:""}],absent,()=>assert.fail("KiCad must not run")),/explicit source/);
+  assert.throws(()=>buildReviewLibrary([ref],absent,()=>({})),/Incomplete/);
+  assert.throws(()=>buildReviewLibrary([ref],absent,()=>{throw Error("synthetic KiCad failure");}),/synthetic KiCad failure/);
+  assert.equal(existsSync(absent),false);
+  console.log("Independent review library: two modules, hashes, no-overwrite and failure gates passed");
 }finally{rmSync(dir,{recursive:true,force:true});}
