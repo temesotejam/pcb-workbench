@@ -1053,7 +1053,7 @@ test("independent exact footprint: 8-pin arbitrary datum and normalized rectangl
   assert.ok(c.moduleText.includes('(pad "8" smd rect (at 2 -4.31 270)'));
 });
 
-import {enableIndependentRegisteredDraft,INDEPENDENT_PREVIEW_SOURCE} from "../site/draft-workspace.js";
+import {enableIndependentRegisteredDraft,enableIndependentRegisteredDraftBatch,INDEPENDENT_PREVIEW_SOURCE} from "../site/draft-workspace.js";
 
 test("independent manufacturer reference selection survives routed workspace reload without promotion",()=>{
   const base=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
@@ -1105,4 +1105,20 @@ test("independent manufacturer reference selection survives routed workspace rel
     assert.equal(audit.allNominalMatch,false);
     assert.equal(JSON.stringify([base,project,reference]),before);
   }
+});
+
+test("independent reference batch is atomic and reloads both manufacturer geometries",()=>{
+  const base=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
+  const refs=JSON.parse(readFileSync(new URL("./fixtures/ti-independent-land-patterns.json",import.meta.url),"utf8"));
+  const pos=(x,y)=>({x,y,rotation:0});
+  const project={schemaVersion:1,name:"Independent batch",board:{width:50,height:40},
+    components:refs.map((r,i)=>({ref:"U"+(i+1),lcsc:r.lcsc,pcb:pos(-10+i*20,0),schematic:pos(-10+i*20,0)})),nets:[]};
+  const evidence=[],before=JSON.stringify([base,project,evidence,refs]);
+  const selected=enableIndependentRegisteredDraftBatch(base,project,evidence,refs);
+  assert.deepEqual(selected,refs.reduce((e,r)=>enableIndependentRegisteredDraft(base,project,e,r),[]));
+  assert.deepEqual(resolveWorkspace(base,workspaceDocument(project,selected),importReviewedPart).evidence,selected);
+  assert.deepEqual(selected.map(e=>e.preview.previewPads.length),refs.map(r=>r.pads.length));
+  for(const bad of [[],[refs[0],refs[0]],[refs[0],{...refs[1],package:"wrong"}],[refs[0],null]])
+    assert.throws(()=>enableIndependentRegisteredDraftBatch(base,project,evidence,bad));
+  assert.equal(JSON.stringify([base,project,evidence,refs]),before);
 });
