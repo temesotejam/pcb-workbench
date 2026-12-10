@@ -156,6 +156,34 @@ try{
         if(all)assert.deepEqual(drc.violations.filter(v=>v.type==="lib_footprint_issues"),[],JSON.stringify(drc.violations));
         for(const [name,digest] of Object.entries(manifest.files))
           assert.equal(createHash("sha256").update(readFileSync(join(destination,name))).digest("hex"),digest);
+        if(all){
+          const plots=join(dir,"independent-apertures-"+rotation);
+          const plotArgs=["-m","scripts.independent_aperture_plots",destination,plots];
+          const aperture=invoke("python3",plotArgs);
+          assert.equal(aperture.orderReady,false);
+          assert.equal(aperture.maskPasteReviewed,false);
+          assert.equal(aperture.layers["F.Mask"].padOpenings,15);
+          assert.equal(aperture.layers["B.Mask"].padOpenings,0);
+          assert.equal(aperture.layers["F.Paste"].padFlashes,15);
+          assert.deepEqual(read(join(plots,"manifest.json")),aperture);
+          assert.equal(aperture.boardSha256,manifest.files["reference.kicad_pcb"]);
+          assert.equal(aperture.reviewManifestSha256,createHash("sha256").update(readFileSync(join(destination,"manifest.json"))).digest("hex"));
+          for(const layer of Object.values(aperture.layers))
+            assert.equal(createHash("sha256").update(readFileSync(join(plots,layer.file))).digest("hex"),layer.sha256);
+          assert.throws(()=>invoke("python3",plotArgs),/Refusing existing aperture output/);
+          const tampered=join(dir,"rejected-apertures-"+rotation);
+          const boardPath=join(destination,"reference.kicad_pcb");
+          try{
+            writeFileSync(boardPath,board+"\n");
+            assert.throws(()=>invoke("python3",["-m","scripts.independent_aperture_plots",destination,tampered]),/Review file hash mismatch/);
+            assert.equal(existsSync(tampered),false);
+          }finally{writeFileSync(boardPath,board);}
+          console.log(JSON.stringify({rotation,independentApertures:aperture}));
+        }else{
+          const plots=join(dir,"partial-apertures-"+rotation);
+          assert.throws(()=>invoke("python3",["-m","scripts.independent_aperture_plots",destination,plots]),/Complete zero-finding independent review required/);
+          assert.equal(existsSync(plots),false);
+        }
         assert.throws(()=>invoke("node",args),/Refusing existing/);
         assert.deepEqual(read(join(destination,"manifest.json")),manifest);
         console.log(JSON.stringify({rotation,portableIndependentProject:true,findings:manifest.findings,types:drc.violations.map(v=>v.type)}));
