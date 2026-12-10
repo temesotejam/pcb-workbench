@@ -233,3 +233,36 @@ export function rectangularPasteCoverage(placement,expectedPads,paste){
   return {rows,issues,complete:expectedPads.length>0&&rows.length===expectedPads.length&&issues.length===0,
     scope:"Centered aligned rectangular nominal aperture area only",assemblyVerified:false,orderReady:false};
 }
+
+
+// Audit the standalone footprint after KiCad has loaded and re-saved it.
+// No board placement, mask/paste geometry or manufacturing approval is implied.
+export function auditIndependentKicadModule(moduleText, candidate){
+  const issues=[];let matched=0;
+  const expected=candidate?.pads?.length??0;
+  try{
+    if(!expected||candidate.orderReady!==false||candidate.scope!=="smd-copper-pad-only-review"||
+       new Set(candidate.pads.map(p=>p.pin)).size!==expected)
+      throw Error("Invalid independent candidate");
+    const board=parseKicadBoard("(kicad_pcb "+moduleText+")");
+    if(board.length!==2||!Array.isArray(board[1])||board[1][0]!=="footprint")
+      throw Error("Expected one standalone footprint");
+    const fp=board[1];
+    if(atom(fp[1])!==candidate.moduleName)throw Error("Footprint identity mismatch");
+    const layer=one(children(fp,"layer"),"footprint layer");
+    if(layer.length!==2||atom(layer[1])!=="F.Cu")throw Error("Footprint side mismatch");
+    const pads=children(fp,"pad");
+    if(pads.length!==expected)throw Error("Pad count mismatch");
+    for(const p of candidate.pads){
+      try{
+        const actual=one(pads.filter(q=>atom(q[1])===p.pin),"pad");
+        if(atom(actual[2])!=="smd")throw Error("Non-SMD pad");
+        const layers=one(children(actual,"layers"),"layers").slice(1).map(atom).sort();
+        if(layers.join(",")!=="F.Cu,F.Mask,F.Paste")throw Error("Unexpected pad layers");
+        compareOutline(actual,p,{pcbX:0,pcbY:0,pcbRotation:0},{x:100,y:100,angle:0});
+        matched++;
+      }catch(e){issues.push({pin:p.pin,reason:String(e.message??e)});}
+    }
+  }catch(e){issues.push({reason:String(e.message??e)});}
+  return {matched,expected,issues,scope:"standalone-copper-outline-parity",orderReady:false};
+}
