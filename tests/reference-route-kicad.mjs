@@ -8,6 +8,8 @@ import {searchResults,partReviewRequest} from "../site/live-part-search.js";
 import {routeEndpoint} from "../site/route-geometry.js";
 import {enableIndependentRegisteredDraft,enableRegisteredDraft,disableRegisteredDraft,workspaceDocument,resolveWorkspace} from "../site/draft-workspace.js";
 import {webcrypto,createHash} from "node:crypto";
+import {unzipSync,strFromU8} from "fflate";
+import {browserIndependentReviewZip} from "../library/browser-independent-review-project.js";
 import {adoptWorkspaceRoutePlan} from "../site/reference-route-preview.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {savedWorkspaceReviewBoard} from "../site/saved-workspace-review.js";
@@ -108,6 +110,23 @@ try{
         assert.ok(board.includes('(footprint "PCBWB:ReferenceOnly"'));
         assert.equal(board.replace(/PCBWB_Review:PCBWB_REVIEW_C(?:5423|7836)/g,"PCBWB:ReferenceOnly"),savedWorkspaceReviewBoard(full,adopted,fp,importReviewedPart).source);
         assert.match(readFileSync(join(destination,"fp-lib-table"),"utf8"),/KIPRJMOD/);
+        const browserZip=await browserIndependentReviewZip(full,adopted,fp,importReviewedPart);
+        const browserFiles=unzipSync(browserZip.bytes);
+        assert.equal(strFromU8(browserFiles["reference.kicad_pcb"]),board);
+        assert.deepEqual(JSON.parse(strFromU8(browserFiles["manifest.json"])),browserZip.manifest);
+        assert.deepEqual(browserZip.manifest.covered,manifest.covered);
+        assert.deepEqual(browserZip.manifest.uncovered,manifest.uncovered);
+        assert.equal(browserZip.manifest.independentDrcExecuted,false);
+        assert.equal(browserZip.manifest.kicadRoundtripVerified,false);
+        assert.equal(browserZip.manifest.orderReady,false);
+        assert.equal(browserFiles["drc.json"],undefined);
+        for(const [name,digest] of Object.entries(browserZip.manifest.files))
+          assert.equal(createHash("sha256").update(browserFiles[name]).digest("hex"),digest);
+        for(const reference of ti){
+          const module=createIndependentFootprintCandidate(reference);
+          assert.equal(strFromU8(browserFiles["library/PCBWB_Review.pretty/"+module.moduleName+".kicad_mod"]),module.moduleText);
+        }
+        console.log(JSON.stringify({rotation,browserIndependentProject:true,orderReady:false,files:Object.keys(browserFiles).length}));
         const drc=read(join(destination,"drc.json"));
         assert.equal(drc.unconnected_items.length,0);
         assert.deepEqual(drc.violations.filter(v=>physical.has(v.type)),[]);

@@ -1147,6 +1147,30 @@ $("saved-review-board-export").onclick=async()=>{
   }catch(err){if(epoch===savedDrcEpoch)message.textContent="出力拒否: "+err.message}
   finally{submit.disabled=false}
 };
+$("independent-review-project-export").onclick=async()=>{
+  const message=$("saved-review-export-status"),submit=$("independent-review-project-export");
+  if(submit.disabled)return;
+  if(!project||!baseCatalog||recoveryRaw!==null){message.textContent="有効な設計を開いてください";return;}
+  const epoch=savedDrcEpoch,before=workspaceSnapshot(),base=baseCatalog,fp=baseFootprints;
+  const current=()=>epoch===savedDrcEpoch&&before===workspaceSnapshot()&&base===baseCatalog&&fp===baseFootprints&&recoveryRaw===null;
+  submit.disabled=true;
+  try{
+    if(savedReviewSettings())throw Error("開口設定を解除してください");
+    const doc=JSON.parse(before);
+    const [{browserIndependentReviewZip},importer]=await Promise.all([
+      import("./browser-independent-review-project.js"),
+      doc.format==="pcbwb-draft-workspace"?import("./browser-reviewed-part-import.js").then(m=>m.importReviewedPart):null
+    ]);
+    if(!current())return;
+    const result=await browserIndependentReviewZip(base,doc,fp,importer);
+    if(!current())return;
+    const url=URL.createObjectURL(new Blob([result.bytes],{type:"application/zip"})),a=el("a",null,document.body);
+    a.href=url;a.download="PCBWB-INDEPENDENT-PROJECT-UNVERIFIED-DO-NOT-ORDER.zip";a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    message.textContent=result.manifest.covered.length+" 配置部品に独立ライブラリ · "+result.manifest.uncovered.length+" 未収録 · KiCad再保存・DRC未実行、製造不可";
+  }catch(err){if(current())message.textContent="出力拒否: "+err.message}
+  finally{submit.disabled=false}
+};
 $("saved-drc-run").onclick=async()=>{
   const message=$("saved-drc-status"),submit=$("saved-drc-run");
   if(submit.disabled)return;
