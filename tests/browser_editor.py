@@ -617,6 +617,19 @@ def run():
                 review_page.reload()
                 expect(review_page.locator("#routes tbody tr")).to_have_count(len(cli["routes"]))
                 assert saved() == edited
+                net = edited["routes"][0]["net"]
+                review_page.locator("#route-remove-net").select_option(net)
+                expect(review_page.locator("#route-remove-net-submit")).to_be_enabled()
+                review_page.locator("#route-remove-net-submit").click()
+                expected = {**edited, "routes": [r for r in edited["routes"] if r["net"] != net]}
+                assert saved() == expected
+                expect(review_page.locator("#route-remove-net-submit")).to_be_disabled()
+                review_page.locator("#undo").click()
+                assert saved() == edited
+                review_page.locator("#redo").click()
+                assert saved() == expected
+                review_page.locator("#undo").click()
+                assert saved() == edited
                 review_page.locator("#routes").get_by_role("button", name="削除").first.click()
                 assert len(saved()["routes"]) == len(cli["routes"]) - 1
                 # Reload closes details; reopen for the next file import.
