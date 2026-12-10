@@ -1,6 +1,6 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
-import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableRegisteredDraft,enableRegisteredDraftBatch,registeredDraftChoices,unusedRegisteredDraftIds,pruneUnusedRegisteredDrafts,disableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
+import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableIndependentRegisteredDraftBatch,INDEPENDENT_PREVIEW_SOURCE,enableRegisteredDraft,enableRegisteredDraftBatch,registeredDraftChoices,unusedRegisteredDraftIds,pruneUnusedRegisteredDrafts,disableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute,projectHistory} from "./project-model.js";
 import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from "./editor-graphics.js";
@@ -185,7 +185,7 @@ function render(){
   $("undo").disabled=recoveryRaw!==null||!history?.past.length;
   $("redo").disabled=recoveryRaw!==null||!history?.future.length;
   renderRegisteredDraftChoices();
-  $("registered-draft-active").textContent=evidence.filter(e=>e.registeredDraft===true).map(e=>e.candidate.lcsc).join(", ")||"なし";
+  $("registered-draft-active").textContent=evidence.filter(e=>e.registeredDraft===true).map(e=>e.candidate.lcsc+(e.preview?.source===INDEPENDENT_PREVIEW_SOURCE?"（独立資料・製造不可）":"")).join(", ")||"なし";
   $("project-name").value=project.name;$("width").value=project.board.width;$("height").value=project.board.height;
   const parts=table($("components"),["Ref / LCSC","値 / Package","回路図 x,y,角度","PCB x,y,角度","論理ピン / ネット","操作"]);
   for(const c of project.components){
@@ -636,10 +636,20 @@ $("draft-preview-form").onsubmit=async e=>{
     if(new TextEncoder().encode(raw).length>128*1024)throw Error("JSONは128 KiB以下にしてください");
     const {importReviewedPart}=await import("./browser-reviewed-part-import.js");
     if(workspaceRevision!==revision||workspaceSnapshot()!==before||recoveryRaw!==null)throw Error("読込中に設計が変更されました");
-    const editable=$("draft-preview-editable").checked;
-    const next=resolveWorkspace(baseCatalog,workspaceDocument(project,attachDraftPreview(evidence,JSON.parse(raw),editable,project)),importReviewedPart);
+    const editable=$("draft-preview-editable").checked,data=JSON.parse(raw);
+    const independent=Array.isArray(data)||data?.format==="pcbwb-exact-footprint-reference";
+    const references=independent?(Array.isArray(data)?data:[data]):null;
+    if(independent){
+      if(!editable)throw Error("独立資料形状の仮配線編集を明示的に許可してください");
+      if(!references.length||references.length>16||references.some(r=>r?.format!=="pcbwb-exact-footprint-reference"||!/^C[1-9][0-9]{0,11}$/.test(r.lcsc)))throw Error("独立資料は1〜16部品の正しいC番号付きJSONを指定してください");
+      if(lastStored!==undefined&&localStorage.getItem(key)!==lastStored)throw Error("別の画面で保存内容が変わりました。JSONを退避し再読込してください");
+      if(!window.confirm(references.map(r=>r.lcsc).join(", ")+" の全配置にメーカー参考形状を固定します。出典・実装角度未認証、製造不可。現在の保存を更新し編集履歴を初期化します。続行しますか？"))return;
+    }
+    const nextEvidence=independent?enableIndependentRegisteredDraftBatch(baseCatalog,project,evidence,references):
+      attachDraftPreview(evidence,data,editable,project);
+    const next=resolveWorkspace(baseCatalog,workspaceDocument(project,nextEvidence),importReviewedPart);
     replaceWorkspace(next,editable?"参考パッドの仮配線編集を許可しました（製造不可）":"参考パッドを取り込みました（配線・製造不可）");
-    $("draft-preview-status").textContent=editable?"仮配線編集可（出典未認証・製造不可）":"参考パッドを取り込みました（出典未認証・配線・製造不可）";
+    $("draft-preview-status").textContent=independent?"独立資料の参考形状を固定しました（出典・実装角度未認証・製造不可）":editable?"仮配線編集可（出典未認証・製造不可）":"参考パッドを取り込みました（出典未認証・配線・製造不可）";
   }catch(err){$("draft-preview-status").textContent="取込失敗: "+err.message}
   finally{submit.disabled=false}
 };
@@ -762,7 +772,7 @@ $("part-audit-form").onsubmit=async e=>{
       el("td",row.lcsc+" / "+row.manufacturerPart+" / "+(row.usedBy.join(", ")||"未配置"),tr);
       el("td",{"nominal-match":"公称値一致","differences":"差異あり","incomplete":"資料不足"}[row.status],tr);
       const cell=el("td",null,tr);
-      el("div","形状の参照元: "+{"frozen-registered":"保存済み登録スナップショット","local-evidence":"ローカル資料","published-registered":"公開登録形状"}[row.geometrySource],cell);
+      el("div","形状の参照元: "+{"frozen-registered":"保存済み登録スナップショット","independent-review":"選択した独立資料（出典・実装角度未認証）","local-evidence":"ローカル資料","published-registered":"公開登録形状"}[row.geometrySource],cell);
       if(row.snapshotComparison)el("div","公開形状との厳密照合: "+{identical:"一致",different:"差異あり",unavailable:"現行形状なし"}[row.snapshotComparison],cell);
       if(row.missing.length)el("div","不足: "+row.missing.join(", "),cell);
       if(row.differences.length)el("div","差異: "+row.differences.join(", "),cell);

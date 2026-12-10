@@ -1052,3 +1052,73 @@ test("independent exact footprint: 8-pin arbitrary datum and normalized rectangl
   assert.equal(c.comparison.exactGeometryMatch,true);
   assert.ok(c.moduleText.includes('(pad "8" smd rect (at 2 -4.31 270)'));
 });
+
+import {enableIndependentRegisteredDraft,enableIndependentRegisteredDraftBatch,INDEPENDENT_PREVIEW_SOURCE} from "../site/draft-workspace.js";
+
+test("independent manufacturer reference selection survives routed workspace reload without promotion",()=>{
+  const base=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
+  const refs=JSON.parse(readFileSync(new URL("./fixtures/ti-independent-land-patterns.json",import.meta.url),"utf8"));
+  const pos=(x,y)=>({x,y,rotation:0});
+  for(const reference of refs){
+    const id=reference.lcsc,part=base.parts.find(p=>p.lcsc===id);
+    const project={schemaVersion:1,name:"Independent reference",board:{width:50,height:40},
+      components:[{ref:"U1",lcsc:id,pcb:pos(-10,0),schematic:pos(-10,0)},
+        {ref:"U2",lcsc:id,pcb:pos(10,0),schematic:pos(10,0)}],
+      nets:[{name:"LINK",pins:[{ref:"U1",pin:"1"},{ref:"U2",pin:"1"}]}]};
+    const before=JSON.stringify([base,project,reference]);
+    const evidence=enableIndependentRegisteredDraft(base,project,[],reference);
+    const resolved=resolveWorkspace(base,workspaceDocument(project,evidence),importReviewedPart);
+    const preview=evidence[0].preview;
+    assert.equal(preview.source,INDEPENDENT_PREVIEW_SOURCE);
+    assert.deepEqual(preview.independentReference,reference);
+    assert.equal(canDraftRoute(part),false);
+    assert.equal(canEditDraftRoute(part,resolved.catalog),true);
+    assert.equal(canEditDraftRoute(part,base),false);
+    const fp=workspaceEditingFootprints(null,evidence);
+    assert.deepEqual(fp.parts[id].pads,createIndependentFootprintCandidate(reference).pads);
+    assert.deepEqual(workspaceFootprints(null,evidence).parts[id].pads,[]);
+    const edit={type:"add-route",from:{ref:"U1",pin:"1"},to:{ref:"U2",pin:"1"},width:.2,waypoints:[]};
+    const routed=applyEdit(resolved.project,edit,resolved.catalog);
+    const saved=JSON.parse(JSON.stringify(workspaceDocument(routed,evidence)));
+    const reload=resolveWorkspace(base,saved,importReviewedPart);
+    assert.deepEqual(reload.project,routed);
+    const copper=routeCopper(reload.project,workspaceEditingFootprints(null,reload.evidence),routed.routes[0]);
+    assert.equal(copper.segments[0].from.x,-10+preview.previewPads[0].x);
+    assert.equal(copper.segments[0].from.y,preview.previewPads[0].y);
+    const review=savedWorkspaceReviewBoard(base,saved,null,importReviewedPart);
+    assert.equal(review.routes,1);
+    assert.match(review.source,/roundrect/);
+    assert.equal(inspectProject(routed,resolved.catalog).orderReady,false);
+    assert.throws(()=>resolveWorkspace(base,routed,importReviewedPart));
+    assert.throws(()=>enableIndependentRegisteredDraft(base,routed,[],reference),/copper-free/);
+    assert.throws(()=>enableIndependentRegisteredDraft(base,{...project,zones:[{}]},[],reference),/copper-free/);
+    assert.throws(()=>enableIndependentRegisteredDraft(base,project,evidence,reference),/already enabled/);
+    assert.throws(()=>enableIndependentRegisteredDraft(base,project,[],{...reference,package:"wrong"}),/identity/);
+    assert.throws(()=>disableRegisteredDraft(routed,evidence,id),/Delete copper/);
+    assert.deepEqual(disableRegisteredDraft(project,evidence,id),[]);
+    const tampered=structuredClone(saved);
+    tampered.evidence[0].preview.previewPads[0].x+=.1;
+    assert.throws(()=>resolveWorkspace(base,tampered,importReviewedPart),/Invalid reference-only/);
+    const audit=auditWorkspaceParts(base,saved,{format:"pcbwb-independent-part-references",version:1,parts:[]});
+    assert.equal(audit.rows[0].geometrySource,"independent-review");
+    assert.ok(audit.rows[0].missing.includes("independent-geometry-qualification"));
+    assert.equal(audit.allNominalMatch,false);
+    assert.equal(JSON.stringify([base,project,reference]),before);
+  }
+});
+
+test("independent reference batch is atomic and reloads both manufacturer geometries",()=>{
+  const base=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
+  const refs=JSON.parse(readFileSync(new URL("./fixtures/ti-independent-land-patterns.json",import.meta.url),"utf8"));
+  const pos=(x,y)=>({x,y,rotation:0});
+  const project={schemaVersion:1,name:"Independent batch",board:{width:50,height:40},
+    components:refs.map((r,i)=>({ref:"U"+(i+1),lcsc:r.lcsc,pcb:pos(-10+i*20,0),schematic:pos(-10+i*20,0)})),nets:[]};
+  const evidence=[],before=JSON.stringify([base,project,evidence,refs]);
+  const selected=enableIndependentRegisteredDraftBatch(base,project,evidence,refs);
+  assert.deepEqual(selected,refs.reduce((e,r)=>enableIndependentRegisteredDraft(base,project,e,r),[]));
+  assert.deepEqual(resolveWorkspace(base,workspaceDocument(project,selected),importReviewedPart).evidence,selected);
+  assert.deepEqual(selected.map(e=>e.preview.previewPads.length),refs.map(r=>r.pads.length));
+  for(const bad of [[],[refs[0],refs[0]],[refs[0],{...refs[1],package:"wrong"}],[refs[0],null]])
+    assert.throws(()=>enableIndependentRegisteredDraftBatch(base,project,evidence,bad));
+  assert.equal(JSON.stringify([base,project,evidence,refs]),before);
+});

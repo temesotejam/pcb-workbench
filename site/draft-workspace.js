@@ -2,17 +2,32 @@ import {validateProject,canDraftRoute,designPartSpec,withLocalDraftRoutes} from 
 import {completePinPads,padObstacle,placedPadGeometry} from "./footprint-preview.js";
 import {documentedPinFunctions,qualifiedManualDraftPart} from "./pin-functions.js";
 import {routeCopper,routeEndpoint} from "./route-geometry.js";
+import {createIndependentFootprintCandidate} from "./independent-footprint.js";
 const FORMAT="pcbwb-draft-workspace";
 export function workspaceDocument(project,evidence){
   return evidence.length ? {format:FORMAT,version:1,project,evidence} : project;
 }
+// Distinct, reproducible manufacturer-reference copper; never an LCSC
+// download, authenticated source or authenticated assembly datum.
+export const INDEPENDENT_PREVIEW_SOURCE="independent manufacturer reference (review only)";
+function independentPreview(reference,part){
+  const c=createIndependentFootprintCandidate(reference);
+  if(!part||c.lcsc!==part.lcsc||c.manufacturerPart!==part.manufacturerPart||
+     c.package!==part.package||c.pads.length!==part.pinCount)
+    throw Error("Independent reference identity or pin count mismatch");
+  return {format:"pcbwb-draft-footprint-preview",version:1,scope:"reference-only",
+    source:INDEPENDENT_PREVIEW_SOURCE,geometryReviewed:false,orderReady:false,
+    lcsc:c.lcsc,manufacturerPart:c.manufacturerPart,package:c.package,pinCount:c.pads.length,
+    pads:[],previewPads:c.pads,independentReference:JSON.parse(JSON.stringify(reference))};
+}
 // Imported geometry is untrusted reference data, even if its source label matches.
 export function validateDraftPreview(raw,part){
   const fail=()=>{throw Error("Invalid reference-only draft footprint")};
-  const keys="format,geometryReviewed,lcsc,manufacturerPart,orderReady,package,pads,pinCount,previewPads,scope,source,version";
+  const independent=raw?.source===INDEPENDENT_PREVIEW_SOURCE;
+  const keys="format,geometryReviewed,"+(independent?"independentReference,":"")+"lcsc,manufacturerPart,orderReady,package,pads,pinCount,previewPads,scope,source,version";
   if(!raw||typeof raw!=="object"||Array.isArray(raw)||Object.keys(raw).sort().join(",")!==keys||
      raw.format!=="pcbwb-draft-footprint-preview"||raw.version!==1||raw.scope!=="reference-only"||
-     raw.source!=="exact LCSC footprint resolver"||raw.orderReady!==false||raw.geometryReviewed!==false||
+     (!independent&&raw.source!=="exact LCSC footprint resolver")||raw.orderReady!==false||raw.geometryReviewed!==false||
      !Array.isArray(raw.pads)||raw.pads.length!==0||!part||raw.lcsc!==part.lcsc||
      raw.manufacturerPart!==part.manufacturerPart||raw.package!==part.package||raw.pinCount!==part.pinCount||
      !Number.isInteger(part.pinCount)||part.pinCount<2||part.pinCount>16)fail();
@@ -24,12 +39,17 @@ export function validateDraftPreview(raw,part){
        Math.abs(p.x)>100||Math.abs(p.y)>100||Math.abs(p.rotation)>3600||
        [p.width,p.height,p.radius].some(v=>v!==undefined&&v>100))fail();
   }
+  if(independent){
+    const expected=independentPreview(raw.independentReference,part);
+    if(JSON.stringify(raw.previewPads)!==JSON.stringify(expected.previewPads))fail();
+  }
   return raw;
 }
 export function attachDraftPreview(evidence,raw,editable=false,project=null){
   const item=evidence.find(e=>e.candidate.lcsc===raw?.lcsc);
   if(!item)throw Error("Footprint must belong to a local draft");
   if(item.registeredDraft===true)throw Error("Registered draft geometry is frozen; create a new workspace to replace it");
+  if(raw?.source===INDEPENDENT_PREVIEW_SOURCE)throw Error("Use explicit registered independent reference selection");
   validateDraftPreview(raw,item.candidate);
   if(project?.routes?.some(t=>[t.from,t.to].some(p=>project.components.some(c=>c.ref===p.ref&&c.lcsc===raw.lcsc)))&&
      (!editable||JSON.stringify(item.preview)!==JSON.stringify(raw)))throw Error("Delete attached routes before changing the local footprint");
@@ -61,6 +81,30 @@ export function enableRegisteredDraft(base,project,evidence,baseFootprints,id){
     pads:[],previewPads:entry.previewPads};
   validateDraftPreview(preview,part);
   return [...evidence,{candidate,editableDraft:true,registeredDraft:true,preview:JSON.parse(JSON.stringify(preview))}];
+}
+
+// Explicit selection for all placed instances of one registered part.
+ // Existing copper, including unrelated routes/zones, may depend on obstacles.
+export function enableIndependentRegisteredDraft(base,project,evidence,reference){
+  const part=base.parts.find(p=>p.lcsc===reference?.lcsc);
+  if(!part)throw Error("Independent reference requires a registered part");
+  const candidate=registeredDraftIdentity(part);
+  if(!project.components.some(c=>c.lcsc===part.lcsc)||evidence.some(e=>e.candidate.lcsc===part.lcsc))
+    throw Error("Select a placed registered reference-only part not already enabled");
+  if(evidence.length>=16)throw Error("Draft workspace evidence limit");
+  if(project.routes?.length||project.zones?.length)throw Error("Independent reference requires a copper-free workspace");
+  const preview=validateDraftPreview(independentPreview(reference,part),part);
+  return [...evidence,{candidate,editableDraft:true,registeredDraft:true,preview}];
+}
+
+// Select one or more independent references atomically; no partial evidence
+// escapes if any identity, geometry or existing copper fails validation.
+export function enableIndependentRegisteredDraftBatch(base,project,evidence,references){
+  if(!Array.isArray(references)||references.length<1||references.length>16||
+     references.length+evidence.length>16||
+     new Set(references.map(r=>r?.lcsc)).size!==references.length)
+    throw Error("Independent reference batch requires 1–16 unique parts within the evidence limit");
+  return references.reduce((next,reference)=>enableIndependentRegisteredDraft(base,project,next,reference),evidence);
 }
 
 // Explicit multi-part opt-in: all requested IDs must pass the same single-part gate.
@@ -101,6 +145,8 @@ export function disableRegisteredDraft(project,evidence,id){
   const item=evidence.find(e=>e.candidate.lcsc===id&&e.registeredDraft===true);
   if(!item)throw Error("No registered draft editing opt-in");
   const refs=new Set(project.components.filter(c=>c.lcsc===id).map(c=>c.ref));
+  if(refs.size&&item.preview?.source===INDEPENDENT_PREVIEW_SOURCE&&(project.routes?.length||project.zones?.length))
+    throw Error("Delete copper before disabling independent reference geometry");
   if(project.routes?.some(t=>refs.has(t.from.ref)||refs.has(t.to.ref)))
     throw Error("Delete attached routes before disabling registered draft editing");
   if(refs.size&&project.zones?.length)
@@ -150,7 +196,10 @@ export function resolveWorkspace(base,data,importer,allowFourLayer=false){
       throw Error("Invalid draft evidence pair");
     catalog=importer(catalog,item.request,item.candidate);
     if(canDraftRoute(catalog.parts.at(-1)))throw Error("Local draft cannot acquire routing qualification");
-    if(Object.hasOwn(item,"preview"))validateDraftPreview(item.preview,catalog.parts.at(-1));
+    if(Object.hasOwn(item,"preview")){
+      if(item.preview?.source===INDEPENDENT_PREVIEW_SOURCE)throw Error("Independent reference requires registered draft evidence");
+      validateDraftPreview(item.preview,catalog.parts.at(-1));
+    }
     if(Object.hasOwn(item,"editableDraft")){if(item.editableDraft!==true||!item.preview)throw Error("Invalid local draft routing opt-in");editableIds.push(item.candidate.lcsc)}
   }
   if(editableIds.length)catalog=withLocalDraftRoutes(catalog,editableIds);
@@ -282,6 +331,7 @@ export function migrateRegisteredWorkspace(base,doc,importer,baseFootprints){
     if(!["lcsc","manufacturer","manufacturerPart","package","kind","pinCount","value"].every(k=>part[k]===derived[k])||
        JSON.stringify(documentedPinFunctions(part))!==JSON.stringify(documentedPinFunctions(derived)))
       fail("registered identity or pinout mismatch: "+id);
+    if(item.preview?.source===INDEPENDENT_PREVIEW_SOURCE)fail("independent reference cannot migrate to supplier geometry");
     const preview=validateDraftPreview(item.preview,derived),entry=baseFootprints.parts[id];
     if(entry?.source!=="exact LCSC footprint resolver"||!completePinPads(entry.pads,designPartSpec(part).pins)||
        canonical(entry.pads)!==canonical(preview.previewPads))fail("registered footprint differs from saved geometry: "+id);
