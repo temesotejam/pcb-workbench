@@ -26,8 +26,8 @@ export function normalizeReferenceMaskPaste(settings){
 // KiCad uses +Y down and positive angles counterclockwise. Preserve the
 // footprint angle, local pad offsets, and board-absolute pad angle. KiCad 10
 // parses pad (at x y angle) with SetFPRelativePosition and SetOrientation.
-export function serializeReferenceBoard(project,parts,report,settings,copperLayerCount=2){
-  return serializeBoard(project,parts,report,settings,copperLayerCount,false);
+export function serializeReferenceBoard(project,parts,report,settings,copperLayerCount=2,reviewLibraryIds=undefined){
+  return serializeBoard(project,parts,report,settings,copperLayerCount,false,reviewLibraryIds);
 }
 
 // Experimental detached geometry only. Never used by production/workspace export.
@@ -64,7 +64,9 @@ export function serializeSideAwareReferenceBoard(project,parts){
   return serializeBoard(project,parts,{paths},undefined,4,true);
 }
 
-function serializeBoard(project,parts,report,settings,copperLayerCount,allowBottom){
+function serializeBoard(project,parts,report,settings,copperLayerCount,allowBottom,reviewLibraryIds){
+  if(reviewLibraryIds!==undefined&&(!(reviewLibraryIds instanceof Map)||[...reviewLibraryIds].some(([id,name])=>!/^C[1-9]\d{0,11}$/.test(id)||name!=="PCBWB_Review:PCBWB_REVIEW_"+id||!project.components.some(c=>c.lcsc===id))))
+    throw Error("Invalid review library identity mapping");
   if(![2,4].includes(copperLayerCount))throw Error("Unsupported review copper stack");
   const copperNames=copperLayerCount===4?{top:"F.Cu",inner1:"In1.Cu",inner2:"In2.Cu",bottom:"B.Cu"}:{top:"F.Cu",bottom:"B.Cu"};
   const copperName=layer=>{
@@ -92,7 +94,7 @@ function serializeBoard(project,parts,report,settings,copperLayerCount,allowBott
     const side=pcbPlacementSide(c.pcb);
     if(side==="bottom"&&!allowBottom)throw Error("Bottom pad placement requires explicit side-aware geometry");
     const prefix=side==="bottom"?"B":"F";
-    out.push('(footprint "PCBWB:ReferenceOnly" (layer "'+prefix+'.Cu") (at '+boardXY(c.pcb)+(c.pcb.rotation?' '+f(c.pcb.rotation):'')+') '+uuid()+' (attr smd)',
+    out.push('(footprint '+q(reviewLibraryIds?.get(c.lcsc)??"PCBWB:ReferenceOnly")+' (layer "'+prefix+'.Cu") (at '+boardXY(c.pcb)+(c.pcb.rotation?' '+f(c.pcb.rotation):'')+') '+uuid()+' (attr smd)',
       '(fp_text reference '+q(c.ref)+' (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+uuid()+')',
       '(fp_text value "REFERENCE ONLY" (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+uuid()+')');
     for(const p of parts[c.lcsc].pads){
