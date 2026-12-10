@@ -11,6 +11,7 @@ import {webcrypto,createHash} from "node:crypto";
 import {adoptWorkspaceRoutePlan} from "../site/reference-route-preview.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {savedWorkspaceReviewBoard} from "../site/saved-workspace-review.js";
+import {auditWorkspaceIndependentCopper} from "../scripts/workspace-independent-copper-audit.mjs";
 import {createProject,applyEdit} from "../site/project-model.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc} from "../site/reference-drc-preview.js";
 
@@ -81,6 +82,24 @@ try{
       assert.deepEqual(saved.drc.violations.filter(v=>physical.has(v.type)),[]);
       assert.equal(saved.orderReady,false);
       assert.deepEqual(read(inputPath),adopted);
+      const ti=read("tests/fixtures/ti-independent-land-patterns.json");
+      const independent=auditWorkspaceIndependentCopper(full,adopted,fp,ti);
+      assert.equal(independent.boardSha256,saved.boardSha256);
+      assert.deepEqual(independent.instances.map(p=>[p.ref,p.lcsc,p.expected]),[["U1","C5423",8],["U2","C7836",5]]);
+      assert.deepEqual(independent.uncovered,[{ref:"R1",lcsc:"C17414"}]);
+      assert.equal(independent.allComponentsCovered,false);
+      assert.equal(independent.orderReady,false);
+      assert.equal(independent.allSelectedMatch,independent.instances.every(p=>p.expected===p.matched&&!p.issues.length));
+      assert.throws(()=>auditWorkspaceIndependentCopper(full,adopted,fp,[{...ti[0],manufacturerPart:"wrong"}]),/identity mismatch/);
+      const auditCli=execFileSync;
+      const auditArgs=["scripts/workspace-independent-copper-audit.mjs",fullPath,inputPath,"tests/fixtures/ti-independent-land-patterns.json",fpp];
+      let cliReport,exitCode=0;
+      try{cliReport=JSON.parse(auditCli("node",auditArgs,{encoding:"utf8",timeout:30000}));}
+      catch(e){exitCode=e.status;assert.equal(exitCode,2,String(e.stderr));cliReport=JSON.parse(e.stdout);}
+      assert.equal(exitCode,independent.allSelectedMatch?0:2);
+      assert.deepEqual(cliReport,independent);
+      assert.equal(JSON.stringify(doc),original);
+      console.log(JSON.stringify({rotation,independentManufacturerExampleCopper:independent}));
       console.log(JSON.stringify({mixedRegistered:true,rotation,routes:saved.routes,findings:saved.findings,orderReady:saved.orderReady}));
     }
   }
