@@ -7,7 +7,8 @@ import {buildReviewLibrary} from "../scripts/independent-review-library.mjs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {spawnSync} from "node:child_process";
-import {createIndependentFootprintCandidate} from "../site/independent-footprint.js";
+import {createIndependentFootprintCandidate,reorientIndependentFootprintReference} from "../site/independent-footprint.js";
+import {reorientIndependentReferences} from "../scripts/reorient-independent-references.mjs";
 import {auditIndependentKicadModule,auditNativeIndependentOutlines} from "../scripts/imported-kicad-outlines.js";
 const ref={format:"pcbwb-exact-footprint-reference",version:1,units:"mm",lcsc:"C999999999",
   manufacturerPart:"SYNTHETIC",package:"SYNTHETIC-3",source:"https://example.invalid/drawing",
@@ -118,6 +119,48 @@ try{
   const tiManifest=buildReviewLibrary(ti,tiOut);
   assert.deepEqual(tiManifest.parts.map(p=>p.lcsc),["C5423","C7836"]);
   assert.deepEqual(auditReviewLibrary(ti,tiOut).parts.map(p=>p.matchedPads),[8,5]);
+  // Explicit coordinate convention changes create new review-only references.
+  // These angles are hypotheses from real supplier center diagnostics, not
+  // authenticated component/assembly datum or permission to replace a board.
+  const rotations=[{lcsc:"C7836",rotationDeg:180},{lcsc:"C5423",rotationDeg:90}];
+  const tiBefore=JSON.stringify(ti);
+  const rotated=reorientIndependentReferences(ti,rotations);
+  assert.equal(JSON.stringify(ti),tiBefore);
+  assert.deepEqual(rotated.map(x=>x.pads.length),[8,5]);
+  assert.deepEqual(rotated[0].pads[0],{...ti[0].pads[0],x:-1.905,y:-2.7,rotation:90});
+  assert.deepEqual(rotated[1].pads[0],{...ti[1].pads[0],x:1.3,y:-.95,rotation:180});
+  for(const [i,r] of rotated.entries()){
+    assert.equal(r.source,ti[i].source);
+    assert.equal(r.drawing,ti[i].drawing);
+    assert.match(r.datum,/review only; not authenticated/);
+    assert.equal(createIndependentFootprintCandidate(r).orderReady,false);
+  }
+  for(const angle of [0,90,180,270]){
+    const d=reorientIndependentFootprintReference(eight,angle);
+    const back=reorientIndependentFootprintReference(d,(360-angle)%360);
+    assert.deepEqual(back.pads,createIndependentFootprintCandidate(eight).pads);
+  }
+  for(const angle of [-90,45,"90",null,NaN])
+    assert.throws(()=>reorientIndependentFootprintReference(ref,angle),/quarter-turn/);
+  assert.throws(()=>reorientIndependentReferences(ti,[rotations[0],rotations[0]]),/duplicate/);
+  assert.throws(()=>reorientIndependentReferences(ti,[rotations[0],{lcsc:"C123",rotationDeg:90}]),/Missing/);
+  assert.throws(()=>reorientIndependentReferences(ti,[rotations[0],{...rotations[1],reflectedX:true}]),/Invalid/);
+  const rotationPath=join(dir,"rotations.json"),rotatedPath=join(dir,"rotated-ti.json");
+  writeFileSync(rotationPath,JSON.stringify(rotations));
+  const rotateCli=()=>spawnSync(process.execPath,["scripts/reorient-independent-references.mjs",
+    "tests/fixtures/ti-independent-land-patterns.json",rotationPath,rotatedPath],{encoding:"utf8"});
+  const firstRotation=rotateCli();
+  assert.equal(firstRotation.status,0,firstRotation.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(rotatedPath,"utf8")),rotated);
+  const rotatedBytes=readFileSync(rotatedPath,"utf8");
+  assert.notEqual(rotateCli().status,0);
+  assert.equal(readFileSync(rotatedPath,"utf8"),rotatedBytes);
+  const rotatedOut=join(dir,"ti-rotated-review-library");
+  const rotatedManifest=buildReviewLibrary(rotated,rotatedOut);
+  assert.equal(rotatedManifest.orderReady,false);
+  assert.deepEqual(auditReviewLibrary(rotated,rotatedOut).parts.map(p=>p.matchedPads),[8,5]);
+  assert.throws(()=>auditReviewLibrary(ti,rotatedOut),/scope mismatch/);
+  console.log("Explicitly rotated review library: 13 pads; original references unchanged; no overwrite or approval");
   const entries=ti.map((r,i)=>({ref:"U"+(i+1),placement:{x:i*10,y:2,rotation:i*90},candidate:createIndependentFootprintCandidate(r)}));
   const board="(kicad_pcb "+entries.map(({ref,placement:p,candidate:c})=>
     '(footprint "PCBWB:ReferenceOnly" (layer "F.Cu") (at '+(100+p.x)+' '+(100-p.y)+' '+p.rotation+') (fp_text reference "'+ref+'") '+
