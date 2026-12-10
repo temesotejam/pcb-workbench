@@ -266,3 +266,45 @@ export function auditIndependentKicadModule(moduleText, candidate){
   }catch(e){issues.push({reason:String(e.message??e)});}
   return {matched,expected,issues,scope:"standalone-copper-outline-parity",orderReady:false};
 }
+
+
+ // Compare native review-board instances against independent, normalized candidates.
+ // Only caller-selected top SMD instances; never substitutes geometry or certifies DRC.
+export function auditNativeIndependentOutlines(pcbText,entries){
+  if(!Array.isArray(entries)||!entries.length||entries.length>100||
+     new Set(entries.map(e=>e.ref)).size!==entries.length)throw Error("Invalid independent board selection");
+  const fps=children(parseKicadBoard(pcbText),"footprint");
+  const results=entries.map(({ref,placement,candidate})=>{
+    let matched=0;const issues=[],expected=candidate?.pads?.length??0;
+    try{
+      if(typeof ref!=="string"||!ref||!expected||candidate.orderReady!==false||
+        candidate.scope!=="smd-copper-pad-only-review"||!placement||
+        ![placement.x,placement.y,placement.rotation].every(Number.isFinite)||
+        (placement.side!==undefined&&placement.side!=="top"))throw Error("Invalid independent board instance");
+      // Native serializer uses fp_text reference, not KiCad's rewritten property.
+      const identity=fp=>[
+        ...children(fp,"fp_text").filter(p=>atom(p[1])==="reference"),
+        ...children(fp,"property").filter(p=>atom(p[1])==="Reference")
+      ].map(p=>atom(p[2]));
+      const fp=one(fps.filter(f=>identity(f).includes(ref)),"reference footprint");
+      if(identity(fp).some(v=>v!==ref))throw Error("Conflicting footprint identity");
+      const layer=one(children(fp,"layer"),"footprint layer");
+      if(layer.length!==2||atom(layer[1])!=="F.Cu")throw Error("Not a top footprint");
+      const origin=at(fp),p={pcbX:placement.x,pcbY:placement.y,pcbRotation:placement.rotation};
+      if(!near(origin.x,100+p.pcbX)||!near(origin.y,100-p.pcbY)||
+        !near(((origin.angle-p.pcbRotation+180)%360+360)%360-180,0))throw Error("Footprint placement mismatch");
+      const pads=children(fp,"pad");
+      if(pads.length!==expected)throw Error("Copper pad count mismatch");
+      for(const source of candidate.pads){
+        try{
+          const actual=one(pads.filter(q=>atom(q[1])===source.pin),"pad");
+          if(atom(actual[2])!=="smd")throw Error("Non-SMD pad");
+          compareOutline(actual,source,p,origin);matched++;
+        }catch(e){issues.push({pin:source.pin,reason:String(e.message??e)});}
+      }
+    }catch(e){issues.push({reason:String(e.message??e)});}
+    return {ref,lcsc:candidate?.lcsc,expected,matched,issues};
+  });
+  return {instances:results,allSelectedMatch:results.every(x=>x.expected>0&&x.matched===x.expected&&!x.issues.length),
+    scope:"selected-native-top-smd-copper-only",orderReady:false};
+}
