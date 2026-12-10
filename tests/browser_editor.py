@@ -352,6 +352,13 @@ def run():
             review_page.locator("#reference-route-submit").click()
             expect(review_page.locator("#reference-route-status")).to_contain_text("1 ネットの参考配線候補")
             expect(review_page.locator("#pcb-view [data-reference-segment]")).not_to_have_count(0)
+            expect(review_page.locator("#reference-route-net")).to_be_enabled()
+            expect(review_page.locator("#reference-route-metrics")).to_contain_text("1 ネット / 1 枝")
+            review_page.locator("#reference-route-net").select_option("LINK")
+            expect(review_page.locator("#pcb-view [data-reference-segment]")).not_to_have_count(0)
+            review_page.locator("#route-mode").check()
+            expect(review_page.locator("#reference-route-net")).to_have_value("LINK")
+            review_page.locator("#route-mode").uncheck()
             assert saved() == placed
             # Synthetic report for browser-only rendering; manufacturing CI separately
             # checks actual KiCad output and Node/browser serializer parity.
@@ -386,6 +393,8 @@ def run():
             assert bundle["orderReady"] is False
             review_page.locator("#reference-route-clear").click()
             expect(review_page.locator("#reference-review-export")).to_be_disabled()
+            expect(review_page.locator("#reference-route-net")).to_be_disabled()
+            expect(review_page.locator("#reference-route-metrics")).to_have_text("")
             set_plan(json.dumps(dict(bundle, orderReady=True)).encode())
             review_page.locator("#reference-route-submit").click()
             expect(review_page.locator("#reference-route-status")).to_contain_text("取込拒否")

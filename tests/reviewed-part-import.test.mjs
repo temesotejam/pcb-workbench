@@ -350,8 +350,21 @@ test("terminal contact bounds are conservative under offset and rounded copper",
 });
 
 import {planReferenceRoutes,referenceTreeEdges,planReferenceTreeBatch} from "../scripts/reference-route-plan.js";
-import {inspectReferenceRoutePlan,referenceRevision,adoptRegisteredRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan} from "../site/reference-route-preview.js";
+import {inspectReferenceRoutePlan,referenceRevision,adoptRegisteredRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRouteMetrics} from "../site/reference-route-preview.js";
 import {createHash,webcrypto} from "node:crypto";
+test("reference plan metrics are per-net, layer-aware and display-only",()=>{
+  const seg=(layer,x,y)=>({layer,from:{x:0,y:0},to:{x,y}});
+  const report={paths:[{net:"GND",segments:[seg("top",3,4),seg("bottom",0,2)],vias:[{},{}]},
+    {net:"GND",segments:[seg("top",1,0)],vias:[]},{net:"all",segments:[seg("bottom",0,3)],vias:[]}]};
+  const before=JSON.stringify(report);
+  assert.deepEqual(referenceRouteMetrics(report),{nets:2,branches:3,segments:4,vias:2,topMm:6,bottomMm:5});
+  assert.deepEqual(referenceRouteMetrics(report,"GND"),{nets:1,branches:2,segments:3,vias:2,topMm:6,bottomMm:2});
+  assert.deepEqual(referenceRouteMetrics(report,"all"),{nets:1,branches:1,segments:1,vias:0,topMm:0,bottomMm:3});
+  assert.deepEqual(referenceRouteMetrics(null),{nets:0,branches:0,segments:0,vias:0,topMm:0,bottomMm:0});
+  assert.deepEqual(referenceRouteMetrics(report,"missing"),referenceRouteMetrics(null));
+  assert.equal(JSON.stringify(report),before);
+});
+
 test("reference-only autorouter plans detached copper on local workspace geometry",async()=>{
   const land=JSON.parse(readFileSync(new URL("./fixtures/ti-d0008a-land-example.json",import.meta.url),"utf8"));
   const preview={format:"pcbwb-draft-footprint-preview",version:1,lcsc:candidate.lcsc,manufacturerPart:candidate.manufacturerPart,

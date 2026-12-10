@@ -112,7 +112,22 @@ export async function adoptWorkspaceRoutePlan(base,doc,report,cryptoProvider=glo
   return workspaceDocument(next,evidence);
 }
 
-export function drawReferenceRoutePlan(svg,report){
+// Display-only statistics for already inspected geometry. Length sums
+// individual branch segments (shared copper may be counted twice).
+export function referenceRouteMetrics(report,net=null){
+  const paths=(report?.paths??[]).filter(p=>net===null||p.net===net);
+  const metrics={nets:new Set(paths.map(p=>p.net)).size,branches:paths.length,segments:0,vias:0,topMm:0,bottomMm:0};
+  for(const path of paths){
+    metrics.vias+=path.vias.length;
+    for(const s of path.segments){
+      metrics.segments++;
+      metrics[s.layer==="top"?"topMm":"bottomMm"]+=Math.hypot(s.to.x-s.from.x,s.to.y-s.from.y);
+    }
+  }
+  return metrics;
+}
+
+export function drawReferenceRoutePlan(svg,report,net=null){
   svg.querySelector("[data-reference-route-plan]")?.remove();
   if(!report)return;
   const ns="http://www.w3.org/2000/svg";
@@ -123,6 +138,7 @@ export function drawReferenceRoutePlan(svg,report){
   };
   const group=node("g",{"data-reference-route-plan":"","pointer-events":"none","aria-label":"Reference-only routing candidates"},svg);
   for(const path of report.paths){
+    if(net!==null&&path.net!==net)continue;
     for(const s of path.segments){
       const line=node("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:s.layer==="top"?"#e879f9":"#22d3ee",
         "stroke-width":s.width,"stroke-dasharray":".7 .35","stroke-linecap":"round","data-reference-segment":s.layer},group);

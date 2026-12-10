@@ -7,7 +7,7 @@ import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths,jlcTrackReference} from "./copper-clearance.js";
-import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision} from "./reference-route-preview.js";
+import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision,referenceRouteMetrics} from "./reference-route-preview.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc,referencePlanReviewBoard} from "./reference-drc-preview.js";
 import {assemblyReviewTables} from "./assembly-review.js";
 import {savedWorkspaceReviewBoard,savedWorkspaceReviewGeometry} from "./saved-workspace-review.js";
@@ -79,7 +79,27 @@ const renderPcbGraphic=attachGraphicEditor($("pcb-view"),"pcb",action,status,{
   clearVia:()=>{$("route-via-next").checked=false},
   commit:addRoute
 });
-function renderPcb(...args){renderPcbGraphic(...args);drawReferenceRoutePlan($("pcb-view"),referencePlan)}
+function referenceSelectedNet(){
+  const index=$("reference-route-net").selectedIndex;
+  return index>0?$("reference-route-net").value:null;
+}
+function renderReferenceNetView(){
+  const net=referenceSelectedNet();
+  drawReferenceRoutePlan($("pcb-view"),referencePlan,net);
+  const m=referenceRouteMetrics(referencePlan,net);
+  $("reference-route-metrics").textContent=referencePlan?
+    m.nets+" ネット / "+m.branches+" 枝 / "+m.segments+" 区間 / "+m.vias+" ビア / 表面 "+m.topMm.toFixed(2)+" mm / 裏面 "+m.bottomMm.toFixed(2)+" mm（枝ごとの長さ合計・DRC未判定）":"";
+}
+function resetReferenceNetView(){
+  const select=$("reference-route-net");
+  select.replaceChildren();
+  option(select,"","全ネット");
+  if(referencePlan)for(const net of new Set(referencePlan.paths.map(p=>p.net)))option(select,net,net);
+  select.disabled=!referencePlan;
+  renderReferenceNetView();
+}
+$("reference-route-net").onchange=renderReferenceNetView;
+function renderPcb(...args){renderPcbGraphic(...args);renderReferenceNetView()}
 function clearReferenceDrc(){
   referenceDrcEpoch++;referenceDrcReport=null;
   $("reference-drc-status").textContent="";
@@ -92,7 +112,7 @@ function clearReferencePlan(){
   $("reference-plan-board-export").disabled=true;
   $("reference-plan-rules-export").disabled=true;
   $("reference-route-adopt").disabled=true;
-  drawReferenceRoutePlan($("pcb-view"),null);
+  resetReferenceNetView();
   $("reference-route-status").textContent="";
 }
 $("route-mode").onchange=()=>{
@@ -749,7 +769,7 @@ $("reference-route-form").onsubmit=async e=>{
       {plan:await inspectReferenceRoutePlan(base,doc,parsed,globalThis.crypto,fp),drcReport:null,diagnostic:null};
     if(epoch!==referencePlanEpoch||drcEpoch!==referenceDrcEpoch||before!==workspaceSnapshot()||base!==baseCatalog||fp!==baseFootprints||recoveryRaw!==null)return;
     referencePlan=review.plan;referenceDrcReport=review.drcReport;
-    drawReferenceRoutePlan($("pcb-view"),referencePlan);
+    resetReferenceNetView();
     $("reference-review-export").disabled=false;
     $("reference-plan-board-export").disabled=false;
     $("reference-plan-rules-export").disabled=false;
@@ -796,7 +816,7 @@ $("reference-route-run").onclick=async()=>{
     const plan=await inspectReferenceRoutePlan(base,doc,parsed,globalThis.crypto,fp);
     if(!current())return;
     referencePlan=plan;
-    drawReferenceRoutePlan($("pcb-view"),plan);
+    resetReferenceNetView();
     $("reference-review-export").disabled=false;
     $("reference-plan-board-export").disabled=false;
     $("reference-plan-rules-export").disabled=false;
