@@ -22,6 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 API = "/api/manufacture"
 REFERENCE_API = "/api/reference-drc"
 PLOT_API = "/api/reference-plots"
+INDEPENDENT_PROJECT_API = "/api/independent-review-project"
+INDEPENDENT_PROJECT_FILENAME = "PCBWB-INDEPENDENT-VERIFIED-REVIEW-DO-NOT-ORDER.zip"
+INDEPENDENT_PROJECT_INFO = b'{"service":"pcbwb-independent-review-project-v1","orderReady":false,"independentDrc":true}'
 ROUTE_API = "/api/reference-route"
 NATIVE_ROUTE_API = "/api/native-four-layer-route"
 NATIVE_PLOT_API = "/api/native-four-layer-plots"
@@ -297,6 +300,101 @@ def reference_drc(source):
                 or report.get("orderReady") is not False):
             raise Rejected("Invalid reference DRC report")
         return result
+
+
+def independent_project_bundle(review, source):
+    """Package only the fresh CLI's exact reviewed files, with no approval promotion."""
+    root_names = {"reference.kicad_pcb", "reference.kicad_dru", "reference.kicad_pro",
+                  "fp-lib-table", "references.json", "DO_NOT_ORDER.txt", "drc.json"}
+    flags = ("sourceAuthenticated", "geometryReviewed", "maskPasteReviewed", "orderReady")
+    def inventory(directory, names):
+        if directory.is_symlink() or not directory.is_dir() or {p.name for p in directory.iterdir()} != names:
+            raise Rejected("Unexpected independent project inventory")
+    total = len(source)
+    def take(path):
+        nonlocal total
+        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_REPORT:
+            raise Rejected("Invalid independent project file")
+        data = path.read_bytes()
+        total += len(data)
+        if total > MAX_RESULT:
+            raise Rejected("Independent project exceeds size limit")
+        return data
+    def review_only(doc):
+        return isinstance(doc, dict) and all(doc.get(k) is False for k in flags)
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+    inventory(review, root_names | {"manifest.json", "library"})
+    payload = {"manifest.json": take(review / "manifest.json")}
+    manifest = json.loads(payload["manifest.json"])
+    if (not review_only(manifest) or manifest.get("format") != "pcbwb-independent-review-project"
+            or type(manifest.get("version")) is not int or manifest["version"] != 1
+            or manifest.get("scope") != "portable-review-only"
+            or manifest.get("independentDrcExecuted") is not True
+            or not isinstance(manifest.get("files"), dict) or set(manifest["files"]) != root_names):
+        raise Rejected("Invalid independent project manifest")
+    for name in sorted(root_names):
+        payload[name] = take(review / name)
+        if sha(payload[name]) != manifest["files"][name]:
+            raise Rejected("Independent project file hash mismatch")
+    drc = json.loads(payload["drc.json"])
+    if (not isinstance(drc, dict) or not isinstance(drc.get("violations"), list)
+            or not isinstance(drc.get("unconnected_items"), list)
+            or type(manifest.get("findings")) is not int
+            or manifest["findings"] != len(drc["violations"]) + len(drc["unconnected_items"])):
+        raise Rejected("Independent project DRC count mismatch")
+    audit = manifest.get("library")
+    if (not review_only(audit) or audit.get("format") != "pcbwb-independent-review-library-audit"
+            or type(audit.get("version")) is not int or audit["version"] != 1
+            or not isinstance(audit.get("parts"), list) or not 1 <= len(audit["parts"]) <= 16):
+        raise Rejected("Invalid independent library audit")
+    library = review / "library"
+    pretty = "PCBWB_Review.pretty"
+    inventory(library, {"manifest.json", pretty})
+    payload["library/manifest.json"] = take(library / "manifest.json")
+    if sha(payload["library/manifest.json"]) != audit.get("manifestSha256"):
+        raise Rejected("Independent library manifest hash mismatch")
+    names = set()
+    for part in audit["parts"]:
+        if not isinstance(part, dict):
+            raise Rejected("Invalid independent library module")
+        name, lcsc = part.get("file"), part.get("lcsc")
+        if (not isinstance(lcsc, str) or not lcsc.startswith("C") or not lcsc[1:].isascii()
+                or not lcsc[1:].isdigit() or len(lcsc) > 32
+                or name != "PCBWB_REVIEW_" + lcsc + ".kicad_mod" or name in names):
+            raise Rejected("Invalid independent library module name")
+        names.add(name)
+    inventory(library / pretty, names)
+    for part in audit["parts"]:
+        name = part["file"]
+        key = "library/" + pretty + "/" + name
+        payload[key] = take(library / pretty / name)
+        if sha(payload[key]) != part.get("upgradedSha256"):
+            raise Rejected("Independent library module hash mismatch")
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in payload.items():
+            archive.writestr("review/" + name, data)
+        archive.writestr("source-request.json", source)
+    if output.tell() > MAX_RESULT:
+        raise Rejected("Independent project ZIP exceeds size limit")
+    return output.getvalue()
+
+
+def independent_review_project(source):
+    """Use server-owned catalog/pads and a new private directory for every request."""
+    request = reference_request(source)
+    if set(request) != {"workspace"} or request["workspace"].get("format") != "pcbwb-draft-workspace":
+        raise Rejected("Independent project requires a saved workspace without custom settings")
+    with tempfile.TemporaryDirectory(prefix="pcbwb-independent-hosted-") as directory:
+        work = Path(directory)
+        _, catalog, snapshot, footprints, env = reference_inputs(request, work)
+        review = work / "review"
+        command = ["node", str(ROOT / "scripts/workspace-independent-review-project.mjs"),
+                   catalog, snapshot, str(review), footprints]
+        if run_stage(command, work, env):
+            raise Rejected("Independent project generation or DRC failed")
+        return independent_project_bundle(review, source)
 
 
 def reference_route(source):
@@ -1008,7 +1106,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  plot_runner=reference_plots, route_runner=reference_route, native_plot_runner=native_four_layer_plots,
                  native_route_runner=native_four_layer_route, detached_plot_runner=detached_side_plots,
                  detached_route_runner=detached_four_layer_route, detached_zone_runner=detached_zone_preview,
-                 detached_zoned_plot_runner=detached_zoned_plots):
+                 detached_zoned_plot_runner=detached_zoned_plots, independent_project_runner=independent_review_project):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -1066,6 +1164,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
             if self.path == REFERENCE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
+            if self.path == INDEPENDENT_PROJECT_API:
+                return self.reply(200, INDEPENDENT_PROJECT_INFO)
             if self.path == PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
             if self.path == ROUTE_API:
@@ -1091,6 +1191,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
             if self.path == REFERENCE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
+            if self.path == INDEPENDENT_PROJECT_API:
+                return self.reply(200, INDEPENDENT_PROJECT_INFO)
             if self.path == PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
             if self.path == ROUTE_API:
@@ -1112,7 +1214,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API):
+            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -1131,7 +1233,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner}[self.path](source)
+                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
@@ -1146,6 +1248,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_PLOT_FILENAME)
             if self.path == DETACHED_ZONED_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_ZONED_PLOT_FILENAME)
+            if self.path == INDEPENDENT_PROJECT_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_PROJECT_FILENAME)
             if self.path == PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=PLOT_FILENAME)
             return self.reply(200, result, "application/zip", attachment=True, source=source)
