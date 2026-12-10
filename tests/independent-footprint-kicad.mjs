@@ -131,6 +131,26 @@ try{
     assert.equal(p.centerSummary.uniformNonzeroOffset,false);
     assert.ok(p.centerSummary.maxCenterDistanceMm<1e-10);
   }
+  // Signed zero must survive the CLI JSON round trip without changing the report.
+  assert.deepEqual(JSON.parse(JSON.stringify(positive)),positive);
+  const frameOf=(result,i=0)=>result.instances[i].frameDiagnostic;
+  const frame=(result,angle,reflected=false,i=0)=>frameOf(result,i).hypotheses.find(h=>h.rotationDeg===angle&&h.reflectedX===reflected);
+  assert.equal(frameOf(positive).hypotheses.length,8);
+  assert.ok(frame(positive,0).maxResidualMm<1e-10);
+  assert.ok(frame(positive,180).maxResidualMm>1);
+  // Transform all numbered centers, preserving pin identity. Never adopt a fit.
+  const transformCenters=fn=>board.replace(/(\(pad "\d+" smd roundrect \(at )([-\d.]+) ([-\d.]+)/g,
+    (_,prefix,x,y)=>{const [u,v]=fn(Number(x),-Number(y));return prefix+u+" "+(-v);});
+  const quarter=auditNativeIndependentOutlines(transformCenters((x,y)=>[-y+.25,x-.5]),entries);
+  assert.equal(quarter.allSelectedMatch,false);
+  assert.equal(quarter.orderReady,false);
+  assert.ok(frame(quarter,90).maxResidualMm<1e-10);
+  assert.ok(Math.abs(frame(quarter,90).offsetMm.x-.25)<1e-10);
+  assert.ok(Math.abs(frame(quarter,90).offsetMm.y+.5)<1e-10);
+  const mirror=auditNativeIndependentOutlines(transformCenters((x,y)=>[-x,y]),entries);
+  assert.ok(frame(mirror,0,true).rmsResidualMm<1e-10);
+  assert.equal(mirror.allSelectedMatch,false);
+  assert.deepEqual(JSON.parse(JSON.stringify(mirror)),mirror);
   // Shift all U1 copper centers in local axes and also resize its first pad.
   // Strict matching must still fail, while the report retains both differences.
   const offset=board.replace(/(\(pad "\d+" smd roundrect \(at )([-\d.]+) ([-\d.]+)/g,
@@ -153,6 +173,7 @@ try{
   const missingPin=auditNativeIndependentOutlines(board.replace('(pad "1"','(pad "999"'),entries);
   assert.equal(missingPin.instances[0].centerSummary.complete,false);
   assert.equal(missingPin.allSelectedMatch,false);
+  assert.equal(frameOf(missingPin).complete,false);
 
   for(const modified of [
     board.replace("(size 1.55 0.6)","(size 1.5 0.6)"),
