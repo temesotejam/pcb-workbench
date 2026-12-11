@@ -25,6 +25,9 @@ PLOT_API = "/api/reference-plots"
 INDEPENDENT_PROJECT_API = "/api/independent-review-project"
 INDEPENDENT_APERTURE_API = "/api/independent-review-apertures"
 INDEPENDENT_VIA_API = "/api/independent-review-via-drills"
+INDEPENDENT_ANCHOR_API = "/api/independent-review-anchors"
+INDEPENDENT_ANCHOR_FILENAME = "PCBWB-INDEPENDENT-ANCHORS-DO-NOT-ORDER.zip"
+INDEPENDENT_ANCHOR_INFO = b'{"service":"pcbwb-independent-review-anchors-v1","orderReady":false,"independentDrc":true,"assemblyAnchorAudit":true,"assemblyVerified":false}'
 INDEPENDENT_VIA_FILENAME = "PCBWB-INDEPENDENT-VIA-DRILLS-DO-NOT-ORDER.zip"
 INDEPENDENT_VIA_INFO = b'{"service":"pcbwb-independent-review-via-drills-v1","orderReady":false,"independentDrc":true,"apertureParity":true,"viaDrillParity":true}'
 INDEPENDENT_APERTURE_FILENAME = "PCBWB-INDEPENDENT-APERTURES-DO-NOT-ORDER.zip"
@@ -308,7 +311,60 @@ def reference_drc(source):
         return result
 
 
-def independent_project_bundle(review, source, *, apertures=None, via_drills=False):
+def validate_independent_anchor_delivery(report, manifest, review_bytes, board_bytes, parts, placement):
+    """Cross-check the fresh CLI report and the exact delivered review-only tables."""
+    from .workspace_assembly_position import audit_review_parts, rows, HEADER, number
+    sha = lambda data: hashlib.sha256(data).hexdigest()
+    count = report.get("reviewPartsCount") if isinstance(report, dict) else None
+    if (not isinstance(report, dict) or report.get("format") != "pcbwb-independent-review-anchor-audit"
+            or type(report.get("version")) is not int or report["version"] != 1
+            or report.get("scope") != "model-anchor-and-angle-only-not-jlcpcb-cpl"
+            or any(report.get(k) is not True for k in ("anchorParity", "modelAngleParity", "reviewPartsPlacementParity"))
+            or any(report.get(k) is not False for k in ("sourceAuthenticated", "drcRerun", "centroidVerified",
+                                                        "rotationVerified", "assemblyVerified", "orderReady"))
+            or manifest.get("findings") != 0 or manifest.get("uncovered") != []
+            or manifest.get("processDeclarations", {}).get("allComponentsCovered") is not True
+            or report.get("reviewManifestSha256") != sha(review_bytes)
+            or report.get("boardSha256") != sha(board_bytes)
+            or any(report.get(k) != manifest.get(k) or not isinstance(report.get(k), str)
+                   for k in ("workspaceSha256", "catalogSha256", "footprintsSha256"))
+            or report.get("reviewPartsSha256") != sha(parts) or report.get("placementSha256") != sha(placement)
+            or type(count) is not int or not 1 <= count <= 100
+            or not isinstance(report.get("placements"), list) or len(report["placements"]) != count):
+        raise Rejected("Invalid independent anchor manifest or hash binding")
+    revision = report.get("revisionSha256")
+    if not isinstance(revision, str) or len(revision) != 64 or any(c not in "0123456789abcdef" for c in revision):
+        raise Rejected("Invalid independent anchor revision")
+    try:
+        audit_review_parts(parts, placement, revision, count)
+        model = rows(placement, HEADER)
+        covered = manifest["covered"]
+        if (not isinstance(covered, list) or len(covered) != count
+                or {p["ref"]: p["lcsc"] for p in covered} != {ref: row["LCSC"] for ref, row in model.items()}):
+            raise ValueError("Coverage mismatch")
+        seen = set()
+        for p in report["placements"]:
+            ref = p["ref"]
+            row = model[ref]
+            if ref in seen or p["side"] != "Top" or row["Model side"] != "Top":
+                raise ValueError("Reference or side mismatch")
+            seen.add(ref)
+            x, y, angle = (number(row[k]) for k in HEADER[4:7])
+            keys = ("modelXmm", "modelYmm", "modelRotationDeg", "kiCadXmm", "kiCadYmm", "kiCadRotationDeg")
+            if any(type(p[k]) not in (int, float) for k in keys):
+                raise ValueError("Non-numeric report position")
+            mx, my, ma, kx, ky, ka = (number(p[k]) for k in keys)
+            if ((mx, my, ma) != (x, y, angle) or angle not in (0, 90, 180, 270)
+                    or abs(kx - (100+x)) > 0.000002 or abs(ky - (y-100)) > 0.000002
+                    or min((ka-angle) % 360, (angle-ka) % 360) > 0.000002):
+                raise ValueError("Position mismatch")
+        if seen != set(model):
+            raise ValueError("Missing placement")
+    except (ValueError, TypeError, KeyError, UnicodeError, csv.Error) as exc:
+        raise Rejected("Independent anchor table or report position mismatch") from exc
+
+
+def independent_project_bundle(review, source, *, apertures=None, via_drills=False, anchors=None):
     """Package only the fresh CLI's exact reviewed files, with no approval promotion."""
     root_names = {"reference.kicad_pcb", "reference.kicad_dru", "reference.kicad_pro",
                   "fp-lib-table", "references.json", "DO_NOT_ORDER.txt", "drc.json"}
@@ -430,19 +486,29 @@ def independent_project_bundle(review, source, *, apertures=None, via_drills=Fal
                     or record.get("platingQualified") is not False or record.get("orderReady") is not False
                     or record != expected):
                 raise Rejected("Independent via drill manifest mismatch")
+    anchor_payload = {}
+    if anchors is not None:
+        inventory(anchors, {"REVIEW_ONLY-parts.csv", "REVIEW_ONLY-placement.csv", "anchor-audit.json"})
+        anchor_payload = {name: take(anchors / name) for name in
+                          ("REVIEW_ONLY-parts.csv", "REVIEW_ONLY-placement.csv", "anchor-audit.json")}
+        validate_independent_anchor_delivery(json.loads(anchor_payload["anchor-audit.json"]), manifest,
+            payload["manifest.json"], payload["reference.kicad_pcb"],
+            anchor_payload["REVIEW_ONLY-parts.csv"], anchor_payload["REVIEW_ONLY-placement.csv"])
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in payload.items():
             archive.writestr("review/" + name, data)
         for name, data in aperture_payload.items():
             archive.writestr("apertures/" + name, data)
+        for name, data in anchor_payload.items():
+            archive.writestr("anchors/" + name, data)
         archive.writestr("source-request.json", source)
     if output.tell() > MAX_RESULT:
         raise Rejected("Independent project ZIP exceeds size limit")
     return output.getvalue()
 
 
-def independent_review_project(source, *, with_apertures=False, via_drills=False):
+def independent_review_project(source, *, with_apertures=False, via_drills=False, with_anchors=False):
     """Use server-owned catalog/pads and a new private directory for every request."""
     request = reference_request(source)
     if set(request) != {"workspace"} or request["workspace"].get("format") != "pcbwb-draft-workspace":
@@ -455,6 +521,14 @@ def independent_review_project(source, *, with_apertures=False, via_drills=False
                    catalog, snapshot, str(review), footprints]
         if run_stage(command, work, env):
             raise Rejected("Independent project generation or DRC failed")
+        anchors = None
+        if with_anchors:
+            anchors = work / "anchors"
+            command = ["node", str(ROOT / "scripts/independent-review-anchor-audit.mjs"),
+                       catalog, snapshot, str(review), str(anchors), footprints]
+            # The Node CLI invokes a Python module relative to the repository.
+            if run_stage(command, ROOT, env):
+                raise Rejected("Independent anchor parity failed (complete zero-finding review required)")
         if with_apertures or via_drills:
             apertures = work / "apertures"
             command = [sys.executable, "-m", "scripts.independent_aperture_plots",
@@ -464,8 +538,12 @@ def independent_review_project(source, *, with_apertures=False, via_drills=False
             if run_stage(command, ROOT, env):
                 scope = "two-layer tented through-via" if via_drills else "via-free"
                 raise Rejected("Independent aperture parity failed (complete " + scope + " zero-finding review required)")
-            return independent_project_bundle(review, source, apertures=apertures, via_drills=via_drills)
-        return independent_project_bundle(review, source)
+            return independent_project_bundle(review, source, apertures=apertures, via_drills=via_drills, anchors=anchors)
+        return independent_project_bundle(review, source, anchors=anchors)
+
+
+def independent_review_anchors(source):
+    return independent_review_project(source, with_anchors=True)
 
 
 def independent_review_apertures(source):
@@ -1187,7 +1265,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  detached_route_runner=detached_four_layer_route, detached_zone_runner=detached_zone_preview,
                  detached_zoned_plot_runner=detached_zoned_plots, independent_project_runner=independent_review_project,
                  independent_aperture_runner=independent_review_apertures,
-                 independent_via_runner=independent_review_via_drills):
+                 independent_via_runner=independent_review_via_drills,
+                 independent_anchor_runner=independent_review_anchors):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -1251,6 +1330,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, INDEPENDENT_APERTURE_INFO)
             if self.path == INDEPENDENT_VIA_API:
                 return self.reply(200, INDEPENDENT_VIA_INFO)
+            if self.path == INDEPENDENT_ANCHOR_API:
+                return self.reply(200, INDEPENDENT_ANCHOR_INFO)
             if self.path == PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
             if self.path == ROUTE_API:
@@ -1282,6 +1363,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, INDEPENDENT_APERTURE_INFO)
             if self.path == INDEPENDENT_VIA_API:
                 return self.reply(200, INDEPENDENT_VIA_INFO)
+            if self.path == INDEPENDENT_ANCHOR_API:
+                return self.reply(200, INDEPENDENT_ANCHOR_INFO)
             if self.path == PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
             if self.path == ROUTE_API:
@@ -1303,7 +1386,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API):
+            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -1322,7 +1405,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner}[self.path](source)
+                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
@@ -1337,6 +1420,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_PLOT_FILENAME)
             if self.path == DETACHED_ZONED_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_ZONED_PLOT_FILENAME)
+            if self.path == INDEPENDENT_ANCHOR_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_ANCHOR_FILENAME)
             if self.path == INDEPENDENT_VIA_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_VIA_FILENAME)
             if self.path == INDEPENDENT_APERTURE_API:

@@ -272,6 +272,29 @@ reject({**good,"F.Paste":bad})
         assert.deepEqual(summary.details.map(v=>v.type),hostedDrc.violations.concat(hostedDrc.unconnected_items).slice(0,5).map(v=>v.type));
         await assert.rejects(()=>hostedIndependentDrcSummary(hostedBytes,Buffer.from("wrong request")),/内部入力/);
         console.log(JSON.stringify({rotation,geometrySource,hostedIndependentProject:true,...summary,orderReady:false}));
+        const hostedAnchor=()=>execFileSync("python3",["-c",
+          "import sys; from scripts.manufacturing_server import independent_review_anchors; sys.stdout.buffer.write(independent_review_anchors(sys.stdin.buffer.read()))"],
+          {input:requestBytes,timeout:240000,maxBuffer:32*1024*1024});
+        if(all){
+          const anchorBundle=unzipSync(hostedAnchor());
+          const report=JSON.parse(strFromU8(anchorBundle["anchors/anchor-audit.json"]));
+          assert.equal(strFromU8(anchorBundle["source-request.json"]),requestBytes.toString());
+          assert.equal(strFromU8(anchorBundle["review/reference.kicad_pcb"]),board);
+          assert.equal(report.reviewManifestSha256,createHash("sha256").update(anchorBundle["review/manifest.json"]).digest("hex"));
+          assert.equal(report.boardSha256,createHash("sha256").update(anchorBundle["review/reference.kicad_pcb"]).digest("hex"));
+          assert.equal(report.reviewPartsCount,3);
+          assert.equal(report.anchorParity,true);
+          assert.equal(report.modelAngleParity,true);
+          for(const flag of ["orderReady","assemblyVerified","centroidVerified","rotationVerified","drcRerun"])assert.equal(report[flag],false);
+          for(const [name,key] of [["REVIEW_ONLY-parts.csv","reviewPartsSha256"],["REVIEW_ONLY-placement.csv","placementSha256"]]){
+            assert.equal(createHash("sha256").update(anchorBundle["anchors/"+name]).digest("hex"),report[key]);
+            assert.equal(strFromU8(anchorBundle["anchors/"+name]),readFileSync(join(anchorOut,name),"utf8"));
+          }
+          assert.equal(Object.keys(anchorBundle).length,Object.keys(hosted).length+3);
+          console.log(JSON.stringify({rotation,hostedIndependentAnchorAudit:report}));
+        }else{
+          assert.throws(hostedAnchor,/Independent anchor parity failed/);
+        }
         const hostedPlot=()=>execFileSync("python3",["-c",
           "import sys; from scripts.manufacturing_server import independent_review_apertures; sys.stdout.buffer.write(independent_review_apertures(sys.stdin.buffer.read()))"],
           {input:requestBytes,timeout:240000,maxBuffer:32*1024*1024});
@@ -893,6 +916,22 @@ else:
     assert.equal(hostedReport.drill.platingQualified,false);
     assert.equal(hostedReport.orderReady,false);
     assert.equal(hostedReport.drill.sha256,createHash("sha256").update(bundle["apertures/review.drl"]).digest("hex"));
+    const hostedAnchorBytes=execFileSync("python3",["-c",
+      "import sys; from scripts.manufacturing_server import independent_review_anchors; sys.stdout.buffer.write(independent_review_anchors(sys.stdin.buffer.read()))"],
+      {input:request,timeout:240000,maxBuffer:32*1024*1024});
+    const anchorBundle=unzipSync(hostedAnchorBytes);
+    const anchorReport=JSON.parse(strFromU8(anchorBundle["anchors/anchor-audit.json"]));
+    assert.equal(strFromU8(anchorBundle["source-request.json"]),request.toString());
+    assert.equal(anchorReport.boardSha256,createHash("sha256").update(anchorBundle["review/reference.kicad_pcb"]).digest("hex"));
+    assert.equal(anchorReport.reviewManifestSha256,createHash("sha256").update(anchorBundle["review/manifest.json"]).digest("hex"));
+    assert.equal(anchorReport.reviewPartsCount,2);
+    assert.equal(anchorReport.anchorParity,true);
+    assert.equal(anchorReport.modelAngleParity,true);
+    assert.equal(anchorReport.orderReady,false);
+    assert.deepEqual(anchorReport.placements,anchor.placements);
+    for(const [name,key] of [["REVIEW_ONLY-parts.csv","reviewPartsSha256"],["REVIEW_ONLY-placement.csv","placementSha256"]])
+      assert.equal(createHash("sha256").update(anchorBundle["anchors/"+name]).digest("hex"),anchorReport[key]);
+    console.log(JSON.stringify({rotation,hostedIndependentViaAnchorAudit:anchorReport}));
     const browserSummary=await hostedIndependentDrcSummary(hosted,request,true,true);
     assert.equal(browserSummary.findings,0);
     assert.deepEqual(browserSummary.apertures,{topMask:4,bottomMask:0,topPaste:4,viaHoles:2});
