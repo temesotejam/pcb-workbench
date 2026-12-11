@@ -643,7 +643,7 @@ reject({**good,"F.Paste":bad})
             assert.equal(createHash("sha256").update(anchorBundle["anchors/"+name]).digest("hex"),report[key]);
             assert.equal(strFromU8(anchorBundle["anchors/"+name]),readFileSync(join(anchorOut,name),"utf8"));
           }
-          assert.equal(Object.keys(anchorBundle).length,Object.keys(hosted).length+3);
+          assert.deepEqual(Object.keys(anchorBundle).sort(),[...Object.keys(hosted),"anchors/REVIEW_ONLY-parts.csv","anchors/REVIEW_ONLY-placement.csv","anchors/anchor-audit.json","anchors/assembly-correction-template.json"].sort());
           console.log(JSON.stringify({rotation,hostedIndependentAnchorAudit:report}));
           const combinedBytes=execFileSync("python3",["-c",
             "import sys; from scripts.manufacturing_server import independent_review_combined; sys.stdout.buffer.write(independent_review_combined(sys.stdin.buffer.read()))"],
