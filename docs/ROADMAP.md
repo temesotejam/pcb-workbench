@@ -1,3 +1,9 @@
+### Hosted independent copper and outline combined review (2026-12-11 JST)
+
+- PR #272 head f92a5ef passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48775199264), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48775199298) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48775199248); squash merged 32788b4.
+- Candidate: separate authenticated same-origin GET/HEAD/POST /api/independent-review-copper-outline, with explicit capability and non-orderable ZIP name. Same fresh independent DRC board drives anchor, aperture, copper, rectangular outline and conditional via drill reports. Packager requires exact layer inventory and hashes and re-audits both copper layers and outline geometry, checks exact reported metrics, pad/drill counts and board/manifest binding. Older combined endpoint and browser remain unchanged. No silkscreen, assembly centroid, manufacturing process or production approval.
+- Added HTTP authentication/origin/dispatch test and real KiCad hosted runner and packager regressions on both generic coupons at 0/180 degrees. Negative cases shift copper/outline coordinates and recompute hashes, or alter reported metrics. New CI not yet verified; local GitHub DNS unavailable, Bun/KiCad absent. Next: verify CI and fix failures before merge, integrate new capability and ZIP validation into browser; expand supported geometry and parts. No user-design edits, new dependencies, or orders.
+
 ### Independent copper and outline review plots (2026-12-11 JST)
 
 - PR #271 head 60aaa0c passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48765623111), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48765623163) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48765623114); squash merged d34bc5e.
