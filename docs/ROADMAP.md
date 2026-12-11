@@ -1,3 +1,10 @@
+### Browser via-review scope preflight and download regression (2026-12-11 JST)
+
+- PR #265 head b3f3144 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48714624672), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48714624723) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48714624770); squash merged 04eb296.
+- Candidate: before any service probe/POST, reject selecting the via-free aperture endpoint for a routed workspace containing through-vias, and vice versa, with actionable Japanese feedback. Server remains authoritative for physical geometry and all other eligibility checks. Existing independent DRC-only export is unchanged.
+- Six isolated V8 cases executed on the actual new preflight block and passed. Extended the Chromium regression with the existing real two-resistor portable coupon, independent manufacturer reference import, saved via routes, wrong-scope no-request checks in both directions, unsupported capability rejection, successful synthetic transport ZIP download and hole-count/altered-drill rejection; no workspace mutation. Actual KiCad bundle geometry remains tested in manufacturing CI separately; new Chromium/CI execution pending. No production gate change, new dependency, user-design edits or orders.
+- Next: confirm new CI, then reuse the existing assembly-position/anchor audit for independent-review boards; verify actual KiCad position CSV against model anchors and angles without claiming centroid, placement rotation, or manufacturing qualification. Expand distinct circuit configurations beyond the existing coupons.
+
 ### Browser independent via drill review (2026-12-11 JST)
 
 - PR #264 head 149e93c passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48707959569), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48707959505), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48707959489); squash merged 5a74ac4.

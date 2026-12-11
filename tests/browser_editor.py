@@ -1082,30 +1082,42 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert saved() == selected
             assert hosted_state["posts"] == 5
             page.unroute("**/api/independent-review-project",hosted_review)
-            aperture_state = {"mode":"valid","posts":0}
+            aperture_state = {"mode":"valid","posts":0,"gets":0,"workspace":selected,"pads":15,"vias":0}
             def hosted_apertures(route):
+                via = route.request.url.endswith("/api/independent-review-via-drills")
                 if route.request.method == "GET":
-                    return route.fulfill(json={"service":"pcbwb-independent-review-apertures-v1","orderReady":False,
-                        "independentDrc":True,"apertureParity":True})
+                    aperture_state["gets"] += 1
+                    return route.fulfill(json={"service":"pcbwb-independent-review-via-drills-v1" if via else "pcbwb-independent-review-apertures-v1",
+                        "orderReady":False,"independentDrc":True,"apertureParity":True,
+                        "viaDrillParity":aperture_state["mode"] != "unsupported"})
                 raw = route.request.post_data_buffer
-                assert json.loads(raw) == {"workspace":selected}
+                assert json.loads(raw) == {"workspace":aperture_state["workspace"]}
                 aperture_state["posts"] += 1
+                pads = aperture_state["pads"]
                 sha = lambda b: hashlib.sha256(b).hexdigest()
                 drc = b'{"violations":[],"unconnected_items":[]}'
                 board = b"synthetic board"
                 manifest = json.dumps(dict(format="pcbwb-independent-review-project",version=1,scope="portable-review-only",
                     independentDrcExecuted=True,sourceAuthenticated=False,geometryReviewed=False,maskPasteReviewed=False,
-                    orderReady=False,findings=0,uncovered=[],processDeclarations=dict(allComponentsCovered=True,coveredPads=15),
+                    orderReady=False,findings=0,uncovered=[],processDeclarations=dict(allComponentsCovered=True,coveredPads=pads),
                     files={"drc.json":sha(drc),"reference.kicad_pcb":sha(board)})).encode()
                 plots = {"review.gts":b"synthetic top mask","review.gbs":b"synthetic bottom mask","review.gtp":b"synthetic paste"}
                 layers = {}
-                for key,name,side,count in (("F.Mask","review.gts","Top",15),("B.Mask","review.gbs","Bot",0)):
+                for key,name,side,count in (("F.Mask","review.gts","Top",pads),("B.Mask","review.gbs","Bot",0)):
                     layers[key] = dict(file=name,sha256=sha(plots[name]),orderReady=False,side=side,padOpenings=count,
                         viaOpenings=0,viaPolicy="tented",maskExpansionMm=0,maskQualified=False)
                 layers["F.Paste"] = dict(file="review.gtp",sha256=sha(plots["review.gtp"]),orderReady=False,
-                    padFlashes=15,pasteExpansionMm=0,stencilQualified=False)
+                    padFlashes=pads,pasteExpansionMm=0,stencilQualified=False)
                 report = dict(scope="via-free-top-smd-zero-margin-plot-parity-only",boardSha256=sha(board),
                     reviewManifestSha256=sha(manifest),maskPasteReviewed=False,stencilQualified=False,orderReady=False,layers=layers)
+                if via:
+                    plots["review.drl"] = b"synthetic drill; real geometry is tested separately"
+                    report["scope"] = "through-via-top-smd-zero-margin-plot-and-drill-parity-only"
+                    report["drill"] = dict(file="review.drl",sha256=sha(plots["review.drl"]),
+                        platedViaHoles=aperture_state["vias"] + (1 if aperture_state["mode"] == "count" else 0),
+                        resolutionMm=0.001,coordinateSystem="absolute metric; serialized board X, inverted Y",
+                        platingQualified=False,orderReady=False)
+                    if aperture_state["mode"] == "drill": plots["review.drl"] = b"tampered"
                 if aperture_state["mode"] == "plot": plots["review.gts"] = b"tampered"
                 if aperture_state["mode"] == "approval": report["orderReady"] = True
                 if aperture_state["mode"] == "missing": del plots["review.gtp"]
@@ -1130,16 +1142,62 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert saved() == selected
             assert aperture_state["posts"] == 4
             page.unroute("**/api/independent-review-apertures",hosted_apertures)
-            # Reject an advertised via service without drill parity before any POST.
-            def unsupported_via(route):
-                assert route.request.method == "GET"
-                return route.fulfill(json={"service":"pcbwb-independent-review-via-drills-v1","orderReady":False,
-                    "independentDrc":True,"apertureParity":True,"viaDrillParity":False})
-            page.route("**/api/independent-review-via-drills",unsupported_via)
+            # Scope mismatch is rejected locally, even before the service probe.
+            page.route("**/api/independent-review-via-drills",hosted_apertures)
+            page.route("**/api/independent-review-apertures",hosted_apertures)
+            gets = aperture_state["gets"]
+            page.locator("#independent-review-via-drills-hosted").click()
+            expect(page.locator("#saved-review-export-status")).to_contain_text("ビアのない基板")
+            assert aperture_state["gets"] == gets and aperture_state["posts"] == 4
+            assert saved() == selected
+
+            # Real portable via coupon geometry, synthetic hosted transport.
+            via_project = json.loads((ROOT/"projects"/"native-resistors-vias"/"native.json").read_text())
+            routes = via_project.pop("routes")
+            page.locator("#import").set_input_files(dict(name="via-coupon.json",mimeType="application/json",
+                buffer=json.dumps(via_project).encode()))
+            expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
+            if not page.locator("#draft-preview-form").is_visible():
+                page.locator("details:has(> #draft-preview-form) > summary").click()
+            resistor = json.loads((ROOT/"tests"/"fixtures"/"uniroyal-independent-land-pattern.json").read_text())
+            page.locator("#draft-preview-file").set_input_files(dict(name="resistor.json",mimeType="application/json",
+                buffer=json.dumps(resistor).encode()))
+            page.locator("#draft-preview-editable").check()
+            page.locator("#draft-preview-submit").click()
+            expect(page.locator("#draft-preview-status")).to_contain_text("独立資料の参考形状を固定")
+            via_workspace = saved()
+            via_workspace["project"]["routes"] = routes
+            page.locator("#import").set_input_files(dict(name="via-workspace.json",mimeType="application/json",
+                buffer=json.dumps(via_workspace).encode()))
+            expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
+            assert saved() == via_workspace
+            if not page.locator("#independent-review-via-drills-hosted").is_visible():
+                page.locator("#saved-drc-panel > summary").click()
+            aperture_state.update(workspace=via_workspace,pads=4,vias=2,mode="unsupported")
+            page.locator("#independent-review-apertures-hosted").click()
+            expect(page.locator("#saved-review-export-status")).to_contain_text("ビア付き基板")
+            assert aperture_state["gets"] == gets and aperture_state["posts"] == 4
             page.locator("#independent-review-via-drills-hosted").click()
             expect(page.locator("#saved-review-export-status")).to_contain_text("未対応の参考出力サービス")
-            assert saved() == selected
-            page.unroute("**/api/independent-review-via-drills",unsupported_via)
+            assert aperture_state["gets"] == gets + 1 and aperture_state["posts"] == 4
+            aperture_state["mode"] = "valid"
+            with page.expect_download() as via_download:
+                page.locator("#independent-review-via-drills-hosted").click()
+            assert via_download.value.suggested_filename == "PCBWB-INDEPENDENT-VIA-DRILLS-DO-NOT-ORDER.zip"
+            with zipfile.ZipFile(via_download.value.path()) as archive:
+                assert json.loads(archive.read("source-request.json")) == {"workspace":via_workspace}
+                assert "apertures/review.drl" in archive.namelist()
+            expect(page.locator("#saved-review-export-status")).to_contain_text("ビア穴 2 個")
+            expect(page.locator("#saved-review-export-status")).to_contain_text("めっき未承認")
+            assert saved() == via_workspace
+            for mode in ("count","drill"):
+                aperture_state["mode"] = mode
+                page.locator("#independent-review-via-drills-hosted").click()
+                expect(page.locator("#saved-review-export-status")).to_contain_text("ドリル検証結果")
+                assert saved() == via_workspace
+            assert aperture_state["posts"] == 7
+            page.unroute("**/api/independent-review-via-drills",hosted_apertures)
+            page.unroute("**/api/independent-review-apertures",hosted_apertures)
             page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
             expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
             assert saved() == mixed
