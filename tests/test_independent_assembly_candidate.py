@@ -68,6 +68,37 @@ class IndependentAssemblyCandidateTest(unittest.TestCase):
             self.assertIs(result[field], False)
         self.assertEqual((self.anchor, evidence), before)
 
+    def test_reuse_exact_footprint_evidence_catalog(self):
+        anchor = {**self.anchor, 'footprintsSha256': 'f'*64}
+        entry = {k: v for k, v in self.filled()['placements'][0].items() if k != 'ref'}
+        catalog = dict(format='pcbwb-detached-assembly-evidence-catalog',
+                       version=1, footprintsSha256='f'*64, entries=[entry])
+        before = copy.deepcopy((anchor, catalog))
+        template = evidence_template(anchor, self.bom, self.placement, catalog)
+        self.assertEqual(template['format'], INPUT)
+        self.assertEqual(template['reviewManifestSha256'], anchor['reviewManifestSha256'])
+        self.assertTrue(all(p['offsetXmm'] == 1 for p in template['placements']))
+        result = correction_review(anchor, self.bom, self.placement, template)
+        self.assertFalse(result['orderReady'])
+        self.assertFalse(result['sourceAuthenticated'])
+        self.assertEqual((anchor, catalog), before)
+
+        for field, value in [('lcsc', 'C1'), ('manufacturerPart', 'different'),
+                             ('package', '0603'), ('side', 'Bottom')]:
+            other = {**catalog, 'entries': [{**entry, field: value}]}
+            blank = evidence_template(anchor, self.bom, self.placement, other)
+            self.assertTrue(all(p['offsetXmm'] is None for p in blank['placements']))
+            with self.assertRaises(ValueError):
+                correction_review(anchor, self.bom, self.placement, blank)
+        for bad in ({**catalog, 'footprintsSha256': '0'*64},
+                    {**catalog, 'entries': [entry, entry]},
+                    {**catalog, 'entries': [{**entry, 'datumSource': ''}]},
+                    {**catalog, 'entries': [{**entry, 'orderReady': True}]}):
+            with self.assertRaises(ValueError):
+                evidence_template(anchor, self.bom, self.placement, bad)
+        with self.assertRaises(ValueError):
+            evidence_template(self.anchor, self.bom, self.placement, catalog)
+
     def test_stale_or_wrong_format(self):
         for field in ('reviewManifestSha256', 'boardSha256', 'revisionSha256', 'format'):
             with self.subTest(field=field), self.assertRaises(ValueError):
