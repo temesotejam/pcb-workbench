@@ -41,6 +41,47 @@ try{
   const cp=join(dir,"catalog.json"),wp=join(dir,"workspace.json"),rp=join(dir,"plan.json"),fpp=join(dir,"footprints.json");
   writeFileSync(cp,JSON.stringify(base));writeFileSync(fpp,JSON.stringify(fp));
   const invoke=(exe,args)=>JSON.parse(execFileSync(exe,args,{encoding:"utf8",timeout:150000,maxBuffer:8*1024*1024}));
+  const verifyCopperOutline=(review,out,pads,holes,width,height)=>{
+    const report=invoke("python3",["-m","scripts.independent_aperture_plots",review,out,"--copper-outline",...(holes?["--via-drills"]:[])]);
+    assert.equal(report.copperOutlineParity,true);
+    assert.equal(report.orderReady,false);
+    assert.deepEqual(Object.keys(report.layers).sort(),["F.Cu","B.Cu","Edge.Cuts","F.Mask","B.Mask","F.Paste"].sort());
+    assert.equal(report.layers["F.Cu"].padFlashes,pads);
+    assert.equal(report.layers["B.Cu"].padFlashes,0);
+    assert.equal(report.layers["F.Cu"].viaFlashes,holes);
+    assert.equal(report.layers["B.Cu"].viaFlashes,holes);
+    assert.equal(report.layers["Edge.Cuts"].segments,4);
+    assert.equal(Number(report.layers["Edge.Cuts"].widthMm),width);
+    assert.equal(Number(report.layers["Edge.Cuts"].heightMm),height);
+    assert.equal(report.boardSha256,createHash("sha256").update(readFileSync(join(review,"reference.kicad_pcb"))).digest("hex"));
+    assert.equal(report.reviewManifestSha256,createHash("sha256").update(readFileSync(join(review,"manifest.json"))).digest("hex"));
+    for(const layer of Object.values(report.layers))
+      assert.equal(createHash("sha256").update(readFileSync(join(out,layer.file))).digest("hex"),layer.sha256);
+    assert.equal(report.drill?.platedViaHoles??0,holes);
+    assert.deepEqual(read(join(out,"manifest.json")),report);
+    execFileSync("python3",["-c",`
+from pathlib import Path
+import re, sys
+from scripts.independent_aperture_plots import audit_copper_outline, COPPER_OUTLINE
+board=Path(sys.argv[1]).read_text()
+folder=Path(sys.argv[2])
+good={k:(folder/("review"+suffix)).read_bytes() for k,(_,suffix) in COPPER_OUTLINE.items()}
+assert audit_copper_outline(board,good)["Edge.Cuts"]["segments"]==4
+def reject(bad):
+    try:
+        audit_copper_outline(board,bad)
+    except ValueError:
+        return
+    raise AssertionError("Corrupted copper/outline accepted")
+reject({k:v for k,v in good.items() if k!="B.Cu"})
+reject({**good,"F.Cu":good["B.Cu"]})
+for layer in ("F.Cu","Edge.Cuts")+(("B.Cu",) if int(sys.argv[3]) else ()):
+    bad,n=re.subn(rb"X(-?[0-9]+)(Y-?[0-9]+D0[13][*])",lambda m:b"X"+str(int(m[1])+1000).encode()+m[2],good[layer],count=1)
+    assert n==1 and bad!=good[layer]
+    reject({**good,layer:bad})
+`,join(review,"reference.kicad_pcb"),out,String(holes)],{timeout:30000});
+    console.log(JSON.stringify({independentCopperOutline:report}));
+  };
   // Two different registered ICs plus a passive, using actual supplier
   // pad geometry. Exercise both layouts through the same generic route,
   // adoption and independent KiCad review as the browser.
@@ -235,6 +276,7 @@ reject({**good,"F.Paste":bad})
             assert.throws(()=>invoke("python3",["-m","scripts.independent_aperture_plots",destination,tampered]),/Review file hash mismatch/);
             assert.equal(existsSync(tampered),false);
           }finally{writeFileSync(boardPath,board);}
+          verifyCopperOutline(destination,join(dir,"independent-copper-outline-"+rotation),15,0,50,40);
           console.log(JSON.stringify({rotation,independentApertures:aperture}));
         }else{
           const plots=join(dir,"partial-apertures-"+rotation);
@@ -909,6 +951,7 @@ reject({**good,"F.Paste":bad})
     assert.equal(result.layers["F.Paste"].padFlashes,4);
     assert.equal(result.drill.platedViaHoles,2);
     assert.equal(result.drill.platingQualified,false);
+    verifyCopperOutline(review,join(dir,"independent-via-copper-outline-"+rotation),4,2,20,15);
     const drill=join(plots,"review.drl");
     assert.equal(result.drill.sha256,createHash("sha256").update(readFileSync(drill)).digest("hex"));
     const expectations=source.routes.flatMap(r=>r.waypoints.filter(w=>w.via).map(w=>({x:w.x,y:w.y,drill:w.via.drill})));
