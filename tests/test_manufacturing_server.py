@@ -427,6 +427,105 @@ class ManufacturingServerTests(unittest.TestCase):
                     server.shutdown()
                     thread.join()
 
+    def test_independent_anchor_http_dispatch(self):
+        from scripts.manufacturing_server import INDEPENDENT_ANCHOR_API, INDEPENDENT_ANCHOR_FILENAME
+        calls = []
+        password = "x" * 32
+        auth = "Basic " + base64.b64encode(("pcbwb:" + password).encode()).decode()
+        def runner(source):
+            calls.append(source)
+            if source == b"bad":
+                raise Rejected("Independent anchor parity failed")
+            return b"anchor zip"
+        with tempfile.TemporaryDirectory() as directory:
+            with HTTPServer(("127.0.0.1", 0), make_handler("http://unused", directory)) as server:
+                origin = "http://127.0.0.1:" + str(server.server_port)
+                server.RequestHandlerClass = make_handler(origin, directory, password=password, independent_anchor_runner=runner)
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    url = origin + INDEPENDENT_ANCHOR_API
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(url)
+                    self.assertEqual(error.exception.code, 401)
+                    headers = {"Authorization":auth}
+                    with urlopen(Request(url, headers=headers)) as response:
+                        info = json.load(response)
+                        self.assertTrue(info["assemblyAnchorAudit"])
+                        self.assertFalse(info["assemblyVerified"])
+                        self.assertEqual(info["service"], "pcbwb-independent-review-anchors-v1")
+                        self.assertFalse(info["orderReady"])
+                    with urlopen(Request(url, headers=headers, method="HEAD")) as response:
+                        self.assertEqual(response.read(), b"")
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(Request(url, b"{}", dict(headers, Origin="https://other.test", **{"Content-Type":"application/json"})))
+                    self.assertEqual(error.exception.code, 403)
+                    self.assertEqual(calls, [])
+                    headers.update({"Origin":origin,"Content-Type":"application/json"})
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(Request(url, b"bad", headers))
+                    self.assertEqual(error.exception.code, 422)
+                    self.assertFalse(json.load(error.exception)["orderReady"])
+                    with urlopen(Request(url, b"{}", headers)) as response:
+                        self.assertEqual(response.read(), b"anchor zip")
+                        self.assertIn(INDEPENDENT_ANCHOR_FILENAME, response.headers["Content-Disposition"])
+                        self.assertEqual(response.headers["X-PCBWB-Source-SHA256"], hashlib.sha256(b"{}").hexdigest())
+                        self.assertEqual(response.headers["X-PCBWB-Bundle-SHA256"], hashlib.sha256(b"anchor zip").hexdigest())
+                    self.assertEqual(calls, [b"bad",b"{}"])
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    def test_independent_anchor_delivery(self):
+        from scripts.manufacturing_server import validate_independent_anchor_delivery
+        from scripts.workspace_assembly_position import HEADER, BOM_HEADER
+        sha = lambda data: hashlib.sha256(data).hexdigest()
+        revision = "a" * 64
+        def table(header, row):
+            out = io.StringIO(newline="")
+            import csv
+            writer = csv.writer(out)
+            writer.writerow(header)
+            writer.writerow(row)
+            return out.getvalue().encode()
+        parts = table(BOM_HEADER, ["REVIEW_ONLY_DO_NOT_ORDER", revision, "R1", "C17414", "0805W8F1002T5E", "10k", "0805", "1"])
+        placement = table(HEADER, ["REVIEW_ONLY_DO_NOT_ORDER", revision, "R1", "C17414", "2", "-3", "180", "Top"])
+        board = b"test board"
+        manifest = dict(findings=0, uncovered=[], covered=[dict(ref="R1", lcsc="C17414")],
+                        processDeclarations=dict(allComponentsCovered=True),
+                        workspaceSha256="b"*64, catalogSha256="c"*64, footprintsSha256="d"*64)
+        raw = json.dumps(manifest).encode()
+        report = dict(format="pcbwb-independent-review-anchor-audit", version=1,
+                      scope="model-anchor-and-angle-only-not-jlcpcb-cpl",
+                      anchorParity=True, modelAngleParity=True, reviewPartsPlacementParity=True,
+                      sourceAuthenticated=False, drcRerun=False, centroidVerified=False, rotationVerified=False,
+                      assemblyVerified=False, orderReady=False, reviewManifestSha256=sha(raw),
+                      boardSha256=sha(board), workspaceSha256=manifest["workspaceSha256"],
+                      catalogSha256=manifest["catalogSha256"], footprintsSha256=manifest["footprintsSha256"],
+                      reviewPartsSha256=sha(parts), placementSha256=sha(placement), revisionSha256=revision,
+                      reviewPartsCount=1, placements=[dict(ref="R1", side="Top", modelXmm=2, modelYmm=-3,
+                      modelRotationDeg=180, kiCadXmm=102, kiCadYmm=-103, kiCadRotationDeg=-180)])
+        def check(candidate=report, m=manifest, p=parts, pos=placement):
+            return validate_independent_anchor_delivery(candidate, m, raw, board, p, pos)
+        check()
+        for patch in (dict(orderReady=True), dict(centroidVerified=True), dict(drcRerun=True),
+                      dict(boardSha256="wrong"), dict(workspaceSha256="wrong"), dict(reviewPartsCount=2),
+                      dict(modelAngleParity=False), dict(placementSha256="wrong")):
+            with self.subTest(patch=patch), self.assertRaises(Rejected):
+                check(dict(report, **patch))
+        for patch in (dict(kiCadXmm=101), dict(kiCadRotationDeg=90), dict(side="Bottom"),
+                      dict(modelXmm=True), dict(ref="R2"), dict(modelYmm=float("nan"))):
+            with self.subTest(patch=patch), self.assertRaises(Rejected):
+                check(dict(report, placements=[dict(report["placements"][0], **patch)]))
+        with self.assertRaises(Rejected):
+            check(m=dict(manifest, covered=[dict(ref="R1", lcsc="C999")]))
+        with self.assertRaises(Rejected):
+            check(p=parts+b"changed")
+        altered = placement.replace(b",2,-3,", b",3,-3,")
+        self.assertNotEqual(altered, placement)
+        with self.assertRaises(Rejected):
+            check(dict(report, placementSha256=sha(altered)), pos=altered)
+
     def test_independent_project_bundle_rejects_changed_files(self):
         from scripts.manufacturing_server import independent_project_bundle, independent_review_project
         flags = dict(sourceAuthenticated=False, geometryReviewed=False, maskPasteReviewed=False, orderReady=False)
