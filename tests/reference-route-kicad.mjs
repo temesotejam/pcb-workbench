@@ -835,6 +835,53 @@ else:
     raise AssertionError("Corrupted drill accepted")
 `,drill,join(review,"reference.kicad_pcb"),JSON.stringify(expectations)],{timeout:30000});
     assert.deepEqual(read(input),doc);
+    const request=Buffer.from(JSON.stringify({workspace:doc}));
+    const hosted=execFileSync("python3",["-c",
+      "import sys; from scripts.manufacturing_server import independent_review_via_drills; sys.stdout.buffer.write(independent_review_via_drills(sys.stdin.buffer.read()))"],
+      {input:request,timeout:240000,maxBuffer:32*1024*1024});
+    const bundle=unzipSync(hosted);
+    assert.equal(strFromU8(bundle["source-request.json"]),request.toString());
+    assert.equal(strFromU8(bundle["review/reference.kicad_pcb"]),readFileSync(join(review,"reference.kicad_pcb"),"utf8"));
+    const hostedReport=JSON.parse(strFromU8(bundle["apertures/manifest.json"]));
+    assert.equal(hostedReport.drill.platedViaHoles,2);
+    assert.equal(hostedReport.drill.platingQualified,false);
+    assert.equal(hostedReport.orderReady,false);
+    assert.equal(hostedReport.drill.sha256,createHash("sha256").update(bundle["apertures/review.drl"]).digest("hex"));
+    // A matching hash alone must not allow altered drill geometry.
+    execFileSync("python3",["-c",`import hashlib,json,re,sys
+from pathlib import Path
+from scripts.manufacturing_server import independent_project_bundle, Rejected
+review,plots=map(Path,sys.argv[1:])
+def reject(**kwargs):
+    try:
+        independent_project_bundle(review,b"source",apertures=plots,**kwargs)
+    except Rejected:
+        return
+    raise AssertionError("Invalid via bundle accepted")
+reject()
+assert independent_project_bundle(review,b"source",apertures=plots,via_drills=True)
+p=plots/"review.drl"
+m=plots/"manifest.json"
+original=p.read_bytes()
+raw=m.read_bytes()
+report=json.loads(raw)
+bad,n=re.subn(rb"X-?[0-9.]+Y",b"X0Y",original,count=1)
+assert n==1 and bad!=original
+try:
+    p.write_bytes(bad)
+    report["drill"]["sha256"]=hashlib.sha256(bad).hexdigest()
+    m.write_text(json.dumps(report))
+    reject(via_drills=True)
+    p.write_bytes(original)
+    report=json.loads(raw)
+    report["drill"]["platingQualified"]=True
+    m.write_text(json.dumps(report))
+    reject(via_drills=True)
+finally:
+    p.write_bytes(original)
+    m.write_bytes(raw)
+`,review,plots],{timeout:30000});
+    console.log(JSON.stringify({rotation,hostedIndependentViaDrills:hostedReport.drill,orderReady:false}));
     console.log(JSON.stringify({rotation,independentViaDrills:result.drill,orderReady:false}));
   }
   // Separate registered two-layer manual fixture has two unequal drill sizes.
