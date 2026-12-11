@@ -33,8 +33,14 @@ export async function browserIndependentReviewZip(base,doc,footprints,importer){
 
 // Read only the two bounded JSON records and exact request from the hosted ZIP.
 // The caller already checks the response bundle hash; this checks the inner binding.
-export async function hostedIndependentDrcSummary(bytes,source){
+export async function hostedIndependentDrcSummary(bytes,source,withApertures=false){
   const limits=new Map([["review/manifest.json",4*1024*1024],["review/drc.json",4*1024*1024],["source-request.json",2000000]]);
+  const layers={"F.Mask":"review.gts","B.Mask":"review.gbs","F.Paste":"review.gtp"};
+  if(withApertures){
+    limits.set("review/reference.kicad_pcb",8*1024*1024);
+    limits.set("apertures/manifest.json",4*1024*1024);
+    for(const name of Object.values(layers))limits.set("apertures/"+name,8*1024*1024);
+  }
   const seen=new Set();
   const files=unzipSync(bytes,{filter:entry=>{
     if(!limits.has(entry.name))return false;
@@ -59,7 +65,30 @@ export async function hostedIndependentDrcSummary(bytes,source){
   if(entries.some(v=>!v||typeof v!=="object"||Array.isArray(v)))throw Error("DRC指摘形式が不正です");
   const count=severity=>entries.filter(v=>v.severity===severity).length;
   const errors=count("error"),warnings=count("warning");
+  let apertures;
+  if(withApertures){
+    const a=parse("apertures/manifest.json"),p=m.processDeclarations?.coveredPads;
+    const invalid=()=>{throw Error("参考ZIPの開口検証結果が一致しません")};
+    if(a?.scope!=="via-free-top-smd-zero-margin-plot-parity-only"||
+      ["maskPasteReviewed","stencilQualified","orderReady"].some(k=>a[k]!==false)||
+      m.findings!==0||!Array.isArray(m.uncovered)||m.uncovered.length!==0||
+      m.processDeclarations?.allComponentsCovered!==true||!Number.isSafeInteger(p)||p<1||
+      !a.layers||Object.keys(a.layers).length!==3||
+      a.reviewManifestSha256!==await sha(files["review/manifest.json"])||
+      a.boardSha256!==await sha(files["review/reference.kicad_pcb"])||
+      a.boardSha256!==m.files?.["reference.kicad_pcb"])invalid();
+    for(const [key,name] of Object.entries(layers)){
+      const l=a.layers[key];
+      if(!l||l.file!==name||l.orderReady!==false||l.sha256!==await sha(files["apertures/"+name]))invalid();
+      if(key==="F.Paste"){
+        if(l.padFlashes!==p||l.pasteExpansionMm!==0||l.stencilQualified!==false)invalid();
+      }else if(l.side!==(key==="F.Mask"?"Top":"Bot")||l.padOpenings!==(key==="F.Mask"?p:0)||
+        l.viaOpenings!==0||l.viaPolicy!=="tented"||l.maskExpansionMm!==0||l.maskQualified!==false)invalid();
+    }
+    apertures={topMask:p,bottomMask:0,topPaste:p};
+  }
   return {findings:m.findings,errors,warnings,other:m.findings-errors-warnings,unconnected:d.unconnected_items.length,
+    ...(withApertures?{apertures}:{}),
     details:entries.slice(0,5).map(v=>({type:bounded(v.type),severity:bounded(v.severity),description:bounded(v.description),
       items:Array.isArray(v.items)?v.items.slice(0,4).map(i=>bounded(i?.description)).filter(Boolean):[]}))};
 }
