@@ -123,6 +123,60 @@ finally:
 `,review,out,String(holes)],{timeout:30000});
     console.log(JSON.stringify({independentCopperOutline:report}));
   };
+  const verifySilkscreen=(doc,catalog,tag,holes)=>{
+    const silk=structuredClone(doc);
+    const y=silk.project.board.height/2-2;
+    silk.project.silkscreen=[
+      {id:"S1",layer:"top",width:.15,from:{x:-1,y},to:{x:1,y}},
+      {id:"S2",layer:"bottom",width:.2,from:{x:0,y:-y},to:{x:0,y:-y+1}}
+    ];
+    const input=join(dir,"independent-silk-input-"+tag+".json");
+    const review=join(dir,"independent-silk-project-"+tag),out=join(dir,"independent-silk-plots-"+tag);
+    writeFileSync(input,JSON.stringify(silk));
+    const manifest=invoke("node",["scripts/workspace-independent-review-project.mjs",catalog,input,review,fpp]);
+    assert.equal(manifest.findings,0);
+    const args=["-m","scripts.independent_aperture_plots",review,out,"--copper-outline","--silkscreen",...(holes?["--via-drills"]:[])];
+    const report=invoke("python3",args);
+    assert.equal(report.scope,"two-layer-copper-outline-aperture-silkscreen-conditional-drill-parity-only");
+    assert.equal(report.silkscreenParity,true);
+    assert.equal(report.silkQualified,false);
+    assert.equal(report.orderReady,false);
+    assert.equal(report.boardSha256,manifest.files["reference.kicad_pcb"]);
+    assert.equal(report.reviewManifestSha256,createHash("sha256").update(readFileSync(join(review,"manifest.json"))).digest("hex"));
+    assert.deepEqual(Object.keys(report.layers).sort(),["F.Cu","B.Cu","Edge.Cuts","F.Mask","B.Mask","F.Paste","F.SilkS","B.SilkS"].sort());
+    for(const [key,side,file] of [["F.SilkS","Top","review.gto"],["B.SilkS","Bot","review.gbo"]]){
+      const entry=report.layers[key];
+      assert.deepEqual(entry,{file,sha256:createHash("sha256").update(readFileSync(join(out,file))).digest("hex"),side,strokes:1,silkQualified:false,orderReady:false});
+    }
+    assert.equal(report.drill?.platedViaHoles??0,holes);
+    assert.deepEqual(read(join(out,"manifest.json")),report);
+    assert.deepEqual(read(input),silk);
+    assert.throws(()=>invoke("python3",["-m","scripts.independent_aperture_plots",review,out+"-no-copper","--silkscreen"]),/requires copper\/outline/);
+    assert.equal(existsSync(out+"-no-copper"),false);
+    execFileSync("python3",["-c",`
+from pathlib import Path
+import re,sys
+from scripts.independent_aperture_plots import audit_review_silkscreen,SILKSCREEN
+board=Path(sys.argv[1]).read_text()
+folder=Path(sys.argv[2])
+good={key:(folder/("review"+suffix)).read_bytes() for key,(_,suffix) in SILKSCREEN.items()}
+assert all(r["strokes"]==1 for r in audit_review_silkscreen(board,good).values())
+def reject(bad):
+    try:
+        audit_review_silkscreen(board,bad)
+    except ValueError:
+        return
+    raise AssertionError("Invalid legend accepted")
+reject({"F.SilkS":good["F.SilkS"]})
+reject({"F.SilkS":good["B.SilkS"],"B.SilkS":good["F.SilkS"]})
+for layer in good:
+    bad,n=re.subn(rb"X(-?[0-9]+)(Y-?[0-9]+D01[*])",lambda m:b"X"+str(int(m[1])+1000).encode()+m[2],good[layer],count=1)
+    assert n==1 and bad!=good[layer]
+    reject({**good,layer:bad})
+    reject({**good,layer:good[layer].replace(b"FilePolarity,Positive",b"FilePolarity,Negative")})
+`,join(review,"reference.kicad_pcb"),out],{timeout:30000});
+    console.log(JSON.stringify({independentSilkscreen:report,tag}));
+  };
   const verifyHostedCopper=async(request,pads,holes,parts)=>{
     const bytes=execFileSync("python3",["-c",
       "import sys; from scripts.manufacturing_server import independent_review_copper_outline; sys.stdout.buffer.write(independent_review_copper_outline(sys.stdin.buffer.read()))"],
@@ -355,6 +409,7 @@ reject({**good,"F.Paste":bad})
             assert.equal(existsSync(tampered),false);
           }finally{writeFileSync(boardPath,board);}
           verifyCopperOutline(destination,join(dir,"independent-copper-outline-"+rotation),15,0,50,40);
+          verifySilkscreen(adopted,fullPath,"mixed-"+rotation,0);
           console.log(JSON.stringify({rotation,independentApertures:aperture}));
         }else{
           const plots=join(dir,"partial-apertures-"+rotation);
@@ -1031,6 +1086,7 @@ reject({**good,"F.Paste":bad})
     assert.equal(result.drill.platedViaHoles,2);
     assert.equal(result.drill.platingQualified,false);
     verifyCopperOutline(review,join(dir,"independent-via-copper-outline-"+rotation),4,2,20,15);
+    verifySilkscreen(doc,catalog,"via-"+rotation,2);
     const drill=join(plots,"review.drl");
     assert.equal(result.drill.sha256,createHash("sha256").update(readFileSync(drill)).digest("hex"));
     const expectations=source.routes.flatMap(r=>r.waypoints.filter(w=>w.via).map(w=>({x:w.x,y:w.y,drill:w.via.drill})));
