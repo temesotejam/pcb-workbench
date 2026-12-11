@@ -1,3 +1,9 @@
+### Independent assembly evidence catalog export (2026-12-12 JST)
+
+- PR #278 latest head d557519 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48850145927), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48850145841) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48850145789); squash merged 3a75438. No CI gate relaxation.
+- Added `--export-evidence-catalog CORRECTIONS.json` to the independent assembly CLI. Re-runs the existing fresh POS audit, validates complete board-bound corrections, groups by exact LCSC/manufacturer/package/side, rejects conflicting defaults for repeated identities, validates the exact footprint snapshot using the existing catalog consumer, and verifies per-reference round-trip parity. Result is an evidence input catalog, not a production CPL; no source authentication, no actual factory evidence supplied. Existing catalogs are not overwritten or merged by the CLI.
+- Added unit tests for deterministic deduplication, round trip, no mutation, incomplete/stale evidence, conflicting defaults and missing footprint snapshot; extended existing real KiCad coupon regressions at both rotations to export and reimport the catalog. Local git DNS unavailable, Bun/KiCad absent; new CI pending. Next: confirm CI, expose evidence editing/import/export in browser, and expand independent library/topology coverage. No user-design edits, dependency changes, orders or approval promotion.
+
 ### Independent assembly evidence catalog reuse (2026-12-12 JST)
 
 - PR #278 initial head c05dda3: build/Chromium and container passed; manufacturing [run 48838393492](https://github.com/temesotejam/pcb-workbench/actions/runs/48838393492) stopped during apt update because the unrelated Microsoft Ubuntu repository returned HTTP 403 (exit 100), before real KiCad regressions. Requested retry; no approval or CI gate changes.
