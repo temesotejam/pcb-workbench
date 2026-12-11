@@ -12,8 +12,9 @@ from tempfile import TemporaryDirectory
 
 from .front_paste_audit import audit_front_paste
 from .solder_mask_audit import audit_mask
-from .top_copper_audit import expected_top
-from .inner_copper_audit import VIA
+from .top_copper_audit import expected_top, audit_top_copper
+from .inner_copper_audit import VIA, expected_copper, parse_inner
+from .outline_audit import audit_rectangular_outline
 from .drill_audit import parse_via_drills, micron
 from collections import Counter
 from decimal import Decimal
@@ -21,6 +22,34 @@ from decimal import Decimal
 LAYERS = {"F.Mask": ("Soldermask,Top", ".gts"),
           "B.Mask": ("Soldermask,Bot", ".gbs"),
           "F.Paste": ("Paste,Top", ".gtp")}
+
+
+COPPER_OUTLINE = {"F.Cu": (r"Copper,L1,Top(?:,[^*]*)?", ".gtl"),
+                  "B.Cu": (r"Copper,L2,Bot(?:,[^*]*)?", ".gbl"),
+                  "Edge.Cuts": (r"Profile,(?:NP|P)", ".gm1")}
+
+
+def audit_copper_outline(board, found):
+    """Exact outer strokes, flashes and rectangular outline, not fabrication approval."""
+    headers = [line.strip() for line in board.splitlines() if line.strip().startswith("(layers ")]
+    if len(headers) != 1 or not headers[0].startswith(
+            '(layers (0 "F.Cu" signal) (31 "B.Cu" signal) '):
+        raise ValueError("Copper/outline mode requires native two-layer stack")
+    if set(found) != set(COPPER_OUTLINE):
+        raise ValueError("Incomplete copper/outline plots")
+    texts = {key: data.decode("ascii") for key, data in found.items()}
+    for key, (function, _) in COPPER_OUTLINE.items():
+        tags = re.findall(r"TF[.]FileFunction,([^*]+)[*]", texts[key])
+        if len(tags) != 1 or not re.fullmatch(function, tags[0]):
+            raise ValueError("Unexpected copper/outline layer function: " + key)
+    top = audit_top_copper(board, texts["F.Cu"])
+    expected, vias = expected_copper(board, ("B.Cu",))
+    tracks, flashes = parse_inner(texts["B.Cu"])
+    if tracks != expected["B.Cu"] or flashes != vias:
+        raise ValueError("Bottom copper geometry mismatch")
+    return {"F.Cu": top,
+            "B.Cu": {"tracks": sum(tracks.values()), "viaFlashes": sum(flashes.values()), "padFlashes": 0},
+            "Edge.Cuts": audit_rectangular_outline(board, texts["Edge.Cuts"])}
 
 
 def digest(data):
@@ -79,7 +108,7 @@ def audit_review_drills(board, data):
             "platingQualified": False, "orderReady": False}
 
 
-def plot_independent_apertures(project, output, *, via_drills=False):
+def plot_independent_apertures(project, output, *, via_drills=False, copper_outline=False):
     project, output = Path(project).resolve(), Path(output).absolute()
     if output.exists() or output.is_symlink():
         raise ValueError("Refusing existing aperture output")
@@ -117,6 +146,7 @@ def plot_independent_apertures(project, output, *, via_drills=False):
                 '(layers (0 "F.Cu" signal) (31 "B.Cu" signal) '):
             raise ValueError("Via-drill mode requires native two-layer stack")
         expected_review_drills(board)
+    plot_layers = {**LAYERS, **COPPER_OUTLINE} if copper_outline else LAYERS
     # Copy the exact audited board and project defaults into isolated staging.
     # No caller-controlled filenames or output arguments reach KiCad.
     with TemporaryDirectory(prefix=".pcbwb-apertures-", dir=output.parent) as temp:
@@ -126,7 +156,7 @@ def plot_independent_apertures(project, output, *, via_drills=False):
         plots = stage / "plots"
         plots.mkdir()
         subprocess.run(["kicad-cli", "pcb", "export", "gerbers", "--layers",
-                        ",".join(LAYERS), "-o", str(plots)+"/", "reference.kicad_pcb"],
+                        ",".join(plot_layers), "-o", str(plots)+"/", "reference.kicad_pcb"],
                        cwd=stage, env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
                        check=True, timeout=120, stdout=subprocess.DEVNULL)
         found = {}
@@ -136,14 +166,19 @@ def plot_independent_apertures(project, output, *, via_drills=False):
             data = read_bounded(path)
             if path.suffix == ".gbrjob":
                 continue
-            matches = [key for key, (_, suffix) in LAYERS.items()
+            matches = [key for key, (_, suffix) in plot_layers.items()
                        if path.suffix == suffix]
             if len(matches) != 1 or matches[0] in found:
                 raise ValueError("Unexpected or duplicate aperture plot")
             found[matches[0]] = data
-        if set(found) != set(LAYERS):
-            raise ValueError("Incomplete aperture plots")
-        results = audit_apertures(board, found)
+        if set(found) != set(plot_layers):
+            raise ValueError("Incomplete review plots")
+        results = audit_apertures(board, {key: found[key] for key in LAYERS})
+        if copper_outline:
+            results.update(audit_copper_outline(board, {key: found[key] for key in COPPER_OUTLINE}))
+            if (results["F.Cu"]["padFlashes"] != results["F.Paste"]["padFlashes"]
+                    or results["F.Cu"]["padFlashes"] != results["F.Mask"]["padOpenings"]):
+                raise ValueError("Copper and aperture pad count mismatch")
         drill_data = drill_report = None
         if via_drills:
             drill_dir = stage / "drills"
@@ -158,6 +193,10 @@ def plot_independent_apertures(project, output, *, via_drills=False):
             drill_data = read_bounded(entries[0])
             drill_report = {"file": "review.drl", "sha256": digest(drill_data),
                             **audit_review_drills(board, drill_data)}
+        if copper_outline:
+            holes = drill_report["platedViaHoles"] if via_drills else 0
+            if any(results[key]["viaFlashes"] != holes for key in ("F.Cu", "B.Cu")):
+                raise ValueError("Copper and drill via count mismatch")
         if any((stage / name).read_bytes() != files[name]
                for name in ("reference.kicad_pcb", "reference.kicad_pro")):
             raise ValueError("Staged review input changed during plotting")
@@ -168,12 +207,15 @@ def plot_independent_apertures(project, output, *, via_drills=False):
                             if via_drills else "via-free-top-smd-zero-margin-plot-parity-only"),
                   "boardSha256": digest(files["reference.kicad_pcb"]),
                   "reviewManifestSha256": digest(raw_manifest),
-                  "layers": {key: {"file": "review"+LAYERS[key][1],
+                  "layers": {key: {"file": "review"+plot_layers[key][1],
                                   "sha256": digest(data), **results[key]}
                              for key, data in found.items()},
                   "maskPasteReviewed": False, "stencilQualified": False, "orderReady": False}
         if via_drills:
             report["drill"] = drill_report
+        if copper_outline:
+            report["scope"] = "two-layer-copper-outline-aperture-conditional-drill-parity-only"
+            report["copperOutlineParity"] = True
         # Exclusive publication; never remove or overwrite preexisting data.
         output.mkdir()
         for key, data in found.items():
@@ -197,5 +239,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--via-drills", action="store_true",
                         help="Explicit two-layer through-via review; tented mask parity and Excellon")
+    parser.add_argument("--copper-outline", action="store_true",
+                        help="Also verify both copper layers and rectangular board outline")
     args = parser.parse_args()
-    print(json.dumps(plot_independent_apertures(args.project, args.output, via_drills=args.via_drills)))
+    print(json.dumps(plot_independent_apertures(args.project, args.output, via_drills=args.via_drills,
+                                                copper_outline=args.copper_outline)))

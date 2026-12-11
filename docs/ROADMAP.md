@@ -1,3 +1,8 @@
+### Independent copper and outline review plots (2026-12-11 JST)
+
+- PR #271 head 60aaa0c passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48765623111), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48765623163) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48765623114); squash merged d34bc5e.
+- Candidate: opt-in `python3 -m scripts.independent_aperture_plots REVIEW NEW_OUTPUT --copper-outline [--via-drills]` plots F.Cu, B.Cu, Edge.Cuts and the existing aperture layers from one exact independent review board. Reuses existing track/flash and rectangular outline parsers; checks two-layer stack, X2 file functions, complete layer inventory, copper/paste/mask pad counts and copper/drill via counts. Review-only, no process or production approval. Existing CLI defaults, hosted APIs and browser unchanged. Added real KiCad regressions on both existing fully covered generic coupons at 0/180 degrees, with missing/swapped and shifted Gerber rejection, report and file hash checks. Full CI pending; local git DNS failed and Bun/KiCad absent. Next: confirm actual plots and CI, then integrate copper/outline into combined server/browser with explicit capability and inventory checks, expand topology/part scope. No new dependency, user-design changes or orders.
+
 ### Combined independent review browser action (2026-12-11 JST)
 
 - PR #270 head 78601c8 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48756518535), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48756518548) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48756518579); squash merged e446681.
