@@ -1224,6 +1224,13 @@ async function fetchHostedReviewZip(independent=false,apertures=false,viaDrills=
     const sha256=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
     const settings=savedReviewSettings(),doc=JSON.parse(before);
     if(independent&&(settings||doc.format!=="pcbwb-draft-workspace"||!doc.evidence.some(e=>e.preview?.source===INDEPENDENT_PREVIEW_SOURCE)))throw Error("独立資料を選択した設計を開き、開口設定を解除してください");
+    if(apertures){
+      // The server still validates the complete board and drill geometry. Avoid
+      // transmitting a design to an endpoint whose declared scope cannot accept it.
+      const hasVias=(doc.project.routes??[]).some(r=>r.waypoints.some(w=>w.via));
+      if(viaDrills&&!hasVias)throw Error("ビアのない基板です。マスク／ペーストGerber照合を選択してください");
+      if(!viaDrills&&hasVias)throw Error("ビア付き基板です。開口・ビアドリル照合を選択してください");
+    }
     const source=new TextEncoder().encode(JSON.stringify({workspace:doc,...(settings?{settings}:{})}));
     if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
     const sourceHash=await sha256(source);
