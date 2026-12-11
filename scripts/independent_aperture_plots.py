@@ -15,6 +15,7 @@ from .solder_mask_audit import audit_mask
 from .top_copper_audit import expected_top, audit_top_copper
 from .inner_copper_audit import VIA, expected_copper, parse_inner
 from .outline_audit import audit_rectangular_outline
+from .silkscreen_audit import audit_silkscreen
 from .drill_audit import parse_via_drills, micron
 from collections import Counter
 from decimal import Decimal
@@ -27,6 +28,17 @@ LAYERS = {"F.Mask": ("Soldermask,Top", ".gts"),
 COPPER_OUTLINE = {"F.Cu": (r"Copper,L1,Top(?:,[^*]*)?", ".gtl"),
                   "B.Cu": (r"Copper,L2,Bot(?:,[^*]*)?", ".gbl"),
                   "Edge.Cuts": (r"Profile,(?:NP|P)", ".gm1")}
+
+
+SILKSCREEN = {"F.SilkS": ("Top", ".gto"), "B.SilkS": ("Bot", ".gbo")}
+
+
+def audit_review_silkscreen(board, found):
+    """Compare exact native stroke geometry on each side, not print qualification."""
+    if set(found) != set(SILKSCREEN):
+        raise ValueError("Incomplete silkscreen plots")
+    return {key: audit_silkscreen(board, found[key].decode("ascii"), side=side)
+            for key, (side, _) in SILKSCREEN.items()}
 
 
 def audit_copper_outline(board, found):
@@ -108,7 +120,9 @@ def audit_review_drills(board, data):
             "platingQualified": False, "orderReady": False}
 
 
-def plot_independent_apertures(project, output, *, via_drills=False, copper_outline=False):
+def plot_independent_apertures(project, output, *, via_drills=False, copper_outline=False, silkscreen=False):
+    if silkscreen and not copper_outline:
+        raise ValueError("Silkscreen mode requires copper/outline parity")
     project, output = Path(project).resolve(), Path(output).absolute()
     if output.exists() or output.is_symlink():
         raise ValueError("Refusing existing aperture output")
@@ -147,6 +161,8 @@ def plot_independent_apertures(project, output, *, via_drills=False, copper_outl
             raise ValueError("Via-drill mode requires native two-layer stack")
         expected_review_drills(board)
     plot_layers = {**LAYERS, **COPPER_OUTLINE} if copper_outline else LAYERS
+    if silkscreen:
+        plot_layers = {**plot_layers, **SILKSCREEN}
     # Copy the exact audited board and project defaults into isolated staging.
     # No caller-controlled filenames or output arguments reach KiCad.
     with TemporaryDirectory(prefix=".pcbwb-apertures-", dir=output.parent) as temp:
@@ -179,6 +195,8 @@ def plot_independent_apertures(project, output, *, via_drills=False, copper_outl
             if (results["F.Cu"]["padFlashes"] != results["F.Paste"]["padFlashes"]
                     or results["F.Cu"]["padFlashes"] != results["F.Mask"]["padOpenings"]):
                 raise ValueError("Copper and aperture pad count mismatch")
+        if silkscreen:
+            results.update(audit_review_silkscreen(board, {key: found[key] for key in SILKSCREEN}))
         drill_data = drill_report = None
         if via_drills:
             drill_dir = stage / "drills"
@@ -216,6 +234,10 @@ def plot_independent_apertures(project, output, *, via_drills=False, copper_outl
         if copper_outline:
             report["scope"] = "two-layer-copper-outline-aperture-conditional-drill-parity-only"
             report["copperOutlineParity"] = True
+        if silkscreen:
+            report["scope"] = "two-layer-copper-outline-aperture-silkscreen-conditional-drill-parity-only"
+            report["silkscreenParity"] = True
+            report["silkQualified"] = False
         # Exclusive publication; never remove or overwrite preexisting data.
         output.mkdir()
         for key, data in found.items():
@@ -225,7 +247,8 @@ def plot_independent_apertures(project, output, *, via_drills=False, copper_outl
             with (output / "review.drl").open("xb") as f:
                 f.write(drill_data)
         with (output / "DO_NOT_ORDER.txt").open("x", encoding="utf8") as f:
-            f.write("REVIEW ONLY. Aperture parity is not process qualification. Do not order.\n")
+            f.write("REVIEW ONLY. Gerber geometry parity is not process qualification. Do not order.\n" if silkscreen else
+                        "REVIEW ONLY. Aperture parity is not process qualification. Do not order.\n")
         # Publish the manifest last; an interrupted output is incomplete.
         with (output / "manifest.json").open("x", encoding="utf8") as f:
             f.write(json.dumps(report, indent=2)+"\n")
@@ -241,6 +264,8 @@ if __name__ == "__main__":
                         help="Explicit two-layer through-via review; tented mask parity and Excellon")
     parser.add_argument("--copper-outline", action="store_true",
                         help="Also verify both copper layers and rectangular board outline")
+    parser.add_argument("--silkscreen", action="store_true",
+                        help="With --copper-outline, verify exact front/back legend strokes")
     args = parser.parse_args()
     print(json.dumps(plot_independent_apertures(args.project, args.output, via_drills=args.via_drills,
-                                                copper_outline=args.copper_outline)))
+                                                copper_outline=args.copper_outline, silkscreen=args.silkscreen)))
