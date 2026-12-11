@@ -1199,17 +1199,19 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             page.unroute("**/api/independent-review-via-drills",hosted_apertures)
             page.unroute("**/api/independent-review-apertures",hosted_apertures)
             # Synthetic hosted anchor transport; actual KiCad output is covered in manufacturing CI.
-            anchor_state = {"mode":"valid","posts":0}
+            anchor_state = {"mode":"valid","posts":0,"workspace":via_workspace,"pads":4,"vias":2}
             def hosted_anchors(route):
+                combined = route.request.url.endswith("/api/independent-review-combined")
                 if route.request.method == "GET":
-                    return route.fulfill(json=dict(service="pcbwb-independent-review-anchors-v1",
-                        orderReady=False,independentDrc=True,assemblyAnchorAudit=True,assemblyVerified=False))
+                    return route.fulfill(json=dict(service="pcbwb-independent-review-combined-v1" if combined else "pcbwb-independent-review-anchors-v1",
+                        orderReady=False,independentDrc=True,assemblyAnchorAudit=True,assemblyVerified=False,
+                        apertureParity=True,conditionalViaDrillParity=anchor_state["mode"] != "unsupported"))
                 raw = route.request.post_data_buffer
-                assert json.loads(raw) == {"workspace":via_workspace}
+                assert json.loads(raw) == {"workspace":anchor_state["workspace"]}
                 anchor_state["posts"] += 1
                 digest = lambda data: hashlib.sha256(data).hexdigest()
                 encode = lambda obj: json.dumps(obj).encode()
-                components = via_workspace["project"]["components"]
+                components = anchor_state["workspace"]["project"]["components"]
                 files = {"source-request.json":raw,"review/drc.json":encode(dict(violations=[],unconnected_items=[])),
                     "review/reference.kicad_pcb":b"synthetic review board",
                     "anchors/REVIEW_ONLY-parts.csv":b"synthetic parts",
@@ -1217,7 +1219,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 manifest = dict(format="pcbwb-independent-review-project",version=1,scope="portable-review-only",
                     independentDrcExecuted=True,sourceAuthenticated=False,geometryReviewed=False,maskPasteReviewed=False,
                     orderReady=False,findings=0,covered=[dict(ref=c["ref"],lcsc=c["lcsc"]) for c in components],
-                    uncovered=[],processDeclarations=dict(allComponentsCovered=True),workspaceSha256="1"*64,
+                    uncovered=[],processDeclarations=dict(allComponentsCovered=True,coveredPads=anchor_state["pads"]),workspaceSha256="1"*64,
                     catalogSha256="2"*64,footprintsSha256="3"*64,
                     files={name:digest(files["review/"+name]) for name in ("drc.json","reference.kicad_pcb")})
                 files["review/manifest.json"] = encode(manifest)
@@ -1240,6 +1242,31 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 if anchor_state["mode"] == "csv":
                     files["anchors/REVIEW_ONLY-placement.csv"] = b"changed"
                 files["anchors/anchor-audit.json"] = encode(report)
+                if combined:
+                    pads, vias = anchor_state["pads"], anchor_state["vias"]
+                    plots = {"review.gts":b"synthetic top mask","review.gbs":b"synthetic bottom mask","review.gtp":b"synthetic paste"}
+                    layers = {}
+                    for key,name,side,count in (("F.Mask","review.gts","Top",pads),("B.Mask","review.gbs","Bot",0)):
+                        layers[key] = dict(file=name,sha256=digest(plots[name]),orderReady=False,side=side,padOpenings=count,
+                            viaOpenings=0,viaPolicy="tented",maskExpansionMm=0,maskQualified=False)
+                    layers["F.Paste"] = dict(file="review.gtp",sha256=digest(plots["review.gtp"]),orderReady=False,
+                        padFlashes=pads,pasteExpansionMm=0,stencilQualified=False)
+                    opening = dict(scope="via-free-top-smd-zero-margin-plot-parity-only",
+                        boardSha256=report["boardSha256"],reviewManifestSha256=report["reviewManifestSha256"],
+                        maskPasteReviewed=False,stencilQualified=False,orderReady=False,layers=layers)
+                    if vias:
+                        plots["review.drl"] = b"synthetic drill"
+                        opening["scope"] = "through-via-top-smd-zero-margin-plot-and-drill-parity-only"
+                        opening["drill"] = dict(file="review.drl",sha256=digest(plots["review.drl"]),
+                            platedViaHoles=vias + (1 if anchor_state["mode"] == "count" else 0),
+                            resolutionMm=0.001,coordinateSystem="absolute metric; serialized board X, inverted Y",
+                            platingQualified=False,orderReady=False)
+                    if anchor_state["mode"] == "plot":
+                        plots["review.gts"] = b"tampered"
+                    if anchor_state["mode"] == "binding":
+                        opening["reviewManifestSha256"] = "0"*64
+                    files.update({"apertures/"+name:data for name,data in plots.items()})
+                    files["apertures/manifest.json"] = encode(opening)
                 mock_zip = io.BytesIO()
                 with zipfile.ZipFile(mock_zip,"w") as archive:
                     for name,data in files.items():
@@ -1260,6 +1287,45 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert saved() == via_workspace
             assert anchor_state["posts"] == 4
             page.unroute("**/api/independent-review-anchors",hosted_anchors)
+            # Combined action selects drill expectations from the saved design, not the returned report.
+            page.route("**/api/independent-review-combined",hosted_anchors)
+            for workspace,pads,vias in ((via_workspace,4,2),(selected,15,0)):
+                page.locator("#import").set_input_files(dict(name="combined-workspace.json",mimeType="application/json",
+                    buffer=json.dumps(workspace).encode()))
+                expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
+                assert saved() == workspace
+                if not page.locator("#independent-review-combined-hosted").is_visible():
+                    page.locator("#saved-drc-panel > summary").click()
+                anchor_state.update(workspace=workspace,pads=pads,vias=vias,mode="unsupported")
+                posts = anchor_state["posts"]
+                page.locator("#independent-review-combined-hosted").click()
+                expect(page.locator("#saved-review-export-status")).to_contain_text("未対応の参考出力サービス")
+                assert anchor_state["posts"] == posts
+                anchor_state["mode"] = "valid"
+                with page.expect_download() as combined_download:
+                    page.locator("#independent-review-combined-hosted").click()
+                assert combined_download.value.suggested_filename == "PCBWB-INDEPENDENT-COMBINED-DO-NOT-ORDER.zip"
+                with zipfile.ZipFile(combined_download.value.path()) as archive:
+                    assert json.loads(archive.read("source-request.json")) == {"workspace":workspace}
+                    assert "anchors/anchor-audit.json" in archive.namelist()
+                    assert "apertures/manifest.json" in archive.namelist()
+                    assert ("apertures/review.drl" in archive.namelist()) == bool(vias)
+                status = page.locator("#saved-review-export-status")
+                expect(status).to_contain_text("一括独立照合済み参考ZIP取得")
+                expect(status).to_contain_text("配置原点・モデル角 "+str(len(workspace["project"]["components"]))+" 部品")
+                expect(status).to_contain_text("表面マスク "+str(pads))
+                if vias:
+                    expect(status).to_contain_text("ビア穴 2 個")
+                else:
+                    expect(status).not_to_contain_text("ビア穴")
+                for mode,message in (("plot","開口検証結果"),("binding","開口検証結果"),("position","配置原点検証結果")) + ((("count","ドリル検証結果"),) if vias else ()):
+                    anchor_state["mode"] = mode
+                    page.locator("#independent-review-combined-hosted").click()
+                    expect(status).to_contain_text(message)
+                    assert saved() == workspace
+                assert anchor_state["posts"] == posts + 4 + bool(vias)
+                assert saved() == workspace
+            page.unroute("**/api/independent-review-combined",hosted_anchors)
             page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
             expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
             assert saved() == mixed
