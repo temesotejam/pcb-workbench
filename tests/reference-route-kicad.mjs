@@ -78,7 +78,9 @@ try{
     const evidenceCatalog=join(dir,"independent-evidence-catalog-"+tag+".json");
     const catalogData={format:"pcbwb-detached-assembly-evidence-catalog",version:1,
       footprintsSha256:anchor.footprintsSha256,entries};
-    writeFileSync(evidenceCatalog,JSON.stringify(catalogData));
+    const exportedCatalog=invoke("python3",[...args,"--export-evidence-catalog",evidence]);
+    assert.deepEqual(exportedCatalog,catalogData);
+    writeFileSync(evidenceCatalog,JSON.stringify(exportedCatalog));
     assert.deepEqual(invoke("python3",[...args,"--evidence-catalog",evidenceCatalog]),template);
     writeFileSync(evidenceCatalog,JSON.stringify({...catalogData,footprintsSha256:"0".repeat(64)}));
     assert.throws(()=>invoke("python3",[...args,"--evidence-catalog",evidenceCatalog]),/footprint snapshot/);
