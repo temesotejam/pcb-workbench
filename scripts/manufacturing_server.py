@@ -26,6 +26,9 @@ INDEPENDENT_PROJECT_API = "/api/independent-review-project"
 INDEPENDENT_APERTURE_API = "/api/independent-review-apertures"
 INDEPENDENT_VIA_API = "/api/independent-review-via-drills"
 INDEPENDENT_ANCHOR_API = "/api/independent-review-anchors"
+INDEPENDENT_COMBINED_API = "/api/independent-review-combined"
+INDEPENDENT_COMBINED_FILENAME = "PCBWB-INDEPENDENT-COMBINED-DO-NOT-ORDER.zip"
+INDEPENDENT_COMBINED_INFO = b'{"service":"pcbwb-independent-review-combined-v1","orderReady":false,"independentDrc":true,"apertureParity":true,"conditionalViaDrillParity":true,"assemblyAnchorAudit":true,"assemblyVerified":false}'
 INDEPENDENT_ANCHOR_FILENAME = "PCBWB-INDEPENDENT-ANCHORS-DO-NOT-ORDER.zip"
 INDEPENDENT_ANCHOR_INFO = b'{"service":"pcbwb-independent-review-anchors-v1","orderReady":false,"independentDrc":true,"assemblyAnchorAudit":true,"assemblyVerified":false}'
 INDEPENDENT_VIA_FILENAME = "PCBWB-INDEPENDENT-VIA-DRILLS-DO-NOT-ORDER.zip"
@@ -508,7 +511,7 @@ def independent_project_bundle(review, source, *, apertures=None, via_drills=Fal
     return output.getvalue()
 
 
-def independent_review_project(source, *, with_apertures=False, via_drills=False, with_anchors=False):
+def independent_review_project(source, *, with_apertures=False, via_drills=False, with_anchors=False, combined=False):
     """Use server-owned catalog/pads and a new private directory for every request."""
     request = reference_request(source)
     if set(request) != {"workspace"} or request["workspace"].get("format") != "pcbwb-draft-workspace":
@@ -521,6 +524,16 @@ def independent_review_project(source, *, with_apertures=False, via_drills=False
                    catalog, snapshot, str(review), footprints]
         if run_stage(command, work, env):
             raise Rejected("Independent project generation or DRC failed")
+        if combined:
+            # Choose the drill branch from the exact generated board, not client hints.
+            from .independent_aperture_plots import read_bounded
+            from .top_copper_audit import expected_top
+            try:
+                _, vias, _ = expected_top(read_bounded(review / "reference.kicad_pcb").decode("utf8"))
+            except (ValueError, UnicodeError) as exc:
+                raise Rejected("Unsupported combined review board geometry") from exc
+            via_drills = bool(vias)
+            with_apertures = with_anchors = True
         anchors = None
         if with_anchors:
             anchors = work / "anchors"
@@ -540,6 +553,11 @@ def independent_review_project(source, *, with_apertures=False, via_drills=False
                 raise Rejected("Independent aperture parity failed (complete " + scope + " zero-finding review required)")
             return independent_project_bundle(review, source, apertures=apertures, via_drills=via_drills, anchors=anchors)
         return independent_project_bundle(review, source, anchors=anchors)
+
+
+def independent_review_combined(source):
+    """One fresh DRC board; apertures, conditional drills and anchor review only."""
+    return independent_review_project(source, combined=True)
 
 
 def independent_review_anchors(source):
@@ -1266,7 +1284,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  detached_zoned_plot_runner=detached_zoned_plots, independent_project_runner=independent_review_project,
                  independent_aperture_runner=independent_review_apertures,
                  independent_via_runner=independent_review_via_drills,
-                 independent_anchor_runner=independent_review_anchors):
+                 independent_anchor_runner=independent_review_anchors,
+                 independent_combined_runner=independent_review_combined):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -1330,6 +1349,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, INDEPENDENT_APERTURE_INFO)
             if self.path == INDEPENDENT_VIA_API:
                 return self.reply(200, INDEPENDENT_VIA_INFO)
+            if self.path == INDEPENDENT_COMBINED_API:
+                return self.reply(200, INDEPENDENT_COMBINED_INFO)
             if self.path == INDEPENDENT_ANCHOR_API:
                 return self.reply(200, INDEPENDENT_ANCHOR_INFO)
             if self.path == PLOT_API:
@@ -1363,6 +1384,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, INDEPENDENT_APERTURE_INFO)
             if self.path == INDEPENDENT_VIA_API:
                 return self.reply(200, INDEPENDENT_VIA_INFO)
+            if self.path == INDEPENDENT_COMBINED_API:
+                return self.reply(200, INDEPENDENT_COMBINED_INFO)
             if self.path == INDEPENDENT_ANCHOR_API:
                 return self.reply(200, INDEPENDENT_ANCHOR_INFO)
             if self.path == PLOT_API:
@@ -1386,7 +1409,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API):
+            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -1405,7 +1428,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner}[self.path](source)
+                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
@@ -1420,6 +1443,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_PLOT_FILENAME)
             if self.path == DETACHED_ZONED_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_ZONED_PLOT_FILENAME)
+            if self.path == INDEPENDENT_COMBINED_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_COMBINED_FILENAME)
             if self.path == INDEPENDENT_ANCHOR_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_ANCHOR_FILENAME)
             if self.path == INDEPENDENT_VIA_API:
