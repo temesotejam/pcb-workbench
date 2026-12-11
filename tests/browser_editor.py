@@ -1130,6 +1130,16 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert saved() == selected
             assert aperture_state["posts"] == 4
             page.unroute("**/api/independent-review-apertures",hosted_apertures)
+            # Reject an advertised via service without drill parity before any POST.
+            def unsupported_via(route):
+                assert route.request.method == "GET"
+                return route.fulfill(json={"service":"pcbwb-independent-review-via-drills-v1","orderReady":False,
+                    "independentDrc":True,"apertureParity":True,"viaDrillParity":False})
+            page.route("**/api/independent-review-via-drills",unsupported_via)
+            page.locator("#independent-review-via-drills-hosted").click()
+            expect(page.locator("#saved-review-export-status")).to_contain_text("未対応の参考出力サービス")
+            assert saved() == selected
+            page.unroute("**/api/independent-review-via-drills",unsupported_via)
             page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
             expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
             assert saved() == mixed

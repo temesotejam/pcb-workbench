@@ -33,7 +33,8 @@ export async function browserIndependentReviewZip(base,doc,footprints,importer){
 
 // Read only the two bounded JSON records and exact request from the hosted ZIP.
 // The caller already checks the response bundle hash; this checks the inner binding.
-export async function hostedIndependentDrcSummary(bytes,source,withApertures=false){
+export async function hostedIndependentDrcSummary(bytes,source,withApertures=false,withViaDrills=false){
+  if(withViaDrills&&!withApertures)throw Error("ドリル検証には開口検証が必要です");
   const limits=new Map([["review/manifest.json",4*1024*1024],["review/drc.json",4*1024*1024],["source-request.json",2000000]]);
   const layers={"F.Mask":"review.gts","B.Mask":"review.gbs","F.Paste":"review.gtp"};
   if(withApertures){
@@ -41,6 +42,7 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
     limits.set("apertures/manifest.json",4*1024*1024);
     for(const name of Object.values(layers))limits.set("apertures/"+name,8*1024*1024);
   }
+  if(withViaDrills)limits.set("apertures/review.drl",8*1024*1024);
   const seen=new Set();
   const files=unzipSync(bytes,{filter:entry=>{
     if(!limits.has(entry.name))return false;
@@ -69,7 +71,8 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
   if(withApertures){
     const a=parse("apertures/manifest.json"),p=m.processDeclarations?.coveredPads;
     const invalid=()=>{throw Error("参考ZIPの開口検証結果が一致しません")};
-    if(a?.scope!=="via-free-top-smd-zero-margin-plot-parity-only"||
+    if(a?.scope!==(withViaDrills?"through-via-top-smd-zero-margin-plot-and-drill-parity-only":"via-free-top-smd-zero-margin-plot-parity-only")||
+      ("drill" in a)!==withViaDrills||
       ["maskPasteReviewed","stencilQualified","orderReady"].some(k=>a[k]!==false)||
       m.findings!==0||!Array.isArray(m.uncovered)||m.uncovered.length!==0||
       m.processDeclarations?.allComponentsCovered!==true||!Number.isSafeInteger(p)||p<1||
@@ -86,6 +89,15 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
         l.viaOpenings!==0||l.viaPolicy!=="tented"||l.maskExpansionMm!==0||l.maskQualified!==false)invalid();
     }
     apertures={topMask:p,bottomMask:0,topPaste:p};
+    if(withViaDrills){
+      const drill=a.drill, routes=parse("source-request.json")?.workspace?.project?.routes;
+      const expected=Array.isArray(routes)?routes.reduce((n,r)=>n+(Array.isArray(r?.waypoints)?r.waypoints.filter(w=>w?.via).length:0),0):0;
+      if(!drill||drill.file!=="review.drl"||drill.sha256!==await sha(files["apertures/review.drl"])||
+        !Number.isSafeInteger(drill.platedViaHoles)||expected<1||drill.platedViaHoles!==expected||
+        drill.resolutionMm!==0.001||drill.coordinateSystem!=="absolute metric; serialized board X, inverted Y"||
+        drill.platingQualified!==false||drill.orderReady!==false)throw Error("参考ZIPのドリル検証結果が一致しません");
+      apertures.viaHoles=drill.platedViaHoles;
+    }
   }
   return {findings:m.findings,errors,warnings,other:m.findings-errors-warnings,unconnected:d.unconnected_items.length,
     ...(withApertures?{apertures}:{}),

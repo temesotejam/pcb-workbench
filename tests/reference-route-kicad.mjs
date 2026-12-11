@@ -847,6 +847,18 @@ else:
     assert.equal(hostedReport.drill.platingQualified,false);
     assert.equal(hostedReport.orderReady,false);
     assert.equal(hostedReport.drill.sha256,createHash("sha256").update(bundle["apertures/review.drl"]).digest("hex"));
+    const browserSummary=await hostedIndependentDrcSummary(hosted,request,true,true);
+    assert.equal(browserSummary.findings,0);
+    assert.deepEqual(browserSummary.apertures,{topMask:4,bottomMask:0,topPaste:4,viaHoles:2});
+    await assert.rejects(()=>hostedIndependentDrcSummary(hosted,request,true),/開口検証結果/);
+    const changedDrill={...bundle,"apertures/review.drl":new TextEncoder().encode("tampered")};
+    await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(changedDrill),request,true,true),/ドリル検証結果/);
+    const missingDrill={...bundle};delete missingDrill["apertures/review.drl"];
+    await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(missingDrill),request,true,true),/不足/);
+    for(const patch of [{platedViaHoles:3},{platingQualified:true},{resolutionMm:0.01}]){
+      const altered={...hostedReport,drill:{...hostedReport.drill,...patch}};
+      await assert.rejects(()=>hostedIndependentDrcSummary(zipSync({...bundle,"apertures/manifest.json":new TextEncoder().encode(JSON.stringify(altered))}),request,true,true),/ドリル検証結果/);
+    }
     // A matching hash alone must not allow altered drill geometry.
     execFileSync("python3",["-c",`import hashlib,json,re,sys
 from pathlib import Path
