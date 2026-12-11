@@ -41,6 +41,51 @@ try{
   const cp=join(dir,"catalog.json"),wp=join(dir,"workspace.json"),rp=join(dir,"plan.json"),fpp=join(dir,"footprints.json");
   writeFileSync(cp,JSON.stringify(base));writeFileSync(fpp,JSON.stringify(fp));
   const invoke=(exe,args)=>JSON.parse(execFileSync(exe,args,{encoding:"utf8",timeout:150000,maxBuffer:8*1024*1024}));
+  // Fresh independent POS audit feeds explicit user-evidence corrections.
+  // These synthetic offsets are regression data, never supplier qualification.
+  const verifyIndependentCorrections=(catalog,workspace,review,anchor,tag)=>{
+    const args=["-m","scripts.independent_assembly_candidate",catalog,workspace,review,"--footprints",fpp];
+    const template=invoke("python3",args);
+    assert.equal(template.format,"pcbwb-independent-assembly-correction-input");
+    assert.equal(template.boardSha256,anchor.boardSha256);
+    assert.equal(template.revisionSha256,anchor.revisionSha256);
+    assert.equal(template.reviewManifestSha256,anchor.reviewManifestSha256);
+    assert.equal(template.placements.length,anchor.placements.length);
+    for(const p of template.placements)for(const k of ["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"])
+      assert.equal(p[k],null);
+    const evidence=join(dir,"independent-correction-"+tag+".json");
+    writeFileSync(evidence,JSON.stringify(template));
+    assert.throws(()=>invoke("python3",[...args,"--corrections",evidence]));
+    for(const p of template.placements)Object.assign(p,{offsetXmm:.25,offsetYmm:.5,angleOffsetDeg:90,
+      datumSource:"Synthetic fixture only",orientationSource:"Synthetic fixture only"});
+    writeFileSync(evidence,JSON.stringify(template));
+    const report=invoke("python3",[...args,"--corrections",evidence]);
+    assert.equal(report.format,"pcbwb-independent-assembly-correction-review");
+    assert.equal(report.boardSha256,anchor.boardSha256);
+    assert.equal(report.reviewManifestSha256,anchor.reviewManifestSha256);
+    for(const k of ["orderReady","assemblyVerified","centroidVerified","rotationVerified","sourceAuthenticated"])
+      assert.equal(report[k],false);
+    for(const p of report.placements){
+      const a=anchor.placements.find(x=>x.ref===p.ref);
+      const [dx,dy]=[[.25,.5],[-.5,.25],[-.25,-.5],[.5,-.25]][a.modelRotationDeg/90];
+      assert.ok(Math.abs(p.candidateXmm-a.kiCadXmm-dx)<1e-6);
+      assert.ok(Math.abs(p.candidateYmm-a.kiCadYmm-dy)<1e-6);
+      assert.equal(p.candidateRotationDeg,(a.modelRotationDeg+90)%360);
+    }
+    // Reuse explicitly supplied part-level corrections only on the exact footprint snapshot.
+    const entries=[...new Map(template.placements.map(({ref,...p})=>
+      [JSON.stringify([p.lcsc,p.manufacturerPart,p.package,p.side]),p])).values()];
+    const evidenceCatalog=join(dir,"independent-evidence-catalog-"+tag+".json");
+    const catalogData={format:"pcbwb-detached-assembly-evidence-catalog",version:1,
+      footprintsSha256:anchor.footprintsSha256,entries};
+    writeFileSync(evidenceCatalog,JSON.stringify(catalogData));
+    assert.deepEqual(invoke("python3",[...args,"--evidence-catalog",evidenceCatalog]),template);
+    writeFileSync(evidenceCatalog,JSON.stringify({...catalogData,footprintsSha256:"0".repeat(64)}));
+    assert.throws(()=>invoke("python3",[...args,"--evidence-catalog",evidenceCatalog]),/footprint snapshot/);
+    template.reviewManifestSha256="0".repeat(64);
+    writeFileSync(evidence,JSON.stringify(template));
+    assert.throws(()=>invoke("python3",[...args,"--corrections",evidence]),/Correction evidence does not match/);
+  };
   const verifyCopperOutline=(review,out,pads,holes,width,height)=>{
     const report=invoke("python3",["-m","scripts.independent_aperture_plots",review,out,"--copper-outline",...(holes?["--via-drills"]:[])]);
     assert.equal(report.copperOutlineParity,true);
@@ -456,6 +501,7 @@ finally:
             assert.throws(()=>invoke("node",[...anchorArgs.slice(0,4),badOut,fpp]),/Independent review source or board mismatch/);
             assert.equal(existsSync(badOut),false);
           }finally{writeFileSync(boardFile,board);writeFileSync(manifestFile,originalManifest);}
+          verifyIndependentCorrections(fullPath,inputPath,destination,anchor,"mixed-"+rotation);
           console.log(JSON.stringify({rotation,independentAnchorAudit:anchor}));
         }else{
           assert.throws(()=>invoke("node",anchorArgs),/Complete zero-finding independent review required/);
@@ -1180,6 +1226,7 @@ reject({**good,"F.Paste":bad})
     assert.equal(result.layers["F.Paste"].padFlashes,4);
     assert.equal(result.drill.platedViaHoles,2);
     assert.equal(result.drill.platingQualified,false);
+    verifyIndependentCorrections(catalog,input,review,anchor,"via-"+rotation);
     verifyCopperOutline(review,join(dir,"independent-via-copper-outline-"+rotation),4,2,20,15);
     await verifySilkscreen(doc,catalog,"via-"+rotation,2);
     const drill=join(plots,"review.drl");

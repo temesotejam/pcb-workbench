@@ -1,0 +1,133 @@
+import copy
+import csv
+import io
+import unittest
+
+from scripts.independent_assembly_candidate import (
+    INPUT, OUTPUT, evidence_template, correction_review)
+from scripts.workspace_assembly_position import BOM_HEADER, HEADER, digest
+
+
+def table(header, rows):
+    buf = io.StringIO(newline='')
+    csv.writer(buf).writerows([header, *rows])
+    return buf.getvalue().encode()
+
+
+class IndependentAssemblyCandidateTest(unittest.TestCase):
+    def setUp(self):
+        revision = 'a' * 64
+        refs = ['R1', 'R2', 'R3', 'R4']
+        self.bom = table(BOM_HEADER, [
+            ['REVIEW_ONLY_DO_NOT_ORDER', revision, ref, 'C17414',
+             '0805W8F1002T5E', '10k', '0805', '1'] for ref in refs])
+        self.placement = table(HEADER, [
+            ['REVIEW_ONLY_DO_NOT_ORDER', revision, ref, 'C17414', 0, 0, i*90, 'Top']
+            for i, ref in enumerate(refs)])
+        self.anchor = dict(
+            format='pcbwb-independent-review-anchor-audit', version=1,
+            scope='model-anchor-and-angle-only-not-jlcpcb-cpl',
+            orderReady=False, sourceAuthenticated=False, drcRerun=False,
+            centroidVerified=False, rotationVerified=False, assemblyVerified=False,
+            anchorParity=True, modelAngleParity=True, reviewPartsPlacementParity=True,
+            boardSha256='b'*64, revisionSha256=revision, reviewManifestSha256='c'*64,
+            workspaceSha256='d'*64, catalogSha256='e'*64, footprintsSha256=None,
+            reviewPartsSha256=digest(self.bom), placementSha256=digest(self.placement),
+            reviewPartsCount=4, placements=[
+                dict(ref=ref, side='Top', modelRotationDeg=i*90, kiCadXmm=100, kiCadYmm=-100)
+                for i, ref in enumerate(refs)])
+        self.template = evidence_template(self.anchor, self.bom, self.placement)
+
+    def filled(self):
+        evidence = copy.deepcopy(self.template)
+        for item in evidence['placements']:
+            item.update(offsetXmm=1, offsetYmm=2, angleOffsetDeg=-90,
+                        datumSource='Synthetic datum test', orientationSource='Synthetic angle test')
+        return evidence
+
+    def apply(self, evidence):
+        return correction_review(self.anchor, self.bom, self.placement, evidence)
+
+    def test_template_and_four_rotations(self):
+        self.assertEqual(self.template['format'], INPUT)
+        self.assertEqual(self.template['reviewManifestSha256'], 'c'*64)
+        for item in self.template['placements']:
+            for field in ('offsetXmm', 'offsetYmm', 'angleOffsetDeg', 'datumSource', 'orientationSource'):
+                self.assertIsNone(item[field])
+        with self.assertRaises(ValueError):
+            self.apply(self.template)
+        evidence = self.filled()
+        before = copy.deepcopy((self.anchor, evidence))
+        result = self.apply(evidence)
+        self.assertEqual(result['format'], OUTPUT)
+        self.assertEqual([(r['candidateXmm'], r['candidateYmm'], r['candidateRotationDeg'])
+                          for r in result['placements']],
+                         [(101, -98, 270), (98, -99, 0), (99, -102, 90), (102, -101, 180)])
+        for field in ('orderReady', 'sourceAuthenticated', 'centroidVerified',
+                      'rotationVerified', 'assemblyVerified'):
+            self.assertIs(result[field], False)
+        self.assertEqual((self.anchor, evidence), before)
+
+    def test_reuse_exact_footprint_evidence_catalog(self):
+        anchor = {**self.anchor, 'footprintsSha256': 'f'*64}
+        entry = {k: v for k, v in self.filled()['placements'][0].items() if k != 'ref'}
+        catalog = dict(format='pcbwb-detached-assembly-evidence-catalog',
+                       version=1, footprintsSha256='f'*64, entries=[entry])
+        before = copy.deepcopy((anchor, catalog))
+        template = evidence_template(anchor, self.bom, self.placement, catalog)
+        self.assertEqual(template['format'], INPUT)
+        self.assertEqual(template['reviewManifestSha256'], anchor['reviewManifestSha256'])
+        self.assertTrue(all(p['offsetXmm'] == 1 for p in template['placements']))
+        result = correction_review(anchor, self.bom, self.placement, template)
+        self.assertFalse(result['orderReady'])
+        self.assertFalse(result['sourceAuthenticated'])
+        self.assertEqual((anchor, catalog), before)
+
+        for field, value in [('lcsc', 'C1'), ('manufacturerPart', 'different'),
+                             ('package', '0603'), ('side', 'Bottom')]:
+            other = {**catalog, 'entries': [{**entry, field: value}]}
+            blank = evidence_template(anchor, self.bom, self.placement, other)
+            self.assertTrue(all(p['offsetXmm'] is None for p in blank['placements']))
+            with self.assertRaises(ValueError):
+                correction_review(anchor, self.bom, self.placement, blank)
+        for bad in ({**catalog, 'footprintsSha256': '0'*64},
+                    {**catalog, 'entries': [entry, entry]},
+                    {**catalog, 'entries': [{**entry, 'datumSource': ''}]},
+                    {**catalog, 'entries': [{**entry, 'orderReady': True}]}):
+            with self.assertRaises(ValueError):
+                evidence_template(anchor, self.bom, self.placement, bad)
+        with self.assertRaises(ValueError):
+            evidence_template(self.anchor, self.bom, self.placement, catalog)
+
+    def test_stale_or_wrong_format(self):
+        for field in ('reviewManifestSha256', 'boardSha256', 'revisionSha256', 'format'):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.apply({**self.filled(), field: 'f'*64})
+
+    def test_audit_gates(self):
+        for field, value in [('format', 'pcbwb-detached-review-anchor-audit'),
+                             ('sourceAuthenticated', True), ('orderReady', True),
+                             ('reviewPartsCount', 3), ('anchorParity', False),
+                             ('reviewManifestSha256', 'bad'), ('assemblyVerified', True)]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                evidence_template({**self.anchor, field: value}, self.bom, self.placement)
+        bad = copy.deepcopy(self.anchor)
+        bad['placements'][0]['side'] = 'Bottom'
+        with self.assertRaises(ValueError):
+            evidence_template(bad, self.bom, self.placement)
+
+    def test_tables_and_evidence_identity(self):
+        with self.assertRaises(ValueError):
+            evidence_template(self.anchor, self.bom+b'\n', self.placement)
+        with self.assertRaises(ValueError):
+            evidence_template(self.anchor, self.bom, self.placement+b'\n')
+        for field, value in [('lcsc', 'C1'), ('offsetXmm', True), ('datumSource', ''),
+                             ('angleOffsetDeg', float('nan')), ('side', 'Bottom')]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                evidence = self.filled()
+                evidence['placements'][0][field] = value
+                self.apply(evidence)
+
+
+if __name__ == '__main__':
+    unittest.main()
