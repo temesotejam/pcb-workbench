@@ -33,10 +33,13 @@ export async function browserIndependentReviewZip(base,doc,footprints,importer){
 
 // Read only the two bounded JSON records and exact request from the hosted ZIP.
 // The caller already checks the response bundle hash; this checks the inner binding.
-export async function hostedIndependentDrcSummary(bytes,source,withApertures=false,withViaDrills=false,withAnchors=false){
+export async function hostedIndependentDrcSummary(bytes,source,withApertures=false,withViaDrills=false,withAnchors=false,withCopperOutline=false){
+  if(withCopperOutline&&(!withApertures||!withAnchors))throw Error("銅箔・外形検証には一括検証が必要です");
   if(withViaDrills&&!withApertures)throw Error("ドリル検証には開口検証が必要です");
   const limits=new Map([["review/manifest.json",4*1024*1024],["review/drc.json",4*1024*1024],["source-request.json",2000000]]);
   const layers={"F.Mask":"review.gts","B.Mask":"review.gbs","F.Paste":"review.gtp"};
+  const copperLayers={"F.Cu":"review.gtl","B.Cu":"review.gbl","Edge.Cuts":"review.gm1"};
+  if(withCopperOutline)Object.assign(layers,copperLayers);
   if(withApertures){
     limits.set("review/reference.kicad_pcb",8*1024*1024);
     limits.set("apertures/manifest.json",4*1024*1024);
@@ -76,22 +79,25 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
   if(entries.some(v=>!v||typeof v!=="object"||Array.isArray(v)))throw Error("DRC指摘形式が不正です");
   const count=severity=>entries.filter(v=>v.severity===severity).length;
   const errors=count("error"),warnings=count("warning");
-  let apertures;
+  let apertures,copperOutline;
   if(withApertures){
     const a=parse("apertures/manifest.json"),p=m.processDeclarations?.coveredPads;
     const invalid=()=>{throw Error("参考ZIPの開口検証結果が一致しません")};
-    if(a?.scope!==(withViaDrills?"through-via-top-smd-zero-margin-plot-and-drill-parity-only":"via-free-top-smd-zero-margin-plot-parity-only")||
+    if(a?.scope!==(withCopperOutline?"two-layer-copper-outline-aperture-conditional-drill-parity-only":withViaDrills?"through-via-top-smd-zero-margin-plot-and-drill-parity-only":"via-free-top-smd-zero-margin-plot-parity-only")||
       ("drill" in a)!==withViaDrills||
+      (withCopperOutline?a.copperOutlineParity!==true:"copperOutlineParity" in a)||
       ["maskPasteReviewed","stencilQualified","orderReady"].some(k=>a[k]!==false)||
       m.findings!==0||!Array.isArray(m.uncovered)||m.uncovered.length!==0||
       m.processDeclarations?.allComponentsCovered!==true||!Number.isSafeInteger(p)||p<1||
-      !a.layers||Object.keys(a.layers).length!==3||
+      !a.layers||Object.keys(a.layers).length!==Object.keys(layers).length||
       a.reviewManifestSha256!==await sha(files["review/manifest.json"])||
       a.boardSha256!==await sha(files["review/reference.kicad_pcb"])||
       a.boardSha256!==m.files?.["reference.kicad_pcb"])invalid();
     for(const [key,name] of Object.entries(layers)){
       const l=a.layers[key];
-      if(!l||l.file!==name||l.orderReady!==false||l.sha256!==await sha(files["apertures/"+name]))invalid();
+      if(!l||l.file!==name||l.sha256!==await sha(files["apertures/"+name]))invalid();
+      if(Object.hasOwn(copperLayers,key))continue;
+      if(l.orderReady!==false)invalid();
       if(key==="F.Paste"){
         if(l.padFlashes!==p||l.pasteExpansionMm!==0||l.stencilQualified!==false)invalid();
       }else if(l.side!==(key==="F.Mask"?"Top":"Bot")||l.padOpenings!==(key==="F.Mask"?p:0)||
@@ -107,6 +113,17 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
         drill.platingQualified!==false||drill.orderReady!==false)throw Error("参考ZIPのドリル検証結果が一致しません");
       apertures.viaHoles=drill.platedViaHoles;
     }
+  }
+  if(withCopperOutline){
+    const a=parse("apertures/manifest.json"),p=m.processDeclarations.coveredPads,vias=apertures.viaHoles??0;
+    const top=a.layers["F.Cu"],bottom=a.layers["B.Cu"],edge=a.layers["Edge.Cuts"];
+    const invalid=()=>{throw Error("参考ZIPの銅箔・外形検証結果が一致しません")};
+    for(const [layer,pads] of [[top,p],[bottom,0]]){
+      if(!Number.isSafeInteger(layer.tracks)||layer.tracks<0||layer.padFlashes!==pads||layer.viaFlashes!==vias)invalid();
+    }
+    const dimension=v=>typeof v==="string"&&/^\d+(?:\.\d+)?$/.test(v)&&Number.isFinite(Number(v))&&Number(v)>0;
+    if(edge.segments!==4||!dimension(edge.widthMm)||!dimension(edge.heightMm))invalid();
+    copperOutline={topTracks:top.tracks,bottomTracks:bottom.tracks,widthMm:edge.widthMm,heightMm:edge.heightMm};
   }
   let anchors;
   if(withAnchors){
@@ -143,7 +160,7 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
     anchors={parts:a.reviewPartsCount};
   }
   return {findings:m.findings,errors,warnings,other:m.findings-errors-warnings,unconnected:d.unconnected_items.length,
-    ...(withApertures?{apertures}:{}),...(withAnchors?{anchors}:{}),
+    ...(withApertures?{apertures}:{}),...(withAnchors?{anchors}:{}),...(withCopperOutline?{copperOutline}:{}),
     details:entries.slice(0,5).map(v=>({type:bounded(v.type),severity:bounded(v.severity),description:bounded(v.description),
       items:Array.isArray(v.items)?v.items.slice(0,4).map(i=>bounded(i?.description)).filter(Boolean):[]}))};
 }
