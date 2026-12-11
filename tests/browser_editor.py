@@ -1198,6 +1198,68 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert aperture_state["posts"] == 7
             page.unroute("**/api/independent-review-via-drills",hosted_apertures)
             page.unroute("**/api/independent-review-apertures",hosted_apertures)
+            # Synthetic hosted anchor transport; actual KiCad output is covered in manufacturing CI.
+            anchor_state = {"mode":"valid","posts":0}
+            def hosted_anchors(route):
+                if route.request.method == "GET":
+                    return route.fulfill(json=dict(service="pcbwb-independent-review-anchors-v1",
+                        orderReady=False,independentDrc=True,assemblyAnchorAudit=True,assemblyVerified=False))
+                raw = route.request.post_data_buffer
+                assert json.loads(raw) == {"workspace":via_workspace}
+                anchor_state["posts"] += 1
+                digest = lambda data: hashlib.sha256(data).hexdigest()
+                encode = lambda obj: json.dumps(obj).encode()
+                components = via_workspace["project"]["components"]
+                files = {"source-request.json":raw,"review/drc.json":encode(dict(violations=[],unconnected_items=[])),
+                    "review/reference.kicad_pcb":b"synthetic review board",
+                    "anchors/REVIEW_ONLY-parts.csv":b"synthetic parts",
+                    "anchors/REVIEW_ONLY-placement.csv":b"synthetic placements"}
+                manifest = dict(format="pcbwb-independent-review-project",version=1,scope="portable-review-only",
+                    independentDrcExecuted=True,sourceAuthenticated=False,geometryReviewed=False,maskPasteReviewed=False,
+                    orderReady=False,findings=0,covered=[dict(ref=c["ref"],lcsc=c["lcsc"]) for c in components],
+                    uncovered=[],processDeclarations=dict(allComponentsCovered=True),workspaceSha256="1"*64,
+                    catalogSha256="2"*64,footprintsSha256="3"*64,
+                    files={name:digest(files["review/"+name]) for name in ("drc.json","reference.kicad_pcb")})
+                files["review/manifest.json"] = encode(manifest)
+                positions = [dict(ref=c["ref"],side="Top",modelXmm=c["pcb"]["x"],modelYmm=c["pcb"]["y"],
+                    modelRotationDeg=c["pcb"]["rotation"],kiCadXmm=100+c["pcb"]["x"],
+                    kiCadYmm=c["pcb"]["y"]-100,kiCadRotationDeg=c["pcb"]["rotation"]) for c in components]
+                report = dict(format="pcbwb-independent-review-anchor-audit",version=1,
+                    scope="model-anchor-and-angle-only-not-jlcpcb-cpl",anchorParity=True,modelAngleParity=True,
+                    reviewPartsPlacementParity=True,sourceAuthenticated=False,drcRerun=False,centroidVerified=False,
+                    rotationVerified=False,assemblyVerified=False,orderReady=False,revisionSha256="4"*64,
+                    reviewManifestSha256=digest(files["review/manifest.json"]),boardSha256=manifest["files"]["reference.kicad_pcb"],
+                    workspaceSha256=manifest["workspaceSha256"],catalogSha256=manifest["catalogSha256"],
+                    footprintsSha256=manifest["footprintsSha256"],reviewPartsCount=len(components),placements=positions,
+                    reviewPartsSha256=digest(files["anchors/REVIEW_ONLY-parts.csv"]),
+                    placementSha256=digest(files["anchors/REVIEW_ONLY-placement.csv"]))
+                if anchor_state["mode"] == "position":
+                    positions[0]["kiCadXmm"] += 1
+                if anchor_state["mode"] == "promotion":
+                    report["assemblyVerified"] = True
+                if anchor_state["mode"] == "csv":
+                    files["anchors/REVIEW_ONLY-placement.csv"] = b"changed"
+                files["anchors/anchor-audit.json"] = encode(report)
+                mock_zip = io.BytesIO()
+                with zipfile.ZipFile(mock_zip,"w") as archive:
+                    for name,data in files.items():
+                        archive.writestr(name,data)
+                body = mock_zip.getvalue()
+                route.fulfill(status=200,body=body,content_type="application/zip",headers={
+                    "X-PCBWB-Source-SHA256":digest(raw),"X-PCBWB-Bundle-SHA256":digest(body)})
+            page.route("**/api/independent-review-anchors",hosted_anchors)
+            with page.expect_download() as anchor_download:
+                page.locator("#independent-review-anchors-hosted").click()
+            assert anchor_download.value.suggested_filename == "PCBWB-INDEPENDENT-ANCHORS-DO-NOT-ORDER.zip"
+            expect(page.locator("#saved-review-export-status")).to_contain_text("配置原点・モデル角 2 部品")
+            expect(page.locator("#saved-review-export-status")).to_contain_text("JLCPCB CPLではありません")
+            for mode in ("position","promotion","csv"):
+                anchor_state["mode"] = mode
+                page.locator("#independent-review-anchors-hosted").click()
+                expect(page.locator("#saved-review-export-status")).to_contain_text("配置原点検証結果")
+                assert saved() == via_workspace
+            assert anchor_state["posts"] == 4
+            page.unroute("**/api/independent-review-anchors",hosted_anchors)
             page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
             expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
             assert saved() == mixed
