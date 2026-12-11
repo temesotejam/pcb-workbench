@@ -72,6 +72,34 @@ def correction_review(anchor, bom, placement, evidence):
             'anchorAudit': anchor}
 
 
+def export_evidence_catalog(anchor, bom, placement, evidence, existing_catalog=None):
+    """Collect explicit, fully validated evidence; reject ambiguous part defaults."""
+    report = correction_review(anchor, bom, placement, evidence)
+    entries = {}
+    identity_keys = ('lcsc', 'manufacturerPart', 'package', 'side')
+    if existing_catalog is not None:
+        # Validate every existing entry, even those not used by this board.
+        evidence_template(anchor, bom, placement, existing_catalog)
+        for entry in existing_catalog['entries']:
+            entries[tuple(entry[k] for k in identity_keys)] = dict(entry)
+    for row in report['placements']:
+        entry = {k: v for k, v in row['correction'].items() if k != 'ref'}
+        key = tuple(entry[k] for k in identity_keys)
+        if key in entries and entries[key] != entry:
+            raise ValueError('Conflicting evidence for reusable part identity: ' + entry['lcsc'])
+        entries[key] = entry
+    catalog = {'format': 'pcbwb-detached-assembly-evidence-catalog', 'version': 1,
+               'footprintsSha256': anchor.get('footprintsSha256'),
+               'entries': [entries[k] for k in sorted(entries)]}
+    # Reuse the consumer's strict schema, snapshot and value checks. Also
+    # ensure all per-reference inputs survive the catalog round trip exactly.
+    restored = evidence_template(anchor, bom, placement, catalog)
+    if {p['ref']: p for p in restored['placements']} != {
+            p['ref']: p for p in evidence['placements']}:
+        raise ValueError('Evidence catalog round-trip mismatch')
+    return catalog
+
+
 def fresh_inputs(catalog, workspace, review, footprints=None):
     root = pathlib.Path(__file__).resolve().parent.parent
     with tempfile.TemporaryDirectory(prefix='pcbwb-independent-correction-') as name:
@@ -99,7 +127,13 @@ def main():
                                help='Explicit board-bound evidence JSON; omit to generate a template')
     evidence_args.add_argument('--evidence-catalog', type=pathlib.Path,
                                help='Prefill template from explicit evidence tied to the exact footprint snapshot')
+    evidence_args.add_argument('--export-evidence-catalog', type=pathlib.Path,
+                               help='Export reusable part evidence from complete board-bound corrections')
+    parser.add_argument('--merge-evidence-catalog', type=pathlib.Path,
+                        help='Preserve an existing exact-snapshot catalog when exporting; conflicts fail')
     args = parser.parse_args()
+    if args.merge_evidence_catalog is not None and args.export_evidence_catalog is None:
+        parser.error('--merge-evidence-catalog requires --export-evidence-catalog')
     try:
         raw = read_bounded(args.corrections) if args.corrections is not None else None
         evidence = json.loads(raw) if raw is not None else None
@@ -109,6 +143,14 @@ def main():
             if not isinstance(evidence_catalog, dict):
                 raise ValueError('Evidence catalog must be a JSON object')
             report = evidence_template(*inputs, evidence_catalog)
+        elif args.export_evidence_catalog is not None:
+            existing = None
+            if args.merge_evidence_catalog is not None:
+                existing = json.loads(read_bounded(args.merge_evidence_catalog))
+                if not isinstance(existing, dict):
+                    raise ValueError('Existing evidence catalog must be a JSON object')
+            report = export_evidence_catalog(*inputs,
+                json.loads(read_bounded(args.export_evidence_catalog)), existing)
         elif raw is None:
             report = evidence_template(*inputs)
         else:

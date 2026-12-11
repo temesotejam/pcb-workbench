@@ -78,8 +78,21 @@ try{
     const evidenceCatalog=join(dir,"independent-evidence-catalog-"+tag+".json");
     const catalogData={format:"pcbwb-detached-assembly-evidence-catalog",version:1,
       footprintsSha256:anchor.footprintsSha256,entries};
-    writeFileSync(evidenceCatalog,JSON.stringify(catalogData));
+    const exportedCatalog=invoke("python3",[...args,"--export-evidence-catalog",evidence]);
+    assert.deepEqual({...exportedCatalog,entries:[...exportedCatalog.entries].sort((a,b)=>JSON.stringify([a.lcsc,a.manufacturerPart,a.package,a.side]).localeCompare(JSON.stringify([b.lcsc,b.manufacturerPart,b.package,b.side])))},
+      {...catalogData,entries:[...entries].sort((a,b)=>JSON.stringify([a.lcsc,a.manufacturerPart,a.package,a.side]).localeCompare(JSON.stringify([b.lcsc,b.manufacturerPart,b.package,b.side])))});
+    writeFileSync(evidenceCatalog,JSON.stringify(exportedCatalog));
     assert.deepEqual(invoke("python3",[...args,"--evidence-catalog",evidenceCatalog]),template);
+    const priorEntry={...entries[0],lcsc:"C999999999999",manufacturerPart:"Synthetic unrelated test identity"};
+    writeFileSync(evidenceCatalog,JSON.stringify({...catalogData,entries:[priorEntry,...entries]}));
+    const merged=invoke("python3",[...args,"--export-evidence-catalog",evidence,"--merge-evidence-catalog",evidenceCatalog]);
+    assert.equal(merged.entries.length,entries.length+1);
+    assert.ok(merged.entries.some(e=>JSON.stringify(e)===JSON.stringify(priorEntry)));
+    writeFileSync(evidenceCatalog,JSON.stringify(merged));
+    assert.deepEqual(invoke("python3",[...args,"--evidence-catalog",evidenceCatalog]),template);
+    assert.deepEqual(invoke("python3",[...args,"--export-evidence-catalog",evidence,"--merge-evidence-catalog",evidenceCatalog]),merged);
+    writeFileSync(evidenceCatalog,JSON.stringify({...catalogData,entries:[{...entries[0],datumSource:"Conflicting test datum"}]}));
+    assert.throws(()=>invoke("python3",[...args,"--export-evidence-catalog",evidence,"--merge-evidence-catalog",evidenceCatalog]),/Conflicting evidence/);
     writeFileSync(evidenceCatalog,JSON.stringify({...catalogData,footprintsSha256:"0".repeat(64)}));
     assert.throws(()=>invoke("python3",[...args,"--evidence-catalog",evidenceCatalog]),/footprint snapshot/);
     template.reviewManifestSha256="0".repeat(64);
