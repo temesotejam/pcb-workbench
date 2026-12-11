@@ -782,6 +782,60 @@ reject({**good,"F.Paste":bad})
       console.log("Independent DRC detected intentional foreign-net copper collision");
     }
   }
+  // Independent manufacturer resistor via coupon, two drill diameters.
+  for(const rotation of [0,180]){
+    const source=read("projects/native-resistors-vias/native.json");
+    const turn=p=>{if(rotation){p.x=-p.x;p.y=-p.y;}};
+    for(const c of source.components){turn(c.pcb);c.pcb.rotation=rotation;}
+    for(const r of source.routes)for(const w of r.waypoints)turn(w);
+    const reference=read("tests/fixtures/uniroyal-independent-land-pattern.json");
+    const routes=source.routes;source.routes=[];
+    const evidence=enableIndependentRegisteredDraft(full,source,[],reference);
+    source.routes=routes;
+    const doc=workspaceDocument(source,evidence);
+    const input=join(dir,"independent-via-input-"+rotation+".json");
+    const catalog=join(dir,"independent-via-catalog.json");
+    writeFileSync(catalog,JSON.stringify(full));
+    writeFileSync(input,JSON.stringify(doc));
+    const review=join(dir,"independent-via-project-"+rotation);
+    const manifest=invoke("node",["scripts/workspace-independent-review-project.mjs",catalog,input,review,fpp]);
+    assert.equal(manifest.findings,0);
+    assert.equal(manifest.processDeclarations.coveredPads,4);
+    const plots=join(dir,"independent-via-plots-"+rotation);
+    const args=["-m","scripts.independent_aperture_plots",review,plots];
+    assert.throws(()=>invoke("python3",args),/via-free/);
+    assert.equal(existsSync(plots),false);
+    const result=invoke("python3",[...args,"--via-drills"]);
+    assert.equal(result.orderReady,false);
+    assert.equal(result.layers["F.Mask"].padOpenings,4);
+    assert.equal(result.layers["F.Mask"].viaOpenings,0);
+    assert.equal(result.layers["B.Mask"].viaOpenings,0);
+    assert.equal(result.layers["F.Paste"].padFlashes,4);
+    assert.equal(result.drill.platedViaHoles,2);
+    assert.equal(result.drill.platingQualified,false);
+    const drill=join(plots,"review.drl");
+    assert.equal(result.drill.sha256,createHash("sha256").update(readFileSync(drill)).digest("hex"));
+    const expectations=source.routes.flatMap(r=>r.waypoints.filter(w=>w.via).map(w=>({x:w.x,y:w.y,drill:w.via.drill})));
+    execFileSync("python3",["-c",`import json,sys,re
+from pathlib import Path
+from scripts.drill_audit import audit_manual_via_drills
+from scripts.independent_aperture_plots import audit_review_drills
+p=Path(sys.argv[1])
+board=Path(sys.argv[2]).read_text()
+assert audit_manual_via_drills([p],json.loads(sys.argv[3]))["platedViaHoles"]==2
+data=p.read_bytes()
+bad,n=re.subn(rb"X-?[0-9.]+Y",b"X0Y",data,count=1)
+assert n==1 and bad!=data
+try:
+    audit_review_drills(board,bad)
+except ValueError:
+    pass
+else:
+    raise AssertionError("Corrupted drill accepted")
+`,drill,join(review,"reference.kicad_pcb"),JSON.stringify(expectations)],{timeout:30000});
+    assert.deepEqual(read(input),doc);
+    console.log(JSON.stringify({rotation,independentViaDrills:result.drill,orderReady:false}));
+  }
   // Separate registered two-layer manual fixture has two unequal drill sizes.
   const viaPath="projects/native-resistors-vias/native.json",viaProject=read(viaPath);
   // Two generic saved-copper boards, same through-vias and geometry, distinct inner copper layers.
