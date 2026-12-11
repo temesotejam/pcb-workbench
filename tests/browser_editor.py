@@ -1270,11 +1270,15 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                             plots[name] = ("synthetic "+key).encode()
                             layers[key] = dict(file=name,sha256=digest(plots[name]),tracks=2,padFlashes=count,viaFlashes=vias)
                         plots["review.gm1"] = b"synthetic outline"
-                        layers["Edge.Cuts"] = dict(file="review.gm1",sha256=digest(plots["review.gm1"]),segments=4,widthMm="20.0",heightMm="15.0")
+                        layers["Edge.Cuts"] = dict(file="review.gm1",sha256=digest(plots["review.gm1"]),segments=4,
+                            widthMm=str(anchor_state["workspace"]["project"]["board"]["width"]),
+                            heightMm=str(anchor_state["workspace"]["project"]["board"]["height"]))
                         if anchor_state["mode"] == "copper-count":
                             layers["F.Cu"]["viaFlashes"] += 1
                         if anchor_state["mode"] == "outline":
                             layers["Edge.Cuts"]["segments"] = 3
+                        if anchor_state["mode"] == "outline-dimension":
+                            layers["Edge.Cuts"]["widthMm"] = str(float(layers["Edge.Cuts"]["widthMm"])+1)
                         if anchor_state["mode"] == "copper-hash":
                             plots["review.gtl"] = b"tampered copper"
                         if anchor_state["mode"] == "missing-copper":
@@ -1363,13 +1367,13 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 with zipfile.ZipFile(copper_download.value.path()) as archive:
                     assert {"apertures/review.gtl","apertures/review.gbl","apertures/review.gm1"} <= set(archive.namelist())
                     assert ("apertures/review.drl" in archive.namelist()) == bool(vias)
-                expect(status).to_contain_text("外形 20.0 × 15.0 mm")
-                for mode,message in (("copper-count","銅箔・外形検証結果"),("outline","銅箔・外形検証結果"),("copper-hash","開口検証結果"),("missing-copper","検査ファイルが不足")):
+                expect(status).to_contain_text("外形 "+str(workspace["project"]["board"]["width"])+" × "+str(workspace["project"]["board"]["height"])+" mm")
+                for mode,message in (("copper-count","銅箔・外形検証結果"),("outline","銅箔・外形検証結果"),("outline-dimension","銅箔・外形検証結果"),("copper-hash","開口検証結果"),("missing-copper","検査ファイルが不足")):
                     anchor_state["mode"] = mode
                     button.click()
                     expect(status).to_contain_text(message)
                     assert saved() == workspace
-                assert anchor_state["posts"] == posts + 5
+                assert anchor_state["posts"] == posts + 6
             page.unroute("**/api/independent-review-copper-outline",hosted_anchors)
             page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
             expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
