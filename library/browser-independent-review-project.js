@@ -122,7 +122,10 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
       if(!Number.isSafeInteger(layer.tracks)||layer.tracks<0||layer.padFlashes!==pads||layer.viaFlashes!==vias)invalid();
     }
     const dimension=v=>typeof v==="string"&&/^\d+(?:\.\d+)?$/.test(v)&&Number.isFinite(Number(v))&&Number(v)>0;
-    if(edge.segments!==4||!dimension(edge.widthMm)||!dimension(edge.heightMm))invalid();
+    const board=parse("source-request.json")?.workspace?.project?.board;
+    if(edge.segments!==4||!dimension(edge.widthMm)||!dimension(edge.heightMm)||
+      !Number.isFinite(board?.width)||!Number.isFinite(board?.height)||
+      Math.abs(Number(edge.widthMm)-board.width)>0.000002||Math.abs(Number(edge.heightMm)-board.height)>0.000002)invalid();
     copperOutline={topTracks:top.tracks,bottomTracks:bottom.tracks,widthMm:edge.widthMm,heightMm:edge.heightMm};
   }
   let anchors;
