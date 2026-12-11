@@ -4,7 +4,7 @@ import io
 import unittest
 
 from scripts.independent_assembly_candidate import (
-    INPUT, OUTPUT, evidence_template, correction_review)
+    INPUT, OUTPUT, evidence_template, correction_review, export_evidence_catalog)
 from scripts.workspace_assembly_position import BOM_HEADER, HEADER, digest
 
 
@@ -98,6 +98,33 @@ class IndependentAssemblyCandidateTest(unittest.TestCase):
                 evidence_template(anchor, self.bom, self.placement, bad)
         with self.assertRaises(ValueError):
             evidence_template(self.anchor, self.bom, self.placement, catalog)
+
+    def test_export_catalog_roundtrip_and_no_mutation(self):
+        anchor = {**self.anchor, 'footprintsSha256': 'f'*64}
+        evidence = self.filled()
+        before = copy.deepcopy((anchor, evidence))
+        catalog = export_evidence_catalog(anchor, self.bom, self.placement, evidence)
+        self.assertEqual(catalog['footprintsSha256'], 'f'*64)
+        self.assertEqual(len(catalog['entries']), 1)
+        self.assertNotIn('ref', catalog['entries'][0])
+        self.assertEqual(evidence_template(anchor, self.bom, self.placement, catalog), evidence)
+        self.assertEqual((anchor, evidence), before)
+        reversed_evidence = {**evidence, 'placements': list(reversed(evidence['placements']))}
+        self.assertEqual(export_evidence_catalog(anchor, self.bom, self.placement, reversed_evidence), catalog)
+
+    def test_export_catalog_rejects_ambiguous_or_incomplete_evidence(self):
+        anchor = {**self.anchor, 'footprintsSha256': 'f'*64}
+        for key, value in [('offsetXmm', 2), ('angleOffsetDeg', 0),
+                           ('datumSource', 'Other source')]:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'Conflicting evidence'):
+                evidence = self.filled()
+                evidence['placements'][1][key] = value
+                export_evidence_catalog(anchor, self.bom, self.placement, evidence)
+        for evidence in (self.template, {**self.filled(), 'reviewManifestSha256': '0'*64}):
+            with self.assertRaises(ValueError):
+                export_evidence_catalog(anchor, self.bom, self.placement, evidence)
+        with self.assertRaisesRegex(ValueError, 'footprint snapshot'):
+            export_evidence_catalog(self.anchor, self.bom, self.placement, self.filled())
 
     def test_stale_or_wrong_format(self):
         for field in ('reviewManifestSha256', 'boardSha256', 'revisionSha256', 'format'):
