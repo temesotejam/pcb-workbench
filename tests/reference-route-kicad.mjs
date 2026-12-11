@@ -123,7 +123,7 @@ finally:
 `,review,out,String(holes)],{timeout:30000});
     console.log(JSON.stringify({independentCopperOutline:report}));
   };
-  const verifyHostedCopper=(request,pads,holes,parts)=>{
+  const verifyHostedCopper=async(request,pads,holes,parts)=>{
     const bytes=execFileSync("python3",["-c",
       "import sys; from scripts.manufacturing_server import independent_review_copper_outline; sys.stdout.buffer.write(independent_review_copper_outline(sys.stdin.buffer.read()))"],
       {input:request,timeout:300000,maxBuffer:32*1024*1024});
@@ -146,7 +146,19 @@ finally:
     assert.equal("apertures/review.drl" in zip,holes>0);
     for(const layer of Object.values(report.layers))
       assert.equal(createHash("sha256").update(zip["apertures/"+layer.file]).digest("hex"),layer.sha256);
-    console.log(JSON.stringify({hostedIndependentCopperOutline:report,orderReady:false}));
+    const summary=await hostedIndependentDrcSummary(bytes,request,true,holes>0,true,true);
+    assert.equal(summary.findings,0);
+    assert.equal(summary.anchors.parts,parts);
+    assert.equal(summary.apertures.topMask,pads);
+    assert.equal(summary.apertures.viaHoles,holes||undefined);
+    assert.equal(summary.copperOutline.topTracks,report.layers["F.Cu"].tracks);
+    assert.equal(summary.copperOutline.bottomTracks,report.layers["B.Cu"].tracks);
+    assert.equal(summary.copperOutline.widthMm,report.layers["Edge.Cuts"].widthMm);
+    const missing={...zip};delete missing["apertures/review.gm1"];
+    await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(missing),request,true,holes>0,true,true),/不足/);
+    const changed={...zip,"apertures/review.gtl":new Uint8Array([1,2,3])};
+    await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(changed),request,true,holes>0,true,true),/開口検証結果/);
+    console.log(JSON.stringify({hostedIndependentCopperOutline:report,browserSummary:summary,orderReady:false}));
   };
   // Two different registered ICs plus a passive, using actual supplier
   // pad geometry. Exercise both layouts through the same generic route,
@@ -426,7 +438,7 @@ reject({**good,"F.Paste":bad})
           const missingCombined={...combinedZip};delete missingCombined["apertures/review.gtp"];
           await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(missingCombined),requestBytes,true,false,true),/不足/);
           console.log(JSON.stringify({rotation,combinedIndependentReview:combinedSummary,orderReady:false}));
-          verifyHostedCopper(requestBytes,15,0,3);
+          await verifyHostedCopper(requestBytes,15,0,3);
         }else{
           assert.throws(hostedAnchor,/Independent anchor parity failed/);
         }
@@ -1093,7 +1105,7 @@ else:
     const missingCombined={...combinedZip};delete missingCombined["apertures/review.gtp"];
     await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(missingCombined),request,true,true,true),/不足/);
     console.log(JSON.stringify({rotation,combinedIndependentReview:combinedSummary,orderReady:false}));
-    verifyHostedCopper(request,4,2,2);
+    await verifyHostedCopper(request,4,2,2);
     const browserSummary=await hostedIndependentDrcSummary(hosted,request,true,true);
     assert.equal(browserSummary.findings,0);
     assert.deepEqual(browserSummary.apertures,{topMask:4,bottomMask:0,topPaste:4,viaHoles:2});
