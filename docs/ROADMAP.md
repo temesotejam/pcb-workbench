@@ -1,3 +1,9 @@
+### Independent assembly evidence catalog reuse (2026-12-12 JST)
+
+- PR #278 initial head c05dda3: build/Chromium and container passed; manufacturing [run 48838393492](https://github.com/temesotejam/pcb-workbench/actions/runs/48838393492) stopped during apt update because the unrelated Microsoft Ubuntu repository returned HTTP 403 (exit 100), before real KiCad regressions. Requested retry; no approval or CI gate changes.
+- Added optional mutually exclusive `--evidence-catalog CATALOG.json` to the independent assembly CLI, reusing the existing detached evidence catalog validator. Exact footprint snapshot SHA-256 and LCSC/manufacturer/package/side identity are required. Unknown identities remain blank; repeated instances reuse the same explicitly supplied offsets and source descriptions. Output remains board/revision/manifest-bound input, not a placement approval. No actual factory evidence is supplied or authenticated.
+- Added unit tests for reuse, incomplete identities, changed snapshot, duplicate or invalid entries and no mutation, plus actual KiCad regression cases for both generic coupons at 0/180. Local git DNS unavailable, Bun and KiCad absent; new CI pending. Keep PR #278 open until the latest head passes all workflows. Next: browser evidence management and broader generic part/board support. No dependencies, user-design edits or orders.
+
 ### Independent assembly correction evidence (2026-12-12 JST)
 
 - PR #277 head 27d4ab8 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48827464527), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48827464509) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48827464488); squash merged cebffd3.
