@@ -785,7 +785,8 @@ reject({**good,"F.Paste":bad})
   // Independent manufacturer resistor via coupon, two drill diameters.
   for(const rotation of [0,180]){
     const source=read("projects/native-resistors-vias/native.json");
-    const turn=p=>{if(rotation){p.x=-p.x;p.y=-p.y;}};
+    // JSON has no negative-zero distinction; keep rotated fixture coordinates canonical.
+    const turn=p=>{if(rotation){p.x=-p.x||0;p.y=-p.y||0;}};
     for(const c of source.components){turn(c.pcb);c.pcb.rotation=rotation;}
     for(const r of source.routes)for(const w of r.waypoints)turn(w);
     const reference=read("tests/fixtures/uniroyal-independent-land-pattern.json");
