@@ -1201,13 +1201,14 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             # Synthetic hosted anchor transport; actual KiCad output is covered in manufacturing CI.
             anchor_state = {"mode":"valid","posts":0,"workspace":via_workspace,"pads":4,"vias":2}
             def hosted_anchors(route):
-                copper = route.request.url.endswith("/api/independent-review-copper-outline")
+                silk = route.request.url.endswith("/api/independent-review-silkscreen")
+                copper = silk or route.request.url.endswith("/api/independent-review-copper-outline")
                 combined = copper or route.request.url.endswith("/api/independent-review-combined")
                 if route.request.method == "GET":
-                    return route.fulfill(json=dict(service="pcbwb-independent-review-copper-outline-v1" if copper else "pcbwb-independent-review-combined-v1" if combined else "pcbwb-independent-review-anchors-v1",
+                    return route.fulfill(json=dict(service="pcbwb-independent-review-silkscreen-v1" if silk else "pcbwb-independent-review-copper-outline-v1" if copper else "pcbwb-independent-review-combined-v1" if combined else "pcbwb-independent-review-anchors-v1",
                         orderReady=False,independentDrc=True,assemblyAnchorAudit=True,assemblyVerified=False,
                         apertureParity=True,conditionalViaDrillParity=anchor_state["mode"] != "unsupported",
-                        copperOutlineParity=anchor_state["mode"] != "no-copper"))
+                        copperOutlineParity=anchor_state["mode"] != "no-copper",silkscreenParity=anchor_state["mode"] != "no-silk",silkQualified=False))
                 raw = route.request.post_data_buffer
                 assert json.loads(raw) == {"workspace":anchor_state["workspace"]}
                 anchor_state["posts"] += 1
@@ -1283,6 +1284,23 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                             plots["review.gtl"] = b"tampered copper"
                         if anchor_state["mode"] == "missing-copper":
                             del plots["review.gbl"]
+                    if silk:
+                        opening.update(scope="two-layer-copper-outline-aperture-silkscreen-conditional-drill-parity-only",
+                            silkscreenParity=True,silkQualified=False)
+                        for key,name,side,layer in (("F.SilkS","review.gto","Top","top"),("B.SilkS","review.gbo","Bot","bottom")):
+                            plots[name] = ("synthetic "+key).encode()
+                            count = sum(s["layer"] == layer for s in anchor_state["workspace"]["project"].get("silkscreen",[]))
+                            layers[key] = dict(file=name,sha256=digest(plots[name]),side=side,strokes=count,silkQualified=False,orderReady=False)
+                        if anchor_state["mode"] == "silk-count":
+                            layers["F.SilkS"]["strokes"] += 1
+                        if anchor_state["mode"] == "silk-side":
+                            layers["B.SilkS"]["side"] = "Top"
+                        if anchor_state["mode"] == "silk-promotion":
+                            opening["silkQualified"] = True
+                        if anchor_state["mode"] == "silk-hash":
+                            plots["review.gto"] = b"changed silk"
+                        if anchor_state["mode"] == "missing-silk":
+                            del plots["review.gbo"]
                     if anchor_state["mode"] == "plot":
                         plots["review.gts"] = b"tampered"
                     if anchor_state["mode"] == "binding":
@@ -1375,6 +1393,34 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     assert saved() == workspace
                 assert anchor_state["posts"] == posts + 6
             page.unroute("**/api/independent-review-copper-outline",hosted_anchors)
+            page.route("**/api/independent-review-silkscreen",hosted_anchors)
+            for workspace,pads,vias in ((via_workspace,4,2),(selected,15,0)):
+                page.locator("#import").set_input_files(dict(name="silk-workspace.json",mimeType="application/json",buffer=json.dumps(workspace).encode()))
+                expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
+                button = page.locator("#independent-review-silkscreen-hosted")
+                if not button.is_visible():
+                    page.locator("#saved-drc-panel > summary").click()
+                anchor_state.update(workspace=workspace,pads=pads,vias=vias,mode="no-silk")
+                posts = anchor_state["posts"]
+                button.click()
+                expect(status).to_contain_text("未対応の参考出力サービス")
+                assert anchor_state["posts"] == posts
+                anchor_state["mode"] = "valid"
+                with page.expect_download() as download:
+                    button.click()
+                assert download.value.suggested_filename == "PCBWB-INDEPENDENT-SILKSCREEN-DO-NOT-ORDER.zip"
+                with zipfile.ZipFile(download.value.path()) as archive:
+                    assert {"apertures/review.gto","apertures/review.gbo"} <= set(archive.namelist())
+                    assert ("apertures/review.drl" in archive.namelist()) == bool(vias)
+                expect(status).to_contain_text("印刷工程未承認")
+                for mode,message in (("silk-count","シルク検証結果"),("silk-side","シルク検証結果"),("silk-promotion","開口検証結果"),("silk-hash","開口検証結果"),("missing-silk","検査ファイルが不足")):
+                    anchor_state["mode"] = mode
+                    button.click()
+                    expect(status).to_contain_text(message)
+                    assert saved() == workspace
+                assert anchor_state["posts"] == posts + 6
+                assert saved() == workspace
+            page.unroute("**/api/independent-review-silkscreen",hosted_anchors)
             page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
             expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
             assert saved() == mixed

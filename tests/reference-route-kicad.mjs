@@ -123,7 +123,7 @@ finally:
 `,review,out,String(holes)],{timeout:30000});
     console.log(JSON.stringify({independentCopperOutline:report}));
   };
-  const verifySilkscreen=(doc,catalog,tag,holes)=>{
+  const verifySilkscreen=async(doc,catalog,tag,holes)=>{
     const silk=structuredClone(doc);
     const y=silk.project.board.height/2-2;
     silk.project.silkscreen=[
@@ -253,6 +253,22 @@ finally:
     for(const key of ["F.SilkS","B.SilkS"]) {
       assert.equal(hosted.layers[key].strokes,1);
       assert.equal(hosted.layers[key].silkQualified,false);
+    }
+    const summary=await hostedIndependentDrcSummary(bytes,request,true,holes>0,true,true,true);
+    assert.deepEqual(summary.silkscreen,{topStrokes:1,bottomStrokes:1});
+    assert.equal(summary.findings,0);
+    await assert.rejects(hostedIndependentDrcSummary(bytes,request,true,holes>0,true,true));
+    for(const key of ["F.SilkS","B.SilkS"]){
+      const name="apertures/"+hosted.layers[key].file;
+      const missing={...zip};delete missing[name];
+      await assert.rejects(hostedIndependentDrcSummary(zipSync(missing),request,true,holes>0,true,true,true));
+      const changed={...zip,[name]:new TextEncoder().encode("changed")};
+      await assert.rejects(hostedIndependentDrcSummary(zipSync(changed),request,true,holes>0,true,true,true));
+      for(const [field,value] of [["strokes",2],["side",key==="F.SilkS"?"Bot":"Top"],["silkQualified",true],["orderReady",true]]){
+        const bad=structuredClone(hosted);bad.layers[key][field]=value;
+        const tampered={...zip,"apertures/manifest.json":new TextEncoder().encode(JSON.stringify(bad))};
+        await assert.rejects(hostedIndependentDrcSummary(zipSync(tampered),request,true,holes>0,true,true,true));
+      }
     }
     console.log(JSON.stringify({independentSilkscreen:report,hostedSilkscreen:hosted,tag}));
   };
@@ -488,7 +504,7 @@ reject({**good,"F.Paste":bad})
             assert.equal(existsSync(tampered),false);
           }finally{writeFileSync(boardPath,board);}
           verifyCopperOutline(destination,join(dir,"independent-copper-outline-"+rotation),15,0,50,40);
-          verifySilkscreen(adopted,fullPath,"mixed-"+rotation,0);
+          await verifySilkscreen(adopted,fullPath,"mixed-"+rotation,0);
           console.log(JSON.stringify({rotation,independentApertures:aperture}));
         }else{
           const plots=join(dir,"partial-apertures-"+rotation);
@@ -1165,7 +1181,7 @@ reject({**good,"F.Paste":bad})
     assert.equal(result.drill.platedViaHoles,2);
     assert.equal(result.drill.platingQualified,false);
     verifyCopperOutline(review,join(dir,"independent-via-copper-outline-"+rotation),4,2,20,15);
-    verifySilkscreen(doc,catalog,"via-"+rotation,2);
+    await verifySilkscreen(doc,catalog,"via-"+rotation,2);
     const drill=join(plots,"review.drl");
     assert.equal(result.drill.sha256,createHash("sha256").update(readFileSync(drill)).digest("hex"));
     const expectations=source.routes.flatMap(r=>r.waypoints.filter(w=>w.via).map(w=>({x:w.x,y:w.y,drill:w.via.drill})));
