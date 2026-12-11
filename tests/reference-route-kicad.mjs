@@ -80,7 +80,73 @@ for layer in ("F.Cu","Edge.Cuts")+(("B.Cu",) if int(sys.argv[3]) else ()):
     assert n==1 and bad!=good[layer]
     reject({**good,layer:bad})
 `,join(review,"reference.kicad_pcb"),out,String(holes)],{timeout:30000});
+    execFileSync("python3",["-c",`
+import hashlib,json,re,sys,io,zipfile
+from pathlib import Path
+from scripts.manufacturing_server import independent_project_bundle, Rejected
+review,plots=map(Path,sys.argv[1:3])
+holes=int(sys.argv[3])
+def bundle():
+    return independent_project_bundle(review,b"source",apertures=plots,via_drills=bool(holes),copper_outline=True)
+def reject():
+    try:
+        bundle()
+    except Rejected:
+        return
+    raise AssertionError("Invalid copper/outline bundle accepted")
+with zipfile.ZipFile(io.BytesIO(bundle())) as z:
+    for name in ("review.gtl","review.gbl","review.gm1"):
+        assert z.read("apertures/"+name)==(plots/name).read_bytes()
+m=plots/"manifest.json"
+raw=m.read_bytes()
+for key in ("F.Cu","Edge.Cuts")+(("B.Cu",) if holes else ()):
+    report=json.loads(raw)
+    p=plots/report["layers"][key]["file"]
+    original=p.read_bytes()
+    bad,n=re.subn(rb"X(-?[0-9]+)(Y-?[0-9]+D0[13][*])",lambda match:b"X"+str(int(match[1])+1000).encode()+match[2],original,count=1)
+    assert n==1 and bad!=original
+    try:
+        p.write_bytes(bad)
+        report["layers"][key]["sha256"]=hashlib.sha256(bad).hexdigest()
+        m.write_text(json.dumps(report))
+        reject()
+    finally:
+        p.write_bytes(original)
+        m.write_bytes(raw)
+report=json.loads(raw)
+report["layers"]["Edge.Cuts"]["segments"]=5
+try:
+    m.write_text(json.dumps(report))
+    reject()
+finally:
+    m.write_bytes(raw)
+`,review,out,String(holes)],{timeout:30000});
     console.log(JSON.stringify({independentCopperOutline:report}));
+  };
+  const verifyHostedCopper=(request,pads,holes,parts)=>{
+    const bytes=execFileSync("python3",["-c",
+      "import sys; from scripts.manufacturing_server import independent_review_copper_outline; sys.stdout.buffer.write(independent_review_copper_outline(sys.stdin.buffer.read()))"],
+      {input:request,timeout:300000,maxBuffer:32*1024*1024});
+    const zip=unzipSync(bytes);
+    const report=JSON.parse(strFromU8(zip["apertures/manifest.json"]));
+    const anchor=JSON.parse(strFromU8(zip["anchors/anchor-audit.json"]));
+    assert.equal(report.copperOutlineParity,true);
+    assert.equal(report.orderReady,false);
+    assert.equal(anchor.orderReady,false);
+    assert.equal(anchor.assemblyVerified,false);
+    assert.equal(anchor.reviewPartsCount,parts);
+    assert.equal(report.boardSha256,anchor.boardSha256);
+    assert.equal(report.reviewManifestSha256,anchor.reviewManifestSha256);
+    assert.equal(report.boardSha256,createHash("sha256").update(zip["review/reference.kicad_pcb"]).digest("hex"));
+    assert.equal(report.reviewManifestSha256,createHash("sha256").update(zip["review/manifest.json"]).digest("hex"));
+    assert.equal(strFromU8(zip["source-request.json"]),request.toString());
+    assert.equal(report.layers["F.Cu"].padFlashes,pads);
+    assert.equal(report.layers["B.Cu"].viaFlashes,holes);
+    assert.equal(report.layers["Edge.Cuts"].segments,4);
+    assert.equal("apertures/review.drl" in zip,holes>0);
+    for(const layer of Object.values(report.layers))
+      assert.equal(createHash("sha256").update(zip["apertures/"+layer.file]).digest("hex"),layer.sha256);
+    console.log(JSON.stringify({hostedIndependentCopperOutline:report,orderReady:false}));
   };
   // Two different registered ICs plus a passive, using actual supplier
   // pad geometry. Exercise both layouts through the same generic route,
@@ -360,6 +426,7 @@ reject({**good,"F.Paste":bad})
           const missingCombined={...combinedZip};delete missingCombined["apertures/review.gtp"];
           await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(missingCombined),requestBytes,true,false,true),/不足/);
           console.log(JSON.stringify({rotation,combinedIndependentReview:combinedSummary,orderReady:false}));
+          verifyHostedCopper(requestBytes,15,0,3);
         }else{
           assert.throws(hostedAnchor,/Independent anchor parity failed/);
         }
@@ -1026,6 +1093,7 @@ else:
     const missingCombined={...combinedZip};delete missingCombined["apertures/review.gtp"];
     await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(missingCombined),request,true,true,true),/不足/);
     console.log(JSON.stringify({rotation,combinedIndependentReview:combinedSummary,orderReady:false}));
+    verifyHostedCopper(request,4,2,2);
     const browserSummary=await hostedIndependentDrcSummary(hosted,request,true,true);
     assert.equal(browserSummary.findings,0);
     assert.deepEqual(browserSummary.apertures,{topMask:4,bottomMask:0,topPaste:4,viaHoles:2});
