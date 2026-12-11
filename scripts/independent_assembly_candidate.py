@@ -11,7 +11,7 @@ import re
 import subprocess
 import tempfile
 
-from .workspace_assembly_candidate import candidate, detached_template
+from .workspace_assembly_candidate import candidate, detached_template, catalog_template
 from .workspace_assembly_position import BOM, PLACEMENT, digest, read_bounded
 
 INPUT = 'pcbwb-independent-assembly-correction-input'
@@ -47,8 +47,10 @@ def checked_inputs(anchor, bom, placement):
     return shared, manifest, bom, placement
 
 
-def evidence_template(anchor, bom, placement):
-    template = detached_template(*checked_inputs(anchor, bom, placement))
+def evidence_template(anchor, bom, placement, evidence_catalog=None):
+    inputs = checked_inputs(anchor, bom, placement)
+    template = (detached_template(*inputs) if evidence_catalog is None
+                else catalog_template(*inputs, evidence_catalog))
     return {**template, 'format': INPUT, 'reviewManifestSha256': anchor['reviewManifestSha256']}
 
 
@@ -92,14 +94,22 @@ def main():
     parser.add_argument('workspace', type=pathlib.Path)
     parser.add_argument('review', type=pathlib.Path)
     parser.add_argument('--footprints', type=pathlib.Path)
-    parser.add_argument('--corrections', type=pathlib.Path,
-                        help='Explicit board-bound evidence JSON; omit to generate a blank template')
+    evidence_args = parser.add_mutually_exclusive_group()
+    evidence_args.add_argument('--corrections', type=pathlib.Path,
+                               help='Explicit board-bound evidence JSON; omit to generate a template')
+    evidence_args.add_argument('--evidence-catalog', type=pathlib.Path,
+                               help='Prefill template from explicit evidence tied to the exact footprint snapshot')
     args = parser.parse_args()
     try:
         raw = read_bounded(args.corrections) if args.corrections is not None else None
         evidence = json.loads(raw) if raw is not None else None
         inputs = fresh_inputs(args.catalog, args.workspace, args.review, args.footprints)
-        if raw is None:
+        if args.evidence_catalog is not None:
+            evidence_catalog = json.loads(read_bounded(args.evidence_catalog))
+            if not isinstance(evidence_catalog, dict):
+                raise ValueError('Evidence catalog must be a JSON object')
+            report = evidence_template(*inputs, evidence_catalog)
+        elif raw is None:
             report = evidence_template(*inputs)
         else:
             report = {**correction_review(*inputs, evidence), 'correctionSha256': digest(raw)}
