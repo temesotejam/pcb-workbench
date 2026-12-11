@@ -26,6 +26,9 @@ INDEPENDENT_PROJECT_API = "/api/independent-review-project"
 INDEPENDENT_APERTURE_API = "/api/independent-review-apertures"
 INDEPENDENT_VIA_API = "/api/independent-review-via-drills"
 INDEPENDENT_ANCHOR_API = "/api/independent-review-anchors"
+INDEPENDENT_SILK_API = "/api/independent-review-silkscreen"
+INDEPENDENT_SILK_FILENAME = "PCBWB-INDEPENDENT-SILKSCREEN-DO-NOT-ORDER.zip"
+INDEPENDENT_SILK_INFO = b'{"service":"pcbwb-independent-review-silkscreen-v1","orderReady":false,"independentDrc":true,"apertureParity":true,"conditionalViaDrillParity":true,"assemblyAnchorAudit":true,"assemblyVerified":false,"copperOutlineParity":true,"silkscreenParity":true,"silkQualified":false}'
 INDEPENDENT_COPPER_API = "/api/independent-review-copper-outline"
 INDEPENDENT_COPPER_FILENAME = "PCBWB-INDEPENDENT-COPPER-OUTLINE-DO-NOT-ORDER.zip"
 INDEPENDENT_COPPER_INFO = b'{"service":"pcbwb-independent-review-copper-outline-v1","orderReady":false,"independentDrc":true,"apertureParity":true,"conditionalViaDrillParity":true,"assemblyAnchorAudit":true,"assemblyVerified":false,"copperOutlineParity":true}'
@@ -370,8 +373,10 @@ def validate_independent_anchor_delivery(report, manifest, review_bytes, board_b
         raise Rejected("Independent anchor table or report position mismatch") from exc
 
 
-def independent_project_bundle(review, source, *, apertures=None, via_drills=False, anchors=None, copper_outline=False):
+def independent_project_bundle(review, source, *, apertures=None, via_drills=False, anchors=None, copper_outline=False, silkscreen=False):
     """Package only the fresh CLI's exact reviewed files, with no approval promotion."""
+    if silkscreen and not copper_outline:
+        raise Rejected("Silkscreen bundle requires copper/outline parity")
     root_names = {"reference.kicad_pcb", "reference.kicad_dru", "reference.kicad_pro",
                   "fp-lib-table", "references.json", "DO_NOT_ORDER.txt", "drc.json"}
     flags = ("sourceAuthenticated", "geometryReviewed", "maskPasteReviewed", "orderReady")
@@ -447,6 +452,9 @@ def independent_project_bundle(review, source, *, apertures=None, via_drills=Fal
         if copper_outline:
             from .independent_aperture_plots import COPPER_OUTLINE
             layer_names.update({key: "review" + suffix for key, (_, suffix) in COPPER_OUTLINE.items()})
+        if silkscreen:
+            from .independent_aperture_plots import SILKSCREEN
+            layer_names.update({key: "review" + suffix for key, (_, suffix) in SILKSCREEN.items()})
         plot_names = set(layer_names.values()) | {"manifest.json", "DO_NOT_ORDER.txt"}
         if via_drills:
             plot_names.add("review.drl")
@@ -459,7 +467,11 @@ def independent_project_bundle(review, source, *, apertures=None, via_drills=Fal
                  else "via-free-top-smd-zero-margin-plot-parity-only")
         if copper_outline:
             scope = "two-layer-copper-outline-aperture-conditional-drill-parity-only"
+        if silkscreen:
+            scope = "two-layer-copper-outline-aperture-silkscreen-conditional-drill-parity-only"
         if (not isinstance(report, dict) or
+                (report.get("silkscreenParity") is not True or report.get("silkQualified") is not False
+                 if silkscreen else "silkscreenParity" in report or "silkQualified" in report) or
                 (report.get("copperOutlineParity") is not True if copper_outline else "copperOutlineParity" in report) or
                 report.get("scope") != scope or ("drill" in report) != via_drills or
                 any(report.get(k) is not False for k in ("maskPasteReviewed", "stencilQualified", "orderReady")) or
@@ -476,7 +488,7 @@ def independent_project_bundle(review, source, *, apertures=None, via_drills=Fal
                     layer.get("sha256") != sha(aperture_payload[name]) or
                     (key in ("F.Mask", "B.Mask", "F.Paste") and layer.get("orderReady") is not False)):
                 raise Rejected("Independent aperture file hash or metadata mismatch")
-            if copper_outline and key in COPPER_OUTLINE:
+            if (copper_outline and key in COPPER_OUTLINE) or (silkscreen and key in SILKSCREEN):
                 continue
             if key == "F.Paste":
                 if (layer.get("padFlashes") != pads or layer.get("pasteExpansionMm") != 0 or
@@ -516,6 +528,20 @@ def independent_project_bundle(review, source, *, apertures=None, via_drills=Fal
             if (actual["F.Cu"]["padFlashes"] != pads or actual["B.Cu"]["padFlashes"] != 0
                     or any(actual[key]["viaFlashes"] != holes for key in ("F.Cu", "B.Cu"))):
                 raise Rejected("Independent copper/outline coverage mismatch")
+        if silkscreen:
+            from .independent_aperture_plots import audit_review_silkscreen
+            try:
+                actual = audit_review_silkscreen(payload["reference.kicad_pcb"].decode("utf8"),
+                    {key: aperture_payload[layer_names[key]] for key in SILKSCREEN})
+            except (ValueError, UnicodeError) as exc:
+                raise Rejected("Independent silkscreen geometry mismatch") from exc
+            for key, geometry in actual.items():
+                name = layer_names[key]
+                expected = {"file": name, "sha256": sha(aperture_payload[name]), **geometry}
+                record = report["layers"][key]
+                if (type(record.get("strokes")) is not int or record.get("silkQualified") is not False
+                        or record.get("orderReady") is not False or record != expected):
+                    raise Rejected("Independent silkscreen manifest mismatch")
     anchor_payload = {}
     if anchors is not None:
         inventory(anchors, {"REVIEW_ONLY-parts.csv", "REVIEW_ONLY-placement.csv", "anchor-audit.json"})
@@ -538,8 +564,10 @@ def independent_project_bundle(review, source, *, apertures=None, via_drills=Fal
     return output.getvalue()
 
 
-def independent_review_project(source, *, with_apertures=False, via_drills=False, with_anchors=False, combined=False, copper_outline=False):
+def independent_review_project(source, *, with_apertures=False, via_drills=False, with_anchors=False, combined=False, copper_outline=False, silkscreen=False):
     """Use server-owned catalog/pads and a new private directory for every request."""
+    if silkscreen and not copper_outline:
+        raise Rejected("Silkscreen review requires copper/outline parity")
     request = reference_request(source)
     if set(request) != {"workspace"} or request["workspace"].get("format") != "pcbwb-draft-workspace":
         raise Rejected("Independent project requires a saved workspace without custom settings")
@@ -577,11 +605,18 @@ def independent_review_project(source, *, with_apertures=False, via_drills=False
                 command.append("--via-drills")
             if copper_outline:
                 command.append("--copper-outline")
+            if silkscreen:
+                command.append("--silkscreen")
             if run_stage(command, ROOT, env):
                 scope = "two-layer tented through-via" if via_drills else "via-free"
                 raise Rejected("Independent aperture parity failed (complete " + scope + " zero-finding review required)")
-            return independent_project_bundle(review, source, apertures=apertures, via_drills=via_drills, anchors=anchors, copper_outline=copper_outline)
+            return independent_project_bundle(review, source, apertures=apertures, via_drills=via_drills, anchors=anchors, copper_outline=copper_outline, silkscreen=silkscreen)
         return independent_project_bundle(review, source, anchors=anchors)
+
+
+def independent_review_silkscreen(source):
+    """Opt-in combined review including exact front/back legend strokes."""
+    return independent_review_project(source, copper_outline=True, silkscreen=True)
 
 
 def independent_review_copper_outline(source):
@@ -1320,7 +1355,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  independent_via_runner=independent_review_via_drills,
                  independent_anchor_runner=independent_review_anchors,
                  independent_combined_runner=independent_review_combined,
-                 independent_copper_runner=independent_review_copper_outline):
+                 independent_copper_runner=independent_review_copper_outline,
+                 independent_silk_runner=independent_review_silkscreen):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -1384,6 +1420,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, INDEPENDENT_APERTURE_INFO)
             if self.path == INDEPENDENT_VIA_API:
                 return self.reply(200, INDEPENDENT_VIA_INFO)
+            if self.path == INDEPENDENT_SILK_API:
+                return self.reply(200, INDEPENDENT_SILK_INFO)
             if self.path == INDEPENDENT_COPPER_API:
                 return self.reply(200, INDEPENDENT_COPPER_INFO)
             if self.path == INDEPENDENT_COMBINED_API:
@@ -1421,6 +1459,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, INDEPENDENT_APERTURE_INFO)
             if self.path == INDEPENDENT_VIA_API:
                 return self.reply(200, INDEPENDENT_VIA_INFO)
+            if self.path == INDEPENDENT_SILK_API:
+                return self.reply(200, INDEPENDENT_SILK_INFO)
             if self.path == INDEPENDENT_COPPER_API:
                 return self.reply(200, INDEPENDENT_COPPER_INFO)
             if self.path == INDEPENDENT_COMBINED_API:
@@ -1448,7 +1488,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API):
+            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -1467,7 +1507,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner}[self.path](source)
+                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
@@ -1482,6 +1522,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_PLOT_FILENAME)
             if self.path == DETACHED_ZONED_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_ZONED_PLOT_FILENAME)
+            if self.path == INDEPENDENT_SILK_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_SILK_FILENAME)
             if self.path == INDEPENDENT_COPPER_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_COPPER_FILENAME)
             if self.path == INDEPENDENT_COMBINED_API:

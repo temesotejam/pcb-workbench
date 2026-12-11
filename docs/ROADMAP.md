@@ -1,3 +1,9 @@
+### Hosted independent eight-layer review (2026-12-12 JST)
+
+- PR #275 head a51c6b5 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48804539236), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48804539292), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48804539295); squash merged d9e6ba5.
+- Candidate: authenticated same-origin GET/HEAD/POST `/api/independent-review-silkscreen` adds both legend layers to existing fresh-board copper/outline/aperture/conditional via/anchor review. Exact layer inventory, digests and board identity, independent native legend stroke re-audit, exact reported metrics and explicit false qualification flags required. Older endpoints and browser unchanged. Review-only ZIP, no assembly/process qualification.
+- Added HTTP dispatch/auth/origin/response tests and real KiCad hosted eight-layer ZIP/packager regressions for both generic boards at 0/180, including missing layers, rehashed shifted geometry, altered counts and approval claims. Local git DNS unavailable; no Bun/KiCad, new CI pending. Next: confirm CI and fix before merge, integrate browser capability and ZIP validation, then prioritize broader part/topology scope and centroid/rotation evidence. No new dependency, user-design changes or orders.
+
 ### Independent two-layer legend parity (2026-12-11 JST)
 
 - PR #274 head 47e6882 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48794760922), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48794760909), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48794761222); squash merged f8185d3.
