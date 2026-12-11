@@ -1,3 +1,8 @@
+### Browser independent via drill review (2026-12-11 JST)
+
+- PR #264 head 149e93c passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48707959569), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48707959505), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48707959489); squash merged 5a74ac4.
+- Candidate: separate browser button for authenticated via-drill API, strict capability check, bounded ZIP and drill hash/scope/count (count compared with original request), explicit review-only flags and plating warning; unchanged via-free path and stale result guard. Server remains responsible for geometry parity, not browser or plating qualification. Added two real KiCad rotation bundle consumer regressions and browser capability rejection; new CI pending. Next: real Chromium successful download using via workspace, alternate circuit configurations and assembly datum/CPL parity. No order, dependency or production gate change.
+
 ### Atomic manufacturer reference import and real mixed-board verification (2026-12-11 JST)
 
 - PR #253 initial head 4682226: [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48577603348) failed on a stale exact Japanese summary selector (30-second timeout, tests/browser_editor.py:317); Node tests reported zero failures. [Manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48577603462) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48577603477) passed, but those existing board fixtures did not exercise selected manufacturer copper end-to-end. Replaced both import summary selectors with a structural locator anchored on the form.
