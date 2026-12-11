@@ -23,6 +23,9 @@ API = "/api/manufacture"
 REFERENCE_API = "/api/reference-drc"
 PLOT_API = "/api/reference-plots"
 INDEPENDENT_PROJECT_API = "/api/independent-review-project"
+INDEPENDENT_APERTURE_API = "/api/independent-review-apertures"
+INDEPENDENT_APERTURE_FILENAME = "PCBWB-INDEPENDENT-APERTURES-DO-NOT-ORDER.zip"
+INDEPENDENT_APERTURE_INFO = b'{"service":"pcbwb-independent-review-apertures-v1","orderReady":false,"independentDrc":true,"apertureParity":true}'
 INDEPENDENT_PROJECT_FILENAME = "PCBWB-INDEPENDENT-VERIFIED-REVIEW-DO-NOT-ORDER.zip"
 INDEPENDENT_PROJECT_INFO = b'{"service":"pcbwb-independent-review-project-v1","orderReady":false,"independentDrc":true}'
 ROUTE_API = "/api/reference-route"
@@ -302,7 +305,7 @@ def reference_drc(source):
         return result
 
 
-def independent_project_bundle(review, source):
+def independent_project_bundle(review, source, *, apertures=None):
     """Package only the fresh CLI's exact reviewed files, with no approval promotion."""
     root_names = {"reference.kicad_pcb", "reference.kicad_dru", "reference.kicad_pro",
                   "fp-lib-table", "references.json", "DO_NOT_ORDER.txt", "drc.json"}
@@ -371,17 +374,53 @@ def independent_project_bundle(review, source):
         payload[key] = take(library / pretty / name)
         if sha(payload[key]) != part.get("upgradedSha256"):
             raise Rejected("Independent library module hash mismatch")
+    aperture_payload = {}
+    if apertures is not None:
+        layer_names = {"F.Mask": "review.gts", "B.Mask": "review.gbs", "F.Paste": "review.gtp"}
+        inventory(apertures, set(layer_names.values()) | {"manifest.json", "DO_NOT_ORDER.txt"})
+        aperture_payload = {name: take(apertures / name) for name in sorted(
+            set(layer_names.values()) | {"manifest.json", "DO_NOT_ORDER.txt"})}
+        report = json.loads(aperture_payload["manifest.json"])
+        declarations = manifest.get("processDeclarations", {})
+        pads = declarations.get("coveredPads")
+        if (not isinstance(report, dict) or
+                report.get("scope") != "via-free-top-smd-zero-margin-plot-parity-only" or
+                any(report.get(k) is not False for k in ("maskPasteReviewed", "stencilQualified", "orderReady")) or
+                report.get("boardSha256") != sha(payload["reference.kicad_pcb"]) or
+                report.get("reviewManifestSha256") != sha(payload["manifest.json"]) or
+                manifest["findings"] != 0 or manifest.get("uncovered") != [] or
+                declarations.get("allComponentsCovered") is not True or
+                type(pads) is not int or pads < 1 or
+                not isinstance(report.get("layers"), dict) or set(report["layers"]) != set(layer_names)):
+            raise Rejected("Invalid or mismatched independent aperture manifest")
+        for key, name in layer_names.items():
+            layer = report["layers"][key]
+            if (not isinstance(layer, dict) or layer.get("file") != name or
+                    layer.get("sha256") != sha(aperture_payload[name]) or
+                    layer.get("orderReady") is not False):
+                raise Rejected("Independent aperture file hash or metadata mismatch")
+            if key == "F.Paste":
+                if (layer.get("padFlashes") != pads or layer.get("pasteExpansionMm") != 0 or
+                        layer.get("stencilQualified") is not False):
+                    raise Rejected("Unexpected paste aperture coverage")
+            elif (layer.get("side") != ("Top" if key == "F.Mask" else "Bot") or
+                    layer.get("padOpenings") != (pads if key == "F.Mask" else 0) or
+                    layer.get("viaOpenings") != 0 or layer.get("viaPolicy") != "tented" or
+                    layer.get("maskExpansionMm") != 0 or layer.get("maskQualified") is not False):
+                raise Rejected("Unexpected mask aperture coverage")
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in payload.items():
             archive.writestr("review/" + name, data)
+        for name, data in aperture_payload.items():
+            archive.writestr("apertures/" + name, data)
         archive.writestr("source-request.json", source)
     if output.tell() > MAX_RESULT:
         raise Rejected("Independent project ZIP exceeds size limit")
     return output.getvalue()
 
 
-def independent_review_project(source):
+def independent_review_project(source, *, with_apertures=False):
     """Use server-owned catalog/pads and a new private directory for every request."""
     request = reference_request(source)
     if set(request) != {"workspace"} or request["workspace"].get("format") != "pcbwb-draft-workspace":
@@ -394,7 +433,18 @@ def independent_review_project(source):
                    catalog, snapshot, str(review), footprints]
         if run_stage(command, work, env):
             raise Rejected("Independent project generation or DRC failed")
+        if with_apertures:
+            apertures = work / "apertures"
+            command = [sys.executable, "-m", "scripts.independent_aperture_plots",
+                       str(review), str(apertures)]
+            if run_stage(command, ROOT, env):
+                raise Rejected("Independent aperture parity failed (complete via-free zero-finding review required)")
+            return independent_project_bundle(review, source, apertures=apertures)
         return independent_project_bundle(review, source)
+
+
+def independent_review_apertures(source):
+    return independent_review_project(source, with_apertures=True)
 
 
 def reference_route(source):
@@ -1106,7 +1156,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  plot_runner=reference_plots, route_runner=reference_route, native_plot_runner=native_four_layer_plots,
                  native_route_runner=native_four_layer_route, detached_plot_runner=detached_side_plots,
                  detached_route_runner=detached_four_layer_route, detached_zone_runner=detached_zone_preview,
-                 detached_zoned_plot_runner=detached_zoned_plots, independent_project_runner=independent_review_project):
+                 detached_zoned_plot_runner=detached_zoned_plots, independent_project_runner=independent_review_project,
+                 independent_aperture_runner=independent_review_apertures):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -1166,6 +1217,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
             if self.path == INDEPENDENT_PROJECT_API:
                 return self.reply(200, INDEPENDENT_PROJECT_INFO)
+            if self.path == INDEPENDENT_APERTURE_API:
+                return self.reply(200, INDEPENDENT_APERTURE_INFO)
             if self.path == PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
             if self.path == ROUTE_API:
@@ -1193,6 +1246,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
             if self.path == INDEPENDENT_PROJECT_API:
                 return self.reply(200, INDEPENDENT_PROJECT_INFO)
+            if self.path == INDEPENDENT_APERTURE_API:
+                return self.reply(200, INDEPENDENT_APERTURE_INFO)
             if self.path == PLOT_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
             if self.path == ROUTE_API:
@@ -1214,7 +1269,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API):
+            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -1233,7 +1288,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner}[self.path](source)
+                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
@@ -1248,6 +1303,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_PLOT_FILENAME)
             if self.path == DETACHED_ZONED_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_ZONED_PLOT_FILENAME)
+            if self.path == INDEPENDENT_APERTURE_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_APERTURE_FILENAME)
             if self.path == INDEPENDENT_PROJECT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_PROJECT_FILENAME)
             if self.path == PLOT_API:

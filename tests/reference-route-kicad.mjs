@@ -235,6 +235,29 @@ reject({**good,"F.Paste":bad})
         assert.deepEqual(summary.details.map(v=>v.type),hostedDrc.violations.concat(hostedDrc.unconnected_items).slice(0,5).map(v=>v.type));
         await assert.rejects(()=>hostedIndependentDrcSummary(hostedBytes,Buffer.from("wrong request")),/内部入力/);
         console.log(JSON.stringify({rotation,geometrySource,hostedIndependentProject:true,...summary,orderReady:false}));
+        const hostedPlot=()=>execFileSync("python3",["-c",
+          "import sys; from scripts.manufacturing_server import independent_review_apertures; sys.stdout.buffer.write(independent_review_apertures(sys.stdin.buffer.read()))"],
+          {input:requestBytes,timeout:240000,maxBuffer:32*1024*1024});
+        if(all){
+          const bundle=unzipSync(hostedPlot());
+          const report=JSON.parse(strFromU8(bundle["apertures/manifest.json"]));
+          assert.equal(strFromU8(bundle["source-request.json"]),requestBytes.toString());
+          assert.equal(strFromU8(bundle["review/reference.kicad_pcb"]),board);
+          assert.equal(report.boardSha256,createHash("sha256").update(bundle["review/reference.kicad_pcb"]).digest("hex"));
+          assert.equal(report.reviewManifestSha256,createHash("sha256").update(bundle["review/manifest.json"]).digest("hex"));
+          assert.equal(report.layers["F.Mask"].padOpenings,15);
+          assert.equal(report.layers["B.Mask"].padOpenings,0);
+          assert.equal(report.layers["F.Paste"].padFlashes,15);
+          assert.equal(report.orderReady,false);
+          assert.equal(report.maskPasteReviewed,false);
+          assert.equal(report.stencilQualified,false);
+          for(const layer of Object.values(report.layers))
+            assert.equal(createHash("sha256").update(bundle["apertures/"+layer.file]).digest("hex"),layer.sha256);
+          assert.equal(Object.keys(bundle).length,Object.keys(hosted).length+5);
+          console.log(JSON.stringify({rotation,hostedIndependentApertures:report}));
+        }else{
+          assert.throws(hostedPlot,/Independent aperture parity failed/);
+        }
 
       }
       assert.equal(independent.boardSha256,saved.boardSha256);

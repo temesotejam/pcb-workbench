@@ -331,6 +331,53 @@ class ManufacturingServerTests(unittest.TestCase):
                     server.shutdown()
                     thread.join()
 
+    def test_independent_aperture_http_dispatch(self):
+        from scripts.manufacturing_server import INDEPENDENT_APERTURE_API, INDEPENDENT_APERTURE_FILENAME
+        calls = []
+        password = "x" * 32
+        auth = "Basic " + base64.b64encode(("pcbwb:" + password).encode()).decode()
+        def runner(source):
+            calls.append(source)
+            if source == b"bad":
+                raise Rejected("Independent aperture parity failed")
+            return b"aperture zip"
+        with tempfile.TemporaryDirectory() as directory:
+            with HTTPServer(("127.0.0.1", 0), make_handler("http://unused", directory)) as server:
+                origin = "http://127.0.0.1:" + str(server.server_port)
+                server.RequestHandlerClass = make_handler(origin, directory, password=password, independent_aperture_runner=runner)
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    url = origin + INDEPENDENT_APERTURE_API
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(url)
+                    self.assertEqual(error.exception.code, 401)
+                    headers = {"Authorization":auth}
+                    with urlopen(Request(url, headers=headers)) as response:
+                        info = json.load(response)
+                        self.assertTrue(info["apertureParity"])
+                        self.assertFalse(info["orderReady"])
+                    with urlopen(Request(url, headers=headers, method="HEAD")) as response:
+                        self.assertEqual(response.read(), b"")
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(Request(url, b"{}", dict(headers, Origin="https://other.test", **{"Content-Type":"application/json"})))
+                    self.assertEqual(error.exception.code, 403)
+                    self.assertEqual(calls, [])
+                    headers.update({"Origin":origin,"Content-Type":"application/json"})
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(Request(url, b"bad", headers))
+                    self.assertEqual(error.exception.code, 422)
+                    self.assertFalse(json.load(error.exception)["orderReady"])
+                    with urlopen(Request(url, b"{}", headers)) as response:
+                        self.assertEqual(response.read(), b"aperture zip")
+                        self.assertIn(INDEPENDENT_APERTURE_FILENAME, response.headers["Content-Disposition"])
+                        self.assertEqual(response.headers["X-PCBWB-Source-SHA256"], hashlib.sha256(b"{}").hexdigest())
+                        self.assertEqual(response.headers["X-PCBWB-Bundle-SHA256"], hashlib.sha256(b"aperture zip").hexdigest())
+                    self.assertEqual(calls, [b"bad",b"{}"])
+                finally:
+                    server.shutdown()
+                    thread.join()
+
     def test_independent_project_bundle_rejects_changed_files(self):
         from scripts.manufacturing_server import independent_project_bundle, independent_review_project
         flags = dict(sourceAuthenticated=False, geometryReviewed=False, maskPasteReviewed=False, orderReady=False)
@@ -380,6 +427,55 @@ class ManufacturingServerTests(unittest.TestCase):
             with self.assertRaisesRegex(Rejected,"count mismatch"):
                 independent_project_bundle(review,b"source")
             manifest["findings"] = 1
+            # Complete review aperture bundle: exact project and plot binding.
+            manifest["findings"] = 0
+            manifest["uncovered"] = []
+            manifest["processDeclarations"] = {"allComponentsCovered":True,"coveredPads":2}
+            (review/"drc.json").write_bytes(b'{"violations":[],"unconnected_items":[]}')
+            manifest["files"]["drc.json"] = sha((review/"drc.json").read_bytes())
+            save()
+            with tempfile.TemporaryDirectory() as plot_directory:
+                plots = Path(plot_directory)
+                layers = {
+                    "F.Mask":dict(file="review.gts",side="Top",padOpenings=2,viaOpenings=0,viaPolicy="tented",maskExpansionMm=0,maskQualified=False),
+                    "B.Mask":dict(file="review.gbs",side="Bot",padOpenings=0,viaOpenings=0,viaPolicy="tented",maskExpansionMm=0,maskQualified=False),
+                    "F.Paste":dict(file="review.gtp",padFlashes=2,pasteExpansionMm=0,stencilQualified=False)}
+                for layer in layers.values():
+                    data = layer["file"].encode()
+                    (plots/layer["file"]).write_bytes(data)
+                    layer.update(sha256=sha(data),orderReady=False)
+                (plots/"DO_NOT_ORDER.txt").write_text("review only")
+                report = dict(scope="via-free-top-smd-zero-margin-plot-parity-only",
+                              boardSha256=sha(files["reference.kicad_pcb"]),
+                              reviewManifestSha256=sha(manifest_path.read_bytes()),layers=layers,
+                              orderReady=False,maskPasteReviewed=False,stencilQualified=False)
+                def save_plot():
+                    (plots/"manifest.json").write_text(json.dumps(report))
+                save_plot()
+                with zipfile.ZipFile(io.BytesIO(independent_project_bundle(review,b"source",apertures=plots))) as archive:
+                    self.assertEqual(archive.read("apertures/review.gtp"),b"review.gtp")
+                    self.assertEqual(len(archive.namelist()),16)
+                for key,value in (("reviewManifestSha256","wrong"),("boardSha256","wrong"),("orderReady",True)):
+                    original = report[key]
+                    report[key] = value
+                    save_plot()
+                    with self.assertRaisesRegex(Rejected,"manifest"):
+                        independent_project_bundle(review,b"source",apertures=plots)
+                    report[key] = original
+                    save_plot()
+                layers["F.Mask"]["padOpenings"] = 1
+                save_plot()
+                with self.assertRaisesRegex(Rejected,"coverage"):
+                    independent_project_bundle(review,b"source",apertures=plots)
+                layers["F.Mask"]["padOpenings"] = 2
+                save_plot()
+                (plots/"review.gtp").write_bytes(b"changed")
+                with self.assertRaisesRegex(Rejected,"hash"):
+                    independent_project_bundle(review,b"source",apertures=plots)
+                (plots/"review.gtp").write_bytes(b"review.gtp")
+                (plots/"extra").write_bytes(b"extra")
+                with self.assertRaisesRegex(Rejected,"inventory"):
+                    independent_project_bundle(review,b"source",apertures=plots)
             audit["parts"][0]["file"] = "../outside.kicad_mod"
             save()
             with self.assertRaisesRegex(Rejected,"module name"):
