@@ -1082,6 +1082,54 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert saved() == selected
             assert hosted_state["posts"] == 5
             page.unroute("**/api/independent-review-project",hosted_review)
+            aperture_state = {"mode":"valid","posts":0}
+            def hosted_apertures(route):
+                if route.request.method == "GET":
+                    return route.fulfill(json={"service":"pcbwb-independent-review-apertures-v1","orderReady":False,
+                        "independentDrc":True,"apertureParity":True})
+                raw = route.request.post_data_buffer
+                assert json.loads(raw) == {"workspace":selected}
+                aperture_state["posts"] += 1
+                sha = lambda b: hashlib.sha256(b).hexdigest()
+                drc = b'{"violations":[],"unconnected_items":[]}'
+                board = b"synthetic board"
+                manifest = json.dumps(dict(format="pcbwb-independent-review-project",version=1,scope="portable-review-only",
+                    independentDrcExecuted=True,sourceAuthenticated=False,geometryReviewed=False,maskPasteReviewed=False,
+                    orderReady=False,findings=0,uncovered=[],processDeclarations=dict(allComponentsCovered=True,coveredPads=15),
+                    files={"drc.json":sha(drc),"reference.kicad_pcb":sha(board)})).encode()
+                plots = {"review.gts":b"synthetic top mask","review.gbs":b"synthetic bottom mask","review.gtp":b"synthetic paste"}
+                layers = {}
+                for key,name,side,count in (("F.Mask","review.gts","Top",15),("B.Mask","review.gbs","Bot",0)):
+                    layers[key] = dict(file=name,sha256=sha(plots[name]),orderReady=False,side=side,padOpenings=count,
+                        viaOpenings=0,viaPolicy="tented",maskExpansionMm=0,maskQualified=False)
+                layers["F.Paste"] = dict(file="review.gtp",sha256=sha(plots["review.gtp"]),orderReady=False,
+                    padFlashes=15,pasteExpansionMm=0,stencilQualified=False)
+                report = dict(scope="via-free-top-smd-zero-margin-plot-parity-only",boardSha256=sha(board),
+                    reviewManifestSha256=sha(manifest),maskPasteReviewed=False,stencilQualified=False,orderReady=False,layers=layers)
+                if aperture_state["mode"] == "plot": plots["review.gts"] = b"tampered"
+                if aperture_state["mode"] == "approval": report["orderReady"] = True
+                if aperture_state["mode"] == "missing": del plots["review.gtp"]
+                mock_zip = io.BytesIO()
+                with zipfile.ZipFile(mock_zip,"w") as archive:
+                    for name,data in {"review/manifest.json":manifest,"review/drc.json":drc,"review/reference.kicad_pcb":board,
+                        "source-request.json":raw,"apertures/manifest.json":json.dumps(report).encode(),
+                        **{"apertures/"+name:data for name,data in plots.items()}}.items():
+                        archive.writestr(name,data)
+                body = mock_zip.getvalue()
+                route.fulfill(status=200,body=body,content_type="application/zip",headers={
+                    "X-PCBWB-Source-SHA256":sha(raw),"X-PCBWB-Bundle-SHA256":sha(body)})
+            page.route("**/api/independent-review-apertures",hosted_apertures)
+            with page.expect_download() as aperture_download:
+                page.locator("#independent-review-apertures-hosted").click()
+            assert aperture_download.value.suggested_filename == "PCBWB-INDEPENDENT-APERTURES-DO-NOT-ORDER.zip"
+            expect(page.locator("#saved-review-export-status")).to_contain_text("表面マスク 15 / 裏面マスク 0 / 表面ペースト 15")
+            for mode,message in (("plot","開口検証結果"),("approval","開口検証結果"),("missing","不足")):
+                aperture_state["mode"] = mode
+                page.locator("#independent-review-apertures-hosted").click()
+                expect(page.locator("#saved-review-export-status")).to_contain_text(message)
+                assert saved() == selected
+            assert aperture_state["posts"] == 4
+            page.unroute("**/api/independent-review-apertures",hosted_apertures)
             page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
             expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
             assert saved() == mixed
