@@ -34,7 +34,6 @@ export async function browserIndependentReviewZip(base,doc,footprints,importer){
 // Read only the two bounded JSON records and exact request from the hosted ZIP.
 // The caller already checks the response bundle hash; this checks the inner binding.
 export async function hostedIndependentDrcSummary(bytes,source,withApertures=false,withViaDrills=false,withAnchors=false){
-  if(withAnchors&&(withApertures||withViaDrills))throw Error("配置照合は専用の参考ZIPを使用してください");
   if(withViaDrills&&!withApertures)throw Error("ドリル検証には開口検証が必要です");
   const limits=new Map([["review/manifest.json",4*1024*1024],["review/drc.json",4*1024*1024],["source-request.json",2000000]]);
   const layers={"F.Mask":"review.gts","B.Mask":"review.gbs","F.Paste":"review.gtp"};
@@ -50,14 +49,18 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
     for(const name of ["REVIEW_ONLY-parts.csv","REVIEW_ONLY-placement.csv"])limits.set("anchors/"+name,2*1024*1024);
   }
   const seen=new Set();
+  let total=0;
   const files=unzipSync(bytes,{filter:entry=>{
     if(!limits.has(entry.name))return false;
     if(seen.has(entry.name)||!Number.isSafeInteger(entry.originalSize)||entry.originalSize<1||entry.originalSize>limits.get(entry.name))
       throw Error("参考ZIPの検査ファイルサイズまたは構成が不正です");
+    total+=entry.originalSize;
+    if(total>32*1024*1024)throw Error("参考ZIPの検査ファイル合計サイズが上限を超えています");
     seen.add(entry.name);return true;
   }});
   for(const [name,limit] of limits)if(!files[name]?.length||files[name].length>limit)
     throw Error("参考ZIPの検査ファイルが不足または不正です");
+  if(Object.values(files).reduce((n,v)=>n+v.length,0)>32*1024*1024)throw Error("参考ZIPの検査ファイル合計サイズが上限を超えています");
   const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
   if(await sha(files["source-request.json"])!==await sha(source))throw Error("参考ZIPの内部入力が一致しません");
   const parse=name=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(files[name]));
