@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PCB Workbench – 実装補正入力</title><link rel="stylesheet" href="style.css"><style>
+main{max-width:1050px;margin:auto;padding:1rem;display:block} section{margin:1rem 0;padding:1rem;border:1px solid var(--line);border-radius:8px} fieldset{margin:1rem 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.8rem} label{display:grid;gap:.3rem} input{width:100%;box-sizing:border-box} .binding{overflow-wrap:anywhere} .sources{grid-column:1/-1} button{margin:.4rem}
+</style></head><body><header><strong>PCB Workbench · 実装補正入力</strong><a href="editor.html">独立設計へ戻る</a></header><main>
+<h1>実装基準点・搭載角度の補正入力</h1>
+<p>独立配置原点照合CLIが出力した補正テンプレート（JSON）を編集します。部品識別情報と基板・設計・レビューのハッシュは変更できません。数値の単位は mm / °、部品ローカル座標系です。根拠資料を確認して明示的に入力してください。空欄はゼロではありません。</p>
+<p>入力支援のみです。資料の真偽、基板との一致、実装重心・搭載角度・製造適合性は認証しません。出力は補正入力JSONであり、CPLではありません。別途既存CLIによる実KiCad再照合が必要です。設計や元ファイルは変更しません。</p>
+<section><h2>1. テンプレートを開く</h2><label>独立実装補正テンプレート JSON<input id="template" type="file" accept=".json,application/json"></label><button id="load" type="button">読み込み</button><p id="binding" class="binding"></p></section>
+<section><h2>2. カタログから補完（任意）</h2><p>同じレビューの anchor-audit.json と既存CLIで作成したカタログを選択します。ハッシュと部品識別情報が一致した場合のみ補完し、既入力との矛盾は拒否します。ファイルの真正性は未確認です。</p><label>配置原点レポート<input id="anchor" type="file" accept=".json,application/json"></label><label>補正カタログ<input id="catalog" type="file" accept=".json,application/json"></label><button id="prefill" type="button" disabled>補完</button></section>
+<section><h2>3. 補正値を編集して保存</h2><div id="rows"></div><button id="save-draft" type="button" disabled>途中の入力JSONを保存</button><button id="save-complete" type="button" disabled>全項目入力済みJSONを保存（未承認）</button></section>
+<p id="status" role="status" aria-live="polite"></p></main><script type="module" src="assembly-evidence-editor.js"></script></body></html>

@@ -1,0 +1,48 @@
+const identity=["lcsc","manufacturerPart","package","side"], correction=["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"], top=["format","version","revisionSha256","boardSha256","reviewManifestSha256","placements"];
+function exact(o,keys){return o!==null&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.prototype.hasOwnProperty.call(o,k))}
+
+function hash(s){return typeof s==="string"&&/^[0-9a-f]{64}$/.test(s)}
+
+function description(s){return typeof s==="string"&&s.trim().length>0&&[...s].length<=500}
+
+function validIdentity(v,allowBottom=false){return typeof v.lcsc==="string"&&/^C[1-9][0-9]{0,11}$/.test(v.lcsc)&&description(v.manufacturerPart)&&description(v.package)&&(v.side==="Top"||(allowBottom&&v.side==="Bottom"))}
+
+function validValue(k,v,partial){if(v===null)return partial;if(k==="datumSource"||k==="orientationSource")return description(v);return typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=(k==="angleOffsetDeg"?360:100)}
+
+function validateTemplate(doc,complete=false){
+ if(!exact(doc,top)||doc.format!=="pcbwb-independent-assembly-correction-input"||doc.version!==1||!["revisionSha256","boardSha256","reviewManifestSha256"].every(k=>hash(doc[k]))||!Array.isArray(doc.placements)||doc.placements.length<1||doc.placements.length>100)throw Error("独立実装補正テンプレートの形式が不正です");
+ const seen=new Set();
+ for(const row of doc.placements){
+  if(!exact(row,["ref",...identity,...correction])||typeof row.ref!=="string"||!/^[A-Za-z]+[0-9]+$/.test(row.ref)||row.ref.length>128||seen.has(row.ref)||!validIdentity(row)||!correction.every(k=>validValue(k,row[k],!complete)))throw Error("部品識別情報または補正値が不正・未入力です: "+String(row?.ref??"?"));
+  seen.add(row.ref);
+ }
+ return JSON.parse(JSON.stringify(doc));
+}
+
+function editTemplate(doc,ref,key,value){
+ const copy=validateTemplate(doc);
+ if(!correction.includes(key))throw Error("識別情報は変更できません");
+ const row=copy.placements.find(p=>p.ref===ref);
+ if(!row||!validValue(key,value,true))throw Error("補正入力が不正です");
+ row[key]=value;return copy;
+}
+
+function prefillTemplate(doc,anchor,catalog){
+ const copy=validateTemplate(doc);
+ if(!anchor||anchor.format!=="pcbwb-independent-review-anchor-audit"||anchor.version!==1||anchor.scope!=="model-anchor-and-angle-only-not-jlcpcb-cpl"||!["revisionSha256","boardSha256","reviewManifestSha256"].every(k=>anchor[k]===copy[k])||!hash(anchor.footprintsSha256)||["orderReady","sourceAuthenticated","drcRerun","centroidVerified","rotationVerified","assemblyVerified"].some(k=>anchor[k]!==false)||["anchorParity","modelAngleParity","reviewPartsPlacementParity"].some(k=>anchor[k]!==true))throw Error("配置原点レポートがテンプレートと一致しません");
+ if(!exact(catalog,["format","version","footprintsSha256","entries"])||catalog.format!=="pcbwb-detached-assembly-evidence-catalog"||catalog.version!==1||catalog.footprintsSha256!==anchor.footprintsSha256||!Array.isArray(catalog.entries)||catalog.entries.length>10000)throw Error("カタログのフットプリントスナップショットが一致しません");
+ const key=v=>JSON.stringify(identity.map(k=>v[k])), byId=new Map();
+ for(const e of catalog.entries){
+  if(!exact(e,[...identity,...correction])||!validIdentity(e,true)||!correction.every(k=>validValue(k,e[k],false))||byId.has(key(e)))throw Error("カタログに不正または重複する部品があります");
+  byId.set(key(e),e);
+ }
+ let filled=0;
+ for(const p of copy.placements){
+  const e=byId.get(key(p));if(!e)continue;
+  for(const k of correction)if(p[k]!==null&&p[k]!==e[k])throw Error("入力済み補正とカタログが矛盾します: "+p.ref);
+  if(correction.some(k=>p[k]===null))filled++;
+  for(const k of correction)p[k]=e[k];
+ }
+ return {document:copy,filled};
+}
+export {validateTemplate,editTemplate,prefillTemplate};
