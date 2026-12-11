@@ -72,6 +72,28 @@ def correction_review(anchor, bom, placement, evidence):
             'anchorAudit': anchor}
 
 
+def export_evidence_catalog(anchor, bom, placement, evidence):
+    """Collect explicit, fully validated evidence; reject ambiguous part defaults."""
+    report = correction_review(anchor, bom, placement, evidence)
+    entries = {}
+    for row in report['placements']:
+        entry = {k: v for k, v in row['correction'].items() if k != 'ref'}
+        key = tuple(entry[k] for k in ('lcsc', 'manufacturerPart', 'package', 'side'))
+        if key in entries and entries[key] != entry:
+            raise ValueError('Conflicting evidence for reusable part identity: ' + entry['lcsc'])
+        entries[key] = entry
+    catalog = {'format': 'pcbwb-detached-assembly-evidence-catalog', 'version': 1,
+               'footprintsSha256': anchor.get('footprintsSha256'),
+               'entries': list(entries.values())}
+    # Reuse the consumer's strict schema, snapshot and value checks. Also
+    # ensure all per-reference inputs survive the catalog round trip exactly.
+    restored = evidence_template(anchor, bom, placement, catalog)
+    if {p['ref']: p for p in restored['placements']} != {
+            p['ref']: p for p in evidence['placements']}:
+        raise ValueError('Evidence catalog round-trip mismatch')
+    return catalog
+
+
 def fresh_inputs(catalog, workspace, review, footprints=None):
     root = pathlib.Path(__file__).resolve().parent.parent
     with tempfile.TemporaryDirectory(prefix='pcbwb-independent-correction-') as name:
@@ -99,6 +121,8 @@ def main():
                                help='Explicit board-bound evidence JSON; omit to generate a template')
     evidence_args.add_argument('--evidence-catalog', type=pathlib.Path,
                                help='Prefill template from explicit evidence tied to the exact footprint snapshot')
+    evidence_args.add_argument('--export-evidence-catalog', type=pathlib.Path,
+                               help='Export reusable part evidence from complete board-bound corrections')
     args = parser.parse_args()
     try:
         raw = read_bounded(args.corrections) if args.corrections is not None else None
@@ -109,6 +133,9 @@ def main():
             if not isinstance(evidence_catalog, dict):
                 raise ValueError('Evidence catalog must be a JSON object')
             report = evidence_template(*inputs, evidence_catalog)
+        elif args.export_evidence_catalog is not None:
+            report = export_evidence_catalog(*inputs,
+                json.loads(read_bounded(args.export_evidence_catalog)))
         elif raw is None:
             report = evidence_template(*inputs)
         else:
