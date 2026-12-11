@@ -298,6 +298,26 @@ reject({**good,"F.Paste":bad})
           }
           assert.equal(Object.keys(anchorBundle).length,Object.keys(hosted).length+3);
           console.log(JSON.stringify({rotation,hostedIndependentAnchorAudit:report}));
+          const combinedBytes=execFileSync("python3",["-c",
+            "import sys; from scripts.manufacturing_server import independent_review_combined; sys.stdout.buffer.write(independent_review_combined(sys.stdin.buffer.read()))"],
+            {input:requestBytes,timeout:300000,maxBuffer:32*1024*1024});
+          const combinedZip=unzipSync(combinedBytes);
+          const combinedSummary=await hostedIndependentDrcSummary(combinedBytes,requestBytes,true,false,true);
+          assert.equal(combinedSummary.findings,0);
+          assert.deepEqual(combinedSummary.apertures,{topMask:15,bottomMask:0,topPaste:15});
+          assert.deepEqual(combinedSummary.anchors,{parts:3});
+          const combinedPlot=JSON.parse(strFromU8(combinedZip["apertures/manifest.json"]));
+          const combinedAnchor=JSON.parse(strFromU8(combinedZip["anchors/anchor-audit.json"]));
+          assert.equal(combinedPlot.boardSha256,combinedAnchor.boardSha256);
+          assert.equal(combinedPlot.reviewManifestSha256,combinedAnchor.reviewManifestSha256);
+          assert.equal(combinedPlot.orderReady,false);
+          assert.equal(combinedAnchor.assemblyVerified,false);
+          assert.equal("apertures/review.drl" in combinedZip,false);
+          const alteredCombined={...combinedAnchor,reviewManifestSha256:"0".repeat(64)};
+          await assert.rejects(()=>hostedIndependentDrcSummary(zipSync({...combinedZip,"anchors/anchor-audit.json":new TextEncoder().encode(JSON.stringify(alteredCombined))}),requestBytes,true,false,true),/配置原点検証結果/);
+          const missingCombined={...combinedZip};delete missingCombined["apertures/review.gtp"];
+          await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(missingCombined),requestBytes,true,false,true),/不足/);
+          console.log(JSON.stringify({rotation,combinedIndependentReview:combinedSummary,orderReady:false}));
         }else{
           assert.throws(hostedAnchor,/Independent anchor parity failed/);
         }
@@ -943,6 +963,26 @@ else:
     for(const [name,key] of [["REVIEW_ONLY-parts.csv","reviewPartsSha256"],["REVIEW_ONLY-placement.csv","placementSha256"]])
       assert.equal(createHash("sha256").update(anchorBundle["anchors/"+name]).digest("hex"),anchorReport[key]);
     console.log(JSON.stringify({rotation,hostedIndependentViaAnchorAudit:anchorReport}));
+    const combinedBytes=execFileSync("python3",["-c",
+      "import sys; from scripts.manufacturing_server import independent_review_combined; sys.stdout.buffer.write(independent_review_combined(sys.stdin.buffer.read()))"],
+      {input:request,timeout:300000,maxBuffer:32*1024*1024});
+    const combinedZip=unzipSync(combinedBytes);
+    const combinedSummary=await hostedIndependentDrcSummary(combinedBytes,request,true,true,true);
+    assert.equal(combinedSummary.findings,0);
+    assert.deepEqual(combinedSummary.apertures,{topMask:4,bottomMask:0,topPaste:4,viaHoles:2});
+    assert.deepEqual(combinedSummary.anchors,{parts:2});
+    const combinedPlot=JSON.parse(strFromU8(combinedZip["apertures/manifest.json"]));
+    const combinedAnchor=JSON.parse(strFromU8(combinedZip["anchors/anchor-audit.json"]));
+    assert.equal(combinedPlot.boardSha256,combinedAnchor.boardSha256);
+    assert.equal(combinedPlot.reviewManifestSha256,combinedAnchor.reviewManifestSha256);
+    assert.equal(combinedPlot.orderReady,false);
+    assert.equal(combinedAnchor.assemblyVerified,false);
+    assert.equal("apertures/review.drl" in combinedZip,true);
+    const alteredCombined={...combinedAnchor,reviewManifestSha256:"0".repeat(64)};
+    await assert.rejects(()=>hostedIndependentDrcSummary(zipSync({...combinedZip,"anchors/anchor-audit.json":new TextEncoder().encode(JSON.stringify(alteredCombined))}),request,true,true,true),/配置原点検証結果/);
+    const missingCombined={...combinedZip};delete missingCombined["apertures/review.gtp"];
+    await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(missingCombined),request,true,true,true),/不足/);
+    console.log(JSON.stringify({rotation,combinedIndependentReview:combinedSummary,orderReady:false}));
     const browserSummary=await hostedIndependentDrcSummary(hosted,request,true,true);
     assert.equal(browserSummary.findings,0);
     assert.deepEqual(browserSummary.apertures,{topMask:4,bottomMask:0,topPaste:4,viaHoles:2});
