@@ -26,6 +26,9 @@ INDEPENDENT_PROJECT_API = "/api/independent-review-project"
 INDEPENDENT_APERTURE_API = "/api/independent-review-apertures"
 INDEPENDENT_VIA_API = "/api/independent-review-via-drills"
 INDEPENDENT_ANCHOR_API = "/api/independent-review-anchors"
+INDEPENDENT_COPPER_API = "/api/independent-review-copper-outline"
+INDEPENDENT_COPPER_FILENAME = "PCBWB-INDEPENDENT-COPPER-OUTLINE-DO-NOT-ORDER.zip"
+INDEPENDENT_COPPER_INFO = b'{"service":"pcbwb-independent-review-copper-outline-v1","orderReady":false,"independentDrc":true,"apertureParity":true,"conditionalViaDrillParity":true,"assemblyAnchorAudit":true,"assemblyVerified":false,"copperOutlineParity":true}'
 INDEPENDENT_COMBINED_API = "/api/independent-review-combined"
 INDEPENDENT_COMBINED_FILENAME = "PCBWB-INDEPENDENT-COMBINED-DO-NOT-ORDER.zip"
 INDEPENDENT_COMBINED_INFO = b'{"service":"pcbwb-independent-review-combined-v1","orderReady":false,"independentDrc":true,"apertureParity":true,"conditionalViaDrillParity":true,"assemblyAnchorAudit":true,"assemblyVerified":false}'
@@ -367,7 +370,7 @@ def validate_independent_anchor_delivery(report, manifest, review_bytes, board_b
         raise Rejected("Independent anchor table or report position mismatch") from exc
 
 
-def independent_project_bundle(review, source, *, apertures=None, via_drills=False, anchors=None):
+def independent_project_bundle(review, source, *, apertures=None, via_drills=False, anchors=None, copper_outline=False):
     """Package only the fresh CLI's exact reviewed files, with no approval promotion."""
     root_names = {"reference.kicad_pcb", "reference.kicad_dru", "reference.kicad_pro",
                   "fp-lib-table", "references.json", "DO_NOT_ORDER.txt", "drc.json"}
@@ -437,10 +440,13 @@ def independent_project_bundle(review, source, *, apertures=None, via_drills=Fal
         if sha(payload[key]) != part.get("upgradedSha256"):
             raise Rejected("Independent library module hash mismatch")
     aperture_payload = {}
-    if via_drills and apertures is None:
-        raise Rejected("Via drill bundle requires aperture plots")
+    if (via_drills or copper_outline) and apertures is None:
+        raise Rejected("Drill or copper bundle requires aperture plots")
     if apertures is not None:
         layer_names = {"F.Mask": "review.gts", "B.Mask": "review.gbs", "F.Paste": "review.gtp"}
+        if copper_outline:
+            from .independent_aperture_plots import COPPER_OUTLINE
+            layer_names.update({key: "review" + suffix for key, (_, suffix) in COPPER_OUTLINE.items()})
         plot_names = set(layer_names.values()) | {"manifest.json", "DO_NOT_ORDER.txt"}
         if via_drills:
             plot_names.add("review.drl")
@@ -451,7 +457,10 @@ def independent_project_bundle(review, source, *, apertures=None, via_drills=Fal
         pads = declarations.get("coveredPads")
         scope = ("through-via-top-smd-zero-margin-plot-and-drill-parity-only" if via_drills
                  else "via-free-top-smd-zero-margin-plot-parity-only")
+        if copper_outline:
+            scope = "two-layer-copper-outline-aperture-conditional-drill-parity-only"
         if (not isinstance(report, dict) or
+                (report.get("copperOutlineParity") is not True if copper_outline else "copperOutlineParity" in report) or
                 report.get("scope") != scope or ("drill" in report) != via_drills or
                 any(report.get(k) is not False for k in ("maskPasteReviewed", "stencilQualified", "orderReady")) or
                 report.get("boardSha256") != sha(payload["reference.kicad_pcb"]) or
@@ -465,8 +474,10 @@ def independent_project_bundle(review, source, *, apertures=None, via_drills=Fal
             layer = report["layers"][key]
             if (not isinstance(layer, dict) or layer.get("file") != name or
                     layer.get("sha256") != sha(aperture_payload[name]) or
-                    layer.get("orderReady") is not False):
+                    (key in ("F.Mask", "B.Mask", "F.Paste") and layer.get("orderReady") is not False)):
                 raise Rejected("Independent aperture file hash or metadata mismatch")
+            if copper_outline and key in COPPER_OUTLINE:
+                continue
             if key == "F.Paste":
                 if (layer.get("padFlashes") != pads or layer.get("pasteExpansionMm") != 0 or
                         layer.get("stencilQualified") is not False):
@@ -489,6 +500,22 @@ def independent_project_bundle(review, source, *, apertures=None, via_drills=Fal
                     or record.get("platingQualified") is not False or record.get("orderReady") is not False
                     or record != expected):
                 raise Rejected("Independent via drill manifest mismatch")
+        if copper_outline:
+            from .independent_aperture_plots import audit_copper_outline
+            try:
+                actual = audit_copper_outline(payload["reference.kicad_pcb"].decode("utf8"),
+                    {key: aperture_payload[layer_names[key]] for key in COPPER_OUTLINE})
+            except (ValueError, UnicodeError) as exc:
+                raise Rejected("Independent copper/outline geometry mismatch") from exc
+            holes = report["drill"]["platedViaHoles"] if via_drills else 0
+            for key, geometry in actual.items():
+                name = layer_names[key]
+                expected = {"file": name, "sha256": sha(aperture_payload[name]), **geometry}
+                if report["layers"][key] != expected:
+                    raise Rejected("Independent copper/outline manifest mismatch")
+            if (actual["F.Cu"]["padFlashes"] != pads or actual["B.Cu"]["padFlashes"] != 0
+                    or any(actual[key]["viaFlashes"] != holes for key in ("F.Cu", "B.Cu"))):
+                raise Rejected("Independent copper/outline coverage mismatch")
     anchor_payload = {}
     if anchors is not None:
         inventory(anchors, {"REVIEW_ONLY-parts.csv", "REVIEW_ONLY-placement.csv", "anchor-audit.json"})
@@ -511,7 +538,7 @@ def independent_project_bundle(review, source, *, apertures=None, via_drills=Fal
     return output.getvalue()
 
 
-def independent_review_project(source, *, with_apertures=False, via_drills=False, with_anchors=False, combined=False):
+def independent_review_project(source, *, with_apertures=False, via_drills=False, with_anchors=False, combined=False, copper_outline=False):
     """Use server-owned catalog/pads and a new private directory for every request."""
     request = reference_request(source)
     if set(request) != {"workspace"} or request["workspace"].get("format") != "pcbwb-draft-workspace":
@@ -524,7 +551,7 @@ def independent_review_project(source, *, with_apertures=False, via_drills=False
                    catalog, snapshot, str(review), footprints]
         if run_stage(command, work, env):
             raise Rejected("Independent project generation or DRC failed")
-        if combined:
+        if combined or copper_outline:
             # Choose the drill branch from the exact generated board, not client hints.
             from .independent_aperture_plots import read_bounded
             from .top_copper_audit import expected_top
@@ -548,11 +575,18 @@ def independent_review_project(source, *, with_apertures=False, via_drills=False
                        str(review), str(apertures)]
             if via_drills:
                 command.append("--via-drills")
+            if copper_outline:
+                command.append("--copper-outline")
             if run_stage(command, ROOT, env):
                 scope = "two-layer tented through-via" if via_drills else "via-free"
                 raise Rejected("Independent aperture parity failed (complete " + scope + " zero-finding review required)")
-            return independent_project_bundle(review, source, apertures=apertures, via_drills=via_drills, anchors=anchors)
+            return independent_project_bundle(review, source, apertures=apertures, via_drills=via_drills, anchors=anchors, copper_outline=copper_outline)
         return independent_project_bundle(review, source, anchors=anchors)
+
+
+def independent_review_copper_outline(source):
+    """Opt-in combined review with independently checked outer copper and profile."""
+    return independent_review_project(source, copper_outline=True)
 
 
 def independent_review_combined(source):
@@ -1285,7 +1319,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  independent_aperture_runner=independent_review_apertures,
                  independent_via_runner=independent_review_via_drills,
                  independent_anchor_runner=independent_review_anchors,
-                 independent_combined_runner=independent_review_combined):
+                 independent_combined_runner=independent_review_combined,
+                 independent_copper_runner=independent_review_copper_outline):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -1349,6 +1384,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, INDEPENDENT_APERTURE_INFO)
             if self.path == INDEPENDENT_VIA_API:
                 return self.reply(200, INDEPENDENT_VIA_INFO)
+            if self.path == INDEPENDENT_COPPER_API:
+                return self.reply(200, INDEPENDENT_COPPER_INFO)
             if self.path == INDEPENDENT_COMBINED_API:
                 return self.reply(200, INDEPENDENT_COMBINED_INFO)
             if self.path == INDEPENDENT_ANCHOR_API:
@@ -1384,6 +1421,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, INDEPENDENT_APERTURE_INFO)
             if self.path == INDEPENDENT_VIA_API:
                 return self.reply(200, INDEPENDENT_VIA_INFO)
+            if self.path == INDEPENDENT_COPPER_API:
+                return self.reply(200, INDEPENDENT_COPPER_INFO)
             if self.path == INDEPENDENT_COMBINED_API:
                 return self.reply(200, INDEPENDENT_COMBINED_INFO)
             if self.path == INDEPENDENT_ANCHOR_API:
@@ -1409,7 +1448,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API):
+            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -1428,7 +1467,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner}[self.path](source)
+                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
@@ -1443,6 +1482,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_PLOT_FILENAME)
             if self.path == DETACHED_ZONED_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_ZONED_PLOT_FILENAME)
+            if self.path == INDEPENDENT_COPPER_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_COPPER_FILENAME)
             if self.path == INDEPENDENT_COMBINED_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_COMBINED_FILENAME)
             if self.path == INDEPENDENT_ANCHOR_API:
