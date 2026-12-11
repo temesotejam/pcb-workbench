@@ -476,6 +476,57 @@ class ManufacturingServerTests(unittest.TestCase):
                     server.shutdown()
                     thread.join()
 
+    def test_independent_combined_http_dispatch(self):
+        from scripts.manufacturing_server import INDEPENDENT_COMBINED_API, INDEPENDENT_COMBINED_FILENAME
+        calls = []
+        password = "x" * 32
+        auth = "Basic " + base64.b64encode(("pcbwb:" + password).encode()).decode()
+        def runner(source):
+            calls.append(source)
+            if source == b"bad":
+                raise Rejected("Independent combined parity failed")
+            return b"combined zip"
+        with tempfile.TemporaryDirectory() as directory:
+            with HTTPServer(("127.0.0.1", 0), make_handler("http://unused", directory)) as server:
+                origin = "http://127.0.0.1:" + str(server.server_port)
+                server.RequestHandlerClass = make_handler(origin, directory, password=password, independent_combined_runner=runner)
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    url = origin + INDEPENDENT_COMBINED_API
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(url)
+                    self.assertEqual(error.exception.code, 401)
+                    headers = {"Authorization":auth}
+                    with urlopen(Request(url, headers=headers)) as response:
+                        info = json.load(response)
+                        self.assertTrue(info["assemblyAnchorAudit"])
+                        self.assertTrue(info["apertureParity"])
+                        self.assertTrue(info["conditionalViaDrillParity"])
+                        self.assertFalse(info["assemblyVerified"])
+                        self.assertEqual(info["service"], "pcbwb-independent-review-combined-v1")
+                        self.assertFalse(info["orderReady"])
+                    with urlopen(Request(url, headers=headers, method="HEAD")) as response:
+                        self.assertEqual(response.read(), b"")
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(Request(url, b"{}", dict(headers, Origin="https://other.test", **{"Content-Type":"application/json"})))
+                    self.assertEqual(error.exception.code, 403)
+                    self.assertEqual(calls, [])
+                    headers.update({"Origin":origin,"Content-Type":"application/json"})
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(Request(url, b"bad", headers))
+                    self.assertEqual(error.exception.code, 422)
+                    self.assertFalse(json.load(error.exception)["orderReady"])
+                    with urlopen(Request(url, b"{}", headers)) as response:
+                        self.assertEqual(response.read(), b"combined zip")
+                        self.assertIn(INDEPENDENT_COMBINED_FILENAME, response.headers["Content-Disposition"])
+                        self.assertEqual(response.headers["X-PCBWB-Source-SHA256"], hashlib.sha256(b"{}").hexdigest())
+                        self.assertEqual(response.headers["X-PCBWB-Bundle-SHA256"], hashlib.sha256(b"combined zip").hexdigest())
+                    self.assertEqual(calls, [b"bad",b"{}"])
+                finally:
+                    server.shutdown()
+                    thread.join()
+
     def test_independent_anchor_delivery(self):
         from scripts.manufacturing_server import validate_independent_anchor_delivery
         from scripts.workspace_assembly_position import HEADER, BOM_HEADER
