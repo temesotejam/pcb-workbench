@@ -156,6 +156,43 @@ try{
         if(all)assert.deepEqual(drc.violations.filter(v=>v.type==="lib_footprint_issues"),[],JSON.stringify(drc.violations));
         for(const [name,digest] of Object.entries(manifest.files))
           assert.equal(createHash("sha256").update(readFileSync(join(destination,name))).digest("hex"),digest);
+        const anchorOut=join(dir,"independent-anchors-"+geometrySource+"-"+rotation);
+        const anchorArgs=["scripts/independent-review-anchor-audit.mjs",fullPath,inputPath,destination,anchorOut,fpp];
+        if(all){
+          const anchor=invoke("node",anchorArgs);
+          assert.equal(anchor.format,"pcbwb-independent-review-anchor-audit");
+          assert.equal(anchor.boardSha256,manifest.files["reference.kicad_pcb"]);
+          assert.equal(anchor.reviewPartsCount,3);
+          assert.equal(anchor.anchorParity,true);
+          assert.equal(anchor.modelAngleParity,true);
+          assert.equal(anchor.drcRerun,false);
+          for(const flag of ["centroidVerified","rotationVerified","assemblyVerified","orderReady"])assert.equal(anchor[flag],false);
+          for(const p of anchor.placements){
+            const c=adopted.project.components.find(c=>c.ref===p.ref);
+            assert.equal(p.modelXmm,c.pcb.x);
+            assert.equal(p.modelYmm,c.pcb.y);
+            assert.equal(p.modelRotationDeg,c.pcb.rotation);
+          }
+          assert.deepEqual(read(join(anchorOut,"anchor-audit.json")),anchor);
+          for(const [name,key] of [["REVIEW_ONLY-parts.csv","reviewPartsSha256"],["REVIEW_ONLY-placement.csv","placementSha256"]])
+            assert.equal(createHash("sha256").update(readFileSync(join(anchorOut,name))).digest("hex"),anchor[key]);
+          assert.throws(()=>invoke("node",anchorArgs),/EEXIST/);
+          // Rehashed altered PCB must still fail against the original model.
+          const boardFile=join(destination,"reference.kicad_pcb"),manifestFile=join(destination,"manifest.json");
+          const originalManifest=readFileSync(manifestFile),changedBoard=board+"\n";
+          const badOut=join(dir,"rejected-anchor-"+rotation);
+          try{
+            writeFileSync(boardFile,changedBoard);
+            writeFileSync(manifestFile,JSON.stringify({...manifest,files:{...manifest.files,
+              "reference.kicad_pcb":createHash("sha256").update(changedBoard).digest("hex")}}));
+            assert.throws(()=>invoke("node",[...anchorArgs.slice(0,4),badOut,fpp]),/Independent review source or board mismatch/);
+            assert.equal(existsSync(badOut),false);
+          }finally{writeFileSync(boardFile,board);writeFileSync(manifestFile,originalManifest);}
+          console.log(JSON.stringify({rotation,independentAnchorAudit:anchor}));
+        }else{
+          assert.throws(()=>invoke("node",anchorArgs),/Complete zero-finding independent review required/);
+          assert.equal(existsSync(anchorOut),false);
+        }
         if(all){
           const plots=join(dir,"independent-apertures-"+rotation);
           const plotArgs=["-m","scripts.independent_aperture_plots",destination,plots];
@@ -802,6 +839,15 @@ reject({**good,"F.Paste":bad})
     const manifest=invoke("node",["scripts/workspace-independent-review-project.mjs",catalog,input,review,fpp]);
     assert.equal(manifest.findings,0);
     assert.equal(manifest.processDeclarations.coveredPads,4);
+    const anchorOut=join(dir,"independent-via-anchor-"+rotation);
+    const anchor=invoke("node",["scripts/independent-review-anchor-audit.mjs",catalog,input,review,anchorOut,fpp]);
+    assert.equal(anchor.reviewPartsCount,2);
+    assert.equal(anchor.modelAngleParity,true);
+    assert.equal(anchor.anchorParity,true);
+    assert.equal(anchor.orderReady,false);
+    assert.equal(anchor.boardSha256,manifest.files["reference.kicad_pcb"]);
+    assert.ok(anchor.placements.every(p=>p.modelRotationDeg===rotation&&p.side==="Top"));
+    console.log(JSON.stringify({rotation,independentViaAnchorAudit:anchor}));
     const plots=join(dir,"independent-via-plots-"+rotation);
     const args=["-m","scripts.independent_aperture_plots",review,plots];
     assert.throws(()=>invoke("python3",args),/via-free/);
