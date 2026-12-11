@@ -8,7 +8,7 @@ import {searchResults,partReviewRequest} from "../site/live-part-search.js";
 import {routeEndpoint} from "../site/route-geometry.js";
 import {enableIndependentRegisteredDraft,enableRegisteredDraft,disableRegisteredDraft,workspaceDocument,resolveWorkspace} from "../site/draft-workspace.js";
 import {webcrypto,createHash} from "node:crypto";
-import {unzipSync,strFromU8} from "fflate";
+import {unzipSync,zipSync,strFromU8} from "fflate";
 import {browserIndependentReviewZip,hostedIndependentDrcSummary} from "../library/browser-independent-review-project.js";
 import {adoptWorkspaceRoutePlan} from "../site/reference-route-preview.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
@@ -239,7 +239,17 @@ reject({**good,"F.Paste":bad})
           "import sys; from scripts.manufacturing_server import independent_review_apertures; sys.stdout.buffer.write(independent_review_apertures(sys.stdin.buffer.read()))"],
           {input:requestBytes,timeout:240000,maxBuffer:32*1024*1024});
         if(all){
-          const bundle=unzipSync(hostedPlot());
+          const apertureBytes=hostedPlot();
+          const bundle=unzipSync(apertureBytes);
+          const apertureSummary=await hostedIndependentDrcSummary(apertureBytes,requestBytes,true);
+          assert.deepEqual(apertureSummary.apertures,{topMask:15,bottomMask:0,topPaste:15});
+          assert.equal(apertureSummary.findings,0);
+          const changed={...bundle,"apertures/review.gts":new Uint8Array([1,2,3])};
+          await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(changed),requestBytes,true),/開口検証結果/);
+          const missing={...bundle};delete missing["apertures/review.gtp"];
+          await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(missing),requestBytes,true),/不足/);
+          await assert.rejects(()=>hostedIndependentDrcSummary(hostedBytes,requestBytes,true),/不足/);
+          console.log(JSON.stringify({rotation,browserApertureSummary:apertureSummary,orderReady:false}));
           const report=JSON.parse(strFromU8(bundle["apertures/manifest.json"]));
           assert.equal(strFromU8(bundle["source-request.json"]),requestBytes.toString());
           assert.equal(strFromU8(bundle["review/reference.kicad_pcb"]),board);
