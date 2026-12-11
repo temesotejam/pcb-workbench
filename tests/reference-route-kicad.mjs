@@ -72,6 +72,16 @@ try{
       assert.ok(Math.abs(p.candidateYmm-a.kiCadYmm-dy)<1e-6);
       assert.equal(p.candidateRotationDeg,(a.modelRotationDeg+90)%360);
     }
+    // Reuse explicitly supplied part-level corrections only on the exact footprint snapshot.
+    const entries=[...new Map(template.placements.map(({ref,...p})=>
+      [JSON.stringify([p.lcsc,p.manufacturerPart,p.package,p.side]),p])).values()];
+    const evidenceCatalog=join(dir,"independent-evidence-catalog-"+tag+".json");
+    const catalogData={format:"pcbwb-detached-assembly-evidence-catalog",version:1,
+      footprintsSha256:anchor.footprintsSha256,entries};
+    writeFileSync(evidenceCatalog,JSON.stringify(catalogData));
+    assert.deepEqual(invoke("python3",[...args,"--evidence-catalog",evidenceCatalog]),template);
+    writeFileSync(evidenceCatalog,JSON.stringify({...catalogData,footprintsSha256:"0".repeat(64)}));
+    assert.throws(()=>invoke("python3",[...args,"--evidence-catalog",evidenceCatalog]),/footprint snapshot/);
     template.reviewManifestSha256="0".repeat(64);
     writeFileSync(evidence,JSON.stringify(template));
     assert.throws(()=>invoke("python3",[...args,"--corrections",evidence]),/Correction evidence does not match/);
