@@ -33,7 +33,8 @@ export async function browserIndependentReviewZip(base,doc,footprints,importer){
 
 // Read only the two bounded JSON records and exact request from the hosted ZIP.
 // The caller already checks the response bundle hash; this checks the inner binding.
-export async function hostedIndependentDrcSummary(bytes,source,withApertures=false,withViaDrills=false){
+export async function hostedIndependentDrcSummary(bytes,source,withApertures=false,withViaDrills=false,withAnchors=false){
+  if(withAnchors&&(withApertures||withViaDrills))throw Error("配置照合は専用の参考ZIPを使用してください");
   if(withViaDrills&&!withApertures)throw Error("ドリル検証には開口検証が必要です");
   const limits=new Map([["review/manifest.json",4*1024*1024],["review/drc.json",4*1024*1024],["source-request.json",2000000]]);
   const layers={"F.Mask":"review.gts","B.Mask":"review.gbs","F.Paste":"review.gtp"};
@@ -43,6 +44,11 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
     for(const name of Object.values(layers))limits.set("apertures/"+name,8*1024*1024);
   }
   if(withViaDrills)limits.set("apertures/review.drl",8*1024*1024);
+  if(withAnchors){
+    limits.set("review/reference.kicad_pcb",8*1024*1024);
+    limits.set("anchors/anchor-audit.json",4*1024*1024);
+    for(const name of ["REVIEW_ONLY-parts.csv","REVIEW_ONLY-placement.csv"])limits.set("anchors/"+name,2*1024*1024);
+  }
   const seen=new Set();
   const files=unzipSync(bytes,{filter:entry=>{
     if(!limits.has(entry.name))return false;
@@ -99,8 +105,42 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
       apertures.viaHoles=drill.platedViaHoles;
     }
   }
+  let anchors;
+  if(withAnchors){
+    const a=parse("anchors/anchor-audit.json"),components=parse("source-request.json")?.workspace?.project?.components;
+    const invalid=()=>{throw Error("参考ZIPの配置原点検証結果が一致しません")};
+    if(a?.format!=="pcbwb-independent-review-anchor-audit"||a.version!==1||
+      a.scope!=="model-anchor-and-angle-only-not-jlcpcb-cpl"||
+      ["anchorParity","modelAngleParity","reviewPartsPlacementParity"].some(k=>a[k]!==true)||
+      ["sourceAuthenticated","drcRerun","centroidVerified","rotationVerified","assemblyVerified","orderReady"].some(k=>a[k]!==false)||
+      m.findings!==0||!Array.isArray(m.uncovered)||m.uncovered.length!==0||m.processDeclarations?.allComponentsCovered!==true||
+      a.reviewManifestSha256!==await sha(files["review/manifest.json"])||
+      a.boardSha256!==await sha(files["review/reference.kicad_pcb"])||a.boardSha256!==m.files?.["reference.kicad_pcb"]||
+      ["workspaceSha256","catalogSha256","footprintsSha256"].some(k=>typeof a[k]!=="string"||!/^[0-9a-f]{64}$/.test(a[k])||a[k]!==m[k])||
+      !/^[0-9a-f]{64}$/.test(a.revisionSha256)||a.reviewPartsSha256!==await sha(files["anchors/REVIEW_ONLY-parts.csv"])||
+      a.placementSha256!==await sha(files["anchors/REVIEW_ONLY-placement.csv"])||
+      !Array.isArray(components)||components.length<1||components.length>100||a.reviewPartsCount!==components.length||
+      !Array.isArray(a.placements)||a.placements.length!==components.length||
+      !Array.isArray(m.covered)||m.covered.length!==components.length)invalid();
+    const byRef=new Map(components.map(c=>[c.ref,c])), covered=new Set(), checked=new Set();
+    if(byRef.size!==components.length)invalid();
+    for(const c of m.covered){
+      if(!c||covered.has(c.ref)||!byRef.has(c.ref)||byRef.get(c.ref).lcsc!==c.lcsc)invalid();
+      covered.add(c.ref);
+    }
+    for(const p of a.placements){
+      const c=p&&byRef.get(p.ref),q=c?.pcb;
+      if(!q||checked.has(p.ref)||p.side!=="Top"||(q.side!==undefined&&q.side!=="top")||
+        ![q.x,q.y,q.rotation,p.modelXmm,p.modelYmm,p.modelRotationDeg,p.kiCadXmm,p.kiCadYmm,p.kiCadRotationDeg].every(Number.isFinite)||
+        ![0,90,180,270].includes(q.rotation)||p.modelXmm!==q.x||p.modelYmm!==q.y||p.modelRotationDeg!==q.rotation||
+        Math.abs(p.kiCadXmm-(100+q.x))>0.000002||Math.abs(p.kiCadYmm-(q.y-100))>0.000002||
+        Math.abs(((p.kiCadRotationDeg-q.rotation+180)%360+360)%360-180)>0.000002)invalid();
+      checked.add(p.ref);
+    }
+    anchors={parts:a.reviewPartsCount};
+  }
   return {findings:m.findings,errors,warnings,other:m.findings-errors-warnings,unconnected:d.unconnected_items.length,
-    ...(withApertures?{apertures}:{}),
+    ...(withApertures?{apertures}:{}),...(withAnchors?{anchors}:{}),
     details:entries.slice(0,5).map(v=>({type:bounded(v.type),severity:bounded(v.severity),description:bounded(v.description),
       items:Array.isArray(v.items)?v.items.slice(0,4).map(i=>bounded(i?.description)).filter(Boolean):[]}))};
 }
