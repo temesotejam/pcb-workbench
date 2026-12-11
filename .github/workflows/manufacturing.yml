@@ -71,6 +71,40 @@ jobs:
         run: bun install
       - name: Generate circuit, schematic and PCB sources
         run: bun run build
+      - name: Isolate unrelated Microsoft apt feed on hosted runner
+        run: |
+          sudo python3 - <<'PY'
+          import pathlib
+          import re
+          # The hosted runner's unrelated Microsoft feed has repeatedly returned 403.
+          # Disable only a dedicated file containing exclusively that exact feed.
+          # Never alter Ubuntu/KiCad sources, signature checks or mixed-source files.
+          root = pathlib.Path('/etc/apt/sources.list.d')
+          uri = 'https://packages.microsoft.com/ubuntu/24.04/prod'
+          for path in sorted(root.glob('*')):
+              if path.suffix not in ('.list', '.sources') or path.is_symlink() or not path.is_file():
+                  continue
+              lines = [line.strip() for line in path.read_text().splitlines()
+                       if line.strip() and not line.lstrip().startswith('#')]
+              if path.suffix == '.list':
+                  matches = bool(lines) and all(re.fullmatch(
+                      r'deb(?:-src)?\s+(?:\[[^\]]*\]\s+)?' + re.escape(uri)
+                      + r'/?\s+noble\s+main', line) for line in lines)
+              else:
+                  # Only a single deb822 stanza with exactly one URI is eligible.
+                  body = path.read_text().strip()
+                  uris = [line for line in lines if line.lower().startswith('uris:')]
+                  matches = (len(re.split(r'\n\s*\n', body)) == 1
+                             and len(uris) == 1
+                             and uris[0].split(':', 1)[1].strip().rstrip('/') == uri
+                             and not any(line[:1].isspace() for line in body.splitlines()))
+              if matches:
+                  disabled = path.with_name(path.name + '.pcbwb-disabled')
+                  if disabled.exists():
+                      raise RuntimeError(f'Unexpected existing backup: {disabled}')
+                  path.rename(disabled)
+                  print(f'Disabled unrelated runner feed: {path.name}')
+          PY
       - name: Install official KiCad 10 stable packages
         run: |
           bash tests/test-install-kicad10.sh
