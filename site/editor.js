@@ -1211,8 +1211,8 @@ $("saved-drc-run").onclick=async()=>{
   }catch(err){if(current())message.textContent="検証失敗: "+err.message}
   finally{submit.disabled=false}
 };
-async function fetchHostedReviewZip(independent=false,apertures=false,viaDrills=false,anchors=false,combined=false){
-  const message=$(independent?"saved-review-export-status":"saved-drc-status"),submit=$(combined?"independent-review-combined-hosted":anchors?"independent-review-anchors-hosted":viaDrills?"independent-review-via-drills-hosted":apertures?"independent-review-apertures-hosted":independent?"independent-review-project-hosted":"saved-plots-run");
+async function fetchHostedReviewZip(independent=false,apertures=false,viaDrills=false,anchors=false,combined=false,copperOutline=false){
+  const message=$(independent?"saved-review-export-status":"saved-drc-status"),submit=$(copperOutline?"independent-review-copper-outline-hosted":combined?"independent-review-combined-hosted":anchors?"independent-review-anchors-hosted":viaDrills?"independent-review-via-drills-hosted":apertures?"independent-review-apertures-hosted":independent?"independent-review-project-hosted":"saved-plots-run");
   if(submit.disabled)return;
   clearSavedDrc();
   if(!project||!baseCatalog||recoveryRaw!==null){message.textContent="有効な設計を開いてください";return}
@@ -1235,13 +1235,13 @@ async function fetchHostedReviewZip(independent=false,apertures=false,viaDrills=
     const source=new TextEncoder().encode(JSON.stringify({workspace:doc,...(settings?{settings}:{})}));
     if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
     const sourceHash=await sha256(source);
-    const endpoint=new URL(combined?"/api/independent-review-combined":anchors?"/api/independent-review-anchors":viaDrills?"/api/independent-review-via-drills":apertures?"/api/independent-review-apertures":independent?"/api/independent-review-project":"/api/reference-plots",location.origin);
+    const endpoint=new URL(copperOutline?"/api/independent-review-copper-outline":combined?"/api/independent-review-combined":anchors?"/api/independent-review-anchors":viaDrills?"/api/independent-review-via-drills":apertures?"/api/independent-review-apertures":independent?"/api/independent-review-project":"/api/reference-plots",location.origin);
     const probe=await fetch(endpoint,{cache:"no-store",redirect:"error"});
     if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("参考出力サービス未接続（GitHub Pages単体では利用不可）");
     const info=await probe.json();
-    if(info.orderReady!==false||(independent?(info.service!==(combined?"pcbwb-independent-review-combined-v1":anchors?"pcbwb-independent-review-anchors-v1":viaDrills?"pcbwb-independent-review-via-drills-v1":apertures?"pcbwb-independent-review-apertures-v1":"pcbwb-independent-review-project-v1")||info.independentDrc!==true||(apertures&&info.apertureParity!==true)||(combined?info.conditionalViaDrillParity!==true:viaDrills&&info.viaDrillParity!==true)||(anchors&&(info.assemblyAnchorAudit!==true||info.assemblyVerified!==false))):(info.service!=="pcbwb-reference-plots-v1"||info.layers!==8)))throw Error("未対応の参考出力サービス");
+    if(info.orderReady!==false||(independent?(info.service!==(copperOutline?"pcbwb-independent-review-copper-outline-v1":combined?"pcbwb-independent-review-combined-v1":anchors?"pcbwb-independent-review-anchors-v1":viaDrills?"pcbwb-independent-review-via-drills-v1":apertures?"pcbwb-independent-review-apertures-v1":"pcbwb-independent-review-project-v1")||info.independentDrc!==true||(copperOutline&&info.copperOutlineParity!==true)||(apertures&&info.apertureParity!==true)||(combined?info.conditionalViaDrillParity!==true:viaDrills&&info.viaDrillParity!==true)||(anchors&&(info.assemblyAnchorAudit!==true||info.assemblyVerified!==false))):(info.service!=="pcbwb-reference-plots-v1"||info.layers!==8)))throw Error("未対応の参考出力サービス");
     if(!current())return;
-    message.textContent=combined?"独立DRC・開口・ドリル（ビアありの場合）・配置原点一括照合中…":anchors?"独立DRC・配置原点・モデル角照合中…":viaDrills?"独立DRC・開口・ドリル照合中…":apertures?"独立DRC・マスク／ペースト開口照合中…":independent?"独立ライブラリ・KiCad DRC・ZIP照合中…":"独立DRC・8レイヤーGerber出力・再照合中…";
+    message.textContent=copperOutline?"独立DRC・銅箔・外形・開口・ドリル・配置原点照合中…":combined?"独立DRC・開口・ドリル（ビアありの場合）・配置原点一括照合中…":anchors?"独立DRC・配置原点・モデル角照合中…":viaDrills?"独立DRC・開口・ドリル照合中…":apertures?"独立DRC・マスク／ペースト開口照合中…":independent?"独立ライブラリ・KiCad DRC・ZIP照合中…":"独立DRC・8レイヤーGerber出力・再照合中…";
     const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
     const max=32*1024*1024,declared=response.headers.get("Content-Length");
     if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max))throw Error("レスポンスサイズが不正です");
@@ -1259,17 +1259,18 @@ async function fetchHostedReviewZip(independent=false,apertures=false,viaDrills=
     if(!response.headers.get("content-type")?.startsWith("application/zip")||response.headers.get("X-PCBWB-Source-SHA256")!==sourceHash)throw Error("参考ZIPの入力照合に失敗しました");
     const bundleHash=response.headers.get("X-PCBWB-Bundle-SHA256");
     if(!bundleHash||!/^[0-9a-f]{64}$/.test(bundleHash)||size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||await sha256(bytes)!==bundleHash)throw Error("参考ZIPの内容が一致しません");
-    const summary=independent?await (await import("./browser-independent-review-project.js")).hostedIndependentDrcSummary(bytes,source,apertures,viaDrills,anchors):null;
+    const summary=independent?await (await import("./browser-independent-review-project.js")).hostedIndependentDrcSummary(bytes,source,apertures,viaDrills,anchors,copperOutline):null;
     if(!current())return;
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=el("a",null,document.body);
-    a.href=url;a.download=combined?"PCBWB-INDEPENDENT-COMBINED-DO-NOT-ORDER.zip":anchors?"PCBWB-INDEPENDENT-ANCHORS-DO-NOT-ORDER.zip":viaDrills?"PCBWB-INDEPENDENT-VIA-DRILLS-DO-NOT-ORDER.zip":apertures?"PCBWB-INDEPENDENT-APERTURES-DO-NOT-ORDER.zip":independent?"PCBWB-INDEPENDENT-VERIFIED-REVIEW-DO-NOT-ORDER.zip":"PCBWB-REFERENCE-PLOTS-DO-NOT-ORDER.zip";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    message.textContent=combined?"一括独立照合済み参考ZIP取得（製造不可）":anchors?"独立DRC・配置原点照合済み参考ZIP取得（製造不可）":viaDrills?"独立DRC・開口・ドリル照合済み参考ZIP取得（製造不可）":apertures?"独立DRC・開口形状照合済み参考ZIP取得（製造不可）":independent?"独立DRC実行済み参考プロジェクトZIP取得（製造不可）":"参考Gerber ZIP取得（8レイヤー・ドリル、サーバー再照合済み、発注不可）";
+    a.href=url;a.download=copperOutline?"PCBWB-INDEPENDENT-COPPER-OUTLINE-DO-NOT-ORDER.zip":combined?"PCBWB-INDEPENDENT-COMBINED-DO-NOT-ORDER.zip":anchors?"PCBWB-INDEPENDENT-ANCHORS-DO-NOT-ORDER.zip":viaDrills?"PCBWB-INDEPENDENT-VIA-DRILLS-DO-NOT-ORDER.zip":apertures?"PCBWB-INDEPENDENT-APERTURES-DO-NOT-ORDER.zip":independent?"PCBWB-INDEPENDENT-VERIFIED-REVIEW-DO-NOT-ORDER.zip":"PCBWB-REFERENCE-PLOTS-DO-NOT-ORDER.zip";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    message.textContent=copperOutline?"銅箔・外形を含む一括独立照合済み参考ZIP取得（製造不可）":combined?"一括独立照合済み参考ZIP取得（製造不可）":anchors?"独立DRC・配置原点照合済み参考ZIP取得（製造不可）":viaDrills?"独立DRC・開口・ドリル照合済み参考ZIP取得（製造不可）":apertures?"独立DRC・開口形状照合済み参考ZIP取得（製造不可）":independent?"独立DRC実行済み参考プロジェクトZIP取得（製造不可）":"参考Gerber ZIP取得（8レイヤー・ドリル、サーバー再照合済み、発注不可）";
     if(summary){
       message.textContent+=" · 指摘 "+summary.findings+" 件（エラー "+summary.errors+" / 警告 "+summary.warnings+" / その他 "+summary.other+"、未接続 "+summary.unconnected+"）";
       for(const v of summary.details)message.textContent+=" · "+[v.type,v.severity,v.description,...v.items].filter(Boolean).join(" / ");
       if(summary.findings>summary.details.length)message.textContent+=" · 残りはZIP内のdrc.jsonを確認";
       if(summary.anchors)message.textContent+=" · 配置原点・モデル角 "+summary.anchors.parts+" 部品 · 実装重心・搭載角度未承認（JLCPCB CPLではありません）";
       if(summary.apertures)message.textContent+=" · 表面マスク "+summary.apertures.topMask+" / 裏面マスク "+summary.apertures.bottomMask+" / 表面ペースト "+summary.apertures.topPaste+" 開口 · 工程未承認";
+      if(summary.copperOutline)message.textContent+=" · 表面配線 "+summary.copperOutline.topTracks+" / 裏面配線 "+summary.copperOutline.bottomTracks+" · 外形 "+summary.copperOutline.widthMm+" × "+summary.copperOutline.heightMm+" mm";
       if(summary.apertures?.viaHoles!==undefined)message.textContent+=" · ビア穴 "+summary.apertures.viaHoles+" 個 · めっき未承認";
     }
   }catch(err){if(current())message.textContent="取得不可: "+err.message}
@@ -1281,6 +1282,7 @@ $("independent-review-apertures-hosted").onclick=()=>fetchHostedReviewZip(true,t
 $("independent-review-via-drills-hosted").onclick=()=>fetchHostedReviewZip(true,true,true);
 $("independent-review-anchors-hosted").onclick=()=>fetchHostedReviewZip(true,false,false,true);
 $("independent-review-combined-hosted").onclick=()=>fetchHostedReviewZip(true,true,false,true,true);
+$("independent-review-copper-outline-hosted").onclick=()=>fetchHostedReviewZip(true,true,false,true,true,true);
 $("saved-drc-file").onchange=clearSavedDrc;
 $("saved-drc-clear").onclick=clearSavedDrc;
 $("saved-drc-form").onsubmit=async e=>{
