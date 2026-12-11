@@ -276,7 +276,13 @@ reject({**good,"F.Paste":bad})
           "import sys; from scripts.manufacturing_server import independent_review_anchors; sys.stdout.buffer.write(independent_review_anchors(sys.stdin.buffer.read()))"],
           {input:requestBytes,timeout:240000,maxBuffer:32*1024*1024});
         if(all){
-          const anchorBundle=unzipSync(hostedAnchor());
+          const anchorBytes=hostedAnchor(),anchorBundle=unzipSync(anchorBytes);
+          assert.deepEqual((await hostedIndependentDrcSummary(anchorBytes,requestBytes,false,false,true)).anchors,{parts:3});
+          const alteredAnchor=JSON.parse(strFromU8(anchorBundle["anchors/anchor-audit.json"]));
+          alteredAnchor.placements[0].kiCadXmm+=1;
+          await assert.rejects(()=>hostedIndependentDrcSummary(zipSync({...anchorBundle,"anchors/anchor-audit.json":new TextEncoder().encode(JSON.stringify(alteredAnchor))}),requestBytes,false,false,true),/配置原点検証結果/);
+          const missingAnchor={...anchorBundle};delete missingAnchor["anchors/REVIEW_ONLY-placement.csv"];
+          await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(missingAnchor),requestBytes,false,false,true),/不足/);
           const report=JSON.parse(strFromU8(anchorBundle["anchors/anchor-audit.json"]));
           assert.equal(strFromU8(anchorBundle["source-request.json"]),requestBytes.toString());
           assert.equal(strFromU8(anchorBundle["review/reference.kicad_pcb"]),board);
@@ -920,6 +926,11 @@ else:
       "import sys; from scripts.manufacturing_server import independent_review_anchors; sys.stdout.buffer.write(independent_review_anchors(sys.stdin.buffer.read()))"],
       {input:request,timeout:240000,maxBuffer:32*1024*1024});
     const anchorBundle=unzipSync(hostedAnchorBytes);
+    assert.deepEqual((await hostedIndependentDrcSummary(hostedAnchorBytes,request,false,false,true)).anchors,{parts:2});
+    const alteredAnchor={...anchorBundle,"anchors/REVIEW_ONLY-parts.csv":new TextEncoder().encode("changed")};
+    await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(alteredAnchor),request,false,false,true),/配置原点検証結果/);
+    const promoted=JSON.parse(strFromU8(anchorBundle["anchors/anchor-audit.json"]));promoted.assemblyVerified=true;
+    await assert.rejects(()=>hostedIndependentDrcSummary(zipSync({...anchorBundle,"anchors/anchor-audit.json":new TextEncoder().encode(JSON.stringify(promoted))}),request,false,false,true),/配置原点検証結果/);
     const anchorReport=JSON.parse(strFromU8(anchorBundle["anchors/anchor-audit.json"]));
     assert.equal(strFromU8(anchorBundle["source-request.json"]),request.toString());
     assert.equal(anchorReport.boardSha256,createHash("sha256").update(anchorBundle["review/reference.kicad_pcb"]).digest("hex"));
