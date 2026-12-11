@@ -1201,11 +1201,13 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             # Synthetic hosted anchor transport; actual KiCad output is covered in manufacturing CI.
             anchor_state = {"mode":"valid","posts":0,"workspace":via_workspace,"pads":4,"vias":2}
             def hosted_anchors(route):
-                combined = route.request.url.endswith("/api/independent-review-combined")
+                copper = route.request.url.endswith("/api/independent-review-copper-outline")
+                combined = copper or route.request.url.endswith("/api/independent-review-combined")
                 if route.request.method == "GET":
-                    return route.fulfill(json=dict(service="pcbwb-independent-review-combined-v1" if combined else "pcbwb-independent-review-anchors-v1",
+                    return route.fulfill(json=dict(service="pcbwb-independent-review-copper-outline-v1" if copper else "pcbwb-independent-review-combined-v1" if combined else "pcbwb-independent-review-anchors-v1",
                         orderReady=False,independentDrc=True,assemblyAnchorAudit=True,assemblyVerified=False,
-                        apertureParity=True,conditionalViaDrillParity=anchor_state["mode"] != "unsupported"))
+                        apertureParity=True,conditionalViaDrillParity=anchor_state["mode"] != "unsupported",
+                        copperOutlineParity=anchor_state["mode"] != "no-copper"))
                 raw = route.request.post_data_buffer
                 assert json.loads(raw) == {"workspace":anchor_state["workspace"]}
                 anchor_state["posts"] += 1
@@ -1261,6 +1263,22 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                             platedViaHoles=vias + (1 if anchor_state["mode"] == "count" else 0),
                             resolutionMm=0.001,coordinateSystem="absolute metric; serialized board X, inverted Y",
                             platingQualified=False,orderReady=False)
+                    if copper:
+                        opening["scope"] = "two-layer-copper-outline-aperture-conditional-drill-parity-only"
+                        opening["copperOutlineParity"] = True
+                        for key,name,count in (("F.Cu","review.gtl",pads),("B.Cu","review.gbl",0)):
+                            plots[name] = ("synthetic "+key).encode()
+                            layers[key] = dict(file=name,sha256=digest(plots[name]),tracks=2,padFlashes=count,viaFlashes=vias)
+                        plots["review.gm1"] = b"synthetic outline"
+                        layers["Edge.Cuts"] = dict(file="review.gm1",sha256=digest(plots["review.gm1"]),segments=4,widthMm="20.0",heightMm="15.0")
+                        if anchor_state["mode"] == "copper-count":
+                            layers["F.Cu"]["viaFlashes"] += 1
+                        if anchor_state["mode"] == "outline":
+                            layers["Edge.Cuts"]["segments"] = 3
+                        if anchor_state["mode"] == "copper-hash":
+                            plots["review.gtl"] = b"tampered copper"
+                        if anchor_state["mode"] == "missing-copper":
+                            del plots["review.gbl"]
                     if anchor_state["mode"] == "plot":
                         plots["review.gts"] = b"tampered"
                     if anchor_state["mode"] == "binding":
@@ -1326,6 +1344,33 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert anchor_state["posts"] == posts + 4 + bool(vias)
                 assert saved() == workspace
             page.unroute("**/api/independent-review-combined",hosted_anchors)
+            page.route("**/api/independent-review-copper-outline",hosted_anchors)
+            for workspace,pads,vias in ((via_workspace,4,2),(selected,15,0)):
+                page.locator("#import").set_input_files(dict(name="copper-workspace.json",mimeType="application/json",buffer=json.dumps(workspace).encode()))
+                expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
+                button = page.locator("#independent-review-copper-outline-hosted")
+                if not button.is_visible():
+                    page.locator("#saved-drc-panel > summary").click()
+                anchor_state.update(workspace=workspace,pads=pads,vias=vias,mode="no-copper")
+                posts = anchor_state["posts"]
+                button.click()
+                expect(status).to_contain_text("未対応の参考出力サービス")
+                assert anchor_state["posts"] == posts
+                anchor_state["mode"] = "valid"
+                with page.expect_download() as copper_download:
+                    button.click()
+                assert copper_download.value.suggested_filename == "PCBWB-INDEPENDENT-COPPER-OUTLINE-DO-NOT-ORDER.zip"
+                with zipfile.ZipFile(copper_download.value.path()) as archive:
+                    assert {"apertures/review.gtl","apertures/review.gbl","apertures/review.gm1"} <= set(archive.namelist())
+                    assert ("apertures/review.drl" in archive.namelist()) == bool(vias)
+                expect(status).to_contain_text("外形 20.0 × 15.0 mm")
+                for mode,message in (("copper-count","銅箔・外形検証結果"),("outline","銅箔・外形検証結果"),("copper-hash","開口検証結果"),("missing-copper","検査ファイルが不足")):
+                    anchor_state["mode"] = mode
+                    button.click()
+                    expect(status).to_contain_text(message)
+                    assert saved() == workspace
+                assert anchor_state["posts"] == posts + 5
+            page.unroute("**/api/independent-review-copper-outline",hosted_anchors)
             page.locator("#import").set_input_files(dict(name="mixed-registered.json", mimeType="application/json", buffer=json.dumps(mixed).encode()))
             expect(page.locator("#status")).to_contain_text("JSONを読み込みました")
             assert saved() == mixed
