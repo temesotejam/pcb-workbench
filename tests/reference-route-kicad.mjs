@@ -175,7 +175,86 @@ for layer in good:
     reject({**good,layer:bad})
     reject({**good,layer:good[layer].replace(b"FilePolarity,Positive",b"FilePolarity,Negative")})
 `,join(review,"reference.kicad_pcb"),out],{timeout:30000});
-    console.log(JSON.stringify({independentSilkscreen:report,tag}));
+    execFileSync("python3",["-c",`
+import hashlib,io,json,re,sys,zipfile
+from pathlib import Path
+from scripts.manufacturing_server import independent_project_bundle, Rejected
+review,plots=map(Path,sys.argv[1:3])
+holes=int(sys.argv[3])
+def bundle():
+    return independent_project_bundle(review,b"source",apertures=plots,via_drills=bool(holes),copper_outline=True,silkscreen=True)
+def reject():
+    try:
+        bundle()
+    except Rejected:
+        return
+    raise AssertionError("Invalid legend bundle accepted")
+with zipfile.ZipFile(io.BytesIO(bundle())) as z:
+    for name in ("review.gto","review.gbo"):
+        assert z.read("apertures/"+name)==(plots/name).read_bytes()
+m=plots/"manifest.json"
+raw=m.read_bytes()
+for key in ("F.SilkS","B.SilkS"):
+    report=json.loads(raw)
+    p=plots/report["layers"][key]["file"]
+    original=p.read_bytes()
+    bad,n=re.subn(rb"X(-?[0-9]+)(Y-?[0-9]+D01[*])",lambda match:b"X"+str(int(match[1])+1000).encode()+match[2],original,count=1)
+    assert n==1 and bad!=original
+    try:
+        p.write_bytes(bad)
+        report["layers"][key]["sha256"]=hashlib.sha256(bad).hexdigest()
+        m.write_text(json.dumps(report))
+        reject()
+    finally:
+        p.write_bytes(original)
+        m.write_bytes(raw)
+    try:
+        p.unlink()
+        reject()
+    finally:
+        p.write_bytes(original)
+for key,value in (("silkQualified",True),("silkscreenParity",False)):
+    report=json.loads(raw)
+    report[key]=value
+    try:
+        m.write_text(json.dumps(report))
+        reject()
+    finally:
+        m.write_bytes(raw)
+report=json.loads(raw)
+report["layers"]["F.SilkS"]["strokes"]=2
+try:
+    m.write_text(json.dumps(report))
+    reject()
+finally:
+    m.write_bytes(raw)
+`,review,out,String(holes)],{timeout:30000});
+    const request=Buffer.from(JSON.stringify({workspace:silk}));
+    const bytes=execFileSync("python3",["-c",
+      "import sys; from scripts.manufacturing_server import independent_review_silkscreen; sys.stdout.buffer.write(independent_review_silkscreen(sys.stdin.buffer.read()))"],
+      {input:request,timeout:300000,maxBuffer:32*1024*1024});
+    const zip=unzipSync(bytes);
+    const hosted=JSON.parse(strFromU8(zip["apertures/manifest.json"]));
+    const anchor=JSON.parse(strFromU8(zip["anchors/anchor-audit.json"]));
+    assert.equal(hosted.scope,report.scope);
+    assert.equal(hosted.silkscreenParity,true);
+    assert.equal(hosted.silkQualified,false);
+    assert.equal(hosted.orderReady,false);
+    assert.equal(anchor.assemblyVerified,false);
+    assert.equal(hosted.boardSha256,anchor.boardSha256);
+    assert.equal(hosted.reviewManifestSha256,anchor.reviewManifestSha256);
+    assert.equal(hosted.boardSha256,createHash("sha256").update(zip["review/reference.kicad_pcb"]).digest("hex"));
+    assert.equal(hosted.reviewManifestSha256,createHash("sha256").update(zip["review/manifest.json"]).digest("hex"));
+    assert.equal(strFromU8(zip["source-request.json"]),request.toString());
+    assert.deepEqual(Object.keys(hosted.layers).sort(),Object.keys(report.layers).sort());
+    assert.equal("apertures/review.drl" in zip,holes>0);
+    for(const layer of Object.values(hosted.layers))
+      assert.equal(createHash("sha256").update(zip["apertures/"+layer.file]).digest("hex"),layer.sha256);
+    for(const key of ["F.SilkS","B.SilkS"]) {
+      assert.equal(hosted.layers[key].strokes,1);
+      assert.equal(hosted.layers[key].silkQualified,false);
+    }
+    console.log(JSON.stringify({independentSilkscreen:report,hostedSilkscreen:hosted,tag}));
   };
   const verifyHostedCopper=async(request,pads,holes,parts)=>{
     const bytes=execFileSync("python3",["-c",
