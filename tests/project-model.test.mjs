@@ -1584,3 +1584,6 @@ test("atomic net copper removal preserves logical nets and other routes in both 
     assert.deepEqual(projectHistory(projectHistory(history,"undo"),"redo").current,removed);
   }
 });
+
+// Browser assembly input model regressions (no external dependencies).
+import "./assembly-evidence-model.test.mjs";
