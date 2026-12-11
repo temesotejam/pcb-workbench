@@ -1,3 +1,9 @@
+### Independent two-layer legend parity (2026-12-11 JST)
+
+- PR #274 head 47e6882 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48794760922), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48794760909), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48794761222); squash merged f8185d3.
+- Candidate: opt-in `python3 -m scripts.independent_aperture_plots REVIEW NEW_OUTPUT --copper-outline --silkscreen [--via-drills]` adds both legend Gerbers to the same complete independent review board. Reuses existing exact native stroke auditor, checks side/polarity, exact stroke position/width/multiplicity and no extra flashes. Eight plotted layers bound to source board and review manifest; explicit review-only flags. Legacy CLI, hosted endpoints and browser unchanged; silk print/process qualification and assembly qualification absent.
+- Added actual KiCad CI tests for both generic coupons at 0/180 rotations with top and bottom strokes, missing/swapped layers, shifted geometry and polarity rejection. Local git DNS unavailable, Bun/KiCad absent; new CI pending. Next: verify CI, fix failures before merge, integrate legend parity into hosted packager and browser with explicit scope/inventory; expand part and board coverage. No new dependency, user-design changes, orders or approval promotion.
+
 ### Browser independent copper and outline combined review (2026-12-11 JST)
 
 - PR #273 head e47f23c passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48784600032), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48784600093) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48784600064); squash merged a28d36d.
