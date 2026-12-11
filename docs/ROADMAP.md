@@ -1,3 +1,9 @@
+### Browser independent eight-layer review (2026-12-12 JST)
+
+- PR #276 head 7131ea3 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48816207169), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48816206881) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48816206973); squash merged aedccf6.
+- Candidate: separate authenticated same-origin editor action for the eight-layer hosted endpoint. Existing bounded ZIP consumer checks both legend files, hashes, explicit scope, side, stroke count against saved design (including empty legends), and false silk/order qualification flags; previous endpoints retained. Actual geometry audit remains server-side. Review only.
+- 24 isolated assertions on actual consumer passed (mock ZIP, digest, decoder; via-free/via-bearing x empty/nonempty legends, count/side/qualification/hash failures); edited JS function and integration test syntax parsed. Added real KiCad ZIP consumer and synthetic Chromium transport regressions for both generic coupons. Full CI pending. Next: confirm all CI before merge, expand supported part/topology scope and validate assembly datum/rotation evidence rather than adding duplicate endpoints. No new dependency, user-design changes or orders.
+
 ### Hosted independent eight-layer review (2026-12-12 JST)
 
 - PR #275 head a51c6b5 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/48804539236), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48804539292), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48804539295); squash merged d9e6ba5.
