@@ -126,6 +126,35 @@ class IndependentAssemblyCandidateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'footprint snapshot'):
             export_evidence_catalog(self.anchor, self.bom, self.placement, self.filled())
 
+    def test_merge_catalog_preserves_other_parts_and_is_idempotent(self):
+        anchor = {**self.anchor, 'footprintsSha256': 'f'*64}
+        evidence = self.filled()
+        fresh = export_evidence_catalog(anchor, self.bom, self.placement, evidence)
+        old_entry = {**fresh['entries'][0], 'lcsc': 'C1', 'manufacturerPart': 'other'}
+        existing = {**fresh, 'entries': [old_entry]}
+        before = copy.deepcopy((existing, evidence, anchor))
+        merged = export_evidence_catalog(anchor, self.bom, self.placement, evidence, existing)
+        self.assertEqual(merged['entries'], [old_entry, fresh['entries'][0]])
+        self.assertEqual(export_evidence_catalog(anchor, self.bom, self.placement, evidence, merged), merged)
+        self.assertEqual(evidence_template(anchor, self.bom, self.placement, merged), evidence)
+        self.assertEqual((existing, evidence, anchor), before)
+
+    def test_merge_catalog_rejects_conflicts_and_invalid_unrelated_entries(self):
+        anchor = {**self.anchor, 'footprintsSha256': 'f'*64}
+        evidence = self.filled()
+        fresh = export_evidence_catalog(anchor, self.bom, self.placement, evidence)
+        entry = fresh['entries'][0]
+        for field, value in [('offsetXmm', 2), ('angleOffsetDeg', 0), ('datumSource', 'Other source')]:
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'Conflicting evidence'):
+                export_evidence_catalog(anchor, self.bom, self.placement, evidence,
+                                        {**fresh, 'entries': [{**entry, field: value}]})
+        for bad in ({**fresh, 'footprintsSha256': '0'*64},
+                    {**fresh, 'entries': [entry, entry]},
+                    {**fresh, 'entries': [{**entry, 'lcsc': 'C1', 'offsetXmm': True}]},
+                    {**fresh, 'entries': [{**entry, 'lcsc': 'C1', 'datumSource': ''}]}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                export_evidence_catalog(anchor, self.bom, self.placement, evidence, bad)
+
     def test_stale_or_wrong_format(self):
         for field in ('reviewManifestSha256', 'boardSha256', 'revisionSha256', 'format'):
             with self.subTest(field=field), self.assertRaises(ValueError):
