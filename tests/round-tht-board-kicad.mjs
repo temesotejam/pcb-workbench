@@ -27,6 +27,17 @@ for(const [index,input] of [doc,mixed].entries()){
   const before=JSON.stringify(input),report=buildRoundThtReviewBoard(input);
   assert.equal(JSON.stringify(input),before);
   assert.equal(report.orderReady,false);
+  const preview=buildRoundThtReviewBoard(input,{includePreview:true});
+  assert.equal(preview.board,report.board);
+  assert.equal("preview" in report,false);
+  assert.equal(preview.preview.pads.length,4);
+  assert.equal(preview.preview.segments.length,report.segments);
+  assert.equal(preview.preview.pads.filter(p=>p.drill!==undefined).length,report.expectedDrills.length);
+  for(const drill of report.expectedDrills){
+    const p=preview.preview.pads.find(p=>p.ref===drill.ref&&p.pin===drill.pin);
+    assert.ok(Math.abs(p.x-drill.x)<1e-6&&Math.abs(p.y-drill.y)<1e-6);
+    assert.equal(p.drill,drill.drill);
+  }
   assert.equal(report.expectedDrills.length,index?2:4);
   assert.equal(report.segments,index?1:2);
   assert.equal(report.board,buildRoundThtReviewBoard(input).board);
