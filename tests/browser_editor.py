@@ -1342,6 +1342,76 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(evidence_page.locator("#rows fieldset")).to_have_count(2)
                 expect(evidence_page.locator("#rows input").first).to_have_value("")
                 expect(evidence_page.locator("#save-draft")).to_be_enabled()
+                with zipfile.ZipFile(anchor_download.value.path()) as archive:
+                    original_manifest = archive.read("review/manifest.json").decode()
+                    original_anchor = json.loads(archive.read("anchors/anchor-audit.json"))
+                correction_state = {"mode":"valid","posts":0}
+                def hosted_correction(route):
+                    if route.request.method == "GET":
+                        return route.fulfill(json=dict(service="pcbwb-independent-assembly-correction-v1",
+                            orderReady=False,independentDrc=True,assemblyVerified=correction_state["mode"]=="unsupported"))
+                    raw = route.request.post_data_buffer
+                    request = json.loads(raw)
+                    assert request["workspace"] == via_workspace
+                    assert request["reviewManifest"] == original_manifest
+                    correction_state["posts"] += 1
+                    corrections = request["corrections"]
+                    rows = []
+                    for e in corrections["placements"]:
+                        a = next(p for p in original_anchor["placements"] if p["ref"] == e["ref"])
+                        assert (e["offsetXmm"],e["offsetYmm"],e["angleOffsetDeg"]) == (1,2,-90)
+                        dx,dy = ((1,2),(-2,1),(-1,-2),(2,-1))[a["modelRotationDeg"]//90]
+                        rows.append(dict(ref=e["ref"],lcsc=e["lcsc"],side="Top",correction=e,
+                            candidateXmm=a["kiCadXmm"]+dx,candidateYmm=a["kiCadYmm"]+dy,
+                            candidateRotationDeg=(a["modelRotationDeg"]-90)%360))
+                    fresh = dict(original_anchor,reviewManifestSha256="5"*64)
+                    report = dict(format="pcbwb-independent-assembly-correction-review",version=1,
+                        coordinateFrame="KiCad POS absolute X right Y up; Gerber origin not checked",
+                        **{k:original_anchor[k] for k in ("boardSha256","revisionSha256","workspaceSha256","catalogSha256","footprintsSha256")},
+                        requestSha256=hashlib.sha256(raw).hexdigest(),inputReviewManifestSha256=original_anchor["reviewManifestSha256"],
+                        reviewManifestSha256=fresh["reviewManifestSha256"],freshIndependentDrc=True,sideSpecificAngleOffset=True,
+                        bomSha256=original_anchor["reviewPartsSha256"],placementSha256=original_anchor["placementSha256"],
+                        anchorAudit=fresh,placements=rows,sourceAuthenticated=False,centroidVerified=False,rotationVerified=False,
+                        assemblyVerified=False,orderReady=correction_state["mode"]=="promotion")
+                    if correction_state["mode"] == "coordinate":
+                        rows[0]["candidateXmm"] += 1
+                    if correction_state["mode"] == "request":
+                        report["requestSha256"] = "0"*64
+                    return route.fulfill(json=report)
+                evidence_page.route("**/api/independent-assembly-correction",hosted_correction)
+                run_review = evidence_page.locator("#run-review")
+                save_review = evidence_page.locator("#save-review")
+                expect(run_review).to_be_enabled()
+                run_review.click()
+                expect(evidence_page.locator("#status")).to_contain_text("再検証不可")
+                assert correction_state["posts"] == 0
+                for key,value in (("offsetXmm","1"),("offsetYmm","2"),("angleOffsetDeg","-90"),
+                                  ("datumSource","Synthetic datum"),("orientationSource","Synthetic angle")):
+                    for inp in evidence_page.locator('#rows input[data-field="'+key+'"]').all():
+                        inp.fill(value)
+                correction_state["mode"] = "unsupported"
+                run_review.click()
+                expect(evidence_page.locator("#status")).to_contain_text("未対応")
+                assert correction_state["posts"] == 0
+                for mode in ("promotion","coordinate","request"):
+                    correction_state["mode"] = mode
+                    run_review.click()
+                    expect(evidence_page.locator("#status")).to_contain_text("再検証不可")
+                    expect(save_review).to_be_disabled()
+                    expect(evidence_page.locator("#review-rows tr")).to_have_count(0)
+                correction_state["mode"] = "valid"
+                run_review.click()
+                expect(evidence_page.locator("#status")).to_contain_text("独立再検証済み")
+                expect(evidence_page.locator("#review-rows tr")).to_have_count(2)
+                with evidence_page.expect_download() as result_download:
+                    save_review.click()
+                assert result_download.value.suggested_filename == "PCBWB-INDEPENDENT-ASSEMBLY-CORRECTION-DO-NOT-ORDER.json"
+                with open(result_download.value.path()) as stream:
+                    assert json.load(stream)["orderReady"] is False
+                assert correction_state["posts"] == 4
+                evidence_page.locator('#rows input[data-field="offsetXmm"]').first.fill("3")
+                expect(save_review).to_be_disabled()
+                expect(evidence_page.locator("#review-rows tr")).to_have_count(0)
                 evidence_page.locator("#template").set_input_files(dict(name="bad.zip",mimeType="application/zip",buffer=b"bad zip"))
                 evidence_page.locator("#load").click()
                 expect(evidence_page.locator("#status")).to_contain_text("読み込み不可")
