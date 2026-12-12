@@ -45,6 +45,16 @@ try{
     assert.ok(auditIndependentKicadModule(missing,c).issues.length);
     console.log(JSON.stringify({lcsc:reference.lcsc,parity:report.parity,kicadVersion:report.kicadVersion}));
   }
+  // Published exact-source reference is also exercised through real KiCad.
+  const mosfet=JSON.parse(readFileSync("site/reference-c65189.json","utf8"));
+  const mosfetCandidate=createIndependentFootprintCandidate(mosfet);
+  assert.deepEqual(mosfetCandidate.pads.map(p=>[p.pin,p.x,p.y,p.width,p.height]),[
+    ["1",-.95,-1,.6,.7],["2",.95,-1,.6,.7],["3",0,1,.6,.7]]);
+  const mosfetOutput=join(dir,"mosfet-reference-library");
+  const mosfetLibrary=buildReviewLibrary([mosfet],mosfetOutput);
+  assert.equal(mosfetLibrary.orderReady,false);
+  assert.deepEqual(auditReviewLibrary([mosfet],mosfetOutput).parts.map(p=>p.matchedPads),[3]);
+  assert.equal(mosfetCandidate.sourceAuthenticated,false);
   const output=join(dir,"library-bundle");
   const source=join(dir,"references.json");
   writeFileSync(source,JSON.stringify([ref,eight]));
