@@ -1,5 +1,6 @@
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
-import {duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute} from "./round-tht-edit.js";
+import {duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "./round-tht-edit.js";
+import {snapRoutePoint} from "./route-geometry.js";
 
 const $=id=>document.getElementById(id);
 const NS="http://www.w3.org/2000/svg",LIMIT=2000000;
@@ -45,11 +46,24 @@ const base={format:"pcbwb-detached-round-tht-board",version:1,board:{width:30,he
   components:[component("J1",tht,-6,0),component("J2",tht,6,0)],
   nets:[{name:"N1",pins:[pin("J1","1"),pin("J2","1")]},{name:"N2",pins:[pin("J1","2"),pin("J2","2")]}],
   routes:[route("T1","N1",pin("J1","1"),pin("J2","1")),route("T2","N2",pin("J1","2"),pin("J2","2"),"bottom")]};
-let accepted=null,epoch=0,placementArmed=false,pinPick="";
+let accepted=null,epoch=0,placementArmed=false,pinPick="",waypointArmed=false;
+function armWaypoint(armed=false){
+  waypointArmed=armed;
+  $("route-waypoint-add").setAttribute("aria-pressed",String(armed));
+  $("preview").style.cursor=armed||placementArmed||pinPick?"crosshair":"";
+}
+function syncWaypointControls(){
+  const r=accepted?.doc.routes.find(r=>r.id===$("route-select").value);
+  $("route-waypoint-add").disabled=!r||r.waypoints.length>=128;
+  $("route-waypoint-remove").disabled=!r||!r.waypoints.length;
+  $("route-waypoint-count").textContent=String(r?.waypoints.length??0);
+  armWaypoint();
+}
 function armPinPick(which=""){
+  if(which)armWaypoint();
   pinPick=which;
   for(const side of ["a","b"])$("net-pick-"+side).setAttribute("aria-pressed",String(side===which));
-  $("preview").style.cursor=which||placementArmed?"crosshair":"";
+  $("preview").style.cursor=which||placementArmed||waypointArmed?"crosshair":"";
 }
 function syncNetControls(){
   for(const side of ["a","b"]){
@@ -75,10 +89,11 @@ function syncNetControls(){
   }
   if(Array.from(routeSelect.options).some(o=>o.value===previous))routeSelect.value=previous;
   for(const id of ["route-select","route-layer","route-width","route-add","route-remove"])$(id).disabled=!accepted;
+  syncWaypointControls();
 }
 function editNets(change,message,statusId="net-status"){
   if(!accepted)return;
-  armPinPick();armPlacement(false);
+  armPinPick();armPlacement(false);armWaypoint();
   try{
     const doc=change(accepted.doc),report=checkedReport(doc),raw=JSON.stringify(doc,null,2);
     if(raw.length>LIMIT)throw Error("入力上限200万文字");
@@ -92,10 +107,10 @@ function selectedPin(side){
   return JSON.parse(value);
 }
 function armPlacement(armed){
-  if(armed)armPinPick();
+  if(armed){armPinPick();armWaypoint();}
   placementArmed=armed;
   $("placement-move").setAttribute("aria-pressed",String(armed));
-  $("preview").style.cursor=armed||pinPick?"crosshair":"";
+  $("preview").style.cursor=armed||pinPick||waypointArmed?"crosshair":"";
 }
 function syncPlacement(preferred=""){
   const select=$("placement-ref");
@@ -134,6 +149,10 @@ function draw(){
   }
   if(layer==="all")for(const l of report.preview.ratlines){
     svg("line",{x1:l.from.x,y1:-l.from.y,x2:l.to.x,y2:-l.to.y,stroke:"#f0e6ae","stroke-width":.12,"stroke-dasharray":".45 .3","pointer-events":"none","data-ratline":l.net});
+  }
+  const selected=doc.routes.find(r=>r.id===$("route-select").value);
+  if(selected&&(layer==="all"||layer===selected.layer))for(const [i,p] of selected.waypoints.entries()){
+    svg("circle",{cx:p.x,cy:-p.y,r:.24,fill:"#fff",stroke:"#19232e","stroke-width":.08,"pointer-events":"none","data-waypoint":i});
   }
   for(const p of report.preview.pads){
     const plated=p.drill!==undefined;
@@ -186,7 +205,7 @@ function placeComponent(change){
 // Component creation/removal is committed only after complete detached geometry validation.
 function editComponents(change,preferred,message){
   if(!accepted)return;
-  armPlacement(false);
+  armPlacement(false);armWaypoint();
   try{
     const doc=change(accepted.doc),report=checkedReport(doc),raw=JSON.stringify(doc,null,2);
     if(raw.length>LIMIT)throw Error("入力上限200万文字");
@@ -216,7 +235,7 @@ $("file").addEventListener("change",async()=>{
   finally{$("file").value="";}
 });
 $("validate").onclick=()=>{epoch++;validate();};
-$("layer").onchange=draw;
+$("layer").onchange=()=>{armWaypoint();draw();};
 $("placement-ref").onchange=()=>{armPlacement(false);$("placement-status").textContent=placementHint;$("component-cascade").checked=false;$("component-status").textContent="";draw();};
 $("component-add").onclick=()=>{
   const ref=$("component-new-ref").value.trim();
@@ -242,9 +261,28 @@ for(const side of ["a","b"])$("net-pick-"+side).onclick=()=>{
 $("net-connect").onclick=()=>editNets(doc=>connectReviewPins(doc,selectedPin("a"),selectedPin("b"),$("net-name").value.trim()),"論理ネットを更新しました。銅箔は追加していません");
 $("net-disconnect").onclick=()=>editNets(doc=>disconnectReviewPin(doc,selectedPin("a"),$("net-cascade").checked),"端子Aの論理接続を解除しました");
 $("route-add").onclick=()=>editNets(doc=>addReviewRoute(doc,selectedPin("a"),selectedPin("b"),$("route-layer").value,$("route-width").value.trim()===""?NaN:Number($("route-width").value)),"直線配線を追加しました","route-status");
+$("route-select").onchange=()=>{syncWaypointControls();draw();};
+$("route-waypoint-add").onclick=()=>{
+  if(!accepted)return;
+  const wasArmed=waypointArmed;
+  armPinPick();armPlacement(false);armWaypoint(!wasArmed);
+  $("route-status").textContent=waypointArmed?"基板上をクリックして終点の手前に中継点を追加（0.25 mm刻み）。":"中継点追加を中止しました。";
+};
+$("route-waypoint-remove").onclick=()=>editNets(doc=>removeLastReviewWaypoint(doc,$("route-select").value),"最後の中継点を削除しました","route-status");
 $("route-remove").onclick=()=>editNets(doc=>removeReviewRoute(doc,$("route-select").value),"配線を削除しました。論理ネットは保持しています","route-status");
 $("preview").addEventListener("click",event=>{
   if(!accepted)return;
+  if(waypointArmed){
+    const id=$("route-select").value;
+    editNets(doc=>{
+      const matrix=$("preview").getScreenCTM();
+      if(!matrix)throw Error("表示座標を取得できません");
+      const p=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+      if(Math.abs(p.x)>doc.board.width/2||Math.abs(p.y)>doc.board.height/2)throw Error("基板外です");
+      return appendReviewWaypoint(doc,id,snapRoutePoint(p));
+    },"中継点を追加しました","route-status");
+    return;
+  }
   if(pinPick){
     const target=event.target.closest("[data-pad],[data-drill]");
     const id=target?.getAttribute("data-pad")??target?.getAttribute("data-drill");
@@ -268,6 +306,7 @@ $("preview").addEventListener("click",event=>{
   });
 });
 document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&waypointArmed){armWaypoint();$("route-status").textContent="中継点追加を中止しました。";}
   if(event.key==="Escape"&&pinPick){armPinPick();$("net-status").textContent="端子選択を中止しました。";}
   if(event.key==="Escape"&&placementArmed){armPlacement(false);$("placement-status").textContent=placementHint;}
 });

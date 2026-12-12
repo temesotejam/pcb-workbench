@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute} from "../site/round-tht-edit.js";
+import {duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "../site/round-tht-edit.js";
 const fixture={
   "components": [
     {
@@ -153,4 +153,25 @@ test("straight route creation and deletion preserve logical ownership",()=>{
  assert.throws(()=>addReviewRoute(next,b,a,"bottom",.3));
  assert.throws(()=>removeReviewRoute(doc,"missing"));
  assert.equal(JSON.stringify(doc),before);
+});
+
+test("waypoint edits are ordered, bounded and immutable",()=>{
+ const d=JSON.parse(JSON.stringify(fixture));
+ d.routes[0].waypoints=[];d.routes[1].waypoints=[];
+ const before=JSON.stringify(d);
+ const a=appendReviewWaypoint(d,"T1",{x:1.25,y:-2});
+ const b=appendReviewWaypoint(a,"T1",{x:2,y:3});
+ assert.deepEqual(b.routes[0].waypoints,[{x:1.25,y:-2},{x:2,y:3}]);
+ assert.deepEqual(b.routes[1],d.routes[1]);assert.deepEqual(b.nets,d.nets);
+ assert.deepEqual(removeLastReviewWaypoint(b,"T1"),a);
+ assert.deepEqual(removeLastReviewWaypoint(a,"T1"),d);
+ assert.throws(()=>appendReviewWaypoint(d,"missing",{x:0,y:0}));
+ assert.throws(()=>appendReviewWaypoint(d,"T1",{x:NaN,y:0}));
+ assert.throws(()=>appendReviewWaypoint(d,"T1",null));
+ assert.throws(()=>appendReviewWaypoint(d,"T1",{x:0,y:0,via:{drill:1}}));
+ assert.throws(()=>removeLastReviewWaypoint(d,"T1"));
+ assert.throws(()=>removeLastReviewWaypoint(d,"missing"));
+ const full=JSON.parse(before);full.routes[0].waypoints=Array.from({length:128},(_,i)=>({x:i,y:0}));
+ assert.throws(()=>appendReviewWaypoint(full,"T1",{x:0,y:0}));
+ assert.equal(JSON.stringify(d),before);
 });

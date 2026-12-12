@@ -74,3 +74,22 @@ export function removeReviewRoute(doc,id){
   next.routes=next.routes.filter(r=>r.id!==id);
   return next;
 }
+
+ // Append or remove the last intermediate point without changing net, endpoints or layer.
+ // Full board validation (including trace width and zero-length segments) remains mandatory.
+export function appendReviewWaypoint(doc,id,point){
+  const route=doc.routes.find(r=>r.id===id);
+  if(!route)throw Error("配線を選択してください");
+  if(!point||Object.keys(point).sort().join(",")!=="x,y"||!Number.isFinite(point.x)||!Number.isFinite(point.y))throw Error("中継点座標が不正です");
+  if(route.waypoints.length>=128)throw Error("中継点数の上限です");
+  const next=JSON.parse(JSON.stringify(doc));
+  next.routes.find(r=>r.id===id).waypoints.push({x:point.x,y:point.y});
+  return next;
+}
+export function removeLastReviewWaypoint(doc,id){
+  const route=doc.routes.find(r=>r.id===id);
+  if(!route||!route.waypoints.length)throw Error("削除できる中継点がありません");
+  const next=JSON.parse(JSON.stringify(doc));
+  next.routes.find(r=>r.id===id).waypoints.pop();
+  return next;
+}
