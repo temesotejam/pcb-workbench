@@ -3,6 +3,7 @@ import {zipSync,strToU8,unzipSync} from "fflate";
 import {independentReviewProjectInput,localLibraryTable} from "../site/independent-review-project.js";
 import {createIndependentFootprintCandidate} from "../site/independent-footprint.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
+import {validateTemplate} from "../site/assembly-evidence-model.js";
 
 export async function browserIndependentReviewZip(base,doc,footprints,importer){
   const {board,references,covered,uncovered}=independentReviewProjectInput(base,doc,footprints,importer);
@@ -31,9 +32,52 @@ export async function browserIndependentReviewZip(base,doc,footprints,importer){
   return {bytes:zipSync(bytes,{level:6}),manifest};
 }
 
+
+// Parse the exact review-only BOM schema, including CSV-quoted fields. No
+// source or manufacturing authentication is implied by these internal checks.
+function evidenceParts(csv,template){
+  const header=["Status","Revision SHA-256","Reference","LCSC","Manufacturer part","Value","Package","Quantity"];
+  const rows=[], field=/"((?:[^"]|"")*)"|([^",\r\n]*)/y;
+  let i=0;
+  const invalid=()=>{throw Error("実装補正テンプレートと部品表が一致しません")};
+  while(i<csv.length){
+    const row=[];
+    for(let j=0;j<header.length;j++){
+      field.lastIndex=i;
+      const match=field.exec(csv);
+      if(!match)invalid();
+      i=field.lastIndex;
+      row.push(match[1]===undefined?match[2]:match[1].replace(/""/g,'"'));
+      if(j<header.length-1){if(csv[i]!==",")invalid();i++}
+    }
+    rows.push(row);
+    if(rows.length>101)invalid();
+    if(i===csv.length)break;
+    if(csv.startsWith("\r\n",i))i+=2;
+    else if(csv[i]==="\n")i++;
+    else invalid();
+  }
+  if(rows.length!==template.placements.length+1||rows[0]?.some((v,j)=>v!==header[j]))invalid();
+  const byRef=new Map(template.placements.map(p=>[p.ref,p]));
+  for(const [status,revision,ref,lcsc,mpn,,pkg,quantity] of rows.slice(1)){
+    const p=byRef.get(ref);
+    if(!p||status!=="REVIEW_ONLY_DO_NOT_ORDER"||revision!==template.revisionSha256||
+      lcsc!==p.lcsc||mpn!==p.manufacturerPart||pkg!==p.package||quantity!=="1")invalid();
+    byRef.delete(ref);
+  }
+  if(byRef.size)invalid();
+}
+export async function importHostedAssemblyEvidence(bytes){
+  if(!(bytes instanceof Uint8Array)||bytes.length<1||bytes.length>32*1024*1024)
+    throw Error("参考ZIPは32 MiB以下のファイルを選択してください");
+  const {evidence}=await hostedIndependentDrcSummary(bytes,null,false,false,true,false,false,true);
+  return evidence;
+}
+
 // Read only the two bounded JSON records and exact request from the hosted ZIP.
 // The caller already checks the response bundle hash; this checks the inner binding.
-export async function hostedIndependentDrcSummary(bytes,source,withApertures=false,withViaDrills=false,withAnchors=false,withCopperOutline=false,withSilkscreen=false){
+export async function hostedIndependentDrcSummary(bytes,source,withApertures=false,withViaDrills=false,withAnchors=false,withCopperOutline=false,withSilkscreen=false,withEvidence=false){
+  if(withEvidence&&!withAnchors)throw Error("実装補正には配置原点検証が必要です");
   if(withSilkscreen&&!withCopperOutline)throw Error("シルク検証には銅箔・外形検証が必要です");
   if(withCopperOutline&&(!withApertures||!withAnchors))throw Error("銅箔・外形検証には一括検証が必要です");
   if(withViaDrills&&!withApertures)throw Error("ドリル検証には開口検証が必要です");
@@ -54,6 +98,7 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
     limits.set("anchors/anchor-audit.json",4*1024*1024);
     for(const name of ["REVIEW_ONLY-parts.csv","REVIEW_ONLY-placement.csv"])limits.set("anchors/"+name,2*1024*1024);
   }
+  if(withEvidence)limits.set("anchors/assembly-correction-template.json",2*1024*1024);
   const seen=new Set();
   let total=0;
   const files=unzipSync(bytes,{filter:entry=>{
@@ -68,7 +113,7 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
     throw Error("参考ZIPの検査ファイルが不足または不正です");
   if(Object.values(files).reduce((n,v)=>n+v.length,0)>32*1024*1024)throw Error("参考ZIPの検査ファイル合計サイズが上限を超えています");
   const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
-  if(await sha(files["source-request.json"])!==await sha(source))throw Error("参考ZIPの内部入力が一致しません");
+  if(!(withEvidence&&source===null)&&await sha(files["source-request.json"])!==await sha(source))throw Error("参考ZIPの内部入力が一致しません");
   const parse=name=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(files[name]));
   const m=parse("review/manifest.json"),d=parse("review/drc.json");
   if(m?.format!=="pcbwb-independent-review-project"||m.version!==1||m.scope!=="portable-review-only"||
@@ -143,7 +188,7 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
     }
     silkscreen={topStrokes:a.layers["F.SilkS"].strokes,bottomStrokes:a.layers["B.SilkS"].strokes};
   }
-  let anchors;
+  let anchors,evidence;
   if(withAnchors){
     const a=parse("anchors/anchor-audit.json"),components=parse("source-request.json")?.workspace?.project?.components;
     const invalid=()=>{throw Error("参考ZIPの配置原点検証結果が一致しません")};
@@ -176,9 +221,20 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
       checked.add(p.ref);
     }
     anchors={parts:a.reviewPartsCount};
+    if(withEvidence){
+      const template=validateTemplate(parse("anchors/assembly-correction-template.json"));
+      if(["revisionSha256","boardSha256","reviewManifestSha256"].some(k=>template[k]!==a[k])||
+        template.placements.length!==a.placements.length||
+        template.placements.some(p=>!checked.has(p.ref)||byRef.get(p.ref)?.lcsc!==p.lcsc||
+          ["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"].some(k=>p[k]!==null)))
+        throw Error("実装補正テンプレートと配置原点が一致しません");
+      evidenceParts(new TextDecoder("utf-8",{fatal:true}).decode(files["anchors/REVIEW_ONLY-parts.csv"]),template);
+      evidence={template,anchor:a};
+    }
   }
   return {findings:m.findings,errors,warnings,other:m.findings-errors-warnings,unconnected:d.unconnected_items.length,
     ...(withApertures?{apertures}:{}),...(withAnchors?{anchors}:{}),...(withCopperOutline?{copperOutline}:{}),...(withSilkscreen?{silkscreen}:{}),
+    ...(withEvidence?{evidence}:{}),
     details:entries.slice(0,5).map(v=>({type:bounded(v.type),severity:bounded(v.severity),description:bounded(v.description),
       items:Array.isArray(v.items)?v.items.slice(0,4).map(i=>bounded(i?.description)).filter(Boolean):[]}))};
 }

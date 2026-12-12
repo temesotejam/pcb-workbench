@@ -1,3 +1,9 @@
+### Browser hosted assembly evidence ZIP import (2026-12-12 JST)
+
+- PR #281 final head 5147815 passed [build](https://github.com/temesotejam/pcb-workbench/actions/runs/48899032007), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48899032008) and [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48899032016); squash merged 783c5f2.
+- Candidate: evidence editor accepts anchor-containing hosted review ZIP directly (32 MiB compressed input cap, existing bounded selective ZIP extraction). Reuses existing independent anchor/DRC summary and validates template revision, board, manifest, reference, LCSC and blank fields; exact review-only BOM CSV identity checks for manufacturer part and package, with quoted fields. Retains imported anchor for optional catalog prefill. Existing JSON import remains available; failed imports retain prior model. No external authenticity, full Gerber re-audit, correction execution or manufacturing approval implied.
+- 11 isolated BOM-check function assertions passed; extended existing real KiCad two-board/rotation regressions for direct ZIP import, missing template and tampered identity/binding/offsets; added synthetic Chromium direct upload and failure-state regression. Local checkout DNS failed; Bun and KiCad unavailable. New full CI pending. Next: confirm/fix CI before merge, then hosted correction execution and broader generic board/part support. No dependencies, user-design edits, approval changes or orders.
+
 ### Hosted independent assembly evidence template (2026-12-12 JST)
 
 - PR #280 head 36a1b82 passed [build](https://github.com/temesotejam/pcb-workbench/actions/runs/48881251030), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/48881251063) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/48881251106); squash merged a492c38.
