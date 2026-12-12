@@ -323,6 +323,76 @@
           "5": "VCC"
         }
       }
+    },
+    {
+      "lcsc": "C158012",
+      "manufacturer": "JST",
+      "manufacturerPart": "B2B-XH-A(LF)(SN)",
+      "kind": "connector",
+      "value": "XH 2P",
+      "package": "Plugin,P=2.5mm",
+      "tier": "Extended",
+      "description": "JST XH 2-circuit top-entry through-hole header, logical design only",
+      "assembly": "tht",
+      "footprint": "jlcpcb:C158012",
+      "officialUrl": "https://jlcpcb.com/partdetail/C158012",
+      "identityChecked": "2026-12-13",
+      "stock": null,
+      "priceUsd": null,
+      "availabilityChecked": null,
+      "geometryReviewed": false,
+      "datasheetReviewed": false,
+      "designOnly": true,
+      "pinCount": 2,
+      "pinoutEvidence": {
+        "manufacturer": "JST",
+        "manufacturerPart": "B2B-XH-A(LF)(SN)",
+        "lcsc": "C158012",
+        "package": "Plugin,P=2.5mm",
+        "datasheetUrl": "https://www.jst.com/wp-content/uploads/2025/06/eXH.pdf",
+        "orderingUrl": "https://jlcpcb.com/partdetail/JST-B2B_XH_A_LF_SN/C158012",
+        "reference": "JST XH CONNECTOR pp. 2, 5: top-entry mounting view, numbered circuits, no boss, LF/SN label; Pn denotes circuit n, not signal function",
+        "pins": {
+          "1": "P1",
+          "2": "P2"
+        }
+      }
+    },
+    {
+      "lcsc": "C144395",
+      "manufacturer": "JST",
+      "manufacturerPart": "B4B-XH-A(LF)(SN)",
+      "kind": "connector",
+      "value": "XH 4P",
+      "package": "Plugin,P=2.5mm",
+      "tier": "Extended",
+      "description": "JST XH 4-circuit top-entry through-hole header, logical design only",
+      "assembly": "tht",
+      "footprint": "jlcpcb:C144395",
+      "officialUrl": "https://jlcpcb.com/partdetail/C144395",
+      "identityChecked": "2026-12-13",
+      "stock": null,
+      "priceUsd": null,
+      "availabilityChecked": null,
+      "geometryReviewed": false,
+      "datasheetReviewed": false,
+      "designOnly": true,
+      "pinCount": 4,
+      "pinoutEvidence": {
+        "manufacturer": "JST",
+        "manufacturerPart": "B4B-XH-A(LF)(SN)",
+        "lcsc": "C144395",
+        "package": "Plugin,P=2.5mm",
+        "datasheetUrl": "https://www.jst.com/wp-content/uploads/2025/06/eXH.pdf",
+        "orderingUrl": "https://jlcpcb.com/partdetail/JST-B4B_XH_A_LF_SN/C144395",
+        "reference": "JST XH CONNECTOR pp. 2, 5: top-entry mounting view, numbered circuits, no boss, LF/SN label; Pn denotes circuit n, not signal function",
+        "pins": {
+          "1": "P1",
+          "2": "P2",
+          "3": "P3",
+          "4": "P4"
+        }
+      }
     }
   ]
 }
