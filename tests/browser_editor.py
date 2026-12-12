@@ -1219,6 +1219,13 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     "review/reference.kicad_pcb":b"synthetic review board",
                     "anchors/REVIEW_ONLY-parts.csv":b"synthetic parts",
                     "anchors/REVIEW_ONLY-placement.csv":b"synthetic placements"}
+                import csv
+                bom_buffer = io.StringIO(newline="")
+                writer = csv.writer(bom_buffer)
+                writer.writerow(["Status","Revision SHA-256","Reference","LCSC","Manufacturer part","Value","Package","Quantity"])
+                for comp in components:
+                    writer.writerow(["REVIEW_ONLY_DO_NOT_ORDER","4"*64,comp["ref"],comp["lcsc"],'SYNTHETIC, "TEST"',"test","TEST-PACKAGE","1"])
+                files["anchors/REVIEW_ONLY-parts.csv"] = bom_buffer.getvalue().encode()
                 manifest = dict(format="pcbwb-independent-review-project",version=1,scope="portable-review-only",
                     independentDrcExecuted=True,sourceAuthenticated=False,geometryReviewed=False,maskPasteReviewed=False,
                     orderReady=False,findings=0,covered=[dict(ref=c["ref"],lcsc=c["lcsc"]) for c in components],
@@ -1245,6 +1252,12 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 if anchor_state["mode"] == "csv":
                     files["anchors/REVIEW_ONLY-placement.csv"] = b"changed"
                 files["anchors/anchor-audit.json"] = encode(report)
+                files["anchors/assembly-correction-template.json"] = encode(dict(
+                    format="pcbwb-independent-assembly-correction-input",version=1,
+                    **{k:report[k] for k in ("revisionSha256","boardSha256","reviewManifestSha256")},
+                    placements=[dict(ref=comp["ref"],lcsc=comp["lcsc"],manufacturerPart='SYNTHETIC, "TEST"',
+                        package="TEST-PACKAGE",side="Top",offsetXmm=None,offsetYmm=None,angleOffsetDeg=None,
+                        datumSource=None,orientationSource=None) for comp in components]))
                 if combined:
                     pads, vias = anchor_state["pads"], anchor_state["vias"]
                     plots = {"review.gts":b"synthetic top mask","review.gbs":b"synthetic bottom mask","review.gtp":b"synthetic paste"}
@@ -1318,6 +1331,23 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             with page.expect_download() as anchor_download:
                 page.locator("#independent-review-anchors-hosted").click()
             assert anchor_download.value.suggested_filename == "PCBWB-INDEPENDENT-ANCHORS-DO-NOT-ORDER.zip"
+            evidence_page = page.context.new_page()
+            try:
+                evidence_page.goto(page.url.rsplit("/",1)[0]+"/assembly-evidence-editor.html")
+                # Playwright's temporary download path has no extension; specify the actual filename.
+                with open(anchor_download.value.path(),"rb") as stream:
+                    evidence_page.locator("#template").set_input_files(dict(name="review.zip",mimeType="application/zip",buffer=stream.read()))
+                evidence_page.locator("#load").click()
+                expect(evidence_page.locator("#status")).to_contain_text("ZIP内の整合性")
+                expect(evidence_page.locator("#rows fieldset")).to_have_count(2)
+                expect(evidence_page.locator("#rows input").first).to_have_value("")
+                expect(evidence_page.locator("#save-draft")).to_be_enabled()
+                evidence_page.locator("#template").set_input_files(dict(name="bad.zip",mimeType="application/zip",buffer=b"bad zip"))
+                evidence_page.locator("#load").click()
+                expect(evidence_page.locator("#status")).to_contain_text("読み込み不可")
+                expect(evidence_page.locator("#rows fieldset")).to_have_count(2)
+            finally:
+                evidence_page.close()
             expect(page.locator("#saved-review-export-status")).to_contain_text("配置原点・モデル角 2 部品")
             expect(page.locator("#saved-review-export-status")).to_contain_text("JLCPCB CPLではありません")
             for mode in ("position","promotion","csv"):
