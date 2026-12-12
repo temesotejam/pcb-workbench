@@ -67,7 +67,8 @@ export function auditRoundThtModule(text,reference){
          size.length!==3||!near(num(size[1]),p.diameter)||!near(num(size[2]),p.diameter)||
          drill.length!==2||!near(num(drill[1]),p.drill)||
          layers.slice(1).map(atom).sort().join(",")!=="*.Cu,*.Mask"||
-         ["padstack","remove_unused_layers","zone_layer_connections","net","offset"].some(k=>children(a,k).length))
+         ["padstack","zone_layer_connections","net","offset"].some(k=>children(a,k).length)||
+         children(a,"remove_unused_layers").length>1||children(a,"remove_unused_layers").some(v=>v.length!==2||atom(v[1])!=="no"))
         throw Error("Copper/drill/layer mismatch: "+p.pin);
       report.matched++;
     }
