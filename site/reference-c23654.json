@@ -1,0 +1,63 @@
+{
+  "format": "pcbwb-exact-footprint-reference",
+  "version": 1,
+  "units": "mm",
+  "lcsc": "C23654",
+  "manufacturerPart": "SN74LVC1G125DBVR",
+  "package": "SOT-23-5",
+  "source": "https://www.ti.com/lit/ds/symlink/sn74lvc1g125.pdf",
+  "drawing": "DBV0005A 4214839/K 08/2024 example board layout (exposed metal, preferred NSMD); DBV top view and Pin Functions table, p. 3",
+  "datum": "Top view, package and symmetry centerlines intersect, X right Y up, pin 1 upper left; nominal example only, assembly datum not authenticated",
+  "pads": [
+    {
+      "pin": "1",
+      "x": -1.3,
+      "y": 0.95,
+      "width": 1.1,
+      "height": 0.6,
+      "rotation": 0,
+      "shape": "pill",
+      "radius": 0.05
+    },
+    {
+      "pin": "2",
+      "x": -1.3,
+      "y": 0,
+      "width": 1.1,
+      "height": 0.6,
+      "rotation": 0,
+      "shape": "pill",
+      "radius": 0.05
+    },
+    {
+      "pin": "3",
+      "x": -1.3,
+      "y": -0.95,
+      "width": 1.1,
+      "height": 0.6,
+      "rotation": 0,
+      "shape": "pill",
+      "radius": 0.05
+    },
+    {
+      "pin": "4",
+      "x": 1.3,
+      "y": -0.95,
+      "width": 1.1,
+      "height": 0.6,
+      "rotation": 0,
+      "shape": "pill",
+      "radius": 0.05
+    },
+    {
+      "pin": "5",
+      "x": 1.3,
+      "y": 0.95,
+      "width": 1.1,
+      "height": 0.6,
+      "rotation": 0,
+      "shape": "pill",
+      "radius": 0.05
+    }
+  ]
+}
