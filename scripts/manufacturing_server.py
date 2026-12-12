@@ -680,8 +680,14 @@ def independent_assembly_correction(source):
         # JSON canonical comparison preserves boolean versus numeric types.
         def canonical(doc):
             return json.dumps(doc, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        if canonical(stable_manifest(original)) != canonical(stable_manifest(fresh)):
-            raise ValueError("Original review differs from fresh design/catalog or board")
+        old_stable, new_stable = stable_manifest(original), stable_manifest(fresh)
+        if canonical(old_stable) != canonical(new_stable):
+            # Report field names from the trusted fresh manifest, not client values.
+            fields = [key for key in sorted(new_stable)
+                      if key not in old_stable or canonical(old_stable[key]) != canonical(new_stable[key])]
+            if set(old_stable) - set(new_stable):
+                fields.append("unexpected fields")
+            raise ValueError("Original review differs from fresh design/catalog or board: " + ", ".join(fields))
         rebound = {**evidence, "reviewManifestSha256": anchor["reviewManifestSha256"]}
         report = correction_review(anchor, bom, placement, rebound)
         report.update(inputReviewManifestSha256=original_sha,
