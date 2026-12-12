@@ -19,6 +19,33 @@ import {auditIndependentProcessDeclarations} from "../scripts/independent-proces
 import {createProject,applyEdit} from "../site/project-model.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc} from "../site/reference-drc-preview.js";
 
+function verifyHostedCorrection(zip,requestBytes){
+  const anchor=JSON.parse(strFromU8(zip["anchors/anchor-audit.json"]));
+  const corrections=JSON.parse(strFromU8(zip["anchors/assembly-correction-template.json"]));
+  for(const p of corrections.placements)Object.assign(p,{offsetXmm:1,offsetYmm:2,angleOffsetDeg:-90,datumSource:"Synthetic test datum",orientationSource:"Synthetic test angle"});
+  const request={...JSON.parse(requestBytes.toString()),reviewManifest:strFromU8(zip["review/manifest.json"]),corrections};
+  const input=Buffer.from(JSON.stringify(request));
+  const result=JSON.parse(execFileSync("python3",["-c",
+    "import sys; from scripts.manufacturing_server import independent_assembly_correction; sys.stdout.buffer.write(independent_assembly_correction(sys.stdin.buffer.read()))"],
+    {input,timeout:240000,maxBuffer:4*1024*1024}));
+  assert.equal(result.format,"pcbwb-independent-assembly-correction-review");
+  assert.equal(result.requestSha256,createHash("sha256").update(input).digest("hex"));
+  assert.equal(result.inputReviewManifestSha256,anchor.reviewManifestSha256);
+  assert.equal(result.boardSha256,anchor.boardSha256);
+  assert.equal(result.revisionSha256,anchor.revisionSha256);
+  assert.equal(result.freshIndependentDrc,true);
+  for(const key of ["orderReady","sourceAuthenticated","centroidVerified","rotationVerified","assemblyVerified"])assert.equal(result[key],false);
+  for(const p of result.placements){
+    const a=anchor.placements.find(v=>v.ref===p.ref);
+    const [dx,dy]=[[1,2],[-2,1],[-1,-2],[2,-1]][a.modelRotationDeg/90];
+    assert.ok(Math.abs(p.candidateXmm-(a.kiCadXmm+dx))<1e-6);
+    assert.ok(Math.abs(p.candidateYmm-(a.kiCadYmm+dy))<1e-6);
+    assert.equal(p.candidateRotationDeg,(a.modelRotationDeg+270)%360);
+  }
+  assert.equal(result.placements.length,anchor.placements.length);
+  console.log(JSON.stringify({hostedIndependentCorrection:true,parts:result.placements.length,orderReady:false}));
+}
+
 async function verifyHostedEvidenceTemplate(zip,expectedParts){
   const anchor=JSON.parse(strFromU8(zip["anchors/anchor-audit.json"]));
   const template=JSON.parse(strFromU8(zip["anchors/assembly-correction-template.json"]));
@@ -639,6 +666,7 @@ reject({**good,"F.Paste":bad})
         if(all){
           const anchorBytes=hostedAnchor(),anchorBundle=unzipSync(anchorBytes);
           await verifyHostedEvidenceTemplate(anchorBundle,3);
+          verifyHostedCorrection(anchorBundle,requestBytes);
           assert.deepEqual((await hostedIndependentDrcSummary(anchorBytes,requestBytes,false,false,true)).anchors,{parts:3});
           const alteredAnchor=JSON.parse(strFromU8(anchorBundle["anchors/anchor-audit.json"]));
           alteredAnchor.placements[0].kiCadXmm+=1;
@@ -1313,6 +1341,7 @@ else:
       {input:request,timeout:240000,maxBuffer:32*1024*1024});
     const anchorBundle=unzipSync(hostedAnchorBytes);
     await verifyHostedEvidenceTemplate(anchorBundle,2);
+    verifyHostedCorrection(anchorBundle,request);
     assert.deepEqual((await hostedIndependentDrcSummary(hostedAnchorBytes,request,false,false,true)).anchors,{parts:2});
     const alteredAnchor={...anchorBundle,"anchors/REVIEW_ONLY-parts.csv":new TextEncoder().encode("changed")};
     await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(alteredAnchor),request,false,false,true),/配置原点検証結果/);
