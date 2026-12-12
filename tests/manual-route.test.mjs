@@ -719,3 +719,39 @@ test("side-aware pad and route kernel is explicit and legacy design paths remain
     assert.throws(()=>validateProject(p,catalog,true),/component side/);
   }
 });
+
+
+import {routeEndpointGeometry} from "../site/route-geometry.js";
+test("explicit two-layer plated endpoints share route geometry without enabling ordinary routes",()=>{
+  const component=(ref,lcsc,x,rotation=0)=>({ref,lcsc,pcb:{x,y:0,rotation}});
+  const p={schemaVersion:1,board:{width:40,height:30},components:[
+    component("J1","C1",-8,90),component("J2","C1",8,180),component("R1","C2",6)]};
+  const f={parts:{C1:{pads:[{pin:"1",x:1.25,y:0,shape:"circle",radius:.9,drill:1}]},
+    C2:{pads:[{pin:"1",x:-1,y:0,shape:"rect",width:1,height:1}]}}};
+  const a={ref:"J1",pin:"1"},b={ref:"J2",pin:"1"},c={ref:"R1",pin:"1"};
+  const options={platedRefs:new Set(["J1","J2"])};
+  const path=(from,to,layer,waypoints=[])=>({from,to,layer,waypoints,width:.3});
+  const before=JSON.stringify([p,f]);
+  assert.deepEqual(routeEndpointGeometry(p,f,a,options),{x:-8,y:1.25,layers:["top","bottom"]});
+  assert.deepEqual(routeEndpointGeometry(p,f,c,options),{x:5,y:0,layers:["top"]});
+  assert.throws(()=>routeEndpointGeometry(p,f,a),/explicit identity/);
+  assert.throws(()=>routeCopper(p,f,path(a,b,"bottom")),/explicit identity/);
+  assert.throws(()=>routeEndpointGeometry(p,f,c,{platedRefs:new Set(["R1"])}),/plated endpoint/);
+  assert.throws(()=>routeEndpointGeometry({...p,schemaVersion:2},f,a,options),/two-layer/);
+  assert.throws(()=>routeEndpointGeometry(p,f,a,{...options,allowBottom:true}),/two-layer/);
+  assert.throws(()=>routeEndpointGeometry(p,f,a,{platedRefs:new Set(["J2"])}),/explicit identity/);
+  assert.equal(routeCopper(p,f,path(a,b,"bottom"),options).segments[0].layer,"bottom");
+  assert.equal(routeCopper(p,f,path(a,c,"top"),options).segments[0].layer,"top");
+  assert.throws(()=>routeCopper(p,f,path(a,c,"bottom"),options),/finish layer/);
+  assert.throws(()=>routeCopper(p,f,path(c,a,"bottom"),options),/start layer/);
+  assert.throws(()=>routeCopper(p,f,path(a,b,"inner1"),options),/start layer/);
+  const via={x:0,y:3,via:{diameter:.7,drill:.3}};
+  const transition=routeCopper(p,f,path(a,c,"bottom",[via]),options);
+  assert.deepEqual(transition.segments.map(s=>s.layer),["bottom","top"]);
+  assert.deepEqual(transition.vias,[{x:0,y:3,diameter:.7,drill:.3}]);
+  assert.deepEqual(routeCopper(p,f,path(c,b,"top",[via]),options).segments.map(s=>s.layer),["top","bottom"]);
+  assert.throws(()=>routeCopper(p,f,path(c,a,"top",[{...via,via:{diameter:.2,drill:.3}}]),options),/through-via/);
+  assert.throws(()=>routeCopper(p,f,path(a,b,"top",[{x:99,y:0}]),options),/outside board/);
+  assert.throws(()=>routeCopper(p,f,path(a,b,"top",[{x:-8,y:1.25}]),options),/Zero-length/);
+  assert.equal(JSON.stringify([p,f]),before);
+});
