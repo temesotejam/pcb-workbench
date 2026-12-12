@@ -38,7 +38,8 @@ def _parse_round_drills(text, *, copper_layers, tool_kind):
                 meta.add("function")
             elif line.startswith("; #@! TA.AperFunction,"):
                 if not header or pending or line != f"; #@! TA.AperFunction,Plated,PTH,{tool_kind}":
-                    raise ValueError("Expected plated " + tool_kind + " tool")
+                    raise ValueError("Expected plated through-via drill tool" if tool_kind == "ViaDrill"
+                                     else "Expected plated through-hole component drill tool")
                 pending = True
             continue
         if header:
