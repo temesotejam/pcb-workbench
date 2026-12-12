@@ -136,6 +136,17 @@ def run():
             expect(detached.locator("#board")).to_be_enabled()
             assert json.loads(detached.locator("#input").input_value()) == copy_doc
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            # Direct ordinary output must be byte-identical to the detached board
+            # from the same snapshot, not a second geometry implementation.
+            with detached.expect_download() as detached_board:
+                detached.locator("#board").click()
+            with tht_page.expect_download() as direct_board:
+                tht_page.locator("#round-tht-board-export").click()
+            expect(tht_page.locator("#round-tht-board-status")).to_contain_text("未配線リンク 1")
+            expect(tht_page.locator("#round-tht-board-status")).to_contain_text("発注不可")
+            assert direct_board.value.suggested_filename == "DO_NOT_ORDER-round-tht-review.kicad_pcb"
+            assert Path(direct_board.value.path()).read_bytes() == Path(detached_board.value.path()).read_bytes()
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             detached.close()
             tht_page.locator("#part-query").fill("C17414")
             tht_page.locator("#part").select_option("C17414")
@@ -143,6 +154,8 @@ def run():
             before_refusal = tht_page.evaluate("(key) => localStorage.getItem(key)", KEY)
             tht_page.locator("#round-tht-copy").click()
             expect(tht_page.locator("#round-tht-copy-status")).to_contain_text("コピー拒否")
+            tht_page.locator("#round-tht-board-export").click()
+            expect(tht_page.locator("#round-tht-board-status")).to_contain_text("参考基板生成拒否")
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_refusal
             tht_context.close()
 

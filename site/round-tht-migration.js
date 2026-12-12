@@ -130,3 +130,10 @@ export function copyOrdinaryRoundThtReview(project,catalog,footprints,evidence=[
   return migrateRoundThtProject({format:"pcbwb-round-tht-import",version:routed?2:1,
     project,catalog,references,additionalTht:[],...(routed?{footprints:{parts}}:{})});
 }
+
+// Produce the same review board as the detached editor from the active workspace.
+// This is a projection, not a new authoritative project or a DRC result.
+export function buildOrdinaryRoundThtReview(project,catalog,footprints,evidence=[]){
+  const doc=copyOrdinaryRoundThtReview(project,catalog,footprints,evidence);
+  return buildRoundThtReviewBoard(doc,{includePreview:true});
+}
