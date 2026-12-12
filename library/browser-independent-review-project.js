@@ -229,7 +229,13 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
           ["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"].some(k=>p[k]!==null)))
         throw Error("実装補正テンプレートと配置原点が一致しません");
       evidenceParts(new TextDecoder("utf-8",{fatal:true}).decode(files["anchors/REVIEW_ONLY-parts.csv"]),template);
-      evidence={template,anchor:a};
+      // Retain the exact original manifest text and source workspace for the
+      // explicit same-origin correction request. Neither is trusted by the server.
+      const reviewManifest=new TextDecoder("utf-8",{fatal:true}).decode(files["review/manifest.json"]);
+      const request=parse("source-request.json");
+      if(!request||Object.keys(request).length!==1||!request.workspace||typeof request.workspace!=="object"||Array.isArray(request.workspace))
+        throw Error("参考ZIPの設計入力が不正です");
+      evidence={template,anchor:a,reviewManifest,workspace:request.workspace};
     }
   }
   return {findings:m.findings,errors,warnings,other:m.findings-errors-warnings,unconnected:d.unconnected_items.length,
