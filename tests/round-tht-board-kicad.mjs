@@ -7,6 +7,7 @@ import {execFileSync} from "node:child_process";
 import {buildRoundThtReviewBoard} from "../scripts/round-tht-review-board.mjs";
 import {parseKicadBoard} from "../scripts/imported-kicad-outlines.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
+import {migrateRoundThtProject} from "../site/round-tht-migration.js";
 const ref={format:"pcbwb-round-tht-reference",version:1,units:"mm",manufacturerPart:"SYNTHETIC",
   package:"2pin",source:"https://example.invalid/drawing",drawing:"Synthetic only",datum:"top view +Y up",
   pads:[{pin:"1",x:0,y:-1.27,diameter:1.8,drill:1},{pin:"2",x:0,y:1.27,diameter:1.8,drill:.8}]};
@@ -23,14 +24,30 @@ const mixed={...doc,components:[c("J1",ref,-6,0,90),c("R1",passive,6,0)],
   routes:[route("T1","N1",pin("J1","1"),pin("R1","1"))]};
 const child=(v,k)=>v.filter(a=>Array.isArray(a)&&a[0]===k);
 const physical=new Set(["shorting_items","clearance","copper_edge_clearance","track_width","tracks_crossing","hole_clearance","hole_to_hole","annular_width"]);
-for(const [index,input] of [doc,mixed].entries()){
+const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
+function migrationCoupon(code,rotation){
+  const ordinary=(ref,lcsc,x,y,rotation=0)=>({ref,lcsc,pcb:{x,y,rotation},schematic:{x,y,rotation}});
+  const existing=route("T1","N1",pin("R1","1"),pin("R2","2"));
+  existing.waypoints=[{x:-3,y:-4},{x:3,y:-4}];
+  const f={format:"pcbwb-round-tht-import",version:2,catalog,
+    project:{schemaVersion:1,name:"Planar migration coupon",board:{width:30,height:25},
+      components:[ordinary("R1",passive.lcsc,-6,0,rotation),ordinary("R2",passive.lcsc,6,0,180),ordinary("J1",code,0,6)],
+      nets:[{name:"N1",pins:[pin("R1","1"),pin("R2","2")]}],routes:[existing]},
+    footprints:{parts:{[passive.lcsc]:{pads:passive.pads}}},
+    references:[{ref:"R1",reference:passive},{ref:"R2",reference:passive},{ref:"J1",registeredTht:code}],additionalTht:[]};
+  const migrated=migrateRoundThtProject(f);
+  assert.deepEqual(migrated.routes,f.project.routes);
+  return migrated;
+}
+const coupons=[doc,mixed,migrationCoupon("C158012",90),migrationCoupon("C144395",90)];
+for(const [index,input] of coupons.entries()){
   const before=JSON.stringify(input),report=buildRoundThtReviewBoard(input);
   assert.equal(JSON.stringify(input),before);
   assert.equal(report.orderReady,false);
   const preview=buildRoundThtReviewBoard(input,{includePreview:true});
   assert.equal(preview.board,report.board);
   assert.equal("preview" in report,false);
-  assert.equal(preview.preview.pads.length,4);
+  assert.equal(preview.preview.pads.length,[4,4,6,8][index]);
   assert.equal(preview.preview.segments.length,report.segments);
   assert.equal(preview.preview.pads.filter(p=>p.drill!==undefined).length,report.expectedDrills.length);
   for(const drill of report.expectedDrills){
@@ -38,8 +55,8 @@ for(const [index,input] of [doc,mixed].entries()){
     assert.ok(Math.abs(p.x-drill.x)<1e-6&&Math.abs(p.y-drill.y)<1e-6);
     assert.equal(p.drill,drill.drill);
   }
-  assert.equal(report.expectedDrills.length,index?2:4);
-  assert.equal(report.segments,index?1:2);
+  assert.equal(report.expectedDrills.length,[4,2,2,4][index]);
+  assert.equal(report.segments,[2,1,3,3][index]);
   assert.equal(report.board,buildRoundThtReviewBoard(input).board);
   const board=parseKicadBoard(report.board);
   const pads=child(board,"footprint").flatMap(f=>child(f,"pad"));
@@ -47,9 +64,9 @@ for(const [index,input] of [doc,mixed].entries()){
   assert.equal(plated.length,report.expectedDrills.length);
   assert.ok(plated.every(p=>child(p,"layers")[0].slice(1).join(",")==='"*.Cu","*.Mask"'));
   assert.ok(plated.every(p=>child(p,"drill").length===1));
-  assert.equal(pads.filter(p=>p[2]==="smd").length,index?2:0);
+  assert.equal(pads.filter(p=>p[2]==="smd").length,[0,2,4,4][index]);
   assert.equal(child(board,"segment").filter(s=>child(s,"layer")[0][1]==='"B.Cu"').length,index?0:1);
-  if(index)assert.deepEqual(report.expectedDrills.map(p=>[p.x,p.y,p.drill]),[[-4.73,0,1],[-7.27,0,.8]]);
+  if(index===1)assert.deepEqual(report.expectedDrills.map(p=>[p.x,p.y,p.drill]),[[-4.73,0,1],[-7.27,0,.8]]);
   if(!process.argv.includes("--geometry-only")){
     const dir=mkdtempSync(join(tmpdir(),"pcbwb-tht-board-"));
     try{
@@ -70,7 +87,7 @@ for(const [index,input] of [doc,mixed].entries()){
       const audit=expected=>JSON.parse(execFileSync("python3",[auditScript,plot],
         {input:JSON.stringify(expected),encoding:"utf8",timeout:15000,stdio:["pipe","pipe","pipe"]}));
       const checked=audit(report.expectedDrills);
-      assert.equal(checked.platedComponentHoles,index?2:4);
+      assert.equal(checked.platedComponentHoles,[4,2,2,4][index]);
       assert.equal(checked.orderReady,false);
       assert.equal(checked.platingQualified,false);
       const drillPath=join(plot,checked.file),original=readFileSync(drillPath,"ascii");
