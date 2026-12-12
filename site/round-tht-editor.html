@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PCB Workbench | THT混在設計（独立試験）</title>
+<style>
+body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;background:#f5f7f8;color:#202a32}section{background:white;padding:16px;margin:12px 0;border:1px solid #d8dfe2;border-radius:8px}button,input,textarea,select{font:inherit;max-width:100%;margin:5px}textarea{box-sizing:border-box;width:100%;font:13px monospace}svg{width:100%;height:340px;background:#19232e}#status{white-space:pre-wrap;overflow-wrap:anywhere}label{display:inline-block}button:disabled{opacity:.55}
+</style></head><body>
+<a href="editor.html">通常エディタへ戻る</a><h1>THT・SMD混在設計（独立試験版）</h1>
+<p>JSONで部品・配置・論理ネット・手動配線を編集し、表裏の銅箔と円形めっき穴を確認できます。通常プロジェクトには書き込まず、自動保存・通信はありません。合成例は実在部品ではありません。独立DRC・製造適合性・発注承認は未確認です。</p>
+<section><h2>設計入力</h2>
+<button id="example-tht">THT例</button><button id="example-mixed">SMD混在例</button>
+<label>JSON読込 <input id="file" type="file" accept=".json,application/json"></label>
+<label for="input">設計JSON（編集可能）</label><textarea id="input" rows="20" maxlength="2000000" spellcheck="false"></textarea>
+<button id="validate">検証・描画</button><button id="save" disabled>検証済みJSON保存</button><button id="board" disabled>参考KiCad基板保存（発注不可）</button>
+<p id="status" role="status">読込中</p></section>
+<section><h2>銅箔プレビュー（表面からの透視）</h2><label>表示層 <select id="layer"><option value="all">全層</option><option value="top">表面</option><option value="bottom">裏面</option></select></label>
+<p>金色：パッド、橙：表面配線、青：裏面配線、黒い円：ドリル穴。図は形状のみでありDRCではありません。</p><svg id="preview" role="img" aria-label="THTとSMDの基板形状"></svg></section>
+<script type="module" src="round-tht-editor.js"></script></body></html>
