@@ -33,6 +33,24 @@ def run():
             page.locator("#layer").select_option("all")
             expect(page.locator("[data-pad]")).to_have_count(4)
             expect(page.locator("[data-drill]")).to_have_count(2)
+            # Real reference selection uses the same transactional edit path.
+            registered_before = json.loads(page.locator("#input").input_value())
+            for code, count, drill in [("C158012", 2, 1), ("C144395", 4, 0.9)]:
+                page.locator("#registered-tht").select_option(code)
+                page.locator("#component-new-ref").fill("J9")
+                page.locator("#component-x").fill("0")
+                page.locator("#component-y").fill("7")
+                page.locator("#registered-tht-add").click()
+                registered = json.loads(page.locator("#input").input_value())
+                assert registered["nets"] == registered_before["nets"] and registered["routes"] == registered_before["routes"]
+                assert len(registered["components"][-1]["reference"]["pads"]) == count
+                assert all(p["drill"] == drill for p in registered["components"][-1]["reference"]["pads"])
+                expect(page.locator("[data-drill]")).to_have_count(2 + count)
+                page.locator("#registered-tht-add").click()
+                expect(page.locator("#component-status")).to_contain_text("変更を拒否")
+                assert json.loads(page.locator("#input").input_value()) == registered
+                page.locator("#component-remove").click()
+                assert json.loads(page.locator("#input").input_value()) == registered_before
             # Graphical logical-net edit: click a plated hole and an SMD pad, then connect.
             before_net = json.loads(page.locator("#input").input_value())
             page.locator("#net-pick-a").click()
