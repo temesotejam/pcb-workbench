@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {readFileSync,writeFileSync,mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {fileURLToPath} from "node:url";
 import {execFileSync} from "node:child_process";
 import {buildRoundThtReviewBoard} from "../scripts/round-tht-review-board.mjs";
 import {parseKicadBoard} from "../scripts/imported-kicad-outlines.js";
@@ -48,7 +49,35 @@ for(const [index,input] of [doc,mixed].entries()){
       const drc=JSON.parse(readFileSync(join(dir,"drc.json"),"utf8"));
       assert.equal(drc.unconnected_items.length,0);
       assert.deepEqual(drc.violations.filter(v=>v.severity==="error"||physical.has(v.type)),[]);
-      console.log(JSON.stringify({detachedRoundTht:index,drills:report.expectedDrills.length,findings:drc.violations.length,unconnected:0,orderReady:false}));
+      const plot=join(dir,"plots");
+      // Explicit default-like settings, no plot-origin offsets or zero suppression.
+      execFileSync("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute",
+        "--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"],
+        {cwd:dir,timeout:60000,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
+      const auditScript=fileURLToPath(new URL("../scripts/verify_round_tht_drills.py",import.meta.url));
+      const audit=expected=>JSON.parse(execFileSync("python3",[auditScript,plot],
+        {input:JSON.stringify(expected),encoding:"utf8",timeout:15000,stdio:["pipe","pipe","pipe"]}));
+      const checked=audit(report.expectedDrills);
+      assert.equal(checked.platedComponentHoles,index?2:4);
+      assert.equal(checked.orderReady,false);
+      assert.equal(checked.platingQualified,false);
+      const drillPath=join(plot,checked.file),original=readFileSync(drillPath,"ascii");
+      const rejectPlot=changed=>{
+        assert.notEqual(changed,original);
+        writeFileSync(drillPath,changed);
+        try{assert.throws(()=>audit(report.expectedDrills));}
+        finally{writeFileSync(drillPath,original);}
+      };
+      rejectPlot(original.replace("Plated,PTH,ComponentDrill","Plated,PTH,ViaDrill"));
+      rejectPlot(original.replace("Plated,PTH,ComponentDrill","NonPlated,NPTH,ComponentDrill"));
+      rejectPlot(original.replace(/(^X[^\\r\\n]+)\\r?\\n/m,""));
+      const altered=JSON.parse(JSON.stringify(report.expectedDrills));
+      altered[0].x+=.01;assert.throws(()=>audit(altered));
+      altered[0].x-=.01;altered[0].drill+=.01;assert.throws(()=>audit(altered));
+      assert.throws(()=>audit([...report.expectedDrills,report.expectedDrills[0]]));
+      assert.deepEqual(audit(report.expectedDrills),checked);
+      console.log(JSON.stringify({detachedRoundTht:index,drills:report.expectedDrills.length,
+        actualComponentDrillParity:checked,findings:drc.violations.length,unconnected:0,orderReady:false}));
     }finally{rmSync(dir,{recursive:true,force:true});}
   }
 }
