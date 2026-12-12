@@ -87,6 +87,16 @@ for(const rotation of [0,90,180,270]){
     const drc=JSON.parse(readFileSync(join(dir,"drc.json"),"utf8"));
     assert.ok(Array.isArray(drc.violations)&&Array.isArray(drc.unconnected_items));
     assert.ok(drc.unconnected_items.length>0,"Expected intentional open net");
-    console.log(JSON.stringify({mixedRoundThtRotation:rotation,matched:audit.matched,openFindings:drc.unconnected_items.length,orderReady:false}));
+    const y=rotation===90?-5:5;
+    const points=[{x:p.x,y:p.y},{x:p.x,y},{x:5,y},{x:5,y:0}];
+    const paths=[{net:"SIG",vias:[],segments:points.slice(1).map((to,i)=>({from:points[i],to,width:.25,layer:"top"}))}];
+    const routed=serializeRoundThtReferenceBoard(project,parts,{paths},candidates);
+    const routedAudit=auditPlacedRoundTht(routed,project,references);
+    assert.deepEqual(routedAudit.issues,[]);assert.equal(routedAudit.matched,2);
+    writeFileSync(join(dir,"reference.kicad_pcb"),routed);
+    execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o","routed-drc.json","reference.kicad_pcb"],{cwd:dir,timeout:60000,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
+    const routedDrc=JSON.parse(readFileSync(join(dir,"routed-drc.json"),"utf8"));
+    assert.deepEqual(routedDrc.unconnected_items,[],"Expected explicit route to close net");
+    console.log(JSON.stringify({mixedRoundThtRotation:rotation,matched:audit.matched,openFindings:drc.unconnected_items.length,routedUnconnected:routedDrc.unconnected_items.length,orderReady:false}));
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
