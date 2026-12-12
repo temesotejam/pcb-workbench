@@ -6,6 +6,7 @@ import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,
 import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
+import {copyOrdinaryRoundThtReview} from "./round-tht-migration.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths,jlcTrackReference} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision,referenceRouteMetrics} from "./reference-route-preview.js";
@@ -977,6 +978,18 @@ function downloadSavedReviewText(name,text){
   const a=el("a",null,document.body);a.href=url;a.download=name;a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+
+$("round-tht-copy").onclick=()=>{
+  const message=$("round-tht-copy-status");
+  try{
+    if(!project||!catalog||recoveryRaw!==null)throw Error("有効な設計を開いてください");
+    const doc=copyOrdinaryRoundThtReview(project,catalog,footprints,evidence);
+    const raw=JSON.stringify(doc,null,2);
+    if(new TextEncoder().encode(raw).length>2000000)throw Error("出力上限2 MB");
+    downloadSavedReviewText("DO_NOT_ORDER-round-tht-copy.json",raw);
+    message.textContent="コピーJSON保存：混在エディタの「JSON読込」で開けます。元の設計は変更していません。DRC未実行。";
+  }catch(e){message.textContent="コピー拒否： "+e.message;}
+};
 
 let fourLayerDraft=null,fourLayerEpoch=0;
 const fourLayerOutputIds=["four-layer-map-export","four-layer-bundle-export","four-layer-board-export","four-layer-rules-export"];

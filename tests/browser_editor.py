@@ -119,6 +119,31 @@ def run():
             expect(tht_page.locator("#pcb-view [data-preview-drill]")).to_have_count(6)
             expect(tht_page.locator("#pcb-view [data-preview-ratline]")).to_have_count(1)
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            # Copy directly from the ordinary editor; no hand-written migration bundle.
+            with tht_page.expect_download() as copy_result:
+                tht_page.locator("#round-tht-copy").click()
+            expect(tht_page.locator("#round-tht-copy-status")).to_contain_text("コピーJSON保存")
+            assert copy_result.value.suggested_filename.startswith("DO_NOT_ORDER-")
+            copy_path = Path(copy_result.value.path())
+            copy_doc = json.loads(copy_path.read_text(encoding="utf8"))
+            assert copy_doc["format"] == "pcbwb-detached-round-tht-board"
+            assert copy_doc["nets"][0]["pins"] == json.loads(before_tht_reload)["nets"][0]["pins"]
+            detached = tht_context.new_page()
+            detached.on("pageerror", lambda error: errors.append(str(error)))
+            detached.goto(f"http://127.0.0.1:{server.server_port}/round-tht-editor.html")
+            detached.locator("#file").set_input_files(copy_path)
+            expect(detached.locator("#save")).to_be_enabled()
+            expect(detached.locator("#board")).to_be_enabled()
+            assert json.loads(detached.locator("#input").input_value()) == copy_doc
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            detached.close()
+            tht_page.locator("#part-query").fill("C17414")
+            tht_page.locator("#part").select_option("C17414")
+            tht_page.locator("#add-component button").click()
+            before_refusal = tht_page.evaluate("(key) => localStorage.getItem(key)", KEY)
+            tht_page.locator("#round-tht-copy").click()
+            expect(tht_page.locator("#round-tht-copy-status")).to_contain_text("コピー拒否")
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_refusal
             tht_context.close()
 
             # Detached AI transaction: preview is read-only, apply is one undo step.
