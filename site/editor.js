@@ -6,7 +6,7 @@ import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,
 import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
-import {copyOrdinaryRoundThtReview} from "./round-tht-migration.js";
+import {copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview} from "./round-tht-migration.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths,jlcTrackReference} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision,referenceRouteMetrics} from "./reference-route-preview.js";
@@ -989,6 +989,19 @@ $("round-tht-copy").onclick=()=>{
     downloadSavedReviewText("DO_NOT_ORDER-round-tht-copy.json",raw);
     message.textContent="コピーJSON保存：混在エディタの「JSON読込」で開けます。元の設計は変更していません。DRC未実行。";
   }catch(e){message.textContent="コピー拒否： "+e.message;}
+};
+
+$("round-tht-board-export").onclick=()=>{
+  const message=$("round-tht-board-status");
+  try{
+    if(!project||!catalog||recoveryRaw!==null)throw Error("有効な設計を開いてください");
+    const report=buildOrdinaryRoundThtReview(project,catalog,footprints,evidence);
+    if(new TextEncoder().encode(report.board).length>4*1024*1024)throw Error("出力上限4 MiB");
+    downloadSavedReviewText("DO_NOT_ORDER-round-tht-review.kicad_pcb",report.board);
+    message.textContent="参考基板保存：部品 "+report.components+"、穴 "+report.expectedDrills.length+
+      "、配線区間 "+report.segments+"、未配線リンク "+report.preview.ratlines.length+
+      "。論理接続の参考値です。独立DRC・ドリル照合未実行、発注不可。";
+  }catch(e){message.textContent="参考基板生成拒否： "+e.message;}
 };
 
 let fourLayerDraft=null,fourLayerEpoch=0;
