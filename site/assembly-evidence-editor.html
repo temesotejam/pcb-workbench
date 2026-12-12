@@ -4,8 +4,9 @@ main{max-width:1050px;margin:auto;padding:1rem;display:block} section{margin:1re
 </style></head><body><header><strong>PCB Workbench · 実装補正入力</strong><a href="editor.html">独立設計へ戻る</a></header><main>
 <h1>実装基準点・搭載角度の補正入力</h1>
 <p>独立配置原点照合CLI、または独立設計画面の配置原点・一括独立照合ZIP（サーバー接続が必要）をそのまま読み込めます（従来の anchors/assembly-correction-template.json も可）。ZIP内部の設計・部品表との一致を確認しますが、外部からの真正性は認証しません。部品識別情報と基板・設計・レビューのハッシュは変更できません。数値の単位は mm / °、部品ローカル座標系です。根拠資料を確認して明示的に入力してください。空欄はゼロではありません。</p>
-<p>入力支援のみです。資料の真偽、基板との一致、実装重心・搭載角度・製造適合性は認証しません。出力は補正入力JSONであり、CPLではありません。別途既存CLIによる実KiCad再照合が必要です。設計や元ファイルは変更しません。</p>
+<p>資料の真偽、実装重心・搭載角度・製造適合性は認証しません。補正入力JSONと再検証結果はCPLではありません。設計や元ファイルは変更しません。</p>
 <section><h2>1. テンプレートを開く</h2><label>独立実装補正テンプレート JSON または配置原点を含む参考ZIP<input id="template" type="file" accept=".json,application/json,.zip,application/zip"></label><button id="load" type="button">読み込み</button><p id="binding" class="binding"></p></section>
 <section><h2>2. カタログから補完（任意）</h2><p>同じレビューの anchor-audit.json と既存CLIで作成したカタログを選択します。ZIPから読み込んだ場合、配置原点レポートは省略できます。ハッシュと部品識別情報が一致した場合のみ補完し、既入力との矛盾は拒否します。ファイルの真正性は未確認です。</p><label>配置原点レポート<input id="anchor" type="file" accept=".json,application/json"></label><label>補正カタログ<input id="catalog" type="file" accept=".json,application/json"></label><button id="prefill" type="button" disabled>補完</button></section>
 <section><h2>3. 補正値を編集して保存</h2><div id="rows"></div><button id="save-draft" type="button" disabled>途中の入力JSONを保存</button><button id="save-complete" type="button" disabled>全項目入力済みJSONを保存（未承認）</button></section>
+<section><h2>4. 実KiCadによる再検証（任意）</h2><p>参考ZIPから読み込んだ場合のみ利用できます。ボタンを押すと元の設計ワークスペース・マニフェスト・入力した補正値と根拠資料の記述を、同じオリジンの独立検証サーバーに送信します。GitHub Pages単体では利用できません。結果の座標はKiCad POS絶対座標（X右、Y上）であり、Gerber原点や実装機への適合性は未確認です。</p><button id="run-review" type="button" disabled>サーバーに送信して独立再検証</button><button id="save-review" type="button" disabled>補正計算レポート保存（製造未承認）</button><table><thead><tr><th>部品</th><th>X (mm)</th><th>Y (mm)</th><th>角度 (°)</th></tr></thead><tbody id="review-rows"></tbody></table></section>
 <p id="status" role="status" aria-live="polite"></p></main><script type="module" src="assembly-evidence-editor.js"></script></body></html>
