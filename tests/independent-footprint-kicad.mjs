@@ -55,6 +55,16 @@ try{
   assert.equal(mosfetLibrary.orderReady,false);
   assert.deepEqual(auditReviewLibrary([mosfet],mosfetOutput).parts.map(p=>p.matchedPads),[3]);
   assert.equal(mosfetCandidate.sourceAuthenticated,false);
+  // Exact TI part identity with the published nominal DBV example geometry.
+  const tristate=JSON.parse(readFileSync("site/reference-c23654.json","utf8"));
+  const tristateCandidate=createIndependentFootprintCandidate(tristate);
+  assert.deepEqual(tristateCandidate.pads.map(p=>[p.pin,p.x,p.y,p.width,p.height,p.radius]),[
+    ["1",-1.3,.95,1.1,.6,.05],["2",-1.3,0,1.1,.6,.05],["3",-1.3,-.95,1.1,.6,.05],
+    ["4",1.3,-.95,1.1,.6,.05],["5",1.3,.95,1.1,.6,.05]]);
+  const tristateOutput=join(dir,"tristate-reference-library");
+  assert.equal(buildReviewLibrary([tristate],tristateOutput).orderReady,false);
+  assert.deepEqual(auditReviewLibrary([tristate],tristateOutput).parts.map(p=>p.matchedPads),[5]);
+  assert.equal(tristateCandidate.sourceAuthenticated,false);
   const output=join(dir,"library-bundle");
   const source=join(dir,"references.json");
   writeFileSync(source,JSON.stringify([ref,eight]));

@@ -894,6 +894,55 @@ reject({**good,"F.Paste":bad})
       console.log(JSON.stringify({mosfetFunctionalTopology:true,rotation,findings:manifest.findings,orderReady:false}));
     }
   }
+  // Distinct tri-state buffer circuit: active-low OE pull-up, input
+  // pull-down and output load. Supply and signals exposed at the pads.
+  // This is a layout regression, not an electrically tested device.
+  {
+    const cp=join(dir,"tristate-independent-catalog.json"),wp=join(dir,"tristate-independent-workspace.json");
+    writeFileSync(cp,JSON.stringify(full));
+    const buffer=read("site/reference-c23654.json"),resistor=read("tests/fixtures/uniroyal-independent-land-pattern.json");
+    assert.deepEqual(full.parts.find(p=>p.lcsc===buffer.lcsc).pinoutEvidence.pins,{"1":"OE_N","2":"A","3":"GND","4":"Y","5":"VCC"});
+    const pin=(ref,pin)=>({ref,pin:String(pin)});
+    for(const rotation of [0,180]){
+      const place=(x,y)=>({x:(rotation?-x:x)||0,y:(rotation?-y:y)||0,rotation});
+      const project={schemaVersion:1,name:"Tri-state buffer with enable pull-up and loads",board:{width:40,height:30},
+        components:[
+          {ref:"U1",lcsc:buffer.lcsc,pcb:place(0,0),schematic:pos(0,0)},
+          {ref:"R1",lcsc:resistor.lcsc,pcb:place(0,6),schematic:pos(0,6)},
+          {ref:"R2",lcsc:resistor.lcsc,pcb:place(-8,0),schematic:pos(-8,0)},
+          {ref:"R3",lcsc:resistor.lcsc,pcb:place(8,-5),schematic:pos(8,-5)}],
+        nets:[
+          {name:"ENABLE_N",pins:[pin("U1",1),pin("R1",1)]},
+          {name:"INPUT",pins:[pin("U1",2),pin("R2",1)]},
+          {name:"GND",pins:[pin("U1",3),pin("R2",2),pin("R3",2)]},
+          {name:"OUTPUT",pins:[pin("U1",4),pin("R3",1)]},
+          {name:"VCC",pins:[pin("U1",5),pin("R1",2)]}]};
+      const evidence=[buffer,resistor].reduce((items,ref)=>enableIndependentRegisteredDraft(full,project,items,ref),[]);
+      const doc=workspaceDocument(project,evidence),original=JSON.stringify(doc);
+      writeFileSync(wp,original);
+      const plan=invoke("bun",["run","scripts/workspace-reference-route.mjs",cp,wp,fpp]);
+      assert.equal(plan.planned,5);
+      const adopted=await adoptWorkspaceRoutePlan(full,doc,plan,webcrypto,fp,importReviewedPart);
+      assert.equal(JSON.stringify(doc),original);
+      assert.equal(adopted.project.routes.length,6);
+      assert.deepEqual(adopted.project.nets,project.nets);
+      writeFileSync(wp,JSON.stringify(adopted));
+      const review=join(dir,"tristate-independent-"+rotation);
+      const manifest=invoke("node",["scripts/workspace-independent-review-project.mjs",cp,wp,review,fpp]);
+      assert.equal(manifest.findings,0);
+      assert.equal(manifest.orderReady,false);
+      assert.equal(manifest.processDeclarations.coveredPads,11);
+      assert.deepEqual(manifest.uncovered,[]);
+      const anchor=invoke("node",["scripts/independent-review-anchor-audit.mjs",cp,wp,review,join(dir,"tristate-anchor-"+rotation),fpp]);
+      assert.equal(anchor.reviewPartsCount,4);
+      assert.equal(anchor.anchorParity,true);
+      assert.equal(anchor.modelAngleParity,true);
+      assert.equal(anchor.orderReady,false);
+      await verifySilkscreen(adopted,cp,"tristate-"+rotation,plan.paths.reduce((n,p)=>n+p.vias.length,0));
+      assert.deepEqual(read(wp),adopted);
+      console.log(JSON.stringify({tristateFunctionalTopology:true,rotation,findings:manifest.findings,orderReady:false}));
+    }
+  }
   for(const scenario of ["local","mixed","multi"]){
     const mixed=scenario!=="local",multi=scenario==="multi";
     const target=mixed?[...fp.parts.C17414.pads].sort((a,b)=>a.x-b.x)[0]:left[0];
