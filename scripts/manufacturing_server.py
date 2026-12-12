@@ -373,6 +373,19 @@ def validate_independent_anchor_delivery(report, manifest, review_bytes, board_b
         raise Rejected("Independent anchor table or report position mismatch") from exc
 
 
+def independent_evidence_template(report, manifest, review_bytes, board_bytes, parts, placement):
+    """Generate incomplete input from the same validated review, not client evidence."""
+    from .independent_assembly_candidate import evidence_template
+    validate_independent_anchor_delivery(report, manifest, review_bytes, board_bytes, parts, placement)
+    try:
+        template = evidence_template(report, parts, placement)
+        data = (json.dumps(template, indent=2, allow_nan=False) + "\n").encode("utf8")
+    except (ValueError, TypeError, KeyError, UnicodeError, csv.Error) as exc:
+        raise Rejected("Independent assembly correction template mismatch") from exc
+    if not 0 < len(data) <= 2 * 1024 * 1024:
+        raise Rejected("Independent assembly correction template exceeds size limit")
+    return data
+
 def independent_project_bundle(review, source, *, apertures=None, via_drills=False, anchors=None, copper_outline=False, silkscreen=False):
     """Package only the fresh CLI's exact reviewed files, with no approval promotion."""
     if silkscreen and not copper_outline:
@@ -547,9 +560,13 @@ def independent_project_bundle(review, source, *, apertures=None, via_drills=Fal
         inventory(anchors, {"REVIEW_ONLY-parts.csv", "REVIEW_ONLY-placement.csv", "anchor-audit.json"})
         anchor_payload = {name: take(anchors / name) for name in
                           ("REVIEW_ONLY-parts.csv", "REVIEW_ONLY-placement.csv", "anchor-audit.json")}
-        validate_independent_anchor_delivery(json.loads(anchor_payload["anchor-audit.json"]), manifest,
+        anchor_payload["assembly-correction-template.json"] = independent_evidence_template(
+            json.loads(anchor_payload["anchor-audit.json"]), manifest,
             payload["manifest.json"], payload["reference.kicad_pcb"],
             anchor_payload["REVIEW_ONLY-parts.csv"], anchor_payload["REVIEW_ONLY-placement.csv"])
+        total += len(anchor_payload["assembly-correction-template.json"])
+        if total > MAX_RESULT:
+            raise Rejected("Independent project exceeds size limit")
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in payload.items():

@@ -19,6 +19,22 @@ import {auditIndependentProcessDeclarations} from "../scripts/independent-proces
 import {createProject,applyEdit} from "../site/project-model.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc} from "../site/reference-drc-preview.js";
 
+function verifyHostedEvidenceTemplate(zip,expectedParts){
+  const anchor=JSON.parse(strFromU8(zip["anchors/anchor-audit.json"]));
+  const template=JSON.parse(strFromU8(zip["anchors/assembly-correction-template.json"]));
+  assert.deepEqual(Object.keys(template).sort(),["format","version","revisionSha256","boardSha256","reviewManifestSha256","placements"].sort());
+  assert.equal(template.format,"pcbwb-independent-assembly-correction-input");
+  assert.equal(template.version,1);
+  for(const key of ["revisionSha256","boardSha256","reviewManifestSha256"])assert.equal(template[key],anchor[key]);
+  assert.equal(template.placements.length,expectedParts);
+  assert.deepEqual(template.placements.map(p=>p.ref).sort(),anchor.placements.map(p=>p.ref).sort());
+  for(const row of template.placements){
+    assert.equal(row.side,"Top");
+    assert.match(row.lcsc,/^C[1-9][0-9]{0,11}$/);
+    assert.ok(row.manufacturerPart&&row.package);
+    for(const key of ["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"])assert.equal(row[key],null);
+  }
+}
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const full=read("dist/catalog.json"),fp=read("dist/footprint-preview.json");
 const base={...full,parts:full.parts.filter(p=>p.lcsc!=="C5423")};
@@ -295,6 +311,7 @@ finally:
     const hosted=JSON.parse(strFromU8(zip["apertures/manifest.json"]));
     const anchor=JSON.parse(strFromU8(zip["anchors/anchor-audit.json"]));
     assert.equal(hosted.scope,report.scope);
+    verifyHostedEvidenceTemplate(zip,anchor.reviewPartsCount);
     assert.equal(hosted.silkscreenParity,true);
     assert.equal(hosted.silkQualified,false);
     assert.equal(hosted.orderReady,false);
@@ -606,6 +623,7 @@ reject({**good,"F.Paste":bad})
           {input:requestBytes,timeout:240000,maxBuffer:32*1024*1024});
         if(all){
           const anchorBytes=hostedAnchor(),anchorBundle=unzipSync(anchorBytes);
+          verifyHostedEvidenceTemplate(anchorBundle,3);
           assert.deepEqual((await hostedIndependentDrcSummary(anchorBytes,requestBytes,false,false,true)).anchors,{parts:3});
           const alteredAnchor=JSON.parse(strFromU8(anchorBundle["anchors/anchor-audit.json"]));
           alteredAnchor.placements[0].kiCadXmm+=1;
@@ -625,7 +643,7 @@ reject({**good,"F.Paste":bad})
             assert.equal(createHash("sha256").update(anchorBundle["anchors/"+name]).digest("hex"),report[key]);
             assert.equal(strFromU8(anchorBundle["anchors/"+name]),readFileSync(join(anchorOut,name),"utf8"));
           }
-          assert.equal(Object.keys(anchorBundle).length,Object.keys(hosted).length+3);
+          assert.deepEqual(Object.keys(anchorBundle).sort(),[...Object.keys(hosted),"anchors/REVIEW_ONLY-parts.csv","anchors/REVIEW_ONLY-placement.csv","anchors/anchor-audit.json","anchors/assembly-correction-template.json"].sort());
           console.log(JSON.stringify({rotation,hostedIndependentAnchorAudit:report}));
           const combinedBytes=execFileSync("python3",["-c",
             "import sys; from scripts.manufacturing_server import independent_review_combined; sys.stdout.buffer.write(independent_review_combined(sys.stdin.buffer.read()))"],
@@ -1279,6 +1297,7 @@ else:
       "import sys; from scripts.manufacturing_server import independent_review_anchors; sys.stdout.buffer.write(independent_review_anchors(sys.stdin.buffer.read()))"],
       {input:request,timeout:240000,maxBuffer:32*1024*1024});
     const anchorBundle=unzipSync(hostedAnchorBytes);
+    verifyHostedEvidenceTemplate(anchorBundle,2);
     assert.deepEqual((await hostedIndependentDrcSummary(hostedAnchorBytes,request,false,false,true)).anchors,{parts:2});
     const alteredAnchor={...anchorBundle,"anchors/REVIEW_ONLY-parts.csv":new TextEncoder().encode("changed")};
     await assert.rejects(()=>hostedIndependentDrcSummary(zipSync(alteredAnchor),request,false,false,true),/配置原点検証結果/);

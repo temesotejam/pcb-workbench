@@ -635,6 +635,7 @@ class ManufacturingServerTests(unittest.TestCase):
 
     def test_independent_anchor_delivery(self):
         from scripts.manufacturing_server import validate_independent_anchor_delivery
+        from scripts.manufacturing_server import independent_evidence_template
         from scripts.workspace_assembly_position import HEADER, BOM_HEADER
         sha = lambda data: hashlib.sha256(data).hexdigest()
         revision = "a" * 64
@@ -665,6 +666,20 @@ class ManufacturingServerTests(unittest.TestCase):
         def check(candidate=report, m=manifest, p=parts, pos=placement):
             return validate_independent_anchor_delivery(candidate, m, raw, board, p, pos)
         check()
+        def template(candidate=report, p=parts, pos=placement):
+            return json.loads(independent_evidence_template(candidate, manifest, raw, board, p, pos))
+        self.assertEqual(template(), dict(
+            format="pcbwb-independent-assembly-correction-input", version=1,
+            revisionSha256=revision, boardSha256=sha(board), reviewManifestSha256=sha(raw),
+            placements=[dict(ref="R1", lcsc="C17414", manufacturerPart="0805W8F1002T5E",
+                             package="0805", side="Top", offsetXmm=None, offsetYmm=None,
+                             angleOffsetDeg=None, datumSource=None, orientationSource=None)]))
+        with self.assertRaises(Rejected):
+            template(dict(report, orderReady=True))
+        with self.assertRaises(Rejected):
+            template(dict(report, revisionSha256="e"*64))
+        with self.assertRaises(Rejected):
+            template(p=parts+b"changed")
         for patch in (dict(orderReady=True), dict(centroidVerified=True), dict(drcRerun=True),
                       dict(boardSha256="wrong"), dict(workspaceSha256="wrong"), dict(reviewPartsCount=2),
                       dict(modelAngleParity=False), dict(placementSha256="wrong")):
