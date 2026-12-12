@@ -1621,3 +1621,25 @@ test("explicit THT connector catalog entries support two and multiple logical pi
   assert.throws(()=>appendDraftCatalog(base,[candidates[0],candidates[0]]),/duplicate/);
   assert.throws(()=>verifyDraftCatalog({...next,parts:next.parts.map(p=>({...p,assembly:"smd"}))},candidates),/differs/);
 });
+
+test("real JST XH catalog supports two logical connector layouts without physical approval",()=>{
+  const candidates=JSON.parse(readFileSync(new URL("../library/candidates/jst-xh-tht.json",import.meta.url),"utf8"));
+  assert.equal(verifyDraftCatalog(catalog,candidates).verified,2);
+  for(const [id,count] of [["C158012",2],["C144395",4]]){
+    const part=catalog.parts.find(p=>p.lcsc===id);
+    assert.equal(part.assembly,"tht");assert.equal(part.pinCount,count);
+    assert.equal(part.stock,null);assert.equal(part.geometryReviewed,false);
+    assert.equal(canDraftRoute(part),false);
+    assert.ok(searchDesignParts(catalog,id,"connector").some(p=>p.lcsc===id));
+    let p=createProject("XH "+count+" pin test");
+    p=edit(p,{type:"add-component",lcsc:id});
+    p=edit(p,{type:"add-component",lcsc:"C17414"});
+    p=edit(p,{type:"add-net",name:"SIGNAL"});
+    p=edit(p,{type:"assign-pin",ref:"J1",pin:String(count),name:"SIGNAL"});
+    p=edit(p,{type:"assign-pin",ref:"R1",pin:"1",name:"SIGNAL"});
+    const exported=exportLogicalNetlist(p,catalog);
+    assert.deepEqual(exportLogicalNetlist(importLogicalNetlist(exported,catalog),catalog),exported);
+    assert.equal(exported.orderReady,false);
+    assert.throws(()=>edit(p,{type:"add-route",from:{ref:"J1",pin:String(count)},to:{ref:"R1",pin:"1"},width:.25,waypoints:[]}),/Draft-only/);
+  }
+});

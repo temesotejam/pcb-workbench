@@ -288,6 +288,12 @@ await cp(resolve(root,"library","catalog.json"),resolve(out,"catalog.json"))
 // Publish only supported numeric pad geometry, not raw library assets or model metadata.
 const parts:Record<string,unknown>={}
 for(const p of catalog.parts){
+  // Plated connector geometry is not a numbered SMD preview. Keep it logical-only
+  // until a dedicated THT reference and independent physical validation are available.
+  if(p.assembly==="tht"){
+    parts[p.lcsc]={pads:[],geometryReviewed:false,error:"THT part; physical pad preview not qualified"}
+    continue
+  }
   if("designOnly" in p && p.designOnly===true){
     // Only exact identities with previously verified imported geometry get draft route pads.
     // All other numbered parts retain reference-only geometry, never route targets.
