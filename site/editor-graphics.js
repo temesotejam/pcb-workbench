@@ -1,4 +1,5 @@
 import {pinDisplay} from "./pin-functions.js";
+import {ordinaryDisplayFootprints} from "./registered-round-tht.js";
 import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks,insertSchematicWaypoint} from "./editor-geometry.js";
 import {padPoint,pcbPadLinks,completePinPads} from "./footprint-preview.js";
 import {routeCopper,beginRouteDraft,appendRouteWaypoint,finishRouteDraft,snapRoutePoint,routeDraftCopper} from "./route-geometry.js";
@@ -72,7 +73,7 @@ function drawComponent(parent,c,p,view,netNames,footprint,catalog){
     }else{
       // Only explicitly qualified draft parts may use real pad route targets.
       // No nominal package body or guessed land pattern.
-      const routable=canEditDraftRoute(p,catalog);
+      const routable=p.assembly!=="tht"&&canEditDraftRoute(p,catalog);
       const pads=completePinPads(routable?footprint?.pads:footprint?.previewPads,spec.pins,!routable||Boolean(footprint?.localDraftOnly));
       if(pads){
         for(const pad of pads){
@@ -80,9 +81,11 @@ function drawComponent(parent,c,p,view,netNames,footprint,catalog){
           const shape=pad.shape==="circle"?node("circle",{...attrs,cx:pad.x,cy:-pad.y,r:pad.radius},body):
             node("rect",{...attrs,...(pad.shape==="pill"?{rx:pad.radius,ry:pad.radius}:{}),x:pad.x-pad.width/2,y:-pad.y-pad.height/2,width:pad.width,height:pad.height,transform:"rotate("+(-pad.rotation)+" "+pad.x+" "+(-pad.y)+")"},body);
           node("title",{},shape,c.ref+":"+pad.pin+(routable?" / manual design draft; manufacture blocked":" / imported geometry only; routing disabled"));
-          label(body,pad.x,-pad.y+.2,pad.pin,.55).setAttribute("transform","rotate("+pos.rotation+" "+pad.x+" "+(-pad.y+.2)+")");
+          if(footprint?.roundThtReview)node("circle",{cx:pad.x,cy:-pad.y,r:pad.drill/2,fill:"#16332e","pointer-events":"none","data-preview-drill":pad.pin},body);
+          const pinY=-pad.y+(footprint?.roundThtReview?-1.15:.2);
+          label(body,pad.x,pinY,pad.pin,.55).setAttribute("transform","rotate("+pos.rotation+" "+pad.x+" "+pinY+")");
         }
-        label(g,0,-2.6,c.ref+(routable?" / 仮配線可":" / 未検証パッド"),1.05);
+        label(g,0,-2.6,c.ref+(footprint?.roundThtReview?" / THT参考形状・配線不可":routable?" / 仮配線可":" / 未検証パッド"),1.05);
       }else{
         node("path",{d:"M -1 0 H 1 M 0 -1 V 1",stroke:"#f0c780","stroke-width":.2},body);
         label(g,0,-1.8,c.ref+" ?pad",1.05);
@@ -513,6 +516,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     cancel();clearPin();clearDraft();project=next;footprintData=footprints;svg.replaceChildren();groups.clear();edges.length=0;pinsByRef.clear();
     for(const c of project.components)pinsByRef.set(c.ref,designPartSpec(catalog.parts.find(p=>p.lcsc===c.lcsc)).pins);
     svg.setAttribute("viewBox",fitView(project,view).join(" "));
+    const displayFootprints=view==="pcb"?ordinaryDisplayFootprints(catalog,footprints):footprints;
     if(view==="pcb"){
       const {width,height}=project.board;
       node("rect",{x:-width/2,y:-height/2,width,height,fill:"#16332e",stroke:"#61d1b3","stroke-width":.16,"data-board":"true"},svg);
@@ -546,8 +550,8 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
         }catch{/* unavailable route is reported in the route table */}
       }
       const byRef=new Map(project.components.map(c=>[c.ref,c]));
-      const previewPins=new Map(project.components.flatMap(c=>!canEditDraftRoute(catalog.parts.find(p=>p.lcsc===c.lcsc),catalog)?[[c.ref,pinsByRef.get(c.ref)]]:[]));
-      for(const link of pcbPadLinks(project,footprints,renderedRoutes,previewPins)){
+      const previewPins=new Map(project.components.flatMap(c=>(!canEditDraftRoute(catalog.parts.find(p=>p.lcsc===c.lcsc),catalog)||catalog.parts.find(p=>p.lcsc===c.lcsc)?.assembly==="tht")?[[c.ref,pinsByRef.get(c.ref)]]:[]));
+      for(const link of pcbPadLinks(project,displayFootprints,renderedRoutes,previewPins)){
         const a=padPoint(byRef.get(link.from.ref).pcb,link.from.pad),b=padPoint(byRef.get(link.to.ref).pcb,link.to.pad);
         const line=node("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,[link.preview?"data-preview-ratline":"data-ratline"]:link.name,stroke:link.preview?"#b8a9f1":"#f0c780","stroke-width":.12,"stroke-dasharray":link.preview?".18 .35":".45 .3","pointer-events":"none"},svg);
         if(link.preview)node("title",{},line,link.name+" / reference-only logical link; not copper");
@@ -601,7 +605,7 @@ export function attachGraphicEditor(svg,view,onEdit,onStatus=()=>{},routing=null
     }
     for(const c of project.components){
       const names=pinsByRef.get(c.ref).map(pin=>netByPin.get(c.ref+":"+pin)??"NC");
-      const g=drawComponent(svg,c,partById.get(c.lcsc),view,names,footprints?.parts?.[c.lcsc],catalog);
+      const g=drawComponent(svg,c,partById.get(c.lcsc),view,names,displayFootprints?.parts?.[c.lcsc],catalog);
       groups.set(c.ref,g);
       for(const item of labelsByRef.get(c.ref)??[]){
         const pins=pinsByRef.get(c.ref),rotation=c.schematic.rotation;

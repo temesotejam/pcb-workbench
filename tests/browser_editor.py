@@ -82,6 +82,45 @@ def run():
             expect(redo).to_be_disabled()
             history_context.close()
 
+
+            # Registered THT geometry in the ordinary editor is display-only.
+            tht_context = browser.new_context()
+            tht_page = tht_context.new_page()
+            tht_page.on("pageerror", lambda error: errors.append(str(error)))
+            tht_page.goto(f"http://127.0.0.1:{server.server_port}/editor.html")
+            expect(tht_page.locator("#controls")).to_be_visible()
+            for code, ref, count, drill in [("C158012", "J1", 2, 1.0), ("C144395", "J2", 4, 0.9)]:
+                tht_page.locator("#part-query").fill(code)
+                tht_page.locator("#part").select_option(code)
+                tht_page.locator("#add-component button").click()
+                group = tht_page.locator(f'#pcb-view [data-ref="{ref}"]')
+                expect(group.locator("[data-preview-pad]")).to_have_count(count)
+                expect(group.locator("[data-preview-drill]")).to_have_count(count)
+                expect(group.locator("[data-pad]")).to_have_count(0)
+                assert abs(float(group.locator("[data-preview-drill]").first.get_attribute("r")) - drill/2) < 1e-9
+                expect(tht_page.locator("#footprint-status")).to_contain_text("THT参考ランド・穴（配線/製造不可）")
+                inspector = tht_page.locator(f'[data-pin-inspector="{ref}"]')
+                inspector.locator("summary").click()
+                expect(inspector.locator('[data-inspection-pin="1"]')).to_contain_text(f"参考穴径 φ{drill:.3f} mm")
+            # New components initially overlap at the origin. Give both real schematic
+            # pins and PCB lands distinct locations before exercising pointer events.
+            for ref, x in [("J1", -8), ("J2", 8)]:
+                for view in ["schematic", "pcb"]:
+                    field = tht_page.get_by_label(f"{ref} {view} x", exact=True)
+                    field.fill(str(x))
+                    field.locator("..").get_by_role("button", name="適用").click()
+            tht_page.locator('#schematic-view [data-ref="J1"] [data-pin="1"]').click()
+            tht_page.locator('#schematic-view [data-ref="J2"] [data-pin="4"]').click()
+            expect(tht_page.locator("#pcb-view [data-preview-ratline]")).to_have_count(1)
+            expect(tht_page.locator("#route-from option[value='J1:1']")).to_have_count(0)
+            expect(tht_page.locator("#route-to option[value='J2:4']")).to_have_count(0)
+            before_tht_reload = tht_page.evaluate("(key) => localStorage.getItem(key)", KEY)
+            tht_page.reload()
+            expect(tht_page.locator("#pcb-view [data-preview-drill]")).to_have_count(6)
+            expect(tht_page.locator("#pcb-view [data-preview-ratline]")).to_have_count(1)
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            tht_context.close()
+
             # Detached AI transaction: preview is read-only, apply is one undo step.
             tx_context = browser.new_context()
             tx_page = tx_context.new_page()

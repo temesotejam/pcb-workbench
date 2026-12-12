@@ -23,3 +23,24 @@ export function addRegisteredRoundTht(doc,lcsc,ref,x,y){
   next.components.push({ref,reference,pcb:{x,y,rotation:0}});
   return next;
 }
+
+// Display-only adapter for the ordinary editor. Never feed this projection
+// into routing, clearance, workspace hashes or manufacturing admission.
+export function ordinaryDisplayFootprint(part,footprint){
+  if(part?.assembly!=="tht")return footprint;
+  if(part.kind!=="connector"||part.designOnly!==true||part.manufacturer!=="JST")return undefined;
+  let reference;
+  try{reference=registeredRoundThtReference(part.lcsc)}catch{return undefined}
+  if(part.manufacturerPart!==reference.manufacturerPart||part.package!==reference.package||
+     part.pinCount!==reference.pads.length)return undefined;
+  return {pads:[],roundThtReview:true,previewPads:reference.pads.map(p=>({
+    pin:p.pin,x:p.x,y:p.y,shape:"circle",rotation:0,radius:p.diameter/2,drill:p.drill
+  }))};
+}
+export function ordinaryDisplayFootprints(catalog,footprints){
+  const tht=catalog.parts.filter(p=>p.assembly==="tht");
+  if(!tht.length)return footprints;
+  const parts={...footprints?.parts};
+  for(const part of tht)parts[part.lcsc]=ordinaryDisplayFootprint(part,undefined);
+  return {...footprints,parts};
+}

@@ -210,3 +210,37 @@ test("reference footprint rotation preserves board-space pads and their absolute
     assert.equal(JSON.stringify({project,parts,report}),before);
   }
 });
+
+import {ordinaryDisplayFootprint,ordinaryDisplayFootprints} from "../site/registered-round-tht.js";
+
+test("registered THT ordinary display is an isolated, non-routable projection",()=>{
+ const candidates=JSON.parse(readFileSync(new URL("../library/candidates/jst-xh-tht.json",import.meta.url),"utf8"));
+ for(const candidate of candidates){
+   const p={...candidate,designOnly:true},n=p.pinCount,pins=Array.from({length:n},(_,i)=>String(i+1));
+   const real={pads:[],previewPads:[]},fp={version:1,parts:{[p.lcsc]:real}},before=JSON.stringify(fp);
+   const view=ordinaryDisplayFootprints({parts:[p]},fp),g=view.parts[p.lcsc];
+   assert.equal(g.roundThtReview,true);
+   assert.deepEqual(g.pads,[]);
+   assert.equal(g.previewPads.length,n);
+   assert.equal(g.previewPads[0].x,(n-1)*1.25);
+   assert.equal(g.previewPads.at(-1).x,-(n-1)*1.25);
+   assert.ok(g.previewPads.every(q=>q.radius===.9&&q.drill===(n===2?1:.9)));
+   assert.equal(JSON.stringify(fp),before);
+   assert.equal(fp.parts[p.lcsc],real);
+   const c={ref:"J1",lcsc:p.lcsc,pcb:{x:10,y:5,rotation:90}};
+   const endpoints=[{ref:c.ref,pin:"1"},{ref:c.ref,pin:String(n)}],project={components:[c],nets:[{name:"N",pins:endpoints}]};
+   const rows=inspectPinGeometry(c,pins,project.nets,g,true);
+   assert.ok(rows.every(q=>q.status==="preview-only"));
+   assert.equal(rows[0].board.x,10);
+   assert.equal(rows[0].board.y,5+(n-1)*1.25);
+   assert.equal(pcbPadLinks(project,fp).length,0);
+   assert.equal(pcbPadLinks(project,view).length,0);
+   const policy=new Map([[c.ref,pins]]);
+   const links=pcbPadLinks(project,view,[],policy);
+   assert.equal(links.length,1);assert.equal(links[0].preview,true);
+   assert.equal(pcbPadLinks(project,view,[{net:"N",from:endpoints[0],to:endpoints[1]}],policy).length,1);
+   for(const bad of [{lcsc:"C999"},{manufacturer:"Other"},{manufacturerPart:"Other"},{package:"Other"},{pinCount:n+1},{designOnly:false},{kind:"ic"}])
+     assert.equal(ordinaryDisplayFootprint({...p,...bad},real),undefined);
+   assert.equal(ordinaryDisplayFootprint({...p,assembly:"smd"},real),real);
+ }
+});
