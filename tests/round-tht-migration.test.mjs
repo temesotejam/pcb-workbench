@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {migrateRoundThtProject,copyOrdinaryRoundThtReview} from "../site/round-tht-migration.js";
+import {migrateRoundThtProject,copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview} from "../site/round-tht-migration.js";
 import {enableIndependentRegisteredDraftBatch,resolveWorkspace,workspaceDocument,workspaceEditingFootprints} from "../site/draft-workspace.js";
 import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 const c=(ref,lcsc,x,y,rotation=0)=>({ref,lcsc,schematic:{x,y,rotation},pcb:{x,y,rotation}});
@@ -154,12 +154,19 @@ test("active workspace copy uses frozen independent geometry, preserves planar c
    const report=buildRoundThtReviewBoard(doc,{includePreview:true});
    assert.equal(report.segments,2);assert.equal(report.expectedDrills.length,code==="C158012"?2:4);
    assert.equal(report.orderReady,false);
+   const direct=buildOrdinaryRoundThtReview(active.project,active.catalog,fp,evidence);
+   assert.deepEqual(direct,report);
+   assert.equal(direct.preview.ratlines.length,1);
+   assert.equal(direct.independentDrcExecuted,false);
+   assert.equal(direct.drillParityVerified,false);
+   assert.equal(direct.orderReady,false);
    doc.components[0].reference.pads[0].x=99;
    assert.equal(JSON.stringify({p,evidence,fp}),before);
    for(const bad of [[],[{...evidence[0],registeredDraft:false}], [evidence[0],evidence[0]]])
      assert.throws(()=>copyOrdinaryRoundThtReview(active.project,active.catalog,fp,bad),/freeze/);
    const badFp=clone(fp);badFp.parts[mosReference.lcsc].pads[0].x+=.1;
    assert.throws(()=>copyOrdinaryRoundThtReview(active.project,active.catalog,badFp,evidence),/geometry mismatch/);
+   assert.throws(()=>buildOrdinaryRoundThtReview(active.project,active.catalog,badFp,evidence),/geometry mismatch/);
    const via=clone(p);via.routes[0].waypoints=[{x:-2,y:-4,via:{diameter:.7,drill:.3}},{x:2,y:-4,via:{diameter:.7,drill:.3}}];
    assert.throws(()=>copyOrdinaryRoundThtReview(via,active.catalog,fp,evidence));
  }
@@ -169,8 +176,16 @@ test("all registered THT copy does not require SMD evidence",()=>{
    components:[c("J1","C158012",-8,0),c("J2","C144395",8,0)],nets:[{name:"N1",pins:[pin("J1","1"),pin("J2","4")]}]};
  const doc=copyOrdinaryRoundThtReview(p,realCatalog,null,[]);
  assert.deepEqual(doc.nets,p.nets);assert.equal(buildRoundThtReviewBoard(doc).expectedDrills.length,6);
+ const before=JSON.stringify(p);
+ const direct=buildOrdinaryRoundThtReview(p,realCatalog,null,[]);
+ assert.deepEqual(direct,buildRoundThtReviewBoard(doc,{includePreview:true}));
+ assert.equal(direct.preview.ratlines.length,1);
+ assert.equal(direct.segments,0);
+ assert.equal(direct.orderReady,false);
+ assert.equal(JSON.stringify(p),before);
  const invalid=clone(realCatalog);invalid.parts.find(p=>p.lcsc==="C158012").manufacturer="wrong";
  assert.throws(()=>copyOrdinaryRoundThtReview(p,invalid,null,[]),/THT identity/);
  const bad=clone(p);bad.components.push(c("R1","C17414",0,-8));
  assert.throws(()=>copyOrdinaryRoundThtReview(bad,realCatalog,null,[]),/freeze/);
+ assert.throws(()=>buildOrdinaryRoundThtReview(bad,realCatalog,null,[]),/freeze/);
 });
