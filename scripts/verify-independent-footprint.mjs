@@ -9,6 +9,18 @@ import {spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
 
 const sha=value=>createHash("sha256").update(value).digest("hex");
+// KiCad can assign random UUIDs to generated standalone footprint items.
+// Normalize only full UUID declarations after the real parser/writer round
+// trip. Generated review modules have no groups or cross-item references.
+export function stableStandaloneUuids(text,candidateText){
+  let index=0;
+  const seed=sha(candidateText);
+  return text.replace(/^([ \t]*\(uuid[ \t]+)(?:"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})([ \t]*\))$/gm,(_match,before,after)=>{
+    const h=sha(seed+":"+index++);
+    const id=h.slice(0,8)+"-"+h.slice(8,12)+"-8"+h.slice(13,16)+"-8"+h.slice(17,20)+"-"+h.slice(20,32);
+    return before+'"'+id+'"'+after;
+  });
+}
 function kicad(args){
   const result=spawnSync("kicad-cli",args,{encoding:"utf8",timeout:60000,maxBuffer:LIMIT,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
   if(result.error)throw result.error;
@@ -28,8 +40,10 @@ export function verifyIndependentFootprint(reference){
     // Force a real parser/writer round trip, not merely acceptance of the text.
     kicad(["fp","upgrade","--force",library]);
     if(statSync(file).size>LIMIT)throw Error("Upgraded footprint exceeds limit");
-    const upgraded=readFileSync(file,"utf8");
-    if(upgraded===candidate.moduleText)throw Error("KiCad did not rewrite footprint");
+    const raw=readFileSync(file,"utf8");
+    if(raw===candidate.moduleText)throw Error("KiCad did not rewrite footprint");
+    requireCompleteCopperOutline(auditIndependentKicadModule(raw,candidate),"raw standalone footprint");
+    const upgraded=stableStandaloneUuids(raw,candidate.moduleText);
     const parity=requireCompleteCopperOutline(auditIndependentKicadModule(upgraded,candidate),"standalone footprint");
     return {format:"pcbwb-independent-footprint-roundtrip",version:1,kicadVersion:version,
       lcsc:candidate.lcsc,manufacturerPart:candidate.manufacturerPart,moduleName:candidate.moduleName,
