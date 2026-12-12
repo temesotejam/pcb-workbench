@@ -19,3 +19,36 @@ export function removeReviewComponent(doc, ref, cascade=false) {
   next.routes=next.routes.filter(r=>r.from.ref!==ref&&r.to.ref!==ref);
   return next;
 }
+
+const samePin=(a,b)=>a.ref===b.ref&&a.pin===b.pin;
+function checkPin(doc,p){
+  if(!p||typeof p.ref!=="string"||typeof p.pin!=="string"||
+    !doc.components.find(c=>c.ref===p.ref)?.reference.pads.some(a=>a.pin===p.pin))
+    throw Error("端子が存在しません");
+}
+const pinCopy=p=>({ref:p.ref,pin:p.pin});
+// Explicit logical connection only; never merge different nets or create copper implicitly.
+export function connectReviewPins(doc,a,b,name){
+  checkPin(doc,a);checkPin(doc,b);
+  if(samePin(a,b))throw Error("異なる端子を選択してください");
+  if(typeof name!=="string"||!/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(name))throw Error("ネット名が不正です");
+  for(const p of [a,b]){
+    const owner=doc.nets.find(n=>n.pins.some(q=>samePin(p,q)));
+    if(owner&&owner.name!==name)throw Error("異なるネットに接続済みです");
+  }
+  const next=JSON.parse(JSON.stringify(doc));
+  let net=next.nets.find(n=>n.name===name);
+  if(!net){net={name,pins:[]};next.nets.push(net);}
+  for(const p of [a,b])if(!net.pins.some(q=>samePin(p,q)))net.pins.push(pinCopy(p));
+  return next;
+}
+export function disconnectReviewPin(doc,p,cascade=false){
+  checkPin(doc,p);
+  if(!doc.nets.some(n=>n.pins.some(q=>samePin(p,q))))throw Error("未接続の端子です");
+  const incident=r=>samePin(r.from,p)||samePin(r.to,p);
+  if(doc.routes.some(incident)&&cascade!==true)throw Error("関連配線の削除を明示してください");
+  const next=JSON.parse(JSON.stringify(doc));
+  next.nets=next.nets.map(n=>({...n,pins:n.pins.filter(q=>!samePin(q,p))})).filter(n=>n.pins.length);
+  next.routes=next.routes.filter(r=>!incident(r));
+  return next;
+}

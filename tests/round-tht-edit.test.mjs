@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {duplicateReviewComponent,removeReviewComponent} from "../site/round-tht-edit.js";
+import {duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin} from "../site/round-tht-edit.js";
 const fixture={
   "components": [
     {
@@ -111,4 +111,31 @@ test("explicit cascade removes only incident copper and empty nets",()=>{
  const before=JSON.stringify(fixture),next=removeReviewComponent(fixture,"J1",true);
  assert.deepEqual(next.components.map(c=>c.ref),["R1","J2"]);assert.equal(next.nets.length,1);assert.deepEqual(next.nets[0].pins.map(p=>p.ref),["R1","J2"]);assert.deepEqual(next.routes.map(r=>r.id),["T2"]);assert.equal(JSON.stringify(fixture),before);
  const copy=duplicateReviewComponent(fixture,"J1","J3",1,2);assert.deepEqual(removeReviewComponent(copy,"J3"),fixture);
+});
+
+test("logical nets create, extend, reject conflicts and disconnect transactionally",()=>{
+ const doc=JSON.parse(JSON.stringify(fixture));
+ for(const c of doc.components)c.reference.pads=c.reference.pads.map(p=>({pin:String(p)}));
+ doc.components.push({ref:"J3",reference:{pads:[{pin:"1"},{pin:"2"}]},pcb:{x:0,y:3,rotation:0}});
+ const a={ref:"J3",pin:"1"},b={ref:"J3",pin:"2"},j={ref:"J1",pin:"1"},k={ref:"J1",pin:"2"};
+ const before=JSON.stringify(doc);
+ const created=connectReviewPins(doc,a,b,"NEW");
+ assert.deepEqual(created.nets.at(-1),{name:"NEW",pins:[a,b]});
+ assert.deepEqual(created.routes,doc.routes);
+ assert.deepEqual(connectReviewPins(created,a,b,"NEW"),created);
+ const extended=connectReviewPins(doc,j,a,"N1");
+ assert.equal(extended.nets[0].pins.length,4);
+ assert.throws(()=>connectReviewPins(doc,j,k,"N1"));
+ assert.throws(()=>connectReviewPins(doc,a,a,"NEW"));
+ assert.throws(()=>connectReviewPins(doc,a,{ref:"J3",pin:"9"},"NEW"));
+ assert.throws(()=>connectReviewPins(doc,a,b,"bad name"));
+ assert.throws(()=>disconnectReviewPin(doc,a));
+ assert.throws(()=>disconnectReviewPin(doc,j));
+ assert.throws(()=>disconnectReviewPin(doc,j,"true"));
+ const removed=disconnectReviewPin(doc,j,true);
+ assert.deepEqual(removed.routes.map(r=>r.id),["T2"]);
+ assert.deepEqual(removed.nets[0].pins.map(p=>p.ref),["R1","J2"]);
+ assert.equal(removed.nets[1].name,"N2");
+ assert.equal(disconnectReviewPin(doc,k).nets.length,1);
+ assert.equal(JSON.stringify(doc),before);
 });

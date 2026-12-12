@@ -33,6 +33,34 @@ def run():
             page.locator("#layer").select_option("all")
             expect(page.locator("[data-pad]")).to_have_count(4)
             expect(page.locator("[data-drill]")).to_have_count(2)
+            # Graphical logical-net edit: click a plated hole and an SMD pad, then connect.
+            before_net = json.loads(page.locator("#input").input_value())
+            page.locator("#net-pick-a").click()
+            page.locator('[data-drill="J1:2"]').click()
+            page.locator("#net-pick-b").click()
+            page.locator('[data-pad="R1:2"]').click()
+            page.locator("#net-name").fill("NEW")
+            page.locator("#net-connect").click()
+            connected = json.loads(page.locator("#input").input_value())
+            assert connected["nets"][-1] == {"name": "NEW", "pins": [{"ref": "J1", "pin": "2"}, {"ref": "R1", "pin": "2"}]}
+            assert connected["routes"] == before_net["routes"]
+            page.locator("#net-pin-a").select_option('{"ref":"J1","pin":"1"}')
+            page.locator("#net-connect").click()
+            expect(page.locator("#net-status")).to_contain_text("変更を拒否")
+            assert json.loads(page.locator("#input").input_value()) == connected
+            page.locator("#net-disconnect").click()
+            expect(page.locator("#net-status")).to_contain_text("変更を拒否")
+            page.locator("#net-cascade").check()
+            page.locator("#net-pin-a").select_option('{"ref":"J1","pin":"2"}')
+            expect(page.locator("#net-cascade")).not_to_be_checked()
+            page.locator("#net-pin-a").select_option('{"ref":"J1","pin":"1"}')
+            page.locator("#net-cascade").check()
+            page.locator("#net-disconnect").click()
+            assert json.loads(page.locator("#input").input_value())["routes"] == []
+            page.locator("#example-mixed").click()
+            page.locator("#net-pick-a").click()
+            page.keyboard.press("Escape")
+            expect(page.locator("#net-pick-a")).to_have_attribute("aria-pressed", "false")
             # Add an unconnected copy without changing existing connectivity; remove it again.
             before = json.loads(page.locator("#input").input_value())
             page.locator("#placement-ref").select_option("J1")
@@ -105,6 +133,8 @@ def run():
             expect(page.locator("#placement-move")).to_be_disabled()
             expect(page.locator("#component-add")).to_be_disabled()
             expect(page.locator("#component-remove")).to_be_disabled()
+            expect(page.locator("#net-connect")).to_be_disabled()
+            expect(page.locator("#net-pick-a")).to_be_disabled()
             expect(page.locator("#board")).to_be_disabled()
             page.locator("#validate").click()
             expect(page.locator("#status")).to_contain_text("検証失敗")

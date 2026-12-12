@@ -1,5 +1,5 @@
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
-import {duplicateReviewComponent,removeReviewComponent} from "./round-tht-edit.js";
+import {duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin} from "./round-tht-edit.js";
 
 const $=id=>document.getElementById(id);
 const NS="http://www.w3.org/2000/svg",LIMIT=2000000;
@@ -45,11 +45,49 @@ const base={format:"pcbwb-detached-round-tht-board",version:1,board:{width:30,he
   components:[component("J1",tht,-6,0),component("J2",tht,6,0)],
   nets:[{name:"N1",pins:[pin("J1","1"),pin("J2","1")]},{name:"N2",pins:[pin("J1","2"),pin("J2","2")]}],
   routes:[route("T1","N1",pin("J1","1"),pin("J2","1")),route("T2","N2",pin("J1","2"),pin("J2","2"),"bottom")]};
-let accepted=null,epoch=0,placementArmed=false;
+let accepted=null,epoch=0,placementArmed=false,pinPick="";
+function armPinPick(which=""){
+  pinPick=which;
+  for(const side of ["a","b"])$("net-pick-"+side).setAttribute("aria-pressed",String(side===which));
+  $("preview").style.cursor=which||placementArmed?"crosshair":"";
+}
+function syncNetControls(){
+  for(const side of ["a","b"]){
+    const select=$("net-pin-"+side),previous=select.value;
+    select.replaceChildren();
+    const blank=document.createElement("option");blank.value="";blank.textContent="端子を選択";select.append(blank);
+    for(const p of accepted?.report.preview.pads??[]){
+      const option=document.createElement("option");
+      option.value=JSON.stringify({ref:p.ref,pin:p.pin});
+      const owner=accepted.doc.nets.find(n=>n.pins.some(q=>q.ref===p.ref&&q.pin===p.pin));
+      option.textContent=p.ref+":"+p.pin+(owner?" ["+owner.name+"]":"");select.append(option);
+    }
+    if(Array.from(select.options).some(o=>o.value===previous))select.value=previous;
+    select.disabled=$("net-pick-"+side).disabled=!accepted;
+  }
+  for(const id of ["net-name","net-connect","net-disconnect","net-cascade"])$(id).disabled=!accepted;
+  $("net-cascade").checked=false;armPinPick();
+}
+function editNets(change,message){
+  if(!accepted)return;
+  armPinPick();armPlacement(false);
+  try{
+    const doc=change(accepted.doc),report=checkedReport(doc),raw=JSON.stringify(doc,null,2);
+    if(raw.length>LIMIT)throw Error("入力上限200万文字");
+    epoch++;$("input").value=raw;showAccepted(doc,report,$("placement-ref").value);
+    $("net-status").textContent=message+"（DRC未実行）";
+  }catch(e){$("net-status").textContent="変更を拒否しました（元の設計を保持）："+e.message;}
+}
+function selectedPin(side){
+  const value=$("net-pin-"+side).value;
+  if(!value)throw Error("端子を選択してください");
+  return JSON.parse(value);
+}
 function armPlacement(armed){
+  if(armed)armPinPick();
   placementArmed=armed;
   $("placement-move").setAttribute("aria-pressed",String(armed));
-  $("preview").style.cursor=armed?"crosshair":"";
+  $("preview").style.cursor=armed||pinPick?"crosshair":"";
 }
 function syncPlacement(preferred=""){
   const select=$("placement-ref");
@@ -62,13 +100,13 @@ function syncPlacement(preferred=""){
   select.disabled=$("placement-move").disabled=$("placement-rotate").disabled=!accepted;
   for(const id of ["component-new-ref","component-x","component-y","component-add","component-remove","component-cascade"])$(id).disabled=!accepted;
   $("component-cascade").checked=false;
-  armPlacement(false);
+  armPlacement(false);syncNetControls();
 }
 const placementHint="配線端点は部品に追従します。中継点は固定。移動後もDRCは未実行です。";
 function invalidate(message="入力が変更されました。再検証してください。"){
   accepted=null;$("save").disabled=$("board").disabled=true;
   $("preview").replaceChildren();$("status").textContent=message;
-  syncPlacement();$("placement-status").textContent=placementHint;$("component-status").textContent="";
+  syncPlacement();$("placement-status").textContent=placementHint;$("component-status").textContent="";$("net-status").textContent="";
 }
 function svg(tag,attrs,text){
   const e=document.createElementNS(NS,tag);
@@ -184,8 +222,28 @@ $("placement-move").onclick=()=>{
   armPlacement(!placementArmed);
   $("placement-status").textContent=placementArmed?"配置中心を基板上でクリックしてください（0.25 mm刻み）。":placementHint;
 };
+$("net-pin-a").onchange=()=>{$("net-cascade").checked=false;};
+for(const side of ["a","b"])$("net-pick-"+side).onclick=()=>{
+  if(!accepted)return;
+  armPlacement(false);armPinPick(pinPick===side?"":side);
+  $("net-status").textContent=pinPick?"基板上の端子をクリックしてください。":"端子選択を解除しました。";
+};
+$("net-connect").onclick=()=>editNets(doc=>connectReviewPins(doc,selectedPin("a"),selectedPin("b"),$("net-name").value.trim()),"論理ネットを更新しました。銅箔は追加していません");
+$("net-disconnect").onclick=()=>editNets(doc=>disconnectReviewPin(doc,selectedPin("a"),$("net-cascade").checked),"端子Aの論理接続を解除しました");
 $("preview").addEventListener("click",event=>{
-  if(!accepted||!placementArmed)return;
+  if(!accepted)return;
+  if(pinPick){
+    const target=event.target.closest("[data-pad],[data-drill]");
+    const id=target?.getAttribute("data-pad")??target?.getAttribute("data-drill");
+    const p=accepted.report.preview.pads.find(p=>p.ref+":"+p.pin===id);
+    if(p){
+      $("net-pin-"+pinPick).value=JSON.stringify({ref:p.ref,pin:p.pin});
+      if(pinPick==="a")$("net-cascade").checked=false;
+      armPinPick();$("net-status").textContent="端子を選択しました。";
+    }
+    return;
+  }
+  if(!placementArmed)return;
   placeComponent((_,board)=>{
     const matrix=$("preview").getScreenCTM();
     if(!matrix)throw Error("表示座標を取得できません");
@@ -197,6 +255,7 @@ $("preview").addEventListener("click",event=>{
   });
 });
 document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&pinPick){armPinPick();$("net-status").textContent="端子選択を中止しました。";}
   if(event.key==="Escape"&&placementArmed){armPlacement(false);$("placement-status").textContent=placementHint;}
 });
 $("save").onclick=()=>{if(accepted)download("round-tht-review.json",JSON.stringify(accepted.doc,null,2));};
