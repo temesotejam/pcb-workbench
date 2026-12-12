@@ -5,6 +5,7 @@ import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute,projectHistory} from "./project-model.js";
 import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
+import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths,jlcTrackReference} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision,referenceRouteMetrics} from "./reference-route-preview.js";
@@ -154,7 +155,7 @@ function identifierForm(parent,label,value,maxLength,apply){
   form.onsubmit=e=>{e.preventDefault();apply(input.value)};
 }
 function renderPinInspector(parent,c,p){
-  const spec=designPartSpec(p),rows=inspectPinGeometry(c,spec.pins,project.nets,footprints?.parts?.[c.lcsc],!canDraftRoute(p));
+  const spec=designPartSpec(p),display=ordinaryDisplayFootprint(p,footprints?.parts?.[c.lcsc]),rows=inspectPinGeometry(c,spec.pins,project.nets,display,!canDraftRoute(p)||p.assembly==="tht");
   const details=el("details",null,parent);details.dataset.pinInspector=c.ref;
   el("summary","ピン・パッド照合 ("+rows.length+")",details);
   el("small","番号による対応表示。座標は基板中心基準のモデル座標（mm）。電気的ピン機能・製造適合性は未承認。",details);
@@ -165,9 +166,9 @@ function renderPinInspector(parent,c,p){
     li.dataset.inspectionPin=row.pin;
     li.dataset.geometryStatus=row.status;
     if(row.status==="unavailable"){li.append("実パッド未取得・不完全");continue}
-    li.append((row.status==="preview-only"?(footprints?.parts?.[c.lcsc]?.localDraftOnly?"参考形状・仮配線編集可・製造不可":"参考形状・配線/製造不可"):"取得済み形状・製造未承認")+
+    li.append((row.status==="preview-only"?(display?.roundThtReview?"THT参考形状・配線/製造不可":display?.localDraftOnly?"参考形状・仮配線編集可・製造不可":"参考形状・配線/製造不可"):"取得済み形状・製造未承認")+
       " / 部品内 ("+xy(row.local)+") / PCB ("+xy(row.board)+") / "+
-      (row.diameter!==undefined?"φ"+row.diameter.toFixed(3):row.width.toFixed(3)+"×"+row.height.toFixed(3))+" mm / "+row.rotation+"°");
+      (row.diameter!==undefined?"φ"+row.diameter.toFixed(3):row.width.toFixed(3)+"×"+row.height.toFixed(3))+" mm / "+row.rotation+"°"+(display?.roundThtReview?" / 参考穴径 φ"+display.previewPads.find(p=>p.pin===row.pin).drill.toFixed(3)+" mm":""));
   }
 }
 function assignOrdinaryPin(select,ref,pin){
@@ -225,9 +226,10 @@ function render(){
   renderSilkscreen();
   renderClearance();
   renderSchematic(project,catalog);renderPcb(project,catalog,footprints);
-  const missing=[],previewOnly=[],qualifiedDraft=[],editorOnly=[],localDraft=[];
+  const missing=[],previewOnly=[],thtPreview=[],qualifiedDraft=[],editorOnly=[],localDraft=[];
   for(const c of project.components){
     const part=catalog.parts.find(p=>p.lcsc===c.lcsc),spec=designPartSpec(part),geometry=footprints?.parts?.[c.lcsc];
+    if(part.assembly==="tht"){(ordinaryDisplayFootprint(part,geometry)?.roundThtReview?thtPreview:missing).push(c.ref);continue}
     if(geometry?.localDraftOnly&&canEditDraftRoute(part,catalog))localDraft.push(c.ref);
     else if(!canDraftRoute(part)&&completePinPads(geometry?.previewPads,spec.pins,true))previewOnly.push(c.ref);
     else if(!canDraftRoute(part)||!completePinPads(geometry?.pads,spec.pins))missing.push(c.ref);
@@ -237,10 +239,11 @@ function render(){
   $("footprint-status").textContent=[
     missing.length?"実パッド未取得: "+missing.join(", ")+"。":"",
     previewOnly.length?"取得済み番号付きパッド（形状参考のみ・仮配線編集/製造不可）: "+previewOnly.join(", ")+"。紫の点線は論理接続の参考表示（銅箔ではない）。":"",
+    thtPreview.length?"THT参考ランド・穴（配線/製造不可）: "+thtPreview.join(", ")+"。紫の点線は論理接続のみ。":"",
     localDraft.length?"ローカル参考形状で仮配線編集可・出典未認証・製造不可: "+localDraft.join(", ")+"。":"",
     editorOnly.length?"実パッドで手動仮配線可（全手動・未配線2端子ネットの自動補完は製造試験候補）: "+editorOnly.join(", ")+"。":"",
     qualifiedDraft.length?"多ピン仮配線可（手動両面配線・未配線2端子ネットの両面自動補完は製造試験候補）: "+qualifiedDraft.join(", ")+"。":"",
-    missing.length?"実形状が不足するネットの接続線は表示しません。":!previewOnly.length?"登録部品の取得済み実パッドを表示（製造承認なし）。":"",
+    missing.length?"実形状が不足するネットの接続線は表示しません。":!previewOnly.length&&!thtPreview.length?"登録部品の取得済み実パッドを表示（製造承認なし）。":"",
     readiness.ready.length?"参考配線用形状あり: "+readiness.ready.join(", ")+"（配線成功・製造の保証なし）。":"",
     readiness.blocked.length?"参考配線用形状または根拠不足: "+readiness.blocked.join(", ")+"。":""
   ].filter(Boolean).join(" ");
