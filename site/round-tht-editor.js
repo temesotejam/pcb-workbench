@@ -1,5 +1,5 @@
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
-import {duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin} from "./round-tht-edit.js";
+import {duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute} from "./round-tht-edit.js";
 
 const $=id=>document.getElementById(id);
 const NS="http://www.w3.org/2000/svg",LIMIT=2000000;
@@ -67,16 +67,24 @@ function syncNetControls(){
   }
   for(const id of ["net-name","net-connect","net-disconnect","net-cascade"])$(id).disabled=!accepted;
   $("net-cascade").checked=false;armPinPick();
+  const routeSelect=$("route-select"),previous=routeSelect.value;
+  routeSelect.replaceChildren();
+  const blank=document.createElement("option");blank.value="";blank.textContent="配線を選択";routeSelect.append(blank);
+  for(const r of accepted?.doc.routes??[]){
+    const option=document.createElement("option");option.value=r.id;option.textContent=r.id+" ["+r.net+"] "+r.layer;routeSelect.append(option);
+  }
+  if(Array.from(routeSelect.options).some(o=>o.value===previous))routeSelect.value=previous;
+  for(const id of ["route-select","route-layer","route-width","route-add","route-remove"])$(id).disabled=!accepted;
 }
-function editNets(change,message){
+function editNets(change,message,statusId="net-status"){
   if(!accepted)return;
   armPinPick();armPlacement(false);
   try{
     const doc=change(accepted.doc),report=checkedReport(doc),raw=JSON.stringify(doc,null,2);
     if(raw.length>LIMIT)throw Error("入力上限200万文字");
     epoch++;$("input").value=raw;showAccepted(doc,report,$("placement-ref").value);
-    $("net-status").textContent=message+"（DRC未実行）";
-  }catch(e){$("net-status").textContent="変更を拒否しました（元の設計を保持）："+e.message;}
+    $(statusId).textContent=message+"（DRC未実行）";
+  }catch(e){$(statusId).textContent="変更を拒否しました（元の設計を保持）："+e.message;}
 }
 function selectedPin(side){
   const value=$("net-pin-"+side).value;
@@ -106,7 +114,7 @@ const placementHint="配線端点は部品に追従します。中継点は固�
 function invalidate(message="入力が変更されました。再検証してください。"){
   accepted=null;$("save").disabled=$("board").disabled=true;
   $("preview").replaceChildren();$("status").textContent=message;
-  syncPlacement();$("placement-status").textContent=placementHint;$("component-status").textContent="";$("net-status").textContent="";
+  syncPlacement();$("placement-status").textContent=placementHint;$("component-status").textContent="";$("net-status").textContent="";$("route-status").textContent="";
 }
 function svg(tag,attrs,text){
   const e=document.createElementNS(NS,tag);
@@ -123,6 +131,9 @@ function draw(){
   for(const p of report.preview.segments){
     if(layer!=="all"&&p.layer!==layer)continue;
     svg("line",{x1:p.from.x,y1:-p.from.y,x2:p.to.x,y2:-p.to.y,stroke:p.layer==="top"?"#f19a54":"#72a8ef","stroke-width":p.width,"stroke-linecap":"round","data-layer":p.layer});
+  }
+  if(layer==="all")for(const l of report.preview.ratlines){
+    svg("line",{x1:l.from.x,y1:-l.from.y,x2:l.to.x,y2:-l.to.y,stroke:"#f0e6ae","stroke-width":.12,"stroke-dasharray":".45 .3","pointer-events":"none","data-ratline":l.net});
   }
   for(const p of report.preview.pads){
     const plated=p.drill!==undefined;
@@ -230,6 +241,8 @@ for(const side of ["a","b"])$("net-pick-"+side).onclick=()=>{
 };
 $("net-connect").onclick=()=>editNets(doc=>connectReviewPins(doc,selectedPin("a"),selectedPin("b"),$("net-name").value.trim()),"論理ネットを更新しました。銅箔は追加していません");
 $("net-disconnect").onclick=()=>editNets(doc=>disconnectReviewPin(doc,selectedPin("a"),$("net-cascade").checked),"端子Aの論理接続を解除しました");
+$("route-add").onclick=()=>editNets(doc=>addReviewRoute(doc,selectedPin("a"),selectedPin("b"),$("route-layer").value,$("route-width").value.trim()===""?NaN:Number($("route-width").value)),"直線配線を追加しました","route-status");
+$("route-remove").onclick=()=>editNets(doc=>removeReviewRoute(doc,$("route-select").value),"配線を削除しました。論理ネットは保持しています","route-status");
 $("preview").addEventListener("click",event=>{
   if(!accepted)return;
   if(pinPick){
