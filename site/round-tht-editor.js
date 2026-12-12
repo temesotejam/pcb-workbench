@@ -1,4 +1,5 @@
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
+import {duplicateReviewComponent,removeReviewComponent} from "./round-tht-edit.js";
 
 const $=id=>document.getElementById(id);
 const NS="http://www.w3.org/2000/svg",LIMIT=2000000;
@@ -59,13 +60,15 @@ function syncPlacement(preferred=""){
   }
   if(accepted?.doc.components.some(c=>c.ref===preferred))select.value=preferred;
   select.disabled=$("placement-move").disabled=$("placement-rotate").disabled=!accepted;
+  for(const id of ["component-new-ref","component-x","component-y","component-add","component-remove","component-cascade"])$(id).disabled=!accepted;
+  $("component-cascade").checked=false;
   armPlacement(false);
 }
 const placementHint="配線端点は部品に追従します。中継点は固定。移動後もDRCは未実行です。";
 function invalidate(message="入力が変更されました。再検証してください。"){
   accepted=null;$("save").disabled=$("board").disabled=true;
   $("preview").replaceChildren();$("status").textContent=message;
-  syncPlacement();$("placement-status").textContent=placementHint;
+  syncPlacement();$("placement-status").textContent=placementHint;$("component-status").textContent="";
 }
 function svg(tag,attrs,text){
   const e=document.createElementNS(NS,tag);
@@ -131,6 +134,18 @@ function placeComponent(change){
     $("placement-status").textContent=ref+" を更新しました。"+placementHint;
   }catch(e){$("placement-status").textContent="配置変更を拒否しました（元の設計を保持）："+e.message;}
 }
+// Component creation/removal is committed only after complete detached geometry validation.
+function editComponents(change,preferred,message){
+  if(!accepted)return;
+  armPlacement(false);
+  try{
+    const doc=change(accepted.doc),report=checkedReport(doc),raw=JSON.stringify(doc,null,2);
+    if(raw.length>LIMIT)throw Error("入力上限200万文字");
+    epoch++;$("input").value=raw;showAccepted(doc,report,preferred);
+    $("placement-status").textContent=placementHint;
+    $("component-status").textContent=message+"（DRC未実行）";
+  }catch(e){$("component-status").textContent="変更を拒否しました（元の設計を保持）："+e.message;}
+}
 function download(name,body){
   const url=URL.createObjectURL(new Blob([body],{type:"application/octet-stream"})),a=document.createElement("a");
   a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -153,7 +168,16 @@ $("file").addEventListener("change",async()=>{
 });
 $("validate").onclick=()=>{epoch++;validate();};
 $("layer").onchange=draw;
-$("placement-ref").onchange=()=>{armPlacement(false);$("placement-status").textContent=placementHint;draw();};
+$("placement-ref").onchange=()=>{armPlacement(false);$("placement-status").textContent=placementHint;$("component-cascade").checked=false;$("component-status").textContent="";draw();};
+$("component-add").onclick=()=>{
+  const ref=$("component-new-ref").value.trim();
+  const number=id=>$(id).value.trim()===""?NaN:Number($(id).value);
+  editComponents(doc=>duplicateReviewComponent(doc,$("placement-ref").value,ref,number("component-x"),number("component-y")),ref,ref+" を未接続部品として追加しました");
+};
+$("component-remove").onclick=()=>{
+  const ref=$("placement-ref").value;
+  editComponents(doc=>removeReviewComponent(doc,ref,$("component-cascade").checked),"",ref+" を削除しました");
+};
 $("placement-rotate").onclick=()=>placeComponent(p=>({rotation:(p.rotation+90)%360}));
 $("placement-move").onclick=()=>{
   if(!accepted)return;
