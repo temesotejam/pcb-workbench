@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {readFileSync,writeFileSync,mkdtempSync,rmSync} from "node:fs";
+import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -50,6 +50,7 @@ for(const [index,input] of [doc,mixed].entries()){
       assert.equal(drc.unconnected_items.length,0);
       assert.deepEqual(drc.violations.filter(v=>v.severity==="error"||physical.has(v.type)),[]);
       const plot=join(dir,"plots");
+      mkdirSync(plot);
       // Explicit default-like settings, no plot-origin offsets or zero suppression.
       execFileSync("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute",
         "--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"],
