@@ -51,3 +51,36 @@ test("unsupported or inconsistent snapshots fail closed without source changes",
   for(const mutate of mutations){const f=clone(fixture);mutate(f);const before=JSON.stringify(f);
     assert.throws(()=>migrateRoundThtProject(f));assert.equal(JSON.stringify(f),before);}
 });
+
+import {readFileSync} from "node:fs";
+import {registeredRoundThtReference,addRegisteredRoundTht} from "../site/registered-round-tht.js";
+const realCatalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
+test("real registered JST references migrate ordinary catalog designs, without promotion",()=>{
+  for(const [code,count,drill] of [["C158012",2,1],["C144395",4,.9]]){
+    const reference=registeredRoundThtReference(code),part=realCatalog.parts.find(p=>p.lcsc===code);
+    assert.equal(reference.manufacturerPart,part.manufacturerPart);
+    assert.equal(reference.package,part.package);assert.equal(reference.pads.length,count);
+    assert.equal(reference.pads[0].x-reference.pads[1].x,2.5);
+    assert.ok(reference.pads.every(p=>p.drill===drill&&p.diameter===1.8));
+    const f=clone(fixture);f.catalog=clone(realCatalog);f.catalog.parts.push(catalog.parts[0]);
+    f.project.components=[c("J1",code,-6,0,180),c("R1",smd.lcsc,6,0)];
+    f.project.nets=[{name:"SIGNAL",pins:[pin("J1",String(count)),pin("R1","1")]}];
+    f.references=[{ref:"J1",registeredTht:code},{ref:"R1",reference:smd}];f.additionalTht=[];
+    const before=JSON.stringify(f),doc=migrateRoundThtProject(f),report=buildRoundThtReviewBoard(doc);
+    assert.deepEqual(doc.nets,f.project.nets);assert.equal(report.expectedDrills.length,count);
+    assert.equal(report.orderReady,false);assert.equal(JSON.stringify(f),before);
+    f.references[0].registeredTht=code==="C158012"?"C144395":"C158012";
+    assert.throws(()=>migrateRoundThtProject(f),/code mismatch/);
+    f.references[0].registeredTht=code;
+    f.catalog.parts.find(p=>p.lcsc===code).manufacturerPart="wrong";
+    assert.throws(()=>migrateRoundThtProject(f));
+    const added=addRegisteredRoundTht(doc,code,"J2",0,8);
+    assert.deepEqual(added.nets,doc.nets);assert.deepEqual(added.routes,doc.routes);
+    assert.equal(buildRoundThtReviewBoard(added).expectedDrills.length,count*2);
+    assert.throws(()=>addRegisteredRoundTht(doc,code,"J1",0,8));
+    assert.throws(()=>buildRoundThtReviewBoard(addRegisteredRoundTht(doc,code,"J2",100,8)));
+    reference.pads[0].x=99;
+    assert.notEqual(registeredRoundThtReference(code).pads[0].x,99);
+  }
+  assert.throws(()=>registeredRoundThtReference("__proto__"));
+});

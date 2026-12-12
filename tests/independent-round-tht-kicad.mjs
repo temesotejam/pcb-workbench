@@ -40,3 +40,13 @@ for(const [a,b] of [
 ])assert.ok(auditRoundThtModule(candidate.moduleText.replace(a,b),ref).issues.length);
 for(const change of [{drill:1.7},{x:1.27},{pin:"2"},{diameter:0},{drill:0},{x:NaN},{plated:true}])
   assert.throws(()=>createRoundThtCandidate({...ref,pads:[{...ref.pads[0],...change},ref.pads[1]]}));
+
+import {registeredRoundThtReference} from "../site/registered-round-tht.js";
+for(const code of ["C158012","C144395"]){
+  const reference=registeredRoundThtReference(code),report=verifyRoundTht(reference);
+  assert.equal(report.parity.matched,reference.pads.length);
+  assert.deepEqual(report.parity.issues,[]);
+  assert.equal(report.orderReady,false);
+  assert.equal(report.platingQualified,false);
+  console.log(JSON.stringify({registeredTht:code,parity:report.parity,kicadVersion:report.kicadVersion}));
+}

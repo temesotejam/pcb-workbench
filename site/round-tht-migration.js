@@ -2,6 +2,7 @@
 // No catalog registration, physical approval, copper migration or source mutation.
 import {validateProject,designPartSpec} from "./project-model.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
+import {registeredRoundThtReference} from "./registered-round-tht.js";
 
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
 const copy=v=>JSON.parse(JSON.stringify(v));
@@ -30,15 +31,17 @@ export function migrateRoundThtProject(bundle){
   validateProject(project,catalog);
   const byRef=new Map();
   for(const entry of references){
-    if(!exact(entry,"ref,reference")||typeof entry.ref!=="string"||byRef.has(entry.ref))
+    if(!(exact(entry,"ref,reference")||exact(entry,"ref,registeredTht"))||typeof entry.ref!=="string"||byRef.has(entry.ref))
       fail("invalid or duplicate component reference binding");
-    byRef.set(entry.ref,entry.reference);
+    byRef.set(entry.ref,entry);
   }
   const components=project.components.map(c=>{
     if(!exact(c,"lcsc,pcb,ref,schematic")||
        !(exact(c.pcb,"rotation,x,y")||(exact(c.pcb,"rotation,side,x,y")&&c.pcb.side==="top")))
       fail("unsupported component fields: "+c.ref);
-    const part=catalog.parts.find(p=>p.lcsc===c.lcsc),spec=designPartSpec(part),reference=byRef.get(c.ref);
+    const part=catalog.parts.find(p=>p.lcsc===c.lcsc),spec=designPartSpec(part),binding=byRef.get(c.ref);
+    if(binding&&Object.hasOwn(binding,"registeredTht")&&binding.registeredTht!==c.lcsc)fail("registered THT catalog code mismatch: "+c.ref);
+    const reference=binding&&Object.hasOwn(binding,"registeredTht")?registeredRoundThtReference(binding.registeredTht):binding?.reference;
     if(!reference||reference.manufacturerPart!==part.manufacturerPart||reference.package!==part.package||
        !Array.isArray(reference.pads)||reference.pads.length!==spec.pins.length||
        new Set(reference.pads.map(p=>p?.pin)).size!==spec.pins.length||
