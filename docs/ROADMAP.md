@@ -1,3 +1,8 @@
+### Hosted correction reproducibility repair (2026-12-12 JST)
+
+- PR #283 initial head 1fda2c1: build/Chromium and container passed; [manufacturing run 48908051785](https://github.com/temesotejam/pcb-workbench/actions/runs/48908051785) failed in the real mixed-0 coupon fresh correction call with original/fresh manifest mismatch. No merge. Root field was not logged. Random KiCad standalone footprint UUIDs are a suspected cause, not yet confirmed.
+- Candidate repair: deterministically replace only complete standalone UUID declaration lines after the actual KiCad rewrite, audit both raw and normalized copper, retain exact hashes for delivered modules and all stable manifest fields. Diagnostics now identify trusted differing manifest fields; no acceptance gate loosened. New isolated synthetic UUID test and existing real two-family correction integration must pass. Old review ZIPs may need regeneration if generated module bytes differ. Local DNS/Bun/KiCad unavailable. Browser API integration deferred until fresh correction works end to end. No orders, user design edits or dependencies.
+
 ### Browser hosted assembly evidence ZIP import (2026-12-12 JST)
 
 ### Hosted independent assembly correction review (2026-12-12 JST)
