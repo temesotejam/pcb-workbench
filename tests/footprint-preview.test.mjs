@@ -211,7 +211,6 @@ test("reference footprint rotation preserves board-space pads and their absolute
   }
 });
 
-import {readFileSync} from "node:fs";
 import {ordinaryDisplayFootprint,ordinaryDisplayFootprints} from "../site/registered-round-tht.js";
 
 test("registered THT ordinary display is an isolated, non-routable projection",()=>{
