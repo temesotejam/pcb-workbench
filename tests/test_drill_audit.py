@@ -1,7 +1,7 @@
 import pathlib
 import tempfile
 import unittest
-from scripts.drill_audit import audit_manual_via_drills
+from scripts.drill_audit import audit_manual_via_drills, audit_component_drills
 
 HEADER = """M48
 ; FORMAT={-:-/ absolute / metric / decimal}
@@ -90,3 +90,31 @@ class DrillAuditTest(unittest.TestCase):
             self.assertNotIn("draftFiles", summary)
             self.assertFalse((dest / "draft").exists())
             self.assertTrue(any("Plated via drill parity mismatch" in b for b in summary["blockers"]))
+
+
+class ComponentDrillAuditTest(unittest.TestCase):
+    def audit(self, text, expected):
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "board.drl"
+            path.write_text(text)
+            return audit_component_drills([path], expected)
+
+    def test_component_and_via_contracts_are_distinct(self):
+        component = DRILL.replace("ViaDrill", "ComponentDrill")
+        expected = [dict(p, ref="J1", pin=str(i+1)) for i,p in enumerate(EXPECTED)]
+        self.assertEqual(self.audit(component, expected)["platedComponentHoles"], 2)
+        with self.assertRaisesRegex(ValueError, "component drill"):
+            self.audit(DRILL, expected)
+        with self.assertRaisesRegex(ValueError, "parity mismatch"):
+            self.audit(component.replace("0.350", "0.351"), expected)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            self.audit(component, [expected[0], expected[0]])
+
+    def test_reject_unplated_missing_and_extra(self):
+        component = DRILL.replace("ViaDrill", "ComponentDrill")
+        expected = [dict(p, ref="J1", pin=str(i+1)) for i,p in enumerate(EXPECTED)]
+        for modified in [component.replace("Plated,PTH", "NonPlated,NPTH"),
+                         component.replace("X98.0Y-98.0\n", ""),
+                         component.replace("X98.0Y-98.0\n", "X98.0Y-98.0\n"*2)]:
+            with self.subTest(modified=modified), self.assertRaises(ValueError):
+                self.audit(modified, expected)
