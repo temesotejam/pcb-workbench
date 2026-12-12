@@ -44,10 +44,28 @@ const base={format:"pcbwb-detached-round-tht-board",version:1,board:{width:30,he
   components:[component("J1",tht,-6,0),component("J2",tht,6,0)],
   nets:[{name:"N1",pins:[pin("J1","1"),pin("J2","1")]},{name:"N2",pins:[pin("J1","2"),pin("J2","2")]}],
   routes:[route("T1","N1",pin("J1","1"),pin("J2","1")),route("T2","N2",pin("J1","2"),pin("J2","2"),"bottom")]};
-let accepted=null,epoch=0;
+let accepted=null,epoch=0,placementArmed=false;
+function armPlacement(armed){
+  placementArmed=armed;
+  $("placement-move").setAttribute("aria-pressed",String(armed));
+  $("preview").style.cursor=armed?"crosshair":"";
+}
+function syncPlacement(preferred=""){
+  const select=$("placement-ref");
+  select.replaceChildren();
+  for(const c of accepted?.doc.components??[]){
+    const option=document.createElement("option");
+    option.value=c.ref;option.textContent=c.ref;select.append(option);
+  }
+  if(accepted?.doc.components.some(c=>c.ref===preferred))select.value=preferred;
+  select.disabled=$("placement-move").disabled=$("placement-rotate").disabled=!accepted;
+  armPlacement(false);
+}
+const placementHint="配線端点は部品に追従します。中継点は固定。移動後もDRCは未実行です。";
 function invalidate(message="入力が変更されました。再検証してください。"){
   accepted=null;$("save").disabled=$("board").disabled=true;
   $("preview").replaceChildren();$("status").textContent=message;
+  syncPlacement();$("placement-status").textContent=placementHint;
 }
 function svg(tag,attrs,text){
   const e=document.createElementNS(NS,tag);
@@ -68,7 +86,8 @@ function draw(){
   for(const p of report.preview.pads){
     const plated=p.drill!==undefined;
     if(!plated&&layer==="bottom")continue;
-    const common={fill:"#d7b773","data-pad":p.ref+":"+p.pin};
+    const common={fill:"#d7b773","data-pad":p.ref+":"+p.pin,
+      ...(p.ref===$("placement-ref").value?{stroke:"#fff","stroke-width":.09}:{})};
     if(plated){
       svg("circle",{...common,cx:p.x,cy:-p.y,r:p.radius});
       svg("circle",{cx:p.x,cy:-p.y,r:p.drill/2,fill:"#19232e","data-drill":p.ref+":"+p.pin});
@@ -78,15 +97,39 @@ function draw(){
     svg("text",{x:p.x,y:-p.y-(plated?p.radius:.6)-.2,fill:"#fff","font-size":.55,"text-anchor":"middle","pointer-events":"none"},p.ref+":"+p.pin);
   }
 }
+function checkedReport(doc){
+  const report=buildRoundThtReviewBoard(doc,{includePreview:true});
+  if(report.board.length>4*1024*1024)throw Error("参考基板が大きすぎます");
+  return report;
+}
+function showAccepted(doc,report,preferred){
+  accepted={doc,report};syncPlacement(preferred);draw();$("save").disabled=$("board").disabled=false;
+  $("status").textContent="形状検証済み（DRC未実行・発注不可）：部品 "+report.components+" / 穴 "+report.expectedDrills.length+" / 配線区間 "+report.segments;
+}
 function validate(){
+  const preferred=$("placement-ref").value;
   invalidate();
   try{
     if($("input").value.length>LIMIT)throw Error("入力上限200万文字");
-    const doc=JSON.parse($("input").value),report=buildRoundThtReviewBoard(doc,{includePreview:true});
-    if(report.board.length>4*1024*1024)throw Error("参考基板が大きすぎます");
-    accepted={doc,report};draw();$("save").disabled=$("board").disabled=false;
-    $("status").textContent="形状検証済み（DRC未実行・発注不可）：部品 "+report.components+" / 穴 "+report.expectedDrills.length+" / 配線区間 "+report.segments;
+    const doc=JSON.parse($("input").value);
+    showAccepted(doc,checkedReport(doc),preferred);
   }catch(e){invalidate("検証失敗： "+e.message);}
+}
+// Transactional edit: preserve the last accepted document and downloads on rejection.
+function placeComponent(change){
+  if(!accepted)return;
+  const ref=$("placement-ref").value;
+  armPlacement(false);
+  try{
+    const doc=structuredClone(accepted.doc),c=doc.components.find(c=>c.ref===ref);
+    if(!c)throw Error("部品を選択してください");
+    c.pcb={...c.pcb,...change(c.pcb,doc.board)};
+    const report=checkedReport(doc),raw=JSON.stringify(doc,null,2);
+    if(raw.length>LIMIT)throw Error("入力上限200万文字");
+    epoch++;$("input").value=raw;
+    showAccepted(doc,report,ref);
+    $("placement-status").textContent=ref+" を更新しました。"+placementHint;
+  }catch(e){$("placement-status").textContent="配置変更を拒否しました（元の設計を保持）："+e.message;}
 }
 function download(name,body){
   const url=URL.createObjectURL(new Blob([body],{type:"application/octet-stream"})),a=document.createElement("a");
@@ -110,6 +153,28 @@ $("file").addEventListener("change",async()=>{
 });
 $("validate").onclick=()=>{epoch++;validate();};
 $("layer").onchange=draw;
+$("placement-ref").onchange=()=>{armPlacement(false);$("placement-status").textContent=placementHint;draw();};
+$("placement-rotate").onclick=()=>placeComponent(p=>({rotation:(p.rotation+90)%360}));
+$("placement-move").onclick=()=>{
+  if(!accepted)return;
+  armPlacement(!placementArmed);
+  $("placement-status").textContent=placementArmed?"配置中心を基板上でクリックしてください（0.25 mm刻み）。":placementHint;
+};
+$("preview").addEventListener("click",event=>{
+  if(!accepted||!placementArmed)return;
+  placeComponent((_,board)=>{
+    const matrix=$("preview").getScreenCTM();
+    if(!matrix)throw Error("表示座標を取得できません");
+    const p=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+    const x=Math.round(p.x*4)/4,y=Math.round(-p.y*4)/4;
+    if(Math.abs(p.x)>board.width/2||Math.abs(p.y)>board.height/2||
+       Math.abs(x)>board.width/2||Math.abs(y)>board.height/2)throw Error("基板外です");
+    return {x,y};
+  });
+});
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&placementArmed){armPlacement(false);$("placement-status").textContent=placementHint;}
+});
 $("save").onclick=()=>{if(accepted)download("round-tht-review.json",JSON.stringify(accepted.doc,null,2));};
 $("board").onclick=()=>{if(accepted)download("DO_NOT_ORDER-round-tht-review.kicad_pcb",accepted.report.board);};
 load(base);

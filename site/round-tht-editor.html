@@ -13,5 +13,10 @@ body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;ba
 <button id="validate">検証・描画</button><button id="save" disabled>検証済みJSON保存</button><button id="board" disabled>参考KiCad基板保存（発注不可）</button>
 <p id="status" role="status">読込中</p></section>
 <section><h2>銅箔プレビュー（表面からの透視）</h2><label>表示層 <select id="layer"><option value="all">全層</option><option value="top">表面</option><option value="bottom">裏面</option></select></label>
-<p>金色：パッド、橙：表面配線、青：裏面配線、黒い円：ドリル穴。図は形状のみでありDRCではありません。</p><svg id="preview" role="img" aria-label="THTとSMDの基板形状"></svg></section>
+<p>金色：パッド、橙：表面配線、青：裏面配線、黒い円：ドリル穴。図は形状のみでありDRCではありません。</p><fieldset id="placement"><legend>部品配置（形状検証済み設計のみ）</legend>
+<label>部品 <select id="placement-ref" disabled></select></label>
+<button id="placement-move" disabled aria-pressed="false">基板上をクリックして移動</button>
+<button id="placement-rotate" disabled>90°回転</button>
+<p id="placement-status" role="status">配線端点は部品に追従します。中継点は固定。移動後もDRCは未実行です。</p>
+</fieldset><svg id="preview" role="img" aria-label="THTとSMDの基板形状"></svg></section>
 <script type="module" src="round-tht-editor.js"></script></body></html>
