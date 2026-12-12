@@ -46,3 +46,53 @@ function prefillTemplate(doc,anchor,catalog){
  return {document:copy,filled};
 }
 export {validateTemplate,editTemplate,prefillTemplate};
+
+/** Validate a fresh hosted calculation against the exact submitted evidence and
+ * the previously checked ZIP anchor. This is review only, not factory approval. */
+function validateHostedCorrection(report,doc,anchor,requestSha){
+ const input=validateTemplate(doc,true), invalid=()=>{throw Error("実装補正の再検証結果が一致しません")};
+ const falseFlags=["orderReady","sourceAuthenticated","centroidVerified","rotationVerified","assemblyVerified"];
+ const bound=["boardSha256","revisionSha256"];
+ const snapshots=["workspaceSha256","catalogSha256","footprintsSha256"];
+ const fresh=report?.anchorAudit;
+ if(!anchor||!hash(requestSha)||!report||report.format!=="pcbwb-independent-assembly-correction-review"||report.version!==1||
+   report.requestSha256!==requestSha||report.inputReviewManifestSha256!==input.reviewManifestSha256||
+   anchor.reviewManifestSha256!==input.reviewManifestSha256||!hash(report.reviewManifestSha256)||
+   report.freshIndependentDrc!==true||report.sideSpecificAngleOffset!==true||
+   report.coordinateFrame!=="KiCad POS absolute X right Y up; Gerber origin not checked"||
+   falseFlags.some(k=>report[k]!==false)||
+   bound.some(k=>report[k]!==input[k]||anchor[k]!==input[k])||
+   snapshots.some(k=>!hash(anchor[k])||report[k]!==anchor[k])||
+   !hash(anchor.reviewPartsSha256)||!hash(anchor.placementSha256)||
+   report.bomSha256!==anchor.reviewPartsSha256||report.placementSha256!==anchor.placementSha256||
+   !fresh||fresh.format!=="pcbwb-independent-review-anchor-audit"||fresh.version!==1||
+   fresh.scope!=="model-anchor-and-angle-only-not-jlcpcb-cpl"||fresh.reviewManifestSha256!==report.reviewManifestSha256||
+   [...bound,...snapshots,"reviewPartsSha256","placementSha256"].some(k=>fresh[k]!==anchor[k])||
+   [...falseFlags,"drcRerun"].some(k=>fresh[k]!==false)||
+   ["anchorParity","modelAngleParity","reviewPartsPlacementParity"].some(k=>fresh[k]!==true)||
+   fresh.reviewPartsCount!==input.placements.length||
+   ![report.placements,anchor.placements,fresh.placements].every(p=>Array.isArray(p)&&p.length===input.placements.length))invalid();
+ const byRef=new Map(input.placements.map(p=>[p.ref,p]));
+ const old=new Map(anchor.placements.map(p=>[p?.ref,p]));
+ const now=new Map(fresh.placements.map(p=>[p?.ref,p]));
+ if(old.size!==byRef.size||now.size!==byRef.size)invalid();
+ const coord=["modelXmm","modelYmm","modelRotationDeg","kiCadXmm","kiCadYmm","kiCadRotationDeg"];
+ const seen=new Set();
+ for(const p of report.placements){
+  const e=byRef.get(p?.ref),a=old.get(p?.ref),b=now.get(p?.ref);
+  if(!e||!a||!b||seen.has(p.ref)||p.lcsc!==e.lcsc||p.side!==e.side||
+    a.side!==e.side||b.side!==e.side||coord.some(k=>!Number.isFinite(a[k])||a[k]!==b[k])||
+    ![0,90,180,270].includes(a.modelRotationDeg)||
+    !exact(p.correction,Object.keys(e))||Object.keys(e).some(k=>p.correction[k]!==e[k])||
+    ![p.candidateXmm,p.candidateYmm,p.candidateRotationDeg].every(Number.isFinite))invalid();
+  const x=e.offsetXmm,y=e.offsetYmm;
+  const [dx,dy]=[[x,y],[-y,x],[-x,-y],[y,-x]][a.modelRotationDeg/90];
+  const angle=((a.modelRotationDeg+e.angleOffsetDeg)%360+360)%360;
+  if(Math.abs(p.candidateXmm-(a.kiCadXmm+dx))>0.000001||
+     Math.abs(p.candidateYmm-(a.kiCadYmm+dy))>0.000001||
+     Math.abs(p.candidateRotationDeg-angle)>0.000001)invalid();
+  seen.add(p.ref);
+ }
+ return report;
+}
+export {validateHostedCorrection};
