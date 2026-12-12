@@ -196,6 +196,43 @@ def run():
             board = Path(result.value.path()).read_text(encoding="utf8")
             assert board.count("thru_hole circle") == 2
             assert board.count(" smd rect") == 2
+            # Copy a conventional copper-free project using explicit geometry snapshots.
+            page.locator("#example-mixed").click()
+            sample = json.loads(page.locator("#input").input_value())
+            tht, smd = sample["components"]
+            pos1 = {"x": -6, "y": 0, "rotation": 90}
+            pos2 = {"x": 6, "y": 0, "rotation": 0}
+            ordinary = {"schemaVersion": 1, "name": "Migration coupon",
+                        "board": {"width": 30, "height": 25},
+                        "components": [{"ref": ref, "lcsc": smd["reference"]["lcsc"], "pcb": pos,
+                                        "schematic": pos} for ref, pos in [("R1", pos1), ("R2", pos2)]],
+                        "nets": [{"name": "N1", "pins": [{"ref": "R1", "pin": "1"}, {"ref": "R2", "pin": "2"}]}]}
+            reference = smd["reference"]
+            migration = {"format": "pcbwb-round-tht-import", "version": 1, "project": ordinary,
+                         "catalog": {"version": 1, "parts": [{"lcsc": reference["lcsc"], "kind": "resistor",
+                             "manufacturerPart": reference["manufacturerPart"], "package": reference["package"], "assembly": "smd"}]},
+                         "references": [{"ref": ref, "reference": reference} for ref in ["R1", "R2"]],
+                         "additionalTht": [{**tht, "pcb": {"x": 0, "y": 5, "rotation": 0}}]}
+            page.locator("details summary").first.click()
+            def import_copy(bundle):
+                page.locator("#migration-file").set_input_files({"name": "migration.json", "mimeType": "application/json", "buffer": json.dumps(bundle).encode()})
+            import_copy(migration)
+            expect(page.locator("#migration-status")).to_contain_text("コピー完了")
+            migrated = json.loads(page.locator("#input").input_value())
+            assert migrated["nets"] == ordinary["nets"]
+            assert migrated["routes"] == []
+            assert [c["ref"] for c in migrated["components"]] == ["R1", "R2", "J1"]
+            assert migrated["components"][0]["pcb"] == pos1
+            expect(page.locator("[data-pad]")).to_have_count(6)
+            expect(page.locator("[data-drill]")).to_have_count(2)
+            expect(page.locator('[data-ratline="N1"]')).to_have_count(1)
+            # Unsupported existing copper cannot silently disappear.
+            migration["project"]["routes"] = [{}]
+            import_copy(migration)
+            expect(page.locator("#migration-status")).to_contain_text("コピー拒否")
+            assert json.loads(page.locator("#input").input_value()) == migrated
+            expect(page.locator("#save")).to_be_enabled()
+            expect(page.locator("#board")).to_be_enabled()
             assert page.evaluate("localStorage.length") == 0
             assert not errors, errors
             browser.close()
