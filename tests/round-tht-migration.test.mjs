@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {migrateRoundThtProject} from "../site/round-tht-migration.js";
+import {migrateRoundThtProject,copyOrdinaryRoundThtReview} from "../site/round-tht-migration.js";
+import {enableIndependentRegisteredDraftBatch,resolveWorkspace,workspaceDocument,workspaceEditingFootprints} from "../site/draft-workspace.js";
 import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 const c=(ref,lcsc,x,y,rotation=0)=>({ref,lcsc,schematic:{x,y,rotation},pcb:{x,y,rotation}});
 const pin=(ref,pin)=>({ref,pin});
@@ -136,4 +137,40 @@ test("planar migration fails closed on any unverified or changed source copper",
    const f=planarFixture();mutate(f);const before=JSON.stringify(f);
    assert.throws(()=>migrateRoundThtProject(f));assert.equal(JSON.stringify(f),before);
  }
+});
+
+const mosReference=JSON.parse(readFileSync(new URL("../site/reference-c65189.json",import.meta.url),"utf8"));
+test("active workspace copy uses frozen independent geometry, preserves planar copper and never mutates source",()=>{
+ for(const code of ["C158012","C144395"]){
+   const p={schemaVersion:1,name:"mixed copy",board:{width:40,height:30},
+     components:[c("Q1",mosReference.lcsc,-7,0),c("Q2",mosReference.lcsc,7,0,180),c("J1",code,0,8)],
+     nets:[{name:"N1",pins:[pin("Q1","1"),pin("Q2","1")]},{name:"N2",pins:[pin("J1","1"),pin("Q1","2")]}]};
+   const evidence=enableIndependentRegisteredDraftBatch(realCatalog,p,[],[mosReference]);
+   p.routes=[{id:"T1",net:"N1",layer:"top",width:.3,from:pin("Q1","1"),to:pin("Q2","1"),waypoints:[{x:0,y:-4}]}];
+   const active=resolveWorkspace(realCatalog,workspaceDocument(p,evidence));
+   const fp=workspaceEditingFootprints(null,active.evidence);
+   const before=JSON.stringify({p,evidence,fp}),doc=copyOrdinaryRoundThtReview(active.project,active.catalog,fp,evidence);
+   assert.deepEqual(doc.routes,p.routes);assert.deepEqual(doc.nets,p.nets);
+   const report=buildRoundThtReviewBoard(doc,{includePreview:true});
+   assert.equal(report.segments,2);assert.equal(report.expectedDrills.length,code==="C158012"?2:4);
+   assert.equal(report.orderReady,false);
+   doc.components[0].reference.pads[0].x=99;
+   assert.equal(JSON.stringify({p,evidence,fp}),before);
+   for(const bad of [[],[{...evidence[0],registeredDraft:false}], [evidence[0],evidence[0]]])
+     assert.throws(()=>copyOrdinaryRoundThtReview(active.project,active.catalog,fp,bad),/freeze/);
+   const badFp=clone(fp);badFp.parts[mosReference.lcsc].pads[0].x+=.1;
+   assert.throws(()=>copyOrdinaryRoundThtReview(active.project,active.catalog,badFp,evidence),/geometry mismatch/);
+   const via=clone(p);via.routes[0].waypoints=[{x:-2,y:-4,via:{diameter:.7,drill:.3}},{x:2,y:-4,via:{diameter:.7,drill:.3}}];
+   assert.throws(()=>copyOrdinaryRoundThtReview(via,active.catalog,fp,evidence));
+ }
+});
+test("all registered THT copy does not require SMD evidence",()=>{
+ const p={schemaVersion:1,name:"connectors",board:{width:40,height:30},
+   components:[c("J1","C158012",-8,0),c("J2","C144395",8,0)],nets:[{name:"N1",pins:[pin("J1","1"),pin("J2","4")]}]};
+ const doc=copyOrdinaryRoundThtReview(p,realCatalog,null,[]);
+ assert.deepEqual(doc.nets,p.nets);assert.equal(buildRoundThtReviewBoard(doc).expectedDrills.length,6);
+ const invalid=clone(realCatalog);invalid.parts.find(p=>p.lcsc==="C158012").manufacturer="wrong";
+ assert.throws(()=>copyOrdinaryRoundThtReview(p,invalid,null,[]),/THT identity/);
+ const bad=clone(p);bad.components.push(c("R1","C17414",0,-8));
+ assert.throws(()=>copyOrdinaryRoundThtReview(bad,realCatalog,null,[]),/freeze/);
 });

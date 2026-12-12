@@ -3,7 +3,8 @@
 // Version 2 admits only existing planar routes with exact supplied source pad geometry.
 import {validateProject,designPartSpec} from "./project-model.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
-import {registeredRoundThtReference} from "./registered-round-tht.js";
+import {registeredRoundThtReference,ordinaryDisplayFootprint} from "./registered-round-tht.js";
+import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview} from "./draft-workspace.js";
 import {createIndependentFootprintCandidate} from "./independent-footprint.js";
 
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
@@ -96,4 +97,36 @@ export function migrateRoundThtProject(bundle){
     components,nets:project.nets.map(n=>({name:n.name,pins:n.pins.map(p=>({ref:p.ref,pin:p.pin}))})),routes};
   buildRoundThtReviewBoard(doc);
   return doc;
+}
+
+// Read-only export of the active ordinary workspace. Never synthesize an
+// independent reference from supplier pads; require an explicit frozen reference.
+export function copyOrdinaryRoundThtReview(project,catalog,footprints,evidence=[]){
+  validateProject(project,catalog);
+  const references=[],parts=Object.create(null);
+  for(const c of project.components){
+    const part=catalog.parts.find(p=>p.lcsc===c.lcsc);
+    if(part.assembly==="tht"){
+      if(!ordinaryDisplayFootprint(part,undefined)?.roundThtReview)
+        fail("unsupported registered THT identity: "+c.ref);
+      references.push({ref:c.ref,registeredTht:c.lcsc});
+      continue;
+    }
+    const matches=evidence.filter(e=>e.candidate?.lcsc===c.lcsc);
+    const item=matches[0],entry=footprints?.parts?.[c.lcsc];
+    if(part.assembly!=="smd"||matches.length!==1||item.registeredDraft!==true||
+       item.editableDraft!==true||item.preview?.source!==INDEPENDENT_PREVIEW_SOURCE||
+       entry?.localDraftOnly!==true||!Array.isArray(entry.pads))
+      fail("freeze an explicit independent SMD reference first: "+c.ref);
+    const reference=validateDraftPreview(item.preview,item.candidate).independentReference;
+    const expected=createIndependentFootprintCandidate(reference).pads;
+    const current=createIndependentFootprintCandidate({...reference,pads:entry.pads}).pads;
+    if(JSON.stringify(current)!==JSON.stringify(expected))
+      fail("active SMD copper geometry mismatch: "+c.ref);
+    references.push({ref:c.ref,reference});
+    parts[c.lcsc]={pads:copy(entry.pads)};
+  }
+  const routed=Boolean(project.routes?.length);
+  return migrateRoundThtProject({format:"pcbwb-round-tht-import",version:routed?2:1,
+    project,catalog,references,additionalTht:[],...(routed?{footprints:{parts}}:{})});
 }
