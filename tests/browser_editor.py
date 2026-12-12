@@ -102,6 +102,13 @@ def run():
                 inspector = tht_page.locator(f'[data-pin-inspector="{ref}"]')
                 inspector.locator("summary").click()
                 expect(inspector.locator('[data-inspection-pin="1"]')).to_contain_text(f"参考穴径 φ{drill:.3f} mm")
+            # New components initially overlap at the origin. Give both real schematic
+            # pins and PCB lands distinct locations before exercising pointer events.
+            for ref, x in [("J1", -8), ("J2", 8)]:
+                for view in ["schematic", "pcb"]:
+                    field = tht_page.get_by_label(f"{ref} {view} x", exact=True)
+                    field.fill(str(x))
+                    field.locator("..").get_by_role("button", name="適用").click()
             tht_page.locator('#schematic-view [data-ref="J1"] [data-pin="1"]').click()
             tht_page.locator('#schematic-view [data-ref="J2"] [data-pin="4"]').click()
             expect(tht_page.locator("#pcb-view [data-preview-ratline]")).to_have_count(1)
