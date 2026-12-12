@@ -84,3 +84,56 @@ test("real registered JST references migrate ordinary catalog designs, without p
   }
   assert.throws(()=>registeredRoundThtReference("__proto__"));
 });
+
+
+function planarFixture(){
+ const f=clone(fixture);
+ f.version=2;
+ f.footprints={parts:{[smd.lcsc]:{pads:clone(smd.pads)}}};
+ f.project.routes=[{id:"T1",net:"N1",layer:"top",width:.3,
+   from:pin("R1","1"),to:pin("R2","2"),waypoints:[{x:-3,y:-1},{x:3,y:-1}]}];
+ return f;
+}
+test("version 2 preserves exact planar copper in two independent mixed board layouts",()=>{
+ for(const rotation of [0,90]){
+   const f=planarFixture();
+   f.project.components[0].pcb.rotation=rotation;
+   f.project.components[1].pcb.rotation=180;
+   const before=JSON.stringify(f),doc=migrateRoundThtProject(f);
+   const report=buildRoundThtReviewBoard(doc,{includePreview:true});
+   assert.deepEqual(doc.routes,f.project.routes);
+   assert.deepEqual(doc.nets,f.project.nets);
+   assert.equal(report.expectedDrills.length,3);
+   assert.equal(report.segments,3);
+   assert.equal(report.preview.ratlines.length,0);
+   assert.ok(report.preview.segments.every(s=>s.layer==="top"&&s.width===.3));
+   assert.deepEqual(report.preview.segments[0].from,{x:rotation===0?-8:-7,y:rotation===0?0:-1});
+   assert.deepEqual(report.preview.segments.at(-1).to,{x:6,y:0});
+   assert.equal(report.orderReady,false);
+   doc.routes[0].waypoints[0].x=8;
+   assert.equal(JSON.stringify(f),before);
+ }
+});
+test("planar migration fails closed on any unverified or changed source copper",()=>{
+ for(const mutate of [
+   f=>delete f.footprints,
+   f=>f.footprints.parts={},
+   f=>f.footprints.parts[smd.lcsc].pads.pop(),
+   f=>f.footprints.parts[smd.lcsc].pads[1].width+=.1,
+   f=>f.footprints.parts[smd.lcsc].pads[0].x+=.1,
+   f=>f.footprints.parts[smd.lcsc].pads[0].rotation=90,
+   f=>f.footprints.parts[smd.lcsc].pads[0].drill=.5,
+   f=>f.project.routes[0].layer="bottom",
+   f=>{f.project.routes[0].waypoints[0].via={diameter:.7,drill:.3};f.project.routes[0].waypoints[1].via={diameter:.7,drill:.3};},
+   f=>f.project.routes[0].extra=true,
+   f=>f.project.routes[0].waypoints[0].extra=true,
+   f=>f.project.routes[0].waypoints[0]={x:-7,y:-1},
+   f=>f.project.routes=[],
+   f=>f.project.zones=[{}],
+   f=>f.project.silkscreen=[{}],
+   f=>f.version=1
+ ]){
+   const f=planarFixture();mutate(f);const before=JSON.stringify(f);
+   assert.throws(()=>migrateRoundThtProject(f));assert.equal(JSON.stringify(f),before);
+ }
+});
