@@ -12,6 +12,7 @@ on:
       - 'site/footprint-preview.js'
       - 'site/independent-footprint.js'
       - 'tests/independent-footprint-kicad.mjs'
+      - 'tests/independent-round-tht-kicad.mjs'
       - 'site/project-model.js'
       - 'site/draft-workspace.js'
       - 'site/reference-route-preview.js'
@@ -39,6 +40,7 @@ on:
       - 'site/footprint-preview.js'
       - 'site/independent-footprint.js'
       - 'tests/independent-footprint-kicad.mjs'
+      - 'tests/independent-round-tht-kicad.mjs'
       - 'site/project-model.js'
       - 'site/draft-workspace.js'
       - 'site/reference-route-preview.js'
@@ -112,7 +114,9 @@ jobs:
       - name: Round-trip independent source footprint candidates through KiCad
         env:
           QT_QPA_PLATFORM: offscreen
-        run: node tests/independent-footprint-kicad.mjs
+        run: |
+          node tests/independent-footprint-kicad.mjs
+          node tests/independent-round-tht-kicad.mjs
       - name: Independently check detached reference routes on local and mixed boards
         env:
           QT_QPA_PLATFORM: offscreen
