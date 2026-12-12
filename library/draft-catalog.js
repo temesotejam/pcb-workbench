@@ -7,7 +7,7 @@ export function appendDraftCatalog(catalog, candidates) {
   if (catalog?.version !== 1 || !Array.isArray(catalog.parts)) throw new Error("Invalid catalog");
   if (!Array.isArray(candidates) || candidates.length < 1 || candidates.length > 100)
     throw new Error("Expected 1–100 draft candidates");
-  const keys = new Set(["lcsc","manufacturer","manufacturerPart","kind","value","package","tier","description","identityChecked","pinCount","pinoutEvidence"]);
+  const keys = new Set(["lcsc","manufacturer","manufacturerPart","kind","value","package","tier","description","identityChecked","pinCount","pinoutEvidence","assembly"]);
   const ids = new Set(catalog.parts.map(p => p.lcsc));
   const text = (s, max=160) => typeof s === "string" && s.length > 0 && s.length <= max && s.trim() === s && !/[\u0000-\u001f\u007f]/.test(s);
   const drafts = candidates.map(c => {
@@ -22,15 +22,20 @@ export function appendDraftCatalog(catalog, candidates) {
     const d = new Date(c.identityChecked+"T00:00:00Z");
     if (!Number.isFinite(d.getTime()) || d.toISOString().slice(0,10)!==c.identityChecked)
       throw new Error("Invalid identity evidence date");
+    // Only explicit plated connector identities enter this logical-only path.
+    const tht = c.assembly === "tht";
+    if (Object.hasOwn(c,"assembly") && !tht) throw new Error("Unsupported explicit assembly");
+    if (tht && (c.kind !== "connector" || !Number.isInteger(c.pinCount) || c.pinCount < 2 || c.pinCount > 16 || !c.pinoutEvidence))
+      throw new Error("THT connector requires 2–16 numbered pins and documented pinout evidence");
     // Whitelist identity fields and derive all physical/procurement defaults.
     const draft = {
       lcsc:c.lcsc, manufacturer:c.manufacturer, manufacturerPart:c.manufacturerPart,
       kind:c.kind, value:c.value, package:c.package, tier:c.tier, description:c.description,
-      assembly:"smd", footprint:"jlcpcb:"+c.lcsc, officialUrl:"https://jlcpcb.com/partdetail/"+c.lcsc,
+      assembly:tht?"tht":"smd", footprint:"jlcpcb:"+c.lcsc, officialUrl:"https://jlcpcb.com/partdetail/"+c.lcsc,
       identityChecked:c.identityChecked, stock:null, priceUsd:null, availabilityChecked:null,
       geometryReviewed:false, datasheetReviewed:false, designOnly:true, pinCount:c.pinCount
     };
-    numberedChipProps(draft);
+    if (!tht) numberedChipProps(draft);
     if (c.pinoutEvidence !== undefined) {
       const e=c.pinoutEvidence;
       const evidenceKeys = ["manufacturer","manufacturerPart","lcsc","package","datasheetUrl","orderingUrl","reference","pins"];
