@@ -1,6 +1,6 @@
 import {validateTemplate,editTemplate,prefillTemplate} from "./assembly-evidence-model.js";
 const $=id=>document.getElementById(id), fields=[["offsetXmm","ΔX (mm)"],["offsetYmm","ΔY (mm)"],["angleOffsetDeg","Δθ (°)"],["datumSource","実装基準点の根拠"],["orientationSource","搭載角度の根拠"]];
-let model=null, busy=false;
+let model=null, importedAnchor=null, busy=false;
 function status(msg){$("status").textContent=msg}
 async function read(id){const f=$(id).files[0];if(!f||f.size<1||f.size>2*1024*1024)throw Error("JSONは2 MiB以下のファイルを選択してください");return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await f.arrayBuffer()))}
 function controls(){for(const id of ["prefill","save-draft","save-complete"])$(id).disabled=busy||!model;$("load").disabled=busy;for(const input of $("rows").querySelectorAll("input"))input.disabled=busy}
@@ -25,7 +25,14 @@ function collect(){
   next=editTemplate(next,input.dataset.ref,key,value);
  }return next;
 }
-$("load").onclick=async()=>{if(busy)return;busy=true;controls();try{model=validateTemplate(await read("template"));render();status("テンプレート読み込み済み。未承認。")}catch(e){status("読み込み不可: "+e.message)}finally{busy=false;controls()}};
-$("prefill").onclick=async()=>{if(busy)return;try{const current=collect();busy=true;controls();const a=await read("anchor"), c=await read("catalog");const result=prefillTemplate(current,a,c);model=result.document;render();status(result.filled+" 部品の空欄を補完しました。未承認。")}catch(e){status("補完不可: "+e.message)}finally{busy=false;controls()}};
+$("load").onclick=async()=>{if(busy)return;busy=true;controls();try{const f=$("template").files[0];if(!f)throw Error("ファイルを選択してください");
+ if(/\.zip$/i.test(f.name)||f.type==="application/zip"){
+  if(f.size<1||f.size>32*1024*1024)throw Error("参考ZIPは32 MiB以下のファイルを選択してください");
+  const {importHostedAssemblyEvidence}=await import("./browser-independent-review-project.js");
+  const result=await importHostedAssemblyEvidence(new Uint8Array(await f.arrayBuffer()));
+  model=result.template;importedAnchor=result.anchor;
+ }else{model=validateTemplate(await read("template"));importedAnchor=null}
+ render();status(importedAnchor?"ZIP内の整合性を確認し読み込みました。真正性未認証・未承認。":"テンプレート読み込み済み。未承認。")}catch(e){status("読み込み不可: "+e.message)}finally{busy=false;controls()}};
+$("prefill").onclick=async()=>{if(busy)return;try{const current=collect();busy=true;controls();const a=$("anchor").files[0]?await read("anchor"):importedAnchor, c=await read("catalog");const result=prefillTemplate(current,a,c);model=result.document;render();status(result.filled+" 部品の空欄を補完しました。未承認。")}catch(e){status("補完不可: "+e.message)}finally{busy=false;controls()}};
 function save(complete){try{const next=validateTemplate(collect(),complete), bytes=JSON.stringify(next,null,2)+"\n";if(new TextEncoder().encode(bytes).length>2*1024*1024)throw Error("出力が2 MiBを超えます");model=next;const url=URL.createObjectURL(new Blob([bytes],{type:"application/json"})),a=document.createElement("a");a.href=url;a.download=complete?"PCBWB-ASSEMBLY-EVIDENCE-DO-NOT-ORDER.json":"PCBWB-ASSEMBLY-EVIDENCE-DRAFT.json";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);status("入力JSON保存。実KiCad再照合が必要です。")}catch(e){status("保存不可: "+e.message)}}
 $("save-draft").onclick=()=>save(false);$("save-complete").onclick=()=>save(true);render();
