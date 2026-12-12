@@ -1,7 +1,7 @@
 // Explicit detached geometry input, not a workspace or manufacturing format.
 import {createRoundThtCandidate} from "./round-tht-reference.js";
 import {createIndependentFootprintCandidate} from "./independent-footprint.js";
-import {placedPadGeometry} from "./footprint-preview.js";
+import {placedPadGeometry,pcbPadLinks} from "./footprint-preview.js";
 import {routePoints} from "./route-geometry.js";
 import {serializeDetachedRoundThtBoard} from "./reference-review-board.js";
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
@@ -67,6 +67,6 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false}={}){
   const board=serializeDetachedRoundThtBoard(project,parts,{paths},thtIds);
   return {format:"pcbwb-detached-round-tht-review",version:1,scope:"two-layer-detached-review-only",
     board,expectedDrills,components:components.length,segments:paths.reduce((n,p)=>n+p.segments.length,0),
-    ...(includePreview?{preview:{pads:components.flatMap(c=>parts[c.ref].pads.map(p=>({ref:c.ref,pin:p.pin,...placedPadGeometry(c.pcb,p),shape:p.shape,...(p.shape==="circle"?{radius:p.radius,drill:p.drill}:{width:p.width,height:p.height,...(p.shape==="pill"?{radius:p.radius}:{})})}))),segments:paths.flatMap(p=>p.segments)}}:{}),
+    ...(includePreview?{preview:{pads:components.flatMap(c=>parts[c.ref].pads.map(p=>({ref:c.ref,pin:p.pin,...placedPadGeometry(c.pcb,p),shape:p.shape,...(p.shape==="circle"?{radius:p.radius,drill:p.drill}:{width:p.width,height:p.height,...(p.shape==="pill"?{radius:p.radius}:{})})}))),segments:paths.flatMap(p=>p.segments),ratlines:pcbPadLinks(project,{parts},doc.routes).map(l=>({net:l.name,from:placedPadGeometry(components.find(c=>c.ref===l.from.ref).pcb,l.from.pad),to:placedPadGeometry(components.find(c=>c.ref===l.to.ref).pcb,l.to.pad)}))}}:{}),
     independentDrcExecuted:false,drillParityVerified:false,sourceAuthenticated:false,platingQualified:false,orderReady:false};
 }

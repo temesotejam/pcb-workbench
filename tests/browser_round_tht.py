@@ -44,6 +44,21 @@ def run():
             connected = json.loads(page.locator("#input").input_value())
             assert connected["nets"][-1] == {"name": "NEW", "pins": [{"ref": "J1", "pin": "2"}, {"ref": "R1", "pin": "2"}]}
             assert connected["routes"] == before_net["routes"]
+            expect(page.locator('[data-ratline="NEW"]')).to_have_count(1)
+            page.locator("#route-layer").select_option("bottom")
+            page.locator("#route-add").click()
+            expect(page.locator("#route-status")).to_contain_text("変更を拒否")
+            assert json.loads(page.locator("#input").input_value()) == connected
+            page.locator("#route-layer").select_option("top")
+            page.locator("#route-add").click()
+            expect(page.locator('[data-ratline="NEW"]')).to_have_count(0)
+            routed = json.loads(page.locator("#input").input_value())
+            assert routed["routes"][-1] == {"id":"T2","net":"NEW","from":{"ref":"J1","pin":"2"},"to":{"ref":"R1","pin":"2"},"layer":"top","width":0.3,"waypoints":[]}
+            assert routed["nets"] == connected["nets"]
+            page.locator("#route-select").select_option("T2")
+            page.locator("#route-remove").click()
+            expect(page.locator('[data-ratline="NEW"]')).to_have_count(1)
+            assert json.loads(page.locator("#input").input_value()) == connected
             page.locator("#net-pin-a").select_option('{"ref":"J1","pin":"1"}')
             page.locator("#net-connect").click()
             expect(page.locator("#net-status")).to_contain_text("変更を拒否")
@@ -135,6 +150,8 @@ def run():
             expect(page.locator("#component-remove")).to_be_disabled()
             expect(page.locator("#net-connect")).to_be_disabled()
             expect(page.locator("#net-pick-a")).to_be_disabled()
+            expect(page.locator("#route-add")).to_be_disabled()
+            expect(page.locator("#route-remove")).to_be_disabled()
             expect(page.locator("#board")).to_be_disabled()
             page.locator("#validate").click()
             expect(page.locator("#status")).to_contain_text("検証失敗")

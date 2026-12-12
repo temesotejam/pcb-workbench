@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin} from "../site/round-tht-edit.js";
+import {duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute} from "../site/round-tht-edit.js";
 const fixture={
   "components": [
     {
@@ -137,5 +137,20 @@ test("logical nets create, extend, reject conflicts and disconnect transactional
  assert.deepEqual(removed.nets[0].pins.map(p=>p.ref),["R1","J2"]);
  assert.equal(removed.nets[1].name,"N2");
  assert.equal(disconnectReviewPin(doc,k).nets.length,1);
+ assert.equal(JSON.stringify(doc),before);
+});
+
+test("straight route creation and deletion preserve logical ownership",()=>{
+ const doc=JSON.parse(JSON.stringify(fixture));
+ for(const c of doc.components){c.reference.pads=c.reference.pads.map(p=>({pin:String(p)}));if(c.ref.startsWith("J"))c.reference.format="pcbwb-round-tht-reference";}
+ const a={ref:"J1",pin:"1"},b={ref:"J2",pin:"1"},c={ref:"R1",pin:"1"},d={ref:"J1",pin:"2"};
+ const before=JSON.stringify(doc);
+ const next=addReviewRoute(doc,a,b,"bottom",.3);
+ assert.deepEqual(next.routes.at(-1),{id:"T3",net:"N1",from:a,to:b,layer:"bottom",width:.3,waypoints:[]});
+ assert.deepEqual(next.nets,doc.nets);
+ assert.deepEqual(removeReviewRoute(next,"T3"),doc);
+ for(const args of [[a,a,"top",.3],[a,d,"top",.3],[a,c,"bottom",.3],[a,b,"inner1",.3],[a,b,"top",NaN],[a,b,"top",0],[a,b,"top",6],[a,{ref:"J2",pin:"99"},"top",.3]])assert.throws(()=>addReviewRoute(doc,...args));
+ assert.throws(()=>addReviewRoute(next,b,a,"bottom",.3));
+ assert.throws(()=>removeReviewRoute(doc,"missing"));
  assert.equal(JSON.stringify(doc),before);
 });
