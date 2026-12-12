@@ -8,11 +8,38 @@ const route=(id,net,from,to,layer="top")=>({id,net,from,to,layer,width:.3,waypoi
 const tht={format:"pcbwb-round-tht-reference",version:1,units:"mm",manufacturerPart:"SYNTHETIC",
   package:"2pin",source:"https://example.invalid/drawing",drawing:"Synthetic only",datum:"top view +Y up",
   pads:[{pin:"1",x:0,y:-1.27,diameter:1.8,drill:1},{pin:"2",x:0,y:1.27,diameter:1.8,drill:.8}]};
-const smd={format:"pcbwb-exact-footprint-reference",version:1,units:"mm",lcsc:"C999999999999",
-  manufacturerPart:"SYNTHETIC ONLY (not catalog identity)",package:"Synthetic two-pad",
-  source:"https://example.invalid/drawing",drawing:"Synthetic only; not the named catalog part",datum:"top view +Y up",
-  pads:[{pin:"1",x:-1,y:0,width:.8,height:1,shape:"rect",rotation:0},{pin:"2",x:1,y:0,width:.8,height:1,shape:"rect",rotation:0}]};
-// Synthetic SMD fixture uses a schema-only placeholder; never a catalog lookup or real part claim.
+// Existing nominal passive reference, no stock or assembly approval.
+const smd={
+  "format": "pcbwb-exact-footprint-reference",
+  "version": 1,
+  "units": "mm",
+  "lcsc": "C17414",
+  "manufacturerPart": "0805W8F1002T5E",
+  "package": "0805",
+  "source": "https://www.uni-royal.cn/en/images/userfile/file/1668661899c56505e6d9ab55c7.pdf",
+  "drawing": "SMD-SP-001 V.7 Oct 13 2022 page 8 section 11.3, 0805 nominal soldering pads A=1.0 B=1.0 C=1.3 D=3.0 mm; dimensions have +/-0.1 mm tolerance",
+  "datum": "Top view, symmetry center, X right Y up; arbitrary nonpolar terminal numbering left=1 right=2, assembly datum not authenticated",
+  "pads": [
+    {
+      "pin": "1",
+      "x": -1,
+      "y": 0,
+      "width": 1,
+      "height": 1.3,
+      "rotation": 0,
+      "shape": "rect"
+    },
+    {
+      "pin": "2",
+      "x": 1,
+      "y": 0,
+      "width": 1,
+      "height": 1.3,
+      "rotation": 0,
+      "shape": "rect"
+    }
+  ]
+};
 const base={format:"pcbwb-detached-round-tht-board",version:1,board:{width:30,height:25},
   components:[component("J1",tht,-6,0),component("J2",tht,6,0)],
   nets:[{name:"N1",pins:[pin("J1","1"),pin("J2","1")]},{name:"N2",pins:[pin("J1","2"),pin("J2","2")]}],
