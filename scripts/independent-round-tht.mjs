@@ -1,42 +1,7 @@
-// Standalone nominal plated round through-hole geometry. Deliberately separate
-// from SMD workspace evidence: no routing, board admission or order permission.
 import {parseKicadBoard} from "./imported-kicad-outlines.js";
-const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
-const label=v=>typeof v==="string"&&v.length>0&&v.length<=512&&v.trim()===v&&!/[\u0000-\u001f\u007f]/.test(v);
-const mm=v=>Number.isFinite(v)&&Math.abs(v)<=100&&Number(v.toFixed(6))===v;
+import {createRoundThtCandidate} from "../site/round-tht-reference.js";
+export {createRoundThtCandidate};
 const near=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=1e-6;
-const f=n=>String(n||0),q=JSON.stringify;
-export function createRoundThtCandidate(reference){
-  if(!exact(reference,"datum,drawing,format,manufacturerPart,package,pads,source,units,version")||
-     reference.format!=="pcbwb-round-tht-reference"||reference.version!==1||reference.units!=="mm"||
-     ![reference.manufacturerPart,reference.package,reference.source,reference.drawing,reference.datum].every(label)||
-     !/^https:\/\/[^\s]+$/.test(reference.source)||!Array.isArray(reference.pads)||
-     reference.pads.length<2||reference.pads.length>64)
-    throw Error("Invalid explicit round THT reference");
-  const pins=new Set(),pads=[];
-  for(const p of reference.pads){
-    if(!exact(p,"diameter,drill,pin,x,y")||typeof p.pin!=="string"||!/^[1-9]\d?$/.test(p.pin)||
-       Number(p.pin)>reference.pads.length||pins.has(p.pin)||![p.x,p.y,p.diameter,p.drill].every(mm)||
-       p.drill<.2||p.diameter>10||p.diameter-p.drill<.3-1e-9)
-      throw Error("Invalid round plated pad or nominal annular ring");
-    if(pads.some(a=>Math.hypot(a.x-p.x,a.y-p.y)<(a.diameter+p.diameter)/2+.2-1e-9))
-      throw Error("Round plated pads overlap or lack nominal separation");
-    pins.add(p.pin);pads.push({...p,x:p.x||0,y:p.y||0});
-  }
-  pads.sort((a,b)=>Number(a.pin)-Number(b.pin));
-  const moduleName="PCBWB_ROUND_THT_REVIEW";
-  const moduleText=[
-    '(footprint '+q(moduleName)+' (version 20240108) (generator pcbwb_review)',
-    '  (layer "F.Cu") (attr through_hole)',
-    '  (descr '+q("REVIEW ONLY; "+reference.source+"; "+reference.drawing+"; datum: "+reference.datum)+')',
-    '  (fp_text reference "REF**" (at 0 0) (layer "F.Fab") hide (effects (font (size 1 1) (thickness 0.15))))',
-    '  (fp_text value '+q(moduleName)+' (at 0 0) (layer "F.Fab") hide (effects (font (size 1 1) (thickness 0.15))))',
-    ...pads.map(p=>'  (pad '+q(p.pin)+' thru_hole circle (at '+f(p.x)+' '+f(-p.y)+') (size '+f(p.diameter)+' '+f(p.diameter)+') (drill '+f(p.drill)+') (layers "*.Cu" "*.Mask"))'),
-    ')',''].join("\n");
-  return {format:"pcbwb-round-tht-candidate",version:1,scope:"nominal-round-plated-pad-only-review",
-    manufacturerPart:reference.manufacturerPart,package:reference.package,pads,moduleName,moduleText,
-    sourceAuthenticated:false,geometryReviewed:false,platingQualified:false,orderReady:false};
-}
 const children=(node,key)=>node.filter(e=>Array.isArray(e)&&e[0]===key);
 const one=(node,key)=>{const xs=children(node,key);if(xs.length!==1)throw Error("Expected one "+key);return xs[0];};
 const atom=s=>typeof s==="string"&&s.startsWith('"')?s.slice(1,-1):s;
