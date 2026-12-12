@@ -70,7 +70,7 @@ for(const [index,input] of [doc,mixed].entries()){
       };
       rejectPlot(original.replace("Plated,PTH,ComponentDrill","Plated,PTH,ViaDrill"));
       rejectPlot(original.replace("Plated,PTH,ComponentDrill","NonPlated,NPTH,ComponentDrill"));
-      rejectPlot(original.replace(/(^X[^\\r\\n]+)\\r?\\n/m,""));
+      rejectPlot(original.replace(/(^X[^\r\n]+)\r?\n/m,""));
       const altered=JSON.parse(JSON.stringify(report.expectedDrills));
       altered[0].x+=.01;assert.throws(()=>audit(altered));
       altered[0].x-=.01;altered[0].drill+=.01;assert.throws(()=>audit(altered));
