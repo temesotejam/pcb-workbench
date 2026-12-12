@@ -18,7 +18,7 @@ function designPartSpec(p){
   if(!p)return null;
   if(p.kind==="resistor"||p.kind==="capacitor")return {prefix:p.kind==="resistor"?"R":"C",pins:["1","2"],designOnly:false};
   const prefix=({mosfet:"Q",transistor:"Q",ic:"U",connector:"J"})[p.kind];
-  if(!prefix||p.designOnly!==true||!Number.isInteger(p.pinCount)||p.pinCount<3||p.pinCount>16)return null;
+  if(!prefix||p.designOnly!==true||!Number.isInteger(p.pinCount)||p.pinCount<(p.kind==="connector"&&p.assembly==="tht"?2:3)||p.pinCount>16)return null;
   return {prefix,pins:Array.from({length:p.pinCount},(_,i)=>String(i+1)),designOnly:true};
 }
 function canDraftRoute(part){const spec=designPartSpec(part);return Boolean(spec&&(!spec.designOnly||qualifiedManualDraftPart(part)))}
