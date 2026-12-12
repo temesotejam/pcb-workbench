@@ -67,7 +67,7 @@ export function serializeSideAwareReferenceBoard(project,parts){
 // Detached review only: the caller must supply validated round plated references.
 // Ordinary workspace exports do not enable this option.
 export function serializeRoundThtReferenceBoard(project,parts,report,thtParts,copperLayerCount=2){
-  if(!(thtParts instanceof Map)||!thtParts.size||[...thtParts].some(([id,c])=>!project.components.some(p=>p.lcsc===id)||c.format!=="pcbwb-round-tht-candidate"||c.orderReady!==false||!Array.isArray(c.pads)||!c.pads.length))
+  if(copperLayerCount!==2||!(thtParts instanceof Map)||!thtParts.size||[...thtParts].some(([id,c])=>!project.components.some(p=>p.lcsc===id)||c.format!=="pcbwb-round-tht-candidate"||c.orderReady!==false||!Array.isArray(c.pads)||!c.pads.length))
     throw Error("Invalid detached round THT parts");
   return serializeBoard(project,parts,report,undefined,copperLayerCount,false,undefined,thtParts);
 }
@@ -107,6 +107,7 @@ function serializeBoard(project,parts,report,settings,copperLayerCount,allowBott
       '(fp_text reference '+q(c.ref)+' (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+uuid()+')',
       '(fp_text value "REFERENCE ONLY" (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+uuid()+')');
     if(tht){
+      if(![0,90,180,270].includes(c.pcb.rotation))throw Error("Unsupported round THT rotation");
       for(const p of tht.pads){
         const net=owners.get(c.ref+":"+p.pin);
         out.push('(pad '+q(p.pin)+' thru_hole circle (at '+xy(p.x,-p.y)+') (size '+xy(p.diameter,p.diameter)+') (drill '+f(p.drill)+') (layers "*.Cu" "*.Mask")'+
