@@ -19,6 +19,20 @@ import {auditIndependentProcessDeclarations} from "../scripts/independent-proces
 import {createProject,applyEdit} from "../site/project-model.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc} from "../site/reference-drc-preview.js";
 
+
+import {stableStandaloneUuids} from "../scripts/verify-independent-footprint.mjs";
+{
+  const sample='  (uuid "12345678-1234-1234-1234-123456789abc")\n  (at 1 2)\n  (uuid "87654321-4321-4321-4321-cba987654321")\n';
+  const other=sample.replace("123456789abc","abcdef123456").replace("cba987654321","123456abcdef");
+  const normalized=stableStandaloneUuids(sample,"source");
+  assert.equal(normalized,stableStandaloneUuids(other,"source"));
+  assert.equal(normalized,stableStandaloneUuids(normalized,"source"));
+  assert.notEqual(normalized,stableStandaloneUuids(sample,"other"));
+  assert.equal(normalized.split("\n")[1],"  (at 1 2)");
+  assert.notEqual(normalized.split("\n")[0],normalized.split("\n")[2]);
+  assert.equal(stableStandaloneUuids('(descr "(uuid invalid)")',"source"),'(descr "(uuid invalid)")');
+}
+
 function verifyHostedCorrection(zip,requestBytes){
   const anchor=JSON.parse(strFromU8(zip["anchors/anchor-audit.json"]));
   const corrections=JSON.parse(strFromU8(zip["anchors/assembly-correction-template.json"]));
