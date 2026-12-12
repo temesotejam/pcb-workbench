@@ -251,6 +251,26 @@ def run():
             assert json.loads(page.locator("#input").input_value()) == migrated
             expect(page.locator("#save")).to_be_enabled()
             expect(page.locator("#board")).to_be_enabled()
+            # Version 2 preserves explicitly matched existing planar traces.
+            migration["version"] = 2
+            migration["footprints"] = {"parts": {reference["lcsc"]: {"pads": reference["pads"]}}}
+            migration["project"]["routes"] = [{"id": "T1", "net": "N1", "layer": "top", "width": 0.3,
+                "from": {"ref": "R1", "pin": "1"}, "to": {"ref": "R2", "pin": "2"},
+                "waypoints": [{"x": -3, "y": -3}, {"x": 3, "y": -3}]}]
+            import_copy(migration)
+            expect(page.locator("#migration-status")).to_contain_text("コピー完了")
+            routed = json.loads(page.locator("#input").input_value())
+            assert routed["routes"] == migration["project"]["routes"]
+            expect(page.locator('#preview line[data-layer="top"]')).to_have_count(3)
+            expect(page.locator('[data-ratline="N1"]')).to_have_count(0)
+            with page.expect_download() as result:
+                page.locator("#board").click()
+            assert result.value.suggested_filename.startswith("DO_NOT_ORDER-")
+            assert Path(result.value.path()).read_text(encoding="utf8").count("(segment ") == 3
+            migration["footprints"]["parts"][reference["lcsc"]]["pads"] = []
+            import_copy(migration)
+            expect(page.locator("#migration-status")).to_contain_text("コピー拒否")
+            assert json.loads(page.locator("#input").input_value()) == routed
             assert page.evaluate("localStorage.length") == 0
             assert not errors, errors
             browser.close()
