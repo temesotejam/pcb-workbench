@@ -1,24 +1,27 @@
 // Explicit one-way copy from the ordinary logical/placement model.
-// No catalog registration, physical approval, copper migration or source mutation.
+// No catalog registration, physical approval or source mutation.
+// Version 2 admits only existing planar routes with exact supplied source pad geometry.
 import {validateProject,designPartSpec} from "./project-model.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {registeredRoundThtReference} from "./registered-round-tht.js";
+import {createIndependentFootprintCandidate} from "./independent-footprint.js";
 
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
 const copy=v=>JSON.parse(JSON.stringify(v));
 const fail=m=>{throw Error("THT workspace import: "+m);};
 
 export function migrateRoundThtProject(bundle){
-  if(!exact(bundle,"additionalTht,catalog,format,project,references,version")||
-     bundle.format!=="pcbwb-round-tht-import"||bundle.version!==1)
-    fail("explicit version 1 import bundle required");
+  const routed=bundle?.version===2;
+  if(!exact(bundle,routed?"additionalTht,catalog,footprints,format,project,references,version":"additionalTht,catalog,format,project,references,version")||
+     bundle.format!=="pcbwb-round-tht-import"||(!routed&&bundle.version!==1))
+    fail("explicit version 1 or planar-route version 2 import bundle required");
   const {project,catalog,references,additionalTht}=bundle;
   const allowed=new Set(["schemaVersion","name","board","components","nets","routes","zones","silkscreen","silkLabels"]);
   if(!project||project.schemaVersion!==1||Object.keys(project).some(k=>!allowed.has(k))||
      !exact(project.board,"height,width")||!Array.isArray(project.components)||project.components.length>64||
      !Array.isArray(project.nets)||project.nets.length>128)
     fail("ordinary two-layer project required");
-  for(const k of ["routes","zones","silkscreen","silkLabels"])
+  for(const k of [...(routed?[]:["routes"]),"zones","silkscreen","silkLabels"])
     if(project[k]!==undefined&&(!Array.isArray(project[k])||project[k].length))
       fail("existing copper or artwork cannot be migrated: "+k);
   if(catalog?.version!==1||!Array.isArray(catalog.parts)||catalog.parts.length>10000||
@@ -29,6 +32,9 @@ export function migrateRoundThtProject(bundle){
      !Array.isArray(additionalTht)||project.components.length+additionalTht.length>64)
     fail("one explicit reference per placed component and bounded THT additions required");
   validateProject(project,catalog);
+  if(routed&&(!Array.isArray(project.routes)||!project.routes.length||project.routes.length>256||
+      !bundle.footprints?.parts||typeof bundle.footprints.parts!=="object"||Array.isArray(bundle.footprints.parts)))
+    fail("explicit planar routes and source footprint snapshot required");
   const byRef=new Map();
   for(const entry of references){
     if(!(exact(entry,"ref,reference")||exact(entry,"ref,registeredTht"))||typeof entry.ref!=="string"||byRef.has(entry.ref))
@@ -60,10 +66,34 @@ export function migrateRoundThtProject(bundle){
       fail("new component must be an explicit round THT reference");
     components.push(copy(c));
   }
+  // Compare the full numbered SMD pad set, not only route anchors. Both inputs
+  // are explicit review data; equality is not supplier authentication.
+  const routes=[];
+  if(routed){
+    const checked=new Set();
+    for(const route of project.routes){
+      if(!exact(route,"from,id,layer,net,to,waypoints,width")||route.layer!=="top"||
+         !exact(route.from,"pin,ref")||!exact(route.to,"pin,ref")||
+         route.waypoints.some(p=>!exact(p,"x,y")))
+        fail("only exact top-layer routes without vias may migrate");
+      for(const pin of [route.from,route.to]){
+        if(checked.has(pin.ref))continue;
+        const original=project.components.find(c=>c.ref===pin.ref),target=components.find(c=>c.ref===pin.ref);
+        const source=bundle.footprints.parts[original.lcsc];
+        if(target.reference.format!=="pcbwb-exact-footprint-reference"||!source||!Array.isArray(source.pads))
+          fail("routed SMD source pads required: "+pin.ref);
+        const intended=createIndependentFootprintCandidate(target.reference).pads;
+        const previous=createIndependentFootprintCandidate({...target.reference,pads:source.pads}).pads;
+        if(JSON.stringify(intended)!==JSON.stringify(previous))fail("source copper geometry mismatch: "+pin.ref);
+        checked.add(pin.ref);
+      }
+      routes.push(copy(route));
+    }
+  }
   // Logical membership is preserved exactly. Schematic drawing coordinates and
   // labels remain in the original project; this detached format has no schematic.
   const doc={format:"pcbwb-detached-round-tht-board",version:1,board:copy(project.board),
-    components,nets:project.nets.map(n=>({name:n.name,pins:n.pins.map(p=>({ref:p.ref,pin:p.pin}))})),routes:[]};
+    components,nets:project.nets.map(n=>({name:n.name,pins:n.pins.map(p=>({ref:p.ref,pin:p.pin}))})),routes};
   buildRoundThtReviewBoard(doc);
   return doc;
 }
