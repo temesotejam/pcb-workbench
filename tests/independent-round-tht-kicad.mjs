@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import {createRoundThtCandidate,auditRoundThtModule} from "../scripts/independent-round-tht.mjs";
+import {verifyRoundTht} from "../scripts/verify-round-tht.mjs";
+const ref={format:"pcbwb-round-tht-reference",version:1,units:"mm",manufacturerPart:"SYNTHETIC",
+  package:"2pin",source:"https://example.invalid/drawing",drawing:"Synthetic only",
+  datum:"top view, +Y up",pads:[{pin:"1",x:-1.27,y:0,diameter:1.8,drill:1},
+    {pin:"2",x:1.27,y:0,diameter:1.8,drill:1}]};
+const header={...ref,package:"2x3 synthetic",pads:Array.from({length:6},(_,i)=>({
+  pin:String(i+1),x:i<3?-1.27:1.27,y:(i%3-1)*2.54,diameter:i===0?1.9:1.7,drill:i===0?1:.8}))};
+for(const reference of [ref,header]){
+  const original=JSON.stringify(reference),c=createRoundThtCandidate(reference);
+  assert.equal(JSON.stringify(reference),original);
+  assert.deepEqual(auditRoundThtModule(c.moduleText,reference),{
+    expected:reference.pads.length,matched:reference.pads.length,issues:[],platingQualified:false,orderReady:false});
+  const report=verifyRoundTht(reference);
+  assert.match(report.kicadVersion,/^10\./);
+  assert.equal(report.parity.matched,reference.pads.length);
+  assert.deepEqual(report.parity.issues,[]);
+  assert.notEqual(report.candidateSha256,report.upgradedSha256);
+  assert.equal(report.orderReady,false);
+  assert.equal(report.platingQualified,false);
+  assert.equal(report.sourceAuthenticated,false);
+  assert.equal(verifyRoundTht(reference).upgradedSha256,report.upgradedSha256);
+  for(const [pattern,replacement] of [
+    [/\(drill\s+1\s*\)/,"(drill 0.9)"],
+    [/thru_hole\s+circle/,"np_thru_hole circle"],
+    [/"\*\.Mask"/,'"F.Mask"'],
+    [/\(drill\s+1\s*\)/,"(drill 1 (offset 0.1 0))"],
+    [/\(pad\s+"2"/,'(pad "1"']
+  ]){
+    const changed=report.upgradedModuleText.replace(pattern,replacement);
+    assert.notEqual(changed,report.upgradedModuleText);
+    assert.ok(auditRoundThtModule(changed,reference).issues.length);
+  }
+  console.log(JSON.stringify({roundTht:reference.package,parity:report.parity,kicadVersion:report.kicadVersion}));
+}
+const candidate=createRoundThtCandidate(ref);
+for(const [a,b] of [
+  ["(at -1.27 0)","(at -1.28 0)"],["(size 1.8 1.8)","(size 1.7 1.8)"]
+])assert.ok(auditRoundThtModule(candidate.moduleText.replace(a,b),ref).issues.length);
+for(const change of [{drill:1.7},{x:1.27},{pin:"2"},{diameter:0},{drill:0},{x:NaN},{plated:true}])
+  assert.throws(()=>createRoundThtCandidate({...ref,pads:[{...ref.pads[0],...change},ref.pads[1]]}));
