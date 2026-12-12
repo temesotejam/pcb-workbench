@@ -37,6 +37,7 @@ def run():
             page.locator("#placement-ref").select_option("J1")
             page.locator("#placement-move").click()
             def board_click(x, y):
+                page.locator("#preview").scroll_into_view_if_needed()
                 point = page.locator("#preview").evaluate(
                     "(el, p) => {const q=new DOMPoint(p[0],-p[1]).matrixTransform(el.getScreenCTM());return {x:q.x,y:q.y}}", [x, y])
                 page.mouse.click(point["x"], point["y"])
