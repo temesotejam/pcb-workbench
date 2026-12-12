@@ -1,0 +1,40 @@
+{
+  "format": "pcbwb-exact-footprint-reference",
+  "version": 1,
+  "units": "mm",
+  "lcsc": "C65189",
+  "manufacturerPart": "2N7002,215",
+  "package": "SOT-23",
+  "source": "https://assets.nexperia.com/documents/data-sheet/2N7002.pdf",
+  "drawing": "Rev. 7, 2011-09-08, p. 9 Fig. 14 sot023_fr reflow solder lands (not paste); p. 1 Table 2 pin numbering",
+  "datum": "Top view, center of row centers, X right Y up, pin 1 lower left, pin 2 lower right, pin 3 upper center; Fig. 14 turned 180 degrees to match Table 2; review only, assembly datum not authenticated",
+  "pads": [
+    {
+      "pin": "1",
+      "x": -0.95,
+      "y": -1,
+      "width": 0.6,
+      "height": 0.7,
+      "rotation": 0,
+      "shape": "rect"
+    },
+    {
+      "pin": "2",
+      "x": 0.95,
+      "y": -1,
+      "width": 0.6,
+      "height": 0.7,
+      "rotation": 0,
+      "shape": "rect"
+    },
+    {
+      "pin": "3",
+      "x": 0,
+      "y": 1,
+      "width": 0.6,
+      "height": 0.7,
+      "rotation": 0,
+      "shape": "rect"
+    }
+  ]
+}

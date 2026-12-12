@@ -1154,3 +1154,39 @@ test("explicit nonpolar passive manufacturer reference preserves review-only evi
   assert.deepEqual(disableRegisteredDraft(project,evidence,part.lcsc),[]);
   assert.equal(JSON.stringify([base,project,reference]),original);
 });
+
+test("already routable MOSFET can freeze independent review geometry without fabrication admission",async()=>{
+  const base=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
+  const reference=JSON.parse(readFileSync(new URL("../site/reference-c65189.json",import.meta.url),"utf8"));
+  const part=base.parts.find(p=>p.lcsc===reference.lcsc);
+  const pos=(x,y)=>({x,y,rotation:0});
+  const project={schemaVersion:1,name:"Independent MOSFET",board:{width:40,height:20},
+    components:[{ref:"Q1",lcsc:part.lcsc,pcb:pos(-5,0),schematic:pos(-5,0)},
+      {ref:"Q2",lcsc:part.lcsc,pcb:pos(5,0),schematic:pos(5,0)}],
+    nets:[{name:"LINK",pins:[{ref:"Q1",pin:"2"},{ref:"Q2",pin:"1"}]}]};
+  const before=JSON.stringify([base,project,reference]);
+  assert.equal(canDraftRoute(part),true);
+  const evidence=enableIndependentRegisteredDraft(base,project,[],reference);
+  assert.deepEqual(evidence[0].candidate.pins,{"1":"G","2":"S","3":"D"});
+  assert.equal(evidence[0].preview.source,INDEPENDENT_PREVIEW_SOURCE);
+  assert.equal(evidence[0].preview.orderReady,false);
+  assert.equal(evidence[0].preview.geometryReviewed,false);
+  const resolved=resolveWorkspace(base,workspaceDocument(project,evidence),importReviewedPart);
+  const routed=applyEdit(resolved.project,{type:"add-route",from:{ref:"Q1",pin:"2"},to:{ref:"Q2",pin:"1"},width:.2,waypoints:[]},resolved.catalog);
+  const saved=JSON.parse(JSON.stringify(workspaceDocument(routed,evidence)));
+  assert.deepEqual(resolveWorkspace(base,saved,importReviewedPart).project,routed);
+  assert.deepEqual(workspaceFootprints(null,evidence).parts[part.lcsc].pads,[]);
+  assert.equal(workspaceEditingFootprints(null,evidence).parts[part.lcsc].localDraftOnly,true);
+  assert.equal(inspectProject(routed,resolved.catalog).orderReady,false);
+  assert.throws(()=>enableRegisteredDraft(base,project,[],null,part.lcsc),/not eligible/);
+  assert.throws(()=>enableIndependentRegisteredDraft(base,routed,[],reference),/copper-free/);
+  assert.throws(()=>enableIndependentRegisteredDraft(base,project,[],{...reference,package:"wrong"}),/identity/);
+  const promoted={...base,parts:base.parts.map(p=>p===part?{...p,geometryReviewed:true}:p)};
+  assert.throws(()=>enableIndependentRegisteredDraft(promoted,project,[],reference),/not eligible/);
+  const forged=structuredClone(saved);forged.evidence[0].preview.source="exact LCSC footprint resolver";delete forged.evidence[0].preview.independentReference;
+  assert.throws(()=>resolveWorkspace(base,forged,importReviewedPart),/not eligible/);
+  const changed=structuredClone(saved);changed.evidence[0].preview.previewPads[0].x+=.1;
+  assert.throws(()=>resolveWorkspace(base,changed,importReviewedPart));
+  await assert.rejects(()=>qualifiedWorkspaceProject(base,saved,()=>{throw Error("must not fetch live pads")}),/explicit editable reference evidence required/);
+  assert.equal(JSON.stringify([base,project,reference]),before);
+});

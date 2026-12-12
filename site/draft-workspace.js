@@ -67,7 +67,9 @@ function registeredDraftIdentity(part,independent=false){
      (part.pinCount===undefined||part.pinCount===2))
     return {lcsc:part.lcsc,manufacturer:part.manufacturer,manufacturerPart:part.manufacturerPart,
       package:part.package,pinCount:2,kind:part.kind,pins:null};
-  if(!spec?.designOnly||canDraftRoute(part)||part.assembly!=="smd"||
+  // An already routable numbered SMD may explicitly select independent review geometry.
+  // The supplier-preview path remains restricted; independent geometry never promotes fabrication.
+  if(!spec?.designOnly||(!independent&&canDraftRoute(part))||(independent&&part.geometryReviewed!==false)||part.assembly!=="smd"||
      part.footprint!=="jlcpcb:"+part.lcsc||!documentedPinFunctions(part))
     throw Error("Registered part is not eligible for reference draft editing");
   return {lcsc:part.lcsc,manufacturer:part.manufacturer,manufacturerPart:part.manufacturerPart,

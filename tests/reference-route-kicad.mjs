@@ -849,6 +849,51 @@ reject({**good,"F.Paste":bad})
       console.log(JSON.stringify({schmittFunctionalTopology:true,rotation,routes:saved.routes,vias:saved.vias,findings:saved.findings,findingDetails:[...saved.drc.violations,...saved.drc.unconnected_items].map(v=>({type:v.type,severity:v.severity,description:v.description})),orderReady:saved.orderReady}));
     }
   }
+  // Independent MOSFET switching topology: gate pull-down and drain load,
+  // with supply and external gate/source access at existing pads. No circuit
+  // simulation, assembly datum, or hardware qualification is asserted.
+  {
+    const cp=join(dir,"mosfet-independent-catalog.json"),wp=join(dir,"mosfet-independent-workspace.json");
+    writeFileSync(cp,JSON.stringify(full));
+    const mosfet=read("site/reference-c65189.json"),resistor=read("tests/fixtures/uniroyal-independent-land-pattern.json");
+    assert.deepEqual(full.parts.find(p=>p.lcsc===mosfet.lcsc).pinoutEvidence.pins,{"1":"G","2":"S","3":"D"});
+    const pin=(ref,pin)=>({ref,pin:String(pin)});
+    for(const rotation of [0,180]){
+      const place=(x,y)=>({x:(rotation?-x:x)||0,y:(rotation?-y:y)||0,rotation});
+      const project={schemaVersion:1,name:"MOSFET gate pull-down and drain load",board:{width:35,height:30},
+        components:[{ref:"Q1",lcsc:mosfet.lcsc,pcb:place(0,0),schematic:pos(0,0)},
+          {ref:"R1",lcsc:resistor.lcsc,pcb:place(0,-6),schematic:pos(0,-6)},
+          {ref:"R2",lcsc:resistor.lcsc,pcb:place(1,6),schematic:pos(1,6)}],
+        nets:[{name:"GATE",pins:[pin("Q1",1),pin("R1",1)]},
+          {name:"GND",pins:[pin("Q1",2),pin("R1",2)]},
+          {name:"DRAIN",pins:[pin("Q1",3),pin("R2",1)]}]};
+      const evidence=[mosfet,resistor].reduce((items,ref)=>enableIndependentRegisteredDraft(full,project,items,ref),[]);
+      const doc=workspaceDocument(project,evidence),original=JSON.stringify(doc);
+      writeFileSync(wp,original);
+      const plan=invoke("bun",["run","scripts/workspace-reference-route.mjs",cp,wp,fpp]);
+      assert.equal(plan.planned,3);
+      const adopted=await adoptWorkspaceRoutePlan(full,doc,plan,webcrypto,fp,importReviewedPart);
+      assert.equal(JSON.stringify(doc),original);
+      assert.equal(adopted.project.routes.length,3);
+      assert.deepEqual(adopted.project.nets,project.nets);
+      writeFileSync(wp,JSON.stringify(adopted));
+      const review=join(dir,"mosfet-independent-"+rotation);
+      const manifest=invoke("node",["scripts/workspace-independent-review-project.mjs",cp,wp,review,fpp]);
+      assert.equal(manifest.findings,0);
+      assert.equal(manifest.orderReady,false);
+      assert.equal(manifest.processDeclarations.coveredPads,7);
+      assert.deepEqual(manifest.uncovered,[]);
+      const anchor=invoke("node",["scripts/independent-review-anchor-audit.mjs",cp,wp,review,join(dir,"mosfet-anchor-"+rotation),fpp]);
+      assert.equal(anchor.reviewPartsCount,3);
+      assert.equal(anchor.anchorParity,true);
+      assert.equal(anchor.modelAngleParity,true);
+      assert.equal(anchor.orderReady,false);
+      // Keep the full eight-layer plotted geometry audit in the new topology.
+      await verifySilkscreen(adopted,cp,"mosfet-"+rotation,plan.paths.reduce((n,p)=>n+p.vias.length,0));
+      assert.deepEqual(read(wp),adopted);
+      console.log(JSON.stringify({mosfetFunctionalTopology:true,rotation,findings:manifest.findings,orderReady:false}));
+    }
+  }
   for(const scenario of ["local","mixed","multi"]){
     const mixed=scenario!=="local",multi=scenario==="multi";
     const target=mixed?[...fp.parts.C17414.pads].sort((a,b)=>a.x-b.x)[0]:left[0];
