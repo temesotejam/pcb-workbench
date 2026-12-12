@@ -119,6 +119,33 @@ def run():
                 point = page.locator("#preview").evaluate(
                     "(el, p) => {const q=new DOMPoint(p[0],-p[1]).matrixTransform(el.getScreenCTM());return {x:q.x,y:q.y}}", [x, y])
                 page.mouse.click(point["x"], point["y"])
+            # Placement and waypoint tools must be mutually exclusive.
+            page.locator("#route-select").select_option("T1")
+            page.locator("#route-waypoint-add").click()
+            expect(page.locator("#placement-move")).to_have_attribute("aria-pressed", "false")
+            original = json.loads(page.locator("#input").input_value())
+            board_click(0, 4.25)
+            bent = json.loads(page.locator("#input").input_value())
+            assert bent["routes"][0]["waypoints"] == [{"x": 0, "y": 4.25}]
+            assert bent["nets"] == original["nets"]
+            expect(page.locator("[data-waypoint]")).to_have_count(1)
+            expect(page.locator("line[data-layer=top]")).to_have_count(2)
+            page.locator("#route-waypoint-add").click()
+            board_click(0, 4.25)
+            expect(page.locator("#route-status")).to_contain_text("変更を拒否")
+            assert json.loads(page.locator("#input").input_value()) == bent
+            page.locator("#route-waypoint-add").click()
+            board_click(15, 0)
+            expect(page.locator("#route-status")).to_contain_text("変更を拒否")
+            assert json.loads(page.locator("#input").input_value()) == bent
+            page.locator("#route-waypoint-add").click()
+            page.keyboard.press("Escape")
+            board_click(0, 2)
+            assert json.loads(page.locator("#input").input_value()) == bent
+            page.locator("#route-waypoint-remove").click()
+            assert json.loads(page.locator("#input").input_value()) == original
+            expect(page.locator("[data-waypoint]")).to_have_count(0)
+            page.locator("#placement-move").click()
             board_click(-4.25, 3)
             moved = json.loads(page.locator("#input").input_value())
             assert moved["components"][0]["pcb"] == {"x": -4.25, "y": 3, "rotation": 90}
@@ -152,6 +179,8 @@ def run():
             expect(page.locator("#net-pick-a")).to_be_disabled()
             expect(page.locator("#route-add")).to_be_disabled()
             expect(page.locator("#route-remove")).to_be_disabled()
+            expect(page.locator("#route-waypoint-add")).to_be_disabled()
+            expect(page.locator("#route-waypoint-remove")).to_be_disabled()
             expect(page.locator("#board")).to_be_disabled()
             page.locator("#validate").click()
             expect(page.locator("#status")).to_contain_text("検証失敗")
