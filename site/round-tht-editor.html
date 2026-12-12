@@ -18,5 +18,15 @@ body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;ba
 <button id="placement-move" disabled aria-pressed="false">基板上をクリックして移動</button>
 <button id="placement-rotate" disabled>90°回転</button>
 <p id="placement-status" role="status">配線端点は部品に追従します。中継点は固定。移動後もDRCは未実行です。</p>
+</fieldset>
+<fieldset><legend>部品追加・削除（独立試験）</legend>
+<p>上で選択した部品の形状・回転を複製します。追加部品は未接続です。削除は接続済みの場合、明示的な許可が必要です。短絡・重なりは未検査です。</p>
+<label>新しい部品番号 <input id="component-new-ref" maxlength="32" placeholder="J3" disabled></label>
+<label>X (mm) <input id="component-x" type="number" step="0.25" value="0" disabled></label>
+<label>Y (mm) <input id="component-y" type="number" step="0.25" value="0" disabled></label>
+<button id="component-add" disabled>選択部品を複製・追加</button>
+<label><input id="component-cascade" type="checkbox" disabled>接続・関連配線も削除する</label>
+<button id="component-remove" disabled>選択部品を削除</button>
+<p id="component-status" role="status"></p>
 </fieldset><svg id="preview" role="img" aria-label="THTとSMDの基板形状"></svg></section>
 <script type="module" src="round-tht-editor.js"></script></body></html>

@@ -33,6 +33,41 @@ def run():
             page.locator("#layer").select_option("all")
             expect(page.locator("[data-pad]")).to_have_count(4)
             expect(page.locator("[data-drill]")).to_have_count(2)
+            # Add an unconnected copy without changing existing connectivity; remove it again.
+            before = json.loads(page.locator("#input").input_value())
+            page.locator("#placement-ref").select_option("J1")
+            page.locator("#component-new-ref").fill("J3")
+            page.locator("#component-x").fill("-9")
+            page.locator("#component-y").fill("-6")
+            page.locator("#component-add").click()
+            added = json.loads(page.locator("#input").input_value())
+            assert len(added["components"]) == 3
+            assert added["components"][-1]["ref"] == "J3"
+            assert added["components"][-1]["reference"] == before["components"][0]["reference"]
+            assert added["nets"] == before["nets"] and added["routes"] == before["routes"]
+            expect(page.locator("#placement-ref")).to_have_value("J3")
+            expect(page.locator("[data-drill]")).to_have_count(4)
+            page.locator("#component-add").click()
+            expect(page.locator("#component-status")).to_contain_text("変更を拒否")
+            assert json.loads(page.locator("#input").input_value()) == added
+            page.locator("#component-remove").click()
+            assert json.loads(page.locator("#input").input_value()) == before
+            page.locator("#placement-ref").select_option("R1")
+            page.locator("#component-remove").click()
+            expect(page.locator("#component-status")).to_contain_text("変更を拒否")
+            assert json.loads(page.locator("#input").input_value()) == before
+            page.locator("#component-cascade").check()
+            page.locator("#component-remove").click()
+            removed = json.loads(page.locator("#input").input_value())
+            assert [c["ref"] for c in removed["components"]] == ["J1"]
+            assert removed["routes"] == [] and removed["nets"][0]["pins"] == [{"ref": "J1", "pin": "1"}]
+            expect(page.locator("#component-cascade")).not_to_be_checked()
+            page.locator("#component-cascade").check()
+            page.locator("#component-remove").click()
+            expect(page.locator("#component-status")).to_contain_text("変更を拒否")
+            assert json.loads(page.locator("#input").input_value()) == removed
+            expect(page.locator("#save")).to_be_enabled()
+            page.locator("#example-mixed").click()
             # Explicit one-shot placement on the SVG, transformed through its actual viewport.
             page.locator("#placement-ref").select_option("J1")
             page.locator("#placement-move").click()
@@ -68,6 +103,8 @@ def run():
             expect(page.locator("#save")).to_be_disabled()
             expect(page.locator("#placement-ref")).to_be_disabled()
             expect(page.locator("#placement-move")).to_be_disabled()
+            expect(page.locator("#component-add")).to_be_disabled()
+            expect(page.locator("#component-remove")).to_be_disabled()
             expect(page.locator("#board")).to_be_disabled()
             page.locator("#validate").click()
             expect(page.locator("#status")).to_contain_text("検証失敗")
