@@ -1587,3 +1587,37 @@ test("atomic net copper removal preserves logical nets and other routes in both 
 
 // Browser assembly input model regressions (no external dependencies).
 import "./assembly-evidence-model.test.mjs";
+
+test("explicit THT connector catalog entries support two and multiple logical pins without copper or approval",()=>{
+  const base={version:1,parts:[]};
+  const make=(count,id)=>({lcsc:id,manufacturer:"Synthetic",manufacturerPart:"TEST_"+count,kind:"connector",value:"TEST",package:"TEST_"+count,tier:"Extended",description:"Synthetic test only",identityChecked:"2026-12-12",assembly:"tht",pinCount:count,
+    pinoutEvidence:{lcsc:id,manufacturer:"Synthetic",manufacturerPart:"TEST_"+count,package:"TEST_"+count,datasheetUrl:"https://example.invalid/drawing",orderingUrl:"https://example.invalid/ordering",reference:"Synthetic test",pins:Object.fromEntries(Array.from({length:count},(_,i)=>[String(i+1),"P"+(i+1)]))}});
+  const candidates=[make(2,"C99999999991"),make(4,"C99999999992")];
+  const before=JSON.stringify([base,candidates]),next=appendDraftCatalog(base,candidates);
+  assert.equal(JSON.stringify([base,candidates]),before);
+  assert.equal(verifyDraftCatalog(next,candidates).verified,2);
+  assert.equal(searchDesignParts(next,"TEST","connector").length,2);
+  for(const part of next.parts){
+    assert.equal(part.assembly,"tht");assert.equal(part.designOnly,true);assert.equal(part.stock,null);
+    assert.equal(part.geometryReviewed,false);assert.equal(part.datasheetReviewed,false);
+    assert.equal(canDraftRoute(part),false);
+    let p=createProject("Connector logical fixture");
+    for(let i=0;i<2;i++)p=applyEdit(p,{type:"add-component",lcsc:part.lcsc},next);
+    assert.deepEqual(p.components.map(c=>c.ref),["J1","J2"]);
+    for(let i=1;i<=part.pinCount;i++){
+      const pin=String(i),name="N"+i;
+      p=applyEdit(p,{type:"add-net",name},next);
+      for(const ref of ["J1","J2"])p=applyEdit(p,{type:"assign-pin",ref,pin,name},next);
+    }
+    const n=exportLogicalNetlist(p,next);
+    assert.deepEqual(exportLogicalNetlist(importLogicalNetlist(n,next),next),n);
+    assert.equal(n.orderReady,false);
+    assert.equal(pinDisplay(part,"1"),"1 P1");
+    assert.throws(()=>applyEdit(p,{type:"add-route",from:{ref:"J1",pin:"1"},to:{ref:"J2",pin:"1"},width:.25,waypoints:[]},next),/Draft-only/);
+    assert.ok(inspectProject(p,next).issues.includes("Draft-only component; manufacturing unsupported: J1"));
+  }
+  for(const patch of [{assembly:"smd"},{kind:"ic"},{pinCount:1},{pinCount:17},{pinoutEvidence:undefined},{stock:100},{geometryReviewed:true},{pinoutEvidence:{...candidates[0].pinoutEvidence,pins:{"1":"P1"}}}])
+    assert.throws(()=>appendDraftCatalog(base,[{...candidates[0],...patch}]));
+  assert.throws(()=>appendDraftCatalog(base,[candidates[0],candidates[0]]),/duplicate/);
+  assert.throws(()=>verifyDraftCatalog({...next,parts:next.parts.map(p=>({...p,assembly:"smd"}))},candidates),/differs/);
+});
