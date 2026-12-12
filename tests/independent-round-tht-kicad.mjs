@@ -40,3 +40,53 @@ for(const [a,b] of [
 ])assert.ok(auditRoundThtModule(candidate.moduleText.replace(a,b),ref).issues.length);
 for(const change of [{drill:1.7},{x:1.27},{pin:"2"},{diameter:0},{drill:0},{x:NaN},{plated:true}])
   assert.throws(()=>createRoundThtCandidate({...ref,pads:[{...ref.pads[0],...change},ref.pads[1]]}));
+
+
+import {serializeRoundThtReferenceBoard,serializeReferenceBoard,referenceReviewRules} from "../site/reference-review-board.js";
+import {auditPlacedRoundTht,placedRoundThtPads} from "../scripts/independent-round-tht-board.mjs";
+import {mkdtempSync,writeFileSync,readFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {execFileSync} from "node:child_process";
+
+// Detached mixed SMD/THT coupons. No catalog identities or user designs.
+for(const rotation of [0,90,180,270]){
+  const project={board:{width:30,height:30},components:[
+    {ref:"J1",lcsc:"SYNTH_THT",pcb:{x:-6,y:0,rotation}},
+    {ref:"R1",lcsc:"SYNTH_SMD",pcb:{x:6,y:0,rotation:0}}
+  ],nets:[{name:"SIG",pins:[{ref:"J1",pin:"1"},{ref:"R1",pin:"1"}]}]};
+  const references=new Map([["SYNTH_THT",ref]]);
+  const candidates=new Map([["SYNTH_THT",createRoundThtCandidate(ref)]]);
+  const parts={SYNTH_SMD:{pads:[{pin:"1",x:-1,y:0,rotation:0,shape:"circle",radius:.5},{pin:"2",x:1,y:0,rotation:0,shape:"circle",radius:.5}]}};
+  const [p]=placedRoundThtPads(ref,project.components[0].pcb);
+  const expected=[[-7.27,0],[-6,-1.27],[-4.73,0],[-6,1.27]][rotation/90];
+  assert.ok(Math.abs(p.x-expected[0])<1e-6&&Math.abs(p.y-expected[1])<1e-6);
+  // No routes needed for geometry parity; DRC deliberately sees an open net.
+  const board=serializeRoundThtReferenceBoard(project,parts,{paths:[]},candidates);
+  const audit=auditPlacedRoundTht(board,project,references);
+  assert.equal(audit.matched,2);assert.deepEqual(audit.issues,[]);
+  assert.equal(audit.pads[0].net,"SIG");assert.equal(audit.pads[1].net,null);
+  assert.match(board,/smd circle/);
+  assert.throws(()=>serializeReferenceBoard(project,parts,{paths:[]}));
+  for(const [pattern,replacement] of [
+    [/thru_hole circle/,"np_thru_hole circle"],
+    [/\(drill 1\)/,"(drill 0.9)"],
+    [/"\*\.Cu" "\*\.Mask"/,'"F.Cu" "*.Mask"'],
+    [/\(net 1 "SIG"\)(?= \(uuid)/,"(net 1 \"WRONG\")"],
+    [/\(size 1.8 1.8\)/,"(size 1.7 1.8)"]
+  ]){
+    const modified=board.replace(pattern,replacement);
+    assert.notEqual(modified,board);assert.ok(auditPlacedRoundTht(modified,project,references).issues.length);
+  }
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-tht-board-"));
+  try{
+    writeFileSync(join(dir,"reference.kicad_pcb"),board);
+    writeFileSync(join(dir,"reference.kicad_dru"),referenceReviewRules);
+    writeFileSync(join(dir,"reference.kicad_pro"),"{}\n");
+    execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o","drc.json","reference.kicad_pcb"],{cwd:dir,timeout:60000,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
+    const drc=JSON.parse(readFileSync(join(dir,"drc.json"),"utf8"));
+    assert.ok(Array.isArray(drc.violations)&&Array.isArray(drc.unconnected_items));
+    assert.ok(drc.unconnected_items.length>0,"Expected intentional open net");
+    console.log(JSON.stringify({mixedRoundThtRotation:rotation,matched:audit.matched,openFindings:drc.unconnected_items.length,orderReady:false}));
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
