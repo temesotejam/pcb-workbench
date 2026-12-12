@@ -26,6 +26,8 @@ INDEPENDENT_PROJECT_API = "/api/independent-review-project"
 INDEPENDENT_APERTURE_API = "/api/independent-review-apertures"
 INDEPENDENT_VIA_API = "/api/independent-review-via-drills"
 INDEPENDENT_ANCHOR_API = "/api/independent-review-anchors"
+INDEPENDENT_CORRECTION_API = "/api/independent-assembly-correction"
+INDEPENDENT_CORRECTION_INFO = b'{"service":"pcbwb-independent-assembly-correction-v1","orderReady":false,"independentDrc":true,"assemblyVerified":false}'
 INDEPENDENT_SILK_API = "/api/independent-review-silkscreen"
 INDEPENDENT_SILK_FILENAME = "PCBWB-INDEPENDENT-SILKSCREEN-DO-NOT-ORDER.zip"
 INDEPENDENT_SILK_INFO = b'{"service":"pcbwb-independent-review-silkscreen-v1","orderReady":false,"independentDrc":true,"apertureParity":true,"conditionalViaDrillParity":true,"assemblyAnchorAudit":true,"assemblyVerified":false,"copperOutlineParity":true,"silkscreenParity":true,"silkQualified":false}'
@@ -629,6 +631,69 @@ def independent_review_project(source, *, with_apertures=False, via_drills=False
                 raise Rejected("Independent aperture parity failed (complete " + scope + " zero-finding review required)")
             return independent_project_bundle(review, source, apertures=apertures, via_drills=via_drills, anchors=anchors, copper_outline=copper_outline, silkscreen=silkscreen)
         return independent_project_bundle(review, source, anchors=anchors)
+
+
+def independent_assembly_correction(source):
+    """Rebuild from server-owned inputs; never trust a client-supplied anchor.
+    
+    KiCad DRC reports can change between runs (e.g. timestamps). Bind the
+    submitted evidence to its exact original manifest, compare all other
+    manifest fields, and rebind only the manifest hash to the fresh audit.
+    The original manifest is not authenticated; the fresh DRC is authoritative.
+    """
+    from .independent_assembly_candidate import correction_review
+    try:
+        request = json.loads(source)
+        if not isinstance(request, dict) or set(request) != {"workspace", "reviewManifest", "corrections"}:
+            raise ValueError("Invalid correction request fields")
+        original_text = request["reviewManifest"]
+        evidence = request["corrections"]
+        if not isinstance(original_text, str) or not isinstance(evidence, dict):
+            raise ValueError("Invalid correction request types")
+        original_bytes = original_text.encode("utf-8")
+        original = json.loads(original_bytes)
+        if not isinstance(original, dict) or not isinstance(original.get("files"), dict):
+            raise ValueError("Invalid original manifest")
+        original_sha = hashlib.sha256(original_bytes).hexdigest()
+        if evidence.get("reviewManifestSha256") != original_sha:
+            raise ValueError("Correction input manifest hash mismatch")
+        drc_sha = original["files"].get("drc.json")
+        if (not isinstance(drc_sha, str) or len(drc_sha) != 64
+                or any(c not in "0123456789abcdef" for c in drc_sha)):
+            raise ValueError("Invalid original DRC digest")
+        workspace_source = json.dumps({"workspace": request["workspace"]}, ensure_ascii=True,
+                                      allow_nan=False).encode()
+        reference_request(workspace_source)
+    except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
+        raise Rejected("Invalid independent assembly correction request") from exc
+    # The ZIP is produced within this call by the existing isolated service,
+    # not uploaded by the client. It already validates the fresh anchor tables.
+    fresh_bundle = independent_review_anchors(workspace_source)
+    try:
+        with zipfile.ZipFile(io.BytesIO(fresh_bundle)) as archive:
+            fresh = json.loads(archive.read("review/manifest.json"))
+            anchor = json.loads(archive.read("anchors/anchor-audit.json"))
+            bom = archive.read("anchors/REVIEW_ONLY-parts.csv")
+            placement = archive.read("anchors/REVIEW_ONLY-placement.csv")
+        def stable_manifest(doc):
+            return {**doc, "files": {k: v for k, v in doc["files"].items() if k != "drc.json"}}
+        # JSON canonical comparison preserves boolean versus numeric types.
+        def canonical(doc):
+            return json.dumps(doc, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        if canonical(stable_manifest(original)) != canonical(stable_manifest(fresh)):
+            raise ValueError("Original review differs from fresh design/catalog or board")
+        rebound = {**evidence, "reviewManifestSha256": anchor["reviewManifestSha256"]}
+        report = correction_review(anchor, bom, placement, rebound)
+        report.update(inputReviewManifestSha256=original_sha,
+                      requestSha256=hashlib.sha256(source).hexdigest(),
+                      freshIndependentDrc=True)
+        result = json.dumps(report, allow_nan=False).encode()
+        if len(result) > MAX_REPORT:
+            raise ValueError("Correction review exceeds size limit")
+        return result
+    except (ValueError, KeyError, TypeError, ArithmeticError, csv.Error, zipfile.BadZipFile,
+            RecursionError) as exc:
+        raise Rejected("Independent assembly correction mismatch: " + str(exc)) from exc
 
 
 def independent_review_silkscreen(source):
@@ -1373,7 +1438,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  independent_anchor_runner=independent_review_anchors,
                  independent_combined_runner=independent_review_combined,
                  independent_copper_runner=independent_review_copper_outline,
-                 independent_silk_runner=independent_review_silkscreen):
+                 independent_silk_runner=independent_review_silkscreen,
+                 independent_correction_runner=independent_assembly_correction):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -1443,6 +1509,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, INDEPENDENT_COPPER_INFO)
             if self.path == INDEPENDENT_COMBINED_API:
                 return self.reply(200, INDEPENDENT_COMBINED_INFO)
+            if self.path == INDEPENDENT_CORRECTION_API:
+                return self.reply(200, INDEPENDENT_CORRECTION_INFO)
             if self.path == INDEPENDENT_ANCHOR_API:
                 return self.reply(200, INDEPENDENT_ANCHOR_INFO)
             if self.path == PLOT_API:
@@ -1482,6 +1550,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, INDEPENDENT_COPPER_INFO)
             if self.path == INDEPENDENT_COMBINED_API:
                 return self.reply(200, INDEPENDENT_COMBINED_INFO)
+            if self.path == INDEPENDENT_CORRECTION_API:
+                return self.reply(200, INDEPENDENT_CORRECTION_INFO)
             if self.path == INDEPENDENT_ANCHOR_API:
                 return self.reply(200, INDEPENDENT_ANCHOR_INFO)
             if self.path == PLOT_API:
@@ -1505,7 +1575,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API):
+            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -1524,14 +1594,14 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner}[self.path](source)
+                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
                 return self.error_json(422, str(exc))
             except (OSError, ValueError, KeyError, TypeError):
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
-            if self.path in (REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API):
+            if self.path in (REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
                 return self.reply(200, result)
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=NATIVE_PLOT_FILENAME)
