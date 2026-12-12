@@ -1,3 +1,4 @@
+import {migrateRoundThtProject} from "./round-tht-migration.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "./round-tht-edit.js";
 import {snapRoutePoint} from "./route-geometry.js";
@@ -233,6 +234,20 @@ $("file").addEventListener("change",async()=>{
     $("input").value=raw;validate();
   }catch(e){if(token===epoch)invalidate("読込失敗： "+e.message);}
   finally{$("file").value="";}
+});
+$("migration-file").addEventListener("change",async()=>{
+  const input=$("migration-file"),file=input.files[0],token=++epoch;
+  if(!file)return;
+  try{
+    if(file.size>LIMIT)throw Error("入力上限2 MB");
+    const raw=await file.text();
+    if(token!==epoch)return;
+    const doc=migrateRoundThtProject(JSON.parse(raw)),report=checkedReport(doc),output=JSON.stringify(doc,null,2);
+    if(output.length>LIMIT)throw Error("出力上限200万文字");
+    epoch++;$("input").value=output;showAccepted(doc,report,"");
+    $("migration-status").textContent="コピー完了：元の通常設計は変更していません。DRC未実行。";
+  }catch(e){if(token===epoch)$("migration-status").textContent="コピー拒否（元の設計を保持）："+e.message;}
+  finally{input.value="";}
 });
 $("validate").onclick=()=>{epoch++;validate();};
 $("layer").onchange=()=>{armWaypoint();draw();};
