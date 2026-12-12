@@ -155,6 +155,60 @@ class IndependentAssemblyCandidateTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 export_evidence_catalog(anchor, self.bom, self.placement, evidence, bad)
 
+    def test_hosted_fresh_correction_and_manifest_rebinding(self):
+        import hashlib
+        import json
+        import zipfile
+        from unittest.mock import patch
+        from scripts.manufacturing_server import independent_assembly_correction, Rejected
+        sha = lambda b: hashlib.sha256(b).hexdigest()
+        original = {"format":"pcbwb-independent-review-project",
+                    "files":{"reference.kicad_pcb":self.anchor["boardSha256"],
+                             "drc.json":"1"*64}, "orderReady":False}
+        fresh = copy.deepcopy(original)
+        fresh["files"]["drc.json"] = "2"*64
+        old_text = json.dumps(original)
+        fresh_bytes = json.dumps(fresh).encode()
+        anchor = {**self.anchor, "reviewManifestSha256":sha(fresh_bytes)}
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as z:
+            z.writestr("review/manifest.json", fresh_bytes)
+            z.writestr("anchors/anchor-audit.json", json.dumps(anchor))
+            z.writestr("anchors/REVIEW_ONLY-parts.csv", self.bom)
+            z.writestr("anchors/REVIEW_ONLY-placement.csv", self.placement)
+        evidence = {**self.filled(), "reviewManifestSha256":sha(old_text.encode())}
+        workspace = {"format":"pcbwb-draft-workspace","version":1,
+                     "project":{"schemaVersion":1,"components":[{"ref":"R1"}]},
+                     "evidence":[{}]}
+        request = {"workspace":workspace, "reviewManifest":old_text, "corrections":evidence}
+        raw = json.dumps(request).encode()
+        with patch("scripts.manufacturing_server.independent_review_anchors",
+                   return_value=buffer.getvalue()) as rebuild:
+            result = json.loads(independent_assembly_correction(raw))
+            self.assertEqual(json.loads(rebuild.call_args.args[0]), {"workspace":workspace})
+            self.assertEqual(result["requestSha256"], sha(raw))
+            self.assertEqual(result["inputReviewManifestSha256"], evidence["reviewManifestSha256"])
+            self.assertEqual(result["reviewManifestSha256"], anchor["reviewManifestSha256"])
+            self.assertTrue(result["freshIndependentDrc"])
+            self.assertFalse(result["orderReady"])
+            self.assertFalse(result["assemblyVerified"])
+            self.assertEqual(result["placements"][0]["candidateXmm"], 101)
+            for field, value in (("boardSha256","f"*64),("revisionSha256","f"*64),
+                                 ("reviewManifestSha256","f"*64)):
+                bad = {**request, "corrections":{**evidence,field:value}}
+                with self.assertRaises(Rejected):
+                    independent_assembly_correction(json.dumps(bad).encode())
+            for bad_manifest in ({**original,"orderReady":True},
+                                 {**original,"files":{**original["files"],"reference.kicad_pcb":"f"*64}}):
+                altered = json.dumps(bad_manifest)
+                bad = {**request,"reviewManifest":altered,
+                       "corrections":{**evidence,"reviewManifestSha256":sha(altered.encode())}}
+                with self.assertRaises(Rejected):
+                    independent_assembly_correction(json.dumps(bad).encode())
+            for bad_evidence in (self.template, {**evidence,"orderReady":True}):
+                with self.assertRaises(Rejected):
+                    independent_assembly_correction(json.dumps({**request,"corrections":bad_evidence}).encode())
+
     def test_stale_or_wrong_format(self):
         for field in ('reviewManifestSha256', 'boardSha256', 'revisionSha256', 'format'):
             with self.subTest(field=field), self.assertRaises(ValueError):
