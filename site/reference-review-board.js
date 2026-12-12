@@ -64,7 +64,15 @@ export function serializeSideAwareReferenceBoard(project,parts){
   return serializeBoard(project,parts,{paths},undefined,4,true);
 }
 
-function serializeBoard(project,parts,report,settings,copperLayerCount,allowBottom,reviewLibraryIds){
+// Detached review only: the caller must supply validated round plated references.
+// Ordinary workspace exports do not enable this option.
+export function serializeRoundThtReferenceBoard(project,parts,report,thtParts,copperLayerCount=2){
+  if(!(thtParts instanceof Map)||!thtParts.size||[...thtParts].some(([id,c])=>!project.components.some(p=>p.lcsc===id)||c.format!=="pcbwb-round-tht-candidate"||c.orderReady!==false||!Array.isArray(c.pads)||!c.pads.length))
+    throw Error("Invalid detached round THT parts");
+  return serializeBoard(project,parts,report,undefined,copperLayerCount,false,undefined,thtParts);
+}
+
+function serializeBoard(project,parts,report,settings,copperLayerCount,allowBottom,reviewLibraryIds,thtParts){
   if(reviewLibraryIds!==undefined&&(!(reviewLibraryIds instanceof Map)||[...reviewLibraryIds].some(([id,name])=>!/^C[1-9]\d{0,11}$/.test(id)||name!=="PCBWB_Review:PCBWB_REVIEW_"+id||!project.components.some(c=>c.lcsc===id))))
     throw Error("Invalid review library identity mapping");
   if(![2,4].includes(copperLayerCount))throw Error("Unsupported review copper stack");
@@ -94,9 +102,19 @@ function serializeBoard(project,parts,report,settings,copperLayerCount,allowBott
     const side=pcbPlacementSide(c.pcb);
     if(side==="bottom"&&!allowBottom)throw Error("Bottom pad placement requires explicit side-aware geometry");
     const prefix=side==="bottom"?"B":"F";
-    out.push('(footprint '+q(reviewLibraryIds?.get(c.lcsc)??"PCBWB:ReferenceOnly")+' (layer "'+prefix+'.Cu") (at '+boardXY(c.pcb)+(c.pcb.rotation?' '+f(c.pcb.rotation):'')+') '+uuid()+' (attr smd)',
+    const tht=thtParts?.get(c.lcsc);
+    out.push('(footprint '+q(reviewLibraryIds?.get(c.lcsc)??"PCBWB:ReferenceOnly")+' (layer "'+prefix+'.Cu") (at '+boardXY(c.pcb)+(c.pcb.rotation?' '+f(c.pcb.rotation):'')+') '+uuid()+' (attr '+(tht?"through_hole":"smd")+')',
       '(fp_text reference '+q(c.ref)+' (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+uuid()+')',
       '(fp_text value "REFERENCE ONLY" (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+uuid()+')');
+    if(tht){
+      for(const p of tht.pads){
+        const net=owners.get(c.ref+":"+p.pin);
+        out.push('(pad '+q(p.pin)+' thru_hole circle (at '+xy(p.x,-p.y)+') (size '+xy(p.diameter,p.diameter)+') (drill '+f(p.drill)+') (layers "*.Cu" "*.Mask")'+
+          (net?' (net '+ids.get(net)+' '+q(net)+')':'')+' '+uuid()+')');
+      }
+      out.push(')');
+      continue;
+    }
     for(const p of parts[c.lcsc].pads){
       const a=side==="top"?padPoint({x:0,y:0,rotation:0},p):{x:-p.x,y:-p.y};
       const angle=side==="top"?((c.pcb.rotation+p.rotation)%360+360)%360:placedPadGeometry(c.pcb,p).rotation;
