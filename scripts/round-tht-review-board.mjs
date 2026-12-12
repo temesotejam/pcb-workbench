@@ -1,76 +1,7 @@
-// Explicit detached geometry input, not a workspace or manufacturing format.
-import {createRoundThtCandidate} from "./independent-round-tht.mjs";
-import {createIndependentFootprintCandidate} from "../site/independent-footprint.js";
-import {placedPadGeometry} from "../site/footprint-preview.js";
-import {routePoints} from "../site/route-geometry.js";
-import {serializeDetachedRoundThtBoard} from "../site/reference-review-board.js";
+import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
+export {buildRoundThtReviewBoard};
 import {readJson,LIMIT} from "./workspace-json.mjs";
 import {pathToFileURL} from "node:url";
-const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
-const mm=v=>Number.isFinite(v)&&Math.abs(v)<=100&&Number(v.toFixed(6))===v;
-const name=v=>typeof v==="string"&&/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(v);
-const endpoint=p=>exact(p,"pin,ref")&&name(p.ref)&&typeof p.pin==="string";
-const key=p=>p.ref+":"+p.pin;
-const fail=m=>{throw Error("Detached round THT board: "+m);};
-export function buildRoundThtReviewBoard(doc){
-  if(!exact(doc,"board,components,format,nets,routes,version")||
-     doc.format!=="pcbwb-detached-round-tht-board"||doc.version!==1||
-     !exact(doc.board,"height,width")||![doc.board.width,doc.board.height].every(v=>mm(v)&&v>=5)||
-     !Array.isArray(doc.components)||doc.components.length<1||doc.components.length>64||
-     !Array.isArray(doc.nets)||doc.nets.length>128||!Array.isArray(doc.routes)||doc.routes.length>256)
-    fail("invalid document");
-  const parts=Object.create(null),thtIds=new Set(),refs=new Set(),expectedDrills=[];
-  const components=doc.components.map(c=>{
-    if(!exact(c,"pcb,ref,reference")||!name(c.ref)||refs.has(c.ref)||
-       !exact(c.pcb,"rotation,x,y")||!mm(c.pcb.x)||!mm(c.pcb.y)||![0,90,180,270].includes(c.pcb.rotation))
-      fail("invalid or duplicate component placement");
-    refs.add(c.ref);
-    const plated=c.reference?.format==="pcbwb-round-tht-reference";
-    const candidate=plated?createRoundThtCandidate(c.reference):createIndependentFootprintCandidate(c.reference);
-    const pads=plated?candidate.pads.map(p=>({pin:p.pin,x:p.x,y:p.y,rotation:0,shape:"circle",radius:p.diameter/2,drill:p.drill})):candidate.pads;
-    if(plated)thtIds.add(c.ref);
-    for(const p of pads){
-      const a=placedPadGeometry(c.pcb,p);
-      const r=plated?p.radius:Math.hypot(p.width,p.height)/2;
-      if(Math.abs(a.x)+r>doc.board.width/2||Math.abs(a.y)+r>doc.board.height/2)
-        fail("pad outside board "+c.ref+":"+p.pin);
-      if(plated)expectedDrills.push({ref:c.ref,pin:p.pin,x:Number(a.x.toFixed(6)),y:Number(a.y.toFixed(6)),drill:p.drill});
-    }
-    parts[c.ref]={pads};
-    // Internal per-instance key, not an LCSC catalog identity.
-    return {ref:c.ref,lcsc:c.ref,pcb:{...c.pcb}};
-  });
-  if(!thtIds.size)fail("at least one explicit plated component required");
-  const owners=new Map(),netNames=new Set();
-  const nets=doc.nets.map(n=>{
-    if(!exact(n,"name,pins")||!name(n.name)||netNames.has(n.name)||
-       !Array.isArray(n.pins)||!n.pins.length||n.pins.length>256)fail("invalid or duplicate net");
-    netNames.add(n.name);
-    for(const p of n.pins){
-      if(!endpoint(p)||!parts[p.ref]?.pads.some(a=>a.pin===p.pin)||owners.has(key(p)))fail("invalid or duplicate net endpoint");
-      owners.set(key(p),n.name);
-    }
-    return {name:n.name,pins:n.pins.map(p=>({...p}))};
-  });
-  const project={schemaVersion:1,board:{...doc.board},components,nets};
-  const ids=new Set();
-  const paths=doc.routes.map(r=>{
-    if(!exact(r,"from,id,layer,net,to,waypoints,width")||!name(r.id)||ids.has(r.id)||
-       !endpoint(r.from)||!endpoint(r.to)||key(r.from)===key(r.to)||
-       !netNames.has(r.net)||owners.get(key(r.from))!==r.net||owners.get(key(r.to))!==r.net||
-       !["top","bottom"].includes(r.layer)||!mm(r.width)||r.width<.05||r.width>5||
-       !Array.isArray(r.waypoints)||r.waypoints.length>128||
-       r.waypoints.some(p=>!exact(p,"x,y")||!mm(p.x)||!mm(p.y)))fail("invalid route or endpoint");
-    if(r.layer==="bottom"&&(!thtIds.has(r.from.ref)||!thtIds.has(r.to.ref)))fail("bottom routing requires two plated endpoints");
-    ids.add(r.id);
-    const points=routePoints(project,{parts},r);
-    return {net:r.net,vias:[],segments:points.slice(1).map((to,i)=>({from:points[i],to,layer:r.layer,width:r.width}))};
-  });
-  const board=serializeDetachedRoundThtBoard(project,parts,{paths},thtIds);
-  return {format:"pcbwb-detached-round-tht-review",version:1,scope:"two-layer-detached-review-only",
-    board,expectedDrills,components:components.length,segments:paths.reduce((n,p)=>n+p.segments.length,0),
-    independentDrcExecuted:false,drillParityVerified:false,sourceAuthenticated:false,platingQualified:false,orderReady:false};
-}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
   const [path,...extra]=process.argv.slice(2);
   if(!path||extra.length)throw Error("Usage: node scripts/round-tht-review-board.mjs INPUT.json");
