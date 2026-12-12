@@ -33,6 +33,7 @@ import {stableStandaloneUuids} from "../scripts/verify-independent-footprint.mjs
   assert.equal(stableStandaloneUuids('(descr "(uuid invalid)")',"source"),'(descr "(uuid invalid)")');
 }
 
+import {validateHostedCorrection} from "../site/assembly-evidence-model.js";
 function verifyHostedCorrection(zip,requestBytes){
   const anchor=JSON.parse(strFromU8(zip["anchors/anchor-audit.json"]));
   const corrections=JSON.parse(strFromU8(zip["anchors/assembly-correction-template.json"]));
@@ -42,6 +43,16 @@ function verifyHostedCorrection(zip,requestBytes){
   const result=JSON.parse(execFileSync("python3",["-c",
     "import sys; from scripts.manufacturing_server import independent_assembly_correction; sys.stdout.buffer.write(independent_assembly_correction(sys.stdin.buffer.read()))"],
     {input,timeout:240000,maxBuffer:4*1024*1024}));
+  const requestHash=createHash("sha256").update(input).digest("hex");
+  assert.equal(validateHostedCorrection(result,corrections,anchor,requestHash),result);
+  for(const mutate of [
+    p=>{p.orderReady=true},p=>{p.requestSha256="0".repeat(64)},
+    p=>{p.placements[0].candidateXmm+=1},p=>{p.placements[0].correction.datumSource+=" altered"},
+    p=>{p.anchorAudit.placements[0].kiCadYmm+=1},p=>{p.placements.pop()}
+  ]){
+    const altered=structuredClone(result);mutate(altered);
+    assert.throws(()=>validateHostedCorrection(altered,corrections,anchor,requestHash),/一致しません/);
+  }
   assert.equal(result.format,"pcbwb-independent-assembly-correction-review");
   assert.equal(result.requestSha256,createHash("sha256").update(input).digest("hex"));
   assert.equal(result.inputReviewManifestSha256,anchor.reviewManifestSha256);
@@ -76,7 +87,7 @@ async function verifyHostedEvidenceTemplate(zip,expectedParts){
     for(const key of ["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"])assert.equal(row[key],null);
   }
   const imported=await importHostedAssemblyEvidence(zipSync(zip));
-  assert.deepEqual(imported,{template,anchor});
+  assert.deepEqual(imported,{template,anchor,reviewManifest:strFromU8(zip["review/manifest.json"]),workspace:JSON.parse(strFromU8(zip["source-request.json"])).workspace});
   const name="anchors/assembly-correction-template.json";
   const missing={...zip};delete missing[name];
   await assert.rejects(()=>importHostedAssemblyEvidence(zipSync(missing)),/不足/);
