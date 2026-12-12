@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import {readFileSync,writeFileSync,mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {execFileSync} from "node:child_process";
+import {buildRoundThtReviewBoard} from "../scripts/round-tht-review-board.mjs";
+import {parseKicadBoard} from "../scripts/imported-kicad-outlines.js";
+import {referenceReviewRules} from "../site/reference-review-board.js";
+const ref={format:"pcbwb-round-tht-reference",version:1,units:"mm",manufacturerPart:"SYNTHETIC",
+  package:"2pin",source:"https://example.invalid/drawing",drawing:"Synthetic only",datum:"top view +Y up",
+  pads:[{pin:"1",x:0,y:-1.27,diameter:1.8,drill:1},{pin:"2",x:0,y:1.27,diameter:1.8,drill:.8}]};
+const passive=JSON.parse(readFileSync(new URL("./fixtures/uniroyal-independent-land-pattern.json",import.meta.url),"utf8"));
+const pin=(ref,pin)=>({ref,pin});
+const c=(ref,reference,x,y,rotation=0)=>({ref,reference,pcb:{x,y,rotation}});
+const route=(id,net,from,to,layer="top")=>({id,net,from,to,layer,width:.3,waypoints:[]});
+const doc={format:"pcbwb-detached-round-tht-board",version:1,board:{width:30,height:25},
+  components:[c("J1",ref,-6,0),c("J2",ref,6,0)],
+  nets:[{name:"N1",pins:[pin("J1","1"),pin("J2","1")]},{name:"N2",pins:[pin("J1","2"),pin("J2","2")]}],
+  routes:[route("T1","N1",pin("J1","1"),pin("J2","1")),route("T2","N2",pin("J1","2"),pin("J2","2"),"bottom")]};
+const mixed={...doc,components:[c("J1",ref,-6,0,90),c("R1",passive,6,0)],
+  nets:[{name:"N1",pins:[pin("J1","1"),pin("R1","1")]}],
+  routes:[route("T1","N1",pin("J1","1"),pin("R1","1"))]};
+const child=(v,k)=>v.filter(a=>Array.isArray(a)&&a[0]===k);
+const physical=new Set(["shorting_items","clearance","copper_edge_clearance","track_width","tracks_crossing","hole_clearance","hole_to_hole","annular_width"]);
+for(const [index,input] of [doc,mixed].entries()){
+  const before=JSON.stringify(input),report=buildRoundThtReviewBoard(input);
+  assert.equal(JSON.stringify(input),before);
+  assert.equal(report.orderReady,false);
+  assert.equal(report.expectedDrills.length,index?2:4);
+  assert.equal(report.segments,index?1:2);
+  assert.equal(report.board,buildRoundThtReviewBoard(input).board);
+  const board=parseKicadBoard(report.board);
+  const pads=child(board,"footprint").flatMap(f=>child(f,"pad"));
+  const plated=pads.filter(p=>p[2]==="thru_hole");
+  assert.equal(plated.length,report.expectedDrills.length);
+  assert.ok(plated.every(p=>child(p,"layers")[0].slice(1).join(",")==='"*.Cu","*.Mask"'));
+  assert.ok(plated.every(p=>child(p,"drill").length===1));
+  assert.equal(pads.filter(p=>p[2]==="smd").length,index?2:0);
+  assert.equal(child(board,"segment").filter(s=>child(s,"layer")[0][1]==='"B.Cu"').length,index?0:1);
+  if(index)assert.deepEqual(report.expectedDrills.map(p=>[p.x,p.y,p.drill]),[[-4.73,0,1],[-7.27,0,.8]]);
+  if(!process.argv.includes("--geometry-only")){
+    const dir=mkdtempSync(join(tmpdir(),"pcbwb-tht-board-"));
+    try{
+      writeFileSync(join(dir,"reference.kicad_pcb"),report.board);
+      writeFileSync(join(dir,"reference.kicad_dru"),referenceReviewRules);
+      execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o","drc.json","reference.kicad_pcb"],
+        {cwd:dir,timeout:60000,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
+      const drc=JSON.parse(readFileSync(join(dir,"drc.json"),"utf8"));
+      assert.equal(drc.unconnected_items.length,0);
+      assert.deepEqual(drc.violations.filter(v=>v.severity==="error"||physical.has(v.type)),[]);
+      console.log(JSON.stringify({detachedRoundTht:index,drills:report.expectedDrills.length,findings:drc.violations.length,unconnected:0,orderReady:false}));
+    }finally{rmSync(dir,{recursive:true,force:true});}
+  }
+}
+const clone=d=>JSON.parse(JSON.stringify(d));
+for(const mutate of [
+  d=>{d.components[0].pcb.x=14.5},d=>{d.components[1].ref="J1"},
+  d=>{d.routes[0].net="N2"},d=>{d.nets[1].pins[0]=pin("J1","1")},
+  d=>{d.routes[0].to=pin("J2","9")},d=>{d.routes[0].waypoints=[{x:0,y:0,via:{drill:.4}}]},
+  d=>{d.components[0].reference.pads[0].drill=1.7},d=>{d.routes[1].id="T1"}
+]){
+  const d=clone(doc);mutate(d);assert.throws(()=>buildRoundThtReviewBoard(d));
+}
+const bad=clone(mixed);bad.routes[0].layer="bottom";
+assert.throws(()=>buildRoundThtReviewBoard(bad),/bottom routing/);
+console.log("Detached round THT board geometry regressions passed");

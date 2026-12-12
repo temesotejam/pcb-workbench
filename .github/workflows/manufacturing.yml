@@ -13,6 +13,7 @@ on:
       - 'site/independent-footprint.js'
       - 'tests/independent-footprint-kicad.mjs'
       - 'tests/independent-round-tht-kicad.mjs'
+      - 'tests/round-tht-board-kicad.mjs'
       - 'site/project-model.js'
       - 'site/draft-workspace.js'
       - 'site/reference-route-preview.js'
@@ -41,6 +42,7 @@ on:
       - 'site/independent-footprint.js'
       - 'tests/independent-footprint-kicad.mjs'
       - 'tests/independent-round-tht-kicad.mjs'
+      - 'tests/round-tht-board-kicad.mjs'
       - 'site/project-model.js'
       - 'site/draft-workspace.js'
       - 'site/reference-route-preview.js'
@@ -117,6 +119,7 @@ jobs:
         run: |
           node tests/independent-footprint-kicad.mjs
           node tests/independent-round-tht-kicad.mjs
+          node tests/round-tht-board-kicad.mjs
       - name: Independently check detached reference routes on local and mixed boards
         env:
           QT_QPA_PLATFORM: offscreen

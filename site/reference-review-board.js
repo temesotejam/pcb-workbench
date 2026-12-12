@@ -64,7 +64,13 @@ export function serializeSideAwareReferenceBoard(project,parts){
   return serializeBoard(project,parts,{paths},undefined,4,true);
 }
 
-function serializeBoard(project,parts,report,settings,copperLayerCount,allowBottom,reviewLibraryIds){
+// Detached review only; workspace/native serializers never opt in.
+export function serializeDetachedRoundThtBoard(project,parts,report,thtIds){
+  if(!(thtIds instanceof Set)||!thtIds.size||[...thtIds].some(id=>!project.components.some(c=>c.lcsc===id)))
+    throw Error("Missing explicit plated pad identities");
+  return serializeBoard(project,parts,report,undefined,2,false,undefined,thtIds);
+}
+function serializeBoard(project,parts,report,settings,copperLayerCount,allowBottom,reviewLibraryIds,thtIds){
   if(reviewLibraryIds!==undefined&&(!(reviewLibraryIds instanceof Map)||[...reviewLibraryIds].some(([id,name])=>!/^C[1-9]\d{0,11}$/.test(id)||name!=="PCBWB_Review:PCBWB_REVIEW_"+id||!project.components.some(c=>c.lcsc===id))))
     throw Error("Invalid review library identity mapping");
   if(![2,4].includes(copperLayerCount))throw Error("Unsupported review copper stack");
@@ -94,7 +100,9 @@ function serializeBoard(project,parts,report,settings,copperLayerCount,allowBott
     const side=pcbPlacementSide(c.pcb);
     if(side==="bottom"&&!allowBottom)throw Error("Bottom pad placement requires explicit side-aware geometry");
     const prefix=side==="bottom"?"B":"F";
-    out.push('(footprint '+q(reviewLibraryIds?.get(c.lcsc)??"PCBWB:ReferenceOnly")+' (layer "'+prefix+'.Cu") (at '+boardXY(c.pcb)+(c.pcb.rotation?' '+f(c.pcb.rotation):'')+') '+uuid()+' (attr smd)',
+    const plated=thtIds?.has(c.lcsc)===true;
+    if(plated&&side!=="top")throw Error("Detached plated footprint requires top datum");
+    out.push('(footprint '+q(reviewLibraryIds?.get(c.lcsc)??"PCBWB:ReferenceOnly")+' (layer "'+prefix+'.Cu") (at '+boardXY(c.pcb)+(c.pcb.rotation?' '+f(c.pcb.rotation):'')+') '+uuid()+' (attr '+(plated?'through_hole':'smd')+')',
       '(fp_text reference '+q(c.ref)+' (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+uuid()+')',
       '(fp_text value "REFERENCE ONLY" (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+uuid()+')');
     for(const p of parts[c.lcsc].pads){
@@ -104,6 +112,15 @@ function serializeBoard(project,parts,report,settings,copperLayerCount,allowBott
       if(!["circle","pill","rect","rotated_rect"].includes(p.shape))throw Error("Unsupported review pad");
       const w=p.shape==="circle"?2*p.radius:p.width,h=p.shape==="circle"?2*p.radius:p.height;
       if(!(w>=.000001&&h>=.000001))throw Error("Review pad below serialization resolution");
+      if(plated){
+        if(shape!=="circle"||!Number.isFinite(p.drill)||p.drill<.2||w-p.drill<.3-1e-9)
+          throw Error("Invalid detached plated pad");
+        const net=owners.get(c.ref+":"+p.pin);
+        out.push('(pad '+q(p.pin)+' thru_hole circle (at '+xy(a.x,a.y)+') (size '+xy(w,h)+') (drill '+f(p.drill)+') (layers "*.Cu" "*.Mask")'+
+          (net?' (net '+ids.get(net)+' '+q(net)+')':'')+' '+uuid()+')');
+        continue;
+      }
+      if(p.drill!==undefined)throw Error("Plated pad requires explicit detached review");
       if(process&&Math.min(w,h)+2*process.pasteExpansionMm<.001)
         throw Error("Reference paste opening too small: "+c.ref+":"+p.pin);
       const margins=process?' (solder_mask_margin '+f(process.maskExpansionMm)+') (solder_paste_margin '+f(process.pasteExpansionMm)+')':'';
