@@ -37,7 +37,7 @@ $("prefill").onclick=async()=>{if(busy)return;try{const current=collect();busy=t
 function save(complete){try{const next=validateTemplate(collect(),complete), bytes=JSON.stringify(next,null,2)+"\n";if(new TextEncoder().encode(bytes).length>2*1024*1024)throw Error("出力が2 MiBを超えます");model=next;const url=URL.createObjectURL(new Blob([bytes],{type:"application/json"})),a=document.createElement("a");a.href=url;a.download=complete?"PCBWB-ASSEMBLY-EVIDENCE-DO-NOT-ORDER.json":"PCBWB-ASSEMBLY-EVIDENCE-DRAFT.json";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);status("入力JSON保存。実KiCad再照合が必要です。")}catch(e){status("保存不可: "+e.message)}}
 $("save-draft").onclick=()=>save(false);$("save-complete").onclick=()=>save(true);render();
 
-function clearReview(){reviewResult=null;$("review-rows").replaceChildren();controls()}
+function clearReview(){if(reviewResult)status("補正入力が変更されました。再検証が必要です。");reviewResult=null;$("review-rows").replaceChildren();controls()}
 $("rows").addEventListener("input",clearReview);
 const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
 async function boundedJson(response,limit){
