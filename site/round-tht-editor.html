@@ -8,7 +8,7 @@ body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;ba
 <p>JSONで部品・配置・論理ネット・手動配線を編集し、表裏の銅箔と円形めっき穴を確認できます。通常プロジェクトには書き込まず、自動保存・通信はありません。合成例は実在部品ではありません。独立DRC・製造適合性・発注承認は未確認です。</p>
 <section><h2>設計入力</h2>
 <button id="example-tht">THT例</button><button id="example-mixed">SMD混在例</button>
-<details><summary>通常プロジェクトからのコピー（試験）</summary><p>通常2層プロジェクト・部品カタログのスナップショット・全配置部品の明示的な参照形状（登録済みTHTは ref と registeredTht のC番号でも可）・追加THT部品を含むインポートJSONを指定します。銅箔・シルク付き設計は拒否し、回路図描画は元ファイルに残します。部品の出典・製造適合性は未確認です。</p><label>移行用JSON <input id="migration-file" type="file" accept=".json,application/json"></label><p id="migration-status" role="status"></p></details>
+<details><summary>通常プロジェクトからのコピー（試験）</summary><p>通常2層プロジェクト・部品カタログのスナップショット・全配置部品の明示的な参照形状（登録済みTHTは ref と registeredTht のC番号でも可）・追加THT部品を含むインポートJSONを指定します。version 1 は銅箔なし。version 2 は footprints（元のパッド形状スナップショット）を追加し、全配線端部品のパッド形状が一致する表面配線だけを保持します。ビア・銅箔ゾーン・シルクは拒否し、回路図描画は元ファイルに残します。部品の出典・製造適合性は未確認です。</p><label>移行用JSON <input id="migration-file" type="file" accept=".json,application/json"></label><p id="migration-status" role="status"></p></details>
 <label>JSON読込 <input id="file" type="file" accept=".json,application/json"></label>
 <label for="input">設計JSON（編集可能）</label><textarea id="input" rows="20" maxlength="2000000" spellcheck="false"></textarea>
 <button id="validate">検証・描画</button><button id="save" disabled>検証済みJSON保存</button><button id="board" disabled>参考KiCad基板保存（発注不可）</button>
