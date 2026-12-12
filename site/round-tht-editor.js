@@ -222,6 +222,7 @@ $("placement-move").onclick=()=>{
   armPlacement(!placementArmed);
   $("placement-status").textContent=placementArmed?"配置中心を基板上でクリックしてください（0.25 mm刻み）。":placementHint;
 };
+$("net-pin-a").onchange=()=>{$("net-cascade").checked=false;};
 for(const side of ["a","b"])$("net-pick-"+side).onclick=()=>{
   if(!accepted)return;
   armPlacement(false);armPinPick(pinPick===side?"":side);
@@ -237,6 +238,7 @@ $("preview").addEventListener("click",event=>{
     const p=accepted.report.preview.pads.find(p=>p.ref+":"+p.pin===id);
     if(p){
       $("net-pin-"+pinPick).value=JSON.stringify({ref:p.ref,pin:p.pin});
+      if(pinPick==="a")$("net-cascade").checked=false;
       armPinPick();$("net-status").textContent="端子を選択しました。";
     }
     return;

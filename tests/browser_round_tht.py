@@ -51,6 +51,10 @@ def run():
             page.locator("#net-disconnect").click()
             expect(page.locator("#net-status")).to_contain_text("変更を拒否")
             page.locator("#net-cascade").check()
+            page.locator("#net-pin-a").select_option('{"ref":"J1","pin":"2"}')
+            expect(page.locator("#net-cascade")).not_to_be_checked()
+            page.locator("#net-pin-a").select_option('{"ref":"J1","pin":"1"}')
+            page.locator("#net-cascade").check()
             page.locator("#net-disconnect").click()
             assert json.loads(page.locator("#input").input_value())["routes"] == []
             page.locator("#example-mixed").click()
