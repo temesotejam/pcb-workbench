@@ -28,5 +28,13 @@ body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;ba
 <label><input id="component-cascade" type="checkbox" disabled>接続・関連配線も削除する</label>
 <button id="component-remove" disabled>選択部品を削除</button>
 <p id="component-status" role="status"></p>
-</fieldset><svg id="preview" role="img" aria-label="THTとSMDの基板形状"></svg></section>
+</fieldset>
+<fieldset><legend>論理ネット接続（銅箔は追加しません）</legend>
+<p>端子A・Bを選び、既存または新規のネット名を指定してください。異なる既存ネットは自動結合しません。</p>
+<label>端子A <select id="net-pin-a" disabled></select></label><button id="net-pick-a" aria-pressed="false" disabled>基板上でA選択</button>
+<label>端子B <select id="net-pin-b" disabled></select></label><button id="net-pick-b" aria-pressed="false" disabled>基板上でB選択</button>
+<label>ネット名 <input id="net-name" maxlength="32" disabled></label><button id="net-connect" disabled>論理接続</button>
+<label><input id="net-cascade" type="checkbox" disabled>端子Aの関連配線も削除する</label><button id="net-disconnect" disabled>端子Aの接続解除</button>
+<p id="net-status" role="status"></p></fieldset>
+<svg id="preview" role="img" aria-label="THTとSMDの基板形状"></svg></section>
 <script type="module" src="round-tht-editor.js"></script></body></html>
