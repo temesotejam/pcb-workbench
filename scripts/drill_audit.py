@@ -14,6 +14,10 @@ def micron(value):
 
 
 def parse_via_drills(text, *, copper_layers=2):
+    return _parse_round_drills(text, copper_layers=copper_layers, tool_kind="ViaDrill")
+
+
+def _parse_round_drills(text, *, copper_layers, tool_kind):
     if type(copper_layers) is not int or copper_layers not in (2, 4):
         raise ValueError("Unsupported via drill stack")
     lines = [s.strip() for s in text.splitlines() if s.strip()]
@@ -33,8 +37,9 @@ def parse_via_drills(text, *, copper_layers=2):
                     raise ValueError("Unsupported drill file function")
                 meta.add("function")
             elif line.startswith("; #@! TA.AperFunction,"):
-                if not header or pending or line != "; #@! TA.AperFunction,Plated,PTH,ViaDrill":
-                    raise ValueError("Expected plated through-via drill tool")
+                if not header or pending or line != f"; #@! TA.AperFunction,Plated,PTH,{tool_kind}":
+                    raise ValueError("Expected plated through-via drill tool" if tool_kind == "ViaDrill"
+                                     else "Expected plated through-hole component drill tool")
                 pending = True
             continue
         if header:
@@ -81,3 +86,37 @@ def audit_manual_via_drills(plotted, expected, *, copper_layers=2):
                          "; extra " + str(list((actual-expected_hits).elements())))
     return {"file": files[0].name, "platedViaHoles": sum(actual.values()), "resolutionMm": 0.001,
             "coordinateSystem": "absolute metric; x=100+x_model, y=-100+y_model"}
+
+
+def audit_component_drills(plotted, expected):
+    """Detached two-layer, round PTH component-only parity; never via/NPTH."""
+    files = [p for p in plotted if p.suffix.lower() == ".drl"]
+    if len(files) != 1:
+        raise ValueError("Expected exactly one combined KiCad component drill file")
+    if not isinstance(expected, list) or not 0 < len(expected) <= 16384:
+        raise ValueError("Invalid component drill expectations")
+    keys, expected_hits = set(), Counter()
+    for p in expected:
+        if (not isinstance(p, dict) or set(p) != {"ref", "pin", "x", "y", "drill"}
+                or not all(isinstance(p[k], str) and p[k] for k in ("ref", "pin"))
+                or any(type(p[k]) not in (int, float) or not -100 <= p[k] <= 100
+                       for k in ("x", "y", "drill")) or p["drill"] <= 0):
+            raise ValueError("Invalid component drill expectation")
+        key = (p["ref"], p["pin"])
+        if key in keys:
+            raise ValueError("Duplicate component drill identity")
+        keys.add(key)
+        expected_hits[(micron(100 + Decimal(str(p["x"]))),
+                       micron(-100 + Decimal(str(p["y"]))), micron(p["drill"]))] += 1
+    path = files[0]
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 32 * 1024 * 1024:
+        raise ValueError("Invalid component drill file")
+    actual = _parse_round_drills(path.read_text(encoding="ascii"), copper_layers=2,
+                                 tool_kind="ComponentDrill")
+    if actual != expected_hits:
+        raise ValueError("Plated component drill parity mismatch: missing " +
+                         str(list((expected_hits-actual).elements())[:10]) +
+                         "; extra " + str(list((actual-expected_hits).elements())[:10]))
+    return {"file": path.name, "platedComponentHoles": sum(actual.values()), "resolutionMm": 0.001,
+            "coordinateSystem": "absolute metric; x=100+x_model, y=-100+y_model",
+            "platingQualified": False, "orderReady": False}
