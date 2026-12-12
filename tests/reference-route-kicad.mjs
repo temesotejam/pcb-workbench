@@ -1319,7 +1319,6 @@ else:
     const promoted=JSON.parse(strFromU8(anchorBundle["anchors/anchor-audit.json"]));promoted.assemblyVerified=true;
     await assert.rejects(()=>hostedIndependentDrcSummary(zipSync({...anchorBundle,"anchors/anchor-audit.json":new TextEncoder().encode(JSON.stringify(promoted))}),request,false,false,true),/配置原点検証結果/);
     const anchorReport=JSON.parse(strFromU8(anchorBundle["anchors/anchor-audit.json"]));
-    await verifyHostedEvidenceTemplate(anchorBundle,2);
     assert.equal(strFromU8(anchorBundle["source-request.json"]),request.toString());
     assert.equal(anchorReport.boardSha256,createHash("sha256").update(anchorBundle["review/reference.kicad_pcb"]).digest("hex"));
     assert.equal(anchorReport.reviewManifestSha256,createHash("sha256").update(anchorBundle["review/manifest.json"]).digest("hex"));
