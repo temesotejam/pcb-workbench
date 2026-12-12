@@ -3,7 +3,7 @@ export function documentedPinFunctions(part){
   const e=part?.pinoutEvidence;
   if(!e)return null;
   if(e.lcsc!==part.lcsc||e.manufacturer!==part.manufacturer||e.manufacturerPart!==part.manufacturerPart||
-    e.package!==part.package||!Number.isInteger(part.pinCount)||part.pinCount<3||part.pinCount>16||
+    e.package!==part.package||!Number.isInteger(part.pinCount)||part.pinCount<(part.kind==="connector"&&part.assembly==="tht"?2:3)||part.pinCount>16||
     ![e.datasheetUrl,e.orderingUrl].every(s=>typeof s==="string"&&/^https:\/\/[^\s]+$/.test(s))||
     typeof e.reference!=="string"||!e.reference.trim()||!e.pins||typeof e.pins!=="object"||Array.isArray(e.pins))
     throw new Error("Invalid pinout evidence identity: "+part.lcsc);
