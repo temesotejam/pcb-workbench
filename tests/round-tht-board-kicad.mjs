@@ -312,6 +312,7 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
             assert reply.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(source).hexdigest()
             assert reply.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(data).hexdigest()
             assert MIXED_FILENAME in reply.headers["Content-Disposition"]
+        pathlib.Path(sys.argv[2]).write_bytes(data)
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             assert archive.testzip() is None
             manifest = json.loads(archive.read("review-manifest.json"))
@@ -327,7 +328,17 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
     finally:
         server.shutdown()
         worker.join()
-`,inputPath],{cwd:fileURLToPath(new URL("../",import.meta.url)),encoding:"utf8",timeout:200000,stdio:["pipe","pipe","pipe"]}));
+`,inputPath,join(dir,"hosted.zip")],{cwd:fileURLToPath(new URL("../",import.meta.url)),encoding:"utf8",timeout:200000,stdio:["pipe","pipe","pipe"]}));
+    const {hostedMixedReviewSummary}=await import("../library/browser-independent-review-project.js");
+    const {unzipSync,zipSync}=await import("fflate");
+    const zip=readFileSync(join(dir,"hosted.zip")),source=readFileSync(inputPath);
+    assert.deepEqual(await hostedMixedReviewSummary(zip,source),{findings:hosted.drc.findings,files:11});
+    await assert.rejects(()=>hostedMixedReviewSummary(zip,new TextEncoder().encode("{}")));
+    const changed=unzipSync(zip);
+    changed["reference.kicad_pcb"][0]^=1;
+    await assert.rejects(()=>hostedMixedReviewSummary(zipSync(changed),source));
+    delete changed["reference.kicad_pcb"];
+    await assert.rejects(()=>hostedMixedReviewSummary(zipSync(changed),source));
     assert.equal(hosted.files,11);
     assert.deepEqual(hosted.drill,checked);
     assert.equal(hosted.drc.unconnected,0);
