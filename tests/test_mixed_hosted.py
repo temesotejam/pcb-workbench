@@ -1,3 +1,4 @@
+import csv
 import hashlib
 import io
 import json
@@ -10,7 +11,8 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 import zipfile
 from scripts.manufacturing_server import (MIXED_API, MIXED_FILENAME, Rejected,
-    make_handler, mixed_review_input, mixed_review_bundle)
+    make_handler, mixed_review_input, mixed_review_bundle, MIXED_PARTS_API, MIXED_PARTS_FILENAME)
+from scripts.workspace_assembly_position import BOM_HEADER, HEADER
 
 
 class MixedHostedTests(unittest.TestCase):
@@ -112,6 +114,68 @@ class MixedHostedTests(unittest.TestCase):
         with self.assertRaises(Rejected):
             mixed_review_bundle(out, self.source)
 
+    def test_parts_bundle_and_rejections(self):
+        self.doc["project"]["components"] = [
+            {"ref": "J1", "lcsc": "C158012", "pcb": {"x": -8, "y": 0, "rotation": 90}},
+            {"ref": "R1", "lcsc": "C1", "pcb": {"x": 8, "y": 1, "rotation": 0}}]
+        self.source = json.dumps(self.doc).encode()
+        out, manifest, files, save = self.fixture()
+        revision = hashlib.sha256(self.source).hexdigest()
+        def table(header, records):
+            stream = io.StringIO(newline="")
+            writer = csv.writer(stream)
+            writer.writerow(header)
+            writer.writerows(records)
+            return stream.getvalue().encode()
+        def bind(name, data):
+            (out / name).write_bytes(data)
+            files[name] = data
+            manifest["files"][name] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        scope = "REVIEW_ONLY_DO_NOT_ORDER"
+        bom, placement, audit = "REVIEW_ONLY-parts.csv", "REVIEW_ONLY-placement.csv", "REVIEW_ONLY-anchor-audit.json"
+        bind(bom, table(BOM_HEADER, [[scope, revision, c["ref"], c["lcsc"], "test part", "test value", "test package", 1]
+                                    for c in self.doc["project"]["components"]]))
+        bind(placement, table(HEADER, [[scope, revision, c["ref"], c["lcsc"], c["pcb"]["x"], c["pcb"]["y"], c["pcb"]["rotation"], "Top"]
+                                      for c in self.doc["project"]["components"]]))
+        flags = {"anchorParity": True, "modelAngleParity": True, "centroidVerified": False,
+                 "rotationVerified": False, "assemblyVerified": False, "orderReady": False}
+        manifest["assemblyReview"] = dict(flags, scope="model-datum-only-not-jlcpcb-cpl",
+                                         revisionSha256=revision, count=2, files=[bom, placement, audit])
+        anchor = dict(flags, format="pcbwb-detached-review-anchor-audit", version=1,
+                      revisionSha256=revision, reviewPartsCount=2, reviewPartsPlacementParity=True,
+                      boardSha256=manifest["files"]["reference.kicad_pcb"]["sha256"],
+                      reviewPartsSha256=manifest["files"][bom]["sha256"],
+                      placementSha256=manifest["files"][placement]["sha256"],
+                      placements=[{"ref": c["ref"], "modelXmm": c["pcb"]["x"], "modelYmm": c["pcb"]["y"],
+                                   "modelRotationDeg": c["pcb"]["rotation"], "kiCadXmm": 100+c["pcb"]["x"],
+                                   "kiCadYmm": c["pcb"]["y"]-100, "kiCadRotationDeg": c["pcb"]["rotation"],
+                                   "side": "Top"} for c in self.doc["project"]["components"]])
+        def publish():
+            bind(audit, json.dumps(anchor).encode())
+            save()
+        publish()
+        with zipfile.ZipFile(io.BytesIO(mixed_review_bundle(out, self.source, parts_review=True))) as z:
+            self.assertEqual(len(z.namelist()), 17)
+            self.assertEqual(z.read(bom), files[bom])
+            self.assertEqual(z.read(audit), files[audit])
+        with self.assertRaises(Rejected):
+            mixed_review_bundle(out, self.source)
+        for record, key, wrong in ((anchor, "reviewPartsCount", True), (anchor, "boardSha256", "0"*64),
+                                    (anchor, "orderReady", True), (anchor["placements"][0], "kiCadXmm", 0),
+                                    (anchor["placements"][0], "modelRotationDeg", 0),
+                                    (manifest["assemblyReview"], "count", 1),
+                                    (manifest["assemblyReview"], "centroidVerified", True)):
+            old = record[key]
+            record[key] = wrong
+            publish()
+            with self.subTest(key=key), self.assertRaises(Rejected):
+                mixed_review_bundle(out, self.source, parts_review=True)
+            record[key] = old
+        publish()
+        (out / bom).unlink()
+        with self.assertRaises(Rejected):
+            mixed_review_bundle(out, self.source, parts_review=True)
+
     def test_http_dispatch_and_hashes(self):
         calls = []
         def runner(source):
@@ -121,7 +185,7 @@ class MixedHostedTests(unittest.TestCase):
             return b"test zip"
         with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", self.root)) as server:
             origin = "http://127.0.0.1:" + str(server.server_port)
-            server.RequestHandlerClass = make_handler(origin, self.root, mixed_runner=runner)
+            server.RequestHandlerClass = make_handler(origin, self.root, mixed_runner=runner, mixed_parts_runner=runner)
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             try:
@@ -129,8 +193,10 @@ class MixedHostedTests(unittest.TestCase):
                     self.assertEqual(json.load(response)["service"], "pcbwb-mixed-review-fabrication-v1")
                 with urlopen(Request(origin + MIXED_API, method="HEAD"), timeout=3) as response:
                     self.assertEqual(response.read(), b"")
-                def post(data, sender=origin):
-                    return urlopen(Request(origin + MIXED_API, data, {"Origin": sender,
+                with urlopen(origin + MIXED_PARTS_API, timeout=3) as response:
+                    self.assertEqual(json.load(response)["manifestFiles"], 14)
+                def post(data, sender=origin, endpoint=MIXED_API):
+                    return urlopen(Request(origin + endpoint, data, {"Origin": sender,
                                    "Content-Type": "application/json"}), timeout=3)
                 with post(self.source) as response:
                     self.assertEqual(response.read(), b"test zip")
@@ -141,7 +207,13 @@ class MixedHostedTests(unittest.TestCase):
                     with self.assertRaises(HTTPError) as error:
                         post(data, sender)
                     self.assertEqual(error.exception.code, status)
-                self.assertEqual(calls, [self.source, b"{}"])
+                with post(self.source, endpoint=MIXED_PARTS_API) as response:
+                    self.assertEqual(response.headers["Content-Disposition"], 'attachment; filename="' + MIXED_PARTS_FILENAME + '"')
+                    self.assertEqual(response.read(), b"test zip")
+                with self.assertRaises(HTTPError) as error:
+                    post(self.source, "https://other.test", MIXED_PARTS_API)
+                self.assertEqual(error.exception.code, 403)
+                self.assertEqual(calls, [self.source, b"{}", self.source])
             finally:
                 server.shutdown()
                 thread.join()
