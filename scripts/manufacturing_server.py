@@ -22,6 +22,10 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 API = "/api/manufacture"
 MIXED_API = "/api/mixed-review-fabrication"
+MIXED_PARTS_API = "/api/mixed-review-parts"
+MIXED_PARTS_INFO = b'{"service":"pcbwb-mixed-review-parts-v1","orderReady":false,"independentDrc":true,"gerberLayers":6,"assemblyVerified":false,"partsReview":true,"manifestFiles":14}'
+MIXED_PARTS_FILENAME = "PCBWB-MIXED-PARTS-REVIEW-DO-NOT-ORDER.zip"
+MIXED_PARTS_FILES = {"REVIEW_ONLY-parts.csv", "REVIEW_ONLY-placement.csv", "REVIEW_ONLY-anchor-audit.json"}
 MIXED_FILENAME = "PCBWB-MIXED-REVIEW-DO-NOT-ORDER.zip"
 MIXED_INFO = b'{"service":"pcbwb-mixed-review-fabrication-v1","orderReady":false,"independentDrc":true,"gerberLayers":6,"assemblyVerified":false}'
 REFERENCE_API = "/api/reference-drc"
@@ -1444,7 +1448,63 @@ def mixed_review_input(source):
         raise Rejected("Invalid persistent mixed review document")
 
 
-def mixed_review_bundle(output, source):
+def validate_mixed_parts_delivery(manifest, payload):
+    """Bind optional parts and model anchors to this exact normalized design."""
+    from .workspace_assembly_position import audit_review_parts, rows, HEADER, BOM_HEADER, number
+    try:
+        review = manifest["assemblyReview"]
+        anchor = json.loads(payload["REVIEW_ONLY-anchor-audit.json"])
+        design = json.loads(payload["design.json"])
+        components = design["project"]["components"]
+        revision = hashlib.sha256(payload["design.json"]).hexdigest()
+        count = review["count"]
+        if (type(count) is not int or not 1 <= count <= 100 or len(components) != count
+                or review["scope"] != "model-datum-only-not-jlcpcb-cpl"
+                or review["revisionSha256"] != revision
+                or not isinstance(review["files"], list) or len(review["files"]) != 3
+                or set(review["files"]) != MIXED_PARTS_FILES
+                or anchor["format"] != "pcbwb-detached-review-anchor-audit"
+                or type(anchor["version"]) is not int or anchor["version"] != 1
+                or anchor["revisionSha256"] != revision
+                or type(anchor["reviewPartsCount"]) is not int or anchor["reviewPartsCount"] != count
+                or anchor["reviewPartsPlacementParity"] is not True
+                or any(v.get(k) is not True for v in (review, anchor) for k in ("anchorParity", "modelAngleParity"))
+                or any(v.get(k) is not False for v in (review, anchor)
+                       for k in ("centroidVerified", "rotationVerified", "assemblyVerified", "orderReady"))
+                or any(anchor[k] != hashlib.sha256(payload[n]).hexdigest() for k, n in (
+                    ("boardSha256", "reference.kicad_pcb"), ("reviewPartsSha256", "REVIEW_ONLY-parts.csv"),
+                    ("placementSha256", "REVIEW_ONLY-placement.csv")))):
+            raise ValueError()
+        bom, placement = payload["REVIEW_ONLY-parts.csv"], payload["REVIEW_ONLY-placement.csv"]
+        audit_review_parts(bom, placement, revision, count)
+        model = rows(placement, HEADER)
+        parts = rows(bom, BOM_HEADER)
+        expected = {c["ref"]: c for c in components}
+        positions = anchor["placements"]
+        if (len(expected) != count or not isinstance(positions, list) or len(positions) != count
+                or set(expected) != set(model) or set(expected) != {p["ref"] for p in positions}):
+            raise ValueError()
+        for p in positions:
+            ref = p["ref"]
+            c, m = expected[ref], model[ref]
+            pcb = c["pcb"]
+            x, y, angle = (number(m[k]) for k in HEADER[4:7])
+            if (parts[ref]["LCSC"] != c["lcsc"] or m["Status"] != "REVIEW_ONLY_DO_NOT_ORDER"
+                    or m["Revision SHA-256"] != revision or m["Model side"] != "Top"
+                    or pcb.get("side", "top") != "top" or p["side"] != "Top"
+                    or angle not in (0, 90, 180, 270)
+                    or (x, y, angle) != (pcb["x"], pcb["y"], pcb["rotation"])
+                    or (x, y, angle) != (p["modelXmm"], p["modelYmm"], p["modelRotationDeg"])
+                    or abs(number(p["kiCadXmm"]) - (100+x)) > 0.000002
+                    or abs(number(p["kiCadYmm"]) - (y-100)) > 0.000002
+                    or min((number(p["kiCadRotationDeg"])-angle) % 360,
+                           (angle-number(p["kiCadRotationDeg"])) % 360) > 0.000002):
+                raise ValueError()
+    except (KeyError, TypeError, ValueError, AttributeError, UnicodeError, csv.Error):
+        raise Rejected("Mixed parts/anchor identity mismatch")
+
+
+def mixed_review_bundle(output, source, *, parts_review=False):
     """Recheck exact fresh output inventory, hashes and review-only flags before delivery."""
     def take(path):
         if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_REPORT:
@@ -1452,6 +1512,8 @@ def mixed_review_bundle(output, source):
         return path.read_bytes()
 
     fixed = {"design.json", "reference.kicad_pcb", "reference.kicad_dru", "drc.json"}
+    if parts_review:
+        fixed |= MIXED_PARTS_FILES
     if output.is_symlink() or not output.is_dir() or {p.name for p in output.iterdir()} != fixed | {"plots", "review-manifest.json"}:
         raise Rejected("Unexpected mixed review inventory")
     raw = take(output / "review-manifest.json")
@@ -1462,6 +1524,8 @@ def mixed_review_bundle(output, source):
             or any(manifest.get(k) is not False for k in ("orderReady", "manufacturingQualified"))
             or not isinstance(manifest.get("files"), dict)):
         raise Rejected("Invalid mixed review manifest")
+    if ("assemblyReview" in manifest) != parts_review:
+        raise Rejected("Unexpected mixed assembly review scope")
     files = manifest["files"]
     names = set(files) - fixed
     if (not fixed <= set(files) or len(names) != 7
@@ -1511,7 +1575,11 @@ def mixed_review_bundle(output, source):
             or drc != {"findings": len(report["violations"]), "errors": 0, "unconnected": 0}
             or any(not isinstance(v, dict) or v.get("severity") != "warning" for v in report["violations"])):
         raise Rejected("Mixed review DRC mismatch")
-    payload["DO_NOT_ORDER.txt"] = b"REVIEW ONLY. No manufacturing or assembly qualification. No BOM/CPL or silkscreen.\n"
+    if parts_review:
+        validate_mixed_parts_delivery(manifest, payload)
+        payload["DO_NOT_ORDER.txt"] = b"REVIEW ONLY. Model anchors, not component centroids or JLCPCB CPL. No manufacturing or assembly qualification. No production BOM/CPL or silkscreen.\n"
+    else:
+        payload["DO_NOT_ORDER.txt"] = b"REVIEW ONLY. No manufacturing or assembly qualification. No BOM/CPL or silkscreen.\n"
     result = io.BytesIO()
     with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in sorted(payload.items()):
@@ -1521,7 +1589,11 @@ def mixed_review_bundle(output, source):
     return result.getvalue()
 
 
-def mixed_review_fabrication(source):
+def mixed_parts_review_fabrication(source):
+    return mixed_review_fabrication(source, parts_review=True)
+
+
+def mixed_review_fabrication(source, *, parts_review=False):
     mixed_review_input(source)
     with tempfile.TemporaryDirectory(prefix="pcbwb-mixed-hosted-") as directory:
         work = Path(directory)
@@ -1529,9 +1601,12 @@ def mixed_review_fabrication(source):
         input_path.write_bytes(source)
         env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
         env["QT_QPA_PLATFORM"] = "offscreen"
-        if run_stage(["node", str(ROOT / "scripts/mixed-review-export.mjs"), str(input_path), str(output)], work, env):
+        command = ["node", str(ROOT / "scripts/mixed-review-export.mjs"), str(input_path), str(output)]
+        if parts_review:
+            command.append("--parts-review")
+        if run_stage(command, work, env):
             raise Rejected("Mixed review fabrication failed (unsupported, unrouted or invalid geometry)")
-        return mixed_review_bundle(output, source)
+        return mixed_review_bundle(output, source, parts_review=parts_review)
 
 
 def hosted_password(origin, port, password):
@@ -1557,7 +1632,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  independent_copper_runner=independent_review_copper_outline,
                  independent_silk_runner=independent_review_silkscreen,
                  independent_correction_runner=independent_assembly_correction,
-                 mixed_runner=mixed_review_fabrication):
+                 mixed_runner=mixed_review_fabrication, mixed_parts_runner=mixed_parts_review_fabrication):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -1615,6 +1690,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
             if self.path == MIXED_API:
                 return self.reply(200, MIXED_INFO)
+            if self.path == MIXED_PARTS_API:
+                return self.reply(200, MIXED_PARTS_INFO)
             if self.path == REFERENCE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
             if self.path == INDEPENDENT_PROJECT_API:
@@ -1658,6 +1735,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
             if self.path == MIXED_API:
                 return self.reply(200, MIXED_INFO)
+            if self.path == MIXED_PARTS_API:
+                return self.reply(200, MIXED_PARTS_INFO)
             if self.path == REFERENCE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
             if self.path == INDEPENDENT_PROJECT_API:
@@ -1697,7 +1776,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, MIXED_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
+            if self.path not in (API, MIXED_API, MIXED_PARTS_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -1716,7 +1795,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, MIXED_API: mixed_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
+                    result = {API: runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
@@ -1727,6 +1806,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, result)
             if self.path == MIXED_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=MIXED_FILENAME)
+            if self.path == MIXED_PARTS_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=MIXED_PARTS_FILENAME)
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=NATIVE_PLOT_FILENAME)
             if self.path == DETACHED_PLOT_API:
