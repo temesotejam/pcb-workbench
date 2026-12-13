@@ -406,3 +406,50 @@ test("mixed initial waypoint transaction commits all bends or nothing",()=>{
    assert.deepEqual(edit(initial,{...route,waypoints:[]}),edit(initial,route));
  }
 });
+
+
+test("persistent mixed through vias preserve endpoints, copper, drill intent and reload",()=>{
+ for(const code of ["C158012","C144395"]){
+   const p={schemaVersion:1,name:"mixed via paths",board:{width:40,height:30},
+     components:[c("Q1",mosReference.lcsc,-7,-5),c("Q2",mosReference.lcsc,7,-5),c("J1",code,-7,5),c("J2",code,7,5,180)],
+     nets:[{name:"N1",pins:[pin("J1","1"),pin("Q1","1")]},{name:"N2",pins:[pin("Q1","2"),pin("Q2","2")]},{name:"N3",pins:[pin("J1","2"),pin("J2","2")]}]};
+   const ev=enableIndependentRegisteredDraftBatch(realCatalog,p,[],[mosReference]);
+   const active=resolveWorkspace(realCatalog,workspaceDocument(p,ev)),fp=workspaceEditingFootprints(null,active.evidence);
+   const initial=startPersistentMixedReviewDocument(realCatalog,active.project,active.catalog,fp,ev);
+   const edit=(v,e)=>editPersistentMixedReviewDocument(realCatalog,v.document,e);
+   const via=(x,y)=>({x,y,via:{diameter:.7,drill:.3}});
+   const one={type:"add-route",from:pin("J1","1"),to:pin("Q1","1"),layer:"bottom",width:.25,waypoints:[via(-12,0)]};
+   const before=JSON.stringify(initial);
+   const a=edit(initial,one);
+   assert.deepEqual(a.report.preview.segments.map(s=>s.layer),["bottom","top"]);
+   assert.deepEqual(a.report.expectedVias,[{x:-12,y:0,diameter:.7,drill:.3,net:"N1"}]);
+   assert.deepEqual(a.report.preview.vias,a.report.expectedVias);
+   assert.equal(a.report.expectedDrills.length,code==="C158012"?4:8);
+   assert.match(a.report.board,/\(via \(at 88 100\) \(size 0.7\) \(drill 0.3\) \(layers "F.Cu" "B.Cu"\) \(net 1\)/);
+   const two={type:"add-route",from:pin("Q1","2"),to:pin("Q2","2"),layer:"top",width:.3,waypoints:[via(-4,-10),via(4,-10)]};
+   const b=edit(a,two);
+   assert.deepEqual(b.report.preview.segments.map(s=>s.layer),["bottom","top","top","bottom","top"]);
+   assert.equal(b.report.expectedVias.length,3);
+   assert.equal(b.report.preview.ratlines.length,1);
+   assert.deepEqual(openPersistentMixedReviewDocument(realCatalog,clone(b.document)),b);
+   assert.equal(b.report.orderReady,false);
+   assert.equal(b.report.independentDrcExecuted,false);
+   assert.deepEqual(edit(b,{type:"remove-route",id:"T2"}),a);
+   assert.deepEqual(edit(a,{type:"remove-route",id:"T1"}),initial);
+   for(const invalid of [
+     {...one,layer:"top"}, {...one,waypoints:[]}, {...one,waypoints:[via(19.9,0)]},
+     {...one,waypoints:[{x:0,y:0,via:{diameter:.3,drill:.25}}]},
+     {...one,waypoints:[{x:0,y:0,via:{diameter:.7,drill:.3,toLayer:"top"}}]},
+     {...one,waypoints:[{x:0,y:0,via:{diameter:NaN,drill:.3}}]},
+     {...two,waypoints:[via(0,-10)]}, {...two,layer:"bottom"}
+   ])assert.throws(()=>edit(initial,invalid));
+   assert.throws(()=>edit(a,{...two,waypoints:[via(-12,0),via(4,-10)]}),/duplicate via/);
+   assert.throws(()=>edit(a,{type:"remove-last-waypoint",id:"T1"}));
+   const legacy=copyOrdinaryRoundThtReview(active.project,active.catalog,fp,ev);
+   legacy.routes=clone(a.document.project.routes);
+   assert.throws(()=>buildRoundThtReviewBoard(legacy));
+   assert.throws(()=>validateProject(b.document.project,active.catalog),/schema/);
+   assert.deepEqual(b.document.project.nets,p.nets);
+   assert.equal(JSON.stringify(initial),before);
+ }
+});

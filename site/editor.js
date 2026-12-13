@@ -1024,10 +1024,12 @@ function clearMixedPadPick(){
   mixedPadStart=null;mixedRoutePoints=[];
   $("mixed-preview").querySelector("[data-selected]")?.removeAttribute("data-selected");
   $("mixed-preview").querySelector("[data-mixed-draft]")?.remove();
+  $("mixed-preview").querySelector("[data-mixed-draft-vias]")?.remove();
 }
 function drawMixedRouteDraft(){
   const view=$("mixed-preview");
   view.querySelector("[data-mixed-draft]")?.remove();
+  view.querySelector("[data-mixed-draft-vias]")?.remove();
   if(!mixedPadStart||!mixedRoutePoints.length)return;
   const start=mixedReview.report.preview.pads.find(p=>p.ref===mixedPadStart.ref&&p.pin===mixedPadStart.pin);
   if(!start)return;
@@ -1035,6 +1037,14 @@ function drawMixedRouteDraft(){
   const points=[start,...mixedRoutePoints].map(p=>p.x+","+(-p.y)).join(" ");
   for(const [k,v] of Object.entries({points,fill:"none",stroke:"#ffd166","stroke-width":.18,"stroke-dasharray":".5 .25","pointer-events":"none","data-mixed-draft":"true"}))line.setAttribute(k,v);
   view.append(line);
+  const g=document.createElementNS("http://www.w3.org/2000/svg","g");
+  g.setAttribute("data-mixed-draft-vias","true");g.setAttribute("pointer-events","none");
+  for(const p of mixedRoutePoints.filter(p=>p.via)){
+    const c=document.createElementNS("http://www.w3.org/2000/svg","circle");
+    for(const [k,v] of Object.entries({cx:p.x,cy:-p.y,r:p.via.diameter/2,fill:"none",stroke:"#ffd166","stroke-width":.15}))c.setAttribute(k,v);
+    g.append(c);
+  }
+  if(g.childNodes.length)view.append(g);
 }
 function mixedPointerPoint(event){
   const matrix=$("mixed-preview").getScreenCTM();
@@ -1051,7 +1061,15 @@ function addMixedRoutePoint(event){
   if(!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(x)>width/2||Math.abs(y)>height/2||mixedRoutePoints.length>=100){
     mixedStatus("中継点を追加できません（基板内・最大100点）");return;
   }
-  mixedRoutePoints.push({x,y});drawMixedRouteDraft();
+  const point={x,y};
+  if(event.shiftKey){
+    const diameter=mixedNumber("mixed-via-diameter"),drill=mixedNumber("mixed-via-drill"),trace=mixedNumber("mixed-width");
+    if(![diameter,drill,trace].every(Number.isFinite)||drill<.1||diameter>5||diameter<trace||diameter-drill<.1-1e-9){
+      mixedStatus("ビア寸法が不正です");return;
+    }
+    point.via={diameter,drill};
+  }
+  mixedRoutePoints.push(point);drawMixedRouteDraft();
   mixedStatus("中継点 "+mixedRoutePoints.length+" 個。終了ランドで確定、Backspaceで最後の点を取消、Escで全取消");
 }
 function pickMixedPad(pad){
@@ -1166,6 +1184,10 @@ function showMixedReview(next){
   draw("rect",{x:-w/2,y:-h/2,width:w,height:h,fill:"#254b3b","data-mixed-board":"true"});
   for(const s of report.preview.segments)
     draw("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:s.layer==="top"?"#f19a54":"#72a8ef","stroke-width":s.width,"stroke-linecap":"round","data-layer":s.layer,"pointer-events":"none"});
+  for(const v of report.preview.vias??[]){
+    draw("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#d7b773","data-mixed-via":"true","pointer-events":"none"});
+    draw("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#19232e","pointer-events":"none"});
+  }
   for(const l of report.preview.ratlines)
     draw("line",{x1:l.from.x,y1:-l.from.y,x2:l.to.x,y2:-l.to.y,stroke:"#f0e6ae","stroke-width":.12,"stroke-dasharray":".45 .3","pointer-events":"none"});
   for(const p of report.preview.pads){
@@ -1177,7 +1199,7 @@ function showMixedReview(next){
     draw("text",{x:p.x,y:-p.y-(p.drill!==undefined?p.radius:.6)-.2,fill:"#fff","font-size":.55,"text-anchor":"middle","pointer-events":"none"},p.ref+":"+p.pin);
   }
   $("mixed-controls").disabled=false;
-  mixedStatus("共通設計（参考）：部品 "+report.components+"、配線区間 "+report.segments+"、未配線リンク "+report.preview.ratlines.length+"。DRC未実行・発注不可。通常設計とは別に保存してください。");
+  mixedStatus("共通設計（参考）：部品 "+report.components+"、配線区間 "+report.segments+"、ビア "+(report.expectedVias?.length??0)+"、未配線リンク "+report.preview.ratlines.length+"。DRC未実行・発注不可。通常設計とは別に保存してください。");
 }
 $("mixed-start").onclick=()=>{
   mixedEpoch++;

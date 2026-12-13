@@ -54,13 +54,13 @@ export function disconnectReviewPin(doc,p,cascade=false){
 }
 
 // Straight single-layer route; the caller must run the full board validator before accepting.
-export function addReviewRoute(doc,a,b,layer,width){
+export function addReviewRoute(doc,a,b,layer,width,{layerTransitions=false}={}){
   checkPin(doc,a);checkPin(doc,b);
   if(samePin(a,b))throw Error("異なる端子を選択してください");
   const net=doc.nets.find(n=>n.pins.some(p=>samePin(p,a))&&n.pins.some(p=>samePin(p,b)));
   if(!net)throw Error("同じ論理ネットの端子を選択してください");
   if(!["top","bottom"].includes(layer)||!Number.isFinite(width)||width<.05||width>5)throw Error("配線層または幅が不正です");
-  if(layer==="bottom"&&[a,b].some(p=>doc.components.find(c=>c.ref===p.ref).reference.format!=="pcbwb-round-tht-reference"))throw Error("裏面配線には両端ともTHTが必要です");
+  if(!layerTransitions&&layer==="bottom"&&[a,b].some(p=>doc.components.find(c=>c.ref===p.ref).reference.format!=="pcbwb-round-tht-reference"))throw Error("裏面配線には両端ともTHTが必要です");
   if(doc.routes.some(r=>r.layer===layer&&((samePin(r.from,a)&&samePin(r.to,b))||(samePin(r.from,b)&&samePin(r.to,a)))))throw Error("同じ層に端子間配線が存在します");
   if(doc.routes.length>=256)throw Error("配線数の上限です");
   let i=1;while(doc.routes.some(r=>r.id==="T"+i))i++;
