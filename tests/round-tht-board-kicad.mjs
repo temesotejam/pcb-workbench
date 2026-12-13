@@ -145,6 +145,11 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
   assert.deepEqual((report.expectedVias??[]).map(v=>v.x),points);
   assert.equal(report.preview.ratlines.length,0);
   assert.equal(report.orderReady,false);
+  const fixtureArg=process.argv.indexOf("--mixed-fixture-dir");
+  if(fixtureArg!==-1){
+    assert.ok(process.argv.includes("--geometry-only")&&process.argv[fixtureArg+1]);
+    writeFileSync(join(process.argv[fixtureArg+1],`mixed-${code}-${points.length}.json`),JSON.stringify(saved),{flag:"wx"});
+  }
   if(process.argv.includes("--geometry-only"))continue;
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-mixed-drills-"));
   try{
