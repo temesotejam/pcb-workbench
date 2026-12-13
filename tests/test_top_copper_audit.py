@@ -452,3 +452,64 @@ M02*
         with self.assertRaises(ValueError):
             audit(wrong, verify_paste=True)
         self.assertEqual(audit(verify_paste=True), report)
+
+
+    def test_mixed_both_side_mask(self):
+        from scripts.mixed_copper_audit import audit_mixed_copper
+        self.test_mixed_front_paste()  # establishes the four-layer plot fixture
+        board = {"width": 30, "height": 25}
+        def audit(**kwargs):
+            return audit_mixed_copper(self.preview, list(self.root.iterdir()), board=board,
+                                      verify_paste=True, **kwargs)
+        with self.assertRaises(ValueError):
+            audit(verify_mask=True)
+        def mask(side):
+            return ("%TF.FileFunction,Soldermask," + side + "*%\n"
+                    "%TF.FilePolarity,Negative*%\n%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\n"
+                    "%ADD10C,1.8*%\n%ADD11R,0.6X1.2*%\nG01*\nD10*\n"
+                    "X98000000Y-100000000D03*\n"
+                    + ("D11*\nX102000000Y-100000000D03*\n" if side == "Top" else "")
+                    + "M02*\n")
+        files = [(self.root / "board.gts", mask("Top")), (self.root / "board.gbs", mask("Bot"))]
+        for p, data in files:
+            p.write_text(data, encoding="ascii")
+        result = audit(verify_mask=True)
+        for layer, count in (("F.Mask", 1), ("B.Mask", 0)):
+            row = result["maskGeometry"][layer]
+            self.assertEqual((row["smdPadOpenings"], row["platedPadOpenings"], row["viaOpenings"]),
+                             (count, 1, 0))
+            self.assertEqual(row["viaPolicy"], "tented")
+            self.assertFalse(row["maskQualified"])
+            self.assertFalse(row["orderReady"])
+        self.assertFalse(result["orderReady"])
+        with self.assertRaises(ValueError):
+            audit(verify_mask=1)
+        with self.assertRaises(ValueError):
+            audit_mixed_copper(self.preview, list(self.root.iterdir()), board=board, verify_mask=True)
+        for p, data in files:
+            for bad in (
+                data.replace("Negative", "Positive"),
+                data.replace("%TF.FilePolarity,Negative*%\n", ""),
+                data.replace("1.8*%", "1.81*%"),
+                data.replace("X98000000Y-100000000D03*", ""),
+                data.replace("X98000000Y-100000000D03*", "X98000001Y-100000000D03*"),
+                data.replace("M02*", "D10*\nX100000000Y-100000000D03*\nM02*"),
+                data.replace("M02*", "D10*\nX98000000Y-100000000D03*\nM02*"),
+                data.replace("%LPD*%", "%LPC*%"),
+                data.replace("Soldermask,Top", "Soldermask,Bot") if p.suffix == ".gts"
+                    else data.replace("Soldermask,Bot", "Soldermask,Top"),
+            ):
+                self.assertNotEqual(bad, data)
+                p.write_text(bad, encoding="ascii")
+                try:
+                    with self.assertRaises(ValueError):
+                        audit(verify_mask=True)
+                finally:
+                    p.write_text(data, encoding="ascii")
+            p.unlink()
+            try:
+                with self.assertRaises(ValueError):
+                    audit(verify_mask=True)
+            finally:
+                p.write_text(data, encoding="ascii")
+        self.assertEqual(audit(verify_mask=True), result)

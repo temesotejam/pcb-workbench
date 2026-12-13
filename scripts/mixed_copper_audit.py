@@ -14,6 +14,7 @@ import sys
 from .inner_copper_audit import edge, parse_inner
 from .probe_copper_plot import audit_plot_files, audit_fabrication_plot_files
 from .outline_audit import audit_outline_bounds
+from .solder_mask_audit import parse_mask_openings
 
 LAYERS = {"top": "F.Cu", "bottom": "B.Cu"}
 GRID = Decimal("0.000001")
@@ -132,13 +133,29 @@ def audit_mixed_paste(pads, gerber):
             "stencilQualified": False, "orderReady": False}
 
 
-def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False):
+def audit_mixed_mask(pads, through, gerber, *, side):
+    """Nominal zero-margin apertures with tented through vias on both sides."""
+    strokes, flashes = parse_mask_openings(gerber, side=side)
+    if strokes or flashes != pads + through:
+        raise ValueError("Mixed solder mask opening geometry mismatch: " + side)
+    return {"side": side, "smdPadOpenings": sum(pads.values()),
+            "platedPadOpenings": sum(through.values()), "viaOpenings": 0,
+            "viaPolicy": "tented", "maskExpansionMm": 0,
+            "maskQualified": False, "orderReady": False}
+
+
+def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, verify_mask=False):
+    if type(verify_mask) is not bool or (verify_mask and verify_paste is not True):
+        raise ValueError("Mixed mask verification requires explicit paste verification")
     if type(verify_paste) is not bool or (verify_paste and board is _NO_BOARD):
         raise ValueError("Mixed paste verification requires explicit board dimensions")
     if any(not p.is_file() or p.is_symlink() or not 0 < p.stat().st_size <= 32*1024*1024 for p in paths):
         raise ValueError("Invalid mixed plot file")
     if verify_paste:
-        inventory = audit_fabrication_plot_files(paths, ["F.Cu", "B.Cu", "Edge.Cuts", "F.Paste"])
+        profile = ["F.Cu", "B.Cu", "Edge.Cuts", "F.Paste"]
+        if verify_mask:
+            profile += ["F.Mask", "B.Mask"]
+        inventory = audit_fabrication_plot_files(paths, profile)
         layers = {"top": inventory["F.Cu"], "bottom": inventory["B.Cu"],
                   "outline": inventory["Edge.Cuts"], "topPaste": inventory["F.Paste"]}
     else:
@@ -168,6 +185,14 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False):
         report["frontPasteGeometry"] = {
             **paste, **audit_mixed_paste(pads["top"], by_name[paste["file"]].read_text(encoding="ascii"))}
         report["scope"] = "mixed model nominal copper, rectangular outline and zero-margin front paste geometry only"
+    if verify_mask:
+        report["maskGeometry"] = {}
+        for side, layer, tag in (("top", "F.Mask", "Top"), ("bottom", "B.Mask", "Bot")):
+            item = inventory[layer]
+            report["maskGeometry"][layer] = {
+                **item, **audit_mixed_mask(pads[side], through,
+                    by_name[item["file"]].read_text(encoding="ascii"), side=tag)}
+        report["scope"] = "mixed model nominal copper, rectangular outline, zero-margin front paste and tented mask geometry only"
     return report
 
 
@@ -181,13 +206,17 @@ if __name__ == "__main__":
     paths = list(Path(sys.argv[1]).iterdir())
     # Preserve legacy preview-only CLI requests; explicit board envelope cannot
     # silently downgrade to an identity-only check.
-    if isinstance(request, dict) and set(request) in ({"board", "preview"}, {"board", "preview", "verifyPaste"}):
+    if isinstance(request, dict) and set(request) in ({"board", "preview"}, {"board", "preview", "verifyPaste"},
+                                                             {"board", "preview", "verifyPaste", "verifyMask"}):
         if not isinstance(request["board"], dict):
             raise ValueError("Missing mixed board dimensions")
         if "verifyPaste" in request and request["verifyPaste"] is not True:
             raise ValueError("Explicit mixed paste request must be true")
+        if "verifyMask" in request and request["verifyMask"] is not True:
+            raise ValueError("Explicit mixed mask request must be true")
         report = audit_mixed_copper(request["preview"], paths, board=request["board"],
-                                    verify_paste=request.get("verifyPaste", False))
+                                    verify_paste=request.get("verifyPaste", False),
+                                    verify_mask=request.get("verifyMask", False))
     else:
         report = audit_mixed_copper(request, paths)
     print(json.dumps(report))

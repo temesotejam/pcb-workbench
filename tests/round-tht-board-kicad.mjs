@@ -172,10 +172,10 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
     try{assert.throws(()=>audit(expected));}finally{writeFileSync(drillPath,original);}
     assert.deepEqual(audit(expected),checked);
     // Compare real plotted copper directly with the independently projected model.
-    run(["pcb","export","gerbers","--layers","F.Cu,B.Cu,Edge.Cuts,F.Paste","-o",plot+"/","reference.kicad_pcb"]);
+    run(["pcb","export","gerbers","--layers","F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask","-o",plot+"/","reference.kicad_pcb"]);
     const root=fileURLToPath(new URL("../",import.meta.url));
     const copper=(preview,board=saved.project.board)=>JSON.parse(execFileSync("python3",["-m","scripts.mixed_copper_audit",plot],
-      {cwd:root,input:JSON.stringify({preview,board,verifyPaste:true}),encoding:"utf8",timeout:15000,stdio:["pipe","pipe","pipe"]}));
+      {cwd:root,input:JSON.stringify({preview,board,verifyPaste:true,verifyMask:true}),encoding:"utf8",timeout:15000,stdio:["pipe","pipe","pipe"]}));
     const copperReport=copper(report.preview);
     for(const [side,layer] of [["top","F.Cu"],["bottom","B.Cu"]]){
       const layerReport=copperReport.layers[layer];
@@ -234,6 +234,30 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
     }
     rmSync(pastePath);
     try{assert.throws(()=>copper(report.preview));}finally{writeFileSync(pastePath,pastePlot);}
+    for(const [layer,side,smd] of [["F.Mask","Top",2],["B.Mask","Bot",0]]){
+      const mask=copperReport.maskGeometry[layer];
+      assert.equal(mask.side,side);
+      assert.equal(mask.smdPadOpenings,smd);
+      assert.equal(mask.platedPadOpenings,count);
+      assert.equal(mask.viaOpenings,0);
+      assert.equal(mask.viaPolicy,"tented");
+      assert.equal(mask.maskExpansionMm,0);
+      assert.equal(mask.maskQualified,false);
+      assert.equal(mask.orderReady,false);
+      const path=join(plot,mask.file),raw=readFileSync(path,"ascii");
+      for(const corrupt of [
+        raw.replace("FilePolarity,Negative","FilePolarity,Positive"),
+        raw.replace(/(^X-?\d+Y-?\d+D03\*)\r?\n/m,""),
+        raw.replace(/X(-?\d+)(Y-?\d+D03\*)/,(_,x,tail)=>"X"+(Number(x)+10000)+tail),
+        raw.replace("Soldermask,"+side,"Soldermask,"+(side==="Top"?"Bot":"Top"))
+      ]){
+        assert.notEqual(corrupt,raw);
+        writeFileSync(path,corrupt);
+        try{assert.throws(()=>copper(report.preview));}finally{writeFileSync(path,raw);}
+      }
+      rmSync(path);
+      try{assert.throws(()=>copper(report.preview));}finally{writeFileSync(path,raw);}
+    }
     assert.deepEqual(copper(report.preview),copperReport);
     console.log(JSON.stringify({persistentMixedCoupon:code,actualMixedDrillParity:checked,actualMixedCopperParity:copperReport,findings:drc.violations.length,unconnected:0,orderReady:false}));
   }finally{rmSync(dir,{recursive:true,force:true});}

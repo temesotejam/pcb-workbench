@@ -13,20 +13,10 @@ from .inner_copper_audit import expected_copper, parse_inner
 from .top_copper_audit import expected_top, expected_smd_pads
 
 
-def audit_mask(board, gerber, *, side, via_policy, detached_outer=False):
-    if side not in ("Top", "Bot") or via_policy not in ("tented", "open"):
-        raise ValueError("Explicit mask side and via policy required")
-    setups = [line.strip() for line in board.splitlines()
-              if line.strip().startswith("(setup")]
-    if setups != ["(setup (pad_to_mask_clearance 0))"] or re.search(
-            r"\((?:solder_mask_margin|solder_mask_min_width|pad_to_mask_clearance|"
-            r"mask_margin|tenting|tenting_front|tenting_back|solder_mask_expansion)\b",
-            board.replace("(setup (pad_to_mask_clearance 0))", "", 1)):
-        raise ValueError("Unsupported solder mask setup or override")
-    for line in map(str.strip, board.splitlines()):
-        if line.startswith(("(gr_", "(fp_")) and any(
-                layer in line for layer in ('"F.Mask"', '"B.Mask"')):
-            raise ValueError("Unsupported mask graphic")
+def parse_mask_openings(gerber, *, side):
+    """Parse negative X2 solder-mask artwork as positive aperture openings."""
+    if side not in ("Top", "Bot"):
+        raise ValueError("Unsupported solder mask side")
     # X2 FilePolarity describes material, not image polarity: dark flashes
     # in a negative soldermask image represent openings. Validate the exact
     # metadata before adapting it for the positive-image geometry parser.
@@ -44,6 +34,24 @@ def audit_mask(board, gerber, *, side, via_policy, detached_outer=False):
             raise ValueError("Late solder mask metadata")
         if attr == "FilePolarity":
             lines[matches[0]] = lines[matches[0]].replace("Negative", "Positive")
+    return parse_inner("\n".join(lines), allow_rect=True,
+                                   allow_roundrect=True, allow_oval=True)
+
+
+def audit_mask(board, gerber, *, side, via_policy, detached_outer=False):
+    if side not in ("Top", "Bot") or via_policy not in ("tented", "open"):
+        raise ValueError("Explicit mask side and via policy required")
+    setups = [line.strip() for line in board.splitlines()
+              if line.strip().startswith("(setup")]
+    if setups != ["(setup (pad_to_mask_clearance 0))"] or re.search(
+            r"\((?:solder_mask_margin|solder_mask_min_width|pad_to_mask_clearance|"
+            r"mask_margin|tenting|tenting_front|tenting_back|solder_mask_expansion)\b",
+            board.replace("(setup (pad_to_mask_clearance 0))", "", 1)):
+        raise ValueError("Unsupported solder mask setup or override")
+    for line in map(str.strip, board.splitlines()):
+        if line.startswith(("(gr_", "(fp_")) and any(
+                layer in line for layer in ('"F.Mask"', '"B.Mask"')):
+            raise ValueError("Unsupported mask graphic")
     if detached_outer:
         by_layer = expected_smd_pads(board, detached_outer=True)
         if not any(by_layer.values()):
@@ -56,8 +64,7 @@ def audit_mask(board, gerber, *, side, via_policy, detached_outer=False):
             raise ValueError("No supported top SMD pads")
         expected_pads = pads if side == "Top" else Counter()
     expected_vias = vias if via_policy == "open" else Counter()
-    strokes, flashes = parse_inner("\n".join(lines), allow_rect=True,
-                                   allow_roundrect=True, allow_oval=True)
+    strokes, flashes = parse_mask_openings(gerber, side=side)
     if strokes or flashes != expected_pads + expected_vias:
         raise ValueError("Solder mask opening geometry mismatch: " + side)
     return {"side": side, "padOpenings": sum(expected_pads.values()),
