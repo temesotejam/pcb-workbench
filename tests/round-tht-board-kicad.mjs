@@ -122,3 +122,55 @@ for(const mutate of [
 const bad=clone(mixed);bad.routes[0].layer="bottom";
 assert.throws(()=>buildRoundThtReviewBoard(bad),/bottom routing/);
 console.log("Detached round THT board geometry regressions passed");
+
+
+// Schema-3 browser-document path, not a detached geometry-only fixture.
+import {enableIndependentRegisteredDraftBatch,resolveWorkspace,workspaceDocument,workspaceEditingFootprints} from "../site/draft-workspace.js";
+import {startPersistentMixedReviewDocument,editPersistentMixedReviewDocument,openPersistentMixedReviewDocument} from "../site/round-tht-migration.js";
+for(const [code,points,count] of [["C158012",[0],2],["C144395",[-2,1,4],4]]){
+  const ordinary=(ref,lcsc,x,y)=>({ref,lcsc,pcb:{x,y,rotation:0},schematic:{x,y,rotation:0}});
+  const p={schemaVersion:1,name:"Persistent mixed drill coupon "+code,board:{width:30,height:25},
+    components:[ordinary("J1",code,-8,0),ordinary("R1",passive.lcsc,8,0)],
+    nets:[{name:"SIGNAL",pins:[pin("J1","1"),pin("R1","1")]}]};
+  const evidence=enableIndependentRegisteredDraftBatch(catalog,p,[],[passive]);
+  const active=resolveWorkspace(catalog,workspaceDocument(p,evidence));
+  const initial=startPersistentMixedReviewDocument(catalog,active.project,active.catalog,workspaceEditingFootprints(null,active.evidence),evidence);
+  const edited=editPersistentMixedReviewDocument(catalog,initial.document,{type:"add-route",from:pin("J1","1"),to:pin("R1","1"),layer:"bottom",width:.3,
+    waypoints:points.map(x=>({x,y:0,via:{diameter:.8,drill:.4}}))});
+  const {report}=openPersistentMixedReviewDocument(catalog,JSON.parse(JSON.stringify(edited.document)));
+  assert.equal(report.expectedDrills.length,count);
+  assert.equal(report.expectedVias.length,points.length);
+  assert.deepEqual(report.expectedVias.map(v=>v.x),points);
+  assert.equal(report.preview.ratlines.length,0);
+  assert.equal(report.orderReady,false);
+  if(process.argv.includes("--geometry-only"))continue;
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-mixed-drills-"));
+  try{
+    writeFileSync(join(dir,"reference.kicad_pcb"),report.board);
+    writeFileSync(join(dir,"reference.kicad_dru"),referenceReviewRules);
+    const run=args=>execFileSync("kicad-cli",args,{cwd:dir,timeout:60000,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
+    run(["pcb","drc","--severity-all","--format","json","-o","drc.json","reference.kicad_pcb"]);
+    const drc=JSON.parse(readFileSync(join(dir,"drc.json"),"utf8"));
+    assert.equal(drc.unconnected_items.length,0);
+    assert.deepEqual(drc.violations.filter(v=>v.severity==="error"||physical.has(v.type)),[]);
+    const plot=join(dir,"plots");mkdirSync(plot);
+    run(["pcb","export","drill","--format","excellon","--drill-origin","absolute","--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"]);
+    const script=fileURLToPath(new URL("../scripts/verify_round_tht_drills.py",import.meta.url));
+    const expected={components:report.expectedDrills,vias:report.expectedVias};
+    const audit=e=>JSON.parse(execFileSync("python3",[script,plot],{input:JSON.stringify(e),encoding:"utf8",timeout:15000,stdio:["pipe","pipe","pipe"]}));
+    const checked=audit(expected);
+    assert.equal(checked.platedComponentHoles,count);
+    assert.equal(checked.platedViaHoles,points.length);
+    assert.equal(checked.orderReady,false);
+    assert.equal(checked.platingQualified,false);
+    const altered=JSON.parse(JSON.stringify(expected));altered.vias[0].x+=.01;
+    assert.throws(()=>audit(altered));
+    const drillPath=join(plot,checked.file),original=readFileSync(drillPath,"ascii");
+    const changed=original.replace("Plated,PTH,ViaDrill","Plated,PTH,ComponentDrill");
+    assert.notEqual(changed,original);
+    writeFileSync(drillPath,changed);
+    try{assert.throws(()=>audit(expected));}finally{writeFileSync(drillPath,original);}
+    assert.deepEqual(audit(expected),checked);
+    console.log(JSON.stringify({persistentMixedCoupon:code,actualMixedDrillParity:checked,findings:drc.violations.length,unconnected:0,orderReady:false}));
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
