@@ -283,3 +283,46 @@ test("persistent mixed review document reopens with frozen evidence and transact
  const doc=startPersistentMixedReviewDocument(realCatalog,p,realCatalog,null,[]).document;
  assert.deepEqual(openPersistentMixedReviewDocument(realCatalog,clone(doc)).document,doc);
 });
+
+test("mixed document component transactions keep logical and physical state together",()=>{
+ for(const code of ["C158012","C144395"]){
+   const p={schemaVersion:1,name:"mixed component edit",board:{width:40,height:30},
+     components:[c("Q1",mosReference.lcsc,-7,-5),c("J1",code,-7,5),c("J2",code,7,5,180)],
+     nets:[{name:"N1",pins:[pin("J1","1"),pin("J2","1")],schematicLabels:[pin("J1","1")]}]};
+   const ev=enableIndependentRegisteredDraftBatch(realCatalog,p,[],[mosReference]);
+   const active=resolveWorkspace(realCatalog,workspaceDocument(p,ev)),fp=workspaceEditingFootprints(null,active.evidence);
+   const initial=startPersistentMixedReviewDocument(realCatalog,active.project,active.catalog,fp,ev);
+   const edit=(v,e)=>editPersistentMixedReviewDocument(realCatalog,v.document,e);
+   const routed=edit(initial,{type:"add-route",from:pin("J1","1"),to:pin("J2","1"),layer:"bottom",width:.3});
+   const before=JSON.stringify(routed);
+   const add=edit(routed,{type:"add-component",lcsc:code,x:0,y:-8,rotation:90});
+   assert.equal(add.document.project.components.at(-1).ref,"J3");
+   assert.equal(add.report.expectedDrills.length,code==="C158012"?6:12);
+   const place=edit(add,{type:"place",view:"pcb",ref:"J3",x:2,y:-7,rotation:180});
+   assert.deepEqual(place.document.project.components.at(-1).pcb,{x:2,y:-7,rotation:180});
+   const schematic=edit(place,{type:"place",view:"schematic",ref:"J1",x:12,y:4,rotation:90});
+   assert.deepEqual(schematic.document.project.components.find(c=>c.ref==="J1").schematic,{x:12,y:4,rotation:90});
+   assert.deepEqual(schematic.document.project.routes,routed.document.project.routes);
+   assert.deepEqual(schematic.document.project.nets,p.nets);
+   assert.equal(schematic.report.board,place.report.board);
+   assert.deepEqual(openPersistentMixedReviewDocument(realCatalog,clone(schematic.document)),schematic);
+   const removed=edit(schematic,{type:"remove-component",ref:"J3"});
+   assert.equal(removed.report.expectedDrills.length,routed.report.expectedDrills.length);
+   assert.deepEqual(removed.document.project.routes,routed.document.project.routes);
+   const smdAdd=edit(removed,{type:"add-component",lcsc:mosReference.lcsc,x:7,y:-5,rotation:180});
+   assert.equal(smdAdd.document.project.components.at(-1).ref,"Q2");
+   assert.deepEqual(edit(smdAdd,{type:"remove-component",ref:"Q2"}),removed);
+   assert.equal(smdAdd.report.orderReady,false);
+   for(const bad of [
+      {type:"place",view:"pcb",ref:"J1",x:0,y:0,rotation:90},
+      {type:"remove-component",ref:"J1"},
+      {type:"remove-component",ref:"missing"},
+      {type:"add-component",lcsc:"C17414",x:0,y:0,rotation:0},
+      {type:"add-component",lcsc:code,x:99,y:0,rotation:0},
+      {type:"add-component",lcsc:code,x:0,y:0,rotation:45},
+      {type:"place",view:"pcb",ref:"Q1",x:99,y:0,rotation:0},
+      {type:"place",view:"pcb",ref:"Q1",x:0,y:0,rotation:0,side:"bottom"}
+   ])assert.throws(()=>edit(routed,bad));
+   assert.equal(JSON.stringify(routed),before);
+ }
+});
