@@ -600,8 +600,10 @@ $("live-part-form").onsubmit=async e=>{
    }
   }
  }catch(err){message.textContent="外部検索失敗: "+err.message+"。登録済み検索は引き続き使用できます。"}
- finally{submit.disabled=false}
-};
+ finally{submit.disabled=partsSubmit.disabled=false}
+}
+$("mixed-fabrication").onclick=()=>downloadMixedReview(false);
+$("mixed-parts-fabrication").onclick=()=>downloadMixedReview(true);
 $("review-import-form").onsubmit=async e=>{
   e.preventDefault();
   if(!catalog||!project)return;
@@ -1264,12 +1266,12 @@ $("mixed-board").onclick=()=>{
 };
 
 
-$("mixed-fabrication").onclick=async()=>{
-  const submit=$("mixed-fabrication"),message=$("mixed-fabrication-status");
-  if(submit.disabled)return;
+async function downloadMixedReview(partsReview){
+  const submit=$("mixed-fabrication"),partsSubmit=$("mixed-parts-fabrication"),message=$("mixed-fabrication-status");
+  if(submit.disabled||partsSubmit.disabled)return;
   const epoch=mixedEpoch,before=mixedReview,base=baseCatalog;
   const current=()=>epoch===mixedEpoch&&before===mixedReview&&base===baseCatalog;
-  submit.disabled=true;message.textContent="混在参考出力サービスを確認中…";
+  submit.disabled=partsSubmit.disabled=true;message.textContent="混在参考出力サービスを確認中…";
   try{
     if(!before||!base||!globalThis.crypto?.subtle)throw Error("有効な共通設計とHTTPSまたはlocalhostが必要です");
     const next=openPersistentMixedReviewDocument(base,before.document);
@@ -1278,15 +1280,15 @@ $("mixed-fabrication").onclick=async()=>{
     const source=new TextEncoder().encode(JSON.stringify(next.document));
     if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
     const sha=async v=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
-    const sourceHash=await sha(source),endpoint=new URL("/api/mixed-review-fabrication",location.origin);
+    const sourceHash=await sha(source),endpoint=new URL(partsReview?"/api/mixed-review-parts":"/api/mixed-review-fabrication",location.origin);
     if(!current())return;
     const probe=await fetch(endpoint,{cache:"no-store",redirect:"error"});
     if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("参考出力サービス未接続（GitHub Pages単体では利用不可）");
     const info=await probe.json();
-    if(info.service!=="pcbwb-mixed-review-fabrication-v1"||info.orderReady!==false||info.independentDrc!==true||
-       info.gerberLayers!==6||info.assemblyVerified!==false)throw Error("未対応の参考出力サービス");
+    if(info.service!==(partsReview?"pcbwb-mixed-review-parts-v1":"pcbwb-mixed-review-fabrication-v1")||info.orderReady!==false||info.independentDrc!==true||
+       info.gerberLayers!==6||info.assemblyVerified!==false||(partsReview&&(info.partsReview!==true||info.manifestFiles!==14)))throw Error("未対応の参考出力サービス");
     if(!current())return;
-    message.textContent="独立DRC・主要6 Gerber・ドリル照合中…";
+    message.textContent="独立DRC・主要6 Gerber・ドリル"+(partsReview?"・部品配置基準点":"")+"照合中…";
     const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
     if(!current()){await response.body?.cancel();return;}
     const max=32*1024*1024,declared=response.headers.get("Content-Length");
@@ -1313,11 +1315,11 @@ $("mixed-fabrication").onclick=async()=>{
        size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||
        response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("参考ZIPの送信内容照合に失敗しました");
     if(!current())return;
-    const summary=await (await import("./browser-independent-review-project.js")).hostedMixedReviewSummary(bytes,source);
+    const summary=await (await import("./browser-independent-review-project.js")).hostedMixedReviewSummary(bytes,source,partsReview);
     if(!current())return;
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=el("a",null,document.body);
-    a.href=url;a.download="PCBWB-MIXED-REVIEW-DO-NOT-ORDER.zip";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    message.textContent="独立照合済み参考ZIP取得（発注不可） · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · 部品穴 "+summary.componentHoles+" / ビア穴 "+summary.viaHoles+" · シルク・BOM/CPL未対応";
+    a.href=url;a.download=partsReview?"PCBWB-MIXED-PARTS-REVIEW-DO-NOT-ORDER.zip":"PCBWB-MIXED-REVIEW-DO-NOT-ORDER.zip";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    message.textContent="独立照合済み参考ZIP取得（発注不可） · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · 部品穴 "+summary.componentHoles+" / ビア穴 "+summary.viaHoles+(partsReview?" · 参考部品 "+summary.partsCount+" 件（実装中心・実装角未検証）":"")+" · シルク・実発注用BOM/CPL未対応";
   }catch(e){if(current())message.textContent="取得不可: "+e.message}
   finally{if(!current())message.textContent="設計変更のため以前の出力結果を破棄しました";submit.disabled=false}
 };
