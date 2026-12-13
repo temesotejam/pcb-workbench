@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -20,6 +21,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 API = "/api/manufacture"
+MIXED_API = "/api/mixed-review-fabrication"
+MIXED_FILENAME = "PCBWB-MIXED-REVIEW-DO-NOT-ORDER.zip"
+MIXED_INFO = b'{"service":"pcbwb-mixed-review-fabrication-v1","orderReady":false,"independentDrc":true,"gerberLayers":6,"assemblyVerified":false}'
 REFERENCE_API = "/api/reference-drc"
 PLOT_API = "/api/reference-plots"
 INDEPENDENT_PROJECT_API = "/api/independent-review-project"
@@ -1423,6 +1427,102 @@ def detached_zoned_bundle(source, combined, catalog, pads, assembly):
     return output.getvalue()
 
 
+def mixed_review_input(source):
+    """Accept the persistent mixed document, never a client-selected path."""
+    try:
+        doc = json.loads(source)
+        if (not isinstance(doc, dict) or set(doc) != {"format", "version", "project", "evidence"}
+                or doc["format"] != "pcbwb-persistent-mixed-review"
+                or type(doc["version"]) is not int or doc["version"] != 1
+                or not isinstance(doc["project"], dict)
+                or type(doc["project"].get("schemaVersion")) is not int
+                or doc["project"]["schemaVersion"] != 3
+                or not isinstance(doc["evidence"], list)):
+            raise ValueError()
+        return doc
+    except (ValueError, UnicodeError, RecursionError):
+        raise Rejected("Invalid persistent mixed review document")
+
+
+def mixed_review_bundle(output, source):
+    """Recheck exact fresh output inventory, hashes and review-only flags before delivery."""
+    def take(path):
+        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_REPORT:
+            raise Rejected("Invalid mixed review output file")
+        return path.read_bytes()
+
+    fixed = {"design.json", "reference.kicad_pcb", "reference.kicad_dru", "drc.json"}
+    if output.is_symlink() or not output.is_dir() or {p.name for p in output.iterdir()} != fixed | {"plots", "review-manifest.json"}:
+        raise Rejected("Unexpected mixed review inventory")
+    raw = take(output / "review-manifest.json")
+    manifest = json.loads(raw)
+    if (not isinstance(manifest, dict) or manifest.get("format") != "pcbwb-mixed-fabrication-review"
+            or type(manifest.get("version")) is not int or manifest["version"] != 1
+            or manifest.get("status") != "review-only"
+            or any(manifest.get(k) is not False for k in ("orderReady", "manufacturingQualified"))
+            or not isinstance(manifest.get("files"), dict)):
+        raise Rejected("Invalid mixed review manifest")
+    files = manifest["files"]
+    names = set(files) - fixed
+    if (not fixed <= set(files) or len(names) != 7
+            or any(not re.fullmatch(r"plots/reference[\w.-]*", n, re.ASCII) for n in names)):
+        raise Rejected("Invalid mixed review plot names")
+    plots = output / "plots"
+    if plots.is_symlink() or not plots.is_dir() or {p.name for p in plots.iterdir()} != {Path(n).name for n in names}:
+        raise Rejected("Unexpected mixed review plots")
+    gerber, drill = manifest.get("gerber"), manifest.get("drill")
+    try:
+        if set(gerber["layers"]) != {"F.Cu", "B.Cu"} or set(gerber["maskGeometry"]) != {"F.Mask", "B.Mask"}:
+            raise ValueError()
+        identities = [drill["file"], gerber["outlineIdentity"]["file"], gerber["frontPasteGeometry"]["file"],
+                      *[v["file"] for v in gerber["layers"].values()],
+                      *[v["file"] for v in gerber["maskGeometry"].values()]]
+        if len(set(identities)) != 7 or {"plots/" + n for n in identities} != names:
+            raise ValueError()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise Rejected("Mixed review layer identity mismatch")
+    payload = {"review-manifest.json": raw, "submitted-design.json": source}
+    total = len(raw) + len(source)
+    for name, record in files.items():
+        data = take(output / name)
+        total += len(data)
+        if (total > MAX_RESULT or not isinstance(record, dict)
+                or type(record.get("bytes")) is not int or record["bytes"] != len(data)
+                or record.get("sha256") != hashlib.sha256(data).hexdigest()):
+            raise Rejected("Mixed review file hash or size mismatch")
+        payload[name] = data
+    if json.loads(payload["design.json"]) != mixed_review_input(source):
+        raise Rejected("Mixed review source mismatch")
+    report = json.loads(payload["drc.json"])
+    drc = manifest.get("drc")
+    if (not isinstance(report, dict) or not isinstance(report.get("violations"), list)
+            or report.get("unconnected_items") != [] or not isinstance(drc, dict)
+            or drc != {"findings": len(report["violations"]), "errors": 0, "unconnected": 0}
+            or any(not isinstance(v, dict) or v.get("severity") != "warning" for v in report["violations"])):
+        raise Rejected("Mixed review DRC mismatch")
+    payload["DO_NOT_ORDER.txt"] = b"REVIEW ONLY. No manufacturing or assembly qualification. No BOM/CPL or silkscreen.\n"
+    result = io.BytesIO()
+    with zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in sorted(payload.items()):
+            archive.writestr(name, data)
+    if result.tell() > MAX_RESULT:
+        raise Rejected("Mixed review ZIP exceeds size limit")
+    return result.getvalue()
+
+
+def mixed_review_fabrication(source):
+    mixed_review_input(source)
+    with tempfile.TemporaryDirectory(prefix="pcbwb-mixed-hosted-") as directory:
+        work = Path(directory)
+        input_path, output = work / "submitted.json", work / "review"
+        input_path.write_bytes(source)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+        env["QT_QPA_PLATFORM"] = "offscreen"
+        if run_stage(["node", str(ROOT / "scripts/mixed-review-export.mjs"), str(input_path), str(output)], work, env):
+            raise Rejected("Mixed review fabrication failed (unsupported, unrouted or invalid geometry)")
+        return mixed_review_bundle(output, source)
+
+
 def hosted_password(origin, port, password):
     """Fail closed for external origins; TLS terminates at a trusted proxy."""
     if password is not None and (len(password) < 32 or len(password) > 256
@@ -1445,7 +1545,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  independent_combined_runner=independent_review_combined,
                  independent_copper_runner=independent_review_copper_outline,
                  independent_silk_runner=independent_review_silkscreen,
-                 independent_correction_runner=independent_assembly_correction):
+                 independent_correction_runner=independent_assembly_correction,
+                 mixed_runner=mixed_review_fabrication):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -1501,6 +1602,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return
             if self.path == API:
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
+            if self.path == MIXED_API:
+                return self.reply(200, MIXED_INFO)
             if self.path == REFERENCE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
             if self.path == INDEPENDENT_PROJECT_API:
@@ -1542,6 +1645,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return
             if self.path == API:
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
+            if self.path == MIXED_API:
+                return self.reply(200, MIXED_INFO)
             if self.path == REFERENCE_API:
                 return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
             if self.path == INDEPENDENT_PROJECT_API:
@@ -1581,7 +1686,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
+            if self.path not in (API, MIXED_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -1600,7 +1705,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
+                    result = {API: runner, MIXED_API: mixed_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
@@ -1609,6 +1714,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
             if self.path in (REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
                 return self.reply(200, result)
+            if self.path == MIXED_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=MIXED_FILENAME)
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=NATIVE_PLOT_FILENAME)
             if self.path == DETACHED_PLOT_API:
