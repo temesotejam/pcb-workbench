@@ -217,7 +217,13 @@ def run():
             schematic = tht_page.locator("#mixed-schematic")
             expect(schematic.locator("[data-ref]")).to_have_count(2)
             expect(schematic.locator("[data-pin]")).to_have_count(6)
+            # Ordinary two-click connection has logical membership but no explicit
+            # drawing. Materialize that existing net in schema 3 before creating another.
+            expect(schematic.locator("[data-schematic-wire]")).to_have_count(0)
+            schematic.locator('[data-ref="J1"] [data-pin="1"]').click()
+            schematic.locator('[data-ref="J2"] [data-pin="4"]').click()
             expect(schematic.locator("[data-schematic-wire]")).to_have_count(1)
+            expect(tht_page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
             schematic.locator('[data-ref="J2"]').focus()
             schematic.locator('[data-ref="J2"]').press("ArrowRight")
             schematic.locator('[data-ref="J1"] [data-pin="2"]').click()
