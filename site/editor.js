@@ -1294,7 +1294,14 @@ $("mixed-fabrication").onclick=async()=>{
     if(!response.body)throw Error("レスポンスがありません");
     const reader=response.body.getReader(),chunks=[];let size=0;
     try{
-      for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Error("レスポンスが大きすぎます")}chunks.push(value)}
+      for(;;){
+        const {done,value}=await reader.read();
+        if(!current()){if(!done)await reader.cancel();return;}
+        if(done)break;
+        size+=value.byteLength;
+        if(size>max){await reader.cancel();throw Error("レスポンスが大きすぎます")}
+        chunks.push(value);
+      }
     }finally{reader.releaseLock()}
     const bytes=new Uint8Array(size);let offset=0;
     for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
@@ -1305,6 +1312,7 @@ $("mixed-fabrication").onclick=async()=>{
     if(!response.headers.get("content-type")?.startsWith("application/zip")||response.headers.get("X-PCBWB-Source-SHA256")!==sourceHash||
        size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||
        response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("参考ZIPの送信内容照合に失敗しました");
+    if(!current())return;
     const summary=await (await import("./browser-independent-review-project.js")).hostedMixedReviewSummary(bytes,source);
     if(!current())return;
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=el("a",null,document.body);
