@@ -326,3 +326,54 @@ test("mixed document component transactions keep logical and physical state toge
    assert.equal(JSON.stringify(routed),before);
  }
 });
+
+
+test("mixed schematic edits create and detach electrical membership without changing existing copper",()=>{
+ for(const code of ["C158012","C144395"]){
+   const p={schemaVersion:1,name:"mixed logical edit",board:{width:40,height:30},
+     components:[c("Q1",mosReference.lcsc,-7,-5),c("J1",code,-7,5),c("J2",code,7,5,180)],
+     nets:[{name:"N1",pins:[pin("J1","1"),pin("J2","1")]}]};
+   const ev=enableIndependentRegisteredDraftBatch(realCatalog,p,[],[mosReference]);
+   const active=resolveWorkspace(realCatalog,workspaceDocument(p,ev)),fp=workspaceEditingFootprints(null,active.evidence);
+   const initial=startPersistentMixedReviewDocument(realCatalog,active.project,active.catalog,fp,ev);
+   const edit=(v,e)=>editPersistentMixedReviewDocument(realCatalog,v.document,e);
+   const routed=edit(initial,{type:"add-route",from:pin("J1","1"),to:pin("J2","1"),layer:"bottom",width:.3});
+   const before=JSON.stringify(routed);
+   const connected=edit(routed,{type:"connect-pins",from:pin("J1","2"),to:pin("Q1","1"),waypoints:[]});
+   const net=connected.document.project.nets.find(n=>n.name==="Net_1");
+   assert.deepEqual(net.pins,[pin("J1","2"),pin("Q1","1")]);
+   assert.deepEqual(net.schematicWires,[{id:"W1",from:pin("J1","2"),to:pin("Q1","1"),waypoints:[]}]);
+   assert.deepEqual(connected.document.project.routes,routed.document.project.routes);
+   assert.equal(connected.report.preview.ratlines.length,1);
+   const labelled=edit(connected,{type:"set-schematic-label",...pin("J2","2"),name:"Net_1"});
+   assert.deepEqual(labelled.document.project.nets[1].schematicLabels,[pin("J2","2")]);
+   assert.equal(labelled.report.preview.ratlines.length,2);
+   const unlabelled=edit(labelled,{type:"remove-schematic-label",...pin("J2","2")});
+   assert.equal(unlabelled.document.project.nets[1].schematicLabels,undefined);
+   assert.deepEqual(unlabelled.document.project.nets[1].pins,labelled.document.project.nets[1].pins);
+   const top=edit(unlabelled,{type:"add-route",from:pin("J1","2"),to:pin("Q1","1"),layer:"top",width:.3});
+   assert.equal(top.report.segments,routed.report.segments+1);
+   assert.deepEqual(openPersistentMixedReviewDocument(realCatalog,clone(top.document)),top);
+   const snapshot=JSON.stringify(top);
+   for(const bad of [
+     {type:"disconnect-schematic-pin",...pin("J1","1")},
+     {type:"disconnect-schematic-pin",...pin("Q1","1")},
+     {type:"connect-pins",from:pin("J1","1"),to:pin("Q1","1"),waypoints:[]},
+     {type:"connect-pins",from:pin("J1","2"),to:pin("Q1","1"),waypoints:[]},
+     {type:"connect-pins",from:pin("J1","2"),to:pin("Q1","9"),waypoints:[]},
+     {type:"set-schematic-label",...pin("J1","1"),name:"Net_1"},
+     {type:"disconnect-schematic-pin",...pin("Q1","3")},
+     {type:"disconnect-schematic-pin",...pin("J2","2"),force:true}
+   ])assert.throws(()=>edit(top,bad));
+   assert.equal(JSON.stringify(top),snapshot);
+   const remove=edit(top,{type:"remove-route",id:top.document.project.routes.at(-1).id});
+   const detached=edit(remove,{type:"disconnect-schematic-pin",...pin("Q1","1")});
+   assert.equal(detached.document.project.nets[1].schematicWires,undefined);
+   const last=edit(edit(detached,{type:"disconnect-schematic-pin",...pin("J1","2")}),{type:"disconnect-schematic-pin",...pin("J2","2")});
+   assert.deepEqual(last.document.project.nets,routed.document.project.nets);
+   assert.deepEqual(last.document.project.routes,routed.document.project.routes);
+   assert.equal(last.report.board,routed.report.board);
+   assert.equal(last.report.orderReady,false);
+   assert.equal(JSON.stringify(routed),before);
+ }
+});
