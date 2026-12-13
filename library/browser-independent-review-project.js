@@ -244,3 +244,57 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
     details:entries.slice(0,5).map(v=>({type:bounded(v.type),severity:bounded(v.severity),description:bounded(v.description),
       items:Array.isArray(v.items)?v.items.slice(0,4).map(i=>bounded(i?.description)).filter(Boolean):[]}))};
 }
+
+
+// Hosted mixed schema-3 ZIP: validate the complete bounded inventory before
+// download. This checks transport and report binding, not Gerber geometry in JS.
+export async function hostedMixedReviewSummary(bytes,source){
+  const max=32*1024*1024, individual=4*1024*1024;
+  const reject=()=>{throw Error("混在参考ZIPの内容照合に失敗しました")};
+  if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
+     !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
+  const fixed=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json"];
+  const extra=["review-manifest.json","submitted-design.json","DO_NOT_ORDER.txt"];
+  const seen=new Map();let total=0;
+  const files=unzipSync(bytes,{filter:entry=>{
+    const n=entry.name, size=entry.originalSize;
+    if(seen.has(n)||(!fixed.includes(n)&&!extra.includes(n)&&!/^plots\/reference[\w.-]*$/.test(n))||
+       !Number.isSafeInteger(size)||size<1||size>(n==="submitted-design.json"?2000000:individual))reject();
+    seen.set(n,size);total+=size;
+    if(total>max||seen.size>14)reject();
+    return true;
+  }});
+  if(seen.size!==14||Object.keys(files).length!==14||[...seen].some(([n,s])=>files[n]?.length!==s)||
+     [...fixed,...extra].some(n=>!seen.has(n)))reject();
+  const decoder=new TextDecoder("utf-8",{fatal:true});
+  const parse=n=>JSON.parse(decoder.decode(files[n]));
+  const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
+  const submitted=files["submitted-design.json"];
+  if(submitted.length!==source.length||submitted.some((b,i)=>b!==source[i]))reject();
+  // JSON object key ordering and whitespace are not part of the normalized document.
+  const stable=v=>v===null||typeof v!=="object"?JSON.stringify(v):
+    Array.isArray(v)?"["+v.map(stable).join(",")+"]":
+    "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+stable(v[k])).join(",")+"}";
+  if(stable(parse("design.json"))!==stable(JSON.parse(decoder.decode(source))))reject();
+  const m=parse("review-manifest.json"),record=m?.files;
+  if(m?.format!=="pcbwb-mixed-fabrication-review"||m.version!==1||m.status!=="review-only"||
+     m.orderReady!==false||m.manufacturingQualified!==false||
+     !record||typeof record!=="object"||Array.isArray(record)||
+     Object.keys(record).length!==11||[...seen.keys()].filter(n=>!extra.includes(n)).some(n=>!Object.hasOwn(record,n)))reject();
+  for(const [n,r] of Object.entries(record)){
+    if(!seen.has(n)||extra.includes(n)||r?.bytes!==files[n].length||r.sha256!==await sha(files[n]))reject();
+  }
+  const g=m.gerber,d=m.drill;
+  if(g?.outlineGeometryVerified!==true||g.orderReady!==false||d?.orderReady!==false||d.platingQualified!==false||
+     Object.keys(g.layers??{}).sort().join(",")!=="B.Cu,F.Cu"||
+     Object.keys(g.maskGeometry??{}).sort().join(",")!=="B.Mask,F.Mask")reject();
+  const audited=[g.outlineIdentity,g.frontPasteGeometry,...Object.values(g.layers),...Object.values(g.maskGeometry)];
+  const names=[d.file,...audited.map(v=>v?.file)];
+  if(new Set(names).size!==7||names.some(n=>typeof n!=="string"||!Object.hasOwn(record,"plots/"+n))||
+     audited.some(v=>v?.sha256!==record["plots/"+v?.file]?.sha256))reject();
+  const report=parse("drc.json"),drc=m.drc;
+  if(!Array.isArray(report?.violations)||!Array.isArray(report.unconnected_items)||report.unconnected_items.length||
+     report.violations.some(v=>v?.severity!=="warning")||drc?.errors!==0||drc.unconnected!==0||
+     drc.findings!==report.violations.length||!decoder.decode(files["DO_NOT_ORDER.txt"]).includes("REVIEW ONLY"))reject();
+  return {findings:drc.findings,files:11};
+}
