@@ -2,7 +2,7 @@
 import json
 import sys
 from pathlib import Path
-from drill_audit import audit_component_drills
+from drill_audit import audit_component_drills, audit_mixed_drills
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
@@ -13,4 +13,9 @@ if __name__ == "__main__":
     data = sys.stdin.read(4 * 1024 * 1024 + 1)
     if len(data) > 4 * 1024 * 1024:
         raise ValueError("Too many drill expectations")
-    print(json.dumps(audit_component_drills(list(root.iterdir()), json.loads(data))))
+    expected = json.loads(data)
+    if isinstance(expected, dict) and set(expected) == {"components", "vias"}:
+        report = audit_mixed_drills(list(root.iterdir()), expected["components"], expected["vias"])
+    else:
+        report = audit_component_drills(list(root.iterdir()), expected)
+    print(json.dumps(report))

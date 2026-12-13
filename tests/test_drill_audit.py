@@ -1,7 +1,7 @@
 import pathlib
 import tempfile
 import unittest
-from scripts.drill_audit import audit_manual_via_drills, audit_component_drills
+from scripts.drill_audit import audit_manual_via_drills, audit_component_drills, audit_mixed_drills
 
 HEADER = """M48
 ; FORMAT={-:-/ absolute / metric / decimal}
@@ -118,3 +118,48 @@ class ComponentDrillAuditTest(unittest.TestCase):
                          component.replace("X98.0Y-98.0\n", "X98.0Y-98.0\n"*2)]:
             with self.subTest(modified=modified), self.assertRaises(ValueError):
                 self.audit(modified, expected)
+
+
+class MixedDrillAuditTest(unittest.TestCase):
+    # Deliberately identical diameters: tool classification, not size, distinguishes holes.
+    component = {"ref": "J1", "pin": "1", "x": -2, "y": 2, "drill": .35}
+    via = {"net": "N1", "x": -2, "y": -2, "drill": .35, "diameter": .7}
+    plot = (HEADER + VIA.replace("ViaDrill", "ComponentDrill") + "T1C0.350\n"
+            + VIA + "T2C0.350\n%\nG90\nG05\nT1\nX98.0Y-98.0\nT2\nX98.0Y-102.0\nM30\n")
+
+    def audit(self, plot, components=None, vias=None):
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "board.drl"
+            path.write_text(plot)
+            return audit_mixed_drills([path], [self.component] if components is None else components,
+                                      [self.via] if vias is None else vias)
+
+    def test_classified_equal_diameters(self):
+        result = self.audit(self.plot)
+        self.assertEqual((result["platedComponentHoles"], result["platedViaHoles"]), (1, 1))
+        self.assertFalse(result["orderReady"])
+        self.assertFalse(result["platingQualified"])
+
+    def test_reject_misclassified_and_corrupt_hits(self):
+        for modified in (
+            self.plot.replace("ComponentDrill", "ViaDrill"),
+            self.plot.replace("Plated,PTH,ViaDrill", "NonPlated,NPTH,ViaDrill"),
+            self.plot.replace("T2C0.350", "T2C0.351"),
+            self.plot.replace("Y-102.0", "Y-102.001"),
+            self.plot.replace("X98.0Y-102.0\n", ""),
+            self.plot.replace("X98.0Y-102.0\n", "X98.0Y-102.0\n"*2),
+            self.plot.replace("G90", "G91"),
+        ):
+            with self.subTest(modified=modified), self.assertRaises(ValueError):
+                self.audit(modified)
+
+    def test_reject_bad_expectations(self):
+        for components, vias in (
+            ([], [self.via]), ([self.component], []),
+            ([self.component, self.component], [self.via]),
+            ([self.component], [dict(self.via, y=2)]),
+            ([self.component], [dict(self.via, diameter=.3)]),
+            ([self.component], [dict(self.via, x=float("nan"))]),
+        ):
+            with self.subTest(components=components, vias=vias), self.assertRaises(ValueError):
+                self.audit(self.plot, components, vias)
