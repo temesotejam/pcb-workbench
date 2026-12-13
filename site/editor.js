@@ -600,10 +600,8 @@ $("live-part-form").onsubmit=async e=>{
    }
   }
  }catch(err){message.textContent="外部検索失敗: "+err.message+"。登録済み検索は引き続き使用できます。"}
- finally{submit.disabled=partsSubmit.disabled=false}
-}
-$("mixed-fabrication").onclick=()=>downloadMixedReview(false);
-$("mixed-parts-fabrication").onclick=()=>downloadMixedReview(true);
+ finally{submit.disabled=false}
+};
 $("review-import-form").onsubmit=async e=>{
   e.preventDefault();
   if(!catalog||!project)return;
@@ -1321,8 +1319,10 @@ async function downloadMixedReview(partsReview){
     a.href=url;a.download=partsReview?"PCBWB-MIXED-PARTS-REVIEW-DO-NOT-ORDER.zip":"PCBWB-MIXED-REVIEW-DO-NOT-ORDER.zip";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     message.textContent="独立照合済み参考ZIP取得（発注不可） · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · 部品穴 "+summary.componentHoles+" / ビア穴 "+summary.viaHoles+(partsReview?" · 参考部品 "+summary.partsCount+" 件（実装中心・実装角未検証）":"")+" · シルク・実発注用BOM/CPL未対応";
   }catch(e){if(current())message.textContent="取得不可: "+e.message}
-  finally{if(!current())message.textContent="設計変更のため以前の出力結果を破棄しました";submit.disabled=false}
-};
+  finally{if(!current())message.textContent="設計変更のため以前の出力結果を破棄しました";submit.disabled=partsSubmit.disabled=false}
+}
+$("mixed-fabrication").onclick=()=>downloadMixedReview(false);
+$("mixed-parts-fabrication").onclick=()=>downloadMixedReview(true);
 
 let fourLayerDraft=null,fourLayerEpoch=0;
 const fourLayerOutputIds=["four-layer-map-export","four-layer-bundle-export","four-layer-board-export","four-layer-rules-export"];
