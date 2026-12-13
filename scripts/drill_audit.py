@@ -25,7 +25,7 @@ def _parse_round_drills(text, *, copper_layers, tool_kind):
         raise ValueError("Drill file missing header or terminator")
     header, body = True, []
     meta, tools, hits = set(), {}, []
-    pending, selected = False, None
+    pending, selected = None, None
     for line in lines[1:-1]:
         if line.startswith(";"):
             if line.startswith("; FORMAT="):
@@ -37,10 +37,13 @@ def _parse_round_drills(text, *, copper_layers, tool_kind):
                     raise ValueError("Unsupported drill file function")
                 meta.add("function")
             elif line.startswith("; #@! TA.AperFunction,"):
-                if not header or pending or line != f"; #@! TA.AperFunction,Plated,PTH,{tool_kind}":
-                    raise ValueError("Expected plated through-via drill tool" if tool_kind == "ViaDrill"
+                kinds = ("ViaDrill", "ComponentDrill") if tool_kind is None else (tool_kind,)
+                matching = [kind for kind in kinds if line == f"; #@! TA.AperFunction,Plated,PTH,{kind}"]
+                if not header or pending or not matching:
+                    raise ValueError("Expected classified plated mixed drill tool" if tool_kind is None else
+                                     "Expected plated through-via drill tool" if tool_kind == "ViaDrill"
                                      else "Expected plated through-hole component drill tool")
-                pending = True
+                pending = matching[0]
             continue
         if header:
             if line in ("FMAT,2", "METRIC") and not pending and line not in meta:
@@ -51,8 +54,8 @@ def _parse_round_drills(text, *, copper_layers, tool_kind):
                 m = re.fullmatch(r"T(\d+)C(" + NUM + r")", line)
                 if not m or not pending or m[1] in tools or Decimal(m[2]) <= 0 or Decimal(m[2]) != micron(m[2]):
                     raise ValueError("Unsupported or unclassified drill tool: " + line)
-                tools[m[1]] = Decimal(m[2])
-                pending = False
+                tools[m[1]] = (Decimal(m[2]), pending) if tool_kind is None else (Decimal(m[2]),)
+                pending = None
         elif len(body) < 2:
             if line != ("G90", "G05")[len(body)]:
                 raise ValueError("Expected absolute drill mode")
@@ -63,7 +66,7 @@ def _parse_round_drills(text, *, copper_layers, tool_kind):
             x, y = Decimal(m[1]), Decimal(m[2])
             if x != micron(x) or y != micron(y):
                 raise ValueError("Unsupported sub-micron drill coordinate")
-            hits.append((x, y, tools[selected]))
+            hits.append((x, y, *tools[selected]))
         else:
             raise ValueError("Unsupported drill command: " + line)
     if header or body != ["G90", "G05"] or meta != {"format", "function", "FMAT,2", "METRIC"}:
@@ -119,4 +122,50 @@ def audit_component_drills(plotted, expected):
                          "; extra " + str(list((actual-expected_hits).elements())[:10]))
     return {"file": path.name, "platedComponentHoles": sum(actual.values()), "resolutionMm": 0.001,
             "coordinateSystem": "absolute metric; x=100+x_model, y=-100+y_model",
+            "platingQualified": False, "orderReady": False}
+
+
+def audit_mixed_drills(plotted, components, vias):
+    """Review-only parity of classified nominal PTH component and via holes."""
+    files = [p for p in plotted if p.suffix.lower() == ".drl"]
+    if len(files) != 1:
+        raise ValueError("Expected exactly one combined KiCad mixed drill file")
+    if (not isinstance(components, list) or not 0 < len(components) <= 16384
+            or not isinstance(vias, list) or not 0 < len(vias) <= 32768):
+        raise ValueError("Invalid mixed drill expectations")
+    expected, keys, centers = Counter(), set(), set()
+    for kind, rows in (("ComponentDrill", components), ("ViaDrill", vias)):
+        for p in rows:
+            fields = {"ref", "pin", "x", "y", "drill"} if kind == "ComponentDrill" else {"x", "y", "drill", "diameter", "net"}
+            if (not isinstance(p, dict) or set(p) != fields
+                    or any(type(p[k]) not in (int, float) or not -100 <= p[k] <= 100
+                           for k in ("x", "y", "drill")) or p["drill"] <= 0):
+                raise ValueError("Invalid mixed drill expectation")
+            if kind == "ComponentDrill":
+                if not all(isinstance(p[k], str) and p[k] for k in ("ref", "pin")):
+                    raise ValueError("Invalid component identity")
+                key = (p["ref"], p["pin"])
+                if key in keys:
+                    raise ValueError("Duplicate component drill identity")
+                keys.add(key)
+            elif (not isinstance(p["net"], str) or not p["net"]
+                  or type(p["diameter"]) not in (int, float)
+                  or not p["drill"] < p["diameter"] <= 100):
+                raise ValueError("Invalid via identity or diameter")
+            x = micron(100 + Decimal(str(p["x"])))
+            y = micron(-100 + Decimal(str(p["y"])))
+            if (x, y) in centers:
+                raise ValueError("Duplicate nominal mixed drill center")
+            centers.add((x, y))
+            expected[(x, y, micron(p["drill"]), kind)] += 1
+    path = files[0]
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 32 * 1024 * 1024:
+        raise ValueError("Invalid mixed drill file")
+    actual = _parse_round_drills(path.read_text(encoding="ascii"), copper_layers=2, tool_kind=None)
+    if actual != expected:
+        raise ValueError("Plated mixed drill parity mismatch: missing " +
+                         str(list((expected-actual).elements())[:10]) +
+                         "; extra " + str(list((actual-expected).elements())[:10]))
+    return {"file": path.name, "platedComponentHoles": len(components), "platedViaHoles": len(vias),
+            "resolutionMm": 0.001, "coordinateSystem": "absolute metric; x=100+x_model, y=-100+y_model",
             "platingQualified": False, "orderReady": False}
