@@ -12,7 +12,7 @@ from pathlib import Path
 import sys
 
 from .inner_copper_audit import edge, parse_inner
-from .probe_copper_plot import audit_plot_files
+from .probe_copper_plot import audit_plot_files, audit_fabrication_plot_files
 from .outline_audit import audit_outline_bounds
 
 LAYERS = {"top": "F.Cu", "bottom": "B.Cu"}
@@ -121,10 +121,28 @@ def audit_mixed_outline(board, gerber):
                                 Decimal("0.05"), gerber)
 
 
-def audit_mixed_copper(preview, paths, *, board=_NO_BOARD):
+def audit_mixed_paste(pads, gerber):
+    """Zero-margin top stencil geometry from model SMD pads only."""
+    if not pads:
+        raise ValueError("No supported mixed SMD pads for paste audit")
+    strokes, flashes = parse_inner(gerber, allow_rect=True)
+    if strokes or flashes != pads:
+        raise ValueError("Mixed front paste geometry mismatch")
+    return {"padFlashes": sum(pads.values()), "pasteExpansionMm": 0,
+            "stencilQualified": False, "orderReady": False}
+
+
+def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False):
+    if type(verify_paste) is not bool or (verify_paste and board is _NO_BOARD):
+        raise ValueError("Mixed paste verification requires explicit board dimensions")
     if any(not p.is_file() or p.is_symlink() or not 0 < p.stat().st_size <= 32*1024*1024 for p in paths):
         raise ValueError("Invalid mixed plot file")
-    layers = audit_plot_files(paths)
+    if verify_paste:
+        inventory = audit_fabrication_plot_files(paths, ["F.Cu", "B.Cu", "Edge.Cuts", "F.Paste"])
+        layers = {"top": inventory["F.Cu"], "bottom": inventory["B.Cu"],
+                  "outline": inventory["Edge.Cuts"], "topPaste": inventory["F.Paste"]}
+    else:
+        layers = audit_plot_files(paths)
     by_name = {p.name: p for p in paths}
     tracks, pads, through, vias = expected_geometry(preview)
     result = {}
@@ -145,6 +163,11 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD):
               "orderReady": False}
     if outline is not None:
         report["outlineGeometry"] = outline
+    if verify_paste:
+        paste = layers["topPaste"]
+        report["frontPasteGeometry"] = {
+            **paste, **audit_mixed_paste(pads["top"], by_name[paste["file"]].read_text(encoding="ascii"))}
+        report["scope"] = "mixed model nominal copper, rectangular outline and zero-margin front paste geometry only"
     return report
 
 
@@ -158,10 +181,13 @@ if __name__ == "__main__":
     paths = list(Path(sys.argv[1]).iterdir())
     # Preserve legacy preview-only CLI requests; explicit board envelope cannot
     # silently downgrade to an identity-only check.
-    if isinstance(request, dict) and set(request) == {"board", "preview"}:
+    if isinstance(request, dict) and set(request) in ({"board", "preview"}, {"board", "preview", "verifyPaste"}):
         if not isinstance(request["board"], dict):
             raise ValueError("Missing mixed board dimensions")
-        report = audit_mixed_copper(request["preview"], paths, board=request["board"])
+        if "verifyPaste" in request and request["verifyPaste"] is not True:
+            raise ValueError("Explicit mixed paste request must be true")
+        report = audit_mixed_copper(request["preview"], paths, board=request["board"],
+                                    verify_paste=request.get("verifyPaste", False))
     else:
         report = audit_mixed_copper(request, paths)
     print(json.dumps(report))
