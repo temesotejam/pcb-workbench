@@ -178,7 +178,15 @@ export function applyPersistentMixedReviewRouteEdit(project,edit,catalog,footpri
   const {doc}=persistentMixedProjection(project,catalog,footprints,evidence);
   let changed;
   switch(edit?.type){
-    case "add-route":changed=addReviewRoute(doc,edit.from,edit.to,edit.layer,edit.width);break;
+    case "add-route":{
+      const points=Object.hasOwn(edit,"waypoints")?edit.waypoints:[];
+      if(!Array.isArray(points)||points.length>100||points.some(p=>!exact(p,"x,y")||!Number.isFinite(p.x)||!Number.isFinite(p.y)))
+        fail("invalid initial planar waypoints");
+      changed=addReviewRoute(doc,edit.from,edit.to,edit.layer,edit.width);
+      const id=changed.routes.at(-1).id;
+      for(const point of points)changed=appendReviewWaypoint(changed,id,point);
+      break;
+    }
     case "remove-route":changed=removeReviewRoute(doc,edit.id);break;
     case "append-waypoint":changed=appendReviewWaypoint(doc,edit.id,edit.point);break;
     case "remove-last-waypoint":changed=removeLastReviewWaypoint(doc,edit.id);break;
