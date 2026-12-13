@@ -487,12 +487,24 @@ def run():
                 actual_zip = target.read_bytes()
                 mixed_api = origin + "/api/mixed-review-fabrication"
                 intercepted = []
+                # Loading a design intentionally leaves the route selector empty.
+                # Select the actual saved route before sending the request.
+                assert len(design["project"]["routes"]) == 1
+                route_id = design["project"]["routes"][0]["id"]
+                route_selector = page.locator("#mixed-route")
+                route_selector.select_option(value=route_id)
+                expect(route_selector).to_have_value(route_id)
                 def stale_mixed(route):
                     if route.request.method != "POST":
                         return route.continue_()
                     assert route.request.post_data_buffer == submitted
                     intercepted.append(True)
-                    page.evaluate("document.getElementById('mixed-remove').click()")
+                    # Prove that the edit succeeded before delivering the old ZIP.
+                    changed_status = page.evaluate("""() => {
+                        document.getElementById('mixed-remove').click();
+                        return document.getElementById('mixed-status').textContent;
+                    }""")
+                    assert "未配線リンク 1" in changed_status, changed_status
                     route.fulfill(status=200, content_type="application/zip",
                                   headers={"X-PCBWB-Source-SHA256":hashlib.sha256(submitted).hexdigest(),
                                            "X-PCBWB-Bundle-SHA256":hashlib.sha256(actual_zip).hexdigest()},
