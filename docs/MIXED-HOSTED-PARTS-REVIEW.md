@@ -1,0 +1,9 @@
+# Hosted mixed parts review — 2026-12-14 JST
+
+PR #321 merged fba85666 after all three workflows passed ([build](https://github.com/temesotejam/pcb-workbench/actions/runs/49161381120), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/49161381105), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/49161381102)). Actual job 151230845616 logged three independent KiCad mixed parts reviews (via counts 1, 3, 0; two components and fourteen manifest files each; anchor parity true, orderReady false).
+
+Candidate: separate GET/HEAD capability and POST /api/mixed-review-parts accepts the same persistent schema-3 JSON under the existing authenticated same-origin bounded manufacturing slot. Uses existing CLI --parts-review and exact 14-file manifest plus three ZIP metadata files. Rechecks every file hash, normalized source, two CSV reference sets, LCSC identity, anchor count, model coordinates/angle/side, KiCad coordinates/angle, report hashes and explicit negative qualification flags. Existing /api/mixed-review-fabrication retains its 11-file manifest and legacy browser contract. Neither endpoint grants approval.
+
+Added Python unit/HTTP regressions (including internally rehashed but incorrect anchor, missing parts, scope mismatch, cross-origin request) and live HTTP/KiCad integration for all three generic boards. JavaScript embedding parsed in isolated V8. Full Python/KiCad execution pending CI; local git DNS fails, no Bun or KiCad. No dependencies, user design edits or orders.
+
+Next: check final CI, repair without relaxing parity; connect a distinct browser parts-review button and strict ZIP verifier with real Chromium downloads. Then silk and routing/normal editor integration. Model datum and model rotation are NOT verified component centroid or JLCPCB placement rotation; catalog snapshot is not actual stock. Hosted deployment remains separate.
