@@ -237,6 +237,29 @@ export function editPersistentMixedReviewDocument(base,document,edit){
       logical=applyEdit(logical,edit,active.catalog);
     }
     doc.project={...logical,schemaVersion:3,routes:project.routes};
+  }else if(["connect-pins","disconnect-schematic-pin","set-schematic-label","remove-schematic-label"].includes(edit?.type)){
+    // The legacy logical validator cannot accept schema-3 copper. Keep that
+    // copper intact and explicitly guard electrical detachment before editing.
+    const project=doc.project;
+    const pin=p=>exact(p,"pin,ref")&&typeof p.ref==="string"&&typeof p.pin==="string";
+    if(edit.type==="connect-pins"){
+      if(!exact(edit,"from,to,type,waypoints")||!pin(edit.from)||!pin(edit.to))
+        fail("explicit schematic wire endpoints and waypoints required");
+    }else{
+      const fields=edit.type==="set-schematic-label"?"name,pin,ref,type":"pin,ref,type";
+      if(!exact(edit,fields)||typeof edit.ref!=="string"||typeof edit.pin!=="string")
+        fail("invalid schematic pin edit");
+      if(edit.type==="disconnect-schematic-pin"&&project.routes.some(r=>[r.from,r.to].some(p=>p.ref===edit.ref&&p.pin===edit.pin)))
+        fail("remove attached PCB routes before disconnecting this pin");
+    }
+    const logical=applyEdit({...project,schemaVersion:1,routes:[]},edit,active.catalog);
+    // A detached copper projection does not admit empty nets. Only prune the
+    // net emptied by an explicit pin detach; never infer a split from a wire.
+    if(edit.type==="disconnect-schematic-pin"){
+      const owner=project.nets.find(n=>n.pins.some(p=>p.ref===edit.ref&&p.pin===edit.pin));
+      logical.nets=logical.nets.filter(n=>n.name!==owner?.name||n.pins.length);
+    }
+    doc.project={...logical,schemaVersion:3,routes:project.routes};
   }else{
     doc.project=applyPersistentMixedReviewRouteEdit(doc.project,edit,active.catalog,workspaceEditingFootprints(null,active.evidence),active.evidence);
   }

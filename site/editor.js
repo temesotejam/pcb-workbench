@@ -1089,6 +1089,11 @@ const mixedPlacement=()=>({x:mixedNumber("mixed-place-x"),y:mixedNumber("mixed-p
 $("mixed-component-add").onclick=()=>mixedEdit(()=>({type:"add-component",lcsc:$("mixed-part").value,...mixedPlacement()}));
 $("mixed-component-place").onclick=()=>mixedEdit(()=>({type:"place",ref:$("mixed-component").value,view:$("mixed-view").value,...mixedPlacement()}));
 $("mixed-component-remove").onclick=()=>mixedEdit(()=>({type:"remove-component",ref:$("mixed-component").value}));
+const mixedEndpoint=id=>JSON.parse($(id).value);
+$("mixed-connect").onclick=()=>mixedEdit(()=>({type:"connect-pins",from:mixedEndpoint("mixed-from"),to:mixedEndpoint("mixed-to"),waypoints:[]}));
+$("mixed-label").onclick=()=>mixedEdit(()=>({type:"set-schematic-label",...mixedEndpoint("mixed-from"),name:$("mixed-net-name").value.trim()}));
+$("mixed-unlabel").onclick=()=>mixedEdit(()=>({type:"remove-schematic-label",...mixedEndpoint("mixed-from")}));
+$("mixed-disconnect").onclick=()=>mixedEdit(()=>({type:"disconnect-schematic-pin",...mixedEndpoint("mixed-from")}));
 $("mixed-add").onclick=()=>mixedEdit(()=>({type:"add-route",from:JSON.parse($("mixed-from").value),to:JSON.parse($("mixed-to").value),layer:$("mixed-layer").value,width:mixedNumber("mixed-width")}));
 $("mixed-remove").onclick=()=>mixedEdit(()=>({type:"remove-route",id:$("mixed-route").value}));
 $("mixed-waypoint").onclick=()=>mixedEdit(()=>({type:"append-waypoint",id:$("mixed-route").value,point:{x:mixedNumber("mixed-x"),y:mixedNumber("mixed-y")}}));
