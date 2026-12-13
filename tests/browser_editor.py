@@ -243,13 +243,24 @@ def run():
             first.press("Escape")
             expect(pcb.locator("[data-selected]")).to_have_count(0)
             first.click()
+            # A board point is selected in SVG model units (Y axis inverted).
+            def click_mixed_point(x, y):
+                pos = pcb.evaluate("(svg, p) => { const q = new DOMPoint(p[0], -p[1]).matrixTransform(svg.getScreenCTM()); return {x:q.x,y:q.y}; }", [x, y])
+                tht_page.mouse.click(pos["x"], pos["y"])
+            click_mixed_point(0, 3)
+            expect(pcb.locator("[data-mixed-draft]")).to_have_count(1)
+            expect(pcb.locator("[data-layer=bottom]")).to_have_count(0)
+            pcb.press("Backspace")
+            expect(pcb.locator("[data-mixed-draft]")).to_have_count(0)
+            click_mixed_point(0, 3)
             second.click()
-            expect(pcb.locator("[data-layer=bottom]")).to_have_count(1)
+            expect(pcb.locator("[data-mixed-draft]")).to_have_count(0)
+            expect(pcb.locator("[data-layer=bottom]")).to_have_count(2)
             expect(tht_page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
             pcb.locator('[data-pad="J1:1"]').click()
             second.click()
             expect(tht_page.locator("#mixed-status")).to_contain_text("変更拒否")
-            expect(pcb.locator("[data-layer=bottom]")).to_have_count(1)
+            expect(pcb.locator("[data-layer=bottom]")).to_have_count(2)
             tht_page.locator("#mixed-from").select_option(json.dumps({"ref": "J1", "pin": "2"}, separators=(",", ":")))
             tht_page.locator("#mixed-disconnect").click()
             expect(tht_page.locator("#mixed-status")).to_contain_text("変更拒否")
@@ -257,6 +268,7 @@ def run():
                 tht_page.locator("#mixed-save").click()
             logical_doc = json.loads(Path(logical_mixed.value.path()).read_text(encoding="utf8"))
             assert len(logical_doc["project"]["routes"]) == 1
+            assert logical_doc["project"]["routes"][0]["waypoints"] == [{"x": 0, "y": 3}]
             assert len(logical_doc["project"]["nets"][-1]["schematicWires"]) == 1
             assert logical_doc["project"]["components"][1]["schematic"]["x"] == 8.5
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
