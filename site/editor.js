@@ -4,6 +4,7 @@ import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraf
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute,projectHistory} from "./project-model.js";
 import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from "./editor-graphics.js";
+import {moveFromDrag} from "./editor-geometry.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument} from "./round-tht-migration.js";
@@ -1006,7 +1007,7 @@ $("round-tht-board-export").onclick=()=>{
 
 // Explicit isolated schema-3 review state: never pass this document to legacy
 // autosave, route, manufacturing or schematic consumers.
-let mixedReview=null,mixedEpoch=0,mixedPadStart=null,mixedRoutePoints=[];
+let mixedReview=null,mixedEpoch=0,mixedPadStart=null,mixedRoutePoints=[],mixedDrag=null;
 const mixedStatus=message=>{$("mixed-status").textContent=message;};
 function mixedSelect(id,rows){
   const s=$(id),previous=s.value;s.replaceChildren();
@@ -1035,11 +1036,16 @@ function drawMixedRouteDraft(){
   for(const [k,v] of Object.entries({points,fill:"none",stroke:"#ffd166","stroke-width":.18,"stroke-dasharray":".5 .25","pointer-events":"none","data-mixed-draft":"true"}))line.setAttribute(k,v);
   view.append(line);
 }
+function mixedPointerPoint(event){
+  const matrix=$("mixed-preview").getScreenCTM();
+  if(!matrix)return null;
+  const p=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+  return Number.isFinite(p.x)&&Number.isFinite(p.y)?p:null;
+}
 function addMixedRoutePoint(event){
   if(!mixedReview||!mixedPadStart||!$("mixed-click-route").checked)return;
-  const matrix=$("mixed-preview").getScreenCTM();
-  if(!matrix)return;
-  const p=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+  const p=mixedPointerPoint(event);
+  if(!p)return;
   const x=Math.round(p.x*10)/10||0,y=Math.round(-p.y*10)/10||0;
   const {width,height}=mixedReview.document.project.board;
   if(!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(x)>width/2||Math.abs(y)>height/2||mixedRoutePoints.length>=100){
@@ -1065,14 +1071,68 @@ function pickMixedPad(pad){
   $("mixed-to").value=value;
   mixedEdit(()=>({type:"add-route",from,to:endpoint,layer:$("mixed-layer").value,width:mixedNumber("mixed-width"),waypoints}));
 }
-$("mixed-click-route").onchange=clearMixedPadPick;
+// Drag a land as a component handle when routing is disabled. The existing
+// placement transaction remains authoritative and rejects attached copper.
+function cancelMixedDrag(){
+  const view=$("mixed-preview"),drag=mixedDrag;
+  mixedDrag=null;
+  view.querySelector("[data-mixed-placement-draft]")?.remove();
+  if(drag&&view.hasPointerCapture(drag.id))view.releasePointerCapture(drag.id);
+}
+function previewMixedDrag(pos){
+  const view=$("mixed-preview");
+  view.querySelector("[data-mixed-placement-draft]")?.remove();
+  const g=document.createElementNS("http://www.w3.org/2000/svg","g");
+  g.setAttribute("data-mixed-placement-draft","true");
+  g.setAttribute("pointer-events","none");
+  g.setAttribute("opacity",".55");
+  g.setAttribute("transform","translate("+(pos.x-mixedDrag.position.x)+" "+(mixedDrag.position.y-pos.y)+")");
+  for(const pad of view.querySelectorAll("[data-pad]")){
+    if(pad.dataset.pad.split(":")[0]!==mixedDrag.ref)continue;
+    const ghost=pad.cloneNode(false);
+    for(const name of ["data-pad","tabindex","role","aria-label","data-selected"])ghost.removeAttribute(name);
+    ghost.setAttribute("fill","#ffd166");ghost.setAttribute("pointer-events","none");g.append(ghost);
+  }
+  view.append(g);
+}
+$("mixed-click-route").onchange=()=>{cancelMixedDrag();clearMixedPadPick()};
+$("mixed-preview").addEventListener("pointerdown",event=>{
+  if(!mixedReview||mixedDrag||$("mixed-click-route").checked||event.button!==0||!event.isPrimary)return;
+  const pad=event.target.closest?.("[data-pad]"),view=$("mixed-preview");
+  if(!pad||!view.contains(pad))return;
+  const ref=pad.dataset.pad.split(":")[0],project=mixedReview.document.project;
+  const component=project.components.find(c=>c.ref===ref),start=mixedPointerPoint(event);
+  if(!component||!start)return;
+  if(project.routes.some(r=>r.from.ref===ref||r.to.ref===ref)){
+    mixedStatus("変更拒否：配線済み部品は先に配線を削除してください");return;
+  }
+  event.preventDefault();pad.focus();view.setPointerCapture(event.pointerId);
+  mixedDrag={id:event.pointerId,ref,position:component.pcb,start,moved:false};
+});
+$("mixed-preview").addEventListener("pointermove",event=>{
+  if(!mixedDrag||mixedDrag.id!==event.pointerId)return;
+  const p=mixedPointerPoint(event);
+  if(!p)return;
+  if(!mixedDrag.moved&&Math.hypot(p.x-mixedDrag.start.x,p.y-mixedDrag.start.y)<.1)return;
+  mixedDrag.moved=true;previewMixedDrag(moveFromDrag(mixedDrag.position,mixedDrag.start,p));
+});
+$("mixed-preview").addEventListener("pointerup",event=>{
+  if(!mixedDrag||mixedDrag.id!==event.pointerId)return;
+  const drag=mixedDrag,p=mixedPointerPoint(event);cancelMixedDrag();
+  if(!drag.moved||!p||$("mixed-click-route").checked)return;
+  const pos=moveFromDrag(drag.position,drag.start,p);
+  if(pos.x===drag.position.x&&pos.y===drag.position.y)return;
+  mixedEdit(()=>({type:"place",ref:drag.ref,view:"pcb",...pos}));
+});
+for(const name of ["pointercancel","lostpointercapture"])
+  $("mixed-preview").addEventListener(name,event=>{if(mixedDrag?.id===event.pointerId)cancelMixedDrag()});
 $("mixed-preview").addEventListener("click",event=>{
   const pad=event.target.closest?.("[data-pad]");
   if(pad&&$("mixed-preview").contains(pad)){pad.focus();pickMixedPad(pad);return}
   if(event.target.hasAttribute?.("data-mixed-board")){$("mixed-preview").focus();addMixedRoutePoint(event)}
 });
 $("mixed-preview").addEventListener("keydown",event=>{
-  if(event.key==="Escape"){clearMixedPadPick();mixedStatus("配線選択を解除しました");return}
+  if(event.key==="Escape"){cancelMixedDrag();clearMixedPadPick();mixedStatus("操作を取り消しました");return}
   if(event.key==="Backspace"&&mixedPadStart&&$("mixed-click-route").checked){
     event.preventDefault();mixedRoutePoints.pop();drawMixedRouteDraft();mixedStatus("中継点 "+mixedRoutePoints.length+" 個");return;
   }
@@ -1082,7 +1142,7 @@ $("mixed-preview").addEventListener("keydown",event=>{
   }
 });
 function showMixedReview(next){
-  clearMixedPadPick();
+  cancelMixedDrag();clearMixedPadPick();
   mixedReview=next;
   const {document:doc,report}=next,{width:w,height:h}=doc.project.board;
   const rows=report.preview.pads.map(p=>{
@@ -1138,7 +1198,7 @@ $("mixed-load").onchange=async()=>{
   }catch(e){if(token===mixedEpoch)mixedStatus("読込拒否（以前の共通設計を保持）："+e.message);}
 };
 function mixedEdit(make){
-  clearMixedPadPick();
+  cancelMixedDrag();clearMixedPadPick();
   mixedEpoch++;
   try{
     if(!mixedReview||!baseCatalog)throw Error("共通設計を開始してください");
