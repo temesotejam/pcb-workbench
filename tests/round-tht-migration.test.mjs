@@ -242,3 +242,44 @@ test("persistent mixed ordinary model retains schematic and validates planar cop
    assert.equal(JSON.stringify({p,evidence,fp}),before);
  }
 });
+
+
+import {startPersistentMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument} from "../site/round-tht-migration.js";
+test("persistent mixed review document reopens with frozen evidence and transactional edits",()=>{
+ for(const code of ["C158012","C144395"]){
+   const p={schemaVersion:1,name:"mixed browser",board:{width:40,height:30},
+     components:[c("Q1",mosReference.lcsc,-7,-5),c("J1",code,-7,5),c("J2",code,7,5,180)],
+     nets:[{name:"N1",pins:[pin("J1","1"),pin("J2","1")]},{name:"N2",pins:[pin("J1","2"),pin("Q1","2")],schematicLabels:[pin("J1","2")]}]};
+   const ev=enableIndependentRegisteredDraftBatch(realCatalog,p,[],[mosReference]);
+   const active=resolveWorkspace(realCatalog,workspaceDocument(p,ev)),fp=workspaceEditingFootprints(null,active.evidence);
+   const before=JSON.stringify({p,ev,fp});
+   const initial=startPersistentMixedReviewDocument(realCatalog,active.project,active.catalog,fp,ev);
+   const add={type:"add-route",from:pin("J1","1"),to:pin("J2","1"),layer:"bottom",width:.3};
+   const next=editPersistentMixedReviewDocument(realCatalog,initial.document,add);
+   const top=editPersistentMixedReviewDocument(realCatalog,next.document,{type:"add-route",from:pin("J1","2"),to:pin("Q1","2"),layer:"top",width:.25});
+   const loaded=openPersistentMixedReviewDocument(realCatalog,clone(top.document));
+   assert.deepEqual(loaded,top);
+   assert.deepEqual(loaded.document.project.nets,p.nets);
+   assert.deepEqual(loaded.document.project.components,p.components);
+   assert.equal(loaded.report.preview.ratlines.length,0);
+   assert.equal(loaded.report.orderReady,false);
+   assert.equal(loaded.report.preview.segments.filter(s=>s.layer==="bottom").length,1);
+   assert.equal(initial.document.project.routes.length,0);
+   const bend=editPersistentMixedReviewDocument(realCatalog,loaded.document,{type:"append-waypoint",id:"T1",point:{x:0,y:8}});
+   assert.equal(bend.report.preview.segments.filter(s=>s.layer==="bottom").length,2);
+   assert.deepEqual(editPersistentMixedReviewDocument(realCatalog,bend.document,{type:"remove-last-waypoint",id:"T1"}),loaded);
+   assert.deepEqual(editPersistentMixedReviewDocument(realCatalog,next.document,{type:"remove-route",id:"T1"}),initial);
+   assert.throws(()=>editPersistentMixedReviewDocument(realCatalog,next.document,add));
+   assert.throws(()=>openPersistentMixedReviewDocument(realCatalog,{...loaded.document,evidence:[]}),/freeze/);
+   assert.throws(()=>openPersistentMixedReviewDocument(realCatalog,{...loaded.document,catalog:realCatalog}));
+   const tamper=clone(loaded.document);tamper.evidence[0].candidate.manufacturerPart="fake";
+   assert.throws(()=>openPersistentMixedReviewDocument(realCatalog,tamper));
+   assert.throws(()=>resolveWorkspace(realCatalog,loaded.document));
+   assert.throws(()=>editPersistentMixedReviewDocument(realCatalog,loaded.document,{type:"append-waypoint",id:"T1",point:{x:99,y:0}}));
+   assert.equal(JSON.stringify({p,ev,fp}),before);
+ }
+ const p={schemaVersion:1,name:"all plated",board:{width:30,height:20},
+   components:[c("J1","C158012",-5,0),c("J2","C158012",5,0)],nets:[{name:"N1",pins:[pin("J1","1"),pin("J2","1")]}]};
+ const doc=startPersistentMixedReviewDocument(realCatalog,p,realCatalog,null,[]).document;
+ assert.deepEqual(openPersistentMixedReviewDocument(realCatalog,clone(doc)).document,doc);
+});

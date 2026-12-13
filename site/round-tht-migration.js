@@ -4,7 +4,7 @@
 import {validateProject,designPartSpec} from "./project-model.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {registeredRoundThtReference,ordinaryDisplayFootprint} from "./registered-round-tht.js";
-import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview} from "./draft-workspace.js";
+import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview,resolveWorkspace,workspaceDocument,workspaceEditingFootprints} from "./draft-workspace.js";
 import {createIndependentFootprintCandidate} from "./independent-footprint.js";
 import {addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "./round-tht-edit.js";
 
@@ -187,4 +187,33 @@ export function applyPersistentMixedReviewRouteEdit(project,edit,catalog,footpri
   const next={...copy(project),routes:changed.routes};
   persistentMixedProjection(next,catalog,footprints,evidence);
   return next;
+}
+
+
+// Explicit review envelope: the schematic and copper are authoritative in one
+// schema-3 project, with the frozen SMD evidence needed to reconstruct it.
+// Never accept a caller-supplied catalog or a promoted footprint snapshot.
+export function openPersistentMixedReviewDocument(base,document){
+  if(!exact(document,"evidence,format,project,version")||
+     document.format!=="pcbwb-persistent-mixed-review"||document.version!==1||
+     document.project?.schemaVersion!==3||!Array.isArray(document.evidence)||
+     document.evidence.some(e=>e?.registeredDraft!==true||e?.preview?.source!==INDEPENDENT_PREVIEW_SOURCE))
+    fail("explicit persistent mixed review document with independent registered evidence required");
+  const doc=copy(document);
+  if(new TextEncoder().encode(JSON.stringify(doc)).length>2000000)fail("document exceeds 2 MB");
+  const logical={...doc.project,schemaVersion:1,routes:[]};
+  const active=resolveWorkspace(base,workspaceDocument(logical,doc.evidence),null);
+  const footprints=workspaceEditingFootprints(null,active.evidence);
+  const report=buildPersistentMixedReview(doc.project,active.catalog,footprints,active.evidence);
+  return {document:doc,report};
+}
+export function startPersistentMixedReviewDocument(base,project,catalog,footprints,evidence=[]){
+  const next=createPersistentMixedReviewProject(project,catalog,footprints,evidence);
+  return openPersistentMixedReviewDocument(base,{format:"pcbwb-persistent-mixed-review",version:1,project:next,evidence});
+}
+export function editPersistentMixedReviewDocument(base,document,edit){
+  const {document:doc}=openPersistentMixedReviewDocument(base,document);
+  const active=resolveWorkspace(base,workspaceDocument({...doc.project,schemaVersion:1,routes:[]},doc.evidence),null);
+  doc.project=applyPersistentMixedReviewRouteEdit(doc.project,edit,active.catalog,workspaceEditingFootprints(null,active.evidence),active.evidence);
+  return openPersistentMixedReviewDocument(base,doc);
 }
