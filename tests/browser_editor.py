@@ -148,6 +148,50 @@ def run():
             assert Path(direct_board.value.path()).read_bytes() == Path(detached_board.value.path()).read_bytes()
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             detached.close()
+            # Same ordinary page: persistent schema-3 review is explicitly separate
+            # from legacy autosave and retains schematic data on file round-trip.
+            tht_page.locator("#persistent-mixed-panel summary").click()
+            tht_page.locator("#mixed-start").click()
+            expect(tht_page.locator("#mixed-controls")).to_be_enabled()
+            tht_page.locator("#mixed-from").select_option('{"ref":"J1","pin":"1"}')
+            tht_page.locator("#mixed-to").select_option('{"ref":"J2","pin":"4"}')
+            tht_page.locator("#mixed-layer").select_option("bottom")
+            tht_page.locator("#mixed-add").click()
+            expect(tht_page.locator("#mixed-preview [data-layer=bottom]")).to_have_count(1)
+            expect(tht_page.locator("#mixed-status")).to_contain_text("未配線リンク 0")
+            tht_page.locator("#mixed-add").click()
+            expect(tht_page.locator("#mixed-status")).to_contain_text("変更拒否")
+            expect(tht_page.locator("#mixed-preview [data-layer=bottom]")).to_have_count(1)
+            tht_page.locator("#mixed-route").select_option("T1")
+            tht_page.locator("#mixed-x").fill("0")
+            tht_page.locator("#mixed-y").fill("3")
+            tht_page.locator("#mixed-waypoint").click()
+            expect(tht_page.locator("#mixed-preview [data-layer=bottom]")).to_have_count(2)
+            with tht_page.expect_download() as mixed_json:
+                tht_page.locator("#mixed-save").click()
+            mixed_path = Path(mixed_json.value.path())
+            mixed_doc = json.loads(mixed_path.read_text(encoding="utf8"))
+            assert mixed_doc["format"] == "pcbwb-persistent-mixed-review"
+            assert mixed_doc["project"]["schemaVersion"] == 3
+            assert mixed_doc["project"]["nets"] == json.loads(before_tht_reload)["nets"]
+            assert mixed_doc["project"]["components"] == json.loads(before_tht_reload)["components"]
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            tht_page.reload()
+            expect(tht_page.locator("#controls")).to_be_visible()
+            tht_page.locator("#persistent-mixed-panel summary").click()
+            tht_page.locator("#mixed-load").set_input_files(mixed_path)
+            expect(tht_page.locator("#mixed-preview [data-layer=bottom]")).to_have_count(2)
+            tht_page.locator("#mixed-route").select_option("T1")
+            tht_page.locator("#mixed-pop").click()
+            expect(tht_page.locator("#mixed-preview [data-layer=bottom]")).to_have_count(1)
+            with tht_page.expect_download() as mixed_board:
+                tht_page.locator("#mixed-board").click()
+            assert mixed_board.value.suggested_filename == "DO_NOT_ORDER-mixed-workspace.kicad_pcb"
+            tht_page.locator("#mixed-route").select_option("T1")
+            tht_page.locator("#mixed-remove").click()
+            expect(tht_page.locator("#mixed-preview [data-layer=bottom]")).to_have_count(0)
+            expect(tht_page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             tht_page.locator("#part-query").fill("C17414")
             tht_page.locator("#part").select_option("C17414")
             tht_page.locator("#add-component button").click()
