@@ -1,7 +1,7 @@
 // Explicit one-way copy from the ordinary logical/placement model.
 // No catalog registration, physical approval or source mutation.
 // Version 2 admits only existing planar routes with exact supplied source pad geometry.
-import {validateProject,designPartSpec} from "./project-model.js";
+import {validateProject,designPartSpec,applyEdit} from "./project-model.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {registeredRoundThtReference,ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview,resolveWorkspace,workspaceDocument,workspaceEditingFootprints} from "./draft-workspace.js";
@@ -214,6 +214,31 @@ export function startPersistentMixedReviewDocument(base,project,catalog,footprin
 export function editPersistentMixedReviewDocument(base,document,edit){
   const {document:doc}=openPersistentMixedReviewDocument(base,document);
   const active=resolveWorkspace(base,workspaceDocument({...doc.project,schemaVersion:1,routes:[]},doc.evidence),null);
-  doc.project=applyPersistentMixedReviewRouteEdit(doc.project,edit,active.catalog,workspaceEditingFootprints(null,active.evidence),active.evidence);
+  if(["place","add-component","remove-component"].includes(edit?.type)){
+    // Reuse the ordinary logical editor without passing mixed copper into its
+    // legacy validator. Preserve copper exactly and forbid orphaned routes.
+    const project=doc.project;
+    let logical={...project,schemaVersion:1,routes:[]};
+    if(edit.type==="place"){
+      if(!exact(edit,"ref,rotation,type,view,x,y"))fail("invalid placement edit");
+      if(edit.view==="pcb"&&project.routes.some(r=>r.from.ref===edit.ref||r.to.ref===edit.ref))
+        fail("remove attached routes before moving a PCB component");
+      logical=applyEdit(logical,edit,active.catalog);
+    }else if(edit.type==="add-component"){
+      if(!exact(edit,"lcsc,rotation,type,x,y"))fail("explicit PCB placement required");
+      logical=applyEdit(logical,{type:"add-component",lcsc:edit.lcsc},active.catalog);
+      const ref=logical.components.at(-1).ref;
+      logical=applyEdit(logical,{type:"place",view:"pcb",ref,x:edit.x,y:edit.y,rotation:edit.rotation},active.catalog);
+    }else{
+      if(!exact(edit,"ref,type"))fail("invalid component removal");
+      if(project.nets.some(n=>n.pins.some(p=>p.ref===edit.ref))||
+         project.routes.some(r=>r.from.ref===edit.ref||r.to.ref===edit.ref))
+        fail("disconnect component and remove attached routes before removal");
+      logical=applyEdit(logical,edit,active.catalog);
+    }
+    doc.project={...logical,schemaVersion:3,routes:project.routes};
+  }else{
+    doc.project=applyPersistentMixedReviewRouteEdit(doc.project,edit,active.catalog,workspaceEditingFootprints(null,active.evidence),active.evidence);
+  }
   return openPersistentMixedReviewDocument(base,doc);
 }

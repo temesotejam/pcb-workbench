@@ -192,6 +192,27 @@ def run():
             expect(tht_page.locator("#mixed-preview [data-layer=bottom]")).to_have_count(0)
             expect(tht_page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            # Add, relocate and remove a component in the same persistent document.
+            tht_page.locator("#mixed-part").select_option("C158012")
+            tht_page.locator("#mixed-place-x").fill("0")
+            tht_page.locator("#mixed-place-y").fill("-6")
+            tht_page.locator("#mixed-component-add").click()
+            expect(tht_page.locator("#mixed-preview [data-pad='J3:1']")).to_have_count(1)
+            tht_page.locator("#mixed-component").select_option("J3")
+            tht_page.locator("#mixed-place-x").fill("2")
+            tht_page.locator("#mixed-rotation").select_option("90")
+            tht_page.locator("#mixed-component-place").click()
+            with tht_page.expect_download() as changed_mixed:
+                tht_page.locator("#mixed-save").click()
+            changed_doc = json.loads(Path(changed_mixed.value.path()).read_text(encoding="utf8"))
+            assert changed_doc["project"]["components"][-1]["pcb"] == {"x": 2, "y": -6, "rotation": 90}
+            tht_page.locator("#mixed-component").select_option("J1")
+            tht_page.locator("#mixed-component-remove").click()
+            expect(tht_page.locator("#mixed-status")).to_contain_text("変更拒否")
+            tht_page.locator("#mixed-component").select_option("J3")
+            tht_page.locator("#mixed-component-remove").click()
+            expect(tht_page.locator("#mixed-preview [data-pad='J3:1']")).to_have_count(0)
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             tht_page.locator("#part-query").fill("C17414")
             tht_page.locator("#part").select_option("C17414")
             tht_page.locator("#add-component button").click()
