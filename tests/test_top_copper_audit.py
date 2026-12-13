@@ -361,7 +361,7 @@ M02*
         self.assertEqual(float(geometry["widthMm"]), 30)
         self.assertEqual(float(geometry["heightMm"]), 25)
         self.assertFalse(self.audit()["outlineGeometryVerified"])
-        for size in ({"width": 30.01, "height": 25}, {"width": 30, "height": 24},
+        for size in (None, {"width": 30.01, "height": 25}, {"width": 30, "height": 24},
                      {"width": 30.000001, "height": 25}, {"width": True, "height": 25},
                      {"width": 4, "height": 25}, {"width": 30}, {"width": 30, "height": 25, "offset": 1}):
             with self.subTest(size=size), self.assertRaises(ValueError):
