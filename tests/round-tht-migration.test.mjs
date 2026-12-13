@@ -377,3 +377,32 @@ test("mixed schematic edits create and detach electrical membership without chan
    assert.equal(JSON.stringify(routed),before);
  }
 });
+
+
+test("mixed initial waypoint transaction commits all bends or nothing",()=>{
+ for(const code of ["C158012","C144395"]){
+   const p={schemaVersion:1,name:"mixed initial bends",board:{width:40,height:30},
+     components:[c("Q1",mosReference.lcsc,-7,-5),c("J1",code,-7,5),c("J2",code,7,5,180)],
+     nets:[{name:"N1",pins:[pin("J1","1"),pin("J2","1")]},{name:"N2",pins:[pin("J1","2"),pin("Q1","1")]}]};
+   const ev=enableIndependentRegisteredDraftBatch(realCatalog,p,[],[mosReference]);
+   const active=resolveWorkspace(realCatalog,workspaceDocument(p,ev)),fp=workspaceEditingFootprints(null,active.evidence);
+   const initial=startPersistentMixedReviewDocument(realCatalog,active.project,active.catalog,fp,ev);
+   const edit=(v,e)=>editPersistentMixedReviewDocument(realCatalog,v.document,e);
+   const route={type:"add-route",from:pin("J1","1"),to:pin("J2","1"),layer:"bottom",width:.3};
+   const waypoints=[{x:-2,y:8},{x:2,y:8}];
+   const before=JSON.stringify(initial);
+   const bent=edit(initial,{...route,waypoints});
+   assert.deepEqual(bent.document.project.routes[0].waypoints,waypoints);
+   assert.equal(bent.report.segments,3);
+   assert.deepEqual(openPersistentMixedReviewDocument(realCatalog,clone(bent.document)),bent);
+   const top=edit(bent,{type:"add-route",from:pin("J1","2"),to:pin("Q1","1"),layer:"top",width:.25,waypoints:[{x:-10,y:0}]});
+   assert.equal(top.report.segments,5);
+   assert.equal(top.report.preview.ratlines.length,0);
+   assert.equal(top.report.orderReady,false);
+   for(const bad of [null,[{x:99,y:0}],[{x:0,y:0,via:true}],Array.from({length:101},()=>({x:0,y:0})),[{x:0,y:NaN}],[{x:0,y:0},{x:0,y:0}]]){
+      assert.throws(()=>edit(initial,{...route,waypoints:bad}));
+      assert.equal(JSON.stringify(initial),before);
+   }
+   assert.deepEqual(edit(initial,{...route,waypoints:[]}),edit(initial,route));
+ }
+});
