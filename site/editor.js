@@ -1023,6 +1023,10 @@ function showMixedReview(next){
     return [JSON.stringify({ref:p.ref,pin:p.pin}),p.ref+":"+p.pin+(net?" ["+net.name+"]":"")];
   });
   mixedSelect("mixed-from",rows);mixedSelect("mixed-to",rows);
+  mixedSelect("mixed-component",doc.project.components.map(c=>[c.ref,c.ref+" ["+c.lcsc+"]"]));
+  const frozen=new Set(doc.evidence.map(e=>e.candidate.lcsc));
+  mixedSelect("mixed-part",baseCatalog.parts.filter(p=>p.assembly==="tht"||frozen.has(p.lcsc)).map(p=>[p.lcsc,p.lcsc+" "+p.manufacturerPart]));
+  mixedPlacementFields();
   mixedSelect("mixed-route",doc.project.routes.map(r=>[r.id,r.id+" ["+r.net+"] "+r.layer]));
   const view=$("mixed-preview");view.replaceChildren();
   view.setAttribute("viewBox",[-w/2-1,-h/2-1,w+2,h+2].join(" "));
@@ -1073,6 +1077,18 @@ function mixedEdit(make){
   }catch(e){mixedStatus("変更拒否（以前の共通設計を保持）："+e.message);}
 }
 const mixedNumber=id=>$(id).value.trim()===""?NaN:Number($(id).value);
+function mixedPlacementFields(){
+  const c=mixedReview?.document.project.components.find(c=>c.ref===$("mixed-component").value);
+  if(!c)return;
+  const p=c[$("mixed-view").value];
+  $("mixed-place-x").value=p.x;$("mixed-place-y").value=p.y;$("mixed-rotation").value=String(p.rotation);
+}
+$("mixed-component").onchange=mixedPlacementFields;
+$("mixed-view").onchange=mixedPlacementFields;
+const mixedPlacement=()=>({x:mixedNumber("mixed-place-x"),y:mixedNumber("mixed-place-y"),rotation:Number($("mixed-rotation").value)});
+$("mixed-component-add").onclick=()=>mixedEdit(()=>({type:"add-component",lcsc:$("mixed-part").value,...mixedPlacement()}));
+$("mixed-component-place").onclick=()=>mixedEdit(()=>({type:"place",ref:$("mixed-component").value,view:$("mixed-view").value,...mixedPlacement()}));
+$("mixed-component-remove").onclick=()=>mixedEdit(()=>({type:"remove-component",ref:$("mixed-component").value}));
 $("mixed-add").onclick=()=>mixedEdit(()=>({type:"add-route",from:JSON.parse($("mixed-from").value),to:JSON.parse($("mixed-to").value),layer:$("mixed-layer").value,width:mixedNumber("mixed-width")}));
 $("mixed-remove").onclick=()=>mixedEdit(()=>({type:"remove-route",id:$("mixed-route").value}));
 $("mixed-waypoint").onclick=()=>mixedEdit(()=>({type:"append-waypoint",id:$("mixed-route").value,point:{x:mixedNumber("mixed-x"),y:mixedNumber("mixed-y")}}));
