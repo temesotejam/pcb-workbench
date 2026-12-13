@@ -171,6 +171,35 @@ for(const [code,points,count] of [["C158012",[0],2],["C144395",[-2,1,4],4]]){
     writeFileSync(drillPath,changed);
     try{assert.throws(()=>audit(expected));}finally{writeFileSync(drillPath,original);}
     assert.deepEqual(audit(expected),checked);
-    console.log(JSON.stringify({persistentMixedCoupon:code,actualMixedDrillParity:checked,findings:drc.violations.length,unconnected:0,orderReady:false}));
+    // Compare real plotted copper directly with the independently projected model.
+    run(["pcb","export","gerbers","--layers","F.Cu,B.Cu,Edge.Cuts","-o",plot+"/","reference.kicad_pcb"]);
+    const root=fileURLToPath(new URL("../",import.meta.url));
+    const copper=preview=>JSON.parse(execFileSync("python3",["-m","scripts.mixed_copper_audit",plot],
+      {cwd:root,input:JSON.stringify(preview),encoding:"utf8",timeout:15000,stdio:["pipe","pipe","pipe"]}));
+    const copperReport=copper(report.preview);
+    for(const [side,layer] of [["top","F.Cu"],["bottom","B.Cu"]]){
+      const layerReport=copperReport.layers[layer];
+      assert.equal(layerReport.tracks,report.preview.segments.filter(s=>s.layer===side).length);
+      assert.equal(layerReport.platedPadFlashes,count);
+      assert.equal(layerReport.viaFlashes,points.length);
+      assert.equal(layerReport.smdPadFlashes,side==="top"?2:0);
+    }
+    assert.equal(copperReport.orderReady,false);
+    assert.equal(copperReport.outlineGeometryVerified,false);
+    const badModel=clone(report.preview);badModel.vias[0].diameter+=.01;
+    assert.throws(()=>copper(badModel));
+    const topPath=join(plot,copperReport.layers["F.Cu"].file);
+    const topPlot=readFileSync(topPath,"ascii");
+    for(const corrupt of [
+      topPlot.replace(/(^X-?\d+Y-?\d+D03\*)\r?\n/m,""),
+      topPlot.replace("Copper,L1,Top","Copper,L2,Bot"),
+      topPlot.replace("%LPD*%","%LPC*%")
+    ]){
+      assert.notEqual(corrupt,topPlot);
+      writeFileSync(topPath,corrupt);
+      try{assert.throws(()=>copper(report.preview));}finally{writeFileSync(topPath,topPlot);}
+    }
+    assert.deepEqual(copper(report.preview),copperReport);
+    console.log(JSON.stringify({persistentMixedCoupon:code,actualMixedDrillParity:checked,actualMixedCopperParity:copperReport,findings:drc.violations.length,unconnected:0,orderReady:false}));
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
