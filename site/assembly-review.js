@@ -23,7 +23,18 @@ export function detachedZonedAssemblyReviewTables(project,catalog,revision){
     throw Error("Detached zoned assembly review requires 1–16 zones");
   return reviewTables(project,catalog,revision,true);
 }
-function reviewTables(project,catalog,revision,allowBottom){
+// Mixed schema-3 review is explicit; legacy SMD and detached gates are unchanged.
+// These are design parts and footprint anchors, NOT an assembly BOM or CPL.
+export function mixedAssemblyReviewTables(project,catalog,revision){
+  if(project?.schemaVersion!==3||!Array.isArray(project.components)||
+     !Array.isArray(catalog?.parts)||project.board?.copperLayerCount!==undefined||
+     project.zones?.length)
+    throw Error("Mixed assembly review requires a schema-3 two-layer model");
+  const kinds=new Set(project.components.map(c=>catalog.parts.find(p=>p.lcsc===c.lcsc)?.assembly));
+  if(!kinds.has("smd")||!kinds.has("tht"))throw Error("Mixed assembly review requires SMD and THT");
+  return reviewTables(project,catalog,revision,false,true);
+}
+function reviewTables(project,catalog,revision,allowBottom,allowTht=false){
   if(!/^[0-9a-f]{64}$/.test(revision)||!Array.isArray(project?.components)||
      !project.components.length||project.components.length>100||!Array.isArray(catalog?.parts))
     throw Error("Assembly review requires 1–100 placed components and a revision");
@@ -34,7 +45,7 @@ function reviewTables(project,catalog,revision,allowBottom){
     refs.add(c.ref);
     const matches=catalog.parts.filter(p=>p.lcsc===c.lcsc);
     const p=matches[0];
-    if(matches.length!==1||!/^C[1-9][0-9]{0,11}$/.test(c.lcsc)||p.assembly!=="smd")
+    if(matches.length!==1||!/^C[1-9][0-9]{0,11}$/.test(c.lcsc)||(p.assembly!=="smd"&&!(allowTht&&p.assembly==="tht")))
       throw Error("Missing or unsupported assembly identity: "+c.ref);
     const {x,y,rotation}=c.pcb??{};
     if(![x,y].every(v=>Number.isFinite(v)&&Math.abs(v)<=10000)||![0,90,180,270].includes(rotation))

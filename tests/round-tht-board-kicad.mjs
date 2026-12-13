@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync,existsSync,readdirSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {checkMixedReviewDrc} from "../scripts/mixed-review-export.mjs";
+import {mixedAssemblyReviewTables,assemblyReviewTables} from "../site/assembly-review.js";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -150,6 +151,15 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
     assert.ok(process.argv.includes("--geometry-only")&&process.argv[fixtureArg+1]);
     writeFileSync(join(process.argv[fixtureArg+1],`mixed-${code}-${points.length}.json`),JSON.stringify(saved),{flag:"wx"});
   }
+  const rev="a".repeat(64),tables=mixedAssemblyReviewTables(saved.project,catalog,rev);
+  assert.equal(tables.count,2);
+  assert.throws(()=>assemblyReviewTables(saved.project,catalog,rev));
+  assert.throws(()=>mixedAssemblyReviewTables({...saved.project,schemaVersion:1},catalog,rev));
+  assert.throws(()=>mixedAssemblyReviewTables({...saved.project,components:[saved.project.components[1]]},catalog,rev));
+  assert.throws(()=>mixedAssemblyReviewTables(saved.project,{...catalog,parts:[...catalog.parts,catalog.parts.find(p=>p.lcsc===code)]},rev));
+  assert.throws(()=>mixedAssemblyReviewTables(saved.project,{...catalog,parts:catalog.parts.map(p=>p.lcsc===code?{...p,value:"=1+1"}:p)},rev));
+  const rotated=clone(saved.project);rotated.components[0].pcb.rotation=90;
+  assert.ok(mixedAssemblyReviewTables(rotated,catalog,rev).placement.includes('"-8","0","90","Top"'));
   if(process.argv.includes("--geometry-only"))continue;
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-mixed-drills-"));
   try{
@@ -275,7 +285,7 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
     const originalInput=JSON.stringify(saved);
     writeFileSync(inputPath,originalInput);
     const cli=fileURLToPath(new URL("../scripts/mixed-review-export.mjs",import.meta.url));
-    const invoke=(input,output)=>JSON.parse(execFileSync(process.execPath,[cli,input,output],
+    const invoke=(input,output,...options)=>JSON.parse(execFileSync(process.execPath,[cli,input,output,...options],
       {encoding:"utf8",timeout:240000,stdio:["pipe","pipe","pipe"]}));
     const manifest=invoke(inputPath,out);
     assert.equal(manifest.orderReady,false);
@@ -303,6 +313,40 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
     writeFileSync(badInput,JSON.stringify(unrouted));
     assert.throws(()=>invoke(badInput,badOut));
     assert.equal(existsSync(badOut),false);
+    // Optional CLI parts/anchor review, with actual KiCad POS audit on SMD and THT.
+    const partsOut=join(dir,"parts-review"),partsManifest=invoke(inputPath,partsOut,"--parts-review");
+    const review=partsManifest.assemblyReview;
+    assert.equal(review.count,saved.project.components.length);
+    assert.equal(review.scope,"model-datum-only-not-jlcpcb-cpl");
+    assert.equal(review.anchorParity,true);
+    assert.equal(review.modelAngleParity,true);
+    for(const key of ["centroidVerified","rotationVerified","assemblyVerified","orderReady"])assert.equal(review[key],false);
+    assert.equal(Object.keys(partsManifest.files).length,14);
+    const hash=name=>createHash("sha256").update(readFileSync(join(partsOut,name))).digest("hex");
+    for(const [name,record] of Object.entries(partsManifest.files)){
+      assert.equal(hash(name),record.sha256);
+      assert.equal(readFileSync(join(partsOut,name)).length,record.bytes);
+    }
+    assert.equal(review.revisionSha256,hash("design.json"));
+    const anchor=JSON.parse(readFileSync(join(partsOut,"REVIEW_ONLY-anchor-audit.json"),"utf8"));
+    assert.equal(anchor.boardSha256,hash("reference.kicad_pcb"));
+    assert.equal(anchor.reviewPartsSha256,hash("REVIEW_ONLY-parts.csv"));
+    assert.equal(anchor.placementSha256,hash("REVIEW_ONLY-placement.csv"));
+    assert.equal(anchor.reviewPartsPlacementParity,true);
+    assert.equal(anchor.reviewPartsCount,2);
+    assert.deepEqual(anchor.placements.map(p=>p.ref),["J1","R1"]);
+    for(const p of anchor.placements){
+      const component=saved.project.components.find(c=>c.ref===p.ref);
+      assert.equal(p.modelXmm,component.pcb.x);
+      assert.equal(p.modelYmm,component.pcb.y);
+      assert.equal(p.modelRotationDeg,component.pcb.rotation);
+    }
+    const parts=readFileSync(join(partsOut,"REVIEW_ONLY-parts.csv"),"utf8");
+    assert.ok(parts.includes('"'+code+'"')&&parts.includes('"'+passive.lcsc+'"'));
+    assert.throws(()=>invoke(inputPath,partsOut,"--parts-review"));
+    assert.equal(readFileSync(inputPath,"utf8"),originalInput);
+    assert.equal(manifest.assemblyReview,undefined);
+    console.log(JSON.stringify({mixedPartsReview:code,viaCount:points.length,parts:review.count,files:14,anchorParity:true,orderReady:false}));
     // Exercise the actual same-origin HTTP service with a fresh independent KiCad export.
     const hosted=JSON.parse(execFileSync("python3",["-c",`
 import hashlib, io, json, pathlib, sys, threading, urllib.request, zipfile
