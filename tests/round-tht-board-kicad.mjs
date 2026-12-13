@@ -351,7 +351,7 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
     const hosted=JSON.parse(execFileSync("python3",["-c",`
 import hashlib, io, json, pathlib, sys, threading, urllib.request, zipfile
 from http.server import HTTPServer
-from scripts.manufacturing_server import make_handler, MIXED_API, MIXED_FILENAME
+from scripts.manufacturing_server import make_handler, MIXED_API, MIXED_FILENAME, MIXED_PARTS_API, MIXED_PARTS_FILENAME
 source = pathlib.Path(sys.argv[1]).read_bytes()
 with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Path("."))) as server:
     origin = "http://127.0.0.1:" + str(server.server_port)
@@ -378,11 +378,37 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
                 payload = archive.read(name)
                 assert len(payload) == record["bytes"]
                 assert hashlib.sha256(payload).hexdigest() == record["sha256"]
-            print(json.dumps({"files": len(manifest["files"]), "drc": manifest["drc"], "drill": manifest["drill"]}))
+            assert "assemblyReview" not in manifest
+        with urllib.request.urlopen(origin + MIXED_PARTS_API, timeout=10) as reply:
+            assert json.load(reply)["manifestFiles"] == 14
+        request = urllib.request.Request(origin + MIXED_PARTS_API, source,
+                   {"Origin": origin, "Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=160) as reply:
+            parts_data = reply.read()
+            assert reply.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(source).hexdigest()
+            assert reply.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(parts_data).hexdigest()
+            assert MIXED_PARTS_FILENAME in reply.headers["Content-Disposition"]
+        with zipfile.ZipFile(io.BytesIO(parts_data)) as archive:
+            assert archive.testzip() is None
+            review = json.loads(archive.read("review-manifest.json"))
+            assert review["orderReady"] is False and review["manufacturingQualified"] is False
+            assert archive.read("submitted-design.json") == source
+            assert json.loads(archive.read("design.json")) == json.loads(source)
+            assert len(review["files"]) == 14 and len(archive.namelist()) == 17
+            assert set(archive.namelist()) == set(review["files"]) | {"review-manifest.json", "submitted-design.json", "DO_NOT_ORDER.txt"}
+            for name, record in review["files"].items():
+                payload = archive.read(name)
+                assert len(payload) == record["bytes"]
+                assert hashlib.sha256(payload).hexdigest() == record["sha256"]
+            assembly = review["assemblyReview"]
+            assert assembly["count"] == len(json.loads(source)["project"]["components"])
+            assert assembly["anchorParity"] is True and assembly["modelAngleParity"] is True
+            assert all(assembly[k] is False for k in ("orderReady", "assemblyVerified", "centroidVerified", "rotationVerified"))
+        print(json.dumps({"files": len(manifest["files"]), "drc": manifest["drc"], "drill": manifest["drill"], "partsFiles": len(review["files"]), "partsCount": assembly["count"]}))
     finally:
         server.shutdown()
         worker.join()
-`,inputPath,join(dir,"hosted.zip")],{cwd:fileURLToPath(new URL("../",import.meta.url)),encoding:"utf8",timeout:200000,stdio:["pipe","pipe","pipe"]}));
+`,inputPath,join(dir,"hosted.zip")],{cwd:fileURLToPath(new URL("../",import.meta.url)),encoding:"utf8",timeout:380000,stdio:["pipe","pipe","pipe"]}));
     const {hostedMixedReviewSummary}=await import("../library/browser-independent-review-project.js");
     const {unzipSync,zipSync}=await import("fflate");
     const zip=readFileSync(join(dir,"hosted.zip")),source=readFileSync(inputPath);
@@ -400,6 +426,8 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
     delete changedZip["reference.kicad_pcb"];
     await assert.rejects(()=>hostedMixedReviewSummary(zipSync(changedZip),source));
     assert.equal(hosted.files,11);
+    assert.equal(hosted.partsFiles,14);
+    assert.equal(hosted.partsCount,2);
     assert.deepEqual({...hosted.drill,sha256:undefined},{...boundDrill,sha256:undefined});
     assert.equal(hosted.drill.sha256,createHash("sha256").update(unzipSync(zip)["plots/"+hosted.drill.file]).digest("hex"));
     assert.equal(hosted.drc.unconnected,0);
