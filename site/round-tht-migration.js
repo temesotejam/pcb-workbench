@@ -6,6 +6,7 @@ import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {registeredRoundThtReference,ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview} from "./draft-workspace.js";
 import {createIndependentFootprintCandidate} from "./independent-footprint.js";
+import {addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "./round-tht-edit.js";
 
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
 const copy=v=>JSON.parse(JSON.stringify(v));
@@ -136,4 +137,54 @@ export function copyOrdinaryRoundThtReview(project,catalog,footprints,evidence=[
 export function buildOrdinaryRoundThtReview(project,catalog,footprints,evidence=[]){
   const doc=copyOrdinaryRoundThtReview(project,catalog,footprints,evidence);
   return buildRoundThtReviewBoard(doc,{includePreview:true});
+}
+
+
+// Schema 3 preserves ordinary schematic, placement and mixed planar routes
+// in one document. Legacy workspace and native validators reject this schema.
+function persistentMixedProjection(project,catalog,footprints,evidence){
+  if(project?.schemaVersion!==3||!Array.isArray(project.routes))
+    fail("explicit schema 3 mixed review project required");
+  const logical={...project,schemaVersion:1,routes:[]};
+  const doc=copyOrdinaryRoundThtReview(logical,catalog,footprints,evidence);
+  const pairs=new Set();
+  for(const r of project.routes){
+    if(!r||typeof r.id!=="string"||!/^T[1-9][0-9]{0,5}$/.test(r.id)||
+       ![r.from,r.to].every(p=>exact(p,"pin,ref")&&typeof p.ref==="string"&&typeof p.pin==="string")||
+       !Array.isArray(r.waypoints)||r.waypoints.length>100)
+      fail("invalid persistent planar route");
+    const pair=JSON.stringify([r.from.ref+":"+r.from.pin,r.to.ref+":"+r.to.pin].sort());
+    if(pairs.has(pair))fail("duplicate persistent pad pair");
+    pairs.add(pair);
+  }
+  doc.routes=copy(project.routes);
+  const report=buildRoundThtReviewBoard(doc,{includePreview:true});
+  return {doc,report};
+}
+
+// Admission reuses exact full-pad parity before changing the schema.
+export function createPersistentMixedReviewProject(project,catalog,footprints,evidence=[]){
+  copyOrdinaryRoundThtReview(project,catalog,footprints,evidence);
+  const next={...copy(project),schemaVersion:3,routes:copy(project.routes??[])};
+  persistentMixedProjection(next,catalog,footprints,evidence);
+  return next;
+}
+export function buildPersistentMixedReview(project,catalog,footprints,evidence=[]){
+  return persistentMixedProjection(project,catalog,footprints,evidence).report;
+}
+// Transactional route edits reuse the detached primitives and geometry check.
+// The ordinary project remains authoritative; no secondary document is saved.
+export function applyPersistentMixedReviewRouteEdit(project,edit,catalog,footprints,evidence=[]){
+  const {doc}=persistentMixedProjection(project,catalog,footprints,evidence);
+  let changed;
+  switch(edit?.type){
+    case "add-route":changed=addReviewRoute(doc,edit.from,edit.to,edit.layer,edit.width);break;
+    case "remove-route":changed=removeReviewRoute(doc,edit.id);break;
+    case "append-waypoint":changed=appendReviewWaypoint(doc,edit.id,edit.point);break;
+    case "remove-last-waypoint":changed=removeLastReviewWaypoint(doc,edit.id);break;
+    default:fail("unsupported persistent mixed review edit");
+  }
+  const next={...copy(project),routes:changed.routes};
+  persistentMixedProjection(next,catalog,footprints,evidence);
+  return next;
 }

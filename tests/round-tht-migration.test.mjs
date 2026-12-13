@@ -189,3 +189,56 @@ test("all registered THT copy does not require SMD evidence",()=>{
  assert.throws(()=>copyOrdinaryRoundThtReview(bad,realCatalog,null,[]),/freeze/);
  assert.throws(()=>buildOrdinaryRoundThtReview(bad,realCatalog,null,[]),/freeze/);
 });
+
+
+import {createPersistentMixedReviewProject,buildPersistentMixedReview,applyPersistentMixedReviewRouteEdit} from "../site/round-tht-migration.js";
+import {validateProject} from "../site/project-model.js";
+test("persistent mixed ordinary model retains schematic and validates planar copper after JSON reload",()=>{
+ for(const code of ["C158012","C144395"]){
+   const p={schemaVersion:1,name:"mixed persistent",board:{width:40,height:30},
+     components:[c("Q1",mosReference.lcsc,-7,-5),c("Q2",mosReference.lcsc,7,-5,180),c("J1",code,-7,5),c("J2",code,7,5,180)],
+     nets:[{name:"N1",pins:[pin("Q1","1"),pin("Q2","1")]},{name:"N2",pins:[pin("J1","1"),pin("J2","1")]},{name:"N3",pins:[pin("J1","2"),pin("Q1","2")]}]};
+   p.nets[2].schematicLabels=[pin("J1","2")];
+   const evidence=enableIndependentRegisteredDraftBatch(realCatalog,p,[],[mosReference]);
+   p.routes=[{id:"T1",net:"N1",layer:"top",width:.3,from:pin("Q1","1"),to:pin("Q2","1"),waypoints:[{x:0,y:-9}]}];
+   const active=resolveWorkspace(realCatalog,workspaceDocument(p,evidence)),fp=workspaceEditingFootprints(null,active.evidence);
+   const before=JSON.stringify({p,evidence,fp}),args=[active.catalog,fp,evidence];
+   const next=createPersistentMixedReviewProject(active.project,...args);
+   assert.equal(next.schemaVersion,3);
+   assert.deepEqual(next.routes,p.routes);
+   assert.deepEqual(next.nets,p.nets);
+   assert.deepEqual(next.components,p.components);
+   assert.deepEqual(buildPersistentMixedReview(next,...args),buildOrdinaryRoundThtReview(active.project,...args));
+   const edit=(v,e)=>applyPersistentMixedReviewRouteEdit(v,e,...args);
+   const bottom={type:"add-route",from:pin("J1","1"),to:pin("J2","1"),layer:"bottom",width:.3};
+   const q=edit(next,bottom);
+   assert.equal(q.routes[1].layer,"bottom");
+   const z=edit(q,{type:"add-route",from:pin("J1","2"),to:pin("Q1","2"),layer:"top",width:.25});
+   const w=edit(z,{type:"append-waypoint",id:"T2",point:{x:0,y:8}});
+   const report=buildPersistentMixedReview(JSON.parse(JSON.stringify(w)),...args);
+   assert.equal(report.expectedDrills.length,code==="C158012"?4:8);
+   assert.equal(report.preview.segments.filter(s=>s.layer==="bottom").length,2);
+   assert.equal(report.preview.ratlines.length,0);
+   assert.equal(report.orderReady,false);
+   assert.equal(report.independentDrcExecuted,false);
+   assert.deepEqual(w.nets,p.nets);
+   assert.deepEqual(w.components,p.components);
+   assert.deepEqual(edit(w,{type:"remove-last-waypoint",id:"T2"}),z);
+   assert.deepEqual(edit(q,{type:"remove-route",id:"T2"}),next);
+   assert.throws(()=>validateProject(w,active.catalog),/schema/);
+   assert.throws(()=>validateProject(w,active.catalog,true),/schema/);
+   assert.throws(()=>resolveWorkspace(realCatalog,workspaceDocument(w,evidence)),/schema/);
+   assert.throws(()=>buildOrdinaryRoundThtReview(w,...args),/schema/);
+   assert.throws(()=>edit(q,{...bottom,layer:"top"}),/duplicate persistent/);
+   assert.throws(()=>edit(q,{...bottom,to:pin("Q1","2")}));
+   assert.throws(()=>edit(q,{type:"add-route",from:pin("J1","2"),to:pin("Q1","2"),layer:"bottom",width:.3}));
+   assert.throws(()=>edit(q,{type:"append-waypoint",id:"T2",point:{x:99,y:0}}));
+   assert.throws(()=>edit(q,{type:"append-waypoint",id:"T2",point:{x:0,y:0,via:{diameter:.7,drill:.3}}}));
+   const changed=clone(fp);changed.parts[mosReference.lcsc].pads[0].x+=.1;
+   assert.throws(()=>buildPersistentMixedReview(w,active.catalog,changed,evidence),/geometry mismatch/);
+   assert.throws(()=>buildPersistentMixedReview(w,active.catalog,fp,[]),/freeze/);
+   const artwork=clone(w);artwork.zones=[{}];
+   assert.throws(()=>buildPersistentMixedReview(artwork,...args),/artwork|zone/i);
+   assert.equal(JSON.stringify({p,evidence,fp}),before);
+ }
+});
