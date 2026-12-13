@@ -129,20 +129,20 @@ console.log("Detached round THT board geometry regressions passed");
 // Schema-3 browser-document path, not a detached geometry-only fixture.
 import {enableIndependentRegisteredDraftBatch,resolveWorkspace,workspaceDocument,workspaceEditingFootprints} from "../site/draft-workspace.js";
 import {startPersistentMixedReviewDocument,editPersistentMixedReviewDocument,openPersistentMixedReviewDocument} from "../site/round-tht-migration.js";
-for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25}],["C144395",[-2,1,4],4,{width:34.2,height:24.6}]]){
+for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25}],["C144395",[-2,1,4],4,{width:34.2,height:24.6}],["C158012",[],2,{width:27,height:22}]]){
   const ordinary=(ref,lcsc,x,y)=>({ref,lcsc,pcb:{x,y,rotation:0},schematic:{x,y,rotation:0}});
-  const p={schemaVersion:1,name:"Persistent mixed drill coupon "+code,board:boardSize,
+  const p={schemaVersion:1,name:"Persistent mixed drill coupon "+code+" vias "+points.length,board:boardSize,
     components:[ordinary("J1",code,-8,0),ordinary("R1",passive.lcsc,8,0)],
     nets:[{name:"SIGNAL",pins:[pin("J1","1"),pin("R1","1")]}]};
   const evidence=enableIndependentRegisteredDraftBatch(catalog,p,[],[passive]);
   const active=resolveWorkspace(catalog,workspaceDocument(p,evidence));
   const initial=startPersistentMixedReviewDocument(catalog,active.project,active.catalog,workspaceEditingFootprints(null,active.evidence),evidence);
-  const edited=editPersistentMixedReviewDocument(catalog,initial.document,{type:"add-route",from:pin("J1","1"),to:pin("R1","1"),layer:"bottom",width:.3,
+  const edited=editPersistentMixedReviewDocument(catalog,initial.document,{type:"add-route",from:pin("J1","1"),to:pin("R1","1"),layer:points.length?"bottom":"top",width:.3,
     waypoints:points.map(x=>({x,y:0,via:{diameter:.8,drill:.4}}))});
   const {document:saved,report}=openPersistentMixedReviewDocument(catalog,JSON.parse(JSON.stringify(edited.document)));
   assert.equal(report.expectedDrills.length,count);
-  assert.equal(report.expectedVias.length,points.length);
-  assert.deepEqual(report.expectedVias.map(v=>v.x),points);
+  assert.equal((report.expectedVias??[]).length,points.length);
+  assert.deepEqual((report.expectedVias??[]).map(v=>v.x),points);
   assert.equal(report.preview.ratlines.length,0);
   assert.equal(report.orderReady,false);
   if(process.argv.includes("--geometry-only"))continue;
@@ -158,17 +158,19 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
     const plot=join(dir,"plots");mkdirSync(plot);
     run(["pcb","export","drill","--format","excellon","--drill-origin","absolute","--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"]);
     const script=fileURLToPath(new URL("../scripts/verify_round_tht_drills.py",import.meta.url));
-    const expected={components:report.expectedDrills,vias:report.expectedVias};
+    const expected=points.length?{components:report.expectedDrills,vias:report.expectedVias}:report.expectedDrills;
     const audit=e=>JSON.parse(execFileSync("python3",[script,plot],{input:JSON.stringify(e),encoding:"utf8",timeout:15000,stdio:["pipe","pipe","pipe"]}));
     const checked=audit(expected);
     assert.equal(checked.platedComponentHoles,count);
-    assert.equal(checked.platedViaHoles,points.length);
+    assert.equal(checked.platedViaHoles??0,points.length);
     assert.equal(checked.orderReady,false);
     assert.equal(checked.platingQualified,false);
-    const altered=JSON.parse(JSON.stringify(expected));altered.vias[0].x+=.01;
+    const altered=JSON.parse(JSON.stringify(expected));
+    (points.length?altered.vias:altered)[0].x+=.01;
     assert.throws(()=>audit(altered));
     const drillPath=join(plot,checked.file),original=readFileSync(drillPath,"ascii");
-    const changed=original.replace("Plated,PTH,ViaDrill","Plated,PTH,ComponentDrill");
+    const changed=points.length?original.replace("Plated,PTH,ViaDrill","Plated,PTH,ComponentDrill"):
+      original.replace("Plated,PTH,ComponentDrill","Plated,PTH,ViaDrill");
     assert.notEqual(changed,original);
     writeFileSync(drillPath,changed);
     try{assert.throws(()=>audit(expected));}finally{writeFileSync(drillPath,original);}
@@ -204,7 +206,9 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
       writeFileSync(outlinePath,corrupt);
       try{assert.throws(()=>copper(report.preview));}finally{writeFileSync(outlinePath,outlinePlot);}
     }
-    const badModel=clone(report.preview);badModel.vias[0].diameter+=.01;
+    const badModel=clone(report.preview);
+    if(points.length)badModel.vias[0].diameter+=.01;
+    else badModel.pads.find(p=>p.drill!==undefined).radius+=.01;
     assert.throws(()=>copper(badModel));
     const topPath=join(plot,copperReport.layers["F.Cu"].file);
     const topPlot=readFileSync(topPath,"ascii");
@@ -272,7 +276,8 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
     assert.equal(manifest.orderReady,false);
     assert.equal(manifest.manufacturingQualified,false);
     assert.equal(manifest.status,"review-only");
-    assert.deepEqual(manifest.drill,checked);
+    const boundDrill={...checked,platedViaHoles:points.length,sha256:createHash("sha256").update(readFileSync(join(out,"plots",checked.file))).digest("hex")};
+    assert.deepEqual(manifest.drill,boundDrill);
     assert.equal(manifest.gerber.outlineGeometry.widthMm,copperReport.outlineGeometry.widthMm);
     assert.equal(manifest.gerber.maskGeometry["F.Mask"].platedPadOpenings,count);
     assert.equal(manifest.drc.unconnected,0);
@@ -332,7 +337,13 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
     const {hostedMixedReviewSummary}=await import("../library/browser-independent-review-project.js");
     const {unzipSync,zipSync}=await import("fflate");
     const zip=readFileSync(join(dir,"hosted.zip")),source=readFileSync(inputPath);
-    assert.deepEqual(await hostedMixedReviewSummary(zip,source),{findings:hosted.drc.findings,files:11});
+    assert.deepEqual(await hostedMixedReviewSummary(zip,source),{findings:hosted.drc.findings,files:11,componentHoles:count,viaHoles:points.length});
+    for(const key of ["sha256","platedViaHoles","platedComponentHoles"]){
+      const altered=unzipSync(zip),m=JSON.parse(new TextDecoder().decode(altered["review-manifest.json"]));
+      m.drill[key]=key==="sha256"?"0".repeat(64):m.drill[key]+1;
+      altered["review-manifest.json"]=new TextEncoder().encode(JSON.stringify(m));
+      await assert.rejects(()=>hostedMixedReviewSummary(zipSync(altered),source));
+    }
     await assert.rejects(()=>hostedMixedReviewSummary(zip,new TextEncoder().encode("{}")));
     const changedZip=unzipSync(zip);
     changedZip["reference.kicad_pcb"][0]^=1;
@@ -340,10 +351,11 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
     delete changedZip["reference.kicad_pcb"];
     await assert.rejects(()=>hostedMixedReviewSummary(zipSync(changedZip),source));
     assert.equal(hosted.files,11);
-    assert.deepEqual(hosted.drill,checked);
+    assert.deepEqual({...hosted.drill,sha256:undefined},{...boundDrill,sha256:undefined});
+    assert.equal(hosted.drill.sha256,createHash("sha256").update(unzipSync(zip)["plots/"+hosted.drill.file]).digest("hex"));
     assert.equal(hosted.drc.unconnected,0);
     assert.equal(readFileSync(inputPath,"utf8"),originalInput);
-    console.log(JSON.stringify({mixedHostedZip:code,...hosted,orderReady:false}));
+    console.log(JSON.stringify({mixedHostedZip:code,viaCount:points.length,...hosted,orderReady:false}));
     console.log(JSON.stringify({mixedReviewCli:code,files:Object.keys(manifest.files).length,orderReady:false,drc:manifest.drc}));
     console.log(JSON.stringify({persistentMixedCoupon:code,actualMixedDrillParity:checked,actualMixedCopperParity:copperReport,findings:drc.violations.length,unconnected:0,orderReady:false}));
   }finally{rmSync(dir,{recursive:true,force:true});}
