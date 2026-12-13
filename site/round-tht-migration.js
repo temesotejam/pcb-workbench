@@ -2,7 +2,7 @@
 // No catalog registration, physical approval or source mutation.
 // Version 2 admits only existing planar routes with exact supplied source pad geometry.
 import {validateProject,designPartSpec,applyEdit} from "./project-model.js";
-import {buildRoundThtReviewBoard} from "./round-tht-board.js";
+import {buildRoundThtReviewBoard,mixedReviewWaypoint} from "./round-tht-board.js";
 import {registeredRoundThtReference,ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview,resolveWorkspace,workspaceDocument,workspaceEditingFootprints} from "./draft-workspace.js";
 import {createIndependentFootprintCandidate} from "./independent-footprint.js";
@@ -158,7 +158,7 @@ function persistentMixedProjection(project,catalog,footprints,evidence){
     pairs.add(pair);
   }
   doc.routes=copy(project.routes);
-  const report=buildRoundThtReviewBoard(doc,{includePreview:true});
+  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true});
   return {doc,report};
 }
 
@@ -180,11 +180,11 @@ export function applyPersistentMixedReviewRouteEdit(project,edit,catalog,footpri
   switch(edit?.type){
     case "add-route":{
       const points=Object.hasOwn(edit,"waypoints")?edit.waypoints:[];
-      if(!Array.isArray(points)||points.length>100||points.some(p=>!exact(p,"x,y")||!Number.isFinite(p.x)||!Number.isFinite(p.y)))
-        fail("invalid initial planar waypoints");
-      changed=addReviewRoute(doc,edit.from,edit.to,edit.layer,edit.width);
-      const id=changed.routes.at(-1).id;
-      for(const point of points)changed=appendReviewWaypoint(changed,id,point);
+      if(!Array.isArray(points)||points.length>100||points.some(p=>!mixedReviewWaypoint(p,true)))
+        fail("invalid initial mixed waypoints");
+      changed=addReviewRoute(doc,edit.from,edit.to,edit.layer,edit.width,{layerTransitions:points.some(p=>p.via)});
+      // Validate all transitions together, not an incomplete path.
+      changed.routes.at(-1).waypoints=copy(points);
       break;
     }
     case "remove-route":changed=removeReviewRoute(doc,edit.id);break;
