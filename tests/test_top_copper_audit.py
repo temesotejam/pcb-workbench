@@ -250,3 +250,83 @@ G37*
                     self.audit(board, filled, bad, "B.Cu", detached_outer=True)
             with self.assertRaises(ValueError):
                 self.audit(board, filled, gerber, "B.Cu")
+
+
+class MixedModelCopperTest(unittest.TestCase):
+    def setUp(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.preview = {
+            "pads": [
+                dict(ref="J1", pin="1", x=-2, y=0, rotation=0, layer="top",
+                     shape="circle", radius=.9, drill=.8),
+                dict(ref="R1", pin="1", x=2, y=0, rotation=90, layer="top",
+                     shape="rect", width=1.2, height=.6),
+            ],
+            "vias": [dict(x=0, y=0, diameter=.8, drill=.4, net="N")],
+            "segments": [
+                dict(layer="bottom", width=.25, **{"from":{"x":-2,"y":0},"to":{"x":0,"y":0}}),
+                dict(layer="top", width=.25, **{"from":{"x":0,"y":0},"to":{"x":2,"y":0}}),
+            ],
+            "ratlines": [],
+        }
+        header = "%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\n"
+        shared = "%ADD10C,1.8*%\n%ADD11C,0.8*%\n%ADD12C,0.25*%\n"
+        holes = "D10*\nX98000000Y-100000000D03*\nD11*\nX100000000Y-100000000D03*\n"
+        self.top = ("%TF.FileFunction,Copper,L1,Top*%\n" + header + shared
+                    + "%ADD13R,0.6X1.2*%\n" + holes
+                    + "D13*\nX102000000Y-100000000D03*\nD12*\n"
+                    + "X100000000Y-100000000D02*\nX102000000Y-100000000D01*\nM02*")
+        self.bottom = ("%TF.FileFunction,Copper,L2,Bot*%\n" + header + shared + holes
+                       + "D12*\nX98000000Y-100000000D02*\nX100000000Y-100000000D01*\nM02*")
+        (self.root / "board.gtl").write_text(self.top, encoding="ascii")
+        (self.root / "board.gbl").write_text(self.bottom, encoding="ascii")
+        (self.root / "board.gm1").write_text("%TF.FileFunction,Profile,NP*%\nM02*", encoding="ascii")
+
+    def audit(self, preview=None):
+        from scripts.mixed_copper_audit import audit_mixed_copper
+        return audit_mixed_copper(self.preview if preview is None else preview, list(self.root.iterdir()))
+
+    def test_model_parity(self):
+        result = self.audit()
+        for layer, smd in (("F.Cu", 1), ("B.Cu", 0)):
+            row = result["layers"][layer]
+            self.assertEqual((row["tracks"], row["platedPadFlashes"],
+                              row["viaFlashes"], row["smdPadFlashes"]), (1, 1, 1, smd))
+        self.assertFalse(result["orderReady"])
+        self.assertFalse(result["outlineGeometryVerified"])
+
+    def test_plot_corruption(self):
+        path = self.root / "board.gbl"
+        for old, new in (
+                ("1.8*%", "1.7*%"), ("0.8*%", "0.81*%"),
+                ("0.25*%", "0.26*%"), ("X98000000Y-100000000D03*",""),
+                ("X100000000Y-100000000D03*", "X100000001Y-100000000D03*"),
+                ("D01*","D02*"), ("Copper,L2,Bot","Copper,L1,Top"),
+                ("%LPD*%", "%LPC*%"), ("M02*", "X100000000Y-100000000D03*\nM02*")):
+            with self.subTest(old=old):
+                path.write_text(self.bottom.replace(old,new), encoding="ascii")
+                try:
+                    with self.assertRaises(ValueError):
+                        self.audit()
+                finally:
+                    path.write_text(self.bottom, encoding="ascii")
+
+    def test_bad_model(self):
+        from copy import deepcopy
+        for change in (
+                lambda p: p["pads"][1].update(rotation=45),
+                lambda p: p["pads"][1].update(shape="pill"),
+                lambda p: p["pads"][1].update(layer="bottom"),
+                lambda p: p["pads"][1].update(x=2.0000001),
+                lambda p: p["vias"][0].update(diameter=.81),
+                lambda p: p["ratlines"].append({}),
+                lambda p: p["pads"].append(p["pads"][0]),
+                lambda p: p["segments"][0].update(layer="top")):
+            p = deepcopy(self.preview)
+            change(p)
+            with self.assertRaises(ValueError):
+                self.audit(p)
