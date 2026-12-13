@@ -432,6 +432,85 @@ def run():
                 expect(status).to_contain_text("製造ZIPの内容が一致しません")
                 expect(button).to_be_enabled()
                 assert len(downloads) == expected_downloads, "Rejected request must not download a bundle"
+                # Real authenticated Chromium -> schema-3 mixed manufacturing API -> KiCad ZIP.
+                fixture_dir = Path(directory) / "mixed-fixtures"
+                fixture_dir.mkdir()
+                subprocess.run(["node", "tests/round-tht-board-kicad.mjs", "--geometry-only",
+                                "--mixed-fixture-dir", str(fixture_dir)], cwd=ROOT, check=True, timeout=120)
+                fixtures = sorted(fixture_dir.glob("mixed-*.json"))
+                assert len(fixtures) == 3
+                ordinary_before = page.evaluate("(key)=>localStorage.getItem(key)", KEY)
+                mixed_panel = page.locator("#persistent-mixed-panel")
+                if not mixed_panel.evaluate("(e)=>e.open"):
+                    mixed_panel.locator(":scope > summary").click()
+                mixed_button = page.locator("#mixed-fabrication")
+                mixed_status = page.locator("#mixed-fabrication-status")
+                for fixture in fixtures:
+                    design = json.loads(fixture.read_text(encoding="utf8"))
+                    vias = sum("via" in w for track in design["project"]["routes"] for w in track["waypoints"])
+                    holes = 4 if "C144395" in fixture.name else 2
+                    page.locator("#mixed-load").set_input_files(fixture)
+                    expect(page.locator("#mixed-status")).to_contain_text(f"ビア {vias}、未配線リンク 0")
+                    with page.expect_download(timeout=390000) as event:
+                        mixed_button.click()
+                    result = event.value
+                    assert result.suggested_filename == "PCBWB-MIXED-REVIEW-DO-NOT-ORDER.zip"
+                    target = Path(directory) / (fixture.stem + ".zip")
+                    result.save_as(target)
+                    with zipfile.ZipFile(target) as archive:
+                        assert archive.testzip() is None
+                        submitted = archive.read("submitted-design.json")
+                        assert json.loads(submitted) == design
+                        assert json.loads(archive.read("design.json")) == design
+                        manifest = json.loads(archive.read("review-manifest.json"))
+                        assert manifest["orderReady"] is False and manifest["manufacturingQualified"] is False
+                        assert manifest["drc"]["unconnected"] == manifest["drc"]["errors"] == 0
+                        assert manifest["drill"]["platedComponentHoles"] == holes
+                        assert manifest["drill"]["platedViaHoles"] == vias
+                        assert len(manifest["files"]) == 11
+                        assert set(archive.namelist()) == set(manifest["files"]) | {
+                            "review-manifest.json", "submitted-design.json", "DO_NOT_ORDER.txt"}
+                        for name, record in manifest["files"].items():
+                            payload = archive.read(name)
+                            assert len(payload) == record["bytes"]
+                            assert hashlib.sha256(payload).hexdigest() == record["sha256"]
+                        assert hashlib.sha256(archive.read("plots/" + manifest["drill"]["file"])).hexdigest() == manifest["drill"]["sha256"]
+                    expect(mixed_status).to_contain_text(f"部品穴 {holes} / ビア穴 {vias}")
+                    expect(mixed_status).to_contain_text("発注不可")
+                    expect(mixed_button).to_be_enabled()
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                    print("Live Chromium mixed manufacturing verified:", fixture.name, flush=True)
+                assert len(downloads) == expected_downloads + 3
+
+                # Replay a previously valid real response after editing its source during delivery.
+                # The server response is held by interception, not a second KiCad execution.
+                actual_zip = target.read_bytes()
+                mixed_api = origin + "/api/mixed-review-fabrication"
+                intercepted = []
+                def stale_mixed(route):
+                    if route.request.method != "POST":
+                        return route.continue_()
+                    assert route.request.post_data_buffer == submitted
+                    intercepted.append(True)
+                    page.evaluate("document.getElementById('mixed-remove').click()")
+                    route.fulfill(status=200, content_type="application/zip",
+                                  headers={"X-PCBWB-Source-SHA256":hashlib.sha256(submitted).hexdigest(),
+                                           "X-PCBWB-Bundle-SHA256":hashlib.sha256(actual_zip).hexdigest()},
+                                  body=actual_zip)
+                page.route(mixed_api, stale_mixed)
+                mixed_button.click()
+                expect(mixed_status).to_contain_text("以前の出力結果を破棄", timeout=30000)
+                expect(mixed_button).to_be_enabled()
+                expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
+                assert len(intercepted) == 1
+                assert len(downloads) == expected_downloads + 3
+                mixed_button.click()
+                expect(mixed_status).to_contain_text("未配線リンク")
+                assert len(intercepted) == 1
+                assert len(downloads) == expected_downloads + 3
+                assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                page.unroute(mixed_api, stale_mixed)
+                print("Chromium rejected a stale valid mixed manufacturing ZIP", flush=True)
                 assert not errors, errors
                 context.close()
                 browser.close()
