@@ -330,3 +330,55 @@ class MixedModelCopperTest(unittest.TestCase):
             change(p)
             with self.assertRaises(ValueError):
                 self.audit(p)
+
+
+    def test_independent_model_outline(self):
+        from scripts.mixed_copper_audit import audit_mixed_copper
+        path = self.root / "board.gm1"
+        board = {"width": 30, "height": 25}
+        outline = """%TF.FileFunction,Profile,NP*%
+%FSLAX46Y46*%
+%MOMM*%
+%LPD*%
+%ADD10C,0.05*%
+G01*
+D10*
+X85000000Y-87500000D02*
+X115000000Y-87500000D01*
+X115000000Y-112500000D01*
+X85000000Y-112500000D01*
+X85000000Y-87500000D01*
+M02*
+"""
+        path.write_text(outline, encoding="ascii")
+        def checked(size=board):
+            return audit_mixed_copper(self.preview, list(self.root.iterdir()), board=size)
+        result = checked()
+        self.assertTrue(result["outlineGeometryVerified"])
+        self.assertFalse(result["orderReady"])
+        geometry = result["outlineGeometry"]
+        self.assertEqual(geometry["segments"], 4)
+        self.assertEqual(float(geometry["widthMm"]), 30)
+        self.assertEqual(float(geometry["heightMm"]), 25)
+        self.assertFalse(self.audit()["outlineGeometryVerified"])
+        for size in (None, {"width": 30.01, "height": 25}, {"width": 30, "height": 24},
+                     {"width": 30.000001, "height": 25}, {"width": True, "height": 25},
+                     {"width": 4, "height": 25}, {"width": 30}, {"width": 30, "height": 25, "offset": 1}):
+            with self.subTest(size=size), self.assertRaises(ValueError):
+                checked(size)
+        for old, new in (
+                ("0.05*%", "0.06*%"),
+                ("X115000000Y-87500000D01*\n", ""),
+                ("X115000000", "X115010000"),
+                ("X85000000", "X85010000"),
+                ("M02*", "X85000000Y-87500000D03*\nM02*"),
+                ("M02*", "X115000000Y-87500000D01*\nM02*"),
+                ("%LPD*%", "%LPC*%")):
+            with self.subTest(old=old):
+                path.write_text(outline.replace(old, new), encoding="ascii")
+                try:
+                    with self.assertRaises(ValueError):
+                        checked()
+                finally:
+                    path.write_text(outline, encoding="ascii")
+        self.assertEqual(checked(), result)

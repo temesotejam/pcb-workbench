@@ -13,9 +13,11 @@ import sys
 
 from .inner_copper_audit import edge, parse_inner
 from .probe_copper_plot import audit_plot_files
+from .outline_audit import audit_outline_bounds
 
 LAYERS = {"top": "F.Cu", "bottom": "B.Cu"}
 GRID = Decimal("0.000001")
+_NO_BOARD = object()
 
 
 def mm(value):
@@ -103,7 +105,23 @@ def expected_geometry(preview):
     return tracks, flashes, through, via_flashes
 
 
-def audit_mixed_copper(preview, paths):
+def audit_mixed_outline(board, gerber):
+    """Derive the closed rectangular profile from model dimensions, not KiCad."""
+    if not isinstance(board, dict) or set(board) != {"width", "height"}:
+        raise ValueError("Invalid mixed board dimensions")
+    width, height = (mm(board[k]) for k in ("width", "height"))
+    if min(width, height) < 5:
+        raise ValueError("Invalid mixed board dimensions")
+    # Reject dimensions that would require rounding a half-nanometre corner
+    # in the current serializer. Do not accept a shifted rectangle.
+    dx, dy = width / 2, height / 2
+    if dx % GRID or dy % GRID:
+        raise ValueError("Mixed board corners require sub-nanometre rounding")
+    return audit_outline_bounds(100-dx, 100-dy, 100+dx, 100+dy,
+                                Decimal("0.05"), gerber)
+
+
+def audit_mixed_copper(preview, paths, *, board=_NO_BOARD):
     if any(not p.is_file() or p.is_symlink() or not 0 < p.stat().st_size <= 32*1024*1024 for p in paths):
         raise ValueError("Invalid mixed plot file")
     layers = audit_plot_files(paths)
@@ -118,14 +136,32 @@ def audit_mixed_copper(preview, paths):
         result[layer] = {"tracks": sum(actual_tracks.values()), "smdPadFlashes": sum(pads[side].values()),
                          "platedPadFlashes": sum(through.values()), "viaFlashes": sum(vias.values()),
                          **layers[side]}
-    return {"layers": result, "outlineIdentity": layers["outline"], "outlineGeometryVerified": False,
-            "scope": "mixed model nominal copper geometry only", "orderReady": False}
+    outline = None if board is _NO_BOARD else audit_mixed_outline(
+        board, by_name[layers["outline"]["file"]].read_text(encoding="ascii"))
+    report = {"layers": result, "outlineIdentity": layers["outline"],
+              "outlineGeometryVerified": outline is not None,
+              "scope": ("mixed model nominal copper and rectangular outline geometry only"
+                        if outline is not None else "mixed model nominal copper geometry only"),
+              "orderReady": False}
+    if outline is not None:
+        report["outlineGeometry"] = outline
+    return report
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("Usage: python3 -m scripts.mixed_copper_audit PLOT_DIRECTORY < preview.json")
+        sys.exit("Usage: python3 -m scripts.mixed_copper_audit PLOT_DIRECTORY < preview-or-board-preview.json")
     data = sys.stdin.read(8*1024*1024 + 1)
     if len(data) > 8*1024*1024:
         raise ValueError("Mixed preview exceeds size limit")
-    print(json.dumps(audit_mixed_copper(json.loads(data), list(Path(sys.argv[1]).iterdir()))))
+    request = json.loads(data)
+    paths = list(Path(sys.argv[1]).iterdir())
+    # Preserve legacy preview-only CLI requests; explicit board envelope cannot
+    # silently downgrade to an identity-only check.
+    if isinstance(request, dict) and set(request) == {"board", "preview"}:
+        if not isinstance(request["board"], dict):
+            raise ValueError("Missing mixed board dimensions")
+        report = audit_mixed_copper(request["preview"], paths, board=request["board"])
+    else:
+        report = audit_mixed_copper(request, paths)
+    print(json.dumps(report))

@@ -15,7 +15,11 @@ def audit_rectangular_outline(board, gerber):
     match = RECT.fullmatch(lines[0]) if len(lines) == 1 else None
     if not match:
         raise ValueError("Unsupported reference board outline")
-    x1, y1, x2, y2, width = map(Decimal, match.groups())
+    return audit_outline_bounds(*map(Decimal, match.groups()), gerber)
+
+
+def audit_outline_bounds(x1, y1, x2, y2, width, gerber):
+    """Compare four exact strokes against independently supplied PCB bounds."""
     if not (x1 < x2 and y1 < y2 and width > 0):
         raise ValueError("Invalid reference board outline")
     corners = [(x1, -y1), (x2, -y1), (x2, -y2), (x1, -y2)]

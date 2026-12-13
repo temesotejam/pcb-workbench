@@ -127,9 +127,9 @@ console.log("Detached round THT board geometry regressions passed");
 // Schema-3 browser-document path, not a detached geometry-only fixture.
 import {enableIndependentRegisteredDraftBatch,resolveWorkspace,workspaceDocument,workspaceEditingFootprints} from "../site/draft-workspace.js";
 import {startPersistentMixedReviewDocument,editPersistentMixedReviewDocument,openPersistentMixedReviewDocument} from "../site/round-tht-migration.js";
-for(const [code,points,count] of [["C158012",[0],2],["C144395",[-2,1,4],4]]){
+for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25}],["C144395",[-2,1,4],4,{width:34.2,height:24.6}]]){
   const ordinary=(ref,lcsc,x,y)=>({ref,lcsc,pcb:{x,y,rotation:0},schematic:{x,y,rotation:0}});
-  const p={schemaVersion:1,name:"Persistent mixed drill coupon "+code,board:{width:30,height:25},
+  const p={schemaVersion:1,name:"Persistent mixed drill coupon "+code,board:boardSize,
     components:[ordinary("J1",code,-8,0),ordinary("R1",passive.lcsc,8,0)],
     nets:[{name:"SIGNAL",pins:[pin("J1","1"),pin("R1","1")]}]};
   const evidence=enableIndependentRegisteredDraftBatch(catalog,p,[],[passive]);
@@ -137,7 +137,7 @@ for(const [code,points,count] of [["C158012",[0],2],["C144395",[-2,1,4],4]]){
   const initial=startPersistentMixedReviewDocument(catalog,active.project,active.catalog,workspaceEditingFootprints(null,active.evidence),evidence);
   const edited=editPersistentMixedReviewDocument(catalog,initial.document,{type:"add-route",from:pin("J1","1"),to:pin("R1","1"),layer:"bottom",width:.3,
     waypoints:points.map(x=>({x,y:0,via:{diameter:.8,drill:.4}}))});
-  const {report}=openPersistentMixedReviewDocument(catalog,JSON.parse(JSON.stringify(edited.document)));
+  const {document:saved,report}=openPersistentMixedReviewDocument(catalog,JSON.parse(JSON.stringify(edited.document)));
   assert.equal(report.expectedDrills.length,count);
   assert.equal(report.expectedVias.length,points.length);
   assert.deepEqual(report.expectedVias.map(v=>v.x),points);
@@ -174,8 +174,8 @@ for(const [code,points,count] of [["C158012",[0],2],["C144395",[-2,1,4],4]]){
     // Compare real plotted copper directly with the independently projected model.
     run(["pcb","export","gerbers","--layers","F.Cu,B.Cu,Edge.Cuts","-o",plot+"/","reference.kicad_pcb"]);
     const root=fileURLToPath(new URL("../",import.meta.url));
-    const copper=preview=>JSON.parse(execFileSync("python3",["-m","scripts.mixed_copper_audit",plot],
-      {cwd:root,input:JSON.stringify(preview),encoding:"utf8",timeout:15000,stdio:["pipe","pipe","pipe"]}));
+    const copper=(preview,board=saved.project.board)=>JSON.parse(execFileSync("python3",["-m","scripts.mixed_copper_audit",plot],
+      {cwd:root,input:JSON.stringify({preview,board}),encoding:"utf8",timeout:15000,stdio:["pipe","pipe","pipe"]}));
     const copperReport=copper(report.preview);
     for(const [side,layer] of [["top","F.Cu"],["bottom","B.Cu"]]){
       const layerReport=copperReport.layers[layer];
@@ -185,7 +185,23 @@ for(const [code,points,count] of [["C158012",[0],2],["C144395",[-2,1,4],4]]){
       assert.equal(layerReport.smdPadFlashes,side==="top"?2:0);
     }
     assert.equal(copperReport.orderReady,false);
-    assert.equal(copperReport.outlineGeometryVerified,false);
+    assert.equal(copperReport.outlineGeometryVerified,true);
+    assert.equal(copperReport.outlineGeometry.segments,4);
+    assert.equal(Number(copperReport.outlineGeometry.widthMm),boardSize.width);
+    assert.equal(Number(copperReport.outlineGeometry.heightMm),boardSize.height);
+    assert.throws(()=>copper(report.preview,{...boardSize,width:boardSize.width+.02}));
+    assert.throws(()=>copper(report.preview,null));
+    const outlinePath=join(plot,copperReport.outlineIdentity.file);
+    const outlinePlot=readFileSync(outlinePath,"ascii");
+    for(const corrupt of [
+      outlinePlot.replace(/(^X-?\d+Y-?\d+D01\*)\r?\n/m,""),
+      outlinePlot.replace(/X(-?\d+)(Y-?\d+D01\*)/,(_,x,tail)=>"X"+(Number(x)+10000)+tail),
+      outlinePlot.replace(/Profile,(?:NP|P)\*/,"Profile,Invalid*")
+    ]){
+      assert.notEqual(corrupt,outlinePlot);
+      writeFileSync(outlinePath,corrupt);
+      try{assert.throws(()=>copper(report.preview));}finally{writeFileSync(outlinePath,outlinePlot);}
+    }
     const badModel=clone(report.preview);badModel.vias[0].diameter+=.01;
     assert.throws(()=>copper(badModel));
     const topPath=join(plot,copperReport.layers["F.Cu"].file);
