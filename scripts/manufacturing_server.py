@@ -1479,6 +1479,13 @@ def mixed_review_bundle(output, source):
         identities = [drill["file"], *[v["file"] for v in audited]]
         if (gerber.get("outlineGeometryVerified") is not True or gerber.get("orderReady") is not False
                 or drill.get("orderReady") is not False or drill.get("platingQualified") is not False
+                or drill["sha256"] != files["plots/" + drill["file"]]["sha256"]
+                or type(drill.get("platedComponentHoles")) is not int or drill["platedComponentHoles"] < 1
+                or type(drill.get("platedViaHoles")) is not int or drill["platedViaHoles"] < 0
+                or any(v["platedPadFlashes"] != drill["platedComponentHoles"] or
+                       v["viaFlashes"] != drill["platedViaHoles"] for v in gerber["layers"].values())
+                or any(v["platedPadOpenings"] != drill["platedComponentHoles"] or v["viaOpenings"] != 0
+                       for v in gerber["maskGeometry"].values())
                 or any(v["sha256"] != files["plots/" + v["file"]]["sha256"] for v in audited)):
             raise ValueError()
         if len(set(identities)) != 7 or {"plots/" + n for n in identities} != names:

@@ -44,6 +44,11 @@ export function exportMixedReview(inputPath,outputPath){
       "--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"]);
     const expected=report.expectedVias?.length?{components:report.expectedDrills,vias:report.expectedVias}:report.expectedDrills;
     const drill=JSON.parse(run("python3",[join(root,"scripts/verify_round_tht_drills.py"),plot],{input:json(expected)}));
+    // Normalize the component-only case and bind the independently audited drill bytes.
+    drill.platedViaHoles??=0;
+    if(!/^reference[\w.-]*\.drl$/.test(drill.file)||drill.platedComponentHoles!==report.expectedDrills.length||
+       drill.platedViaHoles!==(report.expectedVias?.length??0))throw Error("Mixed drill report mismatch");
+    drill.sha256=sha(readFileSync(join(plot,drill.file)));
     run("kicad-cli",["pcb","export","gerbers","--layers",layers,"-o",plot+"/","reference.kicad_pcb"]);
     const gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot],
       {cwd:root,input:json({board:document.project.board,preview:report.preview,verifyPaste:true,verifyMask:true})}));
@@ -58,6 +63,7 @@ export function exportMixedReview(inputPath,outputPath){
       if(!stat.isFile()||!stat.size||stat.size>32*1024*1024)throw Error("Invalid output file: "+p);
       return [p,{bytes:stat.size,sha256:sha(readFileSync(path))}];
     }));
+    if(drill.sha256!==files["plots/"+drill.file]?.sha256)throw Error("Audited drill changed after verification");
     const manifest={format:"pcbwb-mixed-fabrication-review",version:1,
       status:"review-only",orderReady:false,manufacturingQualified:false,
       catalogSha256:sha(catalogBytes),drc,drill,gerber,files,

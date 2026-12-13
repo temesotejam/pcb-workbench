@@ -42,10 +42,13 @@ class MixedHostedTests(unittest.TestCase):
         manifest = {"format": "pcbwb-mixed-fabrication-review", "version": 1,
                     "status": "review-only", "orderReady": False, "manufacturingQualified": False,
                     "files": records, "drc": {"findings": 0, "errors": 0, "unconnected": 0},
-                    "drill": {"file": names[6], "orderReady": False, "platingQualified": False},
-                    "gerber": {"layers": {"F.Cu": audit(0), "B.Cu": audit(1)},
+                    "drill": {**audit(6), "orderReady": False, "platingQualified": False,
+                              "platedComponentHoles": 2, "platedViaHoles": 0},
+                    "gerber": {"layers": {k: dict(audit(i), platedPadFlashes=2, viaFlashes=0)
+                                          for k, i in (("F.Cu", 0), ("B.Cu", 1))},
                                "outlineIdentity": audit(2), "frontPasteGeometry": audit(3),
-                               "maskGeometry": {"F.Mask": audit(4), "B.Mask": audit(5)},
+                               "maskGeometry": {k: dict(audit(i), platedPadOpenings=2, viaOpenings=0)
+                                                for k, i in (("F.Mask", 4), ("B.Mask", 5))},
                                "outlineGeometryVerified": True, "orderReady": False}}
         def save():
             (out / "review-manifest.json").write_text(json.dumps(manifest))
@@ -86,6 +89,19 @@ class MixedHostedTests(unittest.TestCase):
         with self.assertRaises(Rejected):
             mixed_review_bundle(out, self.source)
         manifest["gerber"]["layers"]["F.Cu"]["sha256"] = original
+        save()
+        for record, key, wrong in (
+                (manifest["drill"], "sha256", "0" * 64),
+                (manifest["drill"], "platedViaHoles", 1),
+                (manifest["drill"], "platedComponentHoles", True),
+                (manifest["gerber"]["layers"]["B.Cu"], "platedPadFlashes", 3),
+                (manifest["gerber"]["maskGeometry"]["F.Mask"], "viaOpenings", 1)):
+            original = record[key]
+            record[key] = wrong
+            save()
+            with self.assertRaises(Rejected):
+                mixed_review_bundle(out, self.source)
+            record[key] = original
         save()
         (out / "plots/extra").write_bytes(b"extra")
         with self.assertRaises(Rejected):

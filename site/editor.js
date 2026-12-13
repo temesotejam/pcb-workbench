@@ -1307,7 +1307,7 @@ $("mixed-fabrication").onclick=async()=>{
     if(!current())return;
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=el("a",null,document.body);
     a.href=url;a.download="PCBWB-MIXED-REVIEW-DO-NOT-ORDER.zip";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    message.textContent="独立照合済み参考ZIP取得（発注不可） · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · シルク・BOM/CPL未対応";
+    message.textContent="独立照合済み参考ZIP取得（発注不可） · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · 部品穴 "+summary.componentHoles+" / ビア穴 "+summary.viaHoles+" · シルク・BOM/CPL未対応";
   }catch(e){if(current())message.textContent="取得不可: "+e.message}
   finally{if(!current())message.textContent="設計変更のため以前の出力結果を破棄しました";submit.disabled=false}
 };

@@ -275,7 +275,8 @@ export async function hostedMixedReviewSummary(bytes,source){
   const stable=v=>v===null||typeof v!=="object"?JSON.stringify(v):
     Array.isArray(v)?"["+v.map(stable).join(",")+"]":
     "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+stable(v[k])).join(",")+"}";
-  if(stable(parse("design.json"))!==stable(JSON.parse(decoder.decode(source))))reject();
+  const sourceDoc=JSON.parse(decoder.decode(source));
+  if(stable(parse("design.json"))!==stable(sourceDoc))reject();
   const m=parse("review-manifest.json"),record=m?.files;
   if(m?.format!=="pcbwb-mixed-fabrication-review"||m.version!==1||m.status!=="review-only"||
      m.orderReady!==false||m.manufacturingQualified!==false||
@@ -291,10 +292,19 @@ export async function hostedMixedReviewSummary(bytes,source){
   const audited=[g.outlineIdentity,g.frontPasteGeometry,...Object.values(g.layers),...Object.values(g.maskGeometry)];
   const names=[d.file,...audited.map(v=>v?.file)];
   if(new Set(names).size!==7||names.some(n=>typeof n!=="string"||!Object.hasOwn(record,"plots/"+n))||
+     d.sha256!==record["plots/"+d.file]?.sha256||
      audited.some(v=>v?.sha256!==record["plots/"+v?.file]?.sha256))reject();
+  const routes=sourceDoc?.project?.routes;
+  if(!Array.isArray(routes)||routes.some(r=>!Array.isArray(r?.waypoints)))reject();
+  const expectedVias=routes.reduce((n,r)=>n+r.waypoints.filter(w=>w?.via).length,0);
+  const holes=d.platedComponentHoles,vias=d.platedViaHoles;
+  if(!Number.isSafeInteger(holes)||holes<1||!Number.isSafeInteger(vias)||vias!==expectedVias||
+     d.resolutionMm!==0.001||d.coordinateSystem!=="absolute metric; x=100+x_model, y=-100+y_model"||
+     Object.values(g.layers).some(v=>v.platedPadFlashes!==holes||v.viaFlashes!==vias)||
+     Object.values(g.maskGeometry).some(v=>v.platedPadOpenings!==holes||v.viaOpenings!==0))reject();
   const report=parse("drc.json"),drc=m.drc;
   if(!Array.isArray(report?.violations)||!Array.isArray(report.unconnected_items)||report.unconnected_items.length||
      report.violations.some(v=>v?.severity!=="warning")||drc?.errors!==0||drc.unconnected!==0||
      drc.findings!==report.violations.length||!decoder.decode(files["DO_NOT_ORDER.txt"]).includes("REVIEW ONLY"))reject();
-  return {findings:drc.findings,files:11};
+  return {findings:drc.findings,files:11,componentHoles:holes,viaHoles:vias};
 }
