@@ -382,3 +382,73 @@ M02*
                 finally:
                     path.write_text(outline, encoding="ascii")
         self.assertEqual(checked(), result)
+
+
+    def test_mixed_front_paste(self):
+        from scripts.mixed_copper_audit import audit_mixed_copper
+        from copy import deepcopy
+        board = {"width": 30, "height": 25}
+        (self.root / "board.gm1").write_text("""%TF.FileFunction,Profile,NP*%
+%FSLAX46Y46*%
+%MOMM*%
+%LPD*%
+%ADD10C,0.05*%
+G01*
+D10*
+X85000000Y-87500000D02*
+X115000000Y-87500000D01*
+X115000000Y-112500000D01*
+X85000000Y-112500000D01*
+X85000000Y-87500000D01*
+M02*
+""", encoding="ascii")
+        path = self.root / "board.gtp"
+        paste = """%TF.FileFunction,Paste,Top*%
+%FSLAX46Y46*%
+%MOMM*%
+%LPD*%
+%ADD10R,0.6X1.2*%
+G01*
+D10*
+X102000000Y-100000000D03*
+M02*
+"""
+        def audit(preview=self.preview, **kwargs):
+            return audit_mixed_copper(preview, list(self.root.iterdir()), board=board, **kwargs)
+        with self.assertRaises(ValueError):
+            audit(verify_paste=True)
+        path.write_text(paste, encoding="ascii")
+        report = audit(verify_paste=True)
+        self.assertEqual(report["frontPasteGeometry"]["padFlashes"], 1)
+        self.assertEqual(report["frontPasteGeometry"]["pasteExpansionMm"], 0)
+        self.assertFalse(report["frontPasteGeometry"]["stencilQualified"])
+        self.assertTrue(report["outlineGeometryVerified"])
+        self.assertFalse(report["orderReady"])
+        with self.assertRaises(ValueError):
+            audit()
+        with self.assertRaises(ValueError):
+            audit(verify_paste=1)
+        with self.assertRaises(ValueError):
+            audit_mixed_copper(self.preview, list(self.root.iterdir()), verify_paste=True)
+        for old, new in (
+            ("0.6X1.2", "1.2X0.6"), ("0.6X1.2", "0.61X1.2"),
+            ("X102000000Y-100000000D03*", ""),
+            ("X102000000Y-100000000D03*", "X102000001Y-100000000D03*"),
+            ("M02*", "X102000000Y-100000000D03*\nM02*"),
+            ("M02*", "X98000000Y-100000000D03*\nM02*"),
+            ("M02*", "X100000000Y-100000000D03*\nM02*"),
+            ("Paste,Top", "Paste,Bot"), ("%LPD*%", "%LPC*%"),
+            ("M02*", "X102000000Y-100000000D02*\nX103000000Y-100000000D01*\nM02*"),
+        ):
+            with self.subTest(old=old, new=new):
+                path.write_text(paste.replace(old, new), encoding="ascii")
+                try:
+                    with self.assertRaises(ValueError):
+                        audit(verify_paste=True)
+                finally:
+                    path.write_text(paste, encoding="ascii")
+        wrong = deepcopy(self.preview)
+        wrong["pads"][1]["rotation"] = 0
+        with self.assertRaises(ValueError):
+            audit(wrong, verify_paste=True)
+        self.assertEqual(audit(verify_paste=True), report)
