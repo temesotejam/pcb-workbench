@@ -1279,6 +1279,7 @@ $("mixed-fabrication").onclick=async()=>{
     if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
     const sha=async v=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
     const sourceHash=await sha(source),endpoint=new URL("/api/mixed-review-fabrication",location.origin);
+    if(!current())return;
     const probe=await fetch(endpoint,{cache:"no-store",redirect:"error"});
     if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("参考出力サービス未接続（GitHub Pages単体では利用不可）");
     const info=await probe.json();
@@ -1287,12 +1288,20 @@ $("mixed-fabrication").onclick=async()=>{
     if(!current())return;
     message.textContent="独立DRC・主要6 Gerber・ドリル照合中…";
     const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
+    if(!current()){await response.body?.cancel();return;}
     const max=32*1024*1024,declared=response.headers.get("Content-Length");
     if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max))throw Error("レスポンスサイズが不正です");
     if(!response.body)throw Error("レスポンスがありません");
     const reader=response.body.getReader(),chunks=[];let size=0;
     try{
-      for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Error("レスポンスが大きすぎます")}chunks.push(value)}
+      for(;;){
+        const {done,value}=await reader.read();
+        if(!current()){if(!done)await reader.cancel();return;}
+        if(done)break;
+        size+=value.byteLength;
+        if(size>max){await reader.cancel();throw Error("レスポンスが大きすぎます")}
+        chunks.push(value);
+      }
     }finally{reader.releaseLock()}
     const bytes=new Uint8Array(size);let offset=0;
     for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
@@ -1303,6 +1312,7 @@ $("mixed-fabrication").onclick=async()=>{
     if(!response.headers.get("content-type")?.startsWith("application/zip")||response.headers.get("X-PCBWB-Source-SHA256")!==sourceHash||
        size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||
        response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("参考ZIPの送信内容照合に失敗しました");
+    if(!current())return;
     const summary=await (await import("./browser-independent-review-project.js")).hostedMixedReviewSummary(bytes,source);
     if(!current())return;
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=el("a",null,document.body);
