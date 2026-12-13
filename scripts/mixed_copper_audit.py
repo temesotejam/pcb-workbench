@@ -17,6 +17,7 @@ from .outline_audit import audit_outline_bounds
 
 LAYERS = {"top": "F.Cu", "bottom": "B.Cu"}
 GRID = Decimal("0.000001")
+_NO_BOARD = object()
 
 
 def mm(value):
@@ -120,7 +121,7 @@ def audit_mixed_outline(board, gerber):
                                 Decimal("0.05"), gerber)
 
 
-def audit_mixed_copper(preview, paths, *, board=None):
+def audit_mixed_copper(preview, paths, *, board=_NO_BOARD):
     if any(not p.is_file() or p.is_symlink() or not 0 < p.stat().st_size <= 32*1024*1024 for p in paths):
         raise ValueError("Invalid mixed plot file")
     layers = audit_plot_files(paths)
@@ -135,7 +136,7 @@ def audit_mixed_copper(preview, paths, *, board=None):
         result[layer] = {"tracks": sum(actual_tracks.values()), "smdPadFlashes": sum(pads[side].values()),
                          "platedPadFlashes": sum(through.values()), "viaFlashes": sum(vias.values()),
                          **layers[side]}
-    outline = None if board is None else audit_mixed_outline(
+    outline = None if board is _NO_BOARD else audit_mixed_outline(
         board, by_name[layers["outline"]["file"]].read_text(encoding="ascii"))
     report = {"layers": result, "outlineIdentity": layers["outline"],
               "outlineGeometryVerified": outline is not None,
@@ -149,7 +150,7 @@ def audit_mixed_copper(preview, paths, *, board=None):
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("Usage: python3 -m scripts.mixed_copper_audit PLOT_DIRECTORY < preview.json")
+        sys.exit("Usage: python3 -m scripts.mixed_copper_audit PLOT_DIRECTORY < preview-or-board-preview.json")
     data = sys.stdin.read(8*1024*1024 + 1)
     if len(data) > 8*1024*1024:
         raise ValueError("Mixed preview exceeds size limit")
