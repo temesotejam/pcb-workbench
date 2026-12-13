@@ -293,6 +293,46 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
     writeFileSync(badInput,JSON.stringify(unrouted));
     assert.throws(()=>invoke(badInput,badOut));
     assert.equal(existsSync(badOut),false);
+    // Exercise the actual same-origin HTTP service with a fresh independent KiCad export.
+    const hosted=JSON.parse(execFileSync("python3",["-c",`
+import hashlib, io, json, pathlib, sys, threading, urllib.request, zipfile
+from http.server import HTTPServer
+from scripts.manufacturing_server import make_handler, MIXED_API, MIXED_FILENAME
+source = pathlib.Path(sys.argv[1]).read_bytes()
+with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Path("."))) as server:
+    origin = "http://127.0.0.1:" + str(server.server_port)
+    server.RequestHandlerClass = make_handler(origin, pathlib.Path("."))
+    worker = threading.Thread(target=server.serve_forever)
+    worker.start()
+    try:
+        request = urllib.request.Request(origin + MIXED_API, source,
+                   {"Origin": origin, "Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=160) as reply:
+            data = reply.read()
+            assert reply.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(source).hexdigest()
+            assert reply.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(data).hexdigest()
+            assert MIXED_FILENAME in reply.headers["Content-Disposition"]
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            assert archive.testzip() is None
+            manifest = json.loads(archive.read("review-manifest.json"))
+            assert manifest["orderReady"] is False and manifest["manufacturingQualified"] is False
+            assert archive.read("submitted-design.json") == source
+            assert json.loads(archive.read("design.json")) == json.loads(source)
+            assert set(archive.namelist()) == set(manifest["files"]) | {"review-manifest.json", "submitted-design.json", "DO_NOT_ORDER.txt"}
+            for name, record in manifest["files"].items():
+                payload = archive.read(name)
+                assert len(payload) == record["bytes"]
+                assert hashlib.sha256(payload).hexdigest() == record["sha256"]
+            print(json.dumps({"files": len(manifest["files"]), "drc": manifest["drc"], "drill": manifest["drill"]}))
+    finally:
+        server.shutdown()
+        worker.join()
+`,inputPath],{cwd:fileURLToPath(new URL("../",import.meta.url)),encoding:"utf8",timeout:200000,stdio:["pipe","pipe","pipe"]}));
+    assert.equal(hosted.files,11);
+    assert.deepEqual(hosted.drill,checked);
+    assert.equal(hosted.drc.unconnected,0);
+    assert.equal(readFileSync(inputPath,"utf8"),originalInput);
+    console.log(JSON.stringify({mixedHostedZip:code,...hosted,orderReady:false}));
     console.log(JSON.stringify({mixedReviewCli:code,files:Object.keys(manifest.files).length,orderReady:false,drc:manifest.drc}));
     console.log(JSON.stringify({persistentMixedCoupon:code,actualMixedDrillParity:checked,actualMixedCopperParity:copperReport,findings:drc.violations.length,unconnected:0,orderReady:false}));
   }finally{rmSync(dir,{recursive:true,force:true});}
