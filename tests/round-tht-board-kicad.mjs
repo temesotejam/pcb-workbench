@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync} from "node:fs";
+import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync,existsSync,readdirSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {checkMixedReviewDrc} from "../scripts/mixed-review-export.mjs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -259,6 +261,47 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
       try{assert.throws(()=>copper(report.preview));}finally{writeFileSync(path,raw);}
     }
     assert.deepEqual(copper(report.preview),copperReport);
+    // Exercise the independent CLI on the same saved browser document.
+    const inputPath=join(dir,"saved.json"),out=join(dir,"review");
+    const originalInput=JSON.stringify(saved);
+    writeFileSync(inputPath,originalInput);
+    const cli=fileURLToPath(new URL("../scripts/mixed-review-export.mjs",import.meta.url));
+    const invoke=(input,output)=>JSON.parse(execFileSync(process.execPath,[cli,input,output],
+      {encoding:"utf8",timeout:240000,stdio:["pipe","pipe","pipe"]}));
+    const manifest=invoke(inputPath,out);
+    assert.equal(manifest.orderReady,false);
+    assert.equal(manifest.manufacturingQualified,false);
+    assert.equal(manifest.status,"review-only");
+    assert.deepEqual(manifest.drill,checked);
+    assert.equal(manifest.gerber.outlineGeometry.widthMm,copperReport.outlineGeometry.widthMm);
+    assert.equal(manifest.gerber.maskGeometry["F.Mask"].platedPadOpenings,count);
+    assert.equal(manifest.drc.unconnected,0);
+    assert.equal(Object.keys(manifest.files).length,11);
+    assert.equal(readdirSync(join(out,"plots")).length,7);
+    for(const [name,entry] of Object.entries(manifest.files)){
+      const bytes=readFileSync(join(out,name));
+      assert.equal(bytes.length,entry.bytes);
+      assert.equal(createHash("sha256").update(bytes).digest("hex"),entry.sha256);
+    }
+    assert.deepEqual(JSON.parse(readFileSync(join(out,"review-manifest.json"),"utf8")),manifest);
+    assert.deepEqual(JSON.parse(readFileSync(join(out,"design.json"),"utf8")),saved);
+    assert.equal(readFileSync(inputPath,"utf8"),originalInput);
+    assert.throws(()=>invoke(inputPath,out));
+    assert.deepEqual(JSON.parse(readFileSync(join(out,"review-manifest.json"),"utf8")),manifest);
+    const unrouted=clone(saved);unrouted.project.routes=[];
+    const badInput=join(dir,"unrouted.json"),badOut=join(dir,"rejected-review");
+    writeFileSync(badInput,JSON.stringify(unrouted));
+    assert.throws(()=>invoke(badInput,badOut));
+    assert.equal(existsSync(badOut),false);
+    console.log(JSON.stringify({mixedReviewCli:code,files:Object.keys(manifest.files).length,orderReady:false,drc:manifest.drc}));
     console.log(JSON.stringify({persistentMixedCoupon:code,actualMixedDrillParity:checked,actualMixedCopperParity:copperReport,findings:drc.violations.length,unconnected:0,orderReady:false}));
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
+
+// Standalone fail-closed DRC gate regression (also runs with --geometry-only).
+assert.deepEqual(checkMixedReviewDrc({violations:[{type:"review_warning",severity:"warning"}],unconnected_items:[]}),{findings:1,errors:0,unconnected:0});
+for(const d of [null,{}, {violations:[],unconnected_items:[{}]},
+  {violations:[{type:"clearance",severity:"warning"}],unconnected_items:[]},
+  {violations:[{type:"anything",severity:"error"}],unconnected_items:[]},
+  {violations:[{type:"anything",severity:"unknown"}],unconnected_items:[]}])
+  assert.throws(()=>checkMixedReviewDrc(d));
