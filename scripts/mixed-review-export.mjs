@@ -1,5 +1,5 @@
 // Review-only vertical export of a saved browser schema-3 document.
-import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync,readdirSync,lstatSync,cpSync} from "node:fs";
+import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync,readdirSync,lstatSync,copyFileSync,constants,existsSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
@@ -27,7 +27,9 @@ export function exportMixedReview(inputPath,outputPath){
   const {document,report}=openPersistentMixedReviewDocument(JSON.parse(catalogBytes),readJson(inputPath));
   if(report.preview.ratlines.length)throw Error("Unrouted mixed review");
   if(!report.preview.pads.some(p=>p.drill===undefined))throw Error("Mixed export requires supported SMD pads");
-  const output=resolve(outputPath),dir=mkdtempSync(join(tmpdir(),"pcbwb-mixed-export-"));
+  const output=resolve(outputPath);
+  if(existsSync(output))throw Error("Refusing existing review output");
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-mixed-export-"));
   let created=false;
   try{
     const plot=join(dir,"plots");mkdirSync(plot);
@@ -48,7 +50,7 @@ export function exportMixedReview(inputPath,outputPath){
     const names=[drill.file,gerber.outlineIdentity.file,gerber.frontPasteGeometry.file,
       ...Object.values(gerber.layers).map(v=>v.file),...Object.values(gerber.maskGeometry).map(v=>v.file)];
     if(new Set(names).size!==7||names.some(n=>typeof n!=="string"||!/^reference[\w.-]*$/.test(n))||
-       JSON.stringify(readdirSync(plot).sort())!==JSON.stringify([...names].sort()))
+       readdirSync(plot).some(n=>!names.includes(n)&&n!=="reference-job.gbrjob"))
       throw Error("Unexpected mixed plot inventory");
     const paths=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json",...names.map(n=>"plots/"+n)];
     const files=Object.fromEntries(paths.sort().map(p=>{
@@ -59,11 +61,12 @@ export function exportMixedReview(inputPath,outputPath){
     const manifest={format:"pcbwb-mixed-fabrication-review",version:1,
       status:"review-only",orderReady:false,manufacturingQualified:false,
       catalogSha256:sha(catalogBytes),drc,drill,gerber,files,
-      limitations:["No silkscreen verification or export","No BOM/CPL or assembly qualification","DRC warnings retained","No production or order approval"]};
+      limitations:["No silkscreen verification or export","Unaudited Gerber job metadata omitted","No BOM/CPL or assembly qualification","DRC warnings retained","No production or order approval"]};
     writeFileSync(join(dir,"review-manifest.json"),json(manifest));
     // Exclusive destination; never replace an existing design or output.
     mkdirSync(output);created=true;
-    cpSync(dir,output,{recursive:true,force:false,errorOnExist:true});
+    mkdirSync(join(output,"plots"));
+    for(const p of [...paths,"review-manifest.json"])copyFileSync(join(dir,p),join(output,p),constants.COPYFILE_EXCL);
     return manifest;
   }catch(e){
     if(created)rmSync(output,{recursive:true,force:true});
