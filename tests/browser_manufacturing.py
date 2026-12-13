@@ -523,6 +523,55 @@ def run():
                 assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
                 page.unroute(mixed_api, stale_mixed)
                 print("Chromium rejected a stale valid mixed manufacturing ZIP", flush=True)
+
+                # Real Chromium ReadableStream; only the POST transport is synthetic.
+                # A zero high-water mark ensures pulls occur only during reader.read().
+                page.locator("#mixed-load").set_input_files(fixture)
+                expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 0")
+                route_selector.select_option(value=route_id)
+                page.evaluate("""() => {
+                    const original = window.fetch;
+                    const state = window.__mixedStreamTest = {
+                        original, pulls: 0, cancelled: false, changedStatus: ""
+                    };
+                    window.fetch = function(input, init) {
+                        if (new URL(input, location.href).pathname !== "/api/mixed-review-fabrication"
+                            || init?.method !== "POST") return original.call(this, input, init);
+                        const stream = new ReadableStream({
+                            pull(controller) {
+                                state.pulls++;
+                                if (state.pulls > 2) { controller.close(); return; }
+                                if (state.pulls === 2) {
+                                    document.getElementById("mixed-remove").click();
+                                    state.changedStatus = document.getElementById("mixed-status").textContent;
+                                }
+                                controller.enqueue(new Uint8Array([80, 75, 3, 4]));
+                            },
+                            cancel() { state.cancelled = true; }
+                        }, {highWaterMark: 0});
+                        return Promise.resolve(new Response(stream, {
+                            headers: {"Content-Type": "application/zip"}
+                        }));
+                    };
+                }""")
+                try:
+                    mixed_button.click()
+                    expect(mixed_status).to_contain_text("以前の出力結果を破棄", timeout=30000)
+                    expect(mixed_button).to_be_enabled()
+                    state = page.evaluate("""() => {
+                        const {pulls, cancelled, changedStatus} = window.__mixedStreamTest;
+                        return {pulls, cancelled, changedStatus};
+                    }""")
+                    assert "未配線リンク 1" in state["changedStatus"], state
+                    assert state["pulls"] == 2 and state["cancelled"] is True, state
+                    assert len(downloads) == expected_downloads + 3
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                finally:
+                    page.evaluate("""() => {
+                        window.fetch = window.__mixedStreamTest.original;
+                        delete window.__mixedStreamTest;
+                    }""")
+                print("Chromium cancelled an obsolete mixed manufacturing stream during reading", flush=True)
                 assert not errors, errors
                 context.close()
                 browser.close()
