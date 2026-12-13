@@ -334,11 +334,11 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
     const zip=readFileSync(join(dir,"hosted.zip")),source=readFileSync(inputPath);
     assert.deepEqual(await hostedMixedReviewSummary(zip,source),{findings:hosted.drc.findings,files:11});
     await assert.rejects(()=>hostedMixedReviewSummary(zip,new TextEncoder().encode("{}")));
-    const changed=unzipSync(zip);
-    changed["reference.kicad_pcb"][0]^=1;
-    await assert.rejects(()=>hostedMixedReviewSummary(zipSync(changed),source));
-    delete changed["reference.kicad_pcb"];
-    await assert.rejects(()=>hostedMixedReviewSummary(zipSync(changed),source));
+    const changedZip=unzipSync(zip);
+    changedZip["reference.kicad_pcb"][0]^=1;
+    await assert.rejects(()=>hostedMixedReviewSummary(zipSync(changedZip),source));
+    delete changedZip["reference.kicad_pcb"];
+    await assert.rejects(()=>hostedMixedReviewSummary(zipSync(changedZip),source));
     assert.equal(hosted.files,11);
     assert.deepEqual(hosted.drill,checked);
     assert.equal(hosted.drc.unconnected,0);
