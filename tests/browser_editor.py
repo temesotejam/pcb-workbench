@@ -5,6 +5,7 @@ No external service, order API or user storage is used.
 import functools
 import http.server
 import json
+import math
 from pathlib import Path
 import tempfile
 import subprocess
@@ -206,6 +207,36 @@ def run():
                 tht_page.locator("#mixed-save").click()
             changed_doc = json.loads(Path(changed_mixed.value.path()).read_text(encoding="utf8"))
             assert changed_doc["project"]["components"][-1]["pcb"] == {"x": 2, "y": -6, "rotation": 90}
+            # Drag the entire unrouted component using one pad as its handle.
+            mixed_pcb = tht_page.locator("#mixed-preview")
+            drag_pad = mixed_pcb.locator('[data-pad="J3:1"]')
+            drag_pad.scroll_into_view_if_needed()
+            def drag_mixed_pad(pad, dx, dy, cancel=False, preview=True):
+                pad.scroll_into_view_if_needed()
+                box = pad.bounding_box()
+                x, y = box["x"] + box["width"]/2, box["y"] + box["height"]/2
+                delta = mixed_pcb.evaluate("(svg, p) => { const m=svg.getScreenCTM(); return [m.a*p[0]-m.c*p[1],m.b*p[0]-m.d*p[1]]; }", [dx, dy])
+                tht_page.mouse.move(x, y)
+                tht_page.mouse.down()
+                tht_page.mouse.move(x+delta[0], y+delta[1], steps=5)
+                if preview:
+                    expect(mixed_pcb.locator("[data-mixed-placement-draft]")).to_have_count(1)
+                if cancel:
+                    tht_page.keyboard.press("Escape")
+                tht_page.mouse.up()
+                expect(mixed_pcb.locator("[data-mixed-placement-draft]")).to_have_count(0)
+            drag_mixed_pad(drag_pad, 2, 1, cancel=True)
+            with tht_page.expect_download() as cancelled_drag:
+                tht_page.locator("#mixed-save").click()
+            assert json.loads(Path(cancelled_drag.value.path()).read_text(encoding="utf8")) == changed_doc
+            drag_mixed_pad(drag_pad, 2, 1)
+            with tht_page.expect_download() as placed_drag:
+                tht_page.locator("#mixed-save").click()
+            dragged_doc = json.loads(Path(placed_drag.value.path()).read_text(encoding="utf8"))
+            assert dragged_doc["project"]["components"][-1]["pcb"] == {"x": 4, "y": -5, "rotation": 90}
+            expected_drag = json.loads(json.dumps(changed_doc))
+            expected_drag["project"]["components"][-1]["pcb"] = {"x": 4, "y": -5, "rotation": 90}
+            assert dragged_doc == expected_drag
             tht_page.locator("#mixed-component").select_option("J1")
             tht_page.locator("#mixed-component-remove").click()
             expect(tht_page.locator("#mixed-status")).to_contain_text("変更拒否")
@@ -213,21 +244,85 @@ def run():
             tht_page.locator("#mixed-component-remove").click()
             expect(tht_page.locator("#mixed-preview [data-pad='J3:1']")).to_have_count(0)
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
-            # New schematic wire feeds the same copper routing model.
-            tht_page.locator("#mixed-from").select_option(json.dumps({"ref": "J1", "pin": "2"}, separators=(",", ":")))
-            tht_page.locator("#mixed-to").select_option(json.dumps({"ref": "J2", "pin": "2"}, separators=(",", ":")))
-            tht_page.locator("#mixed-connect").click()
+            # Graphical schematic edits feed the same checked copper model.
+            schematic = tht_page.locator("#mixed-schematic")
+            expect(schematic.locator("[data-ref]")).to_have_count(2)
+            expect(schematic.locator("[data-pin]")).to_have_count(6)
+            # Ordinary two-click connection has logical membership but no explicit
+            # drawing. Materialize that existing net in schema 3 before creating another.
+            expect(schematic.locator("[data-schematic-wire]")).to_have_count(0)
+            schematic.locator('[data-ref="J1"] [data-pin="1"]').click()
+            schematic.locator('[data-ref="J2"] [data-pin="4"]').click()
+            expect(schematic.locator("[data-schematic-wire]")).to_have_count(1)
+            expect(tht_page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
+            schematic.locator('[data-ref="J2"]').focus()
+            schematic.locator('[data-ref="J2"]').press("ArrowRight")
+            schematic.locator('[data-ref="J1"] [data-pin="2"]').click()
+            expect(schematic.locator('[data-ref="J1"] [data-pin="2"]')).to_have_attribute("data-selected", "true")
+            schematic.locator('[data-ref="J2"] [data-pin="2"]').click()
+            expect(schematic.locator("[data-schematic-wire]")).to_have_count(2)
             expect(tht_page.locator("#mixed-status")).to_contain_text("未配線リンク 2")
             tht_page.locator("#mixed-layer").select_option("bottom")
-            tht_page.locator("#mixed-add").click()
+            pcb = tht_page.locator("#mixed-preview")
+            first = pcb.locator('[data-pad="J1:2"]')
+            second = pcb.locator('[data-pad="J2:2"]')
+            first.click()
+            expect(pcb.locator("[data-selected]")).to_have_count(0)
+            tht_page.locator("#mixed-click-route").check()
+            first.click()
+            expect(first).to_have_attribute("data-selected", "true")
+            first.press("Escape")
+            expect(pcb.locator("[data-selected]")).to_have_count(0)
+            first.click()
+            # A board point is selected in SVG model units (Y axis inverted).
+            def click_mixed_point(x, y):
+                pcb.scroll_into_view_if_needed()
+                pos = pcb.evaluate("""(svg, p) => {
+                    const m=svg.getScreenCTM(), q=new DOMPoint(p[0],-p[1]).matrixTransform(m);
+                    // Chromium delivers integer client coordinates, which need
+                    // not equal the requested subpixel mouse position.
+                    svg.addEventListener("click", e => {
+                        const actual=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+                        svg.__testClickedModel=[actual.x,-actual.y];
+                    }, {capture:true,once:true});
+                    return {x:q.x,y:q.y,scale:Math.hypot(m.a,m.b)};
+                }""", [x, y])
+                tht_page.mouse.click(pos["x"], pos["y"])
+                actual = pcb.evaluate("svg => svg.__testClickedModel")
+                assert abs(actual[0]-x) <= 1/pos["scale"]+1e-6
+                assert abs(actual[1]-y) <= 1/pos["scale"]+1e-6
+                return {"x": math.floor(actual[0]*10+.5)/10, "y": math.floor(actual[1]*10+.5)/10}
+            click_mixed_point(0, 3)
+            expect(pcb.locator("[data-mixed-draft]")).to_have_count(1)
+            expect(pcb.locator("[data-layer=bottom]")).to_have_count(0)
+            pcb.press("Backspace")
+            expect(pcb.locator("[data-mixed-draft]")).to_have_count(0)
+            expected_waypoint = click_mixed_point(0, 3)
+            second.click()
+            expect(pcb.locator("[data-mixed-draft]")).to_have_count(0)
+            expect(pcb.locator("[data-layer=bottom]")).to_have_count(2)
             expect(tht_page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
+            pcb.locator('[data-pad="J1:1"]').click()
+            second.click()
+            expect(tht_page.locator("#mixed-status")).to_contain_text("変更拒否")
+            expect(pcb.locator("[data-layer=bottom]")).to_have_count(2)
+            tht_page.locator("#mixed-from").select_option(json.dumps({"ref": "J1", "pin": "2"}, separators=(",", ":")))
             tht_page.locator("#mixed-disconnect").click()
             expect(tht_page.locator("#mixed-status")).to_contain_text("変更拒否")
             with tht_page.expect_download() as logical_mixed:
                 tht_page.locator("#mixed-save").click()
             logical_doc = json.loads(Path(logical_mixed.value.path()).read_text(encoding="utf8"))
             assert len(logical_doc["project"]["routes"]) == 1
+            assert logical_doc["project"]["routes"][0]["waypoints"] == [expected_waypoint]
+            # Routing off: attempting to drag a routed part must not change it.
+            tht_page.locator("#mixed-click-route").uncheck()
+            drag_mixed_pad(first, 2, 1, preview=False)
+            expect(tht_page.locator("#mixed-status")).to_contain_text("変更拒否")
+            with tht_page.expect_download() as blocked_drag:
+                tht_page.locator("#mixed-save").click()
+            assert json.loads(Path(blocked_drag.value.path()).read_text(encoding="utf8")) == logical_doc
             assert len(logical_doc["project"]["nets"][-1]["schematicWires"]) == 1
+            assert logical_doc["project"]["components"][1]["schematic"]["x"] == 8.5
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             tht_page.locator("#part-query").fill("C17414")
             tht_page.locator("#part").select_option("C17414")
