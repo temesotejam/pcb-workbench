@@ -2,7 +2,7 @@
 import {createRoundThtCandidate} from "./round-tht-reference.js";
 import {createIndependentFootprintCandidate} from "./independent-footprint.js";
 import {placedPadGeometry,pcbPadLinks} from "./footprint-preview.js";
-import {routePoints} from "./route-geometry.js";
+import {routeCopper} from "./route-geometry.js";
 import {serializeDetachedRoundThtBoard} from "./reference-review-board.js";
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
 const mm=v=>Number.isFinite(v)&&Math.abs(v)<=100&&Number(v.toFixed(6))===v;
@@ -61,8 +61,7 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false}={}){
        r.waypoints.some(p=>!exact(p,"x,y")||!mm(p.x)||!mm(p.y)))fail("invalid route or endpoint");
     if(r.layer==="bottom"&&(!thtIds.has(r.from.ref)||!thtIds.has(r.to.ref)))fail("bottom routing requires two plated endpoints");
     ids.add(r.id);
-    const points=routePoints(project,{parts},r);
-    return {net:r.net,vias:[],segments:points.slice(1).map((to,i)=>({from:points[i],to,layer:r.layer,width:r.width}))};
+    return {net:r.net,...routeCopper(project,{parts},r,{platedRefs:thtIds})};
   });
   const board=serializeDetachedRoundThtBoard(project,parts,{paths},thtIds);
   return {format:"pcbwb-detached-round-tht-review",version:1,scope:"two-layer-detached-review-only",
