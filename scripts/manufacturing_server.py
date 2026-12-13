@@ -1474,9 +1474,13 @@ def mixed_review_bundle(output, source):
     try:
         if set(gerber["layers"]) != {"F.Cu", "B.Cu"} or set(gerber["maskGeometry"]) != {"F.Mask", "B.Mask"}:
             raise ValueError()
-        identities = [drill["file"], gerber["outlineIdentity"]["file"], gerber["frontPasteGeometry"]["file"],
-                      *[v["file"] for v in gerber["layers"].values()],
-                      *[v["file"] for v in gerber["maskGeometry"].values()]]
+        audited = [gerber["outlineIdentity"], gerber["frontPasteGeometry"],
+                   *gerber["layers"].values(), *gerber["maskGeometry"].values()]
+        identities = [drill["file"], *[v["file"] for v in audited]]
+        if (gerber.get("outlineGeometryVerified") is not True or gerber.get("orderReady") is not False
+                or drill.get("orderReady") is not False or drill.get("platingQualified") is not False
+                or any(v["sha256"] != files["plots/" + v["file"]]["sha256"] for v in audited)):
+            raise ValueError()
         if len(set(identities)) != 7 or {"plots/" + n for n in identities} != names:
             raise ValueError()
     except (KeyError, TypeError, ValueError, AttributeError):
