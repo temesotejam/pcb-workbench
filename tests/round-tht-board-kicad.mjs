@@ -388,6 +388,7 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
             assert reply.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(source).hexdigest()
             assert reply.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(parts_data).hexdigest()
             assert MIXED_PARTS_FILENAME in reply.headers["Content-Disposition"]
+        pathlib.Path(sys.argv[3]).write_bytes(parts_data)
         with zipfile.ZipFile(io.BytesIO(parts_data)) as archive:
             assert archive.testzip() is None
             review = json.loads(archive.read("review-manifest.json"))
@@ -408,7 +409,7 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
     finally:
         server.shutdown()
         worker.join()
-`,inputPath,join(dir,"hosted.zip")],{cwd:fileURLToPath(new URL("../",import.meta.url)),encoding:"utf8",timeout:380000,stdio:["pipe","pipe","pipe"]}));
+`,inputPath,join(dir,"hosted.zip"),join(dir,"hosted-parts.zip")],{cwd:fileURLToPath(new URL("../",import.meta.url)),encoding:"utf8",timeout:380000,stdio:["pipe","pipe","pipe"]}));
     const {hostedMixedReviewSummary}=await import("../library/browser-independent-review-project.js");
     const {unzipSync,zipSync}=await import("fflate");
     const zip=readFileSync(join(dir,"hosted.zip")),source=readFileSync(inputPath);
@@ -428,6 +429,27 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
     assert.equal(hosted.files,11);
     assert.equal(hosted.partsFiles,14);
     assert.equal(hosted.partsCount,2);
+    const partsZip=readFileSync(join(dir,"hosted-parts.zip"));
+    assert.deepEqual(await hostedMixedReviewSummary(partsZip,source,true),
+      {findings:hosted.drc.findings,files:14,componentHoles:count,viaHoles:points.length,partsCount:2});
+    await assert.rejects(()=>hostedMixedReviewSummary(partsZip,source));
+    await assert.rejects(()=>hostedMixedReviewSummary(zip,source,true));
+    for(const mutate of [
+      a=>{a.placements[0].kiCadXmm+=1},
+      a=>{a.placements[0].modelRotationDeg=45},
+      a=>{a.centroidVerified=true},
+      a=>{a.reviewPartsCount=1},
+    ]){
+      const entries=unzipSync(partsZip),name="REVIEW_ONLY-anchor-audit.json";
+      const a=JSON.parse(new TextDecoder().decode(entries[name]));
+      mutate(a);
+      entries[name]=new TextEncoder().encode(JSON.stringify(a));
+      const m=JSON.parse(new TextDecoder().decode(entries["review-manifest.json"]));
+      m.files[name]={bytes:entries[name].length,sha256:createHash("sha256").update(entries[name]).digest("hex")};
+      entries["review-manifest.json"]=new TextEncoder().encode(JSON.stringify(m));
+      await assert.rejects(()=>hostedMixedReviewSummary(zipSync(entries),source,true));
+    }
+    console.log(JSON.stringify({mixedBrowserPartsVerifier:code,viaCount:points.length,partsCount:2,negativeCases:6,orderReady:false}));
     assert.deepEqual({...hosted.drill,sha256:undefined},{...boundDrill,sha256:undefined});
     assert.equal(hosted.drill.sha256,createHash("sha256").update(unzipSync(zip)["plots/"+hosted.drill.file]).digest("hex"));
     assert.equal(hosted.drc.unconnected,0);
