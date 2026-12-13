@@ -10,7 +10,14 @@ const name=v=>typeof v==="string"&&/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(v);
 const endpoint=p=>exact(p,"pin,ref")&&name(p.ref)&&typeof p.pin==="string";
 const key=p=>p.ref+":"+p.pin;
 const fail=m=>{throw Error("Detached round THT board: "+m);};
-export function buildRoundThtReviewBoard(doc,{includePreview=false}={}){
+// Only the persistent workspace opts in; legacy detached editors stay planar.
+export function mixedReviewWaypoint(p,allowVias=false){
+  if(!p||!mm(p.x)||!mm(p.y))return false;
+  if(exact(p,"x,y"))return true;
+  return allowVias===true&&exact(p,"via,x,y")&&exact(p.via,"diameter,drill")&&
+    mm(p.via.diameter)&&mm(p.via.drill);
+}
+export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false}={}){
   if(!exact(doc,"board,components,format,nets,routes,version")||
      doc.format!=="pcbwb-detached-round-tht-board"||doc.version!==1||
      !exact(doc.board,"height,width")||![doc.board.width,doc.board.height].every(v=>mm(v)&&v>=5)||
@@ -51,21 +58,28 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false}={}){
     return {name:n.name,pins:n.pins.map(p=>({...p}))};
   });
   const project={schemaVersion:1,board:{...doc.board},components,nets};
-  const ids=new Set();
+  const ids=new Set(),viaCenters=new Set();
   const paths=doc.routes.map(r=>{
     if(!exact(r,"from,id,layer,net,to,waypoints,width")||!name(r.id)||ids.has(r.id)||
        !endpoint(r.from)||!endpoint(r.to)||key(r.from)===key(r.to)||
        !netNames.has(r.net)||owners.get(key(r.from))!==r.net||owners.get(key(r.to))!==r.net||
        !["top","bottom"].includes(r.layer)||!mm(r.width)||r.width<.05||r.width>5||
        !Array.isArray(r.waypoints)||r.waypoints.length>128||
-       r.waypoints.some(p=>!exact(p,"x,y")||!mm(p.x)||!mm(p.y)))fail("invalid route or endpoint");
-    if(r.layer==="bottom"&&(!thtIds.has(r.from.ref)||!thtIds.has(r.to.ref)))fail("bottom routing requires two plated endpoints");
+       r.waypoints.some(p=>!mixedReviewWaypoint(p,allowVias)))fail("invalid route or endpoint");
+    if(!r.waypoints.some(p=>p.via)&&r.layer==="bottom"&&(!thtIds.has(r.from.ref)||!thtIds.has(r.to.ref)))fail("bottom routing requires two plated endpoints");
     ids.add(r.id);
-    return {net:r.net,...routeCopper(project,{parts},r,{platedRefs:thtIds})};
+    const path=routeCopper(project,{parts},r,{platedRefs:thtIds});
+    for(const v of path.vias){
+      const k=JSON.stringify([v.x,v.y]);
+      if(viaCenters.has(k))fail("duplicate via center");
+      viaCenters.add(k);
+    }
+    return {net:r.net,...path};
   });
   const board=serializeDetachedRoundThtBoard(project,parts,{paths},thtIds);
+  const expectedVias=paths.flatMap(p=>p.vias.map(v=>({...v,net:p.net})));
   return {format:"pcbwb-detached-round-tht-review",version:1,scope:"two-layer-detached-review-only",
-    board,expectedDrills,components:components.length,segments:paths.reduce((n,p)=>n+p.segments.length,0),
-    ...(includePreview?{preview:{pads:components.flatMap(c=>parts[c.ref].pads.map(p=>({ref:c.ref,pin:p.pin,...placedPadGeometry(c.pcb,p),shape:p.shape,...(p.shape==="circle"?{radius:p.radius,drill:p.drill}:{width:p.width,height:p.height,...(p.shape==="pill"?{radius:p.radius}:{})})}))),segments:paths.flatMap(p=>p.segments),ratlines:pcbPadLinks(project,{parts},doc.routes).map(l=>({net:l.name,from:placedPadGeometry(components.find(c=>c.ref===l.from.ref).pcb,l.from.pad),to:placedPadGeometry(components.find(c=>c.ref===l.to.ref).pcb,l.to.pad)}))}}:{}),
+    board,expectedDrills,...(expectedVias.length?{expectedVias}:{}),components:components.length,segments:paths.reduce((n,p)=>n+p.segments.length,0),
+    ...(includePreview?{preview:{pads:components.flatMap(c=>parts[c.ref].pads.map(p=>({ref:c.ref,pin:p.pin,...placedPadGeometry(c.pcb,p),shape:p.shape,...(p.shape==="circle"?{radius:p.radius,drill:p.drill}:{width:p.width,height:p.height,...(p.shape==="pill"?{radius:p.radius}:{})})}))),segments:paths.flatMap(p=>p.segments),...(expectedVias.length?{vias:expectedVias}:{}),ratlines:pcbPadLinks(project,{parts},doc.routes).map(l=>({net:l.name,from:placedPadGeometry(components.find(c=>c.ref===l.from.ref).pcb,l.from.pad),to:placedPadGeometry(components.find(c=>c.ref===l.to.ref).pcb,l.to.pad)}))}}:{}),
     independentDrcExecuted:false,drillParityVerified:false,sourceAuthenticated:false,platingQualified:false,orderReady:false};
 }
