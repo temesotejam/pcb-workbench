@@ -213,6 +213,22 @@ def run():
             tht_page.locator("#mixed-component-remove").click()
             expect(tht_page.locator("#mixed-preview [data-pad='J3:1']")).to_have_count(0)
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            # New schematic wire feeds the same copper routing model.
+            tht_page.locator("#mixed-from").select_option(json.dumps({"ref": "J1", "pin": "2"}, separators=(",", ":")))
+            tht_page.locator("#mixed-to").select_option(json.dumps({"ref": "J2", "pin": "2"}, separators=(",", ":")))
+            tht_page.locator("#mixed-connect").click()
+            expect(tht_page.locator("#mixed-status")).to_contain_text("未配線リンク 2")
+            tht_page.locator("#mixed-layer").select_option("bottom")
+            tht_page.locator("#mixed-add").click()
+            expect(tht_page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
+            tht_page.locator("#mixed-disconnect").click()
+            expect(tht_page.locator("#mixed-status")).to_contain_text("変更拒否")
+            with tht_page.expect_download() as logical_mixed:
+                tht_page.locator("#mixed-save").click()
+            logical_doc = json.loads(Path(logical_mixed.value.path()).read_text(encoding="utf8"))
+            assert len(logical_doc["project"]["routes"]) == 1
+            assert len(logical_doc["project"]["nets"][-1]["schematicWires"]) == 1
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             tht_page.locator("#part-query").fill("C17414")
             tht_page.locator("#part").select_option("C17414")
             tht_page.locator("#add-component button").click()
