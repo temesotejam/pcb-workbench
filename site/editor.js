@@ -1162,6 +1162,7 @@ $("mixed-preview").addEventListener("keydown",event=>{
 function showMixedReview(next){
   cancelMixedDrag();clearMixedPadPick();
   mixedReview=next;
+  $("mixed-fabrication-status").textContent="設計変更：独立製造検証未実行";
   const {document:doc,report}=next,{width:w,height:h}=doc.project.board;
   const rows=report.preview.pads.map(p=>{
     const net=doc.project.nets.find(n=>n.pins.some(q=>q.ref===p.ref&&q.pin===p.pin));
@@ -1260,6 +1261,55 @@ $("mixed-board").onclick=()=>{
     const next=openPersistentMixedReviewDocument(baseCatalog,mixedReview?.document);
     downloadSavedReviewText("DO_NOT_ORDER-mixed-workspace.kicad_pcb",next.report.board);
   }catch(e){mixedStatus("出力拒否："+e.message);}
+};
+
+
+$("mixed-fabrication").onclick=async()=>{
+  const submit=$("mixed-fabrication"),message=$("mixed-fabrication-status");
+  if(submit.disabled)return;
+  const epoch=mixedEpoch,before=mixedReview,base=baseCatalog;
+  const current=()=>epoch===mixedEpoch&&before===mixedReview&&base===baseCatalog;
+  submit.disabled=true;message.textContent="混在参考出力サービスを確認中…";
+  try{
+    if(!before||!base||!globalThis.crypto?.subtle)throw Error("有効な共通設計とHTTPSまたはlocalhostが必要です");
+    const next=openPersistentMixedReviewDocument(base,before.document);
+    if(next.report.preview.ratlines.length)throw Error("未配線リンクを先に解消してください");
+    if(!next.report.preview.pads.some(p=>p.drill===undefined))throw Error("対応するSMDランドが必要です");
+    const source=new TextEncoder().encode(JSON.stringify(next.document));
+    if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+    const sha=async v=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
+    const sourceHash=await sha(source),endpoint=new URL("/api/mixed-review-fabrication",location.origin);
+    const probe=await fetch(endpoint,{cache:"no-store",redirect:"error"});
+    if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("参考出力サービス未接続（GitHub Pages単体では利用不可）");
+    const info=await probe.json();
+    if(info.service!=="pcbwb-mixed-review-fabrication-v1"||info.orderReady!==false||info.independentDrc!==true||
+       info.gerberLayers!==6||info.assemblyVerified!==false)throw Error("未対応の参考出力サービス");
+    if(!current())return;
+    message.textContent="独立DRC・主要6 Gerber・ドリル照合中…";
+    const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
+    const max=32*1024*1024,declared=response.headers.get("Content-Length");
+    if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max))throw Error("レスポンスサイズが不正です");
+    if(!response.body)throw Error("レスポンスがありません");
+    const reader=response.body.getReader(),chunks=[];let size=0;
+    try{
+      for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Error("レスポンスが大きすぎます")}chunks.push(value)}
+    }finally{reader.releaseLock()}
+    const bytes=new Uint8Array(size);let offset=0;
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
+    if(!response.ok){
+      const error=response.headers.get("content-type")?.includes("application/json")&&size<=4096?JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)).error:null;
+      throw Error(error||("HTTP "+response.status));
+    }
+    if(!response.headers.get("content-type")?.startsWith("application/zip")||response.headers.get("X-PCBWB-Source-SHA256")!==sourceHash||
+       size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||
+       response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("参考ZIPの送信内容照合に失敗しました");
+    const summary=await (await import("./browser-independent-review-project.js")).hostedMixedReviewSummary(bytes,source);
+    if(!current())return;
+    const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=el("a",null,document.body);
+    a.href=url;a.download="PCBWB-MIXED-REVIEW-DO-NOT-ORDER.zip";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    message.textContent="独立照合済み参考ZIP取得（発注不可） · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · シルク・BOM/CPL未対応";
+  }catch(e){if(current())message.textContent="取得不可: "+e.message}
+  finally{if(!current())message.textContent="設計変更のため以前の出力結果を破棄しました";submit.disabled=false}
 };
 
 let fourLayerDraft=null,fourLayerEpoch=0;
