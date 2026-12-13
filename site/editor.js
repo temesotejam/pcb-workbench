@@ -6,7 +6,7 @@ import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,
 import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from "./editor-graphics.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
-import {copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview} from "./round-tht-migration.js";
+import {copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument} from "./round-tht-migration.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths,jlcTrackReference} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision,referenceRouteMetrics} from "./reference-route-preview.js";
@@ -1002,6 +1002,92 @@ $("round-tht-board-export").onclick=()=>{
       "、配線区間 "+report.segments+"、未配線リンク "+report.preview.ratlines.length+
       "。論理接続の参考値です。独立DRC・ドリル照合未実行、発注不可。";
   }catch(e){message.textContent="参考基板生成拒否： "+e.message;}
+};
+
+// Explicit isolated schema-3 review state: never pass this document to legacy
+// autosave, route, manufacturing or schematic consumers.
+let mixedReview=null,mixedEpoch=0;
+const mixedStatus=message=>{$("mixed-status").textContent=message;};
+function mixedSelect(id,rows){
+  const s=$(id),previous=s.value;s.replaceChildren();
+  for(const [value,label] of [["","選択"],...rows]){
+    const o=document.createElement("option");o.value=value;o.textContent=label;s.append(o);
+  }
+  if(rows.some(([value])=>value===previous))s.value=previous;
+}
+function showMixedReview(next){
+  mixedReview=next;
+  const {document:doc,report}=next,{width:w,height:h}=doc.project.board;
+  const rows=report.preview.pads.map(p=>{
+    const net=doc.project.nets.find(n=>n.pins.some(q=>q.ref===p.ref&&q.pin===p.pin));
+    return [JSON.stringify({ref:p.ref,pin:p.pin}),p.ref+":"+p.pin+(net?" ["+net.name+"]":"")];
+  });
+  mixedSelect("mixed-from",rows);mixedSelect("mixed-to",rows);
+  mixedSelect("mixed-route",doc.project.routes.map(r=>[r.id,r.id+" ["+r.net+"] "+r.layer]));
+  const view=$("mixed-preview");view.replaceChildren();
+  view.setAttribute("viewBox",[-w/2-1,-h/2-1,w+2,h+2].join(" "));
+  const draw=(tag,attrs,label)=>{
+    const e=document.createElementNS("http://www.w3.org/2000/svg",tag);
+    for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));
+    if(label!==undefined)e.textContent=label;view.append(e);
+  };
+  draw("rect",{x:-w/2,y:-h/2,width:w,height:h,fill:"#254b3b"});
+  for(const s of report.preview.segments)
+    draw("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:s.layer==="top"?"#f19a54":"#72a8ef","stroke-width":s.width,"stroke-linecap":"round","data-layer":s.layer});
+  for(const l of report.preview.ratlines)
+    draw("line",{x1:l.from.x,y1:-l.from.y,x2:l.to.x,y2:-l.to.y,stroke:"#f0e6ae","stroke-width":.12,"stroke-dasharray":".45 .3"});
+  for(const p of report.preview.pads){
+    const common={fill:"#d7b773","data-pad":p.ref+":"+p.pin};
+    if(p.drill!==undefined){
+      draw("circle",{...common,cx:p.x,cy:-p.y,r:p.radius});
+      draw("circle",{cx:p.x,cy:-p.y,r:p.drill/2,fill:"#19232e"});
+    }else draw("rect",{...common,x:p.x-p.width/2,y:-p.y-p.height/2,width:p.width,height:p.height,rx:p.shape==="pill"?p.radius:0,transform:"rotate("+(-p.rotation)+" "+p.x+" "+(-p.y)+")"});
+    draw("text",{x:p.x,y:-p.y-(p.drill!==undefined?p.radius:.6)-.2,fill:"#fff","font-size":.55,"text-anchor":"middle"},p.ref+":"+p.pin);
+  }
+  $("mixed-controls").disabled=false;
+  mixedStatus("共通設計（参考）：部品 "+report.components+"、配線区間 "+report.segments+"、未配線リンク "+report.preview.ratlines.length+"。DRC未実行・発注不可。通常設計とは別に保存してください。");
+}
+$("mixed-start").onclick=()=>{
+  mixedEpoch++;
+  try{
+    if(!project||!baseCatalog||!catalog||recoveryRaw!==null)throw Error("有効な設計を開いてください");
+    showMixedReview(startPersistentMixedReviewDocument(baseCatalog,project,catalog,footprints,evidence));
+  }catch(e){mixedStatus("開始拒否（以前の共通設計を保持）："+e.message);}
+};
+$("mixed-load").onchange=async()=>{
+  const input=$("mixed-load"),file=input.files[0],token=++mixedEpoch;
+  if(!file)return;
+  input.value="";
+  try{
+    if(!baseCatalog||file.size>2000000)throw Error("カタログ未取得または入力上限2 MB");
+    const raw=await file.text();
+    if(token!==mixedEpoch)return;
+    showMixedReview(openPersistentMixedReviewDocument(baseCatalog,JSON.parse(raw)));
+  }catch(e){if(token===mixedEpoch)mixedStatus("読込拒否（以前の共通設計を保持）："+e.message);}
+};
+function mixedEdit(make){
+  mixedEpoch++;
+  try{
+    if(!mixedReview||!baseCatalog)throw Error("共通設計を開始してください");
+    showMixedReview(editPersistentMixedReviewDocument(baseCatalog,mixedReview.document,make()));
+  }catch(e){mixedStatus("変更拒否（以前の共通設計を保持）："+e.message);}
+}
+const mixedNumber=id=>$(id).value.trim()===""?NaN:Number($(id).value);
+$("mixed-add").onclick=()=>mixedEdit(()=>({type:"add-route",from:JSON.parse($("mixed-from").value),to:JSON.parse($("mixed-to").value),layer:$("mixed-layer").value,width:mixedNumber("mixed-width")}));
+$("mixed-remove").onclick=()=>mixedEdit(()=>({type:"remove-route",id:$("mixed-route").value}));
+$("mixed-waypoint").onclick=()=>mixedEdit(()=>({type:"append-waypoint",id:$("mixed-route").value,point:{x:mixedNumber("mixed-x"),y:mixedNumber("mixed-y")}}));
+$("mixed-pop").onclick=()=>mixedEdit(()=>({type:"remove-last-waypoint",id:$("mixed-route").value}));
+$("mixed-save").onclick=()=>{
+  try{
+    const next=openPersistentMixedReviewDocument(baseCatalog,mixedReview?.document);
+    downloadSavedReviewText("DO_NOT_ORDER-mixed-workspace.json",JSON.stringify(next.document));
+  }catch(e){mixedStatus("保存拒否："+e.message);}
+};
+$("mixed-board").onclick=()=>{
+  try{
+    const next=openPersistentMixedReviewDocument(baseCatalog,mixedReview?.document);
+    downloadSavedReviewText("DO_NOT_ORDER-mixed-workspace.kicad_pcb",next.report.board);
+  }catch(e){mixedStatus("出力拒否："+e.message);}
 };
 
 let fourLayerDraft=null,fourLayerEpoch=0;
