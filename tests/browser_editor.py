@@ -324,6 +324,42 @@ def run():
             assert len(logical_doc["project"]["nets"][-1]["schematicWires"]) == 1
             assert logical_doc["project"]["components"][1]["schematic"]["x"] == 8.5
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            # Add a through via while drawing the remaining THT net.
+            tht_page.locator("#mixed-click-route").check()
+            tht_page.locator("#mixed-layer").select_option("top")
+            pcb.locator('[data-pad="J1:1"]').click()
+            def click_mixed_via(x, y):
+                tht_page.keyboard.down("Shift")
+                try:
+                    return click_mixed_point(x, y)
+                finally:
+                    tht_page.keyboard.up("Shift")
+            click_mixed_via(0, -3)
+            expect(pcb.locator("[data-mixed-draft-vias] circle")).to_have_count(1)
+            pcb.press("Backspace")
+            expect(pcb.locator("[data-mixed-draft-vias]")).to_have_count(0)
+            expected_via = click_mixed_via(0, -3)
+            expected_via["via"] = {"diameter": .7, "drill": .3}
+            pcb.locator('[data-pad="J2:4"]').click()
+            expect(pcb.locator("[data-mixed-draft-vias]")).to_have_count(0)
+            expect(pcb.locator("[data-mixed-via]")).to_have_count(1)
+            expect(pcb.locator("[data-layer=top]")).to_have_count(1)
+            expect(pcb.locator("[data-layer=bottom]")).to_have_count(3)
+            expect(tht_page.locator("#mixed-status")).to_contain_text("未配線リンク 0")
+            with tht_page.expect_download() as via_json:
+                tht_page.locator("#mixed-save").click()
+            via_path = Path(via_json.value.path())
+            via_doc = json.loads(via_path.read_text(encoding="utf8"))
+            assert via_doc["project"]["routes"][0] == logical_doc["project"]["routes"][0]
+            assert via_doc["project"]["routes"][1]["waypoints"] == [expected_via]
+            assert via_doc["project"]["nets"] == logical_doc["project"]["nets"]
+            tht_page.locator("#mixed-load").set_input_files(via_path)
+            expect(pcb.locator("[data-mixed-via]")).to_have_count(1)
+            with tht_page.expect_download() as via_board:
+                tht_page.locator("#mixed-board").click()
+            via_text = Path(via_board.value.path()).read_text(encoding="utf8")
+            assert '(via (at ' in via_text and '(size 0.7) (drill 0.3) (layers "F.Cu" "B.Cu")' in via_text
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             tht_page.locator("#part-query").fill("C17414")
             tht_page.locator("#part").select_option("C17414")
             tht_page.locator("#add-component button").click()
