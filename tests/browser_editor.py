@@ -213,14 +213,38 @@ def run():
             tht_page.locator("#mixed-component-remove").click()
             expect(tht_page.locator("#mixed-preview [data-pad='J3:1']")).to_have_count(0)
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
-            # New schematic wire feeds the same copper routing model.
-            tht_page.locator("#mixed-from").select_option(json.dumps({"ref": "J1", "pin": "2"}, separators=(",", ":")))
-            tht_page.locator("#mixed-to").select_option(json.dumps({"ref": "J2", "pin": "2"}, separators=(",", ":")))
-            tht_page.locator("#mixed-connect").click()
+            # Graphical schematic edits feed the same checked copper model.
+            schematic = tht_page.locator("#mixed-schematic")
+            expect(schematic.locator("[data-ref]")).to_have_count(2)
+            expect(schematic.locator("[data-pin]")).to_have_count(6)
+            expect(schematic.locator("[data-schematic-wire]")).to_have_count(1)
+            schematic.locator('[data-ref="J2"]').focus()
+            schematic.locator('[data-ref="J2"]').press("ArrowRight")
+            schematic.locator('[data-ref="J1"] [data-pin="2"]').click()
+            expect(schematic.locator('[data-ref="J1"] [data-pin="2"]')).to_have_attribute("data-selected", "true")
+            schematic.locator('[data-ref="J2"] [data-pin="2"]').click()
+            expect(schematic.locator("[data-schematic-wire]")).to_have_count(2)
             expect(tht_page.locator("#mixed-status")).to_contain_text("未配線リンク 2")
             tht_page.locator("#mixed-layer").select_option("bottom")
-            tht_page.locator("#mixed-add").click()
+            pcb = tht_page.locator("#mixed-preview")
+            first = pcb.locator('[data-pad="J1:2"]')
+            second = pcb.locator('[data-pad="J2:2"]')
+            first.click()
+            expect(pcb.locator("[data-selected]")).to_have_count(0)
+            tht_page.locator("#mixed-click-route").check()
+            first.click()
+            expect(first).to_have_attribute("data-selected", "true")
+            first.press("Escape")
+            expect(pcb.locator("[data-selected]")).to_have_count(0)
+            first.click()
+            second.click()
+            expect(pcb.locator("[data-layer=bottom]")).to_have_count(1)
             expect(tht_page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
+            pcb.locator('[data-pad="J1:1"]').click()
+            second.click()
+            expect(tht_page.locator("#mixed-status")).to_contain_text("変更拒否")
+            expect(pcb.locator("[data-layer=bottom]")).to_have_count(1)
+            tht_page.locator("#mixed-from").select_option(json.dumps({"ref": "J1", "pin": "2"}, separators=(",", ":")))
             tht_page.locator("#mixed-disconnect").click()
             expect(tht_page.locator("#mixed-status")).to_contain_text("変更拒否")
             with tht_page.expect_download() as logical_mixed:
@@ -228,6 +252,7 @@ def run():
             logical_doc = json.loads(Path(logical_mixed.value.path()).read_text(encoding="utf8"))
             assert len(logical_doc["project"]["routes"]) == 1
             assert len(logical_doc["project"]["nets"][-1]["schematicWires"]) == 1
+            assert logical_doc["project"]["components"][1]["schematic"]["x"] == 8.5
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             tht_page.locator("#part-query").fill("C17414")
             tht_page.locator("#part").select_option("C17414")

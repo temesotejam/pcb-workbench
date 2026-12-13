@@ -1006,7 +1006,7 @@ $("round-tht-board-export").onclick=()=>{
 
 // Explicit isolated schema-3 review state: never pass this document to legacy
 // autosave, route, manufacturing or schematic consumers.
-let mixedReview=null,mixedEpoch=0;
+let mixedReview=null,mixedEpoch=0,mixedPadStart=null;
 const mixedStatus=message=>{$("mixed-status").textContent=message;};
 function mixedSelect(id,rows){
   const s=$(id),previous=s.value;s.replaceChildren();
@@ -1015,7 +1015,45 @@ function mixedSelect(id,rows){
   }
   if(rows.some(([value])=>value===previous))s.value=previous;
 }
+// Reuse ordinary schematic graphics, but send edits only to schema 3.
+const renderMixedSchematic=attachGraphicEditor($("mixed-schematic"),"schematic",edit=>{
+  mixedEdit(()=>edit.type==="connect-pins"?{...edit,waypoints:edit.waypoints??[]}:edit);
+},mixedStatus);
+function clearMixedPadPick(){
+  mixedPadStart=null;
+  $("mixed-preview").querySelector("[data-selected]")?.removeAttribute("data-selected");
+}
+function pickMixedPad(pad){
+  if(!mixedReview||!$("mixed-click-route").checked)return;
+  const [ref,pin]=pad.dataset.pad.split(":");
+  const endpoint={ref,pin},value=JSON.stringify(endpoint);
+  if(!mixedPadStart){
+    mixedPadStart=endpoint;
+    $("mixed-from").value=value;
+    pad.setAttribute("data-selected","true");
+    mixedStatus(ref+":"+pin+" を配線開始端子に選択。終了ランドを選択（Escまたは同じランドで取消）");
+    return;
+  }
+  const from=mixedPadStart;
+  clearMixedPadPick();
+  if(from.ref===ref&&from.pin===pin){mixedStatus("配線選択を解除しました");return}
+  $("mixed-to").value=value;
+  mixedEdit(()=>({type:"add-route",from,to:endpoint,layer:$("mixed-layer").value,width:mixedNumber("mixed-width")}));
+}
+$("mixed-click-route").onchange=clearMixedPadPick;
+$("mixed-preview").addEventListener("click",event=>{
+  const pad=event.target.closest?.("[data-pad]");
+  if(pad&&$("mixed-preview").contains(pad)){pad.focus();pickMixedPad(pad)}
+});
+$("mixed-preview").addEventListener("keydown",event=>{
+  if(event.key==="Escape"){clearMixedPadPick();mixedStatus("配線選択を解除しました");return}
+  const pad=event.target.closest?.("[data-pad]");
+  if(pad&&(event.key==="Enter"||event.key===" ")&&$("mixed-click-route").checked){
+    event.preventDefault();pickMixedPad(pad);
+  }
+});
 function showMixedReview(next){
+  clearMixedPadPick();
   mixedReview=next;
   const {document:doc,report}=next,{width:w,height:h}=doc.project.board;
   const rows=report.preview.pads.map(p=>{
@@ -1027,6 +1065,7 @@ function showMixedReview(next){
   const frozen=new Set(doc.evidence.map(e=>e.candidate.lcsc));
   mixedSelect("mixed-part",baseCatalog.parts.filter(p=>p.assembly==="tht"||frozen.has(p.lcsc)).map(p=>[p.lcsc,p.lcsc+" "+p.manufacturerPart]));
   mixedPlacementFields();
+  renderMixedSchematic(doc.project,baseCatalog);
   mixedSelect("mixed-route",doc.project.routes.map(r=>[r.id,r.id+" ["+r.net+"] "+r.layer]));
   const view=$("mixed-preview");view.replaceChildren();
   view.setAttribute("viewBox",[-w/2-1,-h/2-1,w+2,h+2].join(" "));
@@ -1041,12 +1080,12 @@ function showMixedReview(next){
   for(const l of report.preview.ratlines)
     draw("line",{x1:l.from.x,y1:-l.from.y,x2:l.to.x,y2:-l.to.y,stroke:"#f0e6ae","stroke-width":.12,"stroke-dasharray":".45 .3"});
   for(const p of report.preview.pads){
-    const common={fill:"#d7b773","data-pad":p.ref+":"+p.pin};
+    const common={fill:"#d7b773","data-pad":p.ref+":"+p.pin,tabindex:0,role:"button","aria-label":p.ref+":"+p.pin+" 配線ランド"};
     if(p.drill!==undefined){
       draw("circle",{...common,cx:p.x,cy:-p.y,r:p.radius});
-      draw("circle",{cx:p.x,cy:-p.y,r:p.drill/2,fill:"#19232e"});
+      draw("circle",{cx:p.x,cy:-p.y,r:p.drill/2,fill:"#19232e","pointer-events":"none"});
     }else draw("rect",{...common,x:p.x-p.width/2,y:-p.y-p.height/2,width:p.width,height:p.height,rx:p.shape==="pill"?p.radius:0,transform:"rotate("+(-p.rotation)+" "+p.x+" "+(-p.y)+")"});
-    draw("text",{x:p.x,y:-p.y-(p.drill!==undefined?p.radius:.6)-.2,fill:"#fff","font-size":.55,"text-anchor":"middle"},p.ref+":"+p.pin);
+    draw("text",{x:p.x,y:-p.y-(p.drill!==undefined?p.radius:.6)-.2,fill:"#fff","font-size":.55,"text-anchor":"middle","pointer-events":"none"},p.ref+":"+p.pin);
   }
   $("mixed-controls").disabled=false;
   mixedStatus("共通設計（参考）：部品 "+report.components+"、配線区間 "+report.segments+"、未配線リンク "+report.preview.ratlines.length+"。DRC未実行・発注不可。通常設計とは別に保存してください。");
@@ -1070,6 +1109,7 @@ $("mixed-load").onchange=async()=>{
   }catch(e){if(token===mixedEpoch)mixedStatus("読込拒否（以前の共通設計を保持）："+e.message);}
 };
 function mixedEdit(make){
+  clearMixedPadPick();
   mixedEpoch++;
   try{
     if(!mixedReview||!baseCatalog)throw Error("共通設計を開始してください");
