@@ -1017,6 +1017,16 @@ function mixedSelect(id,rows){
   }
   if(rows.some(([value])=>value===previous))s.value=previous;
 }
+function refreshMixedParts(){
+  if(!mixedReview||!baseCatalog)return;
+  const frozen=new Set(mixedReview.document.evidence.map(e=>e.candidate.lcsc));
+  const hits=searchDesignParts(baseCatalog,$("mixed-part-query").value).filter(p=>p.assembly==="tht"||frozen.has(p.lcsc));
+  mixedSelect("mixed-part",hits.map(p=>[p.lcsc,p.lcsc+" / "+p.manufacturerPart+" / "+p.package]));
+  $("mixed-component-add").disabled=!$("mixed-part").value;
+  $("mixed-part-search-status").textContent=hits.length+" 件（登録済み・配置可能な参考部品、在庫未確認）";
+}
+$("mixed-part-query").oninput=refreshMixedParts;
+$("mixed-part").onchange=()=>{$("mixed-component-add").disabled=!$("mixed-part").value;};
 // Reuse ordinary schematic graphics, but send edits only to schema 3.
 const renderMixedSchematic=attachGraphicEditor($("mixed-schematic"),"schematic",edit=>{
   mixedEdit(()=>edit.type==="connect-pins"?{...edit,waypoints:edit.waypoints??[]}:edit);
@@ -1166,6 +1176,7 @@ function showMixedReview(next,action="edit"){
   if(action==="reset"){
     mixedNamedSession++;
     mixedNamedActive=null;
+    $("mixed-part-query").value="";
     refreshMixedNamedDirectory();
   }
   if(action==="reset"||!mixedHistory)mixedHistory=projectHistory(null,"reset",next.document);
@@ -1185,8 +1196,7 @@ function showMixedReview(next,action="edit"){
   });
   mixedSelect("mixed-from",rows);mixedSelect("mixed-to",rows);
   mixedSelect("mixed-component",doc.project.components.map(c=>[c.ref,c.ref+" ["+c.lcsc+"]"]));
-  const frozen=new Set(doc.evidence.map(e=>e.candidate.lcsc));
-  mixedSelect("mixed-part",baseCatalog.parts.filter(p=>p.assembly==="tht"||frozen.has(p.lcsc)).map(p=>[p.lcsc,p.lcsc+" "+p.manufacturerPart]));
+  refreshMixedParts();
   mixedPlacementFields();
   renderMixedSchematic(doc.project,baseCatalog);
   mixedSelect("mixed-route",doc.project.routes.map(r=>[r.id,r.id+" ["+r.net+"] "+r.layer]));
