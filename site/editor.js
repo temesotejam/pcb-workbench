@@ -1017,6 +1017,20 @@ function mixedSelect(id,rows){
   }
   if(rows.some(([value])=>value===previous))s.value=previous;
 }
+function refreshMixedReferences(){
+  const doc=mixedReview?.document;
+  const placed=new Set(doc?.project.components.map(c=>c.lcsc)??[]);
+  const refs=doc?.evidence??[];
+  mixedSelect("mixed-reference-unused",refs.filter(e=>!placed.has(e.candidate.lcsc)).map(e=>[e.candidate.lcsc,e.candidate.lcsc+" / "+e.candidate.manufacturerPart]));
+  $("mixed-reference-count").textContent=refs.length+" / 16 件（配置済み "+refs.filter(e=>placed.has(e.candidate.lcsc)).length+" 件は削除不可）";
+  $("mixed-reference-remove").disabled=!$("mixed-reference-unused").value;
+}
+$("mixed-reference-unused").onchange=()=>{$("mixed-reference-remove").disabled=!$("mixed-reference-unused").value;};
+$("mixed-reference-remove").onclick=()=>{
+  const id=$("mixed-reference-unused").value;
+  if(!id||!mixedReview||!window.confirm(id+" の未使用参考形状をこの共通設計から削除します。続行しますか？"))return;
+  mixedEdit(()=>({type:"remove-unused-independent-references",ids:[id]}));
+};
 function refreshMixedParts(){
   if(!mixedReview||!baseCatalog)return;
   const frozen=new Set(mixedReview.document.evidence.map(e=>e.candidate.lcsc));
@@ -1256,6 +1270,7 @@ function showMixedReview(next,action="edit"){
   mixedSelect("mixed-from",rows);mixedSelect("mixed-to",rows);
   mixedSelect("mixed-component",doc.project.components.map(c=>[c.ref,c.ref+" ["+c.lcsc+"]"]));
   refreshMixedParts();
+  refreshMixedReferences();
   mixedPlacementFields();
   renderMixedSchematic(doc.project,baseCatalog);
   mixedSelect("mixed-route",doc.project.routes.map(r=>[r.id,r.id+" ["+r.net+"] "+r.layer]));
