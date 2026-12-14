@@ -1,0 +1,7 @@
+# Mixed AI atomic edit — 2026-12-14 JST
+
+PR #329 exact head 6d58760 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/49220909814), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/49220909808), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/49220909861); squash merged aac5c29.
+
+Candidate: schema-3 mixed editor accepts explicit version-1 JSON with exact baseDocument and 1–16 existing edit operations, 2 MB input limit. Uses existing per-edit validation without publishing intermediate results. Browser template, candidate JSON/ratline count, explicit adoption, stale input/document/epoch checks, one undo step and ordinary autosave isolation. No independent DRC claim, no direct AI service or automatic adoption, no new edit primitives.
+
+Actual new batch function passed 16 isolated assertions with stubbed document opening/editing, including invalid version/keys/count/size, stale base, partial failure and source preservation. Model/editor/test JS syntax parsed with import adaptation. Added two real-catalog connector variant model regressions (route+via, resize, rollback, history), plus Chromium UI regression. Attempted adapted actual-module execution hit tool-call limit; full suite not locally verified. Verify CI before merge. Next: complete common project lifecycle and expand copper/silk/multilayer support, then hosted deployment. No user-design edits, new dependencies, approval changes or orders.
