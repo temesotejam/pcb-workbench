@@ -52,6 +52,27 @@ function candidateGeometry(connection,candidate){
   return {segments,vias,route};
 }
 
+// Try a small number of distinct nearest links when the shortest cannot be
+// physically routed. All attempts share the caller's deadline. Only genuine
+// solver/clearance failures are retryable; malformed model data still fails closed.
+export function tryMixedForestEdges(edges,attempt,deadline,now=Date.now){
+  const choices=[...edges].sort((a,b)=>a.distance-b.distance).slice(0,4);
+  if(!choices.length)fail("missing forest edge");
+  const recoverable=/^Obstacle router: (solver failed:|solver budget exhausted|copper clearance|via copper clearance|via-to-via clearance|board-edge clearance|via board-edge)/;
+  let last;
+  for(let i=0;i<choices.length;i++){
+    const start=now(),remaining=deadline-start;
+    if(remaining<=0)break;
+    // Give the nearest edge half the remaining time, preserving a chance
+    // for alternatives. A sole edge gets the entire remaining budget.
+    const limit=i===choices.length-1?deadline:start+Math.floor(remaining/(i===0?2:choices.length-i));
+    try{return attempt(choices[i],limit)}
+    catch(error){if(!recoverable.test(error?.message??""))throw error;last=error}
+  }
+  if(last)throw last;
+  fail("solver budget exhausted");
+}
+
 // Multi-terminal nets are routed as a forest of explicit pad-to-pad paths.
 // Use existing per-path solver and audit. A shared time budget and edge cap
 // prevent repeated solves from making the hosted request unbounded.
@@ -71,19 +92,17 @@ function routeMultiTerminalDocument(base,document,report,Solver){
   let result={document,report};
   for(let step=0;step<count;step++){
     if(Date.now()>deadline)fail("solver budget exhausted");
-    // Pick the shortest link between disconnected groups. Original pin order
-    // breaks ties deterministically. No invented junctions or net merging.
-    let selected=null;
+    // Enumerate links between disconnected groups. Stable distance sorting
+    // preserves original pin order for ties. No invented junctions or net merging.
+    const edges=[];
     for(const n of document.project.nets)for(let i=0;i<n.pins.length;i++)for(let j=i+1;j<n.pins.length;j++){
       const a=n.pins[i],b=n.pins[j];
       if(graph.connected(n.name,a,b))continue;
       const p=points.get(key(a)),q=points.get(key(b));
       if(!p||!q)fail("missing verified terminal");
       const distance=Math.hypot(p.x-q.x,p.y-q.y);
-      if(!selected||distance<selected.distance)selected={net:n.name,a,b,p,q,distance};
+      edges.push({net:n.name,a,b,p,q,distance});
     }
-    if(!selected)fail("missing forest edge");
-    const {net,a,b,p,q}=selected;
     // Reconstruct existing copper with the same model geometry primitive.
     // Same-net traces may meet, but the existing via audit still forbids
     // placing a new via on ANY copper (including same-net copper).
@@ -95,16 +114,19 @@ function routeMultiTerminalDocument(base,document,report,Solver){
       obstacles.push(...batchCopperObstacles(copper,true).map(o=>({...o,connectedTo:[old.net]})));
     }
     if(obstacles.length>4096)fail("obstacle limit");
-    const connection={name:net,pointsToConnect:[p,q]};
-    const routing={layerCount:2,minTraceWidth:.25,minCopperClearance:.22,experimentalFastPaths:true,
-      bounds:{minX:-width/2,maxX:width/2,minY:-height/2,maxY:height/2},obstacles,connections:[connection]};
-    const c=solveTwoLayerCandidate(routing,Solver,deadline);
-    const candidate={width:mm(c.width),waypoints:c.waypoints.map(p=>({x:mm(p.x),y:mm(p.y),...(p.via?{via:{...p.via}}:{})}))};
-    if(candidate.width!==.25)fail("unexpected review trace width");
-    const {route}=candidateGeometry(connection,candidate);
-    const checked=validateTwoLayerResult(routing,{traces:[{type:"pcb_trace",route}]});
-    if(checked.width!==candidate.width||JSON.stringify(checked.waypoints)!==JSON.stringify(candidate.waypoints))
-      fail("normalized candidate changed during audit");
+    const {net,a,b,candidate}=tryMixedForestEdges(edges,(edge,limit)=>{
+      const {net,a,b,p,q}=edge,connection={name:net,pointsToConnect:[p,q]};
+      const routing={layerCount:2,minTraceWidth:.25,minCopperClearance:.22,experimentalFastPaths:true,
+        bounds:{minX:-width/2,maxX:width/2,minY:-height/2,maxY:height/2},obstacles,connections:[connection]};
+      const c=solveTwoLayerCandidate(routing,Solver,limit);
+      const candidate={width:mm(c.width),waypoints:c.waypoints.map(p=>({x:mm(p.x),y:mm(p.y),...(p.via?{via:{...p.via}}:{})}))};
+      if(candidate.width!==.25)fail("unexpected review trace width");
+      const {route}=candidateGeometry(connection,candidate);
+      const checked=validateTwoLayerResult(routing,{traces:[{type:"pcb_trace",route}]});
+      if(checked.width!==candidate.width||JSON.stringify(checked.waypoints)!==JSON.stringify(candidate.waypoints))
+        fail("normalized candidate changed during audit");
+      return {net,a,b,candidate};
+    },deadline);
     result=editPersistentMixedReviewDocument(base,result.document,{type:"add-route",from:a,to:b,layer:"top",...candidate});
     if(!graph.join(net,a,b))fail("redundant forest edge");
   }
