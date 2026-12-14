@@ -1008,7 +1008,7 @@ $("round-tht-board-export").onclick=()=>{
 // Explicit isolated schema-3 review state: never pass this document to legacy
 // autosave, route, manufacturing or schematic consumers.
 let mixedReview=null,mixedEpoch=0,mixedPadStart=null,mixedRoutePoints=[],mixedDrag=null;
-let mixedAutoCandidate=null,mixedAutoBusy=false;
+let mixedAutoCandidate=null,mixedAutoBusy=false,mixedHistory=null;
 const mixedStatus=message=>{$("mixed-status").textContent=message;};
 function mixedSelect(id,rows){
   const s=$(id),previous=s.value;s.replaceChildren();
@@ -1160,9 +1160,17 @@ $("mixed-preview").addEventListener("keydown",event=>{
     event.preventDefault();pickMixedPad(pad);
   }
 });
-function showMixedReview(next){
+function showMixedReview(next,action="edit"){
   discardMixedAuto();cancelMixedDrag();clearMixedPadPick();
+  if(action==="reset"||!mixedHistory)mixedHistory=projectHistory(null,"reset",next.document);
+  else if(action==="edit"&&JSON.stringify(mixedHistory.current)!==JSON.stringify(next.document))
+    mixedHistory=projectHistory(mixedHistory,"edit",next.document);
   mixedReview=next;
+  $("mixed-undo").disabled=!mixedHistory.past.length;
+  $("mixed-redo").disabled=!mixedHistory.future.length;
+  $("mixed-name").value=next.document.project.name;
+  $("mixed-board-width").value=next.document.project.board.width;
+  $("mixed-board-height").value=next.document.project.board.height;
   $("mixed-fabrication-status").textContent="設計変更：独立製造検証未実行";
   const {document:doc,report}=next,{width:w,height:h}=doc.project.board;
   const rows=report.preview.pads.map(p=>{
@@ -1207,7 +1215,7 @@ $("mixed-start").onclick=()=>{
   discardMixedAuto();mixedEpoch++;
   try{
     if(!project||!baseCatalog||!catalog||recoveryRaw!==null)throw Error("有効な設計を開いてください");
-    showMixedReview(startPersistentMixedReviewDocument(baseCatalog,project,catalog,footprints,evidence));
+    showMixedReview(startPersistentMixedReviewDocument(baseCatalog,project,catalog,footprints,evidence),"reset");
   }catch(e){mixedStatus("開始拒否（以前の共通設計を保持）："+e.message);}
 };
 $("mixed-load").onchange=async()=>{
@@ -1218,7 +1226,7 @@ $("mixed-load").onchange=async()=>{
     if(!baseCatalog||file.size>2000000)throw Error("カタログ未取得または入力上限2 MB");
     const raw=await file.text();
     if(token!==mixedEpoch)return;
-    showMixedReview(openPersistentMixedReviewDocument(baseCatalog,JSON.parse(raw)));
+    showMixedReview(openPersistentMixedReviewDocument(baseCatalog,JSON.parse(raw)),"reset");
   }catch(e){if(token===mixedEpoch)mixedStatus("読込拒否（以前の共通設計を保持）："+e.message);}
 };
 function mixedEdit(make){
@@ -1229,7 +1237,20 @@ function mixedEdit(make){
     showMixedReview(editPersistentMixedReviewDocument(baseCatalog,mixedReview.document,make()));
   }catch(e){mixedStatus("変更拒否（以前の共通設計を保持）："+e.message);}
 }
+function restoreMixedHistory(action){
+  if(!mixedReview||!mixedHistory||!baseCatalog)return;
+  try{
+    const candidate=projectHistory(mixedHistory,action);
+    if(candidate===mixedHistory)return;
+    const next=openPersistentMixedReviewDocument(baseCatalog,candidate.current);
+    mixedEpoch++;mixedHistory=candidate;
+    showMixedReview(next,"restore");
+  }catch(e){mixedStatus("履歴復元拒否（現在の設計を保持）："+e.message);}
+}
+$("mixed-undo").onclick=()=>restoreMixedHistory("undo");
+$("mixed-redo").onclick=()=>restoreMixedHistory("redo");
 const mixedNumber=id=>$(id).value.trim()===""?NaN:Number($(id).value);
+$("mixed-settings").onclick=()=>mixedEdit(()=>({type:"board-settings",name:$("mixed-name").value.trim(),width:mixedNumber("mixed-board-width"),height:mixedNumber("mixed-board-height")}));
 function mixedPlacementFields(){
   const c=mixedReview?.document.project.components.find(c=>c.ref===$("mixed-component").value);
   if(!c)return;

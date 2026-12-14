@@ -222,7 +222,16 @@ export function startPersistentMixedReviewDocument(base,project,catalog,footprin
 export function editPersistentMixedReviewDocument(base,document,edit){
   const {document:doc}=openPersistentMixedReviewDocument(base,document);
   const active=resolveWorkspace(base,workspaceDocument({...doc.project,schemaVersion:1,routes:[]},doc.evidence),null);
-  if(["place","add-component","remove-component"].includes(edit?.type)){
+  if(edit?.type==="board-settings"){
+    if(!exact(edit,"height,name,type,width"))fail("explicit name and board dimensions required");
+    const project=doc.project;
+    let logical={...project,schemaVersion:1,routes:[]};
+    logical=applyEdit(logical,{type:"rename",name:edit.name},active.catalog);
+    logical=applyEdit(logical,{type:"board",width:edit.width,height:edit.height},active.catalog);
+    // Preserve all existing copper and frozen evidence. Validate every pad,
+    // track and via against the resized outline before returning the new doc.
+    doc.project={...logical,schemaVersion:3,routes:project.routes};
+  }else if(["place","add-component","remove-component"].includes(edit?.type)){
     // Reuse the ordinary logical editor without passing mixed copper into its
     // legacy validator. Preserve copper exactly and forbid orphaned routes.
     const project=doc.project;
