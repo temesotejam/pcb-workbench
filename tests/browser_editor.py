@@ -284,6 +284,12 @@ def run():
             # Save a named copy, restore it in a second tab, and reject a stale update.
             tht_page.locator("#mixed-named-copy").click()
             expect(tht_page.locator("#mixed-named-status")).to_contain_text("保存済み r1")
+            tht_page.locator("#mixed-named-delete").click()
+            expect(tht_page.locator("#mixed-named-status")).to_contain_text("先にバックアップ")
+            with tht_page.expect_download() as saved_r1:
+                tht_page.locator("#mixed-named-backup").click()
+            assert saved_r1.value.suggested_filename.endswith("-r1.json")
+            first_backup = json.loads(Path(saved_r1.value.path()).read_text(encoding="utf8"))
             named_tab = tht_context.new_page()
             named_tab.on("pageerror", lambda error: errors.append(str(error)))
             named_tab.goto(f"http://127.0.0.1:{server.server_port}/editor.html")
@@ -299,6 +305,38 @@ def run():
             expect(named_tab.locator("#mixed-named-status")).to_contain_text("保存済み r2")
             tht_page.locator("#mixed-named-update").click()
             expect(tht_page.locator("#mixed-named-status")).to_contain_text("another tab")
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            # An old backup is not permission to delete the newer revision.
+            tht_page.locator("#mixed-named-delete").click()
+            expect(tht_page.locator("#mixed-named-status")).to_contain_text("先にバックアップ")
+            with tht_page.expect_download() as saved_r2:
+                tht_page.locator("#mixed-named-backup").click()
+            backup_path = Path(saved_r2.value.path())
+            backup_doc = json.loads(backup_path.read_text(encoding="utf8"))
+            assert saved_r2.value.suggested_filename.endswith("-r2.json")
+            assert backup_doc == dict(first_backup, project=dict(first_backup["project"], name="Named winner"))
+            # Cancel, then confirm deletion. The stale open canvas must survive.
+            tht_page.once("dialog", lambda dialog: dialog.dismiss())
+            tht_page.locator("#mixed-named-delete").click()
+            expect(tht_page.locator("#mixed-named-count")).to_contain_text("1 件")
+            tht_page.once("dialog", lambda dialog: dialog.accept())
+            tht_page.locator("#mixed-named-delete").click()
+            expect(tht_page.locator("#mixed-named-status")).to_contain_text("保存版を削除しました")
+            expect(tht_page.locator("#mixed-named-count")).to_contain_text("0 件")
+            expect(tht_page.locator("#mixed-named-update")).to_be_disabled()
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(6)
+            expect(tht_page.locator("#mixed-name")).to_have_value(first_backup["project"]["name"])
+            # The other tab still has the design but cannot update the deleted ID.
+            named_tab.locator("#mixed-named-update").click()
+            expect(named_tab.locator("#mixed-named-status")).to_contain_text("another tab")
+            named_tab.locator("#mixed-load").set_input_files(backup_path)
+            expect(named_tab.locator("#mixed-name")).to_have_value("Named winner")
+            expect(named_tab.locator("#mixed-named-update")).to_be_disabled()
+            named_tab.locator("#mixed-named-copy").click()
+            expect(named_tab.locator("#mixed-named-status")).to_contain_text("保存済み r1")
+            with named_tab.expect_download() as restored_backup:
+                named_tab.locator("#mixed-named-backup").click()
+            assert json.loads(Path(restored_backup.value.path()).read_text(encoding="utf8")) == backup_doc
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             named_tab.close()
             # Add, relocate and remove a component in the same persistent document.
