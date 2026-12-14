@@ -1008,6 +1008,7 @@ $("round-tht-board-export").onclick=()=>{
 // Explicit isolated schema-3 review state: never pass this document to legacy
 // autosave, route, manufacturing or schematic consumers.
 let mixedReview=null,mixedEpoch=0,mixedPadStart=null,mixedRoutePoints=[],mixedDrag=null;
+let mixedAutoCandidate=null,mixedAutoBusy=false;
 const mixedStatus=message=>{$("mixed-status").textContent=message;};
 function mixedSelect(id,rows){
   const s=$(id),previous=s.value;s.replaceChildren();
@@ -1160,7 +1161,7 @@ $("mixed-preview").addEventListener("keydown",event=>{
   }
 });
 function showMixedReview(next){
-  cancelMixedDrag();clearMixedPadPick();
+  discardMixedAuto();cancelMixedDrag();clearMixedPadPick();
   mixedReview=next;
   $("mixed-fabrication-status").textContent="設計変更：独立製造検証未実行";
   const {document:doc,report}=next,{width:w,height:h}=doc.project.board;
@@ -1203,14 +1204,14 @@ function showMixedReview(next){
   mixedStatus("共通設計（参考）：部品 "+report.components+"、配線区間 "+report.segments+"、ビア "+(report.expectedVias?.length??0)+"、未配線リンク "+report.preview.ratlines.length+"。DRC未実行・発注不可。通常設計とは別に保存してください。");
 }
 $("mixed-start").onclick=()=>{
-  mixedEpoch++;
+  discardMixedAuto();mixedEpoch++;
   try{
     if(!project||!baseCatalog||!catalog||recoveryRaw!==null)throw Error("有効な設計を開いてください");
     showMixedReview(startPersistentMixedReviewDocument(baseCatalog,project,catalog,footprints,evidence));
   }catch(e){mixedStatus("開始拒否（以前の共通設計を保持）："+e.message);}
 };
 $("mixed-load").onchange=async()=>{
-  const input=$("mixed-load"),file=input.files[0],token=++mixedEpoch;
+  discardMixedAuto();const input=$("mixed-load"),file=input.files[0],token=++mixedEpoch;
   if(!file)return;
   input.value="";
   try{
@@ -1221,7 +1222,7 @@ $("mixed-load").onchange=async()=>{
   }catch(e){if(token===mixedEpoch)mixedStatus("読込拒否（以前の共通設計を保持）："+e.message);}
 };
 function mixedEdit(make){
-  cancelMixedDrag();clearMixedPadPick();
+  discardMixedAuto();cancelMixedDrag();clearMixedPadPick();
   mixedEpoch++;
   try{
     if(!mixedReview||!baseCatalog)throw Error("共通設計を開始してください");
@@ -1263,6 +1264,136 @@ $("mixed-board").onclick=()=>{
   }catch(e){mixedStatus("出力拒否："+e.message);}
 };
 
+
+// Detached route candidates never replace a document until an explicit adoption.
+function discardMixedAuto(){
+  mixedAutoCandidate=null;
+  $("mixed-auto-adopt").disabled=$("mixed-auto-discard").disabled=true;
+  $("mixed-preview").querySelector("[data-mixed-auto-preview]")?.remove();
+  $("mixed-auto-status").textContent="";
+}
+function validateMixedAutoCandidate(base,source,sourceHash,reply){
+  const reject=()=>{throw Error("自動配線候補が元の設計と一致しません")};
+  const equal=(a,b)=>{
+    if(a===b)return true;
+    if(!a||!b||typeof a!=="object"||typeof b!=="object"||Array.isArray(a)!==Array.isArray(b))return false;
+    const keys=Object.keys(a);
+    return keys.length===Object.keys(b).length&&keys.every(k=>Object.hasOwn(b,k)&&equal(a[k],b[k]));
+  };
+  const before=source.project.routes,after=reply?.candidate?.project?.routes,count=reply?.addedRoutes;
+  if(reply?.format!=="pcbwb-mixed-route-candidate"||reply.version!==1||
+     reply.sourceSha256!==sourceHash||reply.independentDrc!==false||reply.orderReady!==false||
+     !Array.isArray(after)||!Number.isInteger(count)||count<1||count>8||after.length!==before.length+count)reject();
+  const existing=new Set(before.map(r=>r.net)),wanted=new Map();
+  for(const n of source.project.nets){
+    if(n.pins.length>2)reject();
+    if(n.pins.length===2&&!existing.has(n.name))wanted.set(n.name,n.pins);
+  }
+  if(wanted.size!==count)reject();
+  // Reconstruct through the same authoritative editor transactions rather than
+  // trust any returned component, evidence, route ID or normalized geometry.
+  let next={document:source};
+  for(const route of after.slice(before.length)){
+    const pins=wanted.get(route?.net);
+    if(!pins||!equal([route.from,route.to],pins)||route.layer!=="top"||route.width!==.25||
+       !Array.isArray(route.waypoints)||route.waypoints.length>100)reject();
+    wanted.delete(route.net);
+    next=editPersistentMixedReviewDocument(base,next.document,{type:"add-route",
+      from:route.from,to:route.to,layer:route.layer,width:route.width,waypoints:route.waypoints});
+  }
+  if(wanted.size||!equal(next.document,reply.candidate)||next.report.preview.ratlines.length)reject();
+  return next;
+}
+function drawMixedAuto(next,before){
+  const view=$("mixed-preview"),g=document.createElementNS("http://www.w3.org/2000/svg","g");
+  g.setAttribute("data-mixed-auto-preview","true");g.setAttribute("pointer-events","none");
+  const draw=(tag,attrs)=>{
+    const e=document.createElementNS("http://www.w3.org/2000/svg",tag);
+    for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);
+    g.append(e);
+  };
+  const pads=next.report.preview.pads;
+  for(const r of next.document.project.routes.slice(before.document.project.routes.length)){
+    const pad=p=>pads.find(q=>q.ref===p.ref&&q.pin===p.pin);
+    const points=[pad(r.from),...r.waypoints,pad(r.to)];
+    let layer=r.layer;
+    for(let i=1;i<points.length;i++){
+      const a=points[i-1],b=points[i];
+      draw("line",{x1:a.x,y1:-a.y,x2:b.x,y2:-b.y,stroke:layer==="top"?"#7ef2a4":"#9ccaff",
+        "stroke-width":r.width,"stroke-dasharray":".65 .3","stroke-linecap":"round","data-mixed-auto-segment":"true"});
+      if(b.via){
+        draw("circle",{cx:b.x,cy:-b.y,r:b.via.diameter/2,fill:"none",stroke:"#7ef2a4","stroke-width":.15});
+        layer=layer==="top"?"bottom":"top";
+      }
+    }
+  }
+  view.append(g);
+}
+async function runMixedAuto(){
+  if(mixedAutoBusy)return;
+  discardMixedAuto();
+  const before=mixedReview,epoch=mixedEpoch,base=baseCatalog;
+  const current=()=>before===mixedReview&&epoch===mixedEpoch&&base===baseCatalog;
+  const status=$("mixed-auto-status"),button=$("mixed-auto-run");
+  mixedAutoBusy=true;button.disabled=true;
+  try{
+    if(!before||!base||!globalThis.crypto?.subtle)throw Error("有効な共通設計とHTTPSまたはlocalhostが必要です");
+    const source=openPersistentMixedReviewDocument(base,before.document).document;
+    if(!before.report.preview.ratlines.length)throw Error("未配線リンクがありません");
+    const bytes=new TextEncoder().encode(JSON.stringify(source));
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+    if(!current())return;
+    const endpoint=new URL("/api/mixed-review-route",location.origin);
+    const read=async(response,max)=>{
+      if(!response.body)throw Error("応答がありません");
+      const reader=response.body.getReader(),chunks=[];let size=0;
+      try{
+        for(;;){
+          const {done,value}=await reader.read();
+          if(!current()){if(!done)await reader.cancel();return null;}
+          if(done)break;
+          size+=value.byteLength;
+          if(size>max){await reader.cancel();throw Error("応答サイズ上限を超えました")}
+          chunks.push(value);
+        }
+      }finally{reader.releaseLock()}
+      const data=new Uint8Array(size);let offset=0;
+      for(const c of chunks){data.set(c,offset);offset+=c.byteLength}
+      if(!response.headers.get("content-type")?.includes("application/json"))throw Error("自動配線サービス未接続（静的Pages単体では利用不可）");
+      const json=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(data));
+      if(!response.ok)throw Error(typeof json.error==="string"?json.error.slice(0,300):"HTTP "+response.status);
+      return json;
+    };
+    status.textContent="自動配線サービスを確認中…";
+    const info=await read(await fetch(endpoint,{cache:"no-store",redirect:"error"}),4096);
+    if(!current())return;
+    if(info?.service!=="pcbwb-mixed-review-route-v1"||info.orderReady!==false||
+       info.independentDrc!==false||info.candidateOnly!==true||info.copperLayers!==2)throw Error("未対応の自動配線サービス");
+    status.textContent="自動配線候補を計算中…";
+    const reply=await read(await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:bytes,cache:"no-store",redirect:"error"}),4*1024*1024);
+    if(!current())return;
+    const next=validateMixedAutoCandidate(base,source,hash,reply);
+    if(!current())return;
+    drawMixedAuto(next,before);
+    mixedAutoCandidate={next,current};
+    $("mixed-auto-adopt").disabled=$("mixed-auto-discard").disabled=false;
+    status.textContent=reply.addedRoutes+" ネットの参考配線候補（点線）。未採用・独立DRC未実行・発注不可";
+  }catch(e){if(current()){discardMixedAuto();status.textContent="自動配線拒否："+e.message;}}
+  finally{
+    if(!current())status.textContent="設計変更のため以前の自動配線候補を破棄しました";
+    mixedAutoBusy=false;button.disabled=false;
+  }
+}
+$("mixed-auto-run").onclick=runMixedAuto;
+$("mixed-auto-discard").onclick=()=>{discardMixedAuto();$("mixed-auto-status").textContent="候補を破棄しました"};
+$("mixed-auto-adopt").onclick=()=>{
+  const candidate=mixedAutoCandidate;
+  if(!candidate?.current()){discardMixedAuto();return;}
+  // Preview state is ephemeral; ordinary storage is untouched.
+  mixedEpoch++;
+  showMixedReview(candidate.next);
+  $("mixed-auto-status").textContent="参考配線を採用しました。独立製造検証を実行してください（発注不可）";
+};
 
 async function downloadMixedReview(partsReview){
   const submit=$("mixed-fabrication"),partsSubmit=$("mixed-parts-fabrication"),message=$("mixed-fabrication-status");

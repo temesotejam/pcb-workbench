@@ -602,6 +602,60 @@ def run():
                     print("Live Chromium mixed parts review verified:", part_fixture.name, flush=True)
                 assert len(downloads) == expected_downloads + 6
 
+                # Actual browser -> mixed route API -> detached candidate -> explicit
+                # adoption. Save before adoption to prove the preview is non-mutating.
+                auto_run = page.locator("#mixed-auto-run")
+                auto_adopt = page.locator("#mixed-auto-adopt")
+                auto_discard = page.locator("#mixed-auto-discard")
+                auto_status = page.locator("#mixed-auto-status")
+                def save_mixed():
+                    with page.expect_download() as event:
+                        page.locator("#mixed-save").click()
+                    return json.loads(Path(event.value.path()).read_text(encoding="utf8"))
+                for auto_fixture in fixtures:
+                    unrouted = json.loads(auto_fixture.read_text(encoding="utf8"))
+                    unrouted["project"]["routes"] = []
+                    input_file = dict(name="unrouted.json",mimeType="application/json",
+                                      buffer=json.dumps(unrouted).encode())
+                    page.locator("#mixed-load").set_input_files(input_file)
+                    expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
+                    auto_run.click()
+                    expect(auto_status).to_contain_text("1 ネットの参考配線候補",timeout=180000)
+                    expect(auto_adopt).to_be_enabled()
+                    assert page.locator("[data-mixed-auto-segment]").count() > 0
+                    assert save_mixed() == unrouted
+                    auto_discard.click()
+                    expect(auto_adopt).to_be_disabled()
+                    expect(page.locator("[data-mixed-auto-preview]")).to_have_count(0)
+                    auto_run.click()
+                    expect(auto_adopt).to_be_enabled(timeout=180000)
+                    # A new revision invalidates even a visually identical candidate.
+                    page.locator("#mixed-load").set_input_files(input_file)
+                    expect(auto_adopt).to_be_disabled()
+                    expect(page.locator("[data-mixed-auto-preview]")).to_have_count(0)
+                    expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
+                    auto_run.click()
+                    expect(auto_adopt).to_be_enabled(timeout=180000)
+                    auto_adopt.click()
+                    expect(auto_status).to_contain_text("参考配線を採用")
+                    expect(auto_adopt).to_be_disabled()
+                    expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 0")
+                    adopted = save_mixed()
+                    assert len(adopted["project"]["routes"]) == 1
+                    adopted["project"]["routes"] = []
+                    assert adopted == unrouted
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                    print("Live Chromium mixed route preview/adoption verified:", auto_fixture.name, flush=True)
+                # Independently verify the last adopted board via the existing real
+                # KiCad service rather than treating a candidate as DRC evidence.
+                with page.expect_download(timeout=390000) as event:
+                    mixed_button.click()
+                with zipfile.ZipFile(event.value.path()) as archive:
+                    manifest = json.loads(archive.read("review-manifest.json"))
+                    assert manifest["drc"]["unconnected"] == manifest["drc"]["errors"] == 0
+                    assert manifest["orderReady"] is False
+                assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+
                 assert not errors, errors
                 context.close()
                 browser.close()
