@@ -1607,22 +1607,45 @@ def mixed_route_candidate(source, candidate):
             or not len(before) < len(after) <= len(before) + 8):
         raise Rejected("Mixed route modified the original design")
     try:
-        if any(len(n["pins"]) > 2 for n in nets):
-            raise ValueError()
-        existing = {route["net"] for route in before}
-        wanted = {n["name"]: n["pins"] for n in nets
-                  if len(n["pins"]) == 2 and n["name"] not in existing}
-        added = after[len(before):]
-        if (len(wanted) != len(added)
-                or len({route["id"] for route in after}) != len(after)):
-            raise ValueError()
-        for route in added:
-            if (set(route) != {"id", "net", "from", "to", "layer", "width", "waypoints"}
-                    or route["layer"] != "top"
-                    or [route["from"], route["to"]] != wanted.pop(route["net"])
-                    or not isinstance(route["waypoints"], list)):
+        def pin_key(pin):
+            if (set(pin) != {"ref", "pin"} or not isinstance(pin["ref"], str)
+                    or not isinstance(pin["pin"], str)):
                 raise ValueError()
-        if wanted:
+            return pin["ref"], pin["pin"]
+
+        groups = {}
+        for net in nets:
+            parents = {pin_key(pin): pin_key(pin) for pin in net["pins"]}
+            if net["name"] in groups or len(parents) != len(net["pins"]):
+                raise ValueError()
+            groups[net["name"]] = parents
+
+        def root(parents, pin):
+            while parents[pin] != pin:
+                pin = parents[pin]
+            return pin
+
+        def join(route):
+            parents = groups[route["net"]]
+            a = root(parents, pin_key(route["from"]))
+            b = root(parents, pin_key(route["to"]))
+            if a == b:
+                return False
+            parents[b] = a
+            return True
+
+        for route in before:
+            join(route)
+        if len({route["id"] for route in after}) != len(after):
+            raise ValueError()
+        for route in after[len(before):]:
+            if (set(route) != {"id", "net", "from", "to", "layer", "width", "waypoints"}
+                    or route["layer"] != "top" or route["width"] != .25
+                    or not isinstance(route["waypoints"], list)
+                    or len(route["waypoints"]) > 100 or not join(route)):
+                raise ValueError()
+        if any(len({root(parents, pin) for pin in parents}) > 1
+               for parents in groups.values()):
             raise ValueError()
     except (KeyError, TypeError, ValueError):
         raise Rejected("Mixed route returned incomplete or unexpected connections")

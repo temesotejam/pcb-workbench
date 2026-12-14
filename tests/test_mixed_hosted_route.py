@@ -56,6 +56,30 @@ class MixedHostedRouteTests(unittest.TestCase):
             with self.subTest(candidate=candidate), self.assertRaises(server.Rejected):
                 self.verify(candidate)
 
+    def test_multi_terminal_append_only_forest(self):
+        source = copy.deepcopy(self.doc)
+        net = source["project"]["nets"][0]
+        net["pins"].append({"ref": "R2", "pin": "1"})
+        candidate = copy.deepcopy(source)
+        candidate["project"]["routes"].extend([
+            copy.deepcopy(self.candidate["project"]["routes"][1]),
+            {"id": "T3", "net": "SIGNAL", "from": net["pins"][1],
+             "to": net["pins"][2], "layer": "top", "width": .25, "waypoints": []},
+        ])
+        raw = json.dumps(source).encode()
+        self.assertEqual(server.mixed_route_candidate(raw, json.dumps(candidate).encode())["addedRoutes"], 2)
+        for mutate in (
+            lambda d: d["project"]["routes"].pop(),
+            lambda d: d["project"]["routes"][-1].update(to=net["pins"][0]),
+            lambda d: d["project"]["routes"][-1].update(net="RETURN"),
+            lambda d: d["project"]["routes"][-1].update(width=.3),
+            lambda d: d["project"]["routes"].append(dict(d["project"]["routes"][-1], id="T4")),
+        ):
+            invalid = copy.deepcopy(candidate)
+            mutate(invalid)
+            with self.assertRaises(server.Rejected):
+                server.mixed_route_candidate(raw, json.dumps(invalid).encode())
+
     def test_bounded_runner_and_error(self):
         def run(command, cwd, env, stdout):
             self.assertEqual(command[:3], ["bun", "run", str(server.ROOT / "scripts/workspace-mixed-route.mjs")])

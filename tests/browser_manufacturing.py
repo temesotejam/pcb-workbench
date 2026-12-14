@@ -620,7 +620,7 @@ def run():
                     page.locator("#mixed-load").set_input_files(input_file)
                     expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
                     auto_run.click()
-                    expect(auto_status).to_contain_text("1 ネットの参考配線候補",timeout=180000)
+                    expect(auto_status).to_contain_text("1 本の参考配線候補",timeout=180000)
                     expect(auto_adopt).to_be_enabled()
                     assert page.locator("[data-mixed-auto-segment]").count() > 0
                     assert save_mixed() == unrouted
@@ -646,6 +646,31 @@ def run():
                     assert adopted == unrouted
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
                     print("Live Chromium mixed route preview/adoption verified:", auto_fixture.name, flush=True)
+                # Three-terminal net with two same-footprint SMD instances.
+                # Exercise real HTTP, preview, adoption and independent KiCad.
+                multi = json.loads(fixtures[-1].read_text(encoding="utf8"))
+                multi["project"]["routes"] = []
+                resistor = next(c for c in multi["project"]["components"] if c["ref"] == "R1")
+                second = json.loads(json.dumps(resistor))
+                second["ref"] = "R2"
+                second["pcb"]["y"] = 6
+                second["schematic"]["y"] = 6
+                multi["project"]["components"].append(second)
+                multi["project"]["nets"][0]["pins"].append({"ref": "R2", "pin": "1"})
+                page.locator("#mixed-load").set_input_files(dict(name="multi.json",mimeType="application/json",
+                    buffer=json.dumps(multi).encode()))
+                expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 2")
+                auto_run.click()
+                expect(auto_status).to_contain_text("2 本の参考配線候補",timeout=180000)
+                assert save_mixed() == multi
+                auto_adopt.click()
+                expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 0")
+                adopted = save_mixed()
+                assert len(adopted["project"]["routes"]) == 2
+                adopted["project"]["routes"] = []
+                assert adopted == multi
+                print("Live Chromium three-terminal route preview/adoption verified", flush=True)
+
                 # Independently verify the last adopted board via the existing real
                 # KiCad service rather than treating a candidate as DRC evidence.
                 with page.expect_download(timeout=390000) as event:
