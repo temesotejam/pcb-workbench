@@ -664,7 +664,13 @@ for(const d of [null,{}, {violations:[],unconnected_items:[{}]},
 
 // Common schema-3 drill review from blank: no dummy mounting family.
 // Default browser and manufacturing admission stay unchanged.
-import {commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,reviewCommonDrills} from "../scripts/common-drill-review.mjs";
+import {commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,reviewCommonDrills,parseCommonReviewOptions} from "../scripts/common-drill-review.mjs";
+for(const [args,g,d] of [[[],false,false],[["--gerbers"],true,false],[["--drc"],false,true],
+  [["--gerbers","--drc"],true,true],[["--drc","--gerbers"],true,true]])
+  assert.deepEqual(parseCommonReviewOptions(args),{includeGerbers:g,includeDrc:d});
+for(const args of [null,["--foo"],["--drc","--drc"],["--gerbers","--gerbers"],[1]])
+  assert.throws(()=>parseCommonReviewOptions(args),/Invalid common review options/);
+assert.throws(()=>reviewCommonDrills("unused",{includeDrc:"true"}),/Invalid common review option/);
 // A real combined KiCad plot must bind to the fixed board basename, not a path.
 for(const [components,vias] of [[[],[]],[[{}],[]],[[],[{}]],[[{}],[{}]]]){
   const expected=commonDrillExpectations({expectedDrills:components,expectedVias:vias});
@@ -716,11 +722,36 @@ for(const [holeClass,first,second,layer,points] of [
     assert.equal(result.orderReady,false);
     assert.equal(result.independentDrcExecuted,false);
     assert.equal(result.gerber,undefined);
-    const combined=reviewCommonDrills(input,{includeGerbers:true});
+    assert.equal(result.drc,undefined);
+    const gerberOnly=reviewCommonDrills(input,{includeGerbers:true});
+    assert.equal(gerberOnly.independentDrcExecuted,false);
+    assert.equal(gerberOnly.drc,undefined);
+    const combined=reviewCommonDrills(input,{includeGerbers:true,includeDrc:true});
     assert.equal(combined.documentSha256,result.documentSha256);
     assert.equal(combined.boardSha256,result.boardSha256);
     assert.equal(combined.drill.holeClass,holeClass);
-    assert.equal(combined.independentDrcExecuted,false);
+    assert.equal(combined.independentDrcExecuted,true);
+    assert.equal(combined.drc.errors,0);
+    assert.equal(combined.drc.unconnected,0);
+    assert.ok(Number.isInteger(combined.drc.findings)&&combined.drc.findings>=0);
+    assert.match(combined.drc.sha256,/^[0-9a-f]{64}$/);
+    assert.equal(combined.drc.rulesSha256,createHash("sha256").update(referenceReviewRules).digest("hex"));
+    if(holeClass==="drill-free"){
+      const drcOnly=reviewCommonDrills(input,{includeDrc:true});
+      assert.equal(drcOnly.boardSha256,result.boardSha256);
+      assert.equal(drcOnly.independentDrcExecuted,true);
+      assert.equal(drcOnly.drc.errors,0);
+      assert.equal(drcOnly.gerber,undefined);
+      const narrow=JSON.parse(original);
+      narrow.project.routes[0].width=.1;
+      const bad=join(dir,"narrow.json");
+      const badSource=JSON.stringify(narrow);
+      writeFileSync(bad,badSource);
+      // Model-level geometry admits this width, reference DRC minimum is 0.2 mm.
+      assert.equal(reviewCommonDrills(bad).independentDrcExecuted,false);
+      assert.throws(()=>reviewCommonDrills(bad,{includeDrc:true}),/Independent DRC rejected/);
+      assert.equal(readFileSync(bad,"utf8"),badSource);
+    }
     assert.equal(combined.manufacturingQualified,false);
     assert.equal(combined.orderReady,false);
     const gerber=combined.gerber;
@@ -738,6 +769,6 @@ for(const [holeClass,first,second,layer,points] of [
       assert.throws(()=>checkCommonGerberAudit(changed,report.preview),/Common Gerber audit mismatch/);
     assert.equal(readFileSync(input,"utf8"),original);
     console.log(JSON.stringify({commonDrillReview:holeClass,drill:result.drill,commonGerberReview:gerber.mountClass,
-      pasteFlashes:smd,orderReady:false}));
+      pasteFlashes:smd,drc:combined.drc,orderReady:false}));
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
