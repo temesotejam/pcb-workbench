@@ -1,5 +1,5 @@
 // Independent drill parity for any nonempty supported schema-3 board.
-// No manufacturing bundle, approval, or change to the legacy export path.
+// Optional Gerber parity on the same snapshot; no manufacturing bundle or approval.
 import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -23,7 +23,26 @@ export function checkCommonDrillAudit(drill,expected){
      drill.platedViaHoles!==expected.vias.length||drill.orderReady!==false||drill.platingQualified!==false||
      drill.file!=="reference.drl")throw Error("Common drill audit mismatch");
 }
-export function reviewCommonDrills(inputPath){
+// Bind the independent auditor's geometry summary to this validated model.
+export function checkCommonGerberAudit(result,preview){
+  const tht=preview.pads.filter(p=>p.drill!==undefined).length,smd=preview.pads.length-tht;
+  const mountClass=tht?(smd?"mixed":"tht-only"):"smd-only",vias=preview.vias?.length??0;
+  if(!smd&&!tht||result?.mountClass!==mountClass||result.orderReady!==false||
+     result.outlineGeometryVerified!==true||result.frontPasteGeometry?.padFlashes!==smd||
+     result.frontPasteGeometry?.stencilQualified!==false||result.frontPasteGeometry?.orderReady!==false)
+    throw Error("Common Gerber audit mismatch");
+  for(const [layer,mask,side,sideTag,expectedSmd] of [
+    ["F.Cu","F.Mask","top","Top",smd],["B.Cu","B.Mask","bottom","Bot",0]]){
+    const copper=result.layers?.[layer],opening=result.maskGeometry?.[mask];
+    if(copper?.smdPadFlashes!==expectedSmd||copper.platedPadFlashes!==tht||copper.viaFlashes!==vias||
+       copper.tracks!==preview.segments.filter(s=>s.layer===side).length||
+       opening?.smdPadOpenings!==expectedSmd||opening.platedPadOpenings!==tht||opening.viaOpenings!==0||
+       opening.side!==sideTag||opening.viaPolicy!=="tented"||opening.maskQualified!==false||opening.orderReady!==false)
+      throw Error("Common Gerber audit mismatch: "+layer);
+  }
+}
+export function reviewCommonDrills(inputPath,{includeGerbers=false}={}){
+  if(typeof includeGerbers!=="boolean")throw Error("Invalid common Gerber review option");
   const catalog=JSON.parse(readFileSync(join(root,"library/catalog.json"),"utf8"));
   const {document,report}=openPersistentMixedReviewDocument(catalog,readJson(inputPath),{includeSingleMountBoard:true});
   if(!report.board||!report.components)throw Error("Common drill review requires a nonempty board");
@@ -39,13 +58,22 @@ export function reviewCommonDrills(inputPath){
       "--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"]);
     const drill=JSON.parse(run("python3",[join(root,"scripts/verify_round_tht_drills.py"),plot],{input:JSON.stringify(expected)}));
     checkCommonDrillAudit(drill,expected);
+    let gerber;
+    if(includeGerbers){
+      run("kicad-cli",["pcb","export","gerbers","--layers","F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask",
+        "-o",plot+"/","reference.kicad_pcb"]);
+      gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot],{cwd:root,
+        input:JSON.stringify({board:document.project.board,preview:report.preview,
+          verifyPaste:true,verifyMask:true,commonMountReview:true})}));
+      checkCommonGerberAudit(gerber,report.preview);
+    }
     return {format:"pcbwb-common-drill-review",version:1,documentSha256:sha(JSON.stringify(document)),
       boardSha256:sha(report.board),drill:{...drill,sha256:sha(readFileSync(join(plot,drill.file)))},
-      independentDrcExecuted:false,manufacturingQualified:false,orderReady:false};
+      ...(includeGerbers?{gerber}:{}),independentDrcExecuted:false,manufacturingQualified:false,orderReady:false};
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
   const [input,...extra]=process.argv.slice(2);
-  if(!input||extra.length)throw Error("Usage: node scripts/common-drill-review.mjs INPUT.json");
-  console.log(JSON.stringify(reviewCommonDrills(input),null,2));
+  if(!input||(extra.length!==0&&(extra.length!==1||extra[0]!=="--gerbers")))throw Error("Usage: node scripts/common-drill-review.mjs INPUT.json [--gerbers]");
+  console.log(JSON.stringify(reviewCommonDrills(input,{includeGerbers:extra.length===1}),null,2));
 }catch(e){console.error(e.message);process.exitCode=1;}

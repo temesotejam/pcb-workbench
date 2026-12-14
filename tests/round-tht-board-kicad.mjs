@@ -664,7 +664,7 @@ for(const d of [null,{}, {violations:[],unconnected_items:[{}]},
 
 // Common schema-3 drill review from blank: no dummy mounting family.
 // Default browser and manufacturing admission stay unchanged.
-import {commonDrillExpectations,checkCommonDrillAudit,reviewCommonDrills} from "../scripts/common-drill-review.mjs";
+import {commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,reviewCommonDrills} from "../scripts/common-drill-review.mjs";
 // A real combined KiCad plot must bind to the fixed board basename, not a path.
 for(const [components,vias] of [[[],[]],[[{}],[]],[[],[{}]],[[{}],[{}]]]){
   const expected=commonDrillExpectations({expectedDrills:components,expectedVias:vias});
@@ -715,6 +715,29 @@ for(const [holeClass,first,second,layer,points] of [
     assert.equal(result.boardSha256,createHash("sha256").update(report.board).digest("hex"));
     assert.equal(result.orderReady,false);
     assert.equal(result.independentDrcExecuted,false);
-    console.log(JSON.stringify({commonDrillReview:holeClass,drill:result.drill,orderReady:false}));
+    assert.equal(result.gerber,undefined);
+    const combined=reviewCommonDrills(input,{includeGerbers:true});
+    assert.equal(combined.documentSha256,result.documentSha256);
+    assert.equal(combined.boardSha256,result.boardSha256);
+    assert.equal(combined.drill.holeClass,holeClass);
+    assert.equal(combined.independentDrcExecuted,false);
+    assert.equal(combined.manufacturingQualified,false);
+    assert.equal(combined.orderReady,false);
+    const gerber=combined.gerber;
+    const smd=report.preview.pads.length-report.expectedDrills.length;
+    assert.equal(gerber.mountClass,first===passive.lcsc?"smd-only":second===passive.lcsc?"mixed":"tht-only");
+    assert.equal(gerber.frontPasteGeometry.padFlashes,smd);
+    assert.equal(gerber.maskGeometry["F.Mask"].smdPadOpenings,smd);
+    assert.equal(gerber.maskGeometry["B.Mask"].smdPadOpenings,0);
+    for(const item of [gerber.outlineIdentity,gerber.frontPasteGeometry,...Object.values(gerber.layers),...Object.values(gerber.maskGeometry)])
+      assert.match(item.sha256,/^[0-9a-f]{64}$/);
+    for(const changed of [{...gerber,mountClass:"wrong"},{...gerber,orderReady:true},
+      {...gerber,frontPasteGeometry:{...gerber.frontPasteGeometry,padFlashes:smd+1}},
+      {...gerber,maskGeometry:{...gerber.maskGeometry,"B.Mask":{...gerber.maskGeometry["B.Mask"],viaOpenings:1}}},
+      {...gerber,layers:{...gerber.layers,"F.Cu":{...gerber.layers["F.Cu"],viaFlashes:points.length+1}}}])
+      assert.throws(()=>checkCommonGerberAudit(changed,report.preview),/Common Gerber audit mismatch/);
+    assert.equal(readFileSync(input,"utf8"),original);
+    console.log(JSON.stringify({commonDrillReview:holeClass,drill:result.drill,commonGerberReview:gerber.mountClass,
+      pasteFlashes:smd,orderReady:false}));
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
