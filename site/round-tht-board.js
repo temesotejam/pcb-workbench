@@ -17,11 +17,11 @@ export function mixedReviewWaypoint(p,allowVias=false){
   return allowVias===true&&exact(p,"via,x,y")&&exact(p.via,"diameter,drill")&&
     mm(p.via.diameter)&&mm(p.via.drill);
 }
-export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false}={}){
+export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false}={}){
   if(!exact(doc,"board,components,format,nets,routes,version")||
      doc.format!=="pcbwb-detached-round-tht-board"||doc.version!==1||
      !exact(doc.board,"height,width")||![doc.board.width,doc.board.height].every(v=>mm(v)&&v>=5)||
-     !Array.isArray(doc.components)||doc.components.length<1||doc.components.length>64||
+     !Array.isArray(doc.components)||(doc.components.length<1&&editingOnly!==true)||doc.components.length>64||
      !Array.isArray(doc.nets)||doc.nets.length>128||!Array.isArray(doc.routes)||doc.routes.length>256)
     fail("invalid document");
   const parts=Object.create(null),thtIds=new Set(),refs=new Set(),expectedDrills=[];
@@ -45,7 +45,7 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
     // Internal per-instance key, not an LCSC catalog identity.
     return {ref:c.ref,lcsc:c.ref,pcb:{...c.pcb}};
   });
-  if(!thtIds.size)fail("at least one explicit plated component required");
+  if(!thtIds.size&&editingOnly!==true)fail("at least one explicit plated component required");
   const owners=new Map(),netNames=new Set();
   const nets=doc.nets.map(n=>{
     if(!exact(n,"name,pins")||!name(n.name)||netNames.has(n.name)||
@@ -76,7 +76,8 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
     }
     return {net:r.net,...path};
   });
-  const board=serializeDetachedRoundThtBoard(project,parts,{paths},thtIds);
+  // A blank or SMD-only editing stage has geometry but deliberately no exportable board.
+  const board=thtIds.size?serializeDetachedRoundThtBoard(project,parts,{paths},thtIds):null;
   const expectedVias=paths.flatMap(p=>p.vias.map(v=>({...v,net:p.net})));
   return {format:"pcbwb-detached-round-tht-review",version:1,scope:"two-layer-detached-review-only",
     board,expectedDrills,...(expectedVias.length?{expectedVias}:{}),components:components.length,segments:paths.reduce((n,p)=>n+p.segments.length,0),

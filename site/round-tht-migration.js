@@ -1,7 +1,7 @@
 // Explicit one-way copy from the ordinary logical/placement model.
 // No catalog registration, physical approval or source mutation.
 // Version 2 admits only existing planar routes with exact supplied source pad geometry.
-import {validateProject,designPartSpec,applyEdit} from "./project-model.js";
+import {validateProject,designPartSpec,applyEdit,createProject} from "./project-model.js";
 import {buildRoundThtReviewBoard,mixedReviewWaypoint} from "./round-tht-board.js";
 import {registeredRoundThtReference,ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview,resolveWorkspace,workspaceDocument,workspaceEditingFootprints} from "./draft-workspace.js";
@@ -12,7 +12,8 @@ const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sor
 const copy=v=>JSON.parse(JSON.stringify(v));
 const fail=m=>{throw Error("THT workspace import: "+m);};
 
-export function migrateRoundThtProject(bundle){
+export function migrateRoundThtProject(bundle){return migrateRoundThtProjectInternal(bundle,false);}
+function migrateRoundThtProjectInternal(bundle,editingOnly){
   const routed=bundle?.version===2;
   if(!exact(bundle,routed?"additionalTht,catalog,footprints,format,project,references,version":"additionalTht,catalog,format,project,references,version")||
      bundle.format!=="pcbwb-round-tht-import"||(!routed&&bundle.version!==1))
@@ -96,13 +97,16 @@ export function migrateRoundThtProject(bundle){
   // labels remain in the original project; this detached format has no schematic.
   const doc={format:"pcbwb-detached-round-tht-board",version:1,board:copy(project.board),
     components,nets:project.nets.map(n=>({name:n.name,pins:n.pins.map(p=>({ref:p.ref,pin:p.pin}))})),routes};
-  buildRoundThtReviewBoard(doc);
+  buildRoundThtReviewBoard(doc,{editingOnly});
   return doc;
 }
 
 // Read-only export of the active ordinary workspace. Never synthesize an
 // independent reference from supplier pads; require an explicit frozen reference.
 export function copyOrdinaryRoundThtReview(project,catalog,footprints,evidence=[]){
+  return copyOrdinaryRoundThtReviewInternal(project,catalog,footprints,evidence,false);
+}
+function copyOrdinaryRoundThtReviewInternal(project,catalog,footprints,evidence,editingOnly){
   validateProject(project,catalog);
   const references=[],parts=Object.create(null);
   for(const c of project.components){
@@ -128,8 +132,8 @@ export function copyOrdinaryRoundThtReview(project,catalog,footprints,evidence=[
     parts[c.lcsc]={pads:copy(entry.pads)};
   }
   const routed=Boolean(project.routes?.length);
-  return migrateRoundThtProject({format:"pcbwb-round-tht-import",version:routed?2:1,
-    project,catalog,references,additionalTht:[],...(routed?{footprints:{parts}}:{})});
+  return migrateRoundThtProjectInternal({format:"pcbwb-round-tht-import",version:routed?2:1,
+    project,catalog,references,additionalTht:[],...(routed?{footprints:{parts}}:{})},editingOnly);
 }
 
 // Produce the same review board as the detached editor from the active workspace.
@@ -142,11 +146,11 @@ export function buildOrdinaryRoundThtReview(project,catalog,footprints,evidence=
 
 // Schema 3 preserves ordinary schematic, placement and mixed planar routes
 // in one document. Legacy workspace and native validators reject this schema.
-function persistentMixedProjection(project,catalog,footprints,evidence){
+function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false){
   if(project?.schemaVersion!==3||!Array.isArray(project.routes))
     fail("explicit schema 3 mixed review project required");
   const logical={...project,schemaVersion:1,routes:[]};
-  const doc=copyOrdinaryRoundThtReview(logical,catalog,footprints,evidence);
+  const doc=copyOrdinaryRoundThtReviewInternal(logical,catalog,footprints,evidence,editingOnly);
   const pairs=new Set();
   for(const r of project.routes){
     if(!r||typeof r.id!=="string"||!/^T[1-9][0-9]{0,5}$/.test(r.id)||
@@ -158,7 +162,7 @@ function persistentMixedProjection(project,catalog,footprints,evidence){
     pairs.add(pair);
   }
   doc.routes=copy(project.routes);
-  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true});
+  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true,editingOnly});
   return {doc,report};
 }
 
@@ -175,7 +179,7 @@ export function buildPersistentMixedReview(project,catalog,footprints,evidence=[
 // Transactional route edits reuse the detached primitives and geometry check.
 // The ordinary project remains authoritative; no secondary document is saved.
 export function applyPersistentMixedReviewRouteEdit(project,edit,catalog,footprints,evidence=[]){
-  const {doc}=persistentMixedProjection(project,catalog,footprints,evidence);
+  const {doc}=persistentMixedProjection(project,catalog,footprints,evidence,true);
   let changed;
   switch(edit?.type){
     case "add-route":{
@@ -193,7 +197,7 @@ export function applyPersistentMixedReviewRouteEdit(project,edit,catalog,footpri
     default:fail("unsupported persistent mixed review edit");
   }
   const next={...copy(project),routes:changed.routes};
-  persistentMixedProjection(next,catalog,footprints,evidence);
+  persistentMixedProjection(next,catalog,footprints,evidence,true);
   return next;
 }
 
@@ -212,8 +216,13 @@ export function openPersistentMixedReviewDocument(base,document){
   const logical={...doc.project,schemaVersion:1,routes:[]};
   const active=resolveWorkspace(base,workspaceDocument(logical,doc.evidence),null);
   const footprints=workspaceEditingFootprints(null,active.evidence);
-  const report=buildPersistentMixedReview(doc.project,active.catalog,footprints,active.evidence);
+  const report=persistentMixedProjection(doc.project,active.catalog,footprints,active.evidence,true).report;
   return {document:doc,report};
+}
+// Create a genuinely empty review workspace; evidence is revalidated, never copied geometry.
+export function createBlankMixedReviewDocument(base,name,width,height,evidence=[]){
+  const project={...createProject(name,width,height),schemaVersion:3,routes:[]};
+  return openPersistentMixedReviewDocument(base,{format:"pcbwb-persistent-mixed-review",version:1,project,evidence});
 }
 export function startPersistentMixedReviewDocument(base,project,catalog,footprints,evidence=[]){
   const next=createPersistentMixedReviewProject(project,catalog,footprints,evidence);

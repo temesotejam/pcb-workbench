@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync,existsSync,readdirSync} from "node:fs";
 import {createHash} from "node:crypto";
-import {checkMixedReviewDrc} from "../scripts/mixed-review-export.mjs";
+import {checkMixedReviewDrc,exportMixedReview} from "../scripts/mixed-review-export.mjs";
 import {mixedAssemblyReviewTables,assemblyReviewTables} from "../site/assembly-review.js";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -154,15 +154,31 @@ console.log("Detached round THT board geometry regressions passed");
 
 // Schema-3 browser-document path, not a detached geometry-only fixture.
 import {enableIndependentRegisteredDraftBatch,resolveWorkspace,workspaceDocument,workspaceEditingFootprints} from "../site/draft-workspace.js";
-import {startPersistentMixedReviewDocument,editPersistentMixedReviewDocument,openPersistentMixedReviewDocument} from "../site/round-tht-migration.js";
+import {startPersistentMixedReviewDocument,createBlankMixedReviewDocument,editPersistentMixedReviewDocument,openPersistentMixedReviewDocument} from "../site/round-tht-migration.js";
 for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25}],["C144395",[-2,1,4],4,{width:34.2,height:24.6}],["C158012",[],2,{width:27,height:22}]]){
   const ordinary=(ref,lcsc,x,y)=>({ref,lcsc,pcb:{x,y,rotation:0},schematic:{x,y,rotation:0}});
   const p={schemaVersion:1,name:"Persistent mixed drill coupon "+code+" vias "+points.length,board:boardSize,
     components:[ordinary("J1",code,-8,0),ordinary("R1",passive.lcsc,8,0)],
     nets:[{name:"SIGNAL",pins:[pin("J1","1"),pin("R1","1")]}]};
   const evidence=enableIndependentRegisteredDraftBatch(catalog,p,[],[passive]);
-  const active=resolveWorkspace(catalog,workspaceDocument(p,evidence));
-  const initial=startPersistentMixedReviewDocument(catalog,active.project,active.catalog,workspaceEditingFootprints(null,active.evidence),evidence);
+  let initial=createBlankMixedReviewDocument(catalog,p.name,boardSize.width,boardSize.height,evidence);
+  assert.equal(initial.report.board,null);
+  const blankDir=mkdtempSync(join(tmpdir(),"pcbwb-blank-reject-"));
+  try{
+    const input=join(blankDir,"input.json"),out=join(blankDir,"output");
+    writeFileSync(input,JSON.stringify(initial.document));
+    assert.throws(()=>exportMixedReview(input,out),/explicit plated pads/);
+    assert.equal(existsSync(out),false);
+    const smd=editPersistentMixedReviewDocument(catalog,initial.document,{type:"add-component",lcsc:passive.lcsc,x:8,y:0,rotation:0});
+    writeFileSync(input,JSON.stringify(smd.document));
+    assert.throws(()=>exportMixedReview(input,out),/explicit plated pads/);
+    assert.equal(existsSync(out),false);
+  }finally{rmSync(blankDir,{recursive:true,force:true});}
+  for(const component of p.components){
+    initial=editPersistentMixedReviewDocument(catalog,initial.document,{type:"add-component",lcsc:component.lcsc,...component.pcb});
+  }
+  initial=editPersistentMixedReviewDocument(catalog,initial.document,{type:"connect-pins",from:pin("J1","1"),to:pin("R1","1"),waypoints:[]});
+  assert.equal(initial.report.preview.ratlines.length,1);
   const edited=editPersistentMixedReviewDocument(catalog,initial.document,{type:"add-route",from:pin("J1","1"),to:pin("R1","1"),layer:points.length?"bottom":"top",width:.3,
     waypoints:points.map(x=>({x,y:0,via:{diameter:.8,drill:.4}}))});
   const {document:saved,report}=openPersistentMixedReviewDocument(catalog,JSON.parse(JSON.stringify(edited.document)));

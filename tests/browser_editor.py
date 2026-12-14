@@ -152,6 +152,31 @@ def run():
             # Same ordinary page: persistent schema-3 review is explicitly separate
             # from legacy autosave and retains schematic data on file round-trip.
             tht_page.locator("#persistent-mixed-panel > summary").click()
+            tht_page.locator("#mixed-new").click()
+            expect(tht_page.locator("#mixed-controls")).to_be_enabled()
+            expect(tht_page.locator("#mixed-preview [data-mixed-board]")).to_have_count(1)
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(0)
+            tht_page.locator("#mixed-fabrication").click()
+            expect(tht_page.locator("#mixed-fabrication-status")).to_contain_text("登録THT部品")
+            for code, x in [("C158012", -7), ("C144395", 7)]:
+                tht_page.locator("#mixed-part").select_option(code)
+                tht_page.locator("#mixed-place-x").fill(str(x))
+                tht_page.locator("#mixed-place-y").fill("0")
+                tht_page.locator("#mixed-component-add").click()
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(6)
+            tht_page.locator("#mixed-from").select_option('{"ref":"J1","pin":"1"}')
+            tht_page.locator("#mixed-to").select_option('{"ref":"J2","pin":"1"}')
+            tht_page.locator("#mixed-connect").click()
+            tht_page.locator("#mixed-add").click()
+            with tht_page.expect_download() as blank_created:
+                tht_page.locator("#mixed-save").click()
+            created_path = Path(blank_created.value.path())
+            created_doc = json.loads(created_path.read_text(encoding="utf8"))
+            assert len(created_doc["project"]["components"]) == 2
+            assert len(created_doc["project"]["routes"]) == 1
+            tht_page.locator("#mixed-load").set_input_files(created_path)
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(6)
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             tht_page.locator("#mixed-start").click()
             expect(tht_page.locator("#mixed-controls")).to_be_enabled()
             tht_page.locator("#mixed-fabrication").click()

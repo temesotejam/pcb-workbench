@@ -7,7 +7,7 @@ import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from
 import {moveFromDrag} from "./editor-geometry.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
-import {copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument,applyPersistentMixedReviewTransaction,mixedRouteForest} from "./round-tht-migration.js";
+import {copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,createBlankMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument,applyPersistentMixedReviewTransaction,mixedRouteForest} from "./round-tht-migration.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths,jlcTrackReference} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision,referenceRouteMetrics} from "./reference-route-preview.js";
@@ -1224,6 +1224,15 @@ $("mixed-start").onclick=()=>{
     showMixedReview(startPersistentMixedReviewDocument(baseCatalog,project,catalog,footprints,evidence),"reset");
   }catch(e){mixedStatus("開始拒否（以前の共通設計を保持）："+e.message);}
 };
+$("mixed-new").onclick=()=>{
+  discardMixedAuto();mixedEpoch++;invalidateMixedTransaction();
+  try{
+    if(!baseCatalog)throw Error("カタログ未取得");
+    if(mixedReview&&!window.confirm("現在の共通設計を置換します。必要なら先にJSON保存してください。続行しますか？"))return;
+    const frozen=evidence.filter(e=>e.registeredDraft===true&&e.preview?.source===INDEPENDENT_PREVIEW_SOURCE);
+    showMixedReview(createBlankMixedReviewDocument(baseCatalog,"Untitled mixed",40,30,frozen),"reset");
+  }catch(e){mixedStatus("新規作成拒否（以前の共通設計を保持）："+e.message);}
+};
 $("mixed-load").onchange=async()=>{
   discardMixedAuto();const input=$("mixed-load"),file=input.files[0];
   if(!file)return;
@@ -1332,6 +1341,7 @@ $("mixed-save").onclick=()=>{
 $("mixed-board").onclick=()=>{
   try{
     const next=openPersistentMixedReviewDocument(baseCatalog,mixedReview?.document);
+    if(typeof next.report.board!=="string"||!next.report.board)throw Error("参考KiCad出力には登録THT部品が必要です");
     downloadSavedReviewText("DO_NOT_ORDER-mixed-workspace.kicad_pcb",next.report.board);
   }catch(e){mixedStatus("出力拒否："+e.message);}
 };
@@ -1471,6 +1481,7 @@ async function downloadMixedReview(partsReview){
   try{
     if(!before||!base||!globalThis.crypto?.subtle)throw Error("有効な共通設計とHTTPSまたはlocalhostが必要です");
     const next=openPersistentMixedReviewDocument(base,before.document);
+    if(!next.report.board)throw Error("登録THT部品を先に追加してください");
     if(next.report.preview.ratlines.length)throw Error("未配線リンクを先に解消してください");
     if(!next.report.preview.pads.some(p=>p.drill===undefined))throw Error("対応するSMDランドが必要です");
     const source=new TextEncoder().encode(JSON.stringify(next.document));
