@@ -9,7 +9,8 @@ const mm=n=>Number(n.toFixed(6));
 const fail=m=>{throw Error("Persistent mixed routing: "+m)};
 export function mixedRoutingInput(project,report){
   const {pads,segments,vias=[]}=report.preview;
-  if(!pads.some(p=>p.drill!==undefined)||!pads.some(p=>p.drill===undefined))fail("SMD and plated pads required");
+  // Both mounting families use the same audited pad/route geometry; do not require a dummy part.
+  if(!pads.length)fail("verified pads required");
   const owners=new Map(project.nets.flatMap(n=>n.pins.map(p=>[key(p),n.name])));
   if(project.nets.some(n=>n.pins.length>2))fail("initial routing supports at most two terminals per net");
   const missing=project.nets.filter(n=>n.pins.length===2&&!project.routes.some(r=>r.net===n.name));
@@ -78,7 +79,8 @@ export function tryMixedForestEdges(edges,attempt,deadline,now=Date.now){
 // prevent repeated solves from making the hosted request unbounded.
 function routeMultiTerminalDocument(base,document,report,Solver){
   const pads=report.preview.pads;
-  if(!pads.some(p=>p.drill!==undefined)||!pads.some(p=>p.drill===undefined))fail("SMD and plated pads required");
+  // Both mounting families use the same audited pad/route geometry; do not require a dummy part.
+  if(!pads.length)fail("verified pads required");
   const graph=mixedRouteForest(document.project),count=graph.remaining();
   if(count<1||count>8)fail("requires 1–8 missing terminal connections");
   const points=new Map(pads.map(p=>[key(p),{...xy(p),layer:"top"}]));

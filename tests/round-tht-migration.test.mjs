@@ -634,3 +634,34 @@ test("mixed unused reference lifecycle preserves placed geometry and supports at
    assert.equal(JSON.stringify(routed),before);
  }
 });
+
+import {routePersistentMixedDocument,mixedRoutingInput} from "../scripts/mixed-route-plan.js";
+test("common two-layer autoroute admits SMD-only and THT-only designs without dummy parts",()=>{
+ // The existing audited direct path should handle these separated straight rows.
+ class UnexpectedSolver { constructor(){throw Error("expected audited direct path");} }
+ for(const code of ["C65189","C158012"])for(const count of [2,3]){
+   let state=createBlankMixedReviewDocument(realCatalog,"Single mounting family",40,30);
+   const edit=e=>{state=editPersistentMixedReviewDocument(realCatalog,state.document,e)};
+   if(code===mosReference.lcsc)edit({type:"add-independent-references",references:[mosReference]});
+   for(let i=0;i<count;i++)edit({type:"add-component",lcsc:code,x:0,y:(i-1)*8,rotation:0});
+   const refs=state.document.project.components.map(c=>c.ref);
+   for(let i=1;i<count;i++)edit({type:"connect-pins",from:pin(refs[i-1],"1"),to:pin(refs[i],"1"),waypoints:[]});
+   const before=JSON.stringify(state.document);
+   if(count===2){
+     const input=mixedRoutingInput(state.document.project,state.report);
+     assert.equal(input.connections.length,1);
+     assert.ok(input.obstacles.every(o=>o.layers.length===(code===mosReference.lcsc?1:2)));
+   }
+   const candidate=routePersistentMixedDocument(realCatalog,state.document,UnexpectedSolver);
+   const reopened=openPersistentMixedReviewDocument(realCatalog,candidate);
+   assert.equal(candidate.project.routes.length,count-1);
+   assert.equal(reopened.report.preview.ratlines.length,0);
+   assert.deepEqual(candidate.evidence,state.document.evidence);
+   assert.deepEqual(candidate.project.components,state.document.project.components);
+   assert.equal(reopened.report.orderReady,false);
+   if(code===mosReference.lcsc)assert.equal(reopened.report.board,null);
+   assert.equal(JSON.stringify(state.document),before);
+ }
+ const blank=createBlankMixedReviewDocument(realCatalog,"Empty",40,30);
+ assert.throws(()=>routePersistentMixedDocument(realCatalog,blank.document,UnexpectedSolver),/verified pads required/);
+});
