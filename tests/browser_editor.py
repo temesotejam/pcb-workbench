@@ -152,6 +152,13 @@ def run():
             # Same ordinary page: persistent schema-3 review is explicitly separate
             # from legacy autosave and retains schematic data on file round-trip.
             tht_page.locator("#persistent-mixed-panel > summary").click()
+            tht_page.locator("#mixed-new").click()
+            expect(tht_page.locator("#mixed-controls")).to_be_enabled()
+            expect(tht_page.locator("#mixed-preview [data-mixed-board]")).to_have_count(1)
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(0)
+            tht_page.locator("#mixed-fabrication").click()
+            expect(tht_page.locator("#mixed-fabrication-status")).to_contain_text("登録THT部品")
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             tht_page.locator("#mixed-start").click()
             expect(tht_page.locator("#mixed-controls")).to_be_enabled()
             tht_page.locator("#mixed-fabrication").click()
