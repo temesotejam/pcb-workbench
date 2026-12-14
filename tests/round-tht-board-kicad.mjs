@@ -664,7 +664,20 @@ for(const d of [null,{}, {violations:[],unconnected_items:[{}]},
 
 // Common schema-3 drill review from blank: no dummy mounting family.
 // Default browser and manufacturing admission stay unchanged.
-import {commonDrillExpectations,reviewCommonDrills} from "../scripts/common-drill-review.mjs";
+import {commonDrillExpectations,checkCommonDrillAudit,reviewCommonDrills} from "../scripts/common-drill-review.mjs";
+// A real combined KiCad plot must bind to the fixed board basename, not a path.
+for(const [components,vias] of [[[],[]],[[{}],[]],[[],[{}]],[[{}],[{}]]]){
+  const expected=commonDrillExpectations({expectedDrills:components,expectedVias:vias});
+  const report={file:"reference.drl",holeClass:expected.holeClass,platedComponentHoles:components.length,
+    platedViaHoles:vias.length,orderReady:false,platingQualified:false};
+  assert.doesNotThrow(()=>checkCommonDrillAudit(report,expected));
+  for(const file of ["../reference.drl","reference/other.drl","reference-NPTH.drl","reference.drl\n","referenceXdr l","reference\\.drl",null])
+    assert.throws(()=>checkCommonDrillAudit({...report,file},expected),/audit mismatch/);
+  for(const altered of [{holeClass:"wrong"},{platedComponentHoles:components.length+1},
+    {platedViaHoles:vias.length+1},{orderReady:true},{platingQualified:true}])
+    assert.throws(()=>checkCommonDrillAudit({...report,...altered},expected),/audit mismatch/);
+}
+console.log("Common drill report binding: 52 assertions passed");
 for(const [holeClass,first,second,layer,points] of [
   ["drill-free",passive.lcsc,passive.lcsc,"top",[]],
   ["via-only",passive.lcsc,passive.lcsc,"top",[-2,2]],
