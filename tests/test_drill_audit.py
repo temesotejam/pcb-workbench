@@ -1,7 +1,8 @@
 import pathlib
 import tempfile
 import unittest
-from scripts.drill_audit import audit_manual_via_drills, audit_component_drills, audit_mixed_drills
+from scripts.drill_audit import (audit_manual_via_drills, audit_component_drills, audit_mixed_drills,
+                                 audit_classified_drills)
 
 HEADER = """M48
 ; FORMAT={-:-/ absolute / metric / decimal}
@@ -163,3 +164,64 @@ class MixedDrillAuditTest(unittest.TestCase):
         ):
             with self.subTest(components=components, vias=vias), self.assertRaises(ValueError):
                 self.audit(self.plot, components, vias)
+
+class ClassifiedDrillAuditTest(unittest.TestCase):
+    component = MixedDrillAuditTest.component
+    via = MixedDrillAuditTest.via
+    empty = HEADER + "%\nG90\nG05\nM30\n"
+    component_plot = HEADER + VIA.replace("ViaDrill", "ComponentDrill") + "T1C0.350\n%\nG90\nG05\nT1\nX98.0Y-98.0\nM30\n"
+    via_plot = HEADER + VIA + "T1C0.350\n%\nG90\nG05\nT1\nX98.0Y-102.0\nM30\n"
+
+    def audit(self, plot, components, vias, hole_class):
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "board.drl"
+            path.write_text(plot)
+            return audit_classified_drills([path], components, vias, hole_class=hole_class)
+
+    def test_all_explicit_classes(self):
+        for plot, components, vias, kind in (
+                (self.empty, [], [], "drill-free"),
+                (self.via_plot, [], [self.via], "via-only"),
+                (self.component_plot, [self.component], [], "component-only"),
+                (MixedDrillAuditTest.plot, [self.component], [self.via], "mixed")):
+            with self.subTest(kind=kind):
+                result = self.audit(plot, components, vias, kind)
+                self.assertEqual(result["holeClass"], kind)
+                self.assertEqual(result["platedComponentHoles"], len(components))
+                self.assertEqual(result["platedViaHoles"], len(vias))
+                self.assertFalse(result["orderReady"])
+                self.assertFalse(result["platingQualified"])
+
+    def test_reject_wrong_class_or_plot(self):
+        for plot, components, vias, kind in (
+                (self.empty, [], [], "mixed"),
+                (self.empty, [], [], None),
+                (self.empty, [], [self.via], "drill-free"),
+                (self.via_plot, [], [], "drill-free"),
+                (HEADER + VIA + "T1C0.350\n%\nG90\nG05\nM30\n", [], [], "drill-free"),
+                (self.empty, [], [self.via], "via-only"),
+                (self.via_plot.replace("ViaDrill", "ComponentDrill"), [], [self.via], "via-only"),
+                (self.via_plot.replace("Y-102.0", "Y-102.001"), [], [self.via], "via-only"),
+                (self.via_plot.replace("0.350", "0.351"), [], [self.via], "via-only"),
+                (self.via_plot, [], [self.via, self.via], "via-only"),
+                (self.component_plot.replace("ComponentDrill", "ViaDrill"), [self.component], [], "component-only")):
+            with self.subTest(kind=kind, plot=plot), self.assertRaises(ValueError):
+                self.audit(plot, components, vias, kind)
+        with self.assertRaises(ValueError):
+            audit_classified_drills([], [], [], hole_class="drill-free")
+
+    def test_cli_explicit_envelope(self):
+        import json
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            pathlib.Path(d, "board.drl").write_text(self.via_plot)
+            script = pathlib.Path(__file__).resolve().parents[1] / "scripts/verify_round_tht_drills.py"
+            request = {"components": [], "vias": [self.via], "holeClass": "via-only"}
+            result = subprocess.run([sys.executable, str(script), d], input=json.dumps(request),
+                                    text=True, capture_output=True, check=True)
+            self.assertEqual(json.loads(result.stdout)["holeClass"], "via-only")
+            del request["holeClass"]
+            result = subprocess.run([sys.executable, str(script), d], input=json.dumps(request),
+                                    text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
