@@ -283,6 +283,24 @@ export function editPersistentMixedReviewDocument(base,document,edit){
   return openPersistentMixedReviewDocument(base,doc);
 }
 
+// Atomic AI/human batch edits use the same validated document edit path as
+// interactive edits. No intermediate candidate is published or persisted.
+export function applyPersistentMixedReviewTransaction(base,document,transaction){
+  if(!exact(transaction,"baseDocument,edits,version")||transaction.version!==1||
+     !Array.isArray(transaction.edits)||transaction.edits.length<1||transaction.edits.length>16)
+    fail("version 1 transaction with 1–16 edits required");
+  if(new TextEncoder().encode(JSON.stringify(transaction)).length>2000000)
+    fail("transaction exceeds 2 MB");
+  if(JSON.stringify(transaction.baseDocument)!==JSON.stringify(document))
+    fail("stale transaction base document");
+  let next=openPersistentMixedReviewDocument(base,document);
+  for(const [index,edit] of transaction.edits.entries()){
+    try{next=editPersistentMixedReviewDocument(base,next.document,edit);}
+    catch(e){fail("edit "+(index+1)+" rejected: "+e.message);}
+  }
+  return next;
+}
+
 // Logical endpoint forest shared by the route planner and browser adoption.
 // Existing redundant manual routes are retained; new edges must join groups.
 export function mixedRouteForest(project){

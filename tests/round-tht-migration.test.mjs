@@ -244,7 +244,7 @@ test("persistent mixed ordinary model retains schematic and validates planar cop
 });
 
 
-import {startPersistentMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument} from "../site/round-tht-migration.js";
+import {startPersistentMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument,applyPersistentMixedReviewTransaction} from "../site/round-tht-migration.js";
 test("persistent mixed review document reopens with frozen evidence and transactional edits",()=>{
  for(const code of ["C158012","C144395"]){
    const p={schemaVersion:1,name:"mixed browser",board:{width:40,height:30},
@@ -488,5 +488,43 @@ test("mixed project settings preserve copper and evidence; history restores whol
    assert.deepEqual(openPersistentMixedReviewDocument(realCatalog,history.current),routed);
    history=projectHistory(history,"edit",edit(routed,{...settings,name:"branch"}).document);
    assert.equal(history.future.length,0);
+ }
+});
+
+test("mixed AI batch is atomic, exact-base bound and preserves evidence",()=>{
+ for(const code of ["C158012","C144395"]){
+   const p={schemaVersion:1,name:"mixed batch",board:{width:40,height:30},
+     components:[c("Q1",mosReference.lcsc,-7,-5),c("J1",code,-7,5)],
+     nets:[{name:"N1",pins:[pin("J1","1"),pin("Q1","1")]}]};
+   const ev=enableIndependentRegisteredDraftBatch(realCatalog,p,[],[mosReference]);
+   const active=resolveWorkspace(realCatalog,workspaceDocument(p,ev)),fp=workspaceEditingFootprints(null,active.evidence);
+   const initial=startPersistentMixedReviewDocument(realCatalog,active.project,active.catalog,fp,ev);
+   const before=JSON.stringify(initial);
+   const route={type:"add-route",from:pin("J1","1"),to:pin("Q1","1"),layer:"bottom",width:.25,waypoints:[{x:-12,y:0,via:{diameter:.7,drill:.3}}]};
+   const settings={type:"board-settings",name:"batch enlarged",width:46,height:34};
+   const tx={version:1,baseDocument:clone(initial.document),edits:[route,settings]};
+   const apply=t=>applyPersistentMixedReviewTransaction(realCatalog,initial.document,t);
+   const next=apply(tx);
+   const first=editPersistentMixedReviewDocument(realCatalog,initial.document,route);
+   assert.deepEqual(next,editPersistentMixedReviewDocument(realCatalog,first.document,settings));
+   assert.deepEqual(next.document.evidence,initial.document.evidence);
+   assert.equal(next.report.expectedVias.length,1);
+   assert.equal(next.report.orderReady,false);
+   assert.equal(JSON.stringify(initial),before);
+   for(const invalid of [
+     {...tx,version:2},{...tx,extra:true},{...tx,edits:[]},{...tx,edits:Array(17).fill(settings)},
+     {...tx,baseDocument:first.document},{...tx,edits:[route,{...settings,width:5}]},
+     {...tx,edits:[route,route]},{...tx,edits:[settings,{type:"unknown"}]}
+   ]){
+     assert.throws(()=>apply(invalid));
+     assert.equal(JSON.stringify(initial),before);
+   }
+   assert.throws(()=>applyPersistentMixedReviewTransaction(realCatalog,next.document,tx),/stale/);
+   let history=projectHistory(null,"reset",initial.document);
+   history=projectHistory(history,"edit",next.document);
+   history=projectHistory(history,"undo");
+   assert.deepEqual(history.current,initial.document);
+   history=projectHistory(history,"redo");
+   assert.deepEqual(history.current,next.document);
  }
 });

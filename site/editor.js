@@ -7,7 +7,7 @@ import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from
 import {moveFromDrag} from "./editor-geometry.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
-import {copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument,mixedRouteForest} from "./round-tht-migration.js";
+import {copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument,applyPersistentMixedReviewTransaction,mixedRouteForest} from "./round-tht-migration.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths,jlcTrackReference} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision,referenceRouteMetrics} from "./reference-route-preview.js";
@@ -1161,6 +1161,7 @@ $("mixed-preview").addEventListener("keydown",event=>{
   }
 });
 function showMixedReview(next,action="edit"){
+  clearMixedTransaction();
   discardMixedAuto();cancelMixedDrag();clearMixedPadPick();
   if(action==="reset"||!mixedHistory)mixedHistory=projectHistory(null,"reset",next.document);
   else if(action==="edit"&&JSON.stringify(mixedHistory.current)!==JSON.stringify(next.document))
@@ -1212,15 +1213,16 @@ function showMixedReview(next,action="edit"){
   mixedStatus("共通設計（参考）：部品 "+report.components+"、配線区間 "+report.segments+"、ビア "+(report.expectedVias?.length??0)+"、未配線リンク "+report.preview.ratlines.length+"。DRC未実行・発注不可。通常設計とは別に保存してください。");
 }
 $("mixed-start").onclick=()=>{
-  discardMixedAuto();mixedEpoch++;
+  discardMixedAuto();mixedEpoch++;invalidateMixedTransaction();
   try{
     if(!project||!baseCatalog||!catalog||recoveryRaw!==null)throw Error("有効な設計を開いてください");
     showMixedReview(startPersistentMixedReviewDocument(baseCatalog,project,catalog,footprints,evidence),"reset");
   }catch(e){mixedStatus("開始拒否（以前の共通設計を保持）："+e.message);}
 };
 $("mixed-load").onchange=async()=>{
-  discardMixedAuto();const input=$("mixed-load"),file=input.files[0],token=++mixedEpoch;
+  discardMixedAuto();const input=$("mixed-load"),file=input.files[0];
   if(!file)return;
+  const token=++mixedEpoch;invalidateMixedTransaction();
   input.value="";
   try{
     if(!baseCatalog||file.size>2000000)throw Error("カタログ未取得または入力上限2 MB");
@@ -1231,7 +1233,7 @@ $("mixed-load").onchange=async()=>{
 };
 function mixedEdit(make){
   discardMixedAuto();cancelMixedDrag();clearMixedPadPick();
-  mixedEpoch++;
+  mixedEpoch++;invalidateMixedTransaction();
   try{
     if(!mixedReview||!baseCatalog)throw Error("共通設計を開始してください");
     showMixedReview(editPersistentMixedReviewDocument(baseCatalog,mixedReview.document,make()));
@@ -1247,6 +1249,50 @@ function restoreMixedHistory(action){
     showMixedReview(next,"restore");
   }catch(e){mixedStatus("履歴復元拒否（現在の設計を保持）："+e.message);}
 }
+// Separate review envelope; never write the ordinary project's autosave.
+let mixedTransaction=null;
+function clearMixedTransaction(message=""){
+  mixedTransaction=null;
+  $("mixed-transaction-apply").disabled=true;
+  $("mixed-transaction-result").value="";
+  $("mixed-transaction-status").textContent=message;
+}
+function invalidateMixedTransaction(){
+  if(mixedTransaction)clearMixedTransaction("設計操作により候補を破棄しました。再検証してください。");
+}
+$("mixed-transaction-template").onclick=()=>{
+  if(!mixedReview)return;
+  clearMixedTransaction();
+  $("mixed-transaction-input").value=JSON.stringify({version:1,baseDocument:mixedReview.document,edits:[]},null,2);
+  $("mixed-transaction-status").textContent="edits のみ編集してください。baseDocument は変更しないでください。";
+};
+$("mixed-transaction-input").oninput=()=>clearMixedTransaction();
+$("mixed-transaction-preview").onclick=()=>{
+  clearMixedTransaction();
+  try{
+    if(!mixedReview||!baseCatalog)throw Error("共通設計を開始してください");
+    const input=$("mixed-transaction-input").value;
+    if(new TextEncoder().encode(input).length>2000000)throw Error("入力上限2 MB");
+    const transaction=JSON.parse(input);
+    const next=applyPersistentMixedReviewTransaction(baseCatalog,mixedReview.document,transaction);
+    mixedTransaction={input,next,before:mixedReview,epoch:mixedEpoch,base:baseCatalog};
+    $("mixed-transaction-result").value=JSON.stringify(next.document,null,2);
+    $("mixed-transaction-status").textContent=transaction.edits.length+" 操作の候補（未反映）、未配線リンク "+next.report.preview.ratlines.length+"。独立DRC未実行・発注不可。";
+    $("mixed-transaction-apply").disabled=false;
+  }catch(e){clearMixedTransaction("拒否: "+e.message);}
+};
+$("mixed-transaction-apply").onclick=()=>{
+  const pending=mixedTransaction;
+  if(!pending)return;
+  try{
+    if(pending.before!==mixedReview||pending.epoch!==mixedEpoch||pending.base!==baseCatalog||
+       pending.input!==$("mixed-transaction-input").value)
+      throw Error("設計または編集JSONが変更されました。再検証してください");
+    mixedEpoch++;
+    showMixedReview(pending.next);
+    $("mixed-transaction-status").textContent="一括反映済み。独立製造検証は別途必要です。";
+  }catch(e){clearMixedTransaction("拒否: "+e.message);}
+};
 $("mixed-undo").onclick=()=>restoreMixedHistory("undo");
 $("mixed-redo").onclick=()=>restoreMixedHistory("redo");
 const mixedNumber=id=>$(id).value.trim()===""?NaN:Number($(id).value);

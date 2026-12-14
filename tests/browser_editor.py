@@ -151,7 +151,7 @@ def run():
             detached.close()
             # Same ordinary page: persistent schema-3 review is explicitly separate
             # from legacy autosave and retains schematic data on file round-trip.
-            tht_page.locator("#persistent-mixed-panel summary").click()
+            tht_page.locator("#persistent-mixed-panel > summary").click()
             tht_page.locator("#mixed-start").click()
             expect(tht_page.locator("#mixed-controls")).to_be_enabled()
             tht_page.locator("#mixed-fabrication").click()
@@ -193,6 +193,51 @@ def run():
             tht_page.locator("#mixed-undo").click()
             expect(tht_page.locator("#mixed-name")).to_have_value(old_name)
             expect(tht_page.locator("#mixed-fabrication-status")).to_contain_text("独立製造検証未実行")
+            # AI batch preview, failure atomicity, explicit commit and one-step undo.
+            tht_page.locator("#mixed-controls details > summary").click()
+            tht_page.locator("#mixed-transaction-template").click()
+            tx = json.loads(tht_page.locator("#mixed-transaction-input").input_value())
+            tx["edits"] = [
+                {"type":"board-settings","name":"AI interim","width":float(old_width)+2,"height":tx["baseDocument"]["project"]["board"]["height"]},
+                {"type":"board-settings","name":"AI final","width":float(old_width)+4,"height":tx["baseDocument"]["project"]["board"]["height"]},
+            ]
+            bad = dict(tx, edits=[tx["edits"][0], dict(tx["edits"][1], width=5)])
+            tht_page.locator("#mixed-transaction-input").fill(json.dumps(bad, ensure_ascii=False))
+            tht_page.locator("#mixed-transaction-preview").click()
+            expect(tht_page.locator("#mixed-transaction-status")).to_contain_text("edit 2 rejected")
+            expect(tht_page.locator("#mixed-transaction-apply")).to_be_disabled()
+            expect(tht_page.locator("#mixed-name")).to_have_value(old_name)
+            tht_page.locator("#mixed-transaction-input").fill(json.dumps(tx, ensure_ascii=False))
+            tht_page.locator("#mixed-transaction-preview").click()
+            expect(tht_page.locator("#mixed-transaction-status")).to_contain_text("2 操作の候補")
+            expect(tht_page.locator("#mixed-name")).to_have_value(old_name)
+            # A rejected design operation also invalidates the candidate epoch.
+            tht_page.locator("#mixed-board-width").fill("5")
+            tht_page.locator("#mixed-settings").click()
+            expect(tht_page.locator("#mixed-status")).to_contain_text("変更拒否")
+            expect(tht_page.locator("#mixed-transaction-apply")).to_be_disabled()
+            expect(tht_page.locator("#mixed-transaction-result")).to_have_value("")
+            expect(tht_page.locator("#mixed-name")).to_have_value(old_name)
+            tht_page.locator("#mixed-transaction-preview").click()
+            expect(tht_page.locator("#mixed-transaction-apply")).to_be_enabled()
+            # Editing the input invalidates a previously verified candidate.
+            tht_page.locator("#mixed-transaction-input").fill(json.dumps(tx, ensure_ascii=False) + "\n")
+            expect(tht_page.locator("#mixed-transaction-apply")).to_be_disabled()
+            expect(tht_page.locator("#mixed-transaction-result")).to_have_value("")
+            tht_page.locator("#mixed-transaction-preview").click()
+            expect(tht_page.locator("#mixed-transaction-apply")).to_be_enabled()
+            tht_page.locator("#mixed-transaction-apply").click()
+            expect(tht_page.locator("#mixed-name")).to_have_value("AI final")
+            expect(tht_page.locator("#mixed-preview [data-layer=bottom]")).to_have_count(1)
+            tht_page.locator("#mixed-undo").click()
+            expect(tht_page.locator("#mixed-name")).to_have_value(old_name)
+            expect(tht_page.locator("#mixed-board-width")).to_have_value(old_width)
+            tht_page.locator("#mixed-transaction-preview").click()
+            expect(tht_page.locator("#mixed-transaction-apply")).to_be_enabled()
+            tht_page.locator("#mixed-redo").click()
+            expect(tht_page.locator("#mixed-transaction-apply")).to_be_disabled()
+            tht_page.locator("#mixed-undo").click()
+            expect(tht_page.locator("#mixed-name")).to_have_value(old_name)
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             tht_page.locator("#mixed-fabrication").click()
             expect(tht_page.locator("#mixed-fabrication-status")).to_contain_text("SMDランド")
@@ -222,7 +267,7 @@ def run():
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             tht_page.reload()
             expect(tht_page.locator("#controls")).to_be_visible()
-            tht_page.locator("#persistent-mixed-panel summary").click()
+            tht_page.locator("#persistent-mixed-panel > summary").click()
             tht_page.locator("#mixed-load").set_input_files(mixed_path)
             expect(tht_page.locator("#mixed-preview [data-layer=bottom]")).to_have_count(2)
             tht_page.locator("#mixed-route").select_option("T1")
