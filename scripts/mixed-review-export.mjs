@@ -27,6 +27,7 @@ export function exportMixedReview(inputPath,outputPath,{partsReview=false}={}){
   if(typeof partsReview!=="boolean")throw Error("Invalid parts review option");
   const catalogBytes=readFileSync(join(root,"library/catalog.json"));
   const {document,report}=openPersistentMixedReviewDocument(JSON.parse(catalogBytes),readJson(inputPath));
+  if(typeof report.board!=="string"||!report.board)throw Error("Mixed export requires explicit plated pads");
   if(report.preview.ratlines.length)throw Error("Unrouted mixed review");
   if(!report.preview.pads.some(p=>p.drill===undefined))throw Error("Mixed export requires supported SMD pads");
   const output=resolve(outputPath);
