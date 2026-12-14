@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync,existsSync,readdirSync} from "node:fs";
 import {createHash} from "node:crypto";
-import {checkMixedReviewDrc} from "../scripts/mixed-review-export.mjs";
+import {checkMixedReviewDrc,exportMixedReview} from "../scripts/mixed-review-export.mjs";
 import {mixedAssemblyReviewTables,assemblyReviewTables} from "../site/assembly-review.js";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -161,9 +161,19 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
     components:[ordinary("J1",code,-8,0),ordinary("R1",passive.lcsc,8,0)],
     nets:[{name:"SIGNAL",pins:[pin("J1","1"),pin("R1","1")]}]};
   const evidence=enableIndependentRegisteredDraftBatch(catalog,p,[],[passive]);
-  const active=resolveWorkspace(catalog,workspaceDocument(p,evidence));
   let initial=createBlankMixedReviewDocument(catalog,p.name,boardSize.width,boardSize.height,evidence);
   assert.equal(initial.report.board,null);
+  const blankDir=mkdtempSync(join(tmpdir(),"pcbwb-blank-reject-"));
+  try{
+    const input=join(blankDir,"input.json"),out=join(blankDir,"output");
+    writeFileSync(input,JSON.stringify(initial.document));
+    assert.throws(()=>exportMixedReview(input,out),/explicit plated pads/);
+    assert.equal(existsSync(out),false);
+    const smd=editPersistentMixedReviewDocument(catalog,initial.document,{type:"add-component",lcsc:passive.lcsc,x:8,y:0,rotation:0});
+    writeFileSync(input,JSON.stringify(smd.document));
+    assert.throws(()=>exportMixedReview(input,out),/explicit plated pads/);
+    assert.equal(existsSync(out),false);
+  }finally{rmSync(blankDir,{recursive:true,force:true});}
   for(const component of p.components){
     initial=editPersistentMixedReviewDocument(catalog,initial.document,{type:"add-component",lcsc:component.lcsc,...component.pcb});
   }
