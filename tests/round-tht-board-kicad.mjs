@@ -229,6 +229,28 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
       assert.equal(manifest.drill.platedComponentHoles,count);
       assert.throws(()=>runAuto(routed),/untouched two-terminal/);
       if(points.length===0){
+        // Four-terminal shared net and a partially routed variant: the model
+        // must preserve the manual path and connect every remaining group.
+        const shared=clone(input);
+        for(const [ref,y] of [["R2",6],["R3",-6]]){
+          shared.project.components.push(ordinary(ref,passive.lcsc,8,y));
+          shared.project.nets[0].pins.push(pin(ref,"1"));
+        }
+        const sharedAll=runAuto(shared);
+        assert.equal(sharedAll.project.routes.length,3);
+        const sharedPartial=clone(shared);
+        sharedPartial.project.routes=[clone(sharedAll.project.routes[0])];
+        const sharedCompleted=runAuto(sharedPartial);
+        assert.deepEqual(sharedCompleted.project.routes.slice(0,1),sharedPartial.project.routes);
+        assert.equal(sharedCompleted.project.routes.length,3);
+        for(const [label,doc] of [["shared-all",sharedAll],["shared-partial",sharedCompleted]]){
+          assert.equal(openPersistentMixedReviewDocument(catalog,doc).report.preview.ratlines.length,0);
+          const file=join(autoDir,label+".json");writeFileSync(file,JSON.stringify(doc));
+          const m=JSON.parse(execFileSync("node",[exporter,file,join(autoDir,label+"-fab"),"--parts-review"],
+            {encoding:"utf8",timeout:180000,maxBuffer:4*1024*1024}));
+          assert.equal(m.drc.errors,0);assert.equal(m.drc.unconnected,0);assert.equal(m.orderReady,false);
+          console.log(JSON.stringify({mixedAutoShared:label,routes:doc.project.routes.length,drc:m.drc,orderReady:false}));
+        }
         // Distinct two-net board: pin rows parallel and same order. Check
         // both complete automatic routing and retaining a pre-existing route.
         const pair=clone(input);
