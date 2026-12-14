@@ -191,6 +191,29 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
       assert.equal(manifest.drc.errors,0);assert.equal(manifest.drc.unconnected,0);assert.equal(manifest.orderReady,false);
       assert.equal(manifest.drill.platedComponentHoles,count);
       assert.throws(()=>runAuto(routed),/untouched two-terminal/);
+      if(points.length===0){
+        // Distinct two-net board: pin rows parallel and same order. Check
+        // both complete automatic routing and retaining a pre-existing route.
+        const pair=clone(input);
+        pair.project.components[0].pcb.rotation=90;
+        pair.project.components[1].pcb.rotation=270;
+        pair.project.nets.push({name:"RETURN",pins:[pin("J1","2"),pin("R1","2")]});
+        const all=runAuto(pair);
+        assert.equal(all.project.routes.length,2);
+        assert.equal(openPersistentMixedReviewDocument(catalog,all).report.preview.ratlines.length,0);
+        const manual=editPersistentMixedReviewDocument(catalog,pair,{type:"add-route",from:pin("J1","1"),to:pin("R1","1"),
+          layer:"top",width:.3,waypoints:[]}).document;
+        const completed=runAuto(manual);
+        assert.deepEqual(completed.project.routes.slice(0,1),manual.project.routes);
+        assert.equal(completed.project.routes.length,2);
+        for(const [label,doc] of [["all",all],["preserved",completed]]){
+          const file=join(autoDir,label+".json");writeFileSync(file,JSON.stringify(doc));
+          const m=JSON.parse(execFileSync("node",[exporter,file,join(autoDir,label+"-fab"),"--parts-review"],
+            {encoding:"utf8",timeout:180000,maxBuffer:4*1024*1024}));
+          assert.equal(m.drc.errors,0);assert.equal(m.drc.unconnected,0);assert.equal(m.orderReady,false);
+          console.log(JSON.stringify({mixedAutoMulti:label,routes:doc.project.routes.length,drc:m.drc,orderReady:false}));
+        }
+      }
       console.log(JSON.stringify({mixedAutoRoute:code,boardSize,routes:routed.project.routes.length,
         drc:manifest.drc,files:Object.keys(manifest.files).length,orderReady:false}));
     }finally{rmSync(autoDir,{recursive:true,force:true});}
