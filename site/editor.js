@@ -1027,6 +1027,64 @@ function refreshMixedParts(){
 }
 $("mixed-part-query").oninput=refreshMixedParts;
 $("mixed-part").onchange=()=>{$("mixed-component-add").disabled=!$("mixed-part").value;};
+// External observations are never footprint evidence. Use the same catalog
+// identity check as ordinary search and recheck current mixed eligibility.
+let mixedLiveGeneration=0;
+function resetMixedLiveSearch(){
+  mixedLiveGeneration++;
+  $("mixed-live-query").value="";
+  $("mixed-live-results").replaceChildren();
+  $("mixed-live-status").textContent="";
+  $("mixed-live-submit").disabled=false;
+}
+function selectMixedLiveHit(hit){
+  if(!mixedReview||!hit.selectable)return false;
+  $("mixed-part-query").value=hit.id;
+  refreshMixedParts();
+  $("mixed-part").value=hit.id;
+  $("mixed-part").onchange();
+  return $("mixed-part").value===hit.id;
+}
+$("mixed-live-submit").onclick=async()=>{
+  const q=$("mixed-live-query").value.trim(),submit=$("mixed-live-submit"),target=$("mixed-live-results"),message=$("mixed-live-status");
+  if(!mixedReview||!baseCatalog||submit.disabled)return;
+  const generation=++mixedLiveGeneration,base=baseCatalog;
+  const current=()=>generation===mixedLiveGeneration&&base===baseCatalog;
+  submit.disabled=true;target.replaceChildren();message.textContent="外部検索中…";
+  try{
+    const hits=await requestParts(q,base,{signal:AbortSignal.timeout(15000)});
+    if(!current())return;
+    const observedAt=new Date().toISOString();
+    message.textContent=q+" : "+hits.length+" 件（非公式・取得 "+new Date(observedAt).toLocaleString("ja-JP")+"）。在庫は参考値です。";
+    const results=table(target,["C番号 / 公式","型番 / Package","参考在庫","操作"]);
+    for(const hit of hits){
+      const row=el("tr",null,results),link=el("a",hit.id,el("td",null,row));
+      link.href="https://jlcpcb.com/partdetail/"+hit.id;link.target="_blank";link.rel="noopener noreferrer";
+      el("td",(hit.mfr??"未確認")+" / "+(hit.pkg??"未確認"),row);
+      el("td",hit.stock??"未確認",row);
+      const cell=el("td",null,row);
+      if(hit.selectable){
+        button(cell,"配置候補を確認",()=>{
+          if(!current())return;
+          if(selectMixedLiveHit(hit)){
+            message.textContent=hit.id+" を選択しました。部品追加で反映します（発注不可）。";
+          }else{
+            $("mixed-reference-file").closest("details").open=true;
+            message.textContent=hit.id+" は共通設計で配置不可です。対応する独立参考形状の固定が必要です。";
+          }
+        });
+      }else{
+        cell.textContent=hit.registered?"型番・パッケージ要確認":"未登録";
+        button(cell,"確認依頼JSON",()=>{
+          if(!current())return;
+          downloadSavedReviewText("pcbwb-review-"+hit.id+".json",JSON.stringify(partReviewRequest(hit,q,observedAt),null,2));
+        });
+      }
+    }
+  }catch(err){if(current())message.textContent="外部検索失敗: "+err.message+"。登録済み検索は引き続き使用できます。";}
+  finally{if(current())submit.disabled=false;}
+};
+
 // Reuse ordinary schematic graphics, but send edits only to schema 3.
 const renderMixedSchematic=attachGraphicEditor($("mixed-schematic"),"schematic",edit=>{
   mixedEdit(()=>edit.type==="connect-pins"?{...edit,waypoints:edit.waypoints??[]}:edit);
@@ -1177,6 +1235,7 @@ function showMixedReview(next,action="edit"){
     mixedNamedSession++;
     mixedNamedActive=null;
     $("mixed-part-query").value="";
+    resetMixedLiveSearch();
     refreshMixedNamedDirectory();
   }
   if(action==="reset"||!mixedHistory)mixedHistory=projectHistory(null,"reset",next.document);
