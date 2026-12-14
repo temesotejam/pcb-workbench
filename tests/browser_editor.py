@@ -211,6 +211,15 @@ def run():
             tht_page.locator("#mixed-transaction-preview").click()
             expect(tht_page.locator("#mixed-transaction-status")).to_contain_text("2 操作の候補")
             expect(tht_page.locator("#mixed-name")).to_have_value(old_name)
+            # A rejected design operation also invalidates the candidate epoch.
+            tht_page.locator("#mixed-board-width").fill("5")
+            tht_page.locator("#mixed-settings").click()
+            expect(tht_page.locator("#mixed-status")).to_contain_text("変更拒否")
+            expect(tht_page.locator("#mixed-transaction-apply")).to_be_disabled()
+            expect(tht_page.locator("#mixed-transaction-result")).to_have_value("")
+            expect(tht_page.locator("#mixed-name")).to_have_value(old_name)
+            tht_page.locator("#mixed-transaction-preview").click()
+            expect(tht_page.locator("#mixed-transaction-apply")).to_be_enabled()
             # Editing the input invalidates a previously verified candidate.
             tht_page.locator("#mixed-transaction-input").fill(json.dumps(tx, ensure_ascii=False) + "\n")
             expect(tht_page.locator("#mixed-transaction-apply")).to_be_disabled()
