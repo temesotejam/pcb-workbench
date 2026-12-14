@@ -1213,15 +1213,16 @@ function showMixedReview(next,action="edit"){
   mixedStatus("共通設計（参考）：部品 "+report.components+"、配線区間 "+report.segments+"、ビア "+(report.expectedVias?.length??0)+"、未配線リンク "+report.preview.ratlines.length+"。DRC未実行・発注不可。通常設計とは別に保存してください。");
 }
 $("mixed-start").onclick=()=>{
-  discardMixedAuto();mixedEpoch++;
+  discardMixedAuto();mixedEpoch++;invalidateMixedTransaction();
   try{
     if(!project||!baseCatalog||!catalog||recoveryRaw!==null)throw Error("有効な設計を開いてください");
     showMixedReview(startPersistentMixedReviewDocument(baseCatalog,project,catalog,footprints,evidence),"reset");
   }catch(e){mixedStatus("開始拒否（以前の共通設計を保持）："+e.message);}
 };
 $("mixed-load").onchange=async()=>{
-  discardMixedAuto();const input=$("mixed-load"),file=input.files[0],token=++mixedEpoch;
+  discardMixedAuto();const input=$("mixed-load"),file=input.files[0];
   if(!file)return;
+  const token=++mixedEpoch;invalidateMixedTransaction();
   input.value="";
   try{
     if(!baseCatalog||file.size>2000000)throw Error("カタログ未取得または入力上限2 MB");
@@ -1232,7 +1233,7 @@ $("mixed-load").onchange=async()=>{
 };
 function mixedEdit(make){
   discardMixedAuto();cancelMixedDrag();clearMixedPadPick();
-  mixedEpoch++;
+  mixedEpoch++;invalidateMixedTransaction();
   try{
     if(!mixedReview||!baseCatalog)throw Error("共通設計を開始してください");
     showMixedReview(editPersistentMixedReviewDocument(baseCatalog,mixedReview.document,make()));
@@ -1255,6 +1256,9 @@ function clearMixedTransaction(message=""){
   $("mixed-transaction-apply").disabled=true;
   $("mixed-transaction-result").value="";
   $("mixed-transaction-status").textContent=message;
+}
+function invalidateMixedTransaction(){
+  if(mixedTransaction)clearMixedTransaction("設計操作により候補を破棄しました。再検証してください。");
 }
 $("mixed-transaction-template").onclick=()=>{
   if(!mixedReview)return;
