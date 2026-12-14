@@ -177,7 +177,44 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
         assert.equal(readFileSync(source,"utf8"),JSON.stringify(doc));
         return output;
       };
-      const routed=runAuto(input);
+      const direct=runAuto(input);
+      // Same-origin HTTP uses the actual Bun solver, then fabricate its returned
+      // candidate rather than treating the JSON response as independent DRC.
+      const sourcePath=join(autoDir,"input.json");
+      const hostedRoute=JSON.parse(execFileSync("python3",["-c",`
+import hashlib, json, pathlib, sys, threading, urllib.request
+from http.server import HTTPServer
+from scripts.manufacturing_server import make_handler, MIXED_ROUTE_API
+source = pathlib.Path(sys.argv[1]).read_bytes()
+with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Path("."))) as server:
+    origin = "http://127.0.0.1:" + str(server.server_port)
+    server.RequestHandlerClass = make_handler(origin, pathlib.Path("."))
+    worker = threading.Thread(target=server.serve_forever)
+    worker.start()
+    try:
+        with urllib.request.urlopen(origin + MIXED_ROUTE_API, timeout=10) as response:
+            info = json.load(response)
+            assert info["candidateOnly"] is True and info["independentDrc"] is False
+        request = urllib.request.Request(origin + MIXED_ROUTE_API, source,
+                   {"Origin": origin, "Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=195) as response:
+            result = json.load(response)
+            assert result["sourceSha256"] == hashlib.sha256(source).hexdigest()
+            assert result["independentDrc"] is False and result["orderReady"] is False
+        print(json.dumps(result))
+    finally:
+        server.shutdown()
+        worker.join()
+`,sourcePath],{cwd:fileURLToPath(new URL("../",import.meta.url)),encoding:"utf8",timeout:210000,maxBuffer:4*1024*1024}));
+      assert.equal(hostedRoute.format,"pcbwb-mixed-route-candidate");
+      assert.equal(hostedRoute.version,1);
+      assert.equal(hostedRoute.addedRoutes,1);
+      assert.equal(hostedRoute.sourceSha256,createHash("sha256").update(readFileSync(sourcePath)).digest("hex"));
+      const routed=hostedRoute.candidate;
+      assert.equal(direct.project.routes.length,routed.project.routes.length);
+      assert.equal(openPersistentMixedReviewDocument(catalog,direct).report.preview.ratlines.length,0);
+      assert.equal(readFileSync(sourcePath,"utf8"),old);
+      console.log(JSON.stringify({mixedHostedRoute:code,boardSize,addedRoutes:hostedRoute.addedRoutes,orderReady:false}));
       assert.equal(JSON.stringify(input),old);
       assert.deepEqual(routed.project.components,input.project.components);
       assert.deepEqual(routed.project.nets,input.project.nets);
