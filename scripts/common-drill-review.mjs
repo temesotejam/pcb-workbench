@@ -17,6 +17,12 @@ export function commonDrillExpectations(report){
   const holeClass=components.length?(vias.length?"mixed":"component-only"):(vias.length?"via-only":"drill-free");
   return {components,vias,holeClass};
 }
+// Fixed input basename and combined Excellon export: accept only the actual plot name.
+export function checkCommonDrillAudit(drill,expected){
+  if(!drill||drill.holeClass!==expected.holeClass||drill.platedComponentHoles!==expected.components.length||
+     drill.platedViaHoles!==expected.vias.length||drill.orderReady!==false||drill.platingQualified!==false||
+     drill.file!=="reference.drl")throw Error("Common drill audit mismatch");
+}
 export function reviewCommonDrills(inputPath){
   const catalog=JSON.parse(readFileSync(join(root,"library/catalog.json"),"utf8"));
   const {document,report}=openPersistentMixedReviewDocument(catalog,readJson(inputPath),{includeSingleMountBoard:true});
@@ -32,9 +38,7 @@ export function reviewCommonDrills(inputPath){
     run("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute",
       "--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"]);
     const drill=JSON.parse(run("python3",[join(root,"scripts/verify_round_tht_drills.py"),plot],{input:JSON.stringify(expected)}));
-    if(drill.holeClass!==expected.holeClass||drill.platedComponentHoles!==expected.components.length||
-       drill.platedViaHoles!==expected.vias.length||drill.orderReady!==false||drill.platingQualified!==false||
-       !/^reference[\\w.-]*\\.drl$/.test(drill.file))throw Error("Common drill audit mismatch");
+    checkCommonDrillAudit(drill,expected);
     return {format:"pcbwb-common-drill-review",version:1,documentSha256:sha(JSON.stringify(document)),
       boardSha256:sha(report.board),drill:{...drill,sha256:sha(readFileSync(join(plot,drill.file)))},
       independentDrcExecuted:false,manufacturingQualified:false,orderReady:false};
