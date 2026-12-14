@@ -146,7 +146,7 @@ export function buildOrdinaryRoundThtReview(project,catalog,footprints,evidence=
 
 // Schema 3 preserves ordinary schematic, placement and mixed planar routes
 // in one document. Legacy workspace and native validators reject this schema.
-function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false){
+function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false,includeSingleMountBoard=false){
   if(project?.schemaVersion!==3||!Array.isArray(project.routes))
     fail("explicit schema 3 mixed review project required");
   const logical={...project,schemaVersion:1,routes:[]};
@@ -162,7 +162,7 @@ function persistentMixedProjection(project,catalog,footprints,evidence,editingOn
     pairs.add(pair);
   }
   doc.routes=copy(project.routes);
-  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true,editingOnly});
+  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true,editingOnly,includeSingleMountBoard});
   return {doc,report};
 }
 
@@ -205,7 +205,7 @@ export function applyPersistentMixedReviewRouteEdit(project,edit,catalog,footpri
 // Explicit review envelope: the schematic and copper are authoritative in one
 // schema-3 project, with the frozen SMD evidence needed to reconstruct it.
 // Never accept a caller-supplied catalog or a promoted footprint snapshot.
-export function openPersistentMixedReviewDocument(base,document){
+export function openPersistentMixedReviewDocument(base,document,{includeSingleMountBoard=false}={}){
   if(!exact(document,"evidence,format,project,version")||
      document.format!=="pcbwb-persistent-mixed-review"||document.version!==1||
      document.project?.schemaVersion!==3||!Array.isArray(document.evidence)||
@@ -216,7 +216,7 @@ export function openPersistentMixedReviewDocument(base,document){
   const logical={...doc.project,schemaVersion:1,routes:[]};
   const active=resolveWorkspace(base,workspaceDocument(logical,doc.evidence),null);
   const footprints=workspaceEditingFootprints(null,active.evidence);
-  const report=persistentMixedProjection(doc.project,active.catalog,footprints,active.evidence,true).report;
+  const report=persistentMixedProjection(doc.project,active.catalog,footprints,active.evidence,true,includeSingleMountBoard).report;
   return {document:doc,report};
 }
 // Create a genuinely empty review workspace; evidence is revalidated, never copied geometry.
