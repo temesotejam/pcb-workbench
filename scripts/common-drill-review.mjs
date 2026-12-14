@@ -48,6 +48,22 @@ export function parseCommonReviewOptions(extra){
     throw Error("Invalid common review options");
   return {includeGerbers:extra.includes("--gerbers"),includeDrc:extra.includes("--drc")};
 }
+// Retain the existing strict gate; expose the KiCad finding types on rejection.
+// Do not return a successful report or omit physical violations.
+export function checkCommonReviewDrc(report){
+  try{return checkMixedReviewDrc(report);}
+  catch(error){
+    if(error.message!=="Independent DRC rejected mixed review")throw error;
+    const counts=new Map();
+    for(const v of report.violations){
+      const key=v.severity+":"+v.type;
+      counts.set(key,(counts.get(key)??0)+1);
+    }
+    const types=[...counts].sort(([a],[b])=>a.localeCompare(b)).map(([key,count])=>key+"="+count).join(", ");
+    throw Error("Independent DRC rejected common review (unconnected="+report.unconnected_items.length+
+      "; findings: "+types+")",{cause:error});
+  }
+}
 export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=false}={}){
   if(typeof includeGerbers!=="boolean"||typeof includeDrc!=="boolean")throw Error("Invalid common review option");
   const catalog=JSON.parse(readFileSync(join(root,"library/catalog.json"),"utf8"));
@@ -66,7 +82,7 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
       writeFileSync(join(dir,"reference.kicad_dru"),referenceReviewRules);
       run("kicad-cli",["pcb","drc","--severity-all","--format","json","-o","drc.json","reference.kicad_pcb"]);
       const raw=readFileSync(join(dir,"drc.json"));
-      drc={...checkMixedReviewDrc(JSON.parse(raw.toString("utf8"))),sha256:sha(raw),rulesSha256:sha(referenceReviewRules)};
+      drc={...checkCommonReviewDrc(JSON.parse(raw.toString("utf8"))),sha256:sha(raw),rulesSha256:sha(referenceReviewRules)};
     }
     run("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute",
       "--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"]);
