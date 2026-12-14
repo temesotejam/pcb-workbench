@@ -68,7 +68,10 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
        r.waypoints.some(p=>!mixedReviewWaypoint(p,allowVias)))fail("invalid route or endpoint");
     if(!r.waypoints.some(p=>p.via)&&r.layer==="bottom"&&(!thtIds.has(r.from.ref)||!thtIds.has(r.to.ref)))fail("bottom routing requires two plated endpoints");
     ids.add(r.id);
-    const path=routeCopper(project,{parts},r,{platedRefs:thtIds});
+    // An empty plated identity set is not an opt-in to plated endpoint geometry.
+    // SMD-only routes use the ordinary two-layer path and must start on top.
+    if(!thtIds.size&&r.layer!=="top")fail("SMD-only routing requires top start layer");
+    const path=routeCopper(project,{parts},r,thtIds.size?{platedRefs:thtIds}:{});
     for(const v of path.vias){
       const k=JSON.stringify([v.x,v.y]);
       if(viaCenters.has(k))fail("duplicate via center");
