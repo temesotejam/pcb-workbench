@@ -660,3 +660,61 @@ for(const d of [null,{}, {violations:[],unconnected_items:[{}]},
   {violations:[{type:"anything",severity:"error"}],unconnected_items:[]},
   {violations:[{type:"anything",severity:"unknown"}],unconnected_items:[]}])
   assert.throws(()=>checkMixedReviewDrc(d));
+
+
+// Common schema-3 drill review from blank: no dummy mounting family.
+// Default browser and manufacturing admission stay unchanged.
+import {commonDrillExpectations,checkCommonDrillAudit,reviewCommonDrills} from "../scripts/common-drill-review.mjs";
+// A real combined KiCad plot must bind to the fixed board basename, not a path.
+for(const [components,vias] of [[[],[]],[[{}],[]],[[],[{}]],[[{}],[{}]]]){
+  const expected=commonDrillExpectations({expectedDrills:components,expectedVias:vias});
+  const report={file:"reference.drl",holeClass:expected.holeClass,platedComponentHoles:components.length,
+    platedViaHoles:vias.length,orderReady:false,platingQualified:false};
+  assert.doesNotThrow(()=>checkCommonDrillAudit(report,expected));
+  for(const file of ["../reference.drl","reference/other.drl","reference-NPTH.drl","reference.drl\n","referenceXdr l","reference\\.drl",null])
+    assert.throws(()=>checkCommonDrillAudit({...report,file},expected),/audit mismatch/);
+  for(const altered of [{holeClass:"wrong"},{platedComponentHoles:components.length+1},
+    {platedViaHoles:vias.length+1},{orderReady:true},{platingQualified:true}])
+    assert.throws(()=>checkCommonDrillAudit({...report,...altered},expected),/audit mismatch/);
+}
+console.log("Common drill report binding: 52 assertions passed");
+for(const [holeClass,first,second,layer,points] of [
+  ["drill-free",passive.lcsc,passive.lcsc,"top",[]],
+  ["via-only",passive.lcsc,passive.lcsc,"top",[-2,2]],
+  ["component-only","C158012","C158012","top",[]],
+  ["mixed","C158012",passive.lcsc,"bottom",[0]]
+]){
+  let state=createBlankMixedReviewDocument(catalog,"Common "+holeClass,30,25);
+  state=editPersistentMixedReviewDocument(catalog,state.document,{type:"add-independent-references",references:[passive]});
+  for(const [lcsc,x] of [[first,-8],[second,8]])
+    state=editPersistentMixedReviewDocument(catalog,state.document,{type:"add-component",lcsc,x,y:0,rotation:0});
+  const [a,b]=state.document.project.components;
+  const from=pin(a.ref,"1"),to=pin(b.ref,"1");
+  state=editPersistentMixedReviewDocument(catalog,state.document,{type:"connect-pins",from,to,waypoints:[]});
+  state=editPersistentMixedReviewDocument(catalog,state.document,{type:"add-route",from,to,layer,width:.3,
+    waypoints:points.map(x=>({x,y:0,via:{diameter:.8,drill:.4}}))});
+  const original=JSON.stringify(state.document);
+  const {report}=openPersistentMixedReviewDocument(catalog,state.document,{includeSingleMountBoard:true});
+  assert.equal(JSON.stringify(state.document),original);
+  assert.ok(report.board);
+  assert.equal(report.preview.ratlines.length,0);
+  assert.equal(commonDrillExpectations(report).holeClass,holeClass);
+  assert.equal(commonDrillExpectations(report).vias.length,points.length);
+  assert.equal(commonDrillExpectations(report).components.length,first===passive.lcsc?0:second===passive.lcsc?2:4);
+  assert.equal(Boolean(state.report.board),first!==passive.lcsc);
+  if(process.argv.includes("--geometry-only"))continue;
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-common-drill-fixture-"));
+  try{
+    const input=join(dir,"input.json");
+    writeFileSync(input,original);
+    const result=reviewCommonDrills(input);
+    assert.equal(readFileSync(input,"utf8"),original);
+    assert.equal(result.drill.holeClass,holeClass);
+    assert.equal(result.drill.platedViaHoles,points.length);
+    assert.equal(result.drill.platedComponentHoles,report.expectedDrills.length);
+    assert.equal(result.boardSha256,createHash("sha256").update(report.board).digest("hex"));
+    assert.equal(result.orderReady,false);
+    assert.equal(result.independentDrcExecuted,false);
+    console.log(JSON.stringify({commonDrillReview:holeClass,drill:result.drill,orderReady:false}));
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}

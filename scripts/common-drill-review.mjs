@@ -1,0 +1,51 @@
+// Independent drill parity for any nonempty supported schema-3 board.
+// No manufacturing bundle, approval, or change to the legacy export path.
+import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {fileURLToPath,pathToFileURL} from "node:url";
+import {execFileSync} from "node:child_process";
+import {createHash} from "node:crypto";
+import {readJson} from "./workspace-json.mjs";
+import {openPersistentMixedReviewDocument} from "../site/round-tht-migration.js";
+
+const root=fileURLToPath(new URL("../",import.meta.url));
+const sha=v=>createHash("sha256").update(v).digest("hex");
+export function commonDrillExpectations(report){
+  const components=report.expectedDrills,vias=report.expectedVias??[];
+  if(!Array.isArray(components)||!Array.isArray(vias))throw Error("Missing common drill expectations");
+  const holeClass=components.length?(vias.length?"mixed":"component-only"):(vias.length?"via-only":"drill-free");
+  return {components,vias,holeClass};
+}
+// Fixed input basename and combined Excellon export: accept only the actual plot name.
+export function checkCommonDrillAudit(drill,expected){
+  if(!drill||drill.holeClass!==expected.holeClass||drill.platedComponentHoles!==expected.components.length||
+     drill.platedViaHoles!==expected.vias.length||drill.orderReady!==false||drill.platingQualified!==false||
+     drill.file!=="reference.drl")throw Error("Common drill audit mismatch");
+}
+export function reviewCommonDrills(inputPath){
+  const catalog=JSON.parse(readFileSync(join(root,"library/catalog.json"),"utf8"));
+  const {document,report}=openPersistentMixedReviewDocument(catalog,readJson(inputPath),{includeSingleMountBoard:true});
+  if(!report.board||!report.components)throw Error("Common drill review requires a nonempty board");
+  if(report.preview.ratlines.length)throw Error("Unrouted common drill review");
+  const expected=commonDrillExpectations(report);
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-common-drill-"));
+  try{
+    const plot=join(dir,"plots");mkdirSync(plot);
+    writeFileSync(join(dir,"reference.kicad_pcb"),report.board);
+    const run=(cmd,args,options={})=>execFileSync(cmd,args,{cwd:dir,timeout:60000,maxBuffer:4*1024*1024,
+      encoding:"utf8",env:{...process.env,QT_QPA_PLATFORM:"offscreen"},...options});
+    run("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute",
+      "--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"]);
+    const drill=JSON.parse(run("python3",[join(root,"scripts/verify_round_tht_drills.py"),plot],{input:JSON.stringify(expected)}));
+    checkCommonDrillAudit(drill,expected);
+    return {format:"pcbwb-common-drill-review",version:1,documentSha256:sha(JSON.stringify(document)),
+      boardSha256:sha(report.board),drill:{...drill,sha256:sha(readFileSync(join(plot,drill.file)))},
+      independentDrcExecuted:false,manufacturingQualified:false,orderReady:false};
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
+  const [input,...extra]=process.argv.slice(2);
+  if(!input||extra.length)throw Error("Usage: node scripts/common-drill-review.mjs INPUT.json");
+  console.log(JSON.stringify(reviewCommonDrills(input),null,2));
+}catch(e){console.error(e.message);process.exitCode=1;}
