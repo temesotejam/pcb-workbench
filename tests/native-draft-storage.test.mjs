@@ -124,3 +124,26 @@ test("mixed named snapshots keep frozen evidence and reject stale revisions with
   assert.equal(a.read()[0].revision,2);assert.equal(a.read().length,2);
   assert.equal(values.get(nativeProjectsKey),"native");assert.equal(values.get(nativeDraftKey),"draft");assert.equal(values.get("legacy"),"ordinary");
 });
+
+test("mixed archive deletion is revision guarded, keeps unrelated entries and permits backup restore",async()=>{
+  const values=new Map([[nativeProjectsKey,"native"],[nativeDraftKey,"draft"],["legacy","ordinary"]]);
+  const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
+  let tail=Promise.resolve();
+  const locks={request:(key,options,fn)=>{assert.equal(key,mixedProjectsKey);assert.equal(options.mode,"exclusive");const p=tail.then(fn);tail=p.catch(()=>{});return p}};
+  const a=createMixedProjectStore(()=>storage,locks),b=createMixedProjectStore(()=>storage,locks);
+  const doc={format:"pcbwb-persistent-mixed-review",version:1,project:{schemaVersion:3,name:"First",routes:[{id:"T1"}]},evidence:[{frozen:"example"}]};
+  const id=namedId(1),other=namedId(2);
+  await a.save(id,null,doc);await a.save(other,null,doc);
+  const backup=a.read()[0];
+  await b.save(id,1,{...doc,project:{...doc.project,name:"Winner"}});
+  const raw=values.get(mixedProjectsKey);
+  await assert.rejects(a.remove(id,backup.revision),/another tab/);
+  assert.equal(values.get(mixedProjectsKey),raw);
+  const latest=a.read()[0];
+  await a.remove(id,latest.revision);
+  assert.deepEqual(a.read().map(e=>e.id),[other]);
+  await assert.rejects(b.save(id,2,doc),/another tab/);
+  await a.save(namedId(3),null,latest.project);
+  assert.deepEqual(a.read().find(e=>e.id===namedId(3)).project,latest.project);
+  assert.equal(values.get(nativeProjectsKey),"native");assert.equal(values.get(nativeDraftKey),"draft");assert.equal(values.get("legacy"),"ordinary");
+});
