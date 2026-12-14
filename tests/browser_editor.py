@@ -158,6 +158,50 @@ def run():
             expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(0)
             tht_page.locator("#mixed-fabrication").click()
             expect(tht_page.locator("#mixed-fabrication-status")).to_contain_text("登録THT部品")
+            # Mock the external service; never claim current stock or promote a part.
+            mixed_search_url = "https://jlcsearch.tscircuit.com/api/search?**"
+            mixed_search_fixture = {"components": [
+                {"lcsc": 158012, "mfr": "B2B-XH-A(LF)(SN)", "package": "Plugin,P=2.5mm", "stock": 0},
+                {"lcsc": 65189, "mfr": "2N7002,215", "package": "SOT-23"},
+                {"lcsc": 23654, "mfr": "wrong", "package": "SOT-23-5"},
+                {"lcsc": 999999999999, "mfr": "TEST-ONLY", "package": "SOT-23"},
+            ]}
+            tht_page.route(mixed_search_url, lambda route: route.fulfill(
+                json=mixed_search_fixture, headers={"Access-Control-Allow-Origin": "*"}))
+            tht_page.locator("#mixed-live-query").locator("xpath=ancestor::details[1]").locator("summary").click()
+            tht_page.locator("#mixed-live-query").fill("test")
+            tht_page.locator("#mixed-live-submit").click()
+            expect(tht_page.locator("#mixed-live-status")).to_contain_text("4 件")
+            mixed_rows = tht_page.locator("#mixed-live-results tbody tr")
+            expect(mixed_rows).to_have_count(4)
+            mixed_rows.nth(0).get_by_role("button", name="配置候補を確認").click()
+            expect(tht_page.locator("#mixed-part")).to_have_value("C158012")
+            expect(tht_page.locator("#mixed-component-add")).to_be_enabled()
+            mixed_rows.nth(1).get_by_role("button", name="配置候補を確認").click()
+            expect(tht_page.locator("#mixed-live-status")).to_contain_text("独立参考形状の固定")
+            expect(tht_page.locator("#mixed-component-add")).to_be_disabled()
+            expect(tht_page.locator("#mixed-part option[value='C65189']")).to_have_count(0)
+            tht_page.locator("#mixed-reference-file").locator("xpath=ancestor::details[1]").locator("summary").click()
+            expect(mixed_rows.nth(2)).to_contain_text("型番・パッケージ要確認")
+            expect(mixed_rows.nth(3)).to_contain_text("未登録")
+            with tht_page.expect_download() as mixed_request:
+                mixed_rows.nth(3).get_by_role("button", name="確認依頼JSON").click()
+            mixed_request_json = json.loads(Path(mixed_request.value.path()).read_text())
+            assert mixed_request_json["orderReady"] is False
+            assert mixed_request_json["reason"] == "not-registered"
+            assert mixed_request_json["candidate"]["lcsc"] == "C999999999999"
+            assert "stock" not in mixed_request_json["candidate"]
+            tht_page.unroute(mixed_search_url)
+            tht_page.route(mixed_search_url, lambda route: route.fulfill(
+                status=503, body="test failure", headers={"Access-Control-Allow-Origin": "*"}))
+            tht_page.locator("#mixed-live-submit").click()
+            expect(tht_page.locator("#mixed-live-status")).to_contain_text("HTTP 503")
+            expect(mixed_rows).to_have_count(0)
+            expect(tht_page.locator("#mixed-live-submit")).to_be_enabled()
+            expect(tht_page.locator("#mixed-undo")).to_be_disabled()
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(0)
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            tht_page.unroute(mixed_search_url)
             # Filter the actual registered, placement-eligible catalog without editing the design.
             query = tht_page.locator("#mixed-part-query")
             query.fill("ＪＳＴ C158012")
@@ -193,6 +237,8 @@ def run():
             expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(6)
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             expect(tht_page.locator("#mixed-undo")).to_be_disabled()  # await completed reload
+            expect(tht_page.locator("#mixed-live-query")).to_have_value("")
+            expect(tht_page.locator("#mixed-live-status")).to_have_text("")
             # Direct independent SMD evidence with existing copper.
             tht_page.locator("#mixed-reference-file").locator("xpath=ancestor::details[1]").locator("summary").click()
             reference_path = ROOT / "site" / "reference-c65189.json"
@@ -212,6 +258,16 @@ def run():
             expect(tht_page.locator("#mixed-status")).to_contain_text("独立参考形状 1 件")
             expect(tht_page.locator("#mixed-part option[value='C65189']")).to_have_count(1)
             expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(6)
+            tht_page.route(mixed_search_url, lambda route: route.fulfill(
+                json=mixed_search_fixture, headers={"Access-Control-Allow-Origin": "*"}))
+            tht_page.locator("#mixed-live-query").fill("C65189")
+            tht_page.locator("#mixed-live-submit").click()
+            expect(mixed_rows).to_have_count(1)
+            mixed_rows.nth(0).get_by_role("button", name="配置候補を確認").click()
+            expect(tht_page.locator("#mixed-part")).to_have_value("C65189")
+            expect(tht_page.locator("#mixed-component-add")).to_be_enabled()
+            query.fill("")
+            tht_page.unroute(mixed_search_url)
             tht_page.locator("#mixed-undo").click()
             expect(tht_page.locator("#mixed-part option[value='C65189']")).to_have_count(0)
             tht_page.locator("#mixed-redo").click()
