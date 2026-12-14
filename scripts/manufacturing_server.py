@@ -22,6 +22,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 API = "/api/manufacture"
 MIXED_API = "/api/mixed-review-fabrication"
+MIXED_ROUTE_API = "/api/mixed-review-route"
+MIXED_ROUTE_INFO = b'{"service":"pcbwb-mixed-review-route-v1","orderReady":false,"independentDrc":false,"copperLayers":2,"candidateOnly":true}'
 MIXED_PARTS_API = "/api/mixed-review-parts"
 MIXED_PARTS_INFO = b'{"service":"pcbwb-mixed-review-parts-v1","orderReady":false,"independentDrc":true,"gerberLayers":6,"assemblyVerified":false,"partsReview":true,"manifestFiles":14}'
 MIXED_PARTS_FILENAME = "PCBWB-MIXED-PARTS-REVIEW-DO-NOT-ORDER.zip"
@@ -1589,6 +1591,70 @@ def mixed_review_bundle(output, source, *, parts_review=False):
     return result.getvalue()
 
 
+def mixed_route_candidate(source, candidate):
+    """Check that a trusted solver returned an append-only candidate, not a new design."""
+    original = mixed_review_input(source)
+    result = mixed_review_input(candidate)
+    old, new = original["project"], result["project"]
+    before, after = old.get("routes"), new.get("routes")
+    nets = old.get("nets")
+    if (not isinstance(before, list) or not isinstance(after, list)
+            or not isinstance(nets, list)
+            or original["evidence"] != result["evidence"]
+            or {k: v for k, v in old.items() if k != "routes"}
+            != {k: v for k, v in new.items() if k != "routes"}
+            or after[:len(before)] != before
+            or not len(before) < len(after) <= len(before) + 8):
+        raise Rejected("Mixed route modified the original design")
+    try:
+        if any(len(n["pins"]) > 2 for n in nets):
+            raise ValueError()
+        existing = {route["net"] for route in before}
+        wanted = {n["name"]: n["pins"] for n in nets
+                  if len(n["pins"]) == 2 and n["name"] not in existing}
+        added = after[len(before):]
+        if (len(wanted) != len(added)
+                or len({route["id"] for route in after}) != len(after)):
+            raise ValueError()
+        for route in added:
+            if (set(route) != {"id", "net", "from", "to", "layer", "width", "waypoints"}
+                    or route["layer"] != "top"
+                    or [route["from"], route["to"]] != wanted.pop(route["net"])
+                    or not isinstance(route["waypoints"], list)):
+                raise ValueError()
+        if wanted:
+            raise ValueError()
+    except (KeyError, TypeError, ValueError):
+        raise Rejected("Mixed route returned incomplete or unexpected connections")
+    return {
+        "format": "pcbwb-mixed-route-candidate", "version": 1,
+        "sourceSha256": hashlib.sha256(source).hexdigest(),
+        "candidate": result, "addedRoutes": len(after) - len(before),
+        "independentDrc": False, "orderReady": False,
+    }
+
+
+def mixed_review_route(source):
+    """Return a detached, revision-bound candidate; adoption and DRC are separate."""
+    mixed_review_input(source)
+    with tempfile.TemporaryDirectory(prefix="pcbwb-mixed-route-") as directory:
+        work = Path(directory)
+        snapshot, result_path = work / "source.json", work / "candidate.json"
+        snapshot.write_bytes(source)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+        command = ["bun", "run", str(ROOT / "scripts/workspace-mixed-route.mjs"), str(snapshot)]
+        with result_path.open("wb") as output:
+            if run_stage(command, ROOT, env, stdout=output):
+                raise Rejected("Mixed routing failed (unsupported geometry or no complete candidate)")
+        if not 0 < result_path.stat().st_size <= MAX_INPUT:
+            raise Rejected("Mixed route candidate outside size limit")
+        report = mixed_route_candidate(source, result_path.read_bytes())
+        data = json.dumps(report, allow_nan=False, separators=(",", ":")).encode()
+        if len(data) > MAX_REPORT:
+            raise Rejected("Mixed route report outside size limit")
+        return data
+
+
 def mixed_parts_review_fabrication(source):
     return mixed_review_fabrication(source, parts_review=True)
 
@@ -1632,7 +1698,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  independent_copper_runner=independent_review_copper_outline,
                  independent_silk_runner=independent_review_silkscreen,
                  independent_correction_runner=independent_assembly_correction,
-                 mixed_runner=mixed_review_fabrication, mixed_parts_runner=mixed_parts_review_fabrication):
+                 mixed_runner=mixed_review_fabrication, mixed_parts_runner=mixed_parts_review_fabrication,
+                 mixed_route_runner=mixed_review_route):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -1690,6 +1757,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
             if self.path == MIXED_API:
                 return self.reply(200, MIXED_INFO)
+            if self.path == MIXED_ROUTE_API:
+                return self.reply(200, MIXED_ROUTE_INFO)
             if self.path == MIXED_PARTS_API:
                 return self.reply(200, MIXED_PARTS_INFO)
             if self.path == REFERENCE_API:
@@ -1735,6 +1804,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
             if self.path == MIXED_API:
                 return self.reply(200, MIXED_INFO)
+            if self.path == MIXED_ROUTE_API:
+                return self.reply(200, MIXED_ROUTE_INFO)
             if self.path == MIXED_PARTS_API:
                 return self.reply(200, MIXED_PARTS_INFO)
             if self.path == REFERENCE_API:
@@ -1776,7 +1847,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, MIXED_API, MIXED_PARTS_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
+            if self.path not in (API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -1795,14 +1866,14 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
+                    result = {API: runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
                 return self.error_json(422, str(exc))
             except (OSError, ValueError, KeyError, TypeError):
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
-            if self.path in (REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
+            if self.path in (MIXED_ROUTE_API, REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
                 return self.reply(200, result)
             if self.path == MIXED_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=MIXED_FILENAME)
