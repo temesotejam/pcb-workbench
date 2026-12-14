@@ -153,15 +153,14 @@ console.log("Detached round THT board geometry regressions passed");
 
 
 // Schema-3 browser-document path, not a detached geometry-only fixture.
-import {enableIndependentRegisteredDraftBatch,resolveWorkspace,workspaceDocument,workspaceEditingFootprints} from "../site/draft-workspace.js";
-import {startPersistentMixedReviewDocument,createBlankMixedReviewDocument,editPersistentMixedReviewDocument,openPersistentMixedReviewDocument} from "../site/round-tht-migration.js";
+import {createBlankMixedReviewDocument,editPersistentMixedReviewDocument,openPersistentMixedReviewDocument} from "../site/round-tht-migration.js";
 for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25}],["C144395",[-2,1,4],4,{width:34.2,height:24.6}],["C158012",[],2,{width:27,height:22}]]){
   const ordinary=(ref,lcsc,x,y)=>({ref,lcsc,pcb:{x,y,rotation:0},schematic:{x,y,rotation:0}});
   const p={schemaVersion:1,name:"Persistent mixed drill coupon "+code+" vias "+points.length,board:boardSize,
     components:[ordinary("J1",code,-8,0),ordinary("R1",passive.lcsc,8,0)],
     nets:[{name:"SIGNAL",pins:[pin("J1","1"),pin("R1","1")]}]};
-  const evidence=enableIndependentRegisteredDraftBatch(catalog,p,[],[passive]);
-  let initial=createBlankMixedReviewDocument(catalog,p.name,boardSize.width,boardSize.height,evidence);
+  let initial=createBlankMixedReviewDocument(catalog,p.name,boardSize.width,boardSize.height);
+  assert.equal(initial.document.evidence.length,0);
   assert.equal(initial.report.board,null);
   const blankDir=mkdtempSync(join(tmpdir(),"pcbwb-blank-reject-"));
   try{
@@ -169,6 +168,9 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
     writeFileSync(input,JSON.stringify(initial.document));
     assert.throws(()=>exportMixedReview(input,out),/explicit plated pads/);
     assert.equal(existsSync(out),false);
+    initial=editPersistentMixedReviewDocument(catalog,initial.document,{type:"add-independent-references",references:[passive]});
+    assert.equal(initial.document.evidence.length,1);
+    assert.equal(initial.report.board,null);
     const smd=editPersistentMixedReviewDocument(catalog,initial.document,{type:"add-component",lcsc:passive.lcsc,x:8,y:0,rotation:0});
     writeFileSync(input,JSON.stringify(smd.document));
     assert.throws(()=>exportMixedReview(input,out),/explicit plated pads/);
