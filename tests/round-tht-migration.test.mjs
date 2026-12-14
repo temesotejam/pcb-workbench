@@ -528,3 +528,32 @@ test("mixed AI batch is atomic, exact-base bound and preserves evidence",()=>{
    assert.deepEqual(history.current,next.document);
  }
 });
+
+import {createBlankMixedReviewDocument} from "../site/round-tht-migration.js";
+test("blank mixed editing retains frozen evidence, permits SMD-first and rejects incomplete output",()=>{
+ for(const code of ["C158012","C144395"]){
+   const p={schemaVersion:1,name:"evidence source",board:{width:40,height:30},components:[c("Q1",mosReference.lcsc,0,0)],nets:[]};
+   const ev=enableIndependentRegisteredDraftBatch(realCatalog,p,[],[mosReference]);
+   const blank=createBlankMixedReviewDocument(realCatalog,"Blank "+code,40,30,ev);
+   const edit=(v,e)=>editPersistentMixedReviewDocument(realCatalog,v.document,e);
+   assert.deepEqual(blank.report.preview,{pads:[],segments:[],ratlines:[]});
+   assert.equal(blank.report.board,null);
+   assert.equal(blank.report.orderReady,false);
+   assert.deepEqual(openPersistentMixedReviewDocument(realCatalog,clone(blank.document)),blank);
+   assert.throws(()=>createBlankMixedReviewDocument(realCatalog,"Too small",4,30));
+   const bad=clone(blank.document);bad.project.nets=[{name:"EMPTY",pins:[]}];
+   assert.throws(()=>openPersistentMixedReviewDocument(realCatalog,bad));
+   const smd=edit(blank,{type:"add-component",lcsc:mosReference.lcsc,x:7,y:0,rotation:0});
+   assert.equal(smd.report.board,null);assert.equal(smd.report.preview.pads.length,3);
+   assert.deepEqual(edit(smd,{type:"remove-component",ref:"Q1"}),blank);
+   const mixed=edit(smd,{type:"add-component",lcsc:code,x:-7,y:0,rotation:0});
+   assert.ok(mixed.report.board.includes("kicad_pcb"));
+   const connected=edit(mixed,{type:"connect-pins",from:pin("J1","1"),to:pin("Q1","2"),waypoints:[]});
+   assert.equal(connected.report.preview.ratlines.length,1);
+   const routed=edit(connected,{type:"add-route",from:pin("J1","1"),to:pin("Q1","2"),layer:"top",width:.25});
+   assert.equal(routed.report.preview.ratlines.length,0);
+   assert.equal(routed.report.orderReady,false);
+   assert.deepEqual(openPersistentMixedReviewDocument(realCatalog,clone(routed.document)),routed);
+   assert.equal(blank.document.project.components.length,0);
+ }
+});
