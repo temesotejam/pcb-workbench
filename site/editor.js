@@ -1334,7 +1334,10 @@ $("mixed-reference-import").onclick=async()=>{
     const data=JSON.parse(raw),references=Array.isArray(data)?data:[data];
     if(!references.length||references.length>16||references.some(r=>r?.format!=="pcbwb-exact-footprint-reference"||!/^C[1-9][0-9]{0,11}$/.test(r.lcsc)))
       throw Error("独立資料は1〜16部品のC番号付きJSONを指定してください");
-    if(!window.confirm(references.map(r=>r.lcsc).join(", ")+" の未配置参考形状をこの共通設計に固定します。出典・実装角度未認証、発注不可。続行しますか？"))return;
+    if(!window.confirm(references.map(r=>r.lcsc).join(", ")+" の未配置参考形状をこの共通設計に固定します。出典・実装角度未認証、発注不可。続行しますか？")){
+      if(current())mixedStatus("独立資料追加を取消しました。以前の共通設計を保持します。");
+      return;
+    }
     if(!current())return;
     const next=editPersistentMixedReviewDocument(base,before.document,{type:"add-independent-references",references});
     mixedEpoch++;
