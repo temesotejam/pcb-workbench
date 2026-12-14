@@ -61,7 +61,7 @@ export function routePersistentMixedDocument(base,input,Solver){
     const c=found[0],candidate={width:mm(c.width),waypoints:c.waypoints.map(p=>({x:mm(p.x),y:mm(p.y),...(p.via?{via:{...p.via}}:{})}))};
     return {connection,candidate,...candidateGeometry(connection,candidate)};
   });
-  // Re-audit the exact 1 µm model precision copper against all other new
+  // Re-audit the exact six-decimal-mm model precision copper against all other new
   // paths as well as the original pads and copper. No rounding bypass.
   for(const item of batch){
     const obstacles=[...routing.obstacles,...batch.filter(x=>x!==item).flatMap(x=>batchCopperObstacles(x,true))];
