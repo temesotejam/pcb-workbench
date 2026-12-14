@@ -273,3 +273,31 @@ export function editPersistentMixedReviewDocument(base,document,edit){
   }
   return openPersistentMixedReviewDocument(base,doc);
 }
+
+// Logical endpoint forest shared by the route planner and browser adoption.
+// Existing redundant manual routes are retained; new edges must join groups.
+export function mixedRouteForest(project){
+  const key=p=>JSON.stringify([p?.ref,p?.pin]);
+  const nets=new Map();
+  for(const n of project.nets){
+    const parent=new Map(n.pins.map(p=>[key(p),key(p)]));
+    if(nets.has(n.name)||parent.size!==n.pins.length)fail("invalid routing forest");
+    nets.set(n.name,parent);
+  }
+  const root=(parent,k)=>{
+    if(!parent?.has(k))fail("unknown routing forest endpoint");
+    while(parent.get(k)!==k)k=parent.get(k);
+    return k;
+  };
+  const connected=(net,a,b)=>{
+    const p=nets.get(net);return root(p,key(a))===root(p,key(b));
+  };
+  const join=(net,a,b)=>{
+    const p=nets.get(net),x=root(p,key(a)),y=root(p,key(b));
+    if(x===y)return false;
+    p.set(y,x);return true;
+  };
+  for(const r of project.routes)join(r.net,r.from,r.to);
+  const remaining=()=>[...nets.values()].reduce((total,p)=>total+Math.max(0,new Set([...p.keys()].map(k=>root(p,k))).size-1),0);
+  return {connected,join,remaining};
+}
