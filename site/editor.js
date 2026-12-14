@@ -7,7 +7,7 @@ import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from
 import {moveFromDrag} from "./editor-geometry.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
-import {copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument} from "./round-tht-migration.js";
+import {copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument,mixedRouteForest} from "./round-tht-migration.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths,jlcTrackReference} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision,referenceRouteMetrics} from "./reference-route-preview.js";
@@ -1284,24 +1284,19 @@ function validateMixedAutoCandidate(base,source,sourceHash,reply){
   if(reply?.format!=="pcbwb-mixed-route-candidate"||reply.version!==1||
      reply.sourceSha256!==sourceHash||reply.independentDrc!==false||reply.orderReady!==false||
      !Array.isArray(after)||!Number.isInteger(count)||count<1||count>8||after.length!==before.length+count)reject();
-  const existing=new Set(before.map(r=>r.net)),wanted=new Map();
-  for(const n of source.project.nets){
-    if(n.pins.length>2)reject();
-    if(n.pins.length===2&&!existing.has(n.name))wanted.set(n.name,n.pins);
-  }
-  if(wanted.size!==count)reject();
+  const forest=mixedRouteForest(source.project);
+  if(forest.remaining()!==count)reject();
   // Reconstruct through the same authoritative editor transactions rather than
   // trust any returned component, evidence, route ID or normalized geometry.
   let next={document:source};
   for(const route of after.slice(before.length)){
-    const pins=wanted.get(route?.net);
-    if(!pins||!equal([route.from,route.to],pins)||route.layer!=="top"||route.width!==.25||
-       !Array.isArray(route.waypoints)||route.waypoints.length>100)reject();
-    wanted.delete(route.net);
+    if(route?.layer!=="top"||route.width!==.25||
+       !Array.isArray(route.waypoints)||route.waypoints.length>100||
+       !forest.join(route.net,route.from,route.to))reject();
     next=editPersistentMixedReviewDocument(base,next.document,{type:"add-route",
       from:route.from,to:route.to,layer:route.layer,width:route.width,waypoints:route.waypoints});
   }
-  if(wanted.size||!equal(next.document,reply.candidate)||next.report.preview.ratlines.length)reject();
+  if(forest.remaining()||!equal(next.document,reply.candidate)||next.report.preview.ratlines.length)reject();
   return next;
 }
 function drawMixedAuto(next,before){
@@ -1377,7 +1372,7 @@ async function runMixedAuto(){
     drawMixedAuto(next,before);
     mixedAutoCandidate={next,current};
     $("mixed-auto-adopt").disabled=$("mixed-auto-discard").disabled=false;
-    status.textContent=reply.addedRoutes+" ネットの参考配線候補（点線）。未採用・独立DRC未実行・発注不可";
+    status.textContent=reply.addedRoutes+" 本の参考配線候補（点線）。未採用・独立DRC未実行・発注不可";
   }catch(e){if(current()){discardMixedAuto();status.textContent="自動配線拒否："+e.message;}}
   finally{
     if(!current())status.textContent="設計変更のため以前の自動配線候補を破棄しました";
