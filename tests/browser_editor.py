@@ -329,7 +329,6 @@ def run():
             # The other tab still has the design but cannot update the deleted ID.
             named_tab.locator("#mixed-named-update").click()
             expect(named_tab.locator("#mixed-named-status")).to_contain_text("another tab")
-            named_tab.once("dialog", lambda dialog: dialog.accept())
             named_tab.locator("#mixed-load").set_input_files(backup_path)
             expect(named_tab.locator("#mixed-name")).to_have_value("Named winner")
             expect(named_tab.locator("#mixed-named-update")).to_be_disabled()
