@@ -84,8 +84,10 @@ def expected_geometry(preview, *, common_mount_review=False):
         else:
             raise ValueError("Unsupported mixed pad geometry")
         flashes["top"][(point(p), size)] += 1
-    if not through and (common_mount_review is not True or not flashes["top"]):
-        raise ValueError("Expected at least one round plated pad or explicit nonempty common review")
+    if not through and common_mount_review is not True:
+        raise ValueError("Expected at least one round plated pad")
+    if common_mount_review is True and not through and not flashes["top"]:
+        raise ValueError("Expected nonempty common pad inventory")
     centers = set()
     for v in vias:
         if not isinstance(v, dict) or set(v) != {"x", "y", "diameter", "drill", "net"}:
