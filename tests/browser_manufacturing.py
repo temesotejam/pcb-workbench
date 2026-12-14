@@ -572,6 +572,36 @@ def run():
                         delete window.__mixedStreamTest;
                     }""")
                 print("Chromium cancelled an obsolete mixed manufacturing stream during reading", flush=True)
+                # Separate opt-in parts download uses the same editor without changing ordinary storage.
+                parts_button = page.locator("#mixed-parts-fabrication")
+                for part_fixture in fixtures:
+                    part_design = json.loads(part_fixture.read_text(encoding="utf8"))
+                    page.locator("#mixed-load").set_input_files(part_fixture)
+                    expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 0")
+                    with page.expect_download(timeout=390000) as event:
+                        parts_button.click()
+                    result = event.value
+                    assert result.suggested_filename == "PCBWB-MIXED-PARTS-REVIEW-DO-NOT-ORDER.zip"
+                    destination = Path(directory) / (part_fixture.stem + "-parts.zip")
+                    result.save_as(destination)
+                    with zipfile.ZipFile(destination) as archive:
+                        assert archive.testzip() is None
+                        assert json.loads(archive.read("submitted-design.json")) == part_design
+                        manifest = json.loads(archive.read("review-manifest.json"))
+                        review = manifest["assemblyReview"]
+                        assert len(archive.namelist()) == 17 and len(manifest["files"]) == 14
+                        assert review["count"] == len(part_design["project"]["components"])
+                        assert review["anchorParity"] is True and review["modelAngleParity"] is True
+                        assert all(review[k] is False for k in ("centroidVerified", "rotationVerified", "assemblyVerified", "orderReady"))
+                        for name, record in manifest["files"].items():
+                            assert hashlib.sha256(archive.read(name)).hexdigest() == record["sha256"]
+                    expect(mixed_status).to_contain_text("参考部品 2 件")
+                    expect(parts_button).to_be_enabled()
+                    expect(mixed_button).to_be_enabled()
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                    print("Live Chromium mixed parts review verified:", part_fixture.name, flush=True)
+                assert len(downloads) == expected_downloads + 6
+
                 assert not errors, errors
                 context.close()
                 browser.close()
