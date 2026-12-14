@@ -2024,7 +2024,7 @@ $("named-new-form").onsubmit=async event=>{
  // Explicit named mixed snapshots share the revision-checked archive implementation.
  // Never overwrite the ordinary autosave or the named four-layer archive.
 const mixedNamedStore=createMixedProjectStore(()=>window.localStorage,window.navigator.locks);
-let mixedNamedActive=null,mixedNamedSession=0,mixedNamedBusy=false;
+let mixedNamedActive=null,mixedNamedSession=0,mixedNamedBusy=false,mixedNamedBackup=null;
 function refreshMixedNamedDirectory(){
   const list=$("mixed-named-list"),selection=list.value;
   list.replaceChildren();
@@ -2032,10 +2032,12 @@ function refreshMixedNamedDirectory(){
     const entries=mixedNamedStore.read();
     for(const e of entries)option(list,e.id,e.project.project.name+" / "+e.id.slice(0,8)+" / r"+e.revision);
     if(entries.some(e=>e.id===selection))list.value=selection;
-    $("mixed-named-open").disabled=!entries.length;
+    for(const id of ["mixed-named-open","mixed-named-backup","mixed-named-delete"])
+      $(id).disabled=mixedNamedBusy||!entries.length;
     $("mixed-named-count").textContent=entries.length+" 件";
   }catch(e){
-    list.replaceChildren();$("mixed-named-open").disabled=true;
+    list.replaceChildren();
+    for(const id of ["mixed-named-open","mixed-named-backup","mixed-named-delete"])$(id).disabled=true;
     $("mixed-named-count").textContent="一覧取得不可: "+e.message;
   }
   $("mixed-named-update").disabled=mixedNamedBusy||!mixedNamedActive;
@@ -2063,6 +2065,7 @@ $("mixed-named-copy").onclick=()=>saveMixedNamed(true);
 $("mixed-named-update").onclick=()=>saveMixedNamed(false);
 $("mixed-named-refresh").onclick=refreshMixedNamedDirectory;
 $("mixed-named-open").onclick=()=>{
+  if(mixedNamedBusy)return;
   const message=$("mixed-named-status");
   try{
     if(!baseCatalog)throw Error("カタログを先に読み込んでください");
@@ -2075,6 +2078,41 @@ $("mixed-named-open").onclick=()=>{
     refreshMixedNamedDirectory();
     message.textContent="保存版を開きました r"+entry.revision+"（独立DRC未実行）";
   }catch(e){message.textContent="読込拒否（以前の設計を保持）: "+e.message}
+};
+// A backup is always the selected stored revision, never the unsaved canvas.
+function selectedMixedNamed(){
+  const entry=mixedNamedStore.read().find(e=>e.id===$("mixed-named-list").value);
+  if(!entry)throw Error("保存版がありません。一覧を更新してください");
+  return entry;
+}
+$("mixed-named-backup").onclick=()=>{
+  if(mixedNamedBusy)return;
+  const message=$("mixed-named-status");
+  mixedNamedBackup=null;
+  try{
+    const entry=selectedMixedNamed();
+    const doc=openPersistentMixedReviewDocument(baseCatalog,entry.project).document;
+    downloadSavedReviewText("DO_NOT_ORDER-mixed-"+entry.id+"-r"+entry.revision+".json",JSON.stringify(doc));
+    mixedNamedBackup={id:entry.id,revision:entry.revision};
+    message.textContent="バックアップのダウンロードを開始しました r"+entry.revision+"。保存完了を確認してください。";
+  }catch(e){message.textContent="バックアップ不可: "+e.message}
+};
+$("mixed-named-delete").onclick=async()=>{
+  if(mixedNamedBusy)return;
+  const message=$("mixed-named-status");
+  try{
+    const entry=selectedMixedNamed();
+    if(mixedNamedBackup?.id!==entry.id||mixedNamedBackup.revision!==entry.revision)
+      throw Error("対象の最新保存版を先にバックアップしてください");
+    if(!confirm(entry.project.project.name+" / r"+entry.revision+" を削除しますか？ JSONの保存完了を確認してください。開いている設計は残ります。"))return;
+    mixedNamedBusy=true;refreshMixedNamedDirectory();
+    // The store checks the revision again inside the exclusive origin lock.
+    await mixedNamedStore.remove(entry.id,entry.revision);
+    mixedNamedBackup=null;
+    if(mixedNamedActive?.id===entry.id)mixedNamedActive=null;
+    message.textContent="保存版を削除しました。開いている設計は保持。JSON読込から新規保存で復元できます。";
+  }catch(e){message.textContent="削除拒否: "+e.message}
+  finally{mixedNamedBusy=false;refreshMixedNamedDirectory()}
 };
 window.addEventListener("storage",e=>{if(e.key===mixedProjectsKey||e.key===null)refreshMixedNamedDirectory()});
 refreshMixedNamedDirectory();
