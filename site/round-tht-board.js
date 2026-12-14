@@ -3,7 +3,7 @@ import {createRoundThtCandidate} from "./round-tht-reference.js";
 import {createIndependentFootprintCandidate} from "./independent-footprint.js";
 import {placedPadGeometry,pcbPadLinks} from "./footprint-preview.js";
 import {routeCopper} from "./route-geometry.js";
-import {serializeDetachedRoundThtBoard} from "./reference-review-board.js";
+import {serializeDetachedRoundThtBoard,serializeReferenceBoard} from "./reference-review-board.js";
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
 const mm=v=>Number.isFinite(v)&&Math.abs(v)<=100&&Number(v.toFixed(6))===v;
 const name=v=>typeof v==="string"&&/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(v);
@@ -17,7 +17,7 @@ export function mixedReviewWaypoint(p,allowVias=false){
   return allowVias===true&&exact(p,"via,x,y")&&exact(p.via,"diameter,drill")&&
     mm(p.via.diameter)&&mm(p.via.drill);
 }
-export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false}={}){
+export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false,includeSingleMountBoard=false}={}){
   if(!exact(doc,"board,components,format,nets,routes,version")||
      doc.format!=="pcbwb-detached-round-tht-board"||doc.version!==1||
      !exact(doc.board,"height,width")||![doc.board.width,doc.board.height].every(v=>mm(v)&&v>=5)||
@@ -79,8 +79,10 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
     }
     return {net:r.net,...path};
   });
-  // A blank or SMD-only editing stage has geometry but deliberately no exportable board.
-  const board=thtIds.size?serializeDetachedRoundThtBoard(project,parts,{paths},thtIds):null;
+  // The default editing projection still has no SMD-only exportable board.
+  // Explicit opt-in is for independent common drill review, not fabrication admission.
+  const board=thtIds.size?serializeDetachedRoundThtBoard(project,parts,{paths},thtIds):
+    includeSingleMountBoard===true&&components.length?serializeReferenceBoard(project,parts,{paths}):null;
   const expectedVias=paths.flatMap(p=>p.vias.map(v=>({...v,net:p.net})));
   return {format:"pcbwb-detached-round-tht-review",version:1,scope:"two-layer-detached-review-only",
     board,expectedDrills,...(expectedVias.length?{expectedVias}:{}),components:components.length,segments:paths.reduce((n,p)=>n+p.segments.length,0),
