@@ -4,7 +4,7 @@
 import {validateProject,designPartSpec,applyEdit,createProject} from "./project-model.js";
 import {buildRoundThtReviewBoard,mixedReviewWaypoint} from "./round-tht-board.js";
 import {registeredRoundThtReference,ordinaryDisplayFootprint} from "./registered-round-tht.js";
-import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview,resolveWorkspace,workspaceDocument,workspaceEditingFootprints} from "./draft-workspace.js";
+import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview,resolveWorkspace,workspaceDocument,workspaceEditingFootprints,enableUnusedIndependentRegisteredDraftBatch} from "./draft-workspace.js";
 import {createIndependentFootprintCandidate} from "./independent-footprint.js";
 import {addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "./round-tht-edit.js";
 
@@ -231,7 +231,10 @@ export function startPersistentMixedReviewDocument(base,project,catalog,footprin
 export function editPersistentMixedReviewDocument(base,document,edit){
   const {document:doc}=openPersistentMixedReviewDocument(base,document);
   const active=resolveWorkspace(base,workspaceDocument({...doc.project,schemaVersion:1,routes:[]},doc.evidence),null);
-  if(edit?.type==="board-settings"){
+  if(edit?.type==="add-independent-references"){
+    if(!exact(edit,"references,type"))fail("explicit independent reference batch required");
+    doc.evidence=enableUnusedIndependentRegisteredDraftBatch(base,doc.project,doc.evidence,edit.references);
+  }else if(edit?.type==="board-settings"){
     if(!exact(edit,"height,name,type,width"))fail("explicit name and board dimensions required");
     const project=doc.project;
     let logical={...project,schemaVersion:1,routes:[]};

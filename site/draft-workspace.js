@@ -96,13 +96,17 @@ export function enableRegisteredDraft(base,project,evidence,baseFootprints,id){
 // Explicit selection for all placed instances of one registered part.
  // Existing copper, including unrelated routes/zones, may depend on obstacles.
 export function enableIndependentRegisteredDraft(base,project,evidence,reference){
+  return selectIndependentRegisteredDraft(base,project,evidence,reference,false);
+}
+function selectIndependentRegisteredDraft(base,project,evidence,reference,unusedOnly){
   const part=base.parts.find(p=>p.lcsc===reference?.lcsc);
   if(!part)throw Error("Independent reference requires a registered part");
   const candidate=registeredDraftIdentity(part,true);
-  if(!project.components.some(c=>c.lcsc===part.lcsc)||evidence.some(e=>e.candidate.lcsc===part.lcsc))
-    throw Error("Select a placed registered reference-only part not already enabled");
+  const placed=project.components.some(c=>c.lcsc===part.lcsc);
+  if((unusedOnly?placed:!placed)||evidence.some(e=>e.candidate.lcsc===part.lcsc))
+    throw Error(unusedOnly?"Select an unused registered reference not already enabled":"Select a placed registered reference-only part not already enabled");
   if(evidence.length>=16)throw Error("Draft workspace evidence limit");
-  if(project.routes?.length||project.zones?.length)throw Error("Independent reference requires a copper-free workspace");
+  if(!unusedOnly&&(project.routes?.length||project.zones?.length))throw Error("Independent reference requires a copper-free workspace");
   const preview=validateDraftPreview(independentPreview(reference,candidate),candidate);
   return [...evidence,{candidate,editableDraft:true,registeredDraft:true,preview}];
 }
@@ -110,11 +114,18 @@ export function enableIndependentRegisteredDraft(base,project,evidence,reference
 // Select one or more independent references atomically; no partial evidence
 // escapes if any identity, geometry or existing copper fails validation.
 export function enableIndependentRegisteredDraftBatch(base,project,evidence,references){
+  return selectIndependentRegisteredDraftBatch(base,project,evidence,references,false);
+}
+// Only reserve unused evidence; actual placement is a separate edit.
+export function enableUnusedIndependentRegisteredDraftBatch(base,project,evidence,references){
+  return selectIndependentRegisteredDraftBatch(base,project,evidence,references,true);
+}
+function selectIndependentRegisteredDraftBatch(base,project,evidence,references,unusedOnly){
   if(!Array.isArray(references)||references.length<1||references.length>16||
      references.length+evidence.length>16||
      new Set(references.map(r=>r?.lcsc)).size!==references.length)
     throw Error("Independent reference batch requires 1–16 unique parts within the evidence limit");
-  return references.reduce((next,reference)=>enableIndependentRegisteredDraft(base,project,next,reference),evidence);
+  return references.reduce((next,reference)=>selectIndependentRegisteredDraft(base,project,next,reference,unusedOnly),evidence);
 }
 
 // Explicit multi-part opt-in: all requested IDs must pass the same single-part gate.

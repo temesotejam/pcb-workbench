@@ -1,0 +1,7 @@
+# Direct independent SMD evidence in mixed editor — 2026-12-14 JST
+
+PR #333 final head 6a37546bf30a3272c25b81dcd39e9ac4ff742663 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/49267194934), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/49267194841), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/49267194828); merged 74b818f82d7b4abe652b415d898c0e1274f89f24.
+
+Candidate: direct import of one or a batch of explicit registered independent SMD reference JSONs in mixed editor, even in a blank workspace. Existing placed or previously frozen identities are refused. Unused references do not modify any existing project or copper; later placement uses existing edit validation. Same edit for atomic AI transactions. Ordinary selection still requires placement and no copper. Reference file cap 128 KiB; shared evidence cap 16 and 512 KiB; mixed document cap 2 MB. Explicit confirmation, stale file/design checks, undo/redo, portable JSON. No source authentication, inventory, assembly or fabrication approval.
+
+Added Node model and real Chromium regressions including import after existing copper, undo/redo, duplicate rejection, placement, reload and unchanged ordinary autosave. Browser handler syntax parsed. Full CI pending. Local git DNS failure; Bun/KiCad unavailable. Next verify workflows before merge, then direct evidence in end-to-end manufacturing fixtures and editor integration. No dependencies, user-design edits or orders.

@@ -1320,6 +1320,30 @@ function mixedPlacementFields(){
 $("mixed-component").onchange=mixedPlacementFields;
 $("mixed-view").onchange=mixedPlacementFields;
 const mixedPlacement=()=>({x:mixedNumber("mixed-place-x"),y:mixedNumber("mixed-place-y"),rotation:Number($("mixed-rotation").value)});
+$("mixed-reference-import").onclick=async()=>{
+  const input=$("mixed-reference-file"),button=$("mixed-reference-import"),file=input.files[0];
+  const before=mixedReview,epoch=mixedEpoch,base=baseCatalog;
+  if(button.disabled)return;
+  button.disabled=true;
+  const current=()=>before===mixedReview&&epoch===mixedEpoch&&base===baseCatalog&&file===input.files[0];
+  try{
+    if(!before||!base||!file||file.size<1||file.size>128*1024)throw Error("共通設計と128 KiB以下の参考形状JSONが必要です");
+    const raw=await file.text();
+    if(!current())return;
+    if(new TextEncoder().encode(raw).length>128*1024)throw Error("入力上限128 KiB");
+    const data=JSON.parse(raw),references=Array.isArray(data)?data:[data];
+    if(!references.length||references.length>16||references.some(r=>r?.format!=="pcbwb-exact-footprint-reference"||!/^C[1-9][0-9]{0,11}$/.test(r.lcsc)))
+      throw Error("独立資料は1〜16部品のC番号付きJSONを指定してください");
+    if(!window.confirm(references.map(r=>r.lcsc).join(", ")+" の未配置参考形状をこの共通設計に固定します。出典・実装角度未認証、発注不可。続行しますか？"))return;
+    if(!current())return;
+    const next=editPersistentMixedReviewDocument(base,before.document,{type:"add-independent-references",references});
+    mixedEpoch++;
+    showMixedReview(next);
+    input.value="";
+    mixedStatus("独立参考形状 "+references.length+" 件を追加しました。部品種別から選択・配置できます。発注不可。");
+  }catch(e){if(current())mixedStatus("独立資料追加拒否（以前の共通設計を保持）："+e.message);}
+  finally{button.disabled=false;}
+};
 $("mixed-component-add").onclick=()=>mixedEdit(()=>({type:"add-component",lcsc:$("mixed-part").value,...mixedPlacement()}));
 $("mixed-component-place").onclick=()=>mixedEdit(()=>({type:"place",ref:$("mixed-component").value,view:$("mixed-view").value,...mixedPlacement()}));
 $("mixed-component-remove").onclick=()=>mixedEdit(()=>({type:"remove-component",ref:$("mixed-component").value}));

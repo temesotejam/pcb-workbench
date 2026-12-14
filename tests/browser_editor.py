@@ -177,6 +177,34 @@ def run():
             tht_page.locator("#mixed-load").set_input_files(created_path)
             expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(6)
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            # Direct independent SMD evidence with existing copper.
+            tht_page.locator("#mixed-reference-file").locator("xpath=ancestor::details[1]").locator("summary").click()
+            reference_path = ROOT / "site" / "reference-c65189.json"
+            tht_page.locator("#mixed-reference-file").set_input_files(reference_path)
+            tht_page.locator("#mixed-reference-import").click()
+            expect(tht_page.locator("#mixed-status")).to_contain_text("独立参考形状 1 件")
+            expect(tht_page.locator("#mixed-part option[value='C65189']")).to_have_count(1)
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(6)
+            tht_page.locator("#mixed-undo").click()
+            expect(tht_page.locator("#mixed-part option[value='C65189']")).to_have_count(0)
+            tht_page.locator("#mixed-redo").click()
+            expect(tht_page.locator("#mixed-part option[value='C65189']")).to_have_count(1)
+            tht_page.locator("#mixed-reference-file").set_input_files(reference_path)
+            tht_page.locator("#mixed-reference-import").click()
+            expect(tht_page.locator("#mixed-status")).to_contain_text("追加拒否")
+            tht_page.locator("#mixed-part").select_option("C65189")
+            tht_page.locator("#mixed-place-x").fill("0")
+            tht_page.locator("#mixed-place-y").fill("9")
+            tht_page.locator("#mixed-component-add").click()
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(9)
+            with tht_page.expect_download() as with_reference:
+                tht_page.locator("#mixed-save").click()
+            reference_doc = json.loads(Path(with_reference.value.path()).read_text(encoding="utf8"))
+            assert reference_doc["project"]["routes"] == created_doc["project"]["routes"]
+            assert reference_doc["evidence"][0]["candidate"]["lcsc"] == "C65189"
+            tht_page.locator("#mixed-load").set_input_files(Path(with_reference.value.path()))
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(9)
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             tht_page.locator("#mixed-start").click()
             expect(tht_page.locator("#mixed-controls")).to_be_enabled()
             tht_page.locator("#mixed-fabrication").click()

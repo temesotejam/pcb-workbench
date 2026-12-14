@@ -557,3 +557,39 @@ test("blank mixed editing retains frozen evidence, permits SMD-first and rejects
    assert.equal(blank.document.project.components.length,0);
  }
 });
+
+test("mixed workspace reserves new independent references directly and preserves routed geometry",()=>{
+ const bufferReference=JSON.parse(readFileSync(new URL("../site/reference-c23654.json",import.meta.url),"utf8"));
+ const add=(...references)=>({type:"add-independent-references",references});
+ for(const code of ["C158012","C144395"]){
+   const blank=createBlankMixedReviewDocument(realCatalog,"Independent "+code,40,30);
+   const edit=(v,e)=>editPersistentMixedReviewDocument(realCatalog,v.document,e);
+   const before=JSON.stringify(blank);
+   const invalid=clone(bufferReference);invalid.manufacturerPart="wrong";
+   assert.throws(()=>edit(blank,add(mosReference,invalid)));
+   assert.throws(()=>edit(blank,add(mosReference,mosReference)));
+   assert.throws(()=>edit(blank,add()));
+   assert.equal(JSON.stringify(blank),before);
+   const chosen=edit(blank,add(mosReference));
+   assert.deepEqual(chosen.document.project,blank.document.project);
+   assert.equal(chosen.document.evidence.length,1);
+   assert.deepEqual(chosen.report.preview,blank.report.preview);
+   assert.equal(chosen.report.board,null);
+   assert.throws(()=>edit(chosen,add(mosReference)));
+   let next=edit(chosen,{type:"add-component",lcsc:mosReference.lcsc,x:7,y:0,rotation:0});
+   next=edit(next,{type:"add-component",lcsc:code,x:-7,y:0,rotation:0});
+   next=edit(next,{type:"connect-pins",from:pin("J1","1"),to:pin("Q1","2"),waypoints:[]});
+   const routed=edit(next,{type:"add-route",from:pin("J1","1"),to:pin("Q1","2"),layer:"top",width:.25});
+   const extended=edit(routed,add(bufferReference));
+   assert.deepEqual(extended.document.project,routed.document.project);
+   assert.deepEqual(extended.report.preview,routed.report.preview);
+   assert.equal(extended.document.evidence.length,2);
+   assert.deepEqual(openPersistentMixedReviewDocument(realCatalog,clone(extended.document)),extended);
+   assert.equal(extended.report.orderReady,false);
+   const tx=applyPersistentMixedReviewTransaction(realCatalog,blank.document,{version:1,baseDocument:blank.document,edits:[add(bufferReference),{type:"add-component",lcsc:bufferReference.lcsc,x:0,y:0,rotation:0}]});
+   assert.equal(tx.document.project.components[0].lcsc,bufferReference.lcsc);
+   assert.equal(tx.report.board,null);
+   assert.throws(()=>enableIndependentRegisteredDraftBatch(realCatalog,{...blank.document.project,schemaVersion:1},[],[mosReference]));
+   assert.equal(JSON.stringify(blank),before);
+ }
+});
