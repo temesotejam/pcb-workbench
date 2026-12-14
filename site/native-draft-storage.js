@@ -41,8 +41,20 @@ const validId = id => typeof id === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}
 const validProject = p => p?.schemaVersion === 2 && p.board?.copperLayerCount === 4 &&
   typeof p.name === "string" && p.name.trim().length > 0 && p.name.length <= 100;
 export function createNativeProjectStore(storage, locks) {
+  return createNamedProjectStore(storage, locks, nativeProjectsKey, validProject);
+}
+
+// Separate namespace and schema; actual mixed geometry/evidence is revalidated by the caller.
+export const mixedProjectsKey = "pcbwb.mixed-review.projects.v1";
+const validMixedDocument = d => d?.format === "pcbwb-persistent-mixed-review" &&
+  d.version === 1 && d.project?.schemaVersion === 3 && Array.isArray(d.evidence) &&
+  typeof d.project.name === "string" && d.project.name.trim().length > 0 && d.project.name.length <= 100;
+export function createMixedProjectStore(storage, locks) {
+  return createNamedProjectStore(storage, locks, mixedProjectsKey, validMixedDocument);
+}
+function createNamedProjectStore(storage, locks, key, validProject) {
   function read() {
-    const raw = storage().getItem(nativeProjectsKey);
+    const raw = storage().getItem(key);
     if (raw === null) return [];
     if (new TextEncoder().encode(raw).length > limit) throw Error("Project archive exceeds 4 MiB");
     const data = JSON.parse(raw);
@@ -63,7 +75,7 @@ export function createNativeProjectStore(storage, locks) {
       throw Error("Invalid project save");
     const snapshot = JSON.stringify(project);
     if (new TextEncoder().encode(snapshot).length > limit) throw Error("Project exceeds 4 MiB");
-    return locks.request(nativeProjectsKey, {mode:"exclusive"}, () => {
+    return locks.request(key, {mode:"exclusive"}, () => {
       const entries = read(), index = entries.findIndex(e => e.id === id);
       const previous = entries[index];
       if ((previous?.revision ?? null) !== expectedRevision)
@@ -75,7 +87,7 @@ export function createNativeProjectStore(storage, locks) {
       if (index < 0) entries.push(entry); else entries[index] = entry;
       const raw = JSON.stringify({version:1,entries});
       if (new TextEncoder().encode(raw).length > limit) throw Error("Project archive exceeds 4 MiB; export JSON");
-      storage().setItem(nativeProjectsKey,raw);
+      storage().setItem(key,raw);
       return {id,revision};
     });
   }
@@ -84,12 +96,12 @@ export function createNativeProjectStore(storage, locks) {
     if (typeof locks?.request !== "function") throw Error("Project storage unavailable; export JSON");
     if (!validId(id) || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1)
       throw Error("Invalid project deletion");
-    return locks.request(nativeProjectsKey, {mode:"exclusive"}, () => {
+    return locks.request(key, {mode:"exclusive"}, () => {
       const entries = read(), index = entries.findIndex(e => e.id === id);
       if (index < 0 || entries[index].revision !== expectedRevision)
         throw Error("Project changed in another tab; refresh and back up again");
       entries.splice(index,1);
-      storage().setItem(nativeProjectsKey,JSON.stringify({version:1,entries}));
+      storage().setItem(key,JSON.stringify({version:1,entries}));
     });
   }
   return {read,save,remove};

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createNativeDraftStore,nativeDraftKey,createNativeProjectStore,nativeProjectsKey} from "../site/native-draft-storage.js";
+import {createNativeDraftStore,nativeDraftKey,createNativeProjectStore,nativeProjectsKey,createMixedProjectStore,mixedProjectsKey} from "../site/native-draft-storage.js";
 function env(){
   const values=new Map([["legacy","unchanged"]]);
   let queue=Promise.resolve();
@@ -104,4 +104,23 @@ test("named removal quota failure, missing locks and corrupt archives fail close
   e.values.set(nativeProjectsKey,"{}");
   await assert.rejects(a.remove(id,1),/Invalid project archive/);
   assert.equal(e.values.get(nativeProjectsKey),"{}");
+});
+
+test("mixed named snapshots keep frozen evidence and reject stale revisions without touching other archives",async()=>{
+  const values=new Map([[nativeProjectsKey,"native"],[nativeDraftKey,"draft"],["legacy","ordinary"]]);
+  const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
+  let tail=Promise.resolve();
+  const locks={request:(key,options,fn)=>{assert.equal(key,mixedProjectsKey);assert.equal(options.mode,"exclusive");const p=tail.then(fn);tail=p.catch(()=>{});return p}};
+  const a=createMixedProjectStore(()=>storage,locks),b=createMixedProjectStore(()=>storage,locks);
+  const doc={format:"pcbwb-persistent-mixed-review",version:1,project:{schemaVersion:3,name:"First",routes:[{id:"T1"}]},evidence:[{frozen:"example"}]};
+  const original=structuredClone(doc),pending=a.save(namedId(1),null,doc);
+  doc.project.name="Second";
+  await pending;await b.save(namedId(2),null,doc);
+  assert.deepEqual(a.read()[0].project,original);
+  await a.save(namedId(1),1,doc);
+  await assert.rejects(b.save(namedId(1),1,original),/another tab/);
+  await assert.rejects(a.save(namedId(3),null,project("native")),/Invalid/);
+  await assert.rejects(createMixedProjectStore(()=>storage,null).save(namedId(3),null,doc),/unavailable/);
+  assert.equal(a.read()[0].revision,2);assert.equal(a.read().length,2);
+  assert.equal(values.get(nativeProjectsKey),"native");assert.equal(values.get(nativeDraftKey),"draft");assert.equal(values.get("legacy"),"ordinary");
 });
