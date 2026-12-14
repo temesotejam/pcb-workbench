@@ -665,3 +665,27 @@ test("common two-layer autoroute admits SMD-only and THT-only designs without du
  const blank=createBlankMixedReviewDocument(realCatalog,"Empty",40,30);
  assert.throws(()=>routePersistentMixedDocument(realCatalog,blank.document,UnexpectedSolver),/verified pads required/);
 });
+
+test("SMD-only persistent routes use top endpoints, validate vias and retain export gate",()=>{
+  let state=createBlankMixedReviewDocument(realCatalog,"SMD-only vias",40,30);
+  const edit=e=>{state=editPersistentMixedReviewDocument(realCatalog,state.document,e)};
+  edit({type:"add-independent-references",references:[mosReference]});
+  for(const x of [-7,7])edit({type:"add-component",lcsc:mosReference.lcsc,x,y:0,rotation:0});
+  const [a,b]=state.document.project.components.map(c=>pin(c.ref,"1"));
+  edit({type:"connect-pins",from:a,to:b,waypoints:[]});
+  const before=JSON.stringify(state.document);
+  const route={type:"add-route",from:a,to:b,layer:"top",width:.25};
+  const via=x=>({x,y:3,via:{diameter:.6,drill:.3}});
+  const apply=e=>editPersistentMixedReviewDocument(realCatalog,state.document,e);
+  assert.throws(()=>apply({...route,layer:"bottom",waypoints:[via(-3)]}),/top start layer/);
+  assert.throws(()=>apply({...route,waypoints:[via(-3)]}),/even number/);
+  assert.throws(()=>apply({...route,waypoints:[{x:-3,y:3,via:{diameter:.3,drill:.3}},via(3)]}),/Invalid through-via/);
+  const routed=apply({...route,waypoints:[via(-3),via(3)]});
+  const reopened=openPersistentMixedReviewDocument(realCatalog,routed.document);
+  assert.deepEqual(reopened.report.preview.segments.map(s=>s.layer),["top","bottom","top"]);
+  assert.equal(reopened.report.expectedVias.length,2);
+  assert.equal(reopened.report.preview.ratlines.length,0);
+  assert.equal(reopened.report.board,null);
+  assert.equal(reopened.report.orderReady,false);
+  assert.equal(JSON.stringify(state.document),before);
+});
