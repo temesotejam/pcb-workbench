@@ -17,7 +17,7 @@ def parse_via_drills(text, *, copper_layers=2):
     return _parse_round_drills(text, copper_layers=copper_layers, tool_kind="ViaDrill")
 
 
-def _parse_round_drills(text, *, copper_layers, tool_kind):
+def _parse_round_drills(text, *, copper_layers, tool_kind, require_no_tools=False):
     if type(copper_layers) is not int or copper_layers not in (2, 4):
         raise ValueError("Unsupported via drill stack")
     lines = [s.strip() for s in text.splitlines() if s.strip()]
@@ -71,6 +71,8 @@ def _parse_round_drills(text, *, copper_layers, tool_kind):
             raise ValueError("Unsupported drill command: " + line)
     if header or body != ["G90", "G05"] or meta != {"format", "function", "FMAT,2", "METRIC"}:
         raise ValueError("Incomplete drill mode or metadata")
+    if require_no_tools and tools:
+        raise ValueError("Unexpected tool in drill-free plot")
     return Counter(hits)
 
 
@@ -126,13 +128,32 @@ def audit_component_drills(plotted, expected):
 
 
 def audit_mixed_drills(plotted, components, vias):
-    """Review-only parity of classified nominal PTH component and via holes."""
+    """Legacy mixed-only contract; both hole classes must be present."""
+    return _audit_classified_drills(plotted, components, vias, "mixed")
+
+
+def audit_classified_drills(plotted, components, vias, *, hole_class):
+    """Explicit two-layer nominal hole class, including drill-free designs.
+
+    Require an actual combined Excellon plot even when empty. Never interpret
+    a missing plot as proof of no holes. The caller must derive expectations
+    from the validated design, not from the plot.
+    """
+    report = _audit_classified_drills(plotted, components, vias, hole_class)
+    return {**report, "holeClass": hole_class}
+
+
+def _audit_classified_drills(plotted, components, vias, hole_class):
     files = [p for p in plotted if p.suffix.lower() == ".drl"]
     if len(files) != 1:
         raise ValueError("Expected exactly one combined KiCad mixed drill file")
-    if (not isinstance(components, list) or not 0 < len(components) <= 16384
-            or not isinstance(vias, list) or not 0 < len(vias) <= 32768):
+    if (not isinstance(components, list) or len(components) > 16384
+            or not isinstance(vias, list) or len(vias) > 32768):
         raise ValueError("Invalid mixed drill expectations")
+    derived = ("mixed" if components and vias else "component-only" if components
+               else "via-only" if vias else "drill-free")
+    if hole_class != derived:
+        raise ValueError("Invalid mixed drill expectations: hole class mismatch")
     expected, keys, centers = Counter(), set(), set()
     for kind, rows in (("ComponentDrill", components), ("ViaDrill", vias)):
         for p in rows:
@@ -161,7 +182,8 @@ def audit_mixed_drills(plotted, components, vias):
     path = files[0]
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 32 * 1024 * 1024:
         raise ValueError("Invalid mixed drill file")
-    actual = _parse_round_drills(path.read_text(encoding="ascii"), copper_layers=2, tool_kind=None)
+    actual = _parse_round_drills(path.read_text(encoding="ascii"), copper_layers=2, tool_kind=None,
+                                 require_no_tools=hole_class == "drill-free")
     if actual != expected:
         raise ValueError("Plated mixed drill parity mismatch: missing " +
                          str(list((expected-actual).elements())[:10]) +
