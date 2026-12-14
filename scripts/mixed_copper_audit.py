@@ -43,7 +43,7 @@ def point(row):
     return (Decimal(100) + mm(row["x"]), Decimal(-100) + mm(row["y"]))
 
 
-def expected_geometry(preview):
+def expected_geometry(preview, *, common_mount_review=False):
     if not isinstance(preview, dict) or set(preview) not in (
             {"pads", "segments", "ratlines"}, {"pads", "segments", "ratlines", "vias"}):
         raise ValueError("Invalid mixed preview")
@@ -84,8 +84,8 @@ def expected_geometry(preview):
         else:
             raise ValueError("Unsupported mixed pad geometry")
         flashes["top"][(point(p), size)] += 1
-    if not through:
-        raise ValueError("Expected at least one round plated pad")
+    if not through and (common_mount_review is not True or not flashes["top"]):
+        raise ValueError("Expected at least one round plated pad or explicit nonempty common review")
     centers = set()
     for v in vias:
         if not isinstance(v, dict) or set(v) != {"x", "y", "diameter", "drill", "net"}:
@@ -122,9 +122,9 @@ def audit_mixed_outline(board, gerber):
                                 Decimal("0.05"), gerber)
 
 
-def audit_mixed_paste(pads, gerber):
+def audit_mixed_paste(pads, gerber, *, common_mount_review=False):
     """Zero-margin top stencil geometry from model SMD pads only."""
-    if not pads:
+    if not pads and common_mount_review is not True:
         raise ValueError("No supported mixed SMD pads for paste audit")
     strokes, flashes = parse_inner(gerber, allow_rect=True)
     if strokes or flashes != pads:
@@ -144,7 +144,11 @@ def audit_mixed_mask(pads, through, gerber, *, side):
             "maskQualified": False, "orderReady": False}
 
 
-def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, verify_mask=False):
+def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, verify_mask=False,
+                       common_mount_review=False):
+    if type(common_mount_review) is not bool or (common_mount_review and
+            (verify_paste is not True or verify_mask is not True or board is _NO_BOARD)):
+        raise ValueError("Common mount review requires explicit outline, paste and mask verification")
     if type(verify_mask) is not bool or (verify_mask and verify_paste is not True):
         raise ValueError("Mixed mask verification requires explicit paste verification")
     if type(verify_paste) is not bool or (verify_paste and board is _NO_BOARD):
@@ -161,7 +165,7 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
     else:
         layers = audit_plot_files(paths)
     by_name = {p.name: p for p in paths}
-    tracks, pads, through, vias = expected_geometry(preview)
+    tracks, pads, through, vias = expected_geometry(preview, common_mount_review=common_mount_review)
     result = {}
     for side, layer in LAYERS.items():
         actual_tracks, actual_flashes = parse_inner(
@@ -183,7 +187,8 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
     if verify_paste:
         paste = layers["topPaste"]
         report["frontPasteGeometry"] = {
-            **paste, **audit_mixed_paste(pads["top"], by_name[paste["file"]].read_text(encoding="ascii"))}
+            **paste, **audit_mixed_paste(pads["top"], by_name[paste["file"]].read_text(encoding="ascii"),
+                                      common_mount_review=common_mount_review)}
         report["scope"] = "mixed model nominal copper, rectangular outline and zero-margin front paste geometry only"
     if verify_mask:
         report["maskGeometry"] = {}
@@ -193,6 +198,9 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
                 **item, **audit_mixed_mask(pads[side], through,
                     by_name[item["file"]].read_text(encoding="ascii"), side=tag)}
         report["scope"] = "mixed model nominal copper, rectangular outline, zero-margin front paste and tented mask geometry only"
+    if common_mount_review:
+        report["mountClass"] = ("mixed" if pads["top"] and through else
+                                "smd-only" if pads["top"] else "tht-only")
     return report
 
 
@@ -207,16 +215,20 @@ if __name__ == "__main__":
     # Preserve legacy preview-only CLI requests; explicit board envelope cannot
     # silently downgrade to an identity-only check.
     if isinstance(request, dict) and set(request) in ({"board", "preview"}, {"board", "preview", "verifyPaste"},
-                                                             {"board", "preview", "verifyPaste", "verifyMask"}):
+                                                             {"board", "preview", "verifyPaste", "verifyMask"},
+                                                             {"board", "preview", "verifyPaste", "verifyMask", "commonMountReview"}):
         if not isinstance(request["board"], dict):
             raise ValueError("Missing mixed board dimensions")
         if "verifyPaste" in request and request["verifyPaste"] is not True:
             raise ValueError("Explicit mixed paste request must be true")
         if "verifyMask" in request and request["verifyMask"] is not True:
             raise ValueError("Explicit mixed mask request must be true")
+        if "commonMountReview" in request and request["commonMountReview"] is not True:
+            raise ValueError("Explicit common mount review must be true")
         report = audit_mixed_copper(request["preview"], paths, board=request["board"],
                                     verify_paste=request.get("verifyPaste", False),
-                                    verify_mask=request.get("verifyMask", False))
+                                    verify_mask=request.get("verifyMask", False),
+                                    common_mount_review=request.get("commonMountReview", False))
     else:
         report = audit_mixed_copper(request, paths)
     print(json.dumps(report))
