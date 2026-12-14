@@ -1163,6 +1163,11 @@ $("mixed-preview").addEventListener("keydown",event=>{
 function showMixedReview(next,action="edit"){
   clearMixedTransaction();
   discardMixedAuto();cancelMixedDrag();clearMixedPadPick();
+  if(action==="reset"){
+    mixedNamedSession++;
+    mixedNamedActive=null;
+    refreshMixedNamedDirectory();
+  }
   if(action==="reset"||!mixedHistory)mixedHistory=projectHistory(null,"reset",next.document);
   else if(action==="edit"&&JSON.stringify(mixedHistory.current)!==JSON.stringify(next.document))
     mixedHistory=projectHistory(mixedHistory,"edit",next.document);
@@ -1956,7 +1961,7 @@ import {mountNativeRoutePanel} from "./native-route-panel.js";
 mountNativeRoutePanel($("four-layer-panel"),()=>{if(!project||!baseCatalog||recoveryRaw!==null)throw Error("設計を先に復元してください");return {project,catalog:baseCatalog,footprints:baseFootprints,evidence}},downloadSavedReviewText);
 
 // Named v2 directory and explicit one-way copy; editing remains in the full side-aware editor.
-import {createNativeProjectStore,nativeProjectsKey} from "./native-draft-storage.js";
+import {createNativeProjectStore,nativeProjectsKey,createMixedProjectStore,mixedProjectsKey} from "./native-draft-storage.js";
 const namedDirectoryStore=createNativeProjectStore(()=>window.localStorage,window.navigator.locks);
 function refreshNamedDirectory(){
   const list=$("named-directory"),message=$("named-directory-status");
@@ -2015,3 +2020,61 @@ $("named-new-form").onsubmit=async event=>{
   }catch(e){message.textContent="新規作成不可: "+e.message}
   finally{button.disabled=false}
 };
+
+ // Explicit named mixed snapshots share the revision-checked archive implementation.
+ // Never overwrite the ordinary autosave or the named four-layer archive.
+const mixedNamedStore=createMixedProjectStore(()=>window.localStorage,window.navigator.locks);
+let mixedNamedActive=null,mixedNamedSession=0,mixedNamedBusy=false;
+function refreshMixedNamedDirectory(){
+  const list=$("mixed-named-list"),selection=list.value;
+  list.replaceChildren();
+  try{
+    const entries=mixedNamedStore.read();
+    for(const e of entries)option(list,e.id,e.project.project.name+" / "+e.id.slice(0,8)+" / r"+e.revision);
+    if(entries.some(e=>e.id===selection))list.value=selection;
+    $("mixed-named-open").disabled=!entries.length;
+    $("mixed-named-count").textContent=entries.length+" 件";
+  }catch(e){
+    list.replaceChildren();$("mixed-named-open").disabled=true;
+    $("mixed-named-count").textContent="一覧取得不可: "+e.message;
+  }
+  $("mixed-named-update").disabled=mixedNamedBusy||!mixedNamedActive;
+  $("mixed-named-copy").disabled=mixedNamedBusy;
+  $("mixed-named-active").textContent=mixedNamedActive?
+    mixedNamedActive.id.slice(0,8)+" / r"+mixedNamedActive.revision:"保存版未選択";
+}
+async function saveMixedNamed(copy){
+  if(mixedNamedBusy)return;
+  const message=$("mixed-named-status"),session=mixedNamedSession;
+  try{
+    if(!mixedReview||!baseCatalog)throw Error("共通設計を開始してください");
+    if(!copy&&!mixedNamedActive)throw Error("保存版を先に開いてください");
+    const doc=openPersistentMixedReviewDocument(baseCatalog,mixedReview.document).document;
+    const id=copy?window.crypto.randomUUID():mixedNamedActive.id;
+    const revision=copy?null:mixedNamedActive.revision;
+    mixedNamedBusy=true;refreshMixedNamedDirectory();
+    const saved=await mixedNamedStore.save(id,revision,doc);
+    if(session===mixedNamedSession)mixedNamedActive=saved;
+    message.textContent="保存済み r"+saved.revision+"（クリック時点の設計・発注不可）";
+  }catch(e){message.textContent="保存拒否: "+e.message}
+  finally{mixedNamedBusy=false;refreshMixedNamedDirectory()}
+}
+$("mixed-named-copy").onclick=()=>saveMixedNamed(true);
+$("mixed-named-update").onclick=()=>saveMixedNamed(false);
+$("mixed-named-refresh").onclick=refreshMixedNamedDirectory;
+$("mixed-named-open").onclick=()=>{
+  const message=$("mixed-named-status");
+  try{
+    if(!baseCatalog)throw Error("カタログを先に読み込んでください");
+    const entry=mixedNamedStore.read().find(e=>e.id===$("mixed-named-list").value);
+    if(!entry)throw Error("保存版がありません。一覧を更新してください");
+    const next=openPersistentMixedReviewDocument(baseCatalog,entry.project);
+    if(mixedReview&&!confirm("現在の共通設計を置換しますか？ 未保存の変更は失われます。"))return;
+    mixedEpoch++;showMixedReview(next,"reset");
+    mixedNamedActive={id:entry.id,revision:entry.revision};
+    refreshMixedNamedDirectory();
+    message.textContent="保存版を開きました r"+entry.revision+"（独立DRC未実行）";
+  }catch(e){message.textContent="読込拒否（以前の設計を保持）: "+e.message}
+};
+window.addEventListener("storage",e=>{if(e.key===mixedProjectsKey||e.key===null)refreshMixedNamedDirectory()});
+refreshMixedNamedDirectory();

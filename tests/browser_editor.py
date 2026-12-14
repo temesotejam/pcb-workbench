@@ -281,6 +281,26 @@ def run():
             expect(tht_page.locator("#mixed-preview [data-layer=bottom]")).to_have_count(0)
             expect(tht_page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            # Save a named copy, restore it in a second tab, and reject a stale update.
+            tht_page.locator("#mixed-named-copy").click()
+            expect(tht_page.locator("#mixed-named-status")).to_contain_text("保存済み r1")
+            named_tab = tht_context.new_page()
+            named_tab.on("pageerror", lambda error: errors.append(str(error)))
+            named_tab.goto(f"http://127.0.0.1:{server.server_port}/editor.html")
+            expect(named_tab.locator("#controls")).to_be_visible()
+            named_tab.locator("#persistent-mixed-panel > summary").click()
+            named_tab.locator("#mixed-named-open").click()
+            expect(named_tab.locator("#mixed-named-status")).to_contain_text("保存版を開きました r1")
+            expect(named_tab.locator("#mixed-preview [data-pad]")).to_have_count(6)
+            expect(named_tab.locator("#mixed-status")).to_contain_text("未配線リンク 1")
+            named_tab.locator("#mixed-name").fill("Named winner")
+            named_tab.locator("#mixed-settings").click()
+            named_tab.locator("#mixed-named-update").click()
+            expect(named_tab.locator("#mixed-named-status")).to_contain_text("保存済み r2")
+            tht_page.locator("#mixed-named-update").click()
+            expect(tht_page.locator("#mixed-named-status")).to_contain_text("another tab")
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            named_tab.close()
             # Add, relocate and remove a component in the same persistent document.
             tht_page.locator("#mixed-part").select_option("C158012")
             tht_page.locator("#mixed-place-x").fill("0")
