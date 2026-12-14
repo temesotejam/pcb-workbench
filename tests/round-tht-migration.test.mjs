@@ -593,3 +593,44 @@ test("mixed workspace reserves new independent references directly and preserves
    assert.equal(JSON.stringify(blank),before);
  }
 });
+
+test("mixed unused reference lifecycle preserves placed geometry and supports atomic replacement",()=>{
+ const bufferReference=JSON.parse(readFileSync(new URL("../site/reference-c23654.json",import.meta.url),"utf8"));
+ const add=(...references)=>({type:"add-independent-references",references});
+ const remove=(...ids)=>({type:"remove-unused-independent-references",ids});
+ for(const code of ["C158012","C144395"]){
+   const blank=createBlankMixedReviewDocument(realCatalog,"Prune "+code,40,30);
+   const edit=(v,e)=>editPersistentMixedReviewDocument(realCatalog,v.document,e);
+   const frozen=edit(blank,add(mosReference,bufferReference));
+   assert.deepEqual(edit(frozen,remove(mosReference.lcsc,bufferReference.lcsc)),blank);
+   let next=edit(frozen,{type:"add-component",lcsc:mosReference.lcsc,x:7,y:0,rotation:0});
+   assert.throws(()=>edit(next,remove(mosReference.lcsc)));
+   next=edit(next,{type:"add-component",lcsc:code,x:-7,y:0,rotation:0});
+   next=edit(next,{type:"connect-pins",from:pin("J1","1"),to:pin("Q1","2"),waypoints:[]});
+   const routed=edit(next,{type:"add-route",from:pin("J1","1"),to:pin("Q1","2"),layer:"top",width:.25});
+   const before=JSON.stringify(routed);
+   for(const bad of [remove(),remove("C999999999999"),remove(bufferReference.lcsc,bufferReference.lcsc),remove(bufferReference.lcsc,mosReference.lcsc),{...remove(bufferReference.lcsc),extra:true}]){
+     assert.throws(()=>edit(routed,bad));
+     assert.equal(JSON.stringify(routed),before);
+   }
+   const pruned=edit(routed,remove(bufferReference.lcsc));
+   assert.deepEqual(pruned.document.project,routed.document.project);
+   assert.deepEqual(pruned.report,routed.report);
+   assert.equal(pruned.document.evidence.length,1);
+   assert.throws(()=>edit(pruned,{type:"add-component",lcsc:bufferReference.lcsc,x:0,y:8,rotation:0}));
+   assert.deepEqual(openPersistentMixedReviewDocument(realCatalog,clone(pruned.document)),pruned);
+   let history=projectHistory(null,"reset",routed.document);
+   history=projectHistory(history,"edit",pruned.document);
+   history=projectHistory(history,"undo");
+   assert.deepEqual(history.current,routed.document);
+   history=projectHistory(history,"redo");
+   assert.deepEqual(history.current,pruned.document);
+   const replacement={...bufferReference,datum:bufferReference.datum+"; explicit replacement review"};
+   const apply=edits=>applyPersistentMixedReviewTransaction(realCatalog,routed.document,{version:1,baseDocument:routed.document,edits});
+   const replaced=apply([remove(bufferReference.lcsc),add(replacement)]);
+   assert.deepEqual(replaced.report,routed.report);
+   assert.deepEqual(replaced.document.evidence[1].preview.independentReference,replacement);
+   assert.throws(()=>apply([remove(bufferReference.lcsc),add({...replacement,manufacturerPart:"wrong"})]));
+   assert.equal(JSON.stringify(routed),before);
+ }
+});
