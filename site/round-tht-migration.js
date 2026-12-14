@@ -4,7 +4,7 @@
 import {validateProject,designPartSpec,applyEdit,createProject} from "./project-model.js";
 import {buildRoundThtReviewBoard,mixedReviewWaypoint} from "./round-tht-board.js";
 import {registeredRoundThtReference,ordinaryDisplayFootprint} from "./registered-round-tht.js";
-import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview,resolveWorkspace,workspaceDocument,workspaceEditingFootprints,enableUnusedIndependentRegisteredDraftBatch} from "./draft-workspace.js";
+import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview,resolveWorkspace,workspaceDocument,workspaceEditingFootprints,enableUnusedIndependentRegisteredDraftBatch,pruneUnusedRegisteredDrafts} from "./draft-workspace.js";
 import {createIndependentFootprintCandidate} from "./independent-footprint.js";
 import {addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "./round-tht-edit.js";
 
@@ -234,6 +234,11 @@ export function editPersistentMixedReviewDocument(base,document,edit){
   if(edit?.type==="add-independent-references"){
     if(!exact(edit,"references,type"))fail("explicit independent reference batch required");
     doc.evidence=enableUnusedIndependentRegisteredDraftBatch(base,doc.project,doc.evidence,edit.references);
+  }else if(edit?.type==="remove-unused-independent-references"){
+    if(!exact(edit,"ids,type"))fail("explicit unused reference IDs required");
+    // Reuse the existing workspace evidence lifecycle; placed parts, even
+    // disconnected ones, retain their exact frozen geometry.
+    doc.evidence=pruneUnusedRegisteredDrafts(doc.project,doc.evidence,edit.ids);
   }else if(edit?.type==="board-settings"){
     if(!exact(edit,"height,name,type,width"))fail("explicit name and board dimensions required");
     const project=doc.project;
