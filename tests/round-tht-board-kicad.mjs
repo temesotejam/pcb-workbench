@@ -11,6 +11,31 @@ import {buildRoundThtReviewBoard} from "../scripts/round-tht-review-board.mjs";
 import {parseKicadBoard} from "../scripts/imported-kicad-outlines.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {migrateRoundThtProject} from "../site/round-tht-migration.js";
+import {tryMixedForestEdges} from "../scripts/mixed-route-plan.js";
+// Bounded alternate-edge search: actual production helper, no solver dependency.
+{
+  const edges=[{id:"far",distance:9},{id:"near",distance:1},{id:"tie",distance:1},{id:"mid",distance:4},{id:"last",distance:10}];
+  const frozen=JSON.stringify(edges),attempts=[];
+  let clock=0;
+  const result=tryMixedForestEdges(edges,(e,limit)=>{
+    attempts.push([e.id,limit]);clock=limit;
+    if(e.id==="near")throw Error("Obstacle router: solver budget exhausted");
+    return e.id;
+  },100,()=>clock);
+  assert.equal(result,"tie");
+  assert.deepEqual(attempts,[["near",50],["tie",66]]);
+  assert.equal(JSON.stringify(edges),frozen);
+  let failures=0;
+  assert.throws(()=>tryMixedForestEdges(edges,()=>{failures++;throw Error("Obstacle router: copper clearance")},100,()=>0),/copper clearance/);
+  assert.equal(failures,4);
+  failures=0;
+  assert.throws(()=>tryMixedForestEdges(edges,()=>{failures++;throw Error("malformed route")},100,()=>0),/malformed route/);
+  assert.equal(failures,1);
+  assert.throws(()=>tryMixedForestEdges(edges,()=>{throw Error("must not run")},100,()=>100),/budget exhausted/);
+  assert.equal(tryMixedForestEdges([edges[0]],(e,limit)=>limit,100,()=>0),100);
+  console.log("Mixed alternate-edge bounded retry regressions passed");
+}
+
 const ref={format:"pcbwb-round-tht-reference",version:1,units:"mm",manufacturerPart:"SYNTHETIC",
   package:"2pin",source:"https://example.invalid/drawing",drawing:"Synthetic only",datum:"top view +Y up",
   pads:[{pin:"1",x:0,y:-1.27,diameter:1.8,drill:1},{pin:"2",x:0,y:1.27,diameter:1.8,drill:.8}]};
@@ -250,6 +275,33 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
             {encoding:"utf8",timeout:180000,maxBuffer:4*1024*1024}));
           assert.equal(m.drc.errors,0);assert.equal(m.drc.unconnected,0);assert.equal(m.orderReady,false);
           console.log(JSON.stringify({mixedAutoShared:label,routes:doc.project.routes.length,drc:m.drc,orderReady:false}));
+        }
+        // A top-layer wall reaches both edge-clearance corridors. The
+        // signal must use bottom copper and plated vias, not cross the wall.
+        for(const multi of [false,true]){
+          const crossed=clone(input);
+          for(const [ref,y] of [["R2",-9.8],["R3",9.8]])
+            crossed.project.components.push(ordinary(ref,passive.lcsc,1,y));
+          crossed.project.nets.push({name:"WALL",pins:[pin("R2","1"),pin("R3","1")]});
+          if(multi){
+            crossed.project.components.push(ordinary("R4",passive.lcsc,8,4));
+            crossed.project.nets[0].pins.push(pin("R4","1"));
+          }
+          const manual=editPersistentMixedReviewDocument(catalog,crossed,{type:"add-route",
+            from:pin("R2","1"),to:pin("R3","1"),layer:"top",width:.3,waypoints:[]}).document;
+          const result=runAuto(manual);
+          assert.deepEqual(result.project.routes.slice(0,1),manual.project.routes);
+          const review=openPersistentMixedReviewDocument(catalog,result).report;
+          assert.equal(review.preview.ratlines.length,0);
+          assert.ok(review.expectedVias.length>=2);
+          assert.ok(review.preview.segments.some(s=>s.layer==="bottom"));
+          const label=multi?"forced-via-multi":"forced-via-pair";
+          const file=join(autoDir,label+".json");writeFileSync(file,JSON.stringify(result));
+          const m=JSON.parse(execFileSync("node",[exporter,file,join(autoDir,label+"-fab"),"--parts-review"],
+            {encoding:"utf8",timeout:180000,maxBuffer:4*1024*1024}));
+          assert.equal(m.drc.errors,0);assert.equal(m.drc.unconnected,0);
+          assert.equal(m.drill.platedViaHoles,review.expectedVias.length);assert.equal(m.orderReady,false);
+          console.log(JSON.stringify({mixedAutoForcedVia:label,vias:m.drill.platedViaHoles,drc:m.drc,orderReady:false}));
         }
         // Distinct two-net board: pin rows parallel and same order. Check
         // both complete automatic routing and retaining a pre-existing route.
