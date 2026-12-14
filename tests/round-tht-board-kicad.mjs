@@ -183,7 +183,14 @@ for(const [code,points,count,boardSize] of [["C158012",[0],2,{width:30,height:25
   assert.equal(initial.report.preview.ratlines.length,1);
   const edited=editPersistentMixedReviewDocument(catalog,initial.document,{type:"add-route",from:pin("J1","1"),to:pin("R1","1"),layer:points.length?"bottom":"top",width:.3,
     waypoints:points.map(x=>({x,y:0,via:{diameter:.8,drill:.4}}))});
-  const {document:saved,report}=openPersistentMixedReviewDocument(catalog,JSON.parse(JSON.stringify(edited.document)));
+  // Exercise the evidence lifecycle before the exact document is handed to
+  // the same independent KiCad/hosted manufacturing checks below.
+  const unusedReference=JSON.parse(readFileSync(new URL("../site/reference-c65189.json",import.meta.url),"utf8"));
+  const extended=editPersistentMixedReviewDocument(catalog,edited.document,{type:"add-independent-references",references:[unusedReference]});
+  assert.deepEqual(extended.report,edited.report);
+  const cleaned=editPersistentMixedReviewDocument(catalog,extended.document,{type:"remove-unused-independent-references",ids:[unusedReference.lcsc]});
+  assert.deepEqual(cleaned,edited);
+  const {document:saved,report}=openPersistentMixedReviewDocument(catalog,JSON.parse(JSON.stringify(cleaned.document)));
   assert.equal(report.expectedDrills.length,count);
   assert.equal((report.expectedVias??[]).length,points.length);
   assert.deepEqual((report.expectedVias??[]).map(v=>v.x),points);
