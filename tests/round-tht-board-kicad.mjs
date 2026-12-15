@@ -801,6 +801,77 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert.equal(assemblyAudit.reviewPartsCount,2);
     assert.equal(assemblyAudit.boardSha256,combined.boardSha256);
     assert.equal(assemblyAudit.orderReady,false);
+    // Fresh real KiCad HTTP common export for every supported hole class.
+    const hostedCommon=JSON.parse(execFileSync("python3",["-c",`
+import hashlib, io, json, pathlib, sys, threading, urllib.request, urllib.error, zipfile
+from http.server import HTTPServer
+from scripts.manufacturing_server import make_handler, COMMON_API, COMMON_FILENAME, common_review_delivery, Rejected
+source = pathlib.Path(sys.argv[1]).read_bytes()
+archive_path = pathlib.Path(sys.argv[2])
+assert common_review_delivery(archive_path, source) == archive_path.read_bytes()
+with zipfile.ZipFile(archive_path) as z:
+    files = {name: z.read(name) for name in z.namelist()}
+def reject(changed, submitted=source):
+    bad = archive_path.with_name("bad-delivery.zip")
+    with zipfile.ZipFile(bad, "w") as z:
+        for name, data in changed.items():
+            z.writestr(name, data)
+    try:
+        common_review_delivery(bad, submitted)
+    except Rejected:
+        return
+    raise AssertionError("accepted invalid common archive")
+reject(dict(files, **{"design.json": b"{}"}))
+reject(dict(files, **{"unexpected.txt": b"extra"}))
+reject({k:v for k,v in files.items() if k != "drc.json"})
+for field, value in (("orderReady", True), ("independentDrcExecuted", False), ("documentSha256", "0"*64)):
+    m = json.loads(files["review-manifest.json"])
+    m[field] = value
+    reject(dict(files, **{"review-manifest.json": json.dumps(m).encode()}))
+changed_source = json.loads(source)
+changed_source["project"]["components"][0]["pcb"]["x"] += 1
+reject(files, json.dumps(changed_source).encode())
+with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Path("."))) as server:
+    origin = "http://127.0.0.1:" + str(server.server_port)
+    server.RequestHandlerClass = make_handler(origin, pathlib.Path("."))
+    worker = threading.Thread(target=server.serve_forever)
+    worker.start()
+    try:
+        with urllib.request.urlopen(origin + COMMON_API, timeout=10) as reply:
+            assert json.load(reply)["manifestFiles"] == 14
+        with urllib.request.urlopen(urllib.request.Request(origin + COMMON_API, method="HEAD"), timeout=10) as reply:
+            assert reply.read() == b""
+        request = urllib.request.Request(origin + COMMON_API, source,
+                   {"Origin": origin, "Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=160) as reply:
+            data = reply.read()
+            assert reply.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(source).hexdigest()
+            assert reply.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(data).hexdigest()
+            assert COMMON_FILENAME in reply.headers["Content-Disposition"]
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            m = json.loads(z.read("review-manifest.json"))
+            assert json.loads(z.read("design.json")) == json.loads(source)
+            assert len(z.namelist()) == 15 and z.testzip() is None
+            assert m["assemblyReview"]["orderReady"] is False
+        for body, sender, status in ((source, "https://other.test", 403), (b"{}", origin, 422)):
+            try:
+                urllib.request.urlopen(urllib.request.Request(origin + COMMON_API, body,
+                    {"Origin": sender, "Content-Type": "application/json"}), timeout=10)
+            except urllib.error.HTTPError as exc:
+                assert exc.code == status
+            else:
+                raise AssertionError("accepted invalid HTTP request")
+        print(json.dumps(m))
+    finally:
+        server.shutdown()
+        worker.join()
+`,input,assemblyZip],{encoding:"utf8",maxBuffer:4*1024*1024}));
+    assert.equal(hostedCommon.documentSha256,assembly.documentSha256);
+    assert.equal(hostedCommon.boardSha256,assembly.boardSha256);
+    assert.equal(hostedCommon.drill.holeClass,holeClass);
+    assert.equal(hostedCommon.assemblyReview.count,2);
+    assert.equal(hostedCommon.orderReady,false);
+    console.log(JSON.stringify({commonHostedReview:holeClass,files:15,anchorParity:true,orderReady:false}));
     const zipAudit=JSON.parse(execFileSync("python3",["-c",`import sys, zipfile, hashlib, json
 with zipfile.ZipFile(sys.argv[1]) as z:
  names = z.namelist()
