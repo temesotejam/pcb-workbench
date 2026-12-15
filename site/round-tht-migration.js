@@ -1,7 +1,7 @@
 // Explicit one-way copy from the ordinary logical/placement model.
 // No catalog registration, physical approval or source mutation.
 // Version 2 admits only existing planar routes with exact supplied source pad geometry.
-import {validateProject,designPartSpec,applyEdit,createProject} from "./project-model.js";
+import {validateProject,designPartSpec,applyEdit,createProject,exportLogicalNetlist,importLogicalNetlist} from "./project-model.js";
 import {buildRoundThtReviewBoard,mixedReviewWaypoint} from "./round-tht-board.js";
 import {registeredRoundThtReference,ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview,resolveWorkspace,workspaceDocument,workspaceEditingFootprints,enableUnusedIndependentRegisteredDraftBatch,pruneUnusedRegisteredDrafts} from "./draft-workspace.js";
@@ -228,6 +228,20 @@ export function startPersistentMixedReviewDocument(base,project,catalog,footprin
   const next=createPersistentMixedReviewProject(project,catalog,footprints,evidence);
   return openPersistentMixedReviewDocument(base,{format:"pcbwb-persistent-mixed-review",version:1,project:next,evidence});
 }
+// Portable logical interchange never includes placement, copper or approval.
+export function exportPersistentMixedLogicalNetlist(base,document){
+  const {document:doc}=openPersistentMixedReviewDocument(base,document);
+  return exportLogicalNetlist({...doc.project,schemaVersion:1,routes:[]},base);
+}
+
+// Rebuild only logical membership and provisional grid placement. The existing
+// catalog and frozen independent references remain the admission authority.
+export function importPersistentMixedLogicalNetlist(base,netlist,evidence=[]){
+  const project=importLogicalNetlist(netlist,base);
+  return openPersistentMixedReviewDocument(base,{format:"pcbwb-persistent-mixed-review",
+    version:1,project:{...project,schemaVersion:3,routes:[]},evidence});
+}
+
 export function editPersistentMixedReviewDocument(base,document,edit){
   const {document:doc}=openPersistentMixedReviewDocument(base,document);
   const active=resolveWorkspace(base,workspaceDocument({...doc.project,schemaVersion:1,routes:[]},doc.evidence),null);
