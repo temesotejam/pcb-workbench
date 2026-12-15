@@ -22,6 +22,9 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 API = "/api/manufacture"
 MIXED_API = "/api/mixed-review-fabrication"
+COMMON_API = "/api/common-review-fabrication"
+COMMON_FILENAME = "PCBWB-COMMON-REVIEW-DO-NOT-ORDER.zip"
+COMMON_INFO = b'{"service":"pcbwb-common-review-fabrication-v1","orderReady":false,"independentDrc":true,"gerberLayers":6,"partsReview":true,"assemblyVerified":false,"manifestFiles":14}'
 MIXED_ROUTE_API = "/api/mixed-review-route"
 MIXED_ROUTE_INFO = b'{"service":"pcbwb-mixed-review-route-v1","orderReady":false,"independentDrc":false,"copperLayers":2,"candidateOnly":true}'
 MIXED_PARTS_API = "/api/mixed-review-parts"
@@ -1698,6 +1701,106 @@ def mixed_review_fabrication(source, *, parts_review=False):
         return mixed_review_bundle(output, source, parts_review=parts_review)
 
 
+def common_review_delivery(output, source):
+    """Validate the fresh CLI archive against the exact submitted design before delivery."""
+    try:
+        if output.is_symlink() or not output.is_file() or not 0 < output.stat().st_size <= MAX_RESULT:
+            raise ValueError()
+        body = output.read_bytes()
+        with zipfile.ZipFile(io.BytesIO(body)) as archive:
+            entries = archive.infolist()
+            names = [entry.filename for entry in entries]
+            if (len(names) != 15 or len(set(names)) != 15
+                    or any(e.is_dir() or not 0 < e.file_size <= MAX_RESULT for e in entries)
+                    or sum(e.file_size for e in entries) > MAX_RESULT
+                    or "review-manifest.json" not in names):
+                raise ValueError()
+            manifest = json.loads(archive.read("review-manifest.json"))
+            fixed = {"design.json", "reference.kicad_pcb", "reference.kicad_dru", "drc.json"} | MIXED_PARTS_FILES
+            files = manifest["files"]
+            plots = set(files) - fixed
+            if (manifest["format"] != "pcbwb-common-fabrication-review"
+                    or type(manifest["version"]) is not int or manifest["version"] != 1
+                    or manifest["status"] != "review-only"
+                    or manifest["independentDrcExecuted"] is not True
+                    or any(manifest[k] is not False for k in ("orderReady", "manufacturingQualified"))
+                    or not isinstance(files, dict) or not fixed <= set(files) or len(plots) != 7
+                    or any(not re.fullmatch(r"plots/reference[A-Za-z0-9_.-]*", n) for n in plots)
+                    or set(names) != set(files) | {"review-manifest.json"}):
+                raise ValueError()
+            payload = {}
+            for name, record in files.items():
+                data = archive.read(name)
+                if (type(record["bytes"]) is not int or record["bytes"] != len(data)
+                        or record["sha256"] != hashlib.sha256(data).hexdigest()):
+                    raise ValueError()
+                payload[name] = data
+            if archive.testzip() is not None:
+                raise ValueError()
+        if (json.loads(payload["design.json"]) != mixed_review_input(source)
+                or manifest["documentSha256"] != files["design.json"]["sha256"]
+                or manifest["boardSha256"] != files["reference.kicad_pcb"]["sha256"]):
+            raise ValueError()
+        drc, report = manifest["drc"], json.loads(payload["drc.json"])
+        if (drc["sha256"] != files["drc.json"]["sha256"]
+                or drc["rulesSha256"] != files["reference.kicad_dru"]["sha256"]
+                or type(drc["errors"]) is not int or drc["errors"] != 0
+                or type(drc["unconnected"]) is not int or drc["unconnected"] != 0
+                or report["unconnected_items"] != [] or not isinstance(report["violations"], list)
+                or type(drc["findings"]) is not int or drc["findings"] != len(report["violations"])
+                or any(v["severity"] != "warning" for v in report["violations"])):
+            raise ValueError()
+        drill, gerber = manifest["drill"], manifest["gerber"]
+        tht, vias = drill["platedComponentHoles"], drill["platedViaHoles"]
+        if type(tht) is not int or type(vias) is not int or min(tht, vias) < 0:
+            raise ValueError()
+        hole_class = ("mixed" if vias else "component-only") if tht else ("via-only" if vias else "drill-free")
+        if (drill["holeClass"] != hole_class or drill["file"] != "reference.drl"
+                or drill["orderReady"] is not False or drill["platingQualified"] is not False
+                or gerber["orderReady"] is not False or gerber["outlineGeometryVerified"] is not True
+                or set(gerber["layers"]) != {"F.Cu", "B.Cu"}
+                or set(gerber["maskGeometry"]) != {"F.Mask", "B.Mask"}):
+            raise ValueError()
+        smd = gerber["frontPasteGeometry"]["padFlashes"]
+        if (type(smd) is not int or smd < 0 or smd + tht == 0
+                or gerber["mountClass"] != (("mixed" if smd else "tht-only") if tht else "smd-only")
+                or gerber["frontPasteGeometry"]["stencilQualified"] is not False
+                or gerber["frontPasteGeometry"]["orderReady"] is not False):
+            raise ValueError()
+        for copper, mask, count in (("F.Cu", "F.Mask", smd), ("B.Cu", "B.Mask", 0)):
+            c, m = gerber["layers"][copper], gerber["maskGeometry"][mask]
+            if (c["smdPadFlashes"] != count or c["platedPadFlashes"] != tht or c["viaFlashes"] != vias
+                    or m["smdPadOpenings"] != count or m["platedPadOpenings"] != tht or m["viaOpenings"] != 0
+                    or m["maskQualified"] is not False or m["orderReady"] is not False):
+                raise ValueError()
+        audits = [drill, gerber["outlineIdentity"], gerber["frontPasteGeometry"],
+                  *gerber["layers"].values(), *gerber["maskGeometry"].values()]
+        identities = ["plots/" + a["file"] for a in audits]
+        if (len(set(identities)) != 7 or set(identities) != plots
+                or any(a["sha256"] != files[n]["sha256"] for a, n in zip(audits, identities))):
+            raise ValueError()
+        validate_mixed_parts_delivery(manifest, payload)
+        return body
+    except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError,
+            OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+        raise Rejected("Invalid common review ZIP or snapshot binding") from exc
+
+
+def common_review_fabrication(source):
+    mixed_review_input(source)
+    with tempfile.TemporaryDirectory(prefix="pcbwb-common-hosted-") as directory:
+        work = Path(directory)
+        input_path, output = work / "submitted.json", work / "review.zip"
+        input_path.write_bytes(source)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+        env["QT_QPA_PLATFORM"] = "offscreen"
+        command = ["node", str(ROOT / "scripts/common-drill-review.mjs"), str(input_path),
+                   "--gerbers", "--drc", "--parts-review", "--zip", str(output)]
+        if run_stage(command, work, env):
+            raise Rejected("Common review fabrication failed (unsupported, unrouted or invalid geometry)")
+        return common_review_delivery(output, source)
+
+
 def hosted_password(origin, port, password):
     """Fail closed for external origins; TLS terminates at a trusted proxy."""
     if password is not None and (len(password) < 32 or len(password) > 256
@@ -1722,7 +1825,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  independent_silk_runner=independent_review_silkscreen,
                  independent_correction_runner=independent_assembly_correction,
                  mixed_runner=mixed_review_fabrication, mixed_parts_runner=mixed_parts_review_fabrication,
-                 mixed_route_runner=mixed_review_route):
+                 mixed_route_runner=mixed_review_route, common_runner=common_review_fabrication):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -1778,6 +1881,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return
             if self.path == API:
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
+            if self.path == COMMON_API:
+                return self.reply(200, COMMON_INFO)
             if self.path == MIXED_API:
                 return self.reply(200, MIXED_INFO)
             if self.path == MIXED_ROUTE_API:
@@ -1825,6 +1930,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return
             if self.path == API:
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
+            if self.path == COMMON_API:
+                return self.reply(200, COMMON_INFO)
             if self.path == MIXED_API:
                 return self.reply(200, MIXED_INFO)
             if self.path == MIXED_ROUTE_API:
@@ -1870,7 +1977,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
+            if self.path not in (API, COMMON_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -1889,7 +1996,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
+                    result = {API: runner, COMMON_API: common_runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
@@ -1898,6 +2005,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
             if self.path in (MIXED_ROUTE_API, REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
                 return self.reply(200, result)
+            if self.path == COMMON_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_FILENAME)
             if self.path == MIXED_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=MIXED_FILENAME)
             if self.path == MIXED_PARTS_API:
