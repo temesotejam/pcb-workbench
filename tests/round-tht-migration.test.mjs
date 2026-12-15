@@ -747,3 +747,42 @@ test("common local admission rejects conflicting identity, unsafe flags, duplica
   assert.deepEqual(removed,blank);
   assert.equal(blank.document.evidence.length,0);
 });
+
+import {exportPersistentMixedLogicalBundle,importPersistentMixedLogicalBundle} from "../site/round-tht-migration.js";
+test("portable local logical bundle explicitly re-admits used evidence, for SMD and mixed designs",()=>{
+  for(const mixed of [false,true]){
+    const blank=createBlankMixedReviewDocument(localBase,"Local portable",40,30);
+    const edits=[localAdd,
+      {type:"add-component",lcsc:localCandidate.lcsc,x:-7,y:0,rotation:0},
+      {type:"add-component",lcsc:mixed?"C158012":localCandidate.lcsc,x:7,y:0,rotation:0},
+      {type:"connect-pins",from:pin("U1","5"),to:pin(mixed?"J1":"U2","1"),waypoints:[]},
+      {type:"add-route",from:pin("U1","5"),to:pin(mixed?"J1":"U2","1"),layer:"top",width:.25}];
+    const state=applyPersistentMixedReviewTransaction(localBase,blank.document,
+      {version:1,baseDocument:blank.document,edits},localOptions);
+    const before=JSON.stringify([localBase,state]);
+    assert.throws(()=>exportPersistentMixedLogicalBundle(localBase,state.document));
+    const bundle=exportPersistentMixedLogicalBundle(localBase,state.document,localOptions);
+    assert.equal(bundle.evidence.length,1);
+    assert.equal(bundle.orderReady,false);
+    assert.throws(()=>importPersistentMixedLogicalBundle(localBase,bundle));
+    const next=importPersistentMixedLogicalBundle(localBase,clone(bundle),localOptions);
+    assert.deepEqual(next.document.project.routes,[]);
+    assert.equal(next.document.project.components.length,2);
+    assert.equal(next.report.preview.pads.length,mixed?10:16);
+    assert.equal(next.report.orderReady,false);
+    assert.deepEqual(exportPersistentMixedLogicalBundle(localBase,next.document,localOptions),bundle);
+    const altered=clone(bundle);
+    altered.evidence[0].preview.previewPads[0].x+=.1;
+    const wrongIdentity=clone(bundle);
+    wrongIdentity.netlist.components.find(c=>c.lcsc===localCandidate.lcsc).manufacturerPart="WRONG";
+    for(const bad of [altered,wrongIdentity,{...bundle,orderReady:true},{...bundle,evidence:[]},
+        {...bundle,evidence:[...bundle.evidence,...bundle.evidence]}])
+      assert.throws(()=>importPersistentMixedLogicalBundle(localBase,bad,localOptions));
+    assert.equal(JSON.stringify([localBase,state]),before);
+  }
+  const empty=createBlankMixedReviewDocument(localBase,"Unused local",40,30);
+  const unused=editPersistentMixedReviewDocument(localBase,empty.document,localAdd,localOptions);
+  const portable=exportPersistentMixedLogicalBundle(localBase,unused.document,localOptions);
+  assert.deepEqual(portable.evidence,[]);
+  assert.throws(()=>importPersistentMixedLogicalBundle(localBase,{...portable,evidence:unused.document.evidence},localOptions));
+});
