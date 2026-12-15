@@ -70,7 +70,7 @@ export function commonReviewPlotInventory(drill,gerber,entries){
     ...Object.values(gerber?.layers??{}),...Object.values(gerber?.maskGeometry??{})];
   const names=plots.map(p=>p?.file);
   if(plots.length!==7||new Set(names).size!==7||
-     plots.some(p=>typeof p?.file!=="string"||!/^reference[\\w.-]*$/.test(p.file)||
+     plots.some(p=>typeof p?.file!=="string"||!/^reference[A-Za-z0-9_.-]*$/.test(p.file)||
        typeof p.sha256!=="string"||!/^[0-9a-f]{64}$/.test(p.sha256))||
      !Array.isArray(entries)||names.some(n=>!entries.includes(n))||
      entries.some(n=>!names.includes(n)&&n!=="reference-job.gbrjob"))
