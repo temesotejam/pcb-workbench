@@ -369,6 +369,45 @@ def run():
             reference_doc = json.loads(Path(with_reference.value.path()).read_text(encoding="utf8"))
             assert reference_doc["project"]["routes"] == created_doc["project"]["routes"]
             assert reference_doc["evidence"][0]["candidate"]["lcsc"] == "C65189"
+            # A logical bundle carries used frozen evidence across workspaces.
+            with tht_page.expect_download() as portable_download:
+                tht_page.locator("#mixed-logical-bundle").click()
+            portable_path = Path(portable_download.value.path())
+            portable = json.loads(portable_path.read_text(encoding="utf8"))
+            assert portable_download.value.suggested_filename == "DO_NOT_ORDER-common-logical-bundle.json"
+            assert portable["orderReady"] is False
+            assert portable["evidence"] == reference_doc["evidence"]
+            assert "routes" not in portable["netlist"]
+            # Restore the earlier THT-only document (no independent SMD evidence).
+            tht_page.locator("#mixed-load").set_input_files(created_path)
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(6)
+            for invalid_bundle in [
+                {**portable, "orderReady": True},
+                {**portable, "evidence": []},
+                {**portable, "evidence": portable["evidence"] * 2},
+            ]:
+                tht_page.locator("#mixed-load").set_input_files({
+                    "name": "invalid-bundle.json", "mimeType": "application/json",
+                    "buffer": json.dumps(invalid_bundle).encode("utf8")})
+                expect(tht_page.locator("#mixed-status")).to_contain_text("読込拒否")
+                with tht_page.expect_download() as still_tht:
+                    tht_page.locator("#mixed-save").click()
+                assert json.loads(Path(still_tht.value.path()).read_text(encoding="utf8")) == created_doc
+            tht_page.once("dialog", lambda dialog: dialog.accept())
+            tht_page.locator("#mixed-load").set_input_files(portable_path)
+            expect(tht_page.locator("#mixed-status")).to_contain_text("参考形状付き論理読込")
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(9)
+            with tht_page.expect_download() as portable_rebuilt:
+                tht_page.locator("#mixed-save").click()
+            portable_doc = json.loads(Path(portable_rebuilt.value.path()).read_text(encoding="utf8"))
+            assert portable_doc["evidence"] == portable["evidence"]
+            assert portable_doc["project"]["routes"] == []
+            with tht_page.expect_download() as portable_roundtrip:
+                tht_page.locator("#mixed-logical-bundle").click()
+            assert json.loads(Path(portable_roundtrip.value.path()).read_text(encoding="utf8")) == portable
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            tht_page.locator("#mixed-load").set_input_files(Path(with_reference.value.path()))
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(9)
             # Mixed netlist import must retain explicitly frozen evidence,
             # never manufacture new reference geometry from the netlist.
             with tht_page.expect_download() as mixed_logical:
