@@ -1009,12 +1009,12 @@ $("round-tht-board-export").onclick=()=>{
 // Explicit isolated schema-3 review state: never pass this document to legacy
 // autosave, route, manufacturing or schematic consumers.
 let mixedReview=null,mixedEpoch=0,mixedPadStart=null,mixedRoutePoints=[],mixedDrag=null;
-const mixedEditorOptions={localImporter:mixedLocalImporter};
+const mixedEditorOptions={localImporter:mixedLocalImporter,allowZones:true};
 let mixedEditorCatalog=null;
 const mixedHasLocal=doc=>doc?.evidence?.some(e=>e.registeredDraft!==true)===true;
 function mixedResolvedCatalog(doc){
   if(!mixedHasLocal(doc))return baseCatalog;
-  return resolveWorkspace(baseCatalog,workspaceDocument({...doc.project,schemaVersion:1,routes:[]},doc.evidence),mixedLocalImporter,false,{allowIndependentLocal:true}).catalog;
+  return resolveWorkspace(baseCatalog,workspaceDocument({...doc.project,schemaVersion:1,routes:[],zones:[]},doc.evidence),mixedLocalImporter,false,{allowIndependentLocal:true}).catalog;
 }
 let mixedAutoCandidate=null,mixedAutoBusy=false,mixedHistory=null;
 const mixedStatus=message=>{$("mixed-status").textContent=message;};
@@ -1290,6 +1290,9 @@ function showMixedReview(next,action="edit"){
   mixedPlacementFields();
   renderMixedSchematic(doc.project,mixedEditorCatalog);
   mixedSelect("mixed-route",doc.project.routes.map(r=>[r.id,r.id+" ["+r.net+"] "+r.layer]));
+  mixedSelect("mixed-zone-net",doc.project.nets.map(n=>[n.name,n.name]));
+  mixedSelect("mixed-zone-id",(doc.project.zones??[]).map(z=>[z.id,z.id+" / "+z.net+" / "+z.layer]));
+  $("mixed-zone-count").textContent=(doc.project.zones?.length??0)+" / 16 未充填ゾーン";
   const view=$("mixed-preview");view.replaceChildren();
   view.setAttribute("viewBox",[-w/2-1,-h/2-1,w+2,h+2].join(" "));
   const draw=(tag,attrs,label)=>{
@@ -1298,6 +1301,10 @@ function showMixedReview(next,action="edit"){
     if(label!==undefined)e.textContent=label;view.append(e);
   };
   draw("rect",{x:-w/2,y:-h/2,width:w,height:h,fill:"#254b3b","data-mixed-board":"true"});
+  for(const z of doc.project.zones??[]){
+    const b=z.bounds;
+    draw("rect",{x:b.xMin,y:-b.yMax,width:b.xMax-b.xMin,height:b.yMax-b.yMin,fill:"none",stroke:z.layer==="top"?"#f19a54":"#72a8ef","stroke-width":.18,"stroke-dasharray":".6 .3","pointer-events":"none","data-mixed-zone":z.id});
+  }
   for(const s of report.preview.segments)
     draw("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:s.layer==="top"?"#f19a54":"#72a8ef","stroke-width":s.width,"stroke-linecap":"round","data-layer":s.layer,"pointer-events":"none"});
   for(const v of report.preview.vias??[]){
@@ -1497,6 +1504,22 @@ $("mixed-add").onclick=()=>mixedEdit(()=>({type:"add-route",from:JSON.parse($("m
 $("mixed-remove").onclick=()=>mixedEdit(()=>({type:"remove-route",id:$("mixed-route").value}));
 $("mixed-waypoint").onclick=()=>mixedEdit(()=>({type:"append-waypoint",id:$("mixed-route").value,point:{x:mixedNumber("mixed-x"),y:mixedNumber("mixed-y")}}));
 $("mixed-pop").onclick=()=>mixedEdit(()=>({type:"remove-last-waypoint",id:$("mixed-route").value}));
+function mixedZoneEdit(type){
+  mixedEdit(()=>{
+    if(type==="remove-zone")return {type,id:$("mixed-zone-id").value};
+    const bounds=Object.fromEntries(["xMin","yMin","xMax","yMax"].map(k=>[k,mixedNumber("mixed-zone-"+k)]));
+    return {type,...(type==="update-zone"?{id:$("mixed-zone-id").value}:{}),net:$("mixed-zone-net").value,layer:$("mixed-zone-layer").value,clearance:mixedNumber("mixed-zone-clearance"),bounds};
+  });
+}
+$("mixed-zone-id").onchange=()=>{
+  const z=mixedReview?.document.project.zones?.find(z=>z.id===$("mixed-zone-id").value);
+  if(!z)return;
+  $("mixed-zone-net").value=z.net;$("mixed-zone-layer").value=z.layer;$("mixed-zone-clearance").value=z.clearance;
+  for(const k of ["xMin","yMin","xMax","yMax"])$("mixed-zone-"+k).value=z.bounds[k];
+};
+$("mixed-zone-add").onclick=()=>mixedZoneEdit("add-zone");
+$("mixed-zone-update").onclick=()=>mixedZoneEdit("update-zone");
+$("mixed-zone-remove").onclick=()=>mixedZoneEdit("remove-zone");
 $("mixed-save").onclick=()=>{
   try{
     const next=openPersistentMixedReviewDocument(baseCatalog,mixedReview?.document,mixedEditorOptions);
@@ -1524,6 +1547,7 @@ $("mixed-logical-bundle").onclick=()=>{
 $("mixed-board").onclick=()=>{
   try{
     const local=mixedHasLocal(mixedReview?.document);
+    if(mixedReview?.document.project.zones?.length)throw Error("ゾーン付き基板はJSON保存後に専用CLIで充填してください");
     const next=openPersistentMixedReviewDocument(baseCatalog,mixedReview?.document,{includeSingleMountBoard:true,...(local?mixedEditorOptions:{})});
     if(typeof next.report.board!=="string"||!next.report.board)throw Error("参考KiCad出力には対応部品の配置が必要です");
     downloadSavedReviewText(local?"DO_NOT_ORDER-local-evidence-workspace.kicad_pcb":"DO_NOT_ORDER-mixed-workspace.kicad_pcb",next.report.board);
@@ -1665,6 +1689,7 @@ async function downloadMixedReview(partsReview,commonReview=false,localEvidence=
   submit.disabled=partsSubmit.disabled=commonSubmit.disabled=localSubmit.disabled=true;message.textContent="参考出力サービスを確認中…";
   try{
     if(!before||!base||!globalThis.crypto?.subtle)throw Error("有効な共通設計とHTTPSまたはlocalhostが必要です");
+    if(before.document.project.zones?.length)throw Error("ゾーン付き基板の製造ZIPは未対応です");
     const next=openPersistentMixedReviewDocument(base,before.document,commonReview?{includeSingleMountBoard:true,...(localEvidence?mixedEditorOptions:{})}:{});
     if(!next.report.board)throw Error(commonReview?"対応部品を先に配置してください":"登録THT部品を先に追加してください");
     if(next.report.preview.ratlines.length)throw Error("未配線リンクを先に解消してください");

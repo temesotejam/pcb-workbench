@@ -209,7 +209,28 @@ const localIndependentEvidence=e=>exact(e,"candidate,editableDraft,preview,reque
   e.editableDraft===true&&e.preview?.source===INDEPENDENT_PREVIEW_SOURCE;
 // Local parts are admitted only by an explicit trusted importer function.
 // Existing browser/hosted/manufacturing entry points remain registered-only.
-export function openPersistentMixedReviewDocument(base,document,{includeSingleMountBoard=false,localImporter=null}={}){
+const zoneKeys="bounds,clearance,id,layer,net";
+const zoneBoundsKeys="xMax,xMin,yMax,yMin";
+function checkCommonZoneShape(zones){
+  if(!Array.isArray(zones)||zones.length>16||zones.some(z=>!exact(z,zoneKeys)||!exact(z.bounds,zoneBoundsKeys)))
+    fail("expected at most 16 rectangular common zones");
+}
+// Explicit editing opt-in only. Never expose the stripped board as a zoned
+// export. Existing manufacturing and routing callers retain default rejection.
+export function openPersistentMixedReviewDocument(base,document,{includeSingleMountBoard=false,localImporter=null,allowZones=false}={}){
+  if(allowZones===true&&document?.project?.zones!==undefined){
+    const zones=document.project.zones;
+    checkCommonZoneShape(zones);
+    const bare=copy(document);delete bare.project.zones;
+    const next=openPersistentMixedReviewDocument(base,bare,{includeSingleMountBoard,localImporter});
+    const logical={...next.document.project,schemaVersion:1,routes:[],zones};
+    const active=resolveWorkspace(base,workspaceDocument({...logical,zones:[]},next.document.evidence),localImporter,false,{allowIndependentLocal:typeof localImporter==="function"});
+    validateProject(logical,active.catalog);
+    if(!zones.length)return next;
+    const zoned={...next.document,project:{...next.document.project,zones:copy(zones)}};
+    if(new TextEncoder().encode(JSON.stringify(zoned)).length>2000000)fail("document exceeds 2 MB");
+    return {document:zoned,report:{...next.report,board:null}};
+  }
   const allowLocal=typeof localImporter==="function";
   if(!exact(document,"evidence,format,project,version")||
      document.format!=="pcbwb-persistent-mixed-review"||document.version!==1||
@@ -281,7 +302,35 @@ export function importPersistentMixedLogicalBundle(base,bundle,{localImporter=nu
   return next;
 }
 
-export function editPersistentMixedReviewDocument(base,document,edit,{localImporter=null}={}){
+export function editPersistentMixedReviewDocument(base,document,edit,{localImporter=null,allowZones=false}={}){
+  if(allowZones===true){
+    const next=openPersistentMixedReviewDocument(base,document,{localImporter,allowZones:true});
+    const zones=next.document.project.zones??[];
+    if(["add-zone","update-zone","remove-zone"].includes(edit?.type)){
+      const keys=edit.type==="remove-zone"?"id,type":edit.type==="update-zone"?"bounds,clearance,id,layer,net,type":"bounds,clearance,layer,net,type";
+      if(!exact(edit,keys)||(edit.type!=="remove-zone"&&!exact(edit.bounds,zoneBoundsKeys)))
+        fail("explicit rectangular zone edit required");
+      const bare=copy(next.document);delete bare.project.zones;
+      const logical={...bare.project,schemaVersion:1,routes:[],zones};
+      const active=resolveWorkspace(base,workspaceDocument({...logical,zones:[]},bare.evidence),localImporter,false,{allowIndependentLocal:typeof localImporter==="function"});
+      const updated=applyEdit(logical,edit,active.catalog);
+      if(updated.zones.length)bare.project.zones=updated.zones;
+      return openPersistentMixedReviewDocument(base,bare,{localImporter,allowZones:true});
+    }
+    if(zones.length){
+      // Zone outlines are draft geometry, not filled copper. Reuse the
+      // existing physical editor, then revalidate the preserved outlines
+      // against the resulting board. Electrical membership/evidence changes
+      // remain blocked until their zone semantics are explicitly supported.
+      if(!["board-settings","place","add-component","remove-component",
+        "add-route","remove-route","append-waypoint","remove-last-waypoint"].includes(edit?.type))
+        fail("remove common zones before electrical or evidence edits");
+      const bare=copy(next.document);delete bare.project.zones;
+      const edited=editPersistentMixedReviewDocument(base,bare,edit,{localImporter});
+      edited.document.project.zones=copy(zones);
+      return openPersistentMixedReviewDocument(base,edited.document,{localImporter,allowZones:true});
+    }
+  }
   const allowLocal=typeof localImporter==="function";
   const {document:doc}=openPersistentMixedReviewDocument(base,document,{localImporter});
   const active=resolveWorkspace(base,workspaceDocument({...doc.project,schemaVersion:1,routes:[]},doc.evidence),localImporter,false,{allowIndependentLocal:allowLocal});
@@ -365,7 +414,7 @@ export function editPersistentMixedReviewDocument(base,document,edit,{localImpor
 
 // Atomic AI/human batch edits use the same validated document edit path as
 // interactive edits. No intermediate candidate is published or persisted.
-export function applyPersistentMixedReviewTransaction(base,document,transaction,{localImporter=null}={}){
+export function applyPersistentMixedReviewTransaction(base,document,transaction,{localImporter=null,allowZones=false}={}){
   if(!exact(transaction,"baseDocument,edits,version")||transaction.version!==1||
      !Array.isArray(transaction.edits)||transaction.edits.length<1||transaction.edits.length>16)
     fail("version 1 transaction with 1–16 edits required");
@@ -373,9 +422,9 @@ export function applyPersistentMixedReviewTransaction(base,document,transaction,
     fail("transaction exceeds 2 MB");
   if(JSON.stringify(transaction.baseDocument)!==JSON.stringify(document))
     fail("stale transaction base document");
-  let next=openPersistentMixedReviewDocument(base,document,{localImporter});
+  let next=openPersistentMixedReviewDocument(base,document,{localImporter,allowZones});
   for(const [index,edit] of transaction.edits.entries()){
-    try{next=editPersistentMixedReviewDocument(base,next.document,edit,{localImporter});}
+    try{next=editPersistentMixedReviewDocument(base,next.document,edit,{localImporter,allowZones});}
     catch(e){fail("edit "+(index+1)+" rejected: "+e.message);}
   }
   return next;
