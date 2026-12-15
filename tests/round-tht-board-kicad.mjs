@@ -1069,8 +1069,27 @@ with zipfile.ZipFile(archive) as z:
       assert.equal(checked.audit.boardSha256,result.boardSha256);
       assert.equal(checked.audit.reviewPartsCount,2);
       assert.equal(checked.audit.orderReady,false);
-      const {hostedCommonReviewSummary}=await import("../library/browser-independent-review-project.js");
-      await assert.rejects(()=>hostedCommonReviewSummary(new Uint8Array(readFileSync(partsZip)),new TextEncoder().encode(original)));
+      const {hostedCommonReviewSummary,hostedCommonLocalReviewSummary}=await import("../library/browser-independent-review-project.js");
+      const localBytes=new Uint8Array(readFileSync(partsZip)),localSource=new TextEncoder().encode(original);
+      await assert.rejects(()=>hostedCommonReviewSummary(localBytes,localSource));
+      const browserLocal=await hostedCommonLocalReviewSummary(localBytes,localSource);
+      assert.deepEqual(browserLocal.localPartIds,[lcsc]);
+      assert.equal(browserLocal.partsCount,2);
+      const {unzipSync,zipSync}=await import("fflate");
+      for(const change of [
+        m=>delete m.localEvidenceReview,
+        m=>m.localEvidenceReview.partIds=[],
+        m=>m.localEvidenceReview.partIds=["C1"],
+        m=>m.localEvidenceReview.sourceAuthenticityVerified=0,
+        m=>m.localEvidenceReview.orderReady=true,
+        m=>m.assemblyReview.partIdentityVerified=true,
+        m=>m.assemblyReview.scope="model-datum-only-not-jlcpcb-cpl"
+      ]){
+        const files=unzipSync(localBytes),manifest=JSON.parse(new TextDecoder().decode(files["review-manifest.json"]));
+        change(manifest);
+        files["review-manifest.json"]=new TextEncoder().encode(JSON.stringify(manifest));
+        await assert.rejects(()=>hostedCommonLocalReviewSummary(zipSync(files),localSource));
+      }
       // Fresh same-origin HTTP export through the distinct local-evidence endpoint.
       const hostedLocal=JSON.parse(execFileSync("python3",["-c",`
 import hashlib, io, json, pathlib, sys, threading, urllib.request, urllib.error, zipfile

@@ -254,7 +254,10 @@ export function hostedMixedReviewSummary(bytes,source,partsReview=false){
 export function hostedCommonReviewSummary(bytes,source){
   return hostedFabricationSummary(bytes,source,true,true);
 }
-async function hostedFabricationSummary(bytes,source,partsReview,commonReview){
+export function hostedCommonLocalReviewSummary(bytes,source){
+  return hostedFabricationSummary(bytes,source,true,true,true);
+}
+async function hostedFabricationSummary(bytes,source,partsReview,commonReview,localEvidence=false){
   const max=32*1024*1024, individual=4*1024*1024;
   const reject=()=>{throw Error("混在参考ZIPの内容照合に失敗しました")};
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
@@ -293,6 +296,17 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview){
      m.orderReady!==false||m.manufacturingQualified!==false||
      !record||typeof record!=="object"||Array.isArray(record)||
      Object.hasOwn(m,"assemblyReview")!==partsReview||Object.keys(record).length!==fileCount||[...seen.keys()].filter(n=>!extra.includes(n)).some(n=>!Object.hasOwn(record,n)))reject();
+  if(commonReview){
+    const evidence=sourceDoc?.evidence,components=sourceDoc?.project?.components;
+    if(!Array.isArray(evidence)||!Array.isArray(components))reject();
+    const used=new Set(components.map(c=>c.lcsc));
+    const ids=[...new Set(evidence.filter(e=>e?.registeredDraft!==true&&used.has(e?.candidate?.lcsc)).map(e=>e.candidate.lcsc))].sort();
+    if(localEvidence){
+      const scope=m.localEvidenceReview;
+      if(!ids.length||!scope||Object.keys(scope).sort().join(",")!=="assemblyVerified,orderReady,partIdentityVerified,partIds,sourceAuthenticityVerified"||
+         stable(scope.partIds)!==stable(ids)||["sourceAuthenticityVerified","partIdentityVerified","assemblyVerified","orderReady"].some(k=>scope[k]!==false))reject();
+    }else if(ids.length||Object.hasOwn(m,"localEvidenceReview"))reject();
+  }
   for(const [n,r] of Object.entries(record)){
     if(!seen.has(n)||extra.includes(n)||r?.bytes!==files[n].length||r.sha256!==await sha(files[n]))reject();
   }
@@ -336,7 +350,8 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview){
     const a=m.assemblyReview,p=parse(audit),rev=record["design.json"].sha256,cs=sourceDoc?.project?.components;
     const count=a?.count;
     if(!Number.isInteger(count)||count<1||count>100||!Array.isArray(cs)||cs.length!==count||
-       a.scope!=="model-datum-only-not-jlcpcb-cpl"||a.revisionSha256!==rev||
+       a.scope!==(localEvidence?"local-evidence-model-datum-only-not-jlcpcb-cpl":"model-datum-only-not-jlcpcb-cpl")||a.revisionSha256!==rev||
+       (localEvidence&&["sourceAuthenticityVerified","partIdentityVerified"].some(k=>a[k]!==false))||
        !Array.isArray(a.files)||a.files.length!==3||new Set(a.files).size!==3||[bom,pos,audit].some(n=>!a.files.includes(n))||
        p?.format!=="pcbwb-detached-review-anchor-audit"||p.version!==1||p.revisionSha256!==rev||
        p.reviewPartsCount!==count||p.reviewPartsPlacementParity!==true||
@@ -378,6 +393,7 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview){
          !Number.isFinite(v.kiCadRotationDeg)||Math.abs(((v.kiCadRotationDeg-pcb.rotation+180)%360+360)%360-180)>0.000002)reject();
     }
     summary.partsCount=count;
+    if(localEvidence)summary.localPartIds=[...m.localEvidenceReview.partIds];
   }
   return summary;
 }
