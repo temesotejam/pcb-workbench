@@ -1113,11 +1113,14 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
             assert reply.read() == b""
         request = urllib.request.Request(origin + COMMON_LOCAL_API, source,
                    {"Origin": origin, "Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=160) as reply:
-            data = reply.read()
-            assert reply.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(source).hexdigest()
-            assert reply.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(data).hexdigest()
-            assert COMMON_LOCAL_FILENAME in reply.headers["Content-Disposition"]
+        try:
+            with urllib.request.urlopen(request, timeout=160) as reply:
+                data = reply.read()
+                assert reply.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(source).hexdigest()
+                assert reply.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(data).hexdigest()
+                assert COMMON_LOCAL_FILENAME in reply.headers["Content-Disposition"]
+        except urllib.error.HTTPError as exc:
+            raise AssertionError(f"Local review HTTP {exc.code}: {exc.read(4096)!r}") from exc
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             manifest = json.loads(z.read("review-manifest.json"))
             assert json.loads(z.read("design.json")) == json.loads(source)
