@@ -4,7 +4,7 @@
 import {validateProject,designPartSpec,applyEdit,createProject,exportLogicalNetlist,importLogicalNetlist} from "./project-model.js";
 import {buildRoundThtReviewBoard,mixedReviewWaypoint} from "./round-tht-board.js";
 import {registeredRoundThtReference,ordinaryDisplayFootprint} from "./registered-round-tht.js";
-import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview,resolveWorkspace,workspaceDocument,workspaceEditingFootprints,enableUnusedIndependentRegisteredDraftBatch,pruneUnusedRegisteredDrafts} from "./draft-workspace.js";
+import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview,resolveWorkspace,workspaceDocument,workspaceEditingFootprints,enableUnusedIndependentRegisteredDraftBatch,pruneUnusedRegisteredDrafts,createLocalIndependentDraftEvidence} from "./draft-workspace.js";
 import {createIndependentFootprintCandidate} from "./independent-footprint.js";
 import {addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "./round-tht-edit.js";
 
@@ -106,7 +106,7 @@ function migrateRoundThtProjectInternal(bundle,editingOnly){
 export function copyOrdinaryRoundThtReview(project,catalog,footprints,evidence=[]){
   return copyOrdinaryRoundThtReviewInternal(project,catalog,footprints,evidence,false);
 }
-function copyOrdinaryRoundThtReviewInternal(project,catalog,footprints,evidence,editingOnly){
+function copyOrdinaryRoundThtReviewInternal(project,catalog,footprints,evidence,editingOnly,allowLocal=false){
   validateProject(project,catalog);
   const references=[],parts=Object.create(null);
   for(const c of project.components){
@@ -119,7 +119,7 @@ function copyOrdinaryRoundThtReviewInternal(project,catalog,footprints,evidence,
     }
     const matches=evidence.filter(e=>e.candidate?.lcsc===c.lcsc);
     const item=matches[0],entry=footprints?.parts?.[c.lcsc];
-    if(part.assembly!=="smd"||matches.length!==1||item.registeredDraft!==true||
+    if(part.assembly!=="smd"||matches.length!==1||(item.registeredDraft!==true&&!(allowLocal&&localIndependentEvidence(item)))||
        item.editableDraft!==true||item.preview?.source!==INDEPENDENT_PREVIEW_SOURCE||
        entry?.localDraftOnly!==true||!Array.isArray(entry.pads))
       fail("freeze an explicit independent SMD reference first: "+c.ref);
@@ -146,11 +146,11 @@ export function buildOrdinaryRoundThtReview(project,catalog,footprints,evidence=
 
 // Schema 3 preserves ordinary schematic, placement and mixed planar routes
 // in one document. Legacy workspace and native validators reject this schema.
-function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false,includeSingleMountBoard=false){
+function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false,includeSingleMountBoard=false,allowLocal=false){
   if(project?.schemaVersion!==3||!Array.isArray(project.routes))
     fail("explicit schema 3 mixed review project required");
   const logical={...project,schemaVersion:1,routes:[]};
-  const doc=copyOrdinaryRoundThtReviewInternal(logical,catalog,footprints,evidence,editingOnly);
+  const doc=copyOrdinaryRoundThtReviewInternal(logical,catalog,footprints,evidence,editingOnly,allowLocal);
   const pairs=new Set();
   for(const r of project.routes){
     if(!r||typeof r.id!=="string"||!/^T[1-9][0-9]{0,5}$/.test(r.id)||
@@ -178,8 +178,8 @@ export function buildPersistentMixedReview(project,catalog,footprints,evidence=[
 }
 // Transactional route edits reuse the detached primitives and geometry check.
 // The ordinary project remains authoritative; no secondary document is saved.
-export function applyPersistentMixedReviewRouteEdit(project,edit,catalog,footprints,evidence=[]){
-  const {doc}=persistentMixedProjection(project,catalog,footprints,evidence,true);
+export function applyPersistentMixedReviewRouteEdit(project,edit,catalog,footprints,evidence=[],{allowLocal=false}={}){
+  const {doc}=persistentMixedProjection(project,catalog,footprints,evidence,true,false,allowLocal);
   let changed;
   switch(edit?.type){
     case "add-route":{
@@ -197,7 +197,7 @@ export function applyPersistentMixedReviewRouteEdit(project,edit,catalog,footpri
     default:fail("unsupported persistent mixed review edit");
   }
   const next={...copy(project),routes:changed.routes};
-  persistentMixedProjection(next,catalog,footprints,evidence,true);
+  persistentMixedProjection(next,catalog,footprints,evidence,true,false,allowLocal);
   return next;
 }
 
@@ -205,18 +205,23 @@ export function applyPersistentMixedReviewRouteEdit(project,edit,catalog,footpri
 // Explicit review envelope: the schematic and copper are authoritative in one
 // schema-3 project, with the frozen SMD evidence needed to reconstruct it.
 // Never accept a caller-supplied catalog or a promoted footprint snapshot.
-export function openPersistentMixedReviewDocument(base,document,{includeSingleMountBoard=false}={}){
+const localIndependentEvidence=e=>exact(e,"candidate,editableDraft,preview,request")&&
+  e.editableDraft===true&&e.preview?.source===INDEPENDENT_PREVIEW_SOURCE;
+// Local parts are admitted only by an explicit trusted importer function.
+// Existing browser/hosted/manufacturing entry points remain registered-only.
+export function openPersistentMixedReviewDocument(base,document,{includeSingleMountBoard=false,localImporter=null}={}){
+  const allowLocal=typeof localImporter==="function";
   if(!exact(document,"evidence,format,project,version")||
      document.format!=="pcbwb-persistent-mixed-review"||document.version!==1||
      document.project?.schemaVersion!==3||!Array.isArray(document.evidence)||
-     document.evidence.some(e=>e?.registeredDraft!==true||e?.preview?.source!==INDEPENDENT_PREVIEW_SOURCE))
+     document.evidence.some(e=>!(e?.registeredDraft===true&&e?.preview?.source===INDEPENDENT_PREVIEW_SOURCE)&&!(allowLocal&&localIndependentEvidence(e))))
     fail("explicit persistent mixed review document with independent registered evidence required");
   const doc=copy(document);
   if(new TextEncoder().encode(JSON.stringify(doc)).length>2000000)fail("document exceeds 2 MB");
   const logical={...doc.project,schemaVersion:1,routes:[]};
-  const active=resolveWorkspace(base,workspaceDocument(logical,doc.evidence),null);
+  const active=resolveWorkspace(base,workspaceDocument(logical,doc.evidence),localImporter,false,{allowIndependentLocal:allowLocal});
   const footprints=workspaceEditingFootprints(null,active.evidence);
-  const report=persistentMixedProjection(doc.project,active.catalog,footprints,active.evidence,true,includeSingleMountBoard).report;
+  const report=persistentMixedProjection(doc.project,active.catalog,footprints,active.evidence,true,includeSingleMountBoard,allowLocal).report;
   return {document:doc,report};
 }
 // Create a genuinely empty review workspace; evidence is revalidated, never copied geometry.
@@ -264,10 +269,20 @@ export function importPersistentMixedLogicalBundle(base,bundle){
   return next;
 }
 
-export function editPersistentMixedReviewDocument(base,document,edit){
-  const {document:doc}=openPersistentMixedReviewDocument(base,document);
-  const active=resolveWorkspace(base,workspaceDocument({...doc.project,schemaVersion:1,routes:[]},doc.evidence),null);
-  if(edit?.type==="add-independent-references"){
+export function editPersistentMixedReviewDocument(base,document,edit,{localImporter=null}={}){
+  const allowLocal=typeof localImporter==="function";
+  const {document:doc}=openPersistentMixedReviewDocument(base,document,{localImporter});
+  const active=resolveWorkspace(base,workspaceDocument({...doc.project,schemaVersion:1,routes:[]},doc.evidence),localImporter,false,{allowIndependentLocal:allowLocal});
+  if(edit?.type==="add-local-independent-part"){
+    if(!allowLocal||!exact(edit,"candidate,reference,request,type")||doc.evidence.length>=16)
+      fail("explicit local part admission required");
+    doc.evidence.push(createLocalIndependentDraftEvidence(active.catalog,edit.request,edit.candidate,edit.reference,localImporter));
+  }else if(edit?.type==="remove-unused-local-independent-part"){
+    if(!allowLocal||!exact(edit,"lcsc,type")||doc.project.components.some(c=>c.lcsc===edit.lcsc)||
+       !doc.evidence.some(e=>localIndependentEvidence(e)&&e.candidate.lcsc===edit.lcsc))
+      fail("only unused local independent parts may be removed");
+    doc.evidence=doc.evidence.filter(e=>e.candidate.lcsc!==edit.lcsc);
+  }else if(edit?.type==="add-independent-references"){
     if(!exact(edit,"references,type"))fail("explicit independent reference batch required");
     doc.evidence=enableUnusedIndependentRegisteredDraftBatch(base,doc.project,doc.evidence,edit.references);
   }else if(edit?.type==="remove-unused-independent-references"){
@@ -331,14 +346,14 @@ export function editPersistentMixedReviewDocument(base,document,edit){
     }
     doc.project={...logical,schemaVersion:3,routes:project.routes};
   }else{
-    doc.project=applyPersistentMixedReviewRouteEdit(doc.project,edit,active.catalog,workspaceEditingFootprints(null,active.evidence),active.evidence);
+    doc.project=applyPersistentMixedReviewRouteEdit(doc.project,edit,active.catalog,workspaceEditingFootprints(null,active.evidence),active.evidence,{allowLocal});
   }
-  return openPersistentMixedReviewDocument(base,doc);
+  return openPersistentMixedReviewDocument(base,doc,{localImporter});
 }
 
 // Atomic AI/human batch edits use the same validated document edit path as
 // interactive edits. No intermediate candidate is published or persisted.
-export function applyPersistentMixedReviewTransaction(base,document,transaction){
+export function applyPersistentMixedReviewTransaction(base,document,transaction,{localImporter=null}={}){
   if(!exact(transaction,"baseDocument,edits,version")||transaction.version!==1||
      !Array.isArray(transaction.edits)||transaction.edits.length<1||transaction.edits.length>16)
     fail("version 1 transaction with 1–16 edits required");
@@ -346,9 +361,9 @@ export function applyPersistentMixedReviewTransaction(base,document,transaction)
     fail("transaction exceeds 2 MB");
   if(JSON.stringify(transaction.baseDocument)!==JSON.stringify(document))
     fail("stale transaction base document");
-  let next=openPersistentMixedReviewDocument(base,document);
+  let next=openPersistentMixedReviewDocument(base,document,{localImporter});
   for(const [index,edit] of transaction.edits.entries()){
-    try{next=editPersistentMixedReviewDocument(base,next.document,edit);}
+    try{next=editPersistentMixedReviewDocument(base,next.document,edit,{localImporter});}
     catch(e){fail("edit "+(index+1)+" rejected: "+e.message);}
   }
   return next;

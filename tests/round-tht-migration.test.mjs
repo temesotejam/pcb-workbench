@@ -689,3 +689,61 @@ test("SMD-only persistent routes use top endpoints, validate vias and retain exp
   assert.equal(reopened.report.orderReady,false);
   assert.equal(JSON.stringify(state.document),before);
 });
+
+ 
+// A design-local part must be independently admitted on every open. The
+// synthetic geometry here exercises model behavior, not LM358DR dimensions.
+import {importReviewedPart} from "../library/reviewed-part-import.js";
+import {partReviewRequest,searchResults} from "../site/live-part-search.js";
+const [localCandidate]=JSON.parse(readFileSync(new URL("../library/candidates/lm358dr.json",import.meta.url),"utf8"));
+const localBase={version:1,parts:realCatalog.parts.filter(p=>p.lcsc!==localCandidate.lcsc)};
+const [localHit]=searchResults({components:[{lcsc:5423,mfr:"LM358DR",package:"soic-8"}]},"C5423",localBase);
+const localRequest=partReviewRequest(localHit,"C5423","2026-12-01T04:30:00.000Z");
+const localReference={format:"pcbwb-exact-footprint-reference",version:1,units:"mm",
+  lcsc:localCandidate.lcsc,manufacturerPart:localCandidate.manufacturerPart,package:localCandidate.package,
+  source:"https://example.invalid/fixture",drawing:"Synthetic test only",datum:"Synthetic datum",
+  pads:Array.from({length:8},(_,i)=>({pin:String(i+1),x:i<4?-2:2,y:(i%4-1.5)*1.27,
+    width:1,height:.6,rotation:0,shape:"rect"}))};
+const localOptions={localImporter:importReviewedPart};
+const localAdd={type:"add-local-independent-part",request:localRequest,candidate:localCandidate,reference:localReference};
+test("explicit common local library supports SMD and mixed placement, route and reload without catalog writes",()=>{
+  for(const mixed of [false,true]){
+    const blank=createBlankMixedReviewDocument(localBase,"Local review",40,30);
+    const before=JSON.stringify([localBase,blank,localAdd]);
+    const edits=[localAdd,
+      {type:"add-component",lcsc:localCandidate.lcsc,x:-7,y:0,rotation:0},
+      {type:"add-component",lcsc:mixed?"C158012":localCandidate.lcsc,x:7,y:0,rotation:0}];
+    const a=pin("U1","5"),b=pin(mixed?"J1":"U2","1");
+    edits.push({type:"connect-pins",from:a,to:b,waypoints:[]},{type:"add-route",from:a,to:b,layer:"top",width:.25});
+    const next=applyPersistentMixedReviewTransaction(localBase,blank.document,
+      {version:1,baseDocument:blank.document,edits},localOptions);
+    assert.equal(next.document.project.components.length,2);
+    assert.equal(next.document.project.routes.length,1);
+    assert.equal(next.report.preview.pads.length,mixed?10:16);
+    assert.equal(next.report.orderReady,false);
+    assert.equal(next.report.independentDrcExecuted,false);
+    assert.deepEqual(openPersistentMixedReviewDocument(localBase,clone(next.document),localOptions),next);
+    assert.throws(()=>openPersistentMixedReviewDocument(localBase,next.document));
+    assert.throws(()=>editPersistentMixedReviewDocument(localBase,next.document,{type:"remove-unused-local-independent-part",lcsc:localCandidate.lcsc},localOptions));
+    assert.equal(JSON.stringify([localBase,blank,localAdd]),before);
+  }
+});
+test("common local admission rejects conflicting identity, unsafe flags, duplicate parts and changed geometry",()=>{
+  const blank=createBlankMixedReviewDocument(localBase,"Local negative",40,30);
+  const apply=e=>editPersistentMixedReviewDocument(localBase,blank.document,e,localOptions);
+  assert.throws(()=>editPersistentMixedReviewDocument(localBase,blank.document,localAdd));
+  for(const e of [
+    {...localAdd,candidate:{...localCandidate,geometryReviewed:true}},
+    {...localAdd,request:{...localRequest,orderReady:true}},
+    {...localAdd,reference:{...localReference,manufacturerPart:"WRONG"}},
+    {...localAdd,reference:{...localReference,pads:localReference.pads.slice(0,-1)}}
+  ])assert.throws(()=>apply(e));
+  const next=apply(localAdd);
+  assert.throws(()=>editPersistentMixedReviewDocument(localBase,next.document,localAdd,localOptions),/duplicate/);
+  const altered=clone(next.document);
+  altered.evidence[0].preview.previewPads[0].x+=.1;
+  assert.throws(()=>openPersistentMixedReviewDocument(localBase,altered,localOptions));
+  const removed=editPersistentMixedReviewDocument(localBase,next.document,{type:"remove-unused-local-independent-part",lcsc:localCandidate.lcsc},localOptions);
+  assert.deepEqual(removed,blank);
+  assert.equal(blank.document.evidence.length,0);
+});
