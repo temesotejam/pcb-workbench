@@ -924,6 +924,52 @@ def run():
             expect(review_page.locator("#part option")).to_have_count(0)
             assert saved() == before_search
             review_page.on("dialog", lambda dialog: dialog.accept())
+            # Synthetic geometry, test-only catalog without C5423.
+            review_page.locator("#persistent-mixed-panel > summary").click()
+            review_page.locator("#mixed-new").click()
+            ordinary_before_local = review_page.evaluate("(key) => localStorage.getItem(key)", KEY)
+            local_request = json.loads(Path(request_download.value.path()).read_text())
+            local_ref = {"format": "pcbwb-exact-footprint-reference", "version": 1,
+                         "units": "mm", "lcsc": "C5423", "manufacturerPart": "LM358DR",
+                         "package": candidate["package"], "source": "https://example.invalid/fixture",
+                         "drawing": "Synthetic test only", "datum": "Synthetic datum",
+                         "pads": [{"pin": str(i+1), "x": -2 if i < 4 else 2,
+                                   "y": (i%4-1.5)*1.27, "width": 1, "height": .6,
+                                   "rotation": 0, "shape": "rect"} for i in range(8)]}
+            local_edit = {"type": "add-local-independent-part", "request": local_request,
+                          "candidate": candidate, "reference": local_ref}
+            review_page.locator("#mixed-local-file").locator("xpath=ancestor::details[1]").locator("summary").click()
+            def set_local_edit(data):
+                review_page.locator("#mixed-local-file").set_input_files({
+                    "name": "local.json", "mimeType": "application/json",
+                    "buffer": json.dumps(data).encode()})
+            set_local_edit(dict(local_edit, candidate=dict(candidate, stock=100)))
+            review_page.locator("#mixed-local-import").click()
+            expect(review_page.locator("#mixed-status")).to_contain_text("独自部品追加拒否")
+            expect(review_page.locator("#mixed-reference-count")).to_contain_text("0 / 16")
+            set_local_edit(local_edit)
+            review_page.locator("#mixed-local-import").click()
+            expect(review_page.locator("#mixed-status")).to_contain_text("独自部品を追加")
+            review_page.locator("#mixed-part-query").fill("C5423")
+            review_page.locator("#mixed-part").select_option("C5423")
+            review_page.locator("#mixed-component-add").click()
+            expect(review_page.locator("#mixed-preview [data-pad]")).to_have_count(8)
+            review_page.locator("#mixed-undo").click()
+            expect(review_page.locator("#mixed-preview [data-pad]")).to_have_count(0)
+            review_page.locator("#mixed-redo").click()
+            expect(review_page.locator("#mixed-preview [data-pad]")).to_have_count(8)
+            with review_page.expect_download() as local_download:
+                review_page.locator("#mixed-save").click()
+            local_doc = json.loads(Path(local_download.value.path()).read_text())
+            assert local_doc["project"]["components"][0]["lcsc"] == "C5423"
+            assert local_doc["evidence"][0]["editableDraft"] is True
+            review_page.locator("#mixed-new").click()
+            expect(review_page.locator("#mixed-preview [data-pad]")).to_have_count(0)
+            review_page.locator("#mixed-load").set_input_files(local_download.value.path())
+            expect(review_page.locator("#mixed-preview [data-pad]")).to_have_count(8)
+            review_page.locator("#mixed-board").click()
+            expect(review_page.locator("#mixed-status")).to_contain_text("出力拒否")
+            assert review_page.evaluate("(key) => localStorage.getItem(key)", KEY) == ordinary_before_local
             review_page.locator("#review-import-add").click()
             expect(review_page.locator("#review-import-status")).to_contain_text("論理設計用部品を追加しました")
             expect(review_page.locator("#part")).to_have_value("C5423")

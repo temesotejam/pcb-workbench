@@ -1,5 +1,6 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
+import {importReviewedPart as mixedLocalImporter} from "./browser-reviewed-part-import.js";
 import {workspaceDocument,resolveWorkspace,workspaceEditingFootprints,attachDraftPreview,enableIndependentRegisteredDraftBatch,INDEPENDENT_PREVIEW_SOURCE,enableRegisteredDraft,enableRegisteredDraftBatch,registeredDraftChoices,unusedRegisteredDraftIds,pruneUnusedRegisteredDrafts,disableRegisteredDraft,needsRegisteredWorkspaceMigration,migrateRegisteredWorkspace,referenceRouteReadiness,referenceRouteInput} from "./draft-workspace.js";
 import {pinDisplay,qualifiedManualManufacturingPart} from "./pin-functions.js";
 import {importLogicalNetlist,exportLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,designPartSpec,canDraftRoute,canEditDraftRoute,projectHistory} from "./project-model.js";
@@ -1008,6 +1009,13 @@ $("round-tht-board-export").onclick=()=>{
 // Explicit isolated schema-3 review state: never pass this document to legacy
 // autosave, route, manufacturing or schematic consumers.
 let mixedReview=null,mixedEpoch=0,mixedPadStart=null,mixedRoutePoints=[],mixedDrag=null;
+const mixedEditorOptions={localImporter:mixedLocalImporter};
+let mixedEditorCatalog=null;
+const mixedHasLocal=doc=>doc?.evidence?.some(e=>e.registeredDraft!==true)===true;
+function mixedResolvedCatalog(doc){
+  if(!mixedHasLocal(doc))return baseCatalog;
+  return resolveWorkspace(baseCatalog,workspaceDocument({...doc.project,schemaVersion:1,routes:[]},doc.evidence),mixedLocalImporter,false,{allowIndependentLocal:true}).catalog;
+}
 let mixedAutoCandidate=null,mixedAutoBusy=false,mixedHistory=null;
 const mixedStatus=message=>{$("mixed-status").textContent=message;};
 function mixedSelect(id,rows){
@@ -1029,15 +1037,16 @@ $("mixed-reference-unused").onchange=()=>{$("mixed-reference-remove").disabled=!
 $("mixed-reference-remove").onclick=()=>{
   const id=$("mixed-reference-unused").value;
   if(!id||!mixedReview||!window.confirm(id+" の未使用参考形状をこの共通設計から削除します。続行しますか？"))return;
-  mixedEdit(()=>({type:"remove-unused-independent-references",ids:[id]}));
+  mixedEdit(()=>mixedReview.document.evidence.some(e=>e.candidate.lcsc===id&&e.registeredDraft!==true)?
+    {type:"remove-unused-local-independent-part",lcsc:id}:{type:"remove-unused-independent-references",ids:[id]});
 };
 function refreshMixedParts(){
   if(!mixedReview||!baseCatalog)return;
   const frozen=new Set(mixedReview.document.evidence.map(e=>e.candidate.lcsc));
-  const hits=searchDesignParts(baseCatalog,$("mixed-part-query").value).filter(p=>p.assembly==="tht"||frozen.has(p.lcsc));
+  const hits=searchDesignParts(mixedEditorCatalog??baseCatalog,$("mixed-part-query").value).filter(p=>p.assembly==="tht"||frozen.has(p.lcsc));
   mixedSelect("mixed-part",hits.map(p=>[p.lcsc,p.lcsc+" / "+p.manufacturerPart+" / "+p.package]));
   $("mixed-component-add").disabled=!$("mixed-part").value;
-  $("mixed-part-search-status").textContent=hits.length+" 件（登録済み・配置可能な参考部品、在庫未確認）";
+  $("mixed-part-search-status").textContent=hits.length+" 件（登録済み・設計内独自部品の配置候補、在庫未確認）";
 }
 $("mixed-part-query").oninput=refreshMixedParts;
 $("mixed-part").onchange=()=>{$("mixed-component-add").disabled=!$("mixed-part").value;};
@@ -1249,6 +1258,7 @@ $("mixed-preview").addEventListener("keydown",event=>{
   }
 });
 function showMixedReview(next,action="edit"){
+  const editorCatalog=mixedResolvedCatalog(next.document);
   clearMixedTransaction();
   discardMixedAuto();cancelMixedDrag();clearMixedPadPick();
   if(action==="reset"){
@@ -1261,7 +1271,7 @@ function showMixedReview(next,action="edit"){
   if(action==="reset"||!mixedHistory)mixedHistory=projectHistory(null,"reset",next.document);
   else if(action==="edit"&&JSON.stringify(mixedHistory.current)!==JSON.stringify(next.document))
     mixedHistory=projectHistory(mixedHistory,"edit",next.document);
-  mixedReview=next;
+  mixedReview=next;mixedEditorCatalog=editorCatalog;
   $("mixed-undo").disabled=!mixedHistory.past.length;
   $("mixed-redo").disabled=!mixedHistory.future.length;
   $("mixed-name").value=next.document.project.name;
@@ -1278,7 +1288,7 @@ function showMixedReview(next,action="edit"){
   refreshMixedParts();
   refreshMixedReferences();
   mixedPlacementFields();
-  renderMixedSchematic(doc.project,baseCatalog);
+  renderMixedSchematic(doc.project,mixedEditorCatalog);
   mixedSelect("mixed-route",doc.project.routes.map(r=>[r.id,r.id+" ["+r.net+"] "+r.layer]));
   const view=$("mixed-preview");view.replaceChildren();
   view.setAttribute("viewBox",[-w/2-1,-h/2-1,w+2,h+2].join(" "));
@@ -1305,7 +1315,7 @@ function showMixedReview(next,action="edit"){
     draw("text",{x:p.x,y:-p.y-(p.drill!==undefined?p.radius:.6)-.2,fill:"#fff","font-size":.55,"text-anchor":"middle","pointer-events":"none"},p.ref+":"+p.pin);
   }
   $("mixed-controls").disabled=false;
-  mixedStatus("共通設計（参考）：部品 "+report.components+"、配線区間 "+report.segments+"、ビア "+(report.expectedVias?.length??0)+"、未配線リンク "+report.preview.ratlines.length+"。DRC未実行・発注不可。通常設計とは別に保存してください。");
+  mixedStatus("共通設計（参考）：部品 "+report.components+"、配線区間 "+report.segments+"、ビア "+(report.expectedVias?.length??0)+"、未配線リンク "+report.preview.ratlines.length+"。DRC未実行・発注不可。通常設計とは別に保存してください。"+(mixedHasLocal(doc)?" 独自部品あり：JSON保存・手動編集のみ。論理出力・名前付き保存・製造・ホスト自動配線は未対応。":""));
 }
 $("mixed-start").onclick=()=>{
   discardMixedAuto();mixedEpoch++;invalidateMixedTransaction();
@@ -1346,7 +1356,11 @@ $("mixed-load").onchange=async()=>{
       if(mixedReview&&!window.confirm("論理ネットリストから新規共通設計を作成します。元の配置・配線は復元されません。必要なら先にJSON保存してください。続行しますか？")){mixedStatus("論理ネットリスト読込を取消（以前の共通設計を保持）");return;}
       showMixedReview(next,"reset");
       mixedStatus("論理ネットリスト読込：部品 "+next.document.project.components.length+"、ネット "+next.document.project.nets.length+"。仮配置・未配線・独立DRC未実行・発注不可。");
-    }else showMixedReview(openPersistentMixedReviewDocument(baseCatalog,data),"reset");
+    }else {
+      const next=openPersistentMixedReviewDocument(baseCatalog,data,mixedEditorOptions);
+      if(mixedHasLocal(next.document)&&!window.confirm("独自部品資料を含む参考設計を開きます。出典・製造適合未確認、発注不可。現在の共通設計を置換しますか？")){mixedStatus("独自部品設計の読込を取消（以前の共通設計を保持）");return;}
+      showMixedReview(next,"reset");
+    }
   }catch(e){if(token===mixedEpoch)mixedStatus("読込拒否（以前の共通設計を保持）："+e.message);}
 };
 function mixedEdit(make){
@@ -1354,7 +1368,7 @@ function mixedEdit(make){
   mixedEpoch++;invalidateMixedTransaction();
   try{
     if(!mixedReview||!baseCatalog)throw Error("共通設計を開始してください");
-    showMixedReview(editPersistentMixedReviewDocument(baseCatalog,mixedReview.document,make()));
+    showMixedReview(editPersistentMixedReviewDocument(baseCatalog,mixedReview.document,make(),mixedEditorOptions));
   }catch(e){mixedStatus("変更拒否（以前の共通設計を保持）："+e.message);}
 }
 function restoreMixedHistory(action){
@@ -1362,7 +1376,7 @@ function restoreMixedHistory(action){
   try{
     const candidate=projectHistory(mixedHistory,action);
     if(candidate===mixedHistory)return;
-    const next=openPersistentMixedReviewDocument(baseCatalog,candidate.current);
+    const next=openPersistentMixedReviewDocument(baseCatalog,candidate.current,mixedEditorOptions);
     mixedEpoch++;mixedHistory=candidate;
     showMixedReview(next,"restore");
   }catch(e){mixedStatus("履歴復元拒否（現在の設計を保持）："+e.message);}
@@ -1392,7 +1406,7 @@ $("mixed-transaction-preview").onclick=()=>{
     const input=$("mixed-transaction-input").value;
     if(new TextEncoder().encode(input).length>2000000)throw Error("入力上限2 MB");
     const transaction=JSON.parse(input);
-    const next=applyPersistentMixedReviewTransaction(baseCatalog,mixedReview.document,transaction);
+    const next=applyPersistentMixedReviewTransaction(baseCatalog,mixedReview.document,transaction,mixedEditorOptions);
     mixedTransaction={input,next,before:mixedReview,epoch:mixedEpoch,base:baseCatalog};
     $("mixed-transaction-result").value=JSON.stringify(next.document,null,2);
     $("mixed-transaction-status").textContent=transaction.edits.length+" 操作の候補（未反映）、未配線リンク "+next.report.preview.ratlines.length+"。独立DRC未実行・発注不可。";
@@ -1443,12 +1457,32 @@ $("mixed-reference-import").onclick=async()=>{
       return;
     }
     if(!current())return;
-    const next=editPersistentMixedReviewDocument(base,before.document,{type:"add-independent-references",references});
+    const next=editPersistentMixedReviewDocument(base,before.document,{type:"add-independent-references",references},mixedEditorOptions);
     mixedEpoch++;
     showMixedReview(next);
     input.value="";
     mixedStatus("独立参考形状 "+references.length+" 件を追加しました。部品種別から選択・配置できます。発注不可。");
   }catch(e){if(current())mixedStatus("独立資料追加拒否（以前の共通設計を保持）："+e.message);}
+  finally{button.disabled=false;}
+};
+$("mixed-local-import").onclick=async()=>{
+  const input=$("mixed-local-file"),button=$("mixed-local-import"),file=input.files[0];
+  const before=mixedReview,epoch=mixedEpoch,base=baseCatalog;
+  if(button.disabled)return;
+  button.disabled=true;
+  const current=()=>before===mixedReview&&epoch===mixedEpoch&&base===baseCatalog&&file===input.files[0];
+  try{
+    if(!before||!base||!file||file.size<1||file.size>128*1024)throw Error("共通設計と128 KiB以下の独自部品JSONが必要です");
+    const raw=await file.text();if(!current())return;
+    if(new TextEncoder().encode(raw).length>128*1024)throw Error("入力上限128 KiB");
+    const edit=JSON.parse(raw);
+    if(edit?.type!=="add-local-independent-part")throw Error("add-local-independent-part 形式が必要です");
+    const next=editPersistentMixedReviewDocument(base,before.document,edit,mixedEditorOptions);
+    if(!window.confirm(edit.candidate.lcsc+" の独自部品をこの設計に固定します。出典・製造未認証、発注不可。続行しますか？")){mixedStatus("独自部品追加を取消（以前の共通設計を保持）");return;}
+    if(!current())return;
+    mixedEpoch++;showMixedReview(next);input.value="";
+    mixedStatus("独自部品を追加しました。設計内の参考部品として配置できます。発注不可。");
+  }catch(e){if(current())mixedStatus("独自部品追加拒否（以前の共通設計を保持）："+e.message);}
   finally{button.disabled=false;}
 };
 $("mixed-component-add").onclick=()=>mixedEdit(()=>({type:"add-component",lcsc:$("mixed-part").value,...mixedPlacement()}));
@@ -1465,7 +1499,7 @@ $("mixed-waypoint").onclick=()=>mixedEdit(()=>({type:"append-waypoint",id:$("mix
 $("mixed-pop").onclick=()=>mixedEdit(()=>({type:"remove-last-waypoint",id:$("mixed-route").value}));
 $("mixed-save").onclick=()=>{
   try{
-    const next=openPersistentMixedReviewDocument(baseCatalog,mixedReview?.document);
+    const next=openPersistentMixedReviewDocument(baseCatalog,mixedReview?.document,mixedEditorOptions);
     downloadSavedReviewText("DO_NOT_ORDER-mixed-workspace.json",JSON.stringify(next.document));
   }catch(e){mixedStatus("保存拒否："+e.message);}
 };
