@@ -1087,6 +1087,12 @@ $("mixed-live-submit").onclick=async()=>{
             message.textContent=hit.id+" は共通設計で配置不可です。対応する独立参考形状の固定が必要です。";
           }
         });
+        button(cell,"現在のPCB座標に追加",()=>{
+          if(!current())return;
+          // The search result is only an identity observation, never geometry.
+          // Reuse the authoritative document edit, including placement validation.
+          mixedEdit(()=>({type:"add-component",lcsc:hit.id,...mixedPlacement()}));
+        });
       }else{
         cell.textContent=hit.registered?"型番・パッケージ要確認":"未登録";
         button(cell,"確認依頼JSON",()=>{
@@ -1451,9 +1457,10 @@ $("mixed-save").onclick=()=>{
 };
 $("mixed-board").onclick=()=>{
   try{
-    const next=openPersistentMixedReviewDocument(baseCatalog,mixedReview?.document);
-    if(typeof next.report.board!=="string"||!next.report.board)throw Error("参考KiCad出力には登録THT部品が必要です");
+    const next=openPersistentMixedReviewDocument(baseCatalog,mixedReview?.document,{includeSingleMountBoard:true});
+    if(typeof next.report.board!=="string"||!next.report.board)throw Error("参考KiCad出力には対応部品の配置が必要です");
     downloadSavedReviewText("DO_NOT_ORDER-mixed-workspace.kicad_pcb",next.report.board);
+    mixedStatus("参考KiCad保存 · 未配線リンク "+next.report.preview.ratlines.length+" · 独立DRC未実行・発注不可");
   }catch(e){mixedStatus("出力拒否："+e.message);}
 };
 
