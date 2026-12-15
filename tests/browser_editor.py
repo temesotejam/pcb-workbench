@@ -370,8 +370,15 @@ def run():
             assert reference_doc["project"]["routes"] == created_doc["project"]["routes"]
             assert reference_doc["evidence"][0]["candidate"]["lcsc"] == "C65189"
             # A logical bundle carries used frozen evidence across workspaces.
-            with tht_page.expect_download() as portable_download:
-                tht_page.locator("#mixed-logical-bundle").click()
+            # Isolate this download-heavy scenario from the legacy mixed-editor tests.
+            portable_page = tht_page.context.new_page()
+            portable_page.goto(tht_page.url)
+            expect(portable_page.locator("#controls")).to_be_visible()
+            portable_page.locator("#persistent-mixed-panel > summary").click()
+            portable_page.locator("#mixed-load").set_input_files(Path(with_reference.value.path()))
+            expect(portable_page.locator("#mixed-preview [data-pad]")).to_have_count(9)
+            with portable_page.expect_download() as portable_download:
+                portable_page.locator("#mixed-logical-bundle").click()
             portable_path = Path(portable_download.value.path())
             portable = json.loads(portable_path.read_text(encoding="utf8"))
             assert portable_download.value.suggested_filename == "DO_NOT_ORDER-common-logical-bundle.json"
@@ -379,35 +386,35 @@ def run():
             assert portable["evidence"] == reference_doc["evidence"]
             assert "routes" not in portable["netlist"]
             # Restore the earlier THT-only document (no independent SMD evidence).
-            tht_page.locator("#mixed-load").set_input_files(created_path)
-            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(6)
+            portable_page.locator("#mixed-load").set_input_files(created_path)
+            expect(portable_page.locator("#mixed-preview [data-pad]")).to_have_count(6)
             for invalid_bundle, reason in [
                 ({**portable, "orderReady": True}, "invalid portable logical bundle"),
                 ({**portable, "evidence": []}, "freeze an explicit independent SMD reference first"),
                 ({**portable, "evidence": portable["evidence"] * 2}, "duplicate draft evidence"),
             ]:
-                tht_page.locator("#mixed-load").set_input_files({
+                portable_page.locator("#mixed-load").set_input_files({
                     "name": "invalid-bundle.json", "mimeType": "application/json",
                     "buffer": json.dumps(invalid_bundle).encode("utf8")})
-                expect(tht_page.locator("#mixed-status")).to_contain_text(reason)
-                with tht_page.expect_download() as still_tht:
-                    tht_page.locator("#mixed-save").click()
+                expect(portable_page.locator("#mixed-status")).to_contain_text(reason)
+                with portable_page.expect_download() as still_tht:
+                    portable_page.locator("#mixed-save").click()
                 assert json.loads(Path(still_tht.value.path()).read_text(encoding="utf8")) == created_doc
-            tht_page.once("dialog", lambda dialog: dialog.accept())
-            tht_page.locator("#mixed-load").set_input_files(portable_path)
-            expect(tht_page.locator("#mixed-status")).to_contain_text("参考形状付き論理読込")
-            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(9)
-            with tht_page.expect_download() as portable_rebuilt:
-                tht_page.locator("#mixed-save").click()
+            portable_page.once("dialog", lambda dialog: dialog.accept())
+            portable_page.locator("#mixed-load").set_input_files(portable_path)
+            expect(portable_page.locator("#mixed-status")).to_contain_text("参考形状付き論理読込：")
+            expect(portable_page.locator("#mixed-preview [data-pad]")).to_have_count(9)
+            with portable_page.expect_download() as portable_rebuilt:
+                portable_page.locator("#mixed-save").click()
             portable_doc = json.loads(Path(portable_rebuilt.value.path()).read_text(encoding="utf8"))
             assert portable_doc["evidence"] == portable["evidence"]
             assert portable_doc["project"]["routes"] == []
-            with tht_page.expect_download() as portable_roundtrip:
-                tht_page.locator("#mixed-logical-bundle").click()
+            with portable_page.expect_download() as portable_roundtrip:
+                portable_page.locator("#mixed-logical-bundle").click()
             assert json.loads(Path(portable_roundtrip.value.path()).read_text(encoding="utf8")) == portable
-            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
-            tht_page.locator("#mixed-load").set_input_files(Path(with_reference.value.path()))
-            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(9)
+            assert portable_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            portable_page.close()
+            tht_page.bring_to_front()
             # Mixed netlist import must retain explicitly frozen evidence,
             # never manufacture new reference geometry from the netlist.
             with tht_page.expect_download() as mixed_logical:
@@ -415,15 +422,19 @@ def run():
             mixed_logical_path = Path(mixed_logical.value.path())
             tht_page.once("dialog", lambda dialog: dialog.dismiss())
             tht_page.locator("#mixed-load").set_input_files(mixed_logical_path)
+            expect(tht_page.locator("#mixed-status")).to_contain_text("論理ネットリスト読込を取消")
             with tht_page.expect_download() as cancelled:
                 tht_page.locator("#mixed-save").click()
             assert json.loads(Path(cancelled.value.path()).read_text(encoding="utf8")) == reference_doc
             tht_page.once("dialog", lambda dialog: dialog.accept())
             tht_page.locator("#mixed-load").set_input_files(mixed_logical_path)
-            expect(tht_page.locator("#mixed-status")).to_contain_text("仮配置・未配線")
+            expect(tht_page.locator("#mixed-status")).to_contain_text("論理ネットリスト読込：")
             expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(9)
-            with tht_page.expect_download() as mixed_rebuilt:
-                tht_page.locator("#mixed-save").click()
+            try:
+                with tht_page.expect_download() as mixed_rebuilt:
+                    tht_page.locator("#mixed-save").click()
+            except Exception as exc:
+                raise AssertionError("mixed save download failed; status: " + tht_page.locator("#mixed-status").inner_text()) from exc
             mixed_rebuilt_doc = json.loads(Path(mixed_rebuilt.value.path()).read_text(encoding="utf8"))
             assert mixed_rebuilt_doc["evidence"] == reference_doc["evidence"]
             assert mixed_rebuilt_doc["project"]["routes"] == []
