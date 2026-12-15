@@ -1346,7 +1346,7 @@ $("mixed-load").onchange=async()=>{
     if(new TextEncoder().encode(raw).length>2000000)throw Error("入力上限2 MB");
     const data=JSON.parse(raw);
     if(data?.format==="pcbwb-common-logical-bundle"){
-      const next=importPersistentMixedLogicalBundle(baseCatalog,data);
+      const next=importPersistentMixedLogicalBundle(baseCatalog,data,mixedEditorOptions);
       if(!window.confirm("同梱の独立参考形状 "+next.document.evidence.length+" 件を検証済みの参考資料として新規共通設計に固定します。元の配置・配線は復元されず、開いている共通設計を置換します。出典・製造未認証、発注不可。続行しますか？")){mixedStatus("参考形状付き論理読込を取消（以前の共通設計を保持）");return;}
       showMixedReview(next,"reset");
       mixedStatus("参考形状付き論理読込：部品 "+next.document.project.components.length+"、資料 "+next.document.evidence.length+"。仮配置・未配線・独立DRC未実行・発注不可。");
@@ -1514,7 +1514,7 @@ $("mixed-netlist").onclick=()=>{
 };
 $("mixed-logical-bundle").onclick=()=>{
   try{
-    const bundle=exportPersistentMixedLogicalBundle(baseCatalog,mixedReview?.document);
+    const bundle=exportPersistentMixedLogicalBundle(baseCatalog,mixedReview?.document,mixedEditorOptions);
     const raw=JSON.stringify(bundle,null,2);
     if(new TextEncoder().encode(raw).length>2000000)throw Error("出力上限2 MB");
     downloadSavedReviewText("DO_NOT_ORDER-common-logical-bundle.json",raw);
@@ -2249,7 +2249,7 @@ async function saveMixedNamed(copy){
   try{
     if(!mixedReview||!baseCatalog)throw Error("共通設計を開始してください");
     if(!copy&&!mixedNamedActive)throw Error("保存版を先に開いてください");
-    const doc=openPersistentMixedReviewDocument(baseCatalog,mixedReview.document).document;
+    const doc=openPersistentMixedReviewDocument(baseCatalog,mixedReview.document,mixedEditorOptions).document;
     const id=copy?window.crypto.randomUUID():mixedNamedActive.id;
     const revision=copy?null:mixedNamedActive.revision;
     mixedNamedBusy=true;refreshMixedNamedDirectory();
@@ -2269,8 +2269,8 @@ $("mixed-named-open").onclick=()=>{
     if(!baseCatalog)throw Error("カタログを先に読み込んでください");
     const entry=mixedNamedStore.read().find(e=>e.id===$("mixed-named-list").value);
     if(!entry)throw Error("保存版がありません。一覧を更新してください");
-    const next=openPersistentMixedReviewDocument(baseCatalog,entry.project);
-    if(mixedReview&&!confirm("現在の共通設計を置換しますか？ 未保存の変更は失われます。"))return;
+    const next=openPersistentMixedReviewDocument(baseCatalog,entry.project,mixedEditorOptions);
+    if((mixedReview||mixedHasLocal(next.document))&&!confirm((mixedHasLocal(next.document)?"独自部品資料を含む参考設計です。出典・製造適合未確認、発注不可。":"")+"現在の共通設計を置換しますか？ 未保存の変更は失われます。"))return;
     mixedEpoch++;showMixedReview(next,"reset");
     mixedNamedActive={id:entry.id,revision:entry.revision};
     refreshMixedNamedDirectory();
@@ -2289,7 +2289,7 @@ $("mixed-named-backup").onclick=()=>{
   mixedNamedBackup=null;
   try{
     const entry=selectedMixedNamed();
-    const doc=openPersistentMixedReviewDocument(baseCatalog,entry.project).document;
+    const doc=openPersistentMixedReviewDocument(baseCatalog,entry.project,mixedEditorOptions).document;
     downloadSavedReviewText("DO_NOT_ORDER-mixed-"+entry.id+"-r"+entry.revision+".json",JSON.stringify(doc));
     mixedNamedBackup={id:entry.id,revision:entry.revision};
     message.textContent="バックアップのダウンロードを開始しました r"+entry.revision+"。保存完了を確認してください。";

@@ -967,6 +967,33 @@ def run():
             expect(review_page.locator("#mixed-preview [data-pad]")).to_have_count(0)
             review_page.locator("#mixed-load").set_input_files(local_download.value.path())
             expect(review_page.locator("#mixed-preview [data-pad]")).to_have_count(8)
+            # Named storage keeps local evidence and revalidates it on open/backup.
+            review_page.locator("#mixed-named-copy").click()
+            expect(review_page.locator("#mixed-named-status")).to_contain_text("保存済み r1")
+            local_named_id = review_page.evaluate("""() => JSON.parse(localStorage.getItem('pcbwb.mixed-review.projects.v1')).entries.find(e => e.project.evidence.some(x => x.candidate.lcsc === 'C5423')).id""")
+            review_page.locator("#mixed-new").click()
+            review_page.locator("#mixed-named-list").select_option(local_named_id)
+            review_page.locator("#mixed-named-open").click()
+            expect(review_page.locator("#mixed-named-status")).to_contain_text("保存版を開きました r1")
+            expect(review_page.locator("#mixed-preview [data-pad]")).to_have_count(8)
+            review_page.locator("#mixed-named-update").click()
+            expect(review_page.locator("#mixed-named-status")).to_contain_text("保存済み r2")
+            with review_page.expect_download() as named_local_backup:
+                review_page.locator("#mixed-named-backup").click()
+            assert json.loads(Path(named_local_backup.value.path()).read_text()) == local_doc
+            review_page.locator("#mixed-named-delete").click()
+            expect(review_page.locator("#mixed-named-status")).to_contain_text("保存版を削除しました")
+            expect(review_page.locator("#mixed-preview [data-pad]")).to_have_count(8)
+            with review_page.expect_download() as local_bundle_download:
+                review_page.locator("#mixed-logical-bundle").click()
+            local_bundle = json.loads(Path(local_bundle_download.value.path()).read_text())
+            assert local_bundle["evidence"] == local_doc["evidence"]
+            review_page.locator("#mixed-new").click()
+            review_page.locator("#mixed-load").set_input_files(local_bundle_download.value.path())
+            expect(review_page.locator("#mixed-status")).to_contain_text("参考形状付き論理読込：部品 1、資料 1")
+            expect(review_page.locator("#mixed-preview [data-pad]")).to_have_count(8)
+            review_page.locator("#mixed-netlist").click()
+            expect(review_page.locator("#mixed-status")).to_contain_text("出力拒否")
             review_page.locator("#mixed-board").click()
             expect(review_page.locator("#mixed-status")).to_contain_text("出力拒否")
             assert review_page.evaluate("(key) => localStorage.getItem(key)", KEY) == ordinary_before_local

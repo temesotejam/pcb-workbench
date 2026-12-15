@@ -247,22 +247,34 @@ export function importPersistentMixedLogicalNetlist(base,netlist,evidence=[]){
     version:1,project:{...project,schemaVersion:3,routes:[]},evidence});
 }
 
-// Portable logical handoff includes only the frozen registered SMD evidence
-// actually used by the design. No current-workspace or caller catalog fallback.
-export function exportPersistentMixedLogicalBundle(base,document){
-  const {document:doc}=openPersistentMixedReviewDocument(base,document);
+// Portable logical handoff includes only the frozen evidence actually used.
+// Local identities require the same explicit importer as physical editing.
+// Never accept a serialized catalog, or fall back to the current workspace.
+export function exportPersistentMixedLogicalBundle(base,document,{localImporter=null}={}){
+  const {document:doc}=openPersistentMixedReviewDocument(base,document,{localImporter});
   const used=new Set(doc.project.components.map(c=>c.lcsc));
+  const logical={...doc.project,schemaVersion:1,routes:[]};
+  const catalog=resolveWorkspace(base,workspaceDocument(logical,doc.evidence),localImporter,false,
+    {allowIndependentLocal:typeof localImporter==="function"}).catalog;
   return {format:"pcbwb-common-logical-bundle",version:1,orderReady:false,
-    netlist:exportPersistentMixedLogicalNetlist(base,doc),
+    netlist:exportLogicalNetlist(logical,catalog),
     evidence:doc.evidence.filter(e=>used.has(e.candidate.lcsc))};
 }
-export function importPersistentMixedLogicalBundle(base,bundle){
+export function importPersistentMixedLogicalBundle(base,bundle,{localImporter=null}={}){
   if(!exact(bundle,"evidence,format,netlist,orderReady,version")||
      bundle.format!=="pcbwb-common-logical-bundle"||bundle.version!==1||bundle.orderReady!==false||
      !Array.isArray(bundle.evidence)||bundle.evidence.length>16||
      new TextEncoder().encode(JSON.stringify(bundle)).length>2000000)
     fail("invalid portable logical bundle");
-  const next=importPersistentMixedLogicalNetlist(base,bundle.netlist,bundle.evidence);
+  // First admit evidence against an empty design, then resolve logical identities.
+  // The resulting populated document must pass the complete geometry/model gate.
+  const blank={...createProject("Logical import"),schemaVersion:3,routes:[]};
+  const {document:seed}=openPersistentMixedReviewDocument(base,
+    {format:"pcbwb-persistent-mixed-review",version:1,project:blank,evidence:bundle.evidence},{localImporter});
+  const catalog=resolveWorkspace(base,workspaceDocument({...seed.project,schemaVersion:1},seed.evidence),
+    localImporter,false,{allowIndependentLocal:typeof localImporter==="function"}).catalog;
+  const project=importLogicalNetlist(bundle.netlist,catalog);
+  const next=openPersistentMixedReviewDocument(base,{...seed,project:{...project,schemaVersion:3,routes:[]}},{localImporter});
   const used=new Set(next.document.project.components.map(c=>c.lcsc));
   if(next.document.evidence.some(e=>!used.has(e.candidate.lcsc)))
     fail("unused evidence in portable logical bundle");
