@@ -17,6 +17,7 @@ import {assemblyReviewTables} from "./assembly-review.js";
 import {savedWorkspaceReviewBoard,savedWorkspaceReviewGeometry} from "./saved-workspace-review.js";
 import {initialFourLayerRows,fourLayerNames,fourLayerWorkspaceHash,makeFourLayerMap,remapFourLayerPaths,fourLayerView,makeFourLayerBundle,inspectFourLayerBundle} from "./four-layer-route.js";
 import {referenceReviewRules,normalizeReferenceMaskPaste,serializeReferenceBoard} from "./reference-review-board.js";
+import {inspectCommonZonePreview,zoneContourPath,PREVIEW_LIMIT} from "./detached-zone-preview.js";
 const $=id=>document.getElementById(id);
 const key="pcb-workbench.native-project.v1";
 let catalog,project,footprints,baseCatalog,baseFootprints,evidence=[],recoveryRaw=null,pendingTransaction=null;
@@ -1011,6 +1012,7 @@ $("round-tht-board-export").onclick=()=>{
 let mixedReview=null,mixedEpoch=0,mixedPadStart=null,mixedRoutePoints=[],mixedDrag=null;
 const mixedEditorOptions={localImporter:mixedLocalImporter,allowZones:true};
 let mixedEditorCatalog=null;
+let mixedFillRows=[],mixedFillRequest=0,mixedFillBusy=false;
 const mixedHasLocal=doc=>doc?.evidence?.some(e=>e.registeredDraft!==true)===true;
 function mixedResolvedCatalog(doc){
   if(!mixedHasLocal(doc))return baseCatalog;
@@ -1272,6 +1274,7 @@ function showMixedReview(next,action="edit"){
   else if(action==="edit"&&JSON.stringify(mixedHistory.current)!==JSON.stringify(next.document))
     mixedHistory=projectHistory(mixedHistory,"edit",next.document);
   mixedReview=next;mixedEditorCatalog=editorCatalog;
+  clearMixedFill("設計変更：充填未実行");
   $("mixed-undo").disabled=!mixedHistory.past.length;
   $("mixed-redo").disabled=!mixedHistory.future.length;
   $("mixed-name").value=next.document.project.name;
@@ -1520,6 +1523,90 @@ $("mixed-zone-id").onchange=()=>{
 $("mixed-zone-add").onclick=()=>mixedZoneEdit("add-zone");
 $("mixed-zone-update").onclick=()=>mixedZoneEdit("update-zone");
 $("mixed-zone-remove").onclick=()=>mixedZoneEdit("remove-zone");
+function clearMixedFill(message=""){
+  mixedFillRequest++;
+  mixedFillRows=[];
+  $("mixed-preview").querySelectorAll("[data-mixed-filled-zone]").forEach(e=>e.remove());
+  $("mixed-fill-status").textContent=message;
+}
+function drawMixedFill(){
+  const view=$("mixed-preview"),board=view.querySelector("[data-mixed-board]");
+  view.querySelectorAll("[data-mixed-filled-zone]").forEach(e=>e.remove());
+  if(!board)return;
+  for(const z of mixedFillRows){
+    if(z.layer!==$("mixed-fill-layer").value)continue;
+    const e=document.createElementNS("http://www.w3.org/2000/svg","path");
+    for(const [k,v] of Object.entries({d:zoneContourPath(z.contours),fill:z.layer==="top"?"#f19a54":"#72a8ef",
+      "fill-rule":"evenodd","fill-opacity":.38,"pointer-events":"none","data-mixed-filled-zone":z.id,"data-layer":z.layer}))
+      e.setAttribute(k,String(v));
+    board.after(e);
+  }
+}
+async function readMixedFillJson(response,max,current){
+  if(!current()){await response.body?.cancel();throw Error("設計変更");}
+  if(!response.headers.get("content-type")?.includes("application/json")){await response.body?.cancel();throw Error("銅箔充填サービス未接続（静的Pages単体では利用不可）");}
+  const declared=response.headers.get("Content-Length");
+  if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max)){await response.body?.cancel();throw Error("応答サイズ不正");}
+  if(!response.body)throw Error("応答がありません");
+  const reader=response.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
+  let size=0,body="";
+  try{
+    for(;;){
+      const {done,value}=await reader.read();
+      if(!current()){if(!done)await reader.cancel();throw Error("設計変更");}
+      if(done)break;
+      size+=value.byteLength;
+      if(size>max){await reader.cancel();throw Error("応答が大きすぎます");}
+      body+=decoder.decode(value,{stream:true});
+    }
+    body+=decoder.decode();
+  }catch(e){await reader.cancel().catch(()=>{});throw e;}
+  finally{reader.releaseLock();}
+  const data=JSON.parse(body);
+  if(!response.ok)throw Error(typeof data?.error==="string"?data.error.slice(0,300):"HTTP "+response.status);
+  return data;
+}
+async function runMixedFill(){
+  if(mixedFillBusy)return;
+  clearMixedFill();
+  const token=mixedFillRequest,before=mixedReview,epoch=mixedEpoch,base=baseCatalog;
+  const current=()=>token===mixedFillRequest&&before===mixedReview&&epoch===mixedEpoch&&base===baseCatalog;
+  const status=$("mixed-fill-status"),button=$("mixed-fill-run");
+  mixedFillBusy=true;button.disabled=true;
+  try{
+    if(!before?.document.project.zones?.length||!base||!globalThis.crypto?.subtle)
+      throw Error("ゾーン付き共通設計とHTTPSまたはlocalhostが必要です");
+    if(before.report.preview.ratlines.length)throw Error("未配線リンクを先に解消してください");
+    const doc=before.document,localEvidence=mixedHasLocal(doc);
+    if(localEvidence&&!window.confirm("独自部品資料は真正性・型番未確認です。同一オリジンの銅箔充填サービスに設計と資料を送信しますか？")){
+      status.textContent="送信を取り消しました";return;
+    }
+    const bytes=new TextEncoder().encode(JSON.stringify({document:doc,localEvidence}));
+    if(bytes.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+    if(!current())return;
+    const endpoint=new URL("/api/common-zone-preview",location.origin),opts={cache:"no-store",redirect:"error",credentials:"same-origin"};
+    status.textContent="銅箔充填サービスを確認中…";
+    const info=await readMixedFillJson(await fetch(endpoint,opts),8192,current);
+    if(!current())return;
+    if(info?.service!=="pcbwb-common-zone-preview-v1"||info.orderReady!==false||info.copperLayers!==2||info.previewOnly!==true||info.localEvidenceOptIn!==true)
+      throw Error("未対応の銅箔充填サービス");
+    status.textContent="KiCad銅箔充填・独立DRC中…";
+    const data=await readMixedFillJson(await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:bytes}),PREVIEW_LIMIT,current);
+    if(!current())return;
+    mixedFillRows=inspectCommonZonePreview(data,doc,hash,localEvidence);
+    drawMixedFill();
+    status.textContent=mixedFillRows.length+" 件の充填形状（表示専用・発注不可）";
+  }catch(e){if(current()){mixedFillRows=[];drawMixedFill();status.textContent="充填不可: "+e.message;}}
+  finally{
+    if(!current()&&token===mixedFillRequest)status.textContent="設計操作により以前の充填結果を破棄しました";
+    mixedFillBusy=false;button.disabled=false;
+  }
+}
+$("mixed-fill-run").onclick=runMixedFill;
+$("mixed-fill-clear").onclick=()=>clearMixedFill("充填表示を破棄しました");
+$("mixed-fill-layer").onchange=drawMixedFill;
+
 $("mixed-save").onclick=()=>{
   try{
     const next=openPersistentMixedReviewDocument(baseCatalog,mixedReview?.document,mixedEditorOptions);
