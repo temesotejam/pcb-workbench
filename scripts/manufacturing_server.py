@@ -1818,9 +1818,11 @@ def common_review_fabrication(source, *, local_evidence=False):
         env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
         env["QT_QPA_PLATFORM"] = "offscreen"
         command = ["node", str(ROOT / "scripts/common-drill-review.mjs"), str(input_path),
-                   "--gerbers", "--drc", "--parts-review", "--zip", str(output)]
+                   "--gerbers", "--drc", "--parts-review"]
         if local_evidence:
             command.append("--local-evidence")
+        # The common CLI requires --zip NEW.zip to be the final option pair.
+        command.extend(["--zip", str(output)])
         if run_stage(command, work, env):
             raise Rejected("Common review fabrication failed (unsupported, unrouted or invalid geometry)")
         return common_review_delivery(output, source, local_evidence=local_evidence)
