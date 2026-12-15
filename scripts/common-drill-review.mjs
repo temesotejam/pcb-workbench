@@ -12,6 +12,7 @@ import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
 import {commonAssemblyReviewTables} from "../site/assembly-review.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
+import {resolveWorkspace,workspaceDocument} from "../site/draft-workspace.js";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const sha=v=>createHash("sha256").update(v).digest("hex");
@@ -94,8 +95,8 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
   if(typeof includeGerbers!=="boolean"||typeof includeDrc!=="boolean"||typeof partsReview!=="boolean"||typeof localEvidence!=="boolean")throw Error("Invalid common review option");
   if(outputPath!==undefined&&(typeof outputPath!=="string"||!outputPath.trim()||
      !outputPath.endsWith(".zip")||!includeGerbers||!includeDrc))throw Error("Common ZIP requires Gerber and DRC review");
-  // Explicit offline geometry review only. Do not allow local evidence into the registered assembly delivery path.
-  if(localEvidence&&(!includeGerbers||!includeDrc||partsReview))throw Error("Local evidence requires Gerber and DRC review without parts review");
+  // Explicit offline review only. Local parts/anchors use a distinct, non-hosted scope.
+  if(localEvidence&&(!includeGerbers||!includeDrc))throw Error("Local evidence requires Gerber and DRC review");
   if(partsReview&&outputPath===undefined)throw Error("Parts review requires common ZIP output");
   const output=outputPath===undefined?undefined:resolve(outputPath);
   if(output!==undefined&&existsSync(output))throw Error("Refusing existing review output");
@@ -147,7 +148,10 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
     let assemblyReview;
     if(partsReview){
       const revision=result.documentSha256;
-      const tables=commonAssemblyReviewTables(document.project,catalog,revision);
+      // Derive the effective catalog from the already re-admitted evidence, never from caller-supplied catalog data.
+      const partsCatalog=localEvidence?resolveWorkspace(catalog,workspaceDocument({...document.project,schemaVersion:1,routes:[]},document.evidence),
+        importReviewedPart,false,{allowIndependentLocal:true}).catalog:catalog;
+      const tables=commonAssemblyReviewTables(document.project,partsCatalog,revision);
       const bom="REVIEW_ONLY-parts.csv",placement="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
       writeFileSync(join(dir,bom),tables.bom);
       writeFileSync(join(dir,placement),tables.placement);
@@ -158,7 +162,8 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
       const auditBytes=JSON.stringify(anchor,null,2)+"\n";
       writeFileSync(join(dir,audit),auditBytes);
       Object.assign(expectedHashes,{[bom]:sha(tables.bom),[placement]:sha(tables.placement),[audit]:sha(auditBytes)});
-      assemblyReview={scope:"model-datum-only-not-jlcpcb-cpl",revisionSha256:revision,count:tables.count,
+      assemblyReview={scope:localEvidence?"local-evidence-model-datum-only-not-jlcpcb-cpl":"model-datum-only-not-jlcpcb-cpl",revisionSha256:revision,count:tables.count,
+        ...(localEvidence?{sourceAuthenticityVerified:false,partIdentityVerified:false}:{}),
         anchorParity:true,modelAngleParity:true,centroidVerified:false,rotationVerified:false,assemblyVerified:false,orderReady:false,
         files:[bom,placement,audit]};
     }
