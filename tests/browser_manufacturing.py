@@ -308,12 +308,20 @@ def run():
                 for i, project in enumerate(cases):
                     source = load(project)
                     with page.expect_download(timeout=390000) as event:
-                        button.click()
-                        if i == 1:
-                            # A concurrent edit must not change which snapshot is delivered.
-                            expect(status).to_contain_text("独立検証中")
-                            page.locator("#project-name").fill("Edited during manufacturing")
-                            page.locator("#board-form button").first.click()
+                        with page.expect_response(lambda response: response.url == origin + API
+                                                  and response.request.method == "POST",
+                                                  timeout=390000) as response_event:
+                            button.click()
+                            if i == 1:
+                                # A concurrent edit must not change which snapshot is delivered.
+                                expect(status).to_contain_text("独立検証中")
+                                page.locator("#project-name").fill("Edited during manufacturing")
+                                page.locator("#board-form button").first.click()
+                        response = response_event.value
+                        if response.status != 200:
+                            raise AssertionError(
+                                f"Manufacturing rejected fixture {i} ({project['name']}): "
+                                f"HTTP {response.status}, {response.text()[:1000]}")
                     result = event.value
                     assert len(downloads) == i + 1, "Expected exactly one download per valid design"
                     assert result.suggested_filename == "PCBWB-DRAFT-DO-NOT-ORDER.zip"
