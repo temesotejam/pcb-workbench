@@ -664,13 +664,29 @@ for(const d of [null,{}, {violations:[],unconnected_items:[{}]},
 
 // Common schema-3 drill review from blank: no dummy mounting family.
 // Default browser and manufacturing admission stay unchanged.
-import {commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,reviewCommonDrills,parseCommonReviewOptions,checkCommonReviewDrc} from "../scripts/common-drill-review.mjs";
+import {commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,reviewCommonDrills,parseCommonReviewOptions,checkCommonReviewDrc,commonReviewPlotInventory} from "../scripts/common-drill-review.mjs";
 for(const [args,g,d] of [[[],false,false],[["--gerbers"],true,false],[["--drc"],false,true],
   [["--gerbers","--drc"],true,true],[["--drc","--gerbers"],true,true]])
   assert.deepEqual(parseCommonReviewOptions(args),{includeGerbers:g,includeDrc:d});
 for(const args of [null,["--foo"],["--drc","--drc"],["--gerbers","--gerbers"],[1]])
   assert.throws(()=>parseCommonReviewOptions(args),/Invalid common review options/);
 assert.throws(()=>reviewCommonDrills("unused",{includeDrc:"true"}),/Invalid common review option/);
+for(const options of [{outputPath:"x.zip"},{includeGerbers:true,outputPath:"x.zip"},
+  {includeGerbers:true,includeDrc:true,outputPath:"x.txt"}])
+  assert.throws(()=>reviewCommonDrills("unused",options),/Common ZIP requires/);
+{
+  const p=n=>({file:"reference-"+n,sha256:"a".repeat(64)});
+  const drill=p("drill"),gerber={outlineIdentity:p("edge"),frontPasteGeometry:p("paste"),
+    layers:{"F.Cu":p("top"),"B.Cu":p("bottom")},maskGeometry:{"F.Mask":p("fmask"),"B.Mask":p("bmask")}};
+  const plots=[drill,gerber.outlineIdentity,gerber.frontPasteGeometry,...Object.values(gerber.layers),...Object.values(gerber.maskGeometry)];
+  const names=plots.map(v=>v.file),expected=Object.fromEntries(plots.map(v=>["plots/"+v.file,v.sha256]));
+  assert.deepEqual(commonReviewPlotInventory(drill,gerber,names),expected);
+  assert.deepEqual(commonReviewPlotInventory(drill,gerber,[...names,"reference-job.gbrjob"]),expected);
+  for(const [d,g,e] of [[drill,gerber,names.slice(1)],[drill,gerber,[...names,"unknown.gbr"]],
+    [drill,{...gerber,outlineIdentity:drill},names],[{...drill,file:"../reference.drl"},gerber,names],
+    [{...drill,sha256:"bad"},gerber,names],[drill,{...gerber,maskGeometry:{}},names]])
+    assert.throws(()=>commonReviewPlotInventory(d,g,e),/Unexpected common plot inventory/);
+}
 assert.deepEqual(checkCommonReviewDrc({violations:[{type:"review_warning",severity:"warning"}],unconnected_items:[]}),{findings:1,errors:0,unconnected:0});
 assert.throws(()=>checkCommonReviewDrc({violations:[{type:"shorting_items",severity:"error"},{type:"shorting_items",severity:"error"}],unconnected_items:[]}),/Independent DRC rejected common review.*error:shorting_items=2/);
 assert.throws(()=>checkCommonReviewDrc({violations:[],unconnected_items:[{}]}),/unconnected=1/);
@@ -733,7 +749,26 @@ for(const [holeClass,first,second,layer,points] of [
     const gerberOnly=reviewCommonDrills(input,{includeGerbers:true});
     assert.equal(gerberOnly.independentDrcExecuted,false);
     assert.equal(gerberOnly.drc,undefined);
-    const combined=reviewCommonDrills(input,{includeGerbers:true,includeDrc:true});
+    const output=join(dir,"common-review.zip");
+    const options={includeGerbers:true,includeDrc:true,outputPath:output};
+    const combined=reviewCommonDrills(input,options);
+    assert.equal(combined.format,"pcbwb-common-fabrication-review");
+    assert.equal(combined.status,"review-only");
+    assert.equal(Object.keys(combined.files).length,11);
+    const zipAudit=JSON.parse(execFileSync("python3",["-c",`import sys, zipfile, hashlib, json
+with zipfile.ZipFile(sys.argv[1]) as z:
+ names = z.namelist()
+ m = json.loads(z.read("review-manifest.json"))
+ assert sorted(names) == sorted([*m["files"], "review-manifest.json"])
+ for p, info in m["files"].items():
+  data = z.read(p)
+  assert len(data) == info["bytes"] and hashlib.sha256(data).hexdigest() == info["sha256"]
+ assert z.testzip() is None
+ print(json.dumps(m))`,output],{encoding:"utf8"}));
+    assert.deepEqual(zipAudit,combined);
+    const originalZip=readFileSync(output);
+    assert.throws(()=>reviewCommonDrills(input,options),/Refusing existing review output/);
+    assert.deepEqual(readFileSync(output),originalZip);
     assert.equal(combined.documentSha256,result.documentSha256);
     assert.equal(combined.boardSha256,result.boardSha256);
     assert.equal(combined.drill.holeClass,holeClass);
@@ -757,6 +792,9 @@ for(const [holeClass,first,second,layer,points] of [
       // Model-level geometry admits this width, reference DRC minimum is 0.2 mm.
       assert.equal(reviewCommonDrills(bad).independentDrcExecuted,false);
       assert.throws(()=>reviewCommonDrills(bad,{includeDrc:true}),/Independent DRC rejected/);
+      const failedZip=join(dir,"narrow.zip");
+      assert.throws(()=>reviewCommonDrills(bad,{...options,outputPath:failedZip}),/Independent DRC rejected/);
+      assert.equal(existsSync(failedZip),false);
       assert.equal(readFileSync(bad,"utf8"),badSource);
     }
     assert.equal(combined.manufacturingQualified,false);

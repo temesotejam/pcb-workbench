@@ -1,8 +1,8 @@
 // Independent drill parity for any nonempty supported schema-3 board.
-// Optional Gerber parity and independent DRC on the same snapshot; no manufacturing bundle or approval.
-import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync} from "node:fs";
+// Optional Gerber parity, independent DRC and review-only ZIP on the same snapshot; no manufacturing approval.
+import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync,readdirSync,lstatSync,copyFileSync,constants,existsSync} from "node:fs";
 import {tmpdir} from "node:os";
-import {join} from "node:path";
+import {join,resolve} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
@@ -64,9 +64,27 @@ export function checkCommonReviewDrc(report){
       "; findings: "+types+")",{cause:error});
   }
 }
-export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=false}={}){
+// Only the seven independently audited plot files may enter the review archive.
+export function commonReviewPlotInventory(drill,gerber,entries){
+  const plots=[drill,gerber?.outlineIdentity,gerber?.frontPasteGeometry,
+    ...Object.values(gerber?.layers??{}),...Object.values(gerber?.maskGeometry??{})];
+  const names=plots.map(p=>p?.file);
+  if(plots.length!==7||new Set(names).size!==7||
+     plots.some(p=>typeof p?.file!=="string"||!/^reference[A-Za-z0-9_.-]*$/.test(p.file)||
+       typeof p.sha256!=="string"||!/^[0-9a-f]{64}$/.test(p.sha256))||
+     !Array.isArray(entries)||names.some(n=>!entries.includes(n))||
+     entries.some(n=>!names.includes(n)&&n!=="reference-job.gbrjob"))
+    throw Error("Unexpected common plot inventory");
+  return Object.fromEntries(plots.map(p=>["plots/"+p.file,p.sha256]));
+}
+export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=false,outputPath}={}){
   if(typeof includeGerbers!=="boolean"||typeof includeDrc!=="boolean")throw Error("Invalid common review option");
-  const catalog=JSON.parse(readFileSync(join(root,"library/catalog.json"),"utf8"));
+  if(outputPath!==undefined&&(typeof outputPath!=="string"||!outputPath.trim()||
+     !outputPath.endsWith(".zip")||!includeGerbers||!includeDrc))throw Error("Common ZIP requires Gerber and DRC review");
+  const output=outputPath===undefined?undefined:resolve(outputPath);
+  if(output!==undefined&&existsSync(output))throw Error("Refusing existing review output");
+  const catalogBytes=readFileSync(join(root,"library/catalog.json"));
+  const catalog=JSON.parse(catalogBytes.toString("utf8"));
   const {document,report}=openPersistentMixedReviewDocument(catalog,readJson(inputPath),{includeSingleMountBoard:true});
   if(!report.board||!report.components)throw Error("Common drill review requires a nonempty board");
   if(report.preview.ratlines.length)throw Error("Unrouted common drill review");
@@ -97,13 +115,44 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
           verifyPaste:true,verifyMask:true,commonMountReview:true})}));
       checkCommonGerberAudit(gerber,report.preview);
     }
-    return {format:"pcbwb-common-drill-review",version:1,documentSha256:sha(JSON.stringify(document)),
+    const result={format:"pcbwb-common-drill-review",version:1,documentSha256:sha(JSON.stringify(document)),
       boardSha256:sha(report.board),drill:{...drill,sha256:sha(readFileSync(join(plot,drill.file)))},
       ...(includeGerbers?{gerber}:{}),...(includeDrc?{drc}:{}),independentDrcExecuted:includeDrc,manufacturingQualified:false,orderReady:false};
+    if(output===undefined)return result;
+    const plotHashes=commonReviewPlotInventory(result.drill,gerber,readdirSync(plot));
+    writeFileSync(join(dir,"design.json"),JSON.stringify(document));
+    const expectedHashes={"design.json":result.documentSha256,
+      "reference.kicad_pcb":result.boardSha256,"reference.kicad_dru":drc.rulesSha256,
+      "drc.json":drc.sha256,...plotHashes};
+    const paths=Object.keys(expectedHashes).sort();
+    const files=Object.fromEntries(paths.map(p=>{
+      const path=join(dir,p),stat=lstatSync(path);
+      if(!stat.isFile()||!stat.size||stat.size>32*1024*1024)throw Error("Invalid common review file: "+p);
+      const hash=sha(readFileSync(path));
+      if(hash!==expectedHashes[p])throw Error("Audited common review file changed: "+p);
+      return [p,{bytes:stat.size,sha256:hash}];
+    }));
+    const manifest={...result,format:"pcbwb-common-fabrication-review",status:"review-only",
+      catalogSha256:sha(catalogBytes),files,limitations:["No silkscreen or zone export",
+        "No production BOM/CPL or assembly qualification","Unaudited Gerber job metadata omitted",
+        "DRC warnings retained","No production or order approval"]};
+    writeFileSync(join(dir,"review-manifest.json"),JSON.stringify(manifest,null,2)+"\n");
+    // Standard-library ZIP; explicit names only, never overwrite a user file.
+    const archive=join(dir,"review.zip");
+    // Reopen the finished archive and recheck its actual bytes before publication.
+    run("python3",["-c","import sys, zipfile, hashlib, json\narchive, *paths = sys.argv[1:]\nwith open('review-manifest.json', 'rb') as f:\n manifest_bytes = f.read()\nmanifest = json.loads(manifest_bytes)\nexpected = manifest['files']\nif len(paths) != len(set(paths)) or set(paths) != set(expected) | {'review-manifest.json'}:\n raise ValueError('Common review ZIP inventory mismatch')\nwith zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED) as z:\n for p in paths: z.write(p, p)\nwith zipfile.ZipFile(archive) as z:\n if sorted(z.namelist()) != sorted(paths) or z.read('review-manifest.json') != manifest_bytes:\n  raise ValueError('Common review ZIP inventory or manifest changed')\n for p, info in expected.items():\n  data = z.read(p)\n  if len(data) != info['bytes'] or hashlib.sha256(data).hexdigest() != info['sha256']:\n   raise ValueError('Common review ZIP payload changed: ' + p)\n if z.testzip() is not None:\n  raise ValueError('Common review ZIP CRC mismatch')\n",archive,...paths,"review-manifest.json"]);
+    copyFileSync(archive,output,constants.COPYFILE_EXCL);
+    return manifest;
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
   const [input,...extra]=process.argv.slice(2);
-  if(!input)throw Error("Usage: node scripts/common-drill-review.mjs INPUT.json [--gerbers] [--drc]");
-  console.log(JSON.stringify(reviewCommonDrills(input,parseCommonReviewOptions(extra)),null,2));
+  if(!input)throw Error("Usage: node scripts/common-drill-review.mjs INPUT.json [--gerbers] [--drc] [--zip NEW.zip]");
+  const i=extra.indexOf("--zip");
+  let outputPath;
+  if(i!==-1){
+    if(i!==extra.length-2)throw Error("--zip NEW.zip must be the final option");
+    outputPath=extra[i+1];extra.splice(i,2);
+  }
+  console.log(JSON.stringify(reviewCommonDrills(input,{...parseCommonReviewOptions(extra),outputPath}),null,2));
 }catch(e){console.error(e.message);process.exitCode=1;}
