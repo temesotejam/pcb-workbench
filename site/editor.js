@@ -1523,10 +1523,11 @@ $("mixed-logical-bundle").onclick=()=>{
 };
 $("mixed-board").onclick=()=>{
   try{
-    const next=openPersistentMixedReviewDocument(baseCatalog,mixedReview?.document,{includeSingleMountBoard:true});
+    const local=mixedHasLocal(mixedReview?.document);
+    const next=openPersistentMixedReviewDocument(baseCatalog,mixedReview?.document,{includeSingleMountBoard:true,...(local?mixedEditorOptions:{})});
     if(typeof next.report.board!=="string"||!next.report.board)throw Error("参考KiCad出力には対応部品の配置が必要です");
-    downloadSavedReviewText("DO_NOT_ORDER-mixed-workspace.kicad_pcb",next.report.board);
-    mixedStatus("参考KiCad保存 · 未配線リンク "+next.report.preview.ratlines.length+" · 独立DRC未実行・発注不可");
+    downloadSavedReviewText(local?"DO_NOT_ORDER-local-evidence-workspace.kicad_pcb":"DO_NOT_ORDER-mixed-workspace.kicad_pcb",next.report.board);
+    mixedStatus("参考KiCad保存 · 未配線リンク "+next.report.preview.ratlines.length+" · 独立DRC未実行・発注不可"+(local?" · 独自部品の資料・型番未検証":""));
   }catch(e){mixedStatus("出力拒否："+e.message);}
 };
 

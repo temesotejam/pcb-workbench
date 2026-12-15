@@ -1018,8 +1018,13 @@ def run():
             expect(review_page.locator("#mixed-preview [data-pad]")).to_have_count(8)
             review_page.locator("#mixed-netlist").click()
             expect(review_page.locator("#mixed-status")).to_contain_text("出力拒否")
-            review_page.locator("#mixed-board").click()
-            expect(review_page.locator("#mixed-status")).to_contain_text("出力拒否")
+            with review_page.expect_download() as local_board_event:
+                review_page.locator("#mixed-board").click()
+            local_board = local_board_event.value
+            assert local_board.suggested_filename == "DO_NOT_ORDER-local-evidence-workspace.kicad_pcb"
+            assert "(kicad_pcb" in Path(local_board.path()).read_text(encoding="utf8")
+            expect(review_page.locator("#mixed-status")).to_contain_text("独自部品の資料・型番未検証")
+            expect(review_page.locator("#mixed-status")).to_contain_text("独立DRC未実行・発注不可")
             assert review_page.evaluate("(key) => localStorage.getItem(key)", KEY) == ordinary_before_local
             review_page.locator("#review-import-add").click()
             expect(review_page.locator("#review-import-status")).to_contain_text("論理設計用部品を追加しました")
