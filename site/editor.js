@@ -7,7 +7,7 @@ import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from
 import {moveFromDrag} from "./editor-geometry.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
-import {copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,createBlankMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument,applyPersistentMixedReviewTransaction,mixedRouteForest,exportPersistentMixedLogicalNetlist,importPersistentMixedLogicalNetlist} from "./round-tht-migration.js";
+import {copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,createBlankMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument,applyPersistentMixedReviewTransaction,mixedRouteForest,exportPersistentMixedLogicalNetlist,importPersistentMixedLogicalNetlist,exportPersistentMixedLogicalBundle,importPersistentMixedLogicalBundle} from "./round-tht-migration.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths,jlcTrackReference} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision,referenceRouteMetrics} from "./reference-route-preview.js";
@@ -1334,7 +1334,12 @@ $("mixed-load").onchange=async()=>{
     if(token!==mixedEpoch)return;
     if(new TextEncoder().encode(raw).length>2000000)throw Error("入力上限2 MB");
     const data=JSON.parse(raw);
-    if(data?.format==="pcbwb-logical-netlist"){
+    if(data?.format==="pcbwb-common-logical-bundle"){
+      const next=importPersistentMixedLogicalBundle(baseCatalog,data);
+      if(!window.confirm("同梱の独立参考形状 "+next.document.evidence.length+" 件を検証済みの参考資料として新規共通設計に固定します。元の配置・配線は復元されず、開いている共通設計を置換します。出典・製造未認証、発注不可。続行しますか？"))return;
+      showMixedReview(next,"reset");
+      mixedStatus("参考形状付き論理読込：部品 "+next.document.project.components.length+"、資料 "+next.document.evidence.length+"。仮配置・未配線・独立DRC未実行・発注不可。");
+    }else if(data?.format==="pcbwb-logical-netlist"){
       const frozen=mixedReview?.document.evidence??evidence.filter(e=>e.registeredDraft===true&&e.preview?.source===INDEPENDENT_PREVIEW_SOURCE);
       const next=importPersistentMixedLogicalNetlist(baseCatalog,data,frozen);
       if(mixedReview&&!window.confirm("論理ネットリストから新規共通設計を作成します。元の配置・配線は復元されません。必要なら先にJSON保存してください。続行しますか？"))return;
@@ -1470,6 +1475,15 @@ $("mixed-netlist").onclick=()=>{
     if(new TextEncoder().encode(raw).length>2000000)throw Error("出力上限2 MB");
     downloadSavedReviewText("DO_NOT_ORDER-common-logical-netlist.json",raw);
     mixedStatus("論理ネットリスト保存：部品 "+netlist.components.length+"、ネット "+netlist.nets.length+"。配置・銅箔・参考形状資料は含みません。");
+  }catch(e){mixedStatus("出力拒否："+e.message);}
+};
+$("mixed-logical-bundle").onclick=()=>{
+  try{
+    const bundle=exportPersistentMixedLogicalBundle(baseCatalog,mixedReview?.document);
+    const raw=JSON.stringify(bundle,null,2);
+    if(new TextEncoder().encode(raw).length>2000000)throw Error("出力上限2 MB");
+    downloadSavedReviewText("DO_NOT_ORDER-common-logical-bundle.json",raw);
+    mixedStatus("参考形状付き論理保存：部品 "+bundle.netlist.components.length+"、資料 "+bundle.evidence.length+"。配置・銅箔は含みません。");
   }catch(e){mixedStatus("出力拒否："+e.message);}
 };
 $("mixed-board").onclick=()=>{
