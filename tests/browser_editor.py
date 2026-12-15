@@ -963,6 +963,30 @@ def run():
             local_doc = json.loads(Path(local_download.value.path()).read_text())
             assert local_doc["project"]["components"][0]["lcsc"] == "C5423"
             assert local_doc["evidence"][0]["editableDraft"] is True
+            # Distinct local capability and request; this transport is deliberately mocked.
+            local_status = review_page.locator("#mixed-fabrication-status")
+            local_button = review_page.locator("#common-local-fabrication")
+            local_requests = []
+            def local_transport(route):
+                if route.request.method == "GET":
+                    route.fulfill(status=200, content_type="application/json", body=json.dumps({
+                        "service": "pcbwb-common-local-evidence-review-v1", "orderReady": False,
+                        "independentDrc": True, "gerberLayers": 6, "partsReview": True,
+                        "assemblyVerified": False, "sourceAuthenticityVerified": False,
+                        "partIdentityVerified": False, "manifestFiles": 14}))
+                else:
+                    local_requests.append(json.loads(route.request.post_data_buffer))
+                    route.fulfill(status=422, content_type="application/json",
+                                  body=json.dumps({"error": "synthetic local transport rejection"}))
+            review_page.route("**/api/common-local-evidence-review", local_transport)
+            review_page.locator("#common-fabrication").click()
+            expect(local_status).to_contain_text("取得不可")
+            assert not local_requests
+            local_button.click()
+            expect(local_status).to_contain_text("synthetic local transport rejection")
+            expect(local_button).to_be_enabled()
+            assert local_requests == [local_doc]
+            review_page.unroute("**/api/common-local-evidence-review", local_transport)
             review_page.locator("#mixed-new").click()
             expect(review_page.locator("#mixed-preview [data-pad]")).to_have_count(0)
             review_page.locator("#mixed-load").set_input_files(local_download.value.path())
