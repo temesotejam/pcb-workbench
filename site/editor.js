@@ -1328,6 +1328,7 @@ $("mixed-load").onchange=async()=>{
   if(!file)return;
   const token=++mixedEpoch;invalidateMixedTransaction();
   input.value="";
+  mixedStatus("共通設計を読込・検証中…");
   try{
     if(!baseCatalog||file.size>2000000)throw Error("カタログ未取得または入力上限2 MB");
     const raw=await file.text();
@@ -1336,13 +1337,13 @@ $("mixed-load").onchange=async()=>{
     const data=JSON.parse(raw);
     if(data?.format==="pcbwb-common-logical-bundle"){
       const next=importPersistentMixedLogicalBundle(baseCatalog,data);
-      if(!window.confirm("同梱の独立参考形状 "+next.document.evidence.length+" 件を検証済みの参考資料として新規共通設計に固定します。元の配置・配線は復元されず、開いている共通設計を置換します。出典・製造未認証、発注不可。続行しますか？"))return;
+      if(!window.confirm("同梱の独立参考形状 "+next.document.evidence.length+" 件を検証済みの参考資料として新規共通設計に固定します。元の配置・配線は復元されず、開いている共通設計を置換します。出典・製造未認証、発注不可。続行しますか？")){mixedStatus("参考形状付き論理読込を取消（以前の共通設計を保持）");return;}
       showMixedReview(next,"reset");
       mixedStatus("参考形状付き論理読込：部品 "+next.document.project.components.length+"、資料 "+next.document.evidence.length+"。仮配置・未配線・独立DRC未実行・発注不可。");
     }else if(data?.format==="pcbwb-logical-netlist"){
       const frozen=mixedReview?.document.evidence??evidence.filter(e=>e.registeredDraft===true&&e.preview?.source===INDEPENDENT_PREVIEW_SOURCE);
       const next=importPersistentMixedLogicalNetlist(baseCatalog,data,frozen);
-      if(mixedReview&&!window.confirm("論理ネットリストから新規共通設計を作成します。元の配置・配線は復元されません。必要なら先にJSON保存してください。続行しますか？"))return;
+      if(mixedReview&&!window.confirm("論理ネットリストから新規共通設計を作成します。元の配置・配線は復元されません。必要なら先にJSON保存してください。続行しますか？")){mixedStatus("論理ネットリスト読込を取消（以前の共通設計を保持）");return;}
       showMixedReview(next,"reset");
       mixedStatus("論理ネットリスト読込：部品 "+next.document.project.components.length+"、ネット "+next.document.project.nets.length+"。仮配置・未配線・独立DRC未実行・発注不可。");
     }else showMixedReview(openPersistentMixedReviewDocument(baseCatalog,data),"reset");
