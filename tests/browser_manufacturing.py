@@ -689,6 +689,60 @@ def run():
                     assert manifest["orderReady"] is False
                 assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
 
+                # Actual authenticated common API downloads for every hole class.
+                common_button = page.locator("#common-fabrication")
+                common_fixtures = sorted(fixture_dir.glob("common-*.json"))
+                assert len(common_fixtures) == 4
+                prior_downloads = len(downloads)
+                for fixture in common_fixtures:
+                    common_design = json.loads(fixture.read_text(encoding="utf8"))
+                    page.locator("#mixed-load").set_input_files(fixture)
+                    expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 0")
+                    with page.expect_download(timeout=390000) as event:
+                        common_button.click()
+                    download = event.value
+                    assert download.suggested_filename == "PCBWB-COMMON-REVIEW-DO-NOT-ORDER.zip"
+                    common_bytes = Path(download.path()).read_bytes()
+                    with zipfile.ZipFile(download.path()) as archive:
+                        assert archive.testzip() is None
+                        assert json.loads(archive.read("design.json")) == common_design
+                        manifest = json.loads(archive.read("review-manifest.json"))
+                        assert manifest["drill"]["holeClass"] == fixture.stem.removeprefix("common-")
+                        assert manifest["drc"]["unconnected"] == manifest["drc"]["errors"] == 0
+                        assert manifest["orderReady"] is False
+                        assert len(archive.namelist()) == 15
+                        assert manifest["assemblyReview"]["count"] == 2
+                        for name, record in manifest["files"].items():
+                            payload = archive.read(name)
+                            assert len(payload) == record["bytes"]
+                            assert hashlib.sha256(payload).hexdigest() == record["sha256"]
+                    expect(mixed_status).to_contain_text("参考部品 2 件")
+                    expect(common_button).to_be_enabled()
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                    print("Live Chromium common manufacturing verified:", fixture.name, flush=True)
+                assert len(downloads) == prior_downloads + 4
+                # Replay valid archive after removing the current route during POST.
+                common_api = origin + "/api/common-review-fabrication"
+                page.locator("#mixed-route").select_option(index=1)
+                def stale_common(route):
+                    if route.request.method != "POST":
+                        return route.continue_()
+                    submitted = route.request.post_data_buffer
+                    assert json.loads(submitted) == common_design
+                    page.evaluate("document.getElementById('mixed-remove').click()")
+                    route.fulfill(status=200, content_type="application/zip",
+                                  headers={"X-PCBWB-Source-SHA256":hashlib.sha256(submitted).hexdigest(),
+                                           "X-PCBWB-Bundle-SHA256":hashlib.sha256(common_bytes).hexdigest()},
+                                  body=common_bytes)
+                page.route(common_api, stale_common)
+                common_button.click()
+                expect(mixed_status).to_contain_text("以前の出力結果を破棄", timeout=30000)
+                expect(common_button).to_be_enabled()
+                expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
+                assert len(downloads) == prior_downloads + 4
+                page.unroute(common_api, stale_common)
+                assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+
                 assert not errors, errors
                 context.close()
                 browser.close()

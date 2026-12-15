@@ -749,6 +749,11 @@ for(const [holeClass,first,second,layer,points] of [
   assert.equal(commonDrillExpectations(report).vias.length,points.length);
   assert.equal(commonDrillExpectations(report).components.length,first===passive.lcsc?0:second===passive.lcsc?2:4);
   assert.equal(Boolean(state.report.board),first!==passive.lcsc);
+  const commonFixtureArg=process.argv.indexOf("--mixed-fixture-dir");
+  if(commonFixtureArg>=0){
+    assert.ok(process.argv.includes("--geometry-only")&&process.argv[commonFixtureArg+1]);
+    writeFileSync(join(process.argv[commonFixtureArg+1],"common-"+holeClass+".json"),original);
+  }
   if(process.argv.includes("--geometry-only"))continue;
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-common-drill-fixture-"));
   try{
@@ -872,6 +877,34 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
     assert.equal(hostedCommon.assemblyReview.count,2);
     assert.equal(hostedCommon.orderReady,false);
     console.log(JSON.stringify({commonHostedReview:holeClass,files:15,anchorParity:true,orderReady:false}));
+    // Browser verifier uses actual KiCad-generated archive bytes, not a synthetic success.
+    const {hostedCommonReviewSummary,hostedMixedReviewSummary}=await import("../library/browser-independent-review-project.js");
+    const {unzipSync,zipSync}=await import("fflate");
+    const source=new TextEncoder().encode(original),archive=new Uint8Array(readFileSync(assemblyZip));
+    assert.deepEqual(await hostedCommonReviewSummary(archive,source),{findings:assembly.drc.findings,files:14,
+      componentHoles:report.expectedDrills.length,viaHoles:points.length,partsCount:2});
+    await assert.rejects(()=>hostedMixedReviewSummary(archive,source,true));
+    await assert.rejects(()=>hostedCommonReviewSummary(new Uint8Array(readFileSync(output)),source));
+    const stale=JSON.parse(original);stale.project.name+=" changed";
+    await assert.rejects(()=>hostedCommonReviewSummary(archive,new TextEncoder().encode(JSON.stringify(stale))));
+    for(const mutate of [
+      m=>{m.orderReady=true},m=>{m.independentDrcExecuted=false},m=>{m.documentSha256="0".repeat(64)},
+      m=>{m.drill.holeClass="wrong"},m=>{m.gerber.mountClass="wrong"},
+      m=>{m.gerber.layers["F.Cu"].smdPadFlashes++},m=>{m.assemblyReview.centroidVerified=true}
+    ]){
+      const entries=unzipSync(archive),name="review-manifest.json",m=JSON.parse(new TextDecoder().decode(entries[name]));
+      mutate(m);entries[name]=new TextEncoder().encode(JSON.stringify(m));
+      await assert.rejects(()=>hostedCommonReviewSummary(zipSync(entries),source));
+    }
+    for(const mode of ["missing","changed","extra"]){
+      const entries=unzipSync(archive);
+      if(mode==="missing")delete entries["drc.json"];
+      if(mode==="changed")entries["drc.json"][0]^=1;
+      if(mode==="extra")entries["unexpected.txt"]=new Uint8Array([1]);
+      await assert.rejects(()=>hostedCommonReviewSummary(zipSync(entries),source));
+    }
+    console.log("Browser common archive verification passed: "+holeClass);
+
     const zipAudit=JSON.parse(execFileSync("python3",["-c",`import sys, zipfile, hashlib, json
 with zipfile.ZipFile(sys.argv[1]) as z:
  names = z.namelist()
