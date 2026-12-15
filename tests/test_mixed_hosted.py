@@ -176,6 +176,41 @@ class MixedHostedTests(unittest.TestCase):
         with self.assertRaises(Rejected):
             mixed_review_bundle(out, self.source, parts_review=True)
 
+    def test_common_cli_option_order_and_scope(self):
+        from unittest.mock import patch
+        from scripts.manufacturing_server import common_review_fabrication, common_local_review_fabrication
+
+        for local, invoke in ((False, common_review_fabrication), (True, common_local_review_fabrication)):
+            with self.subTest(local=local):
+                def stage(command, cwd, env):
+                    self.assertEqual(command[0], "node")
+                    self.assertTrue(command[1].endswith("/scripts/common-drill-review.mjs"))
+                    self.assertEqual(Path(command[2]).read_bytes(), self.source)
+                    options = ["--gerbers", "--drc", "--parts-review"]
+                    if local:
+                        options.append("--local-evidence")
+                    self.assertEqual(command[3:-2], options)
+                    self.assertEqual(command[-2], "--zip")
+                    self.assertEqual(Path(command[-1]), cwd / "review.zip")
+                    return 0
+
+                def deliver(output, source, *, local_evidence=False):
+                    self.assertEqual(output.name, "review.zip")
+                    self.assertEqual(source, self.source)
+                    self.assertIs(local_evidence, local)
+                    return b"review-only"
+
+                with patch("scripts.manufacturing_server.run_stage", side_effect=stage) as runner, \
+                     patch("scripts.manufacturing_server.common_review_delivery", side_effect=deliver) as delivery:
+                    self.assertEqual(invoke(self.source), b"review-only")
+                    runner.assert_called_once()
+                    delivery.assert_called_once()
+                with patch("scripts.manufacturing_server.run_stage", return_value=1), \
+                     patch("scripts.manufacturing_server.common_review_delivery") as delivery:
+                    with self.assertRaises(Rejected):
+                        invoke(self.source)
+                    delivery.assert_not_called()
+
     def test_http_dispatch_and_hashes(self):
         calls = []
         def runner(source):
