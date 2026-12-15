@@ -1,3 +1,9 @@
+### Authenticated common copper fill preview (2026-12-16 JST)
+
+- PR #359 final head 86cd608 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/49654542846), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/49654543148), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/49654542805); squash merged ae7ed08.
+- Candidate: GET/HEAD capability and POST `/api/common-zone-preview` on the existing authenticated same-origin, bounded single-job server. Explicit request `{document,localEvidence:boolean}`, fresh isolated common-zone CLI fill, existing preview audit, exact normalized design equality, local scope, zone identity and three file digest bindings, plus exact request-byte SHA-256. Return bounded review-only JSON, never a manufacturing ZIP or order approval. Child processes do not inherit PCBWB_ settings. Existing endpoints and DRC gates unchanged.
+- Added mocked stage/snapshot and real HTTP auth/origin/response dispatch tests, plus fresh actual KiCad authenticated HTTP regressions for both existing synthetic SMD and SMD/THT local-evidence fixtures. Local git DNS failed; Python and Node available, Bun/KiCad absent. New CI pending; no local full-suite success claim. Next: confirm CI, integrate browser capability check and validated contours with request snapshot invalidation, then independent zoned Gerber audit. No dependencies, user-design edits or orders.
+
 ### Common filled copper preview evidence (2026-12-16 JST)
 
 - PR #358 final head 79b753a passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/49641913650), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/49641913571), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/49641913048); squash merged c6e9293.
