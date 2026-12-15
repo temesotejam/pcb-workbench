@@ -248,7 +248,13 @@ export async function hostedIndependentDrcSummary(bytes,source,withApertures=fal
 
 // Hosted mixed schema-3 ZIP: validate the complete bounded inventory before
 // download. This checks transport and report binding, not Gerber geometry in JS.
-export async function hostedMixedReviewSummary(bytes,source,partsReview=false){
+export function hostedMixedReviewSummary(bytes,source,partsReview=false){
+  return hostedFabricationSummary(bytes,source,partsReview,false);
+}
+export function hostedCommonReviewSummary(bytes,source){
+  return hostedFabricationSummary(bytes,source,true,true);
+}
+async function hostedFabricationSummary(bytes,source,partsReview,commonReview){
   const max=32*1024*1024, individual=4*1024*1024;
   const reject=()=>{throw Error("混在参考ZIPの内容照合に失敗しました")};
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
@@ -256,8 +262,9 @@ export async function hostedMixedReviewSummary(bytes,source,partsReview=false){
   const fixed=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json"];
   if(typeof partsReview!=="boolean")reject();
   if(partsReview)fixed.push("REVIEW_ONLY-parts.csv","REVIEW_ONLY-placement.csv","REVIEW_ONLY-anchor-audit.json");
-  const fileCount=partsReview?14:11, zipCount=fileCount+3;
-  const extra=["review-manifest.json","submitted-design.json","DO_NOT_ORDER.txt"];
+  const fileCount=partsReview?14:11;
+  const extra=commonReview?["review-manifest.json"]:["review-manifest.json","submitted-design.json","DO_NOT_ORDER.txt"];
+  const zipCount=fileCount+extra.length;
   const seen=new Map();let total=0;
   const files=unzipSync(bytes,{filter:entry=>{
     const n=entry.name, size=entry.originalSize;
@@ -273,7 +280,7 @@ export async function hostedMixedReviewSummary(bytes,source,partsReview=false){
   const parse=n=>JSON.parse(decoder.decode(files[n]));
   const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
   const submitted=files["submitted-design.json"];
-  if(submitted.length!==source.length||submitted.some((b,i)=>b!==source[i]))reject();
+  if(!commonReview&&(submitted.length!==source.length||submitted.some((b,i)=>b!==source[i])))reject();
   // JSON object key ordering and whitespace are not part of the normalized document.
   const stable=v=>v===null||typeof v!=="object"?JSON.stringify(v):
     Array.isArray(v)?"["+v.map(stable).join(",")+"]":
@@ -281,7 +288,8 @@ export async function hostedMixedReviewSummary(bytes,source,partsReview=false){
   const sourceDoc=JSON.parse(decoder.decode(source));
   if(stable(parse("design.json"))!==stable(sourceDoc))reject();
   const m=parse("review-manifest.json"),record=m?.files;
-  if(m?.format!=="pcbwb-mixed-fabrication-review"||m.version!==1||m.status!=="review-only"||
+  if(m?.format!==(commonReview?"pcbwb-common-fabrication-review":"pcbwb-mixed-fabrication-review")||m.version!==1||m.status!=="review-only"||
+     (commonReview&&m.independentDrcExecuted!==true)||
      m.orderReady!==false||m.manufacturingQualified!==false||
      !record||typeof record!=="object"||Array.isArray(record)||
      Object.hasOwn(m,"assemblyReview")!==partsReview||Object.keys(record).length!==fileCount||[...seen.keys()].filter(n=>!extra.includes(n)).some(n=>!Object.hasOwn(record,n)))reject();
@@ -301,14 +309,27 @@ export async function hostedMixedReviewSummary(bytes,source,partsReview=false){
   if(!Array.isArray(routes)||routes.some(r=>!Array.isArray(r?.waypoints)))reject();
   const expectedVias=routes.reduce((n,r)=>n+r.waypoints.filter(w=>w?.via).length,0);
   const holes=d.platedComponentHoles,vias=d.platedViaHoles;
-  if(!Number.isSafeInteger(holes)||holes<1||!Number.isSafeInteger(vias)||vias!==expectedVias||
+  if(!Number.isSafeInteger(holes)||holes<(commonReview?0:1)||!Number.isSafeInteger(vias)||vias!==expectedVias||
      d.resolutionMm!==0.001||d.coordinateSystem!=="absolute metric; x=100+x_model, y=-100+y_model"||
      Object.values(g.layers).some(v=>v.platedPadFlashes!==holes||v.viaFlashes!==vias)||
      Object.values(g.maskGeometry).some(v=>v.platedPadOpenings!==holes||v.viaOpenings!==0))reject();
+  if(commonReview){
+    const smd=g.frontPasteGeometry?.padFlashes;
+    const holeClass=holes?(vias?"mixed":"component-only"):(vias?"via-only":"drill-free");
+    const mountClass=holes?(smd?"mixed":"tht-only"):"smd-only";
+    if(!Number.isSafeInteger(smd)||smd<0||smd+holes===0||d.holeClass!==holeClass||d.file!=="reference.drl"||
+       g.mountClass!==mountClass||g.frontPasteGeometry.stencilQualified!==false||g.frontPasteGeometry.orderReady!==false||
+       m.documentSha256!==record["design.json"].sha256||m.boardSha256!==record["reference.kicad_pcb"].sha256||
+       m.drc?.sha256!==record["drc.json"].sha256||m.drc?.rulesSha256!==record["reference.kicad_dru"].sha256)reject();
+    for(const [c,k,n] of [["F.Cu","F.Mask",smd],["B.Cu","B.Mask",0]]){
+      const copper=g.layers[c],mask=g.maskGeometry[k];
+      if(copper.smdPadFlashes!==n||mask.smdPadOpenings!==n||mask.maskQualified!==false||mask.orderReady!==false)reject();
+    }
+  }
   const report=parse("drc.json"),drc=m.drc;
   if(!Array.isArray(report?.violations)||!Array.isArray(report.unconnected_items)||report.unconnected_items.length||
      report.violations.some(v=>v?.severity!=="warning")||drc?.errors!==0||drc.unconnected!==0||
-     drc.findings!==report.violations.length||!decoder.decode(files["DO_NOT_ORDER.txt"]).includes("REVIEW ONLY"))reject();
+     drc.findings!==report.violations.length||(!commonReview&&!decoder.decode(files["DO_NOT_ORDER.txt"]).includes("REVIEW ONLY")))reject();
   const summary={findings:drc.findings,files:fileCount,componentHoles:holes,viaHoles:vias};
   if(partsReview){
     const bom="REVIEW_ONLY-parts.csv",pos="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
