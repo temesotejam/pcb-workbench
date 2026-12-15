@@ -664,7 +664,18 @@ for(const d of [null,{}, {violations:[],unconnected_items:[{}]},
 
 // Common schema-3 drill review from blank: no dummy mounting family.
 // Default browser and manufacturing admission stay unchanged.
-import {commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,reviewCommonDrills} from "../scripts/common-drill-review.mjs";
+import {commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,reviewCommonDrills,parseCommonReviewOptions,checkCommonReviewDrc} from "../scripts/common-drill-review.mjs";
+for(const [args,g,d] of [[[],false,false],[["--gerbers"],true,false],[["--drc"],false,true],
+  [["--gerbers","--drc"],true,true],[["--drc","--gerbers"],true,true]])
+  assert.deepEqual(parseCommonReviewOptions(args),{includeGerbers:g,includeDrc:d});
+for(const args of [null,["--foo"],["--drc","--drc"],["--gerbers","--gerbers"],[1]])
+  assert.throws(()=>parseCommonReviewOptions(args),/Invalid common review options/);
+assert.throws(()=>reviewCommonDrills("unused",{includeDrc:"true"}),/Invalid common review option/);
+assert.deepEqual(checkCommonReviewDrc({violations:[{type:"review_warning",severity:"warning"}],unconnected_items:[]}),{findings:1,errors:0,unconnected:0});
+assert.throws(()=>checkCommonReviewDrc({violations:[{type:"shorting_items",severity:"error"},{type:"shorting_items",severity:"error"}],unconnected_items:[]}),/Independent DRC rejected common review.*error:shorting_items=2/);
+assert.throws(()=>checkCommonReviewDrc({violations:[],unconnected_items:[{}]}),/unconnected=1/);
+assert.throws(()=>checkCommonReviewDrc({violations:[{type:"clearance",severity:"warning"}],unconnected_items:[]}),/warning:clearance=1/);
+assert.throws(()=>checkCommonReviewDrc({violations:[{type:"clearance",severity:"unknown"}],unconnected_items:[]}),/Invalid independent DRC report/);
 // A real combined KiCad plot must bind to the fixed board basename, not a path.
 for(const [components,vias] of [[[],[]],[[{}],[]],[[],[{}]],[[{}],[{}]]]){
   const expected=commonDrillExpectations({expectedDrills:components,expectedVias:vias});
@@ -686,8 +697,10 @@ for(const [holeClass,first,second,layer,points] of [
 ]){
   let state=createBlankMixedReviewDocument(catalog,"Common "+holeClass,30,25);
   state=editPersistentMixedReviewDocument(catalog,state.document,{type:"add-independent-references",references:[passive]});
-  for(const [lcsc,x] of [[first,-8],[second,8]])
-    state=editPersistentMixedReviewDocument(catalog,state.document,{type:"add-component",lcsc,x,y:0,rotation:0});
+  // Pin 1 faces the center on both ends: the resistor's pin 1 is left,
+  // whereas the JST pin 1 is right. A straight trace must not cross pin 2.
+  for(const [lcsc,x,rotation] of [[first,-8,first===passive.lcsc?180:0],[second,8,second===passive.lcsc?0:180]])
+    state=editPersistentMixedReviewDocument(catalog,state.document,{type:"add-component",lcsc,x,y:0,rotation});
   const [a,b]=state.document.project.components;
   const from=pin(a.ref,"1"),to=pin(b.ref,"1");
   state=editPersistentMixedReviewDocument(catalog,state.document,{type:"connect-pins",from,to,waypoints:[]});
@@ -716,11 +729,36 @@ for(const [holeClass,first,second,layer,points] of [
     assert.equal(result.orderReady,false);
     assert.equal(result.independentDrcExecuted,false);
     assert.equal(result.gerber,undefined);
-    const combined=reviewCommonDrills(input,{includeGerbers:true});
+    assert.equal(result.drc,undefined);
+    const gerberOnly=reviewCommonDrills(input,{includeGerbers:true});
+    assert.equal(gerberOnly.independentDrcExecuted,false);
+    assert.equal(gerberOnly.drc,undefined);
+    const combined=reviewCommonDrills(input,{includeGerbers:true,includeDrc:true});
     assert.equal(combined.documentSha256,result.documentSha256);
     assert.equal(combined.boardSha256,result.boardSha256);
     assert.equal(combined.drill.holeClass,holeClass);
-    assert.equal(combined.independentDrcExecuted,false);
+    assert.equal(combined.independentDrcExecuted,true);
+    assert.equal(combined.drc.errors,0);
+    assert.equal(combined.drc.unconnected,0);
+    assert.ok(Number.isInteger(combined.drc.findings)&&combined.drc.findings>=0);
+    assert.match(combined.drc.sha256,/^[0-9a-f]{64}$/);
+    assert.equal(combined.drc.rulesSha256,createHash("sha256").update(referenceReviewRules).digest("hex"));
+    if(holeClass==="drill-free"){
+      const drcOnly=reviewCommonDrills(input,{includeDrc:true});
+      assert.equal(drcOnly.boardSha256,result.boardSha256);
+      assert.equal(drcOnly.independentDrcExecuted,true);
+      assert.equal(drcOnly.drc.errors,0);
+      assert.equal(drcOnly.gerber,undefined);
+      const narrow=JSON.parse(original);
+      narrow.project.routes[0].width=.1;
+      const bad=join(dir,"narrow.json");
+      const badSource=JSON.stringify(narrow);
+      writeFileSync(bad,badSource);
+      // Model-level geometry admits this width, reference DRC minimum is 0.2 mm.
+      assert.equal(reviewCommonDrills(bad).independentDrcExecuted,false);
+      assert.throws(()=>reviewCommonDrills(bad,{includeDrc:true}),/Independent DRC rejected/);
+      assert.equal(readFileSync(bad,"utf8"),badSource);
+    }
     assert.equal(combined.manufacturingQualified,false);
     assert.equal(combined.orderReady,false);
     const gerber=combined.gerber;
@@ -738,6 +776,6 @@ for(const [holeClass,first,second,layer,points] of [
       assert.throws(()=>checkCommonGerberAudit(changed,report.preview),/Common Gerber audit mismatch/);
     assert.equal(readFileSync(input,"utf8"),original);
     console.log(JSON.stringify({commonDrillReview:holeClass,drill:result.drill,commonGerberReview:gerber.mountClass,
-      pasteFlashes:smd,orderReady:false}));
+      pasteFlashes:smd,drc:combined.drc,orderReady:false}));
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
