@@ -1096,6 +1096,22 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
       assert.ok(zoneResult.zoneParity[0].polygonAreaMm2>0);
       assert.equal(zoneResult.gerberVerified,false);
       assert.equal(zoneResult.orderReady,false);
+      const zonePreview=JSON.parse(execFileSync("python3",["-m","scripts.common_zone_preview",zoneZip],{encoding:"utf8"}));
+      assert.equal(zonePreview.format,"pcbwb-common-zone-preview");
+      assert.equal(zonePreview.orderReady,false);
+      assert.equal(zonePreview.designSha256,zoneResult.files["design.json"].sha256);
+      assert.equal(zonePreview.filledBoardSha256,zoneResult.files["reference.kicad_pcb"].sha256);
+      assert.equal(zonePreview.zones.length,1);
+      const contour=zonePreview.zones[0];
+      assert.equal(contour.id,"Z1");
+      assert.equal(contour.net,net);
+      assert.equal(contour.layer,"top");
+      assert.equal(contour.contours.length,zoneResult.zoneParity[0].filledPolygons);
+      for(const points of contour.contours){
+        assert.ok(points.length>=3);
+        const bounds=zoned.project.zones[0].bounds;
+        for(const [x,y] of points)assert.ok(x>=bounds.xMin-1e-5&&x<=bounds.xMax+1e-5&&y>=bounds.yMin-1e-5&&y<=bounds.yMax+1e-5);
+      }
       assert.equal(readFileSync(zonePath,"utf8"),zoneBefore);
       assert.throws(()=>reviewCommonZones(zonePath,zoneZip,{localEvidence:true}),/Refusing existing/);
       console.log(JSON.stringify({commonZone:mixed?"mixed":"smd",zoneParity:zoneResult.zoneParity,orderReady:false}));

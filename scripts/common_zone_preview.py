@@ -1,0 +1,78 @@
+"""Read bounded display contours from a common two-layer fill-review ZIP.
+
+This is a read-only review view, not independent manufacturing qualification.
+"""
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+from .detached_zone_preview import LIMIT, BOARD_LIMIT, MAX_POINTS, LAYERS, sha
+from .native_four_layer_plot import check_drc
+from .zone_fill import audit_filled_zones, parse_board, children, one, points
+
+FILES = {"design.json", "bare.kicad_pcb", "reference.kicad_pcb",
+         "reference.kicad_dru", "drc.json", "DO_NOT_ORDER.txt"}
+FLAGS = ("gerberVerified", "sourceModelParityVerified", "partIdentityVerified",
+         "assemblyVerified", "orderReady")
+
+
+def make_preview(path):
+    path = Path(path)
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 80*1024*1024:
+        raise ValueError("Invalid common fill archive")
+    with zipfile.ZipFile(path) as archive:
+        entries = archive.infolist()
+        if len(entries) != len(FILES)+1 or {x.filename for x in entries} != FILES | {"review-manifest.json"}:
+            raise ValueError("Unexpected common fill inventory")
+        data = {}
+        for entry in entries:
+            limit = BOARD_LIMIT if entry.filename.endswith(".kicad_pcb") else LIMIT
+            if not 0 < entry.file_size <= limit:
+                raise ValueError("Common fill evidence size invalid")
+            data[entry.filename] = archive.read(entry)
+    manifest = json.loads(data["review-manifest.json"])
+    if (manifest.get("format") != "pcbwb-common-zone-fill-review"
+            or manifest.get("version") != 1 or manifest.get("scope") != "filled-board-review-only"
+            or any(manifest.get(k) is not False for k in FLAGS)
+            or set(manifest.get("files", {})) != FILES):
+        raise ValueError("Explicit common fill review required")
+    for name in FILES:
+        if manifest["files"][name] != {"bytes": len(data[name]), "sha256": sha(data[name])}:
+            raise ValueError("Common fill evidence hash mismatch: " + name)
+    model = json.loads(data["design.json"])["project"]
+    specs = model["zones"]
+    if model.get("schemaVersion") != 3 or any(z.get("layer") not in ("top", "bottom") for z in specs):
+        raise ValueError("Expected common two-layer zones")
+    check_drc(json.loads(data["drc.json"]))
+    board = data["reference.kicad_pcb"].decode("utf8")
+    parity = audit_filled_zones(board, specs, native_four_layer=True)
+    if parity != manifest.get("zoneParity"):
+        raise ValueError("Common preview polygon parity mismatch")
+    indexed = {p["id"]: p for p in parity}
+    zones, count = [], 0
+    for zone in children(parse_board(board), "zone"):
+        row = indexed[one(zone, "name")[1]]
+        contours = []
+        for polygon in children(zone, "filled_polygon"):
+            ps = points(polygon)
+            count += len(ps)
+            if count > MAX_POINTS:
+                raise ValueError("Preview point limit exceeded")
+            contours.append([[round(x-100, 6), round(100-y, 6)] for x,y in ps])
+        zones.append({"id": row["id"], "net": row["net"], "layer": LAYERS[row["layer"]],
+                      "contours": contours})
+    result = {"format": "pcbwb-common-zone-preview", "version": 1,
+              "designSha256": sha(data["design.json"]),
+              "filledBoardSha256": sha(data["reference.kicad_pcb"]),
+              "manifestSha256": sha(data["review-manifest.json"]),
+              "zones": zones, "orderReady": False}
+    if len(json.dumps(result, separators=(",", ":"), allow_nan=False).encode("utf8")) > LIMIT-1:
+        raise ValueError("Preview JSON exceeds 4 MiB")
+    return result
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("Usage: python3 -m scripts.common_zone_preview FILL_REVIEW.zip")
+    print(json.dumps(make_preview(sys.argv[1]), separators=(",", ":"), allow_nan=False))
