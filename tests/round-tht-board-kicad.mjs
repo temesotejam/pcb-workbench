@@ -1007,6 +1007,11 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
     assert.equal(report.preview.ratlines.length,0);
     assert.equal(report.preview.pads.length,mixed?10:16);
     assert.ok(report.board);
+    const fixtureArg=process.argv.indexOf("--mixed-fixture-dir");
+    if(fixtureArg!==-1){
+      assert.ok(process.argv.includes("--geometry-only")&&process.argv[fixtureArg+1]);
+      writeFileSync(join(process.argv[fixtureArg+1],mixed?"local-mixed.json":"local-smd.json"),original,{flag:"wx"});
+    }
     const dir=mkdtempSync(join(tmpdir(),"pcbwb-local-review-test-"));
     try{
       const input=join(dir,"input.json"), outputPath=join(dir,"review.zip");

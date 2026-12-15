@@ -750,6 +750,53 @@ def run():
                 page.unroute(common_api, stale_common)
                 assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
 
+                # Real authenticated browser -> local endpoint -> actual KiCad -> browser validation.
+                local_button = page.locator("#common-local-fabrication")
+                local_fixtures = sorted(fixture_dir.glob("local-*.json"))
+                assert len(local_fixtures) == 2
+                for local_fixture in local_fixtures:
+                    local_design = json.loads(local_fixture.read_text(encoding="utf8"))
+                    used = {c["lcsc"] for c in local_design["project"]["components"]}
+                    local_ids = sorted(e["candidate"]["lcsc"] for e in local_design["evidence"]
+                                       if e.get("registeredDraft") is not True and e["candidate"]["lcsc"] in used)
+                    assert local_ids
+                    page.locator("#mixed-load").set_input_files(local_fixture)
+                    expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 0")
+                    with page.expect_download() as board_event:
+                        page.locator("#mixed-board").click()
+                    assert board_event.value.suggested_filename == "DO_NOT_ORDER-local-evidence-workspace.kicad_pcb"
+                    offline_board = Path(board_event.value.path()).read_bytes()
+                    expect(page.locator("#mixed-status")).to_contain_text("独自部品の資料・型番未検証")
+                    before_local = len(downloads)
+                    common_button.click()
+                    expect(mixed_status).to_contain_text("取得不可")
+                    assert len(downloads) == before_local
+                    with page.expect_download(timeout=390000) as event:
+                        local_button.click()
+                    download = event.value
+                    assert download.suggested_filename == "PCBWB-LOCAL-EVIDENCE-REVIEW-DO-NOT-ORDER.zip"
+                    with zipfile.ZipFile(download.path()) as archive:
+                        assert archive.testzip() is None and len(archive.namelist()) == 15
+                        assert json.loads(archive.read("design.json")) == local_design
+                        assert archive.read("reference.kicad_pcb") == offline_board
+                        manifest = json.loads(archive.read("review-manifest.json"))
+                        assert manifest["drc"]["unconnected"] == manifest["drc"]["errors"] == 0
+                        assert manifest["drill"]["holeClass"] == ("component-only" if local_fixture.stem == "local-mixed" else "drill-free")
+                        assert manifest["localEvidenceReview"]["partIds"] == local_ids
+                        assert all(manifest["localEvidenceReview"][k] is False for k in
+                                   ("sourceAuthenticityVerified", "partIdentityVerified", "assemblyVerified", "orderReady"))
+                        assert manifest["assemblyReview"]["count"] == 2
+                        assert manifest["orderReady"] is False and manifest["manufacturingQualified"] is False
+                        for name, record in manifest["files"].items():
+                            payload = archive.read(name)
+                            assert len(payload) == record["bytes"]
+                            assert hashlib.sha256(payload).hexdigest() == record["sha256"]
+                    expect(mixed_status).to_contain_text("資料真正性・型番未検証")
+                    expect(local_button).to_be_enabled()
+                    assert len(downloads) == before_local + 1
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                    print("Live Chromium local manufacturing verified:", local_fixture.name, flush=True)
+
                 assert not errors, errors
                 context.close()
                 browser.close()
