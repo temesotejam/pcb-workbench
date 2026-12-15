@@ -257,6 +257,35 @@ def run():
             created_doc = json.loads(created_path.read_text(encoding="utf8"))
             assert len(created_doc["project"]["components"]) == 2
             assert len(created_doc["project"]["routes"]) == 1
+            # Logical interchange is a new draft, not a routed project restore.
+            with tht_page.expect_download() as common_netlist:
+                tht_page.locator("#mixed-netlist").click()
+            netlist_path = Path(common_netlist.value.path())
+            logical = json.loads(netlist_path.read_text(encoding="utf8"))
+            assert common_netlist.value.suggested_filename == "DO_NOT_ORDER-common-logical-netlist.json"
+            assert logical["orderReady"] is False and len(logical["components"]) == 2
+            assert len(logical["nets"]) == 1 and "routes" not in logical
+            invalid = json.loads(json.dumps(logical))
+            invalid["components"][0]["manufacturerPart"] = "wrong"
+            tht_page.locator("#mixed-load").set_input_files({
+                "name": "invalid.json", "mimeType": "application/json",
+                "buffer": json.dumps(invalid).encode("utf8")})
+            expect(tht_page.locator("#mixed-status")).to_contain_text("読込拒否")
+            with tht_page.expect_download() as unchanged:
+                tht_page.locator("#mixed-save").click()
+            assert json.loads(Path(unchanged.value.path()).read_text(encoding="utf8")) == created_doc
+            tht_page.once("dialog", lambda dialog: dialog.accept())
+            tht_page.locator("#mixed-load").set_input_files(netlist_path)
+            expect(tht_page.locator("#mixed-status")).to_contain_text("仮配置・未配線")
+            with tht_page.expect_download() as rebuilt:
+                tht_page.locator("#mixed-save").click()
+            rebuilt_doc = json.loads(Path(rebuilt.value.path()).read_text(encoding="utf8"))
+            assert rebuilt_doc["project"]["routes"] == []
+            assert rebuilt_doc["project"]["schemaVersion"] == 3
+            with tht_page.expect_download() as logical_again:
+                tht_page.locator("#mixed-netlist").click()
+            assert json.loads(Path(logical_again.value.path()).read_text(encoding="utf8")) == logical
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             tht_page.locator("#mixed-load").set_input_files(created_path)
             expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(6)
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
@@ -340,6 +369,25 @@ def run():
             reference_doc = json.loads(Path(with_reference.value.path()).read_text(encoding="utf8"))
             assert reference_doc["project"]["routes"] == created_doc["project"]["routes"]
             assert reference_doc["evidence"][0]["candidate"]["lcsc"] == "C65189"
+            # Mixed netlist import must retain explicitly frozen evidence,
+            # never manufacture new reference geometry from the netlist.
+            with tht_page.expect_download() as mixed_logical:
+                tht_page.locator("#mixed-netlist").click()
+            mixed_logical_path = Path(mixed_logical.value.path())
+            tht_page.once("dialog", lambda dialog: dialog.dismiss())
+            tht_page.locator("#mixed-load").set_input_files(mixed_logical_path)
+            with tht_page.expect_download() as cancelled:
+                tht_page.locator("#mixed-save").click()
+            assert json.loads(Path(cancelled.value.path()).read_text(encoding="utf8")) == reference_doc
+            tht_page.once("dialog", lambda dialog: dialog.accept())
+            tht_page.locator("#mixed-load").set_input_files(mixed_logical_path)
+            expect(tht_page.locator("#mixed-status")).to_contain_text("仮配置・未配線")
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(9)
+            with tht_page.expect_download() as mixed_rebuilt:
+                tht_page.locator("#mixed-save").click()
+            mixed_rebuilt_doc = json.loads(Path(mixed_rebuilt.value.path()).read_text(encoding="utf8"))
+            assert mixed_rebuilt_doc["evidence"] == reference_doc["evidence"]
+            assert mixed_rebuilt_doc["project"]["routes"] == []
             tht_page.locator("#mixed-load").set_input_files(Path(with_reference.value.path()))
             expect(tht_page.locator("#mixed-undo")).to_be_disabled()
             expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(9)
