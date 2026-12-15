@@ -1,3 +1,8 @@
+### Common two-layer zone outline editing (2026-12-16 JST)
+
+- PR #357 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/49617057013), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/49617056722), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/49617056759); squash merged 1467778. Prior two synthetic SMD/mixed fill fixtures passed the manufacturing workflow.
+- Candidate: explicit common-model zone edit admission, up to 16 rectangular top/bottom outlines, reuse schema-1 logical validation and edit operations while preserving schema-3 routes and frozen evidence. New browser controls and dashed outlines, JSON save/load and history via existing paths. Existing default manufacturing and routing reject zones, opted-in projection returns no board to avoid exporting bare geometry. Other edits are conservatively blocked while zones exist; remove zones first. No filled browser preview, zone-aware Gerber or manufacturing promotion. Added model regressions in both synthetic fixtures; new CI pending. Local git DNS failed, Bun and KiCad unavailable, no local passing-test claims. Next verify CI, add real browser regression, zone-aware hosted fill/preview and independent copper Gerber audit. No user-design edits, dependency changes or orders.
+
 ### Common two-layer copper zone fill review (2026-12-16 JST)
 
 - PR #356 head b310f30 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/49605746866), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/49605746274), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/49605746203); merged 15e2496.
