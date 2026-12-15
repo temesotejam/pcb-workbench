@@ -11,6 +11,7 @@ import {openPersistentMixedReviewDocument} from "../site/round-tht-migration.js"
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
 import {commonAssemblyReviewTables} from "../site/assembly-review.js";
+import {importReviewedPart} from "../library/reviewed-part-import.js";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const sha=v=>createHash("sha256").update(v).digest("hex");
@@ -45,9 +46,9 @@ export function checkCommonGerberAudit(result,preview){
   }
 }
 export function parseCommonReviewOptions(extra){
-  if(!Array.isArray(extra)||new Set(extra).size!==extra.length||extra.some(v=>!["--gerbers","--drc","--parts-review"].includes(v)))
+  if(!Array.isArray(extra)||new Set(extra).size!==extra.length||extra.some(v=>!["--gerbers","--drc","--parts-review","--local-evidence"].includes(v)))
     throw Error("Invalid common review options");
-  return {includeGerbers:extra.includes("--gerbers"),includeDrc:extra.includes("--drc"),...(extra.includes("--parts-review")?{partsReview:true}:{})};
+  return {includeGerbers:extra.includes("--gerbers"),includeDrc:extra.includes("--drc"),...(extra.includes("--parts-review")?{partsReview:true}:{}),...(extra.includes("--local-evidence")?{localEvidence:true}:{})};
 }
 // Retain the existing strict gate; expose the KiCad finding types on rejection.
 // Do not return a successful report or omit physical violations.
@@ -89,16 +90,22 @@ export function checkCommonAssemblyAudit(anchor,expected){
      ["centroidVerified","rotationVerified","assemblyVerified","orderReady"].some(k=>anchor[k]!==false))
     throw Error("Common review anchor audit mismatch");
 }
-export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=false,outputPath,partsReview=false}={}){
-  if(typeof includeGerbers!=="boolean"||typeof includeDrc!=="boolean"||typeof partsReview!=="boolean")throw Error("Invalid common review option");
+export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=false,outputPath,partsReview=false,localEvidence=false}={}){
+  if(typeof includeGerbers!=="boolean"||typeof includeDrc!=="boolean"||typeof partsReview!=="boolean"||typeof localEvidence!=="boolean")throw Error("Invalid common review option");
   if(outputPath!==undefined&&(typeof outputPath!=="string"||!outputPath.trim()||
      !outputPath.endsWith(".zip")||!includeGerbers||!includeDrc))throw Error("Common ZIP requires Gerber and DRC review");
+  // Explicit offline geometry review only. Do not allow local evidence into the registered assembly delivery path.
+  if(localEvidence&&(!includeGerbers||!includeDrc||partsReview))throw Error("Local evidence requires Gerber and DRC review without parts review");
   if(partsReview&&outputPath===undefined)throw Error("Parts review requires common ZIP output");
   const output=outputPath===undefined?undefined:resolve(outputPath);
   if(output!==undefined&&existsSync(output))throw Error("Refusing existing review output");
   const catalogBytes=readFileSync(join(root,"library/catalog.json"));
   const catalog=JSON.parse(catalogBytes.toString("utf8"));
-  const {document,report}=openPersistentMixedReviewDocument(catalog,readJson(inputPath),{includeSingleMountBoard:true});
+  const {document,report}=openPersistentMixedReviewDocument(catalog,readJson(inputPath),{includeSingleMountBoard:true,
+    ...(localEvidence?{localImporter:importReviewedPart}:{})});
+  const usedIds=new Set(document.project.components.map(c=>c.lcsc));
+  const localPartIds=document.evidence.filter(e=>e.registeredDraft!==true&&usedIds.has(e.candidate.lcsc)).map(e=>e.candidate.lcsc).sort();
+  if(localEvidence&&!localPartIds.length)throw Error("Local evidence review requires a used design-local part");
   if(!report.board||!report.components)throw Error("Common drill review requires a nonempty board");
   if(report.preview.ratlines.length)throw Error("Unrouted common drill review");
   const expected=commonDrillExpectations(report);
@@ -129,7 +136,7 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
       checkCommonGerberAudit(gerber,report.preview);
     }
     const result={format:"pcbwb-common-drill-review",version:1,documentSha256:sha(JSON.stringify(document)),
-      boardSha256:sha(report.board),drill:{...drill,sha256:sha(readFileSync(join(plot,drill.file)))},
+      boardSha256:sha(report.board),...(localEvidence?{localEvidenceReview:{partIds:localPartIds,sourceAuthenticityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false}}:{}),drill:{...drill,sha256:sha(readFileSync(join(plot,drill.file)))},
       ...(includeGerbers?{gerber}:{}),...(includeDrc?{drc}:{}),independentDrcExecuted:includeDrc,manufacturingQualified:false,orderReady:false};
     if(output===undefined)return result;
     const plotHashes=commonReviewPlotInventory(result.drill,gerber,readdirSync(plot));
@@ -166,7 +173,7 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
     const manifest={...result,format:"pcbwb-common-fabrication-review",status:"review-only",
       catalogSha256:sha(catalogBytes),files,...(assemblyReview?{assemblyReview}:{}),limitations:["No silkscreen or zone export",
         partsReview?"Review parts/model anchors only; no production BOM/CPL or assembly qualification":"No production BOM/CPL or assembly qualification","Unaudited Gerber job metadata omitted",
-        "DRC warnings retained","No production or order approval"]};
+        "DRC warnings retained",...(localEvidence?["Design-local evidence is caller-supplied; source authenticity and part identity not independently verified"]:[]),"No production or order approval"]};
     writeFileSync(join(dir,"review-manifest.json"),JSON.stringify(manifest,null,2)+"\n");
     // Standard-library ZIP; explicit names only, never overwrite a user file.
     const archive=join(dir,"review.zip");
@@ -178,7 +185,7 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
   const [input,...extra]=process.argv.slice(2);
-  if(!input)throw Error("Usage: node scripts/common-drill-review.mjs INPUT.json [--gerbers] [--drc] [--parts-review] [--zip NEW.zip]");
+  if(!input)throw Error("Usage: node scripts/common-drill-review.mjs INPUT.json [--gerbers] [--drc] [--parts-review] [--local-evidence] [--zip NEW.zip]");
   const i=extra.indexOf("--zip");
   let outputPath;
   if(i!==-1){
