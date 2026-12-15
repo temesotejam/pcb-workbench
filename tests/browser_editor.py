@@ -257,6 +257,62 @@ def run():
             created_doc = json.loads(created_path.read_text(encoding="utf8"))
             assert len(created_doc["project"]["components"]) == 2
             assert len(created_doc["project"]["routes"]) == 1
+
+            # Common copper preview: synthetic transport, real browser SVG and edit invalidation.
+            import hashlib as fill_hashlib
+            zone_doc = json.loads(json.dumps(created_doc))
+            net = zone_doc["project"]["nets"][0]["name"]
+            zone_doc["project"]["zones"] = [
+                {"id": "Z1", "net": net, "layer": "top", "clearance": .25,
+                 "bounds": {"xMin": -3, "yMin": -3, "xMax": 3, "yMax": 3}},
+                {"id": "Z2", "net": net, "layer": "bottom", "clearance": .25,
+                 "bounds": {"xMin": -3, "yMin": -3, "xMax": 3, "yMax": 3}},
+            ]
+            tht_page.locator("#mixed-load").set_input_files({
+                "name": "zoned.json", "mimeType": "application/json",
+                "buffer": json.dumps(zone_doc).encode("utf8")})
+            expect(tht_page.locator("#mixed-preview [data-mixed-zone]")).to_have_count(2)
+            tht_page.locator("#mixed-fill-run").locator("xpath=ancestor::details[1]").locator("summary").click()
+            fill_url = "**/api/common-zone-preview"
+            fill_state = {"bad": False}
+            def common_fill_route(route):
+                if route.request.method == "GET":
+                    route.fulfill(json={"service": "pcbwb-common-zone-preview-v1",
+                                        "orderReady": False, "copperLayers": 2,
+                                        "previewOnly": True, "localEvidenceOptIn": True})
+                    return
+                raw = route.request.post_data_buffer
+                request = json.loads(raw)
+                assert request["localEvidence"] is False
+                reply = {"format": "pcbwb-common-zone-preview", "version": 1, "orderReady": False,
+                         "localEvidence": False, "requestSha256": "0"*64 if fill_state["bad"] else fill_hashlib.sha256(raw).hexdigest(),
+                         "designSha256": "1"*64, "filledBoardSha256": "2"*64, "manifestSha256": "3"*64,
+                         "zones": [{**{k: z[k] for k in ("id", "net", "layer")},
+                                    "contours": [[[-1,-1],[1,-1],[1,1],[-1,1]]]}
+                                   for z in request["document"]["project"]["zones"]]}
+                route.fulfill(json=reply)
+            tht_page.route(fill_url, common_fill_route)
+            tht_page.locator("#mixed-fill-run").click()
+            expect(tht_page.locator("#mixed-fill-status")).to_contain_text("2 件の充填形状")
+            expect(tht_page.locator("#mixed-preview [data-mixed-filled-zone='Z1']")).to_have_count(1)
+            expect(tht_page.locator("#mixed-preview [data-mixed-filled-zone='Z2']")).to_have_count(0)
+            tht_page.locator("#mixed-fill-layer").select_option("bottom")
+            expect(tht_page.locator("#mixed-preview [data-mixed-filled-zone='Z2']")).to_have_count(1)
+            fill_state["bad"] = True
+            tht_page.locator("#mixed-fill-run").click()
+            expect(tht_page.locator("#mixed-fill-status")).to_contain_text("充填不可")
+            expect(tht_page.locator("#mixed-preview [data-mixed-filled-zone]")).to_have_count(0)
+            fill_state["bad"] = False
+            tht_page.locator("#mixed-fill-run").click()
+            expect(tht_page.locator("#mixed-preview [data-mixed-filled-zone='Z2']")).to_have_count(1)
+            tht_page.locator("#mixed-name").fill("Changed after fill")
+            tht_page.locator("#mixed-settings").click()
+            expect(tht_page.locator("#mixed-preview [data-mixed-filled-zone]")).to_have_count(0)
+            expect(tht_page.locator("#mixed-fill-status")).to_contain_text("充填未実行")
+            tht_page.unroute(fill_url)
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            tht_page.locator("#mixed-load").set_input_files(created_path)
+            expect(tht_page.locator("#mixed-preview [data-mixed-zone]")).to_have_count(0)
             # Logical interchange is a new draft, not a routed project restore.
             with tht_page.expect_download() as common_netlist:
                 tht_page.locator("#mixed-netlist").click()
