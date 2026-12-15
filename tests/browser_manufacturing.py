@@ -698,6 +698,12 @@ def run():
                     common_design = json.loads(fixture.read_text(encoding="utf8"))
                     page.locator("#mixed-load").set_input_files(fixture)
                     expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 0")
+                    with page.expect_download() as board_event:
+                        page.locator("#mixed-board").click()
+                    board_download = board_event.value
+                    assert board_download.suggested_filename == "DO_NOT_ORDER-mixed-workspace.kicad_pcb"
+                    offline_board = Path(board_download.path()).read_bytes()
+                    expect(page.locator("#mixed-status")).to_contain_text("独立DRC未実行")
                     with page.expect_download(timeout=390000) as event:
                         common_button.click()
                     download = event.value
@@ -706,6 +712,7 @@ def run():
                     with zipfile.ZipFile(download.path()) as archive:
                         assert archive.testzip() is None
                         assert json.loads(archive.read("design.json")) == common_design
+                        assert archive.read("reference.kicad_pcb") == offline_board
                         manifest = json.loads(archive.read("review-manifest.json"))
                         assert manifest["drill"]["holeClass"] == fixture.stem.removeprefix("common-")
                         assert manifest["drc"]["unconnected"] == manifest["drc"]["errors"] == 0
@@ -720,7 +727,7 @@ def run():
                     expect(common_button).to_be_enabled()
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
                     print("Live Chromium common manufacturing verified:", fixture.name, flush=True)
-                assert len(downloads) == prior_downloads + 4
+                assert len(downloads) == prior_downloads + 8
                 # Replay valid archive after removing the current route during POST.
                 common_api = origin + "/api/common-review-fabrication"
                 page.locator("#mixed-route").select_option(index=1)
@@ -739,7 +746,7 @@ def run():
                 expect(mixed_status).to_contain_text("以前の出力結果を破棄", timeout=30000)
                 expect(common_button).to_be_enabled()
                 expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 1")
-                assert len(downloads) == prior_downloads + 4
+                assert len(downloads) == prior_downloads + 8
                 page.unroute(common_api, stale_common)
                 assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
 

@@ -156,6 +156,8 @@ def run():
             expect(tht_page.locator("#mixed-controls")).to_be_enabled()
             expect(tht_page.locator("#mixed-preview [data-mixed-board]")).to_have_count(1)
             expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(0)
+            tht_page.locator("#mixed-board").click()
+            expect(tht_page.locator("#mixed-status")).to_contain_text("対応部品の配置が必要")
             tht_page.locator("#mixed-fabrication").click()
             expect(tht_page.locator("#mixed-fabrication-status")).to_contain_text("登録THT部品")
             # Mock the external service; never claim current stock or promote a part.
@@ -200,6 +202,28 @@ def run():
             expect(tht_page.locator("#mixed-live-submit")).to_be_enabled()
             expect(tht_page.locator("#mixed-undo")).to_be_disabled()
             expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(0)
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            tht_page.unroute(mixed_search_url)
+            # Direct placement is explicit and still subject to the authoritative model.
+            tht_page.route(mixed_search_url, lambda route: route.fulfill(
+                json=mixed_search_fixture, headers={"Access-Control-Allow-Origin": "*"}))
+            tht_page.locator("#mixed-live-submit").click()
+            expect(mixed_rows).to_have_count(4)
+            expect(mixed_rows.nth(2).get_by_role("button", name="現在のPCB座標に追加")).to_have_count(0)
+            expect(mixed_rows.nth(3).get_by_role("button", name="現在のPCB座標に追加")).to_have_count(0)
+            tht_page.locator("#mixed-place-x").fill("0")
+            tht_page.locator("#mixed-place-y").fill("0")
+            mixed_rows.nth(1).get_by_role("button", name="現在のPCB座標に追加").click()
+            expect(tht_page.locator("#mixed-status")).to_contain_text("変更拒否")
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(0)
+            mixed_rows.nth(0).get_by_role("button", name="現在のPCB座標に追加").click()
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(2)
+            with tht_page.expect_download() as direct_search_board:
+                tht_page.locator("#mixed-board").click()
+            assert "(kicad_pcb" in Path(direct_search_board.value.path()).read_text(encoding="utf8")
+            tht_page.locator("#mixed-undo").click()
+            expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(0)
+            expect(tht_page.locator("#mixed-undo")).to_be_disabled()
             assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
             tht_page.unroute(mixed_search_url)
             # Filter the actual registered, placement-eligible catalog without editing the design.
