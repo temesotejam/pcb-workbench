@@ -11,6 +11,23 @@ export async function inspectDetachedZonePreview(data,project,catalog,footprints
   const [model,catalogHash,fp]=await Promise.all([project,catalog,footprints].map(previewSnapshotHash));
   if(data.modelSha256!==model||data.catalogSha256!==catalogHash||data.footprintsSha256!==fp)
     throw Error("設計または部品データのリビジョン不一致");
+  return inspectZoneContours(data,project);
+}
+
+export function inspectCommonZonePreview(data, document, requestHash, localEvidence) {
+  const isHash = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+  if (data?.format !== "pcbwb-common-zone-preview" || data.version !== 1 ||
+      data.orderReady !== false || typeof localEvidence !== "boolean" ||
+      data.localEvidence !== localEvidence || !isHash(requestHash) ||
+      data.requestSha256 !== requestHash ||
+      !["designSha256","filledBoardSha256","manifestSha256"].every(key => isHash(data[key])) ||
+      document?.project?.schemaVersion !== 3 ||
+      !document.project.zones?.every(z => z.layer === "top" || z.layer === "bottom"))
+    throw Error("共通銅箔プレビュー形式または送信リビジョン不一致");
+  return inspectZoneContours(data, document.project);
+}
+
+function inspectZoneContours(data,project){
   const expected=new Map((project.zones??[]).map(z=>[z.id,z]));
   if(!expected.size||expected.size>16||!Array.isArray(data.zones)||data.zones.length!==expected.size)
     throw Error("銅箔ゾーン数不一致");
