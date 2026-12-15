@@ -749,6 +749,11 @@ for(const [holeClass,first,second,layer,points] of [
   assert.equal(commonDrillExpectations(report).vias.length,points.length);
   assert.equal(commonDrillExpectations(report).components.length,first===passive.lcsc?0:second===passive.lcsc?2:4);
   assert.equal(Boolean(state.report.board),first!==passive.lcsc);
+  const commonFixtureArg=process.argv.indexOf("--mixed-fixture-dir");
+  if(commonFixtureArg>=0){
+    assert.ok(process.argv.includes("--geometry-only")&&process.argv[commonFixtureArg+1]);
+    writeFileSync(join(process.argv[commonFixtureArg+1],"common-"+holeClass+".json"),original);
+  }
   if(process.argv.includes("--geometry-only"))continue;
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-common-drill-fixture-"));
   try{
