@@ -1071,6 +1071,79 @@ with zipfile.ZipFile(archive) as z:
       assert.equal(checked.audit.orderReady,false);
       const {hostedCommonReviewSummary}=await import("../library/browser-independent-review-project.js");
       await assert.rejects(()=>hostedCommonReviewSummary(new Uint8Array(readFileSync(partsZip)),new TextEncoder().encode(original)));
+      // Fresh same-origin HTTP export through the distinct local-evidence endpoint.
+      const hostedLocal=JSON.parse(execFileSync("python3",["-c",`
+import hashlib, io, json, pathlib, sys, threading, urllib.request, urllib.error, zipfile
+from http.server import HTTPServer
+from scripts.manufacturing_server import (make_handler, COMMON_API, COMMON_LOCAL_API,
+    COMMON_LOCAL_FILENAME, common_review_delivery, Rejected)
+source = pathlib.Path(sys.argv[1]).read_bytes()
+archive = pathlib.Path(sys.argv[2])
+assert common_review_delivery(archive, source, local_evidence=True) == archive.read_bytes()
+with zipfile.ZipFile(archive) as z:
+    files = {name: z.read(name) for name in z.namelist()}
+def reject_manifest(edit):
+    manifest = json.loads(files["review-manifest.json"])
+    edit(manifest)
+    bad = archive.with_name("bad-local-delivery.zip")
+    with zipfile.ZipFile(bad, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, json.dumps(manifest).encode() if name == "review-manifest.json" else data)
+    try:
+        common_review_delivery(bad, source, local_evidence=True)
+    except Rejected:
+        return
+    raise AssertionError("accepted invalid local scope")
+reject_manifest(lambda m: m.pop("localEvidenceReview"))
+reject_manifest(lambda m: m["localEvidenceReview"].update(partIds=[]))
+reject_manifest(lambda m: m["localEvidenceReview"].update(sourceAuthenticityVerified=0))
+reject_manifest(lambda m: m["assemblyReview"].update(partIdentityVerified=True))
+reject_manifest(lambda m: m["assemblyReview"].update(scope="model-datum-only-not-jlcpcb-cpl"))
+with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Path("."))) as server:
+    origin = "http://127.0.0.1:" + str(server.server_port)
+    server.RequestHandlerClass = make_handler(origin, pathlib.Path("."))
+    worker = threading.Thread(target=server.serve_forever)
+    worker.start()
+    try:
+        with urllib.request.urlopen(origin + COMMON_LOCAL_API, timeout=10) as reply:
+            info = json.load(reply)
+            assert info["service"] == "pcbwb-common-local-evidence-review-v1"
+            assert info["sourceAuthenticityVerified"] is False and info["partIdentityVerified"] is False
+        with urllib.request.urlopen(urllib.request.Request(origin + COMMON_LOCAL_API, method="HEAD"), timeout=10) as reply:
+            assert reply.read() == b""
+        request = urllib.request.Request(origin + COMMON_LOCAL_API, source,
+                   {"Origin": origin, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=160) as reply:
+                data = reply.read()
+                assert reply.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(source).hexdigest()
+                assert reply.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(data).hexdigest()
+                assert COMMON_LOCAL_FILENAME in reply.headers["Content-Disposition"]
+        except urllib.error.HTTPError as exc:
+            raise AssertionError(f"Local review HTTP {exc.code}: {exc.read(4096)!r}") from exc
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            manifest = json.loads(z.read("review-manifest.json"))
+            assert json.loads(z.read("design.json")) == json.loads(source)
+            assert len(z.namelist()) == 15 and z.testzip() is None
+        for endpoint, body, sender, status in ((COMMON_LOCAL_API, source, "https://other.test", 403),
+                (COMMON_LOCAL_API, b"{}", origin, 422), (COMMON_API, source, origin, 422)):
+            try:
+                urllib.request.urlopen(urllib.request.Request(origin + endpoint, body,
+                    {"Origin": sender, "Content-Type": "application/json"}), timeout=160)
+            except urllib.error.HTTPError as exc:
+                assert exc.code == status
+            else:
+                raise AssertionError("accepted invalid local HTTP request")
+        print(json.dumps(manifest))
+    finally:
+        server.shutdown()
+        worker.join()
+`,input,partsZip],{encoding:"utf8",maxBuffer:4*1024*1024}));
+      assert.equal(hostedLocal.documentSha256,withParts.documentSha256);
+      assert.equal(hostedLocal.boardSha256,withParts.boardSha256);
+      assert.deepEqual(hostedLocal.localEvidenceReview,withParts.localEvidenceReview);
+      assert.deepEqual(hostedLocal.assemblyReview,withParts.assemblyReview);
+      console.log("Hosted local-evidence HTTP review passed:",mixed?"mixed":"SMD only");
       assert.equal(readFileSync(input,"utf8"),original);
       console.log("Synthetic design-local KiCad review and parts/model anchors passed:",mixed?"mixed":"SMD only");
     }finally{rmSync(dir,{recursive:true,force:true});}
