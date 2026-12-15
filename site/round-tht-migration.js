@@ -242,6 +242,28 @@ export function importPersistentMixedLogicalNetlist(base,netlist,evidence=[]){
     version:1,project:{...project,schemaVersion:3,routes:[]},evidence});
 }
 
+// Portable logical handoff includes only the frozen registered SMD evidence
+// actually used by the design. No current-workspace or caller catalog fallback.
+export function exportPersistentMixedLogicalBundle(base,document){
+  const {document:doc}=openPersistentMixedReviewDocument(base,document);
+  const used=new Set(doc.project.components.map(c=>c.lcsc));
+  return {format:"pcbwb-common-logical-bundle",version:1,orderReady:false,
+    netlist:exportPersistentMixedLogicalNetlist(base,doc),
+    evidence:doc.evidence.filter(e=>used.has(e.candidate.lcsc))};
+}
+export function importPersistentMixedLogicalBundle(base,bundle){
+  if(!exact(bundle,"evidence,format,netlist,orderReady,version")||
+     bundle.format!=="pcbwb-common-logical-bundle"||bundle.version!==1||bundle.orderReady!==false||
+     !Array.isArray(bundle.evidence)||bundle.evidence.length>16||
+     new TextEncoder().encode(JSON.stringify(bundle)).length>2000000)
+    fail("invalid portable logical bundle");
+  const next=importPersistentMixedLogicalNetlist(base,bundle.netlist,bundle.evidence);
+  const used=new Set(next.document.project.components.map(c=>c.lcsc));
+  if(next.document.evidence.some(e=>!used.has(e.candidate.lcsc)))
+    fail("unused evidence in portable logical bundle");
+  return next;
+}
+
 export function editPersistentMixedReviewDocument(base,document,edit){
   const {document:doc}=openPersistentMixedReviewDocument(base,document);
   const active=resolveWorkspace(base,workspaceDocument({...doc.project,schemaVersion:1,routes:[]},doc.evidence),null);
