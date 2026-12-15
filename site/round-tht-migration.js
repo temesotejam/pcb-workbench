@@ -317,7 +317,19 @@ export function editPersistentMixedReviewDocument(base,document,edit,{localImpor
       if(updated.zones.length)bare.project.zones=updated.zones;
       return openPersistentMixedReviewDocument(base,bare,{localImporter,allowZones:true});
     }
-    if(zones.length)fail("remove common zones before other design edits");
+    if(zones.length){
+      // Zone outlines are draft geometry, not filled copper. Reuse the
+      // existing physical editor, then revalidate the preserved outlines
+      // against the resulting board. Electrical membership/evidence changes
+      // remain blocked until their zone semantics are explicitly supported.
+      if(!["board-settings","place","add-component","remove-component",
+        "add-route","remove-route","append-waypoint","remove-last-waypoint"].includes(edit?.type))
+        fail("remove common zones before electrical or evidence edits");
+      const bare=copy(next.document);delete bare.project.zones;
+      const edited=editPersistentMixedReviewDocument(base,bare,edit,{localImporter});
+      edited.document.project.zones=copy(zones);
+      return openPersistentMixedReviewDocument(base,edited.document,{localImporter,allowZones:true});
+    }
   }
   const allowLocal=typeof localImporter==="function";
   const {document:doc}=openPersistentMixedReviewDocument(base,document,{localImporter});
