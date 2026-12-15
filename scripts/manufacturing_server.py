@@ -24,6 +24,8 @@ API = "/api/manufacture"
 MIXED_API = "/api/mixed-review-fabrication"
 COMMON_API = "/api/common-review-fabrication"
 COMMON_FILENAME = "PCBWB-COMMON-REVIEW-DO-NOT-ORDER.zip"
+COMMON_ZONE_API = "/api/common-zone-preview"
+COMMON_ZONE_INFO = b'{"service":"pcbwb-common-zone-preview-v1","orderReady":false,"copperLayers":2,"previewOnly":true,"localEvidenceOptIn":true}'
 COMMON_LOCAL_API = "/api/common-local-evidence-review"
 COMMON_LOCAL_FILENAME = "PCBWB-LOCAL-EVIDENCE-REVIEW-DO-NOT-ORDER.zip"
 COMMON_LOCAL_INFO = b'{"service":"pcbwb-common-local-evidence-review-v1","orderReady":false,"independentDrc":true,"gerberLayers":6,"partsReview":true,"assemblyVerified":false,"sourceAuthenticityVerified":false,"partIdentityVerified":false,"manifestFiles":14}'
@@ -1832,6 +1834,73 @@ def common_local_review_fabrication(source):
     return common_review_fabrication(source, local_evidence=True)
 
 
+def common_zone_preview(source):
+    """Fresh isolated fill and audited contours, bound to an exact request."""
+    try:
+        request = json.loads(source)
+        if (not isinstance(request, dict) or set(request) != {"document", "localEvidence"}
+                or type(request["localEvidence"]) is not bool):
+            raise ValueError()
+        document = request["document"]
+        document_bytes = json.dumps(document, ensure_ascii=False, allow_nan=False).encode("utf8")
+        mixed_review_input(document_bytes)
+        zones = document["project"].get("zones")
+        if not isinstance(zones, list) or not 1 <= len(zones) <= 16:
+            raise ValueError()
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise Rejected("Common zone document and explicit localEvidence boolean required")
+    with tempfile.TemporaryDirectory(prefix="pcbwb-common-zone-preview-") as directory:
+        work = Path(directory)
+        snapshot, archive, output = work / "source.json", work / "review.zip", work / "preview.json"
+        snapshot.write_bytes(document_bytes)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+        env["QT_QPA_PLATFORM"] = "offscreen"
+        command = ["node", str(ROOT / "scripts/common-zone-review.mjs"), str(snapshot), str(archive)]
+        if request["localEvidence"]:
+            command.append("--local-evidence")
+        if run_stage(command, work, env):
+            raise Rejected("Common zone conversion, fill or independent DRC rejected")
+        with output.open("wb") as stream:
+            if run_stage([sys.executable, "-m", "scripts.common_zone_preview", str(archive)],
+                         ROOT, env, stdout=stream):
+                raise Rejected("Common zone preview audit rejected")
+        if not 0 < output.stat().st_size <= MAX_REPORT:
+            raise Rejected("Common zone preview exceeds size limit")
+        preview = json.loads(output.read_bytes())
+        try:
+            with zipfile.ZipFile(archive) as bundle:
+                names = ("design.json", "review-manifest.json", "reference.kicad_pcb")
+                payload = {}
+                for name in names:
+                    entry = bundle.getinfo(name)
+                    if not 0 < entry.file_size <= MAX_RESULT:
+                        raise ValueError()
+                    payload[name] = bundle.read(entry)
+            manifest = json.loads(payload["review-manifest.json"])
+            if (not isinstance(preview, dict) or preview.get("format") != "pcbwb-common-zone-preview"
+                    or type(preview.get("version")) is not int or preview["version"] != 1
+                    or preview.get("orderReady") is not False
+                    or manifest.get("localEvidence") is not request["localEvidence"]
+                    or json.loads(payload["design.json"]) != document
+                    or not isinstance(preview.get("zones"), list)
+                    or sorted((z["id"], z["net"], z["layer"]) for z in preview["zones"])
+                    != sorted((z["id"], z["net"], z["layer"]) for z in zones)):
+                raise ValueError()
+            for key, name in (("designSha256", "design.json"),
+                              ("manifestSha256", "review-manifest.json"),
+                              ("filledBoardSha256", "reference.kicad_pcb")):
+                if preview.get(key) != hashlib.sha256(payload[name]).hexdigest():
+                    raise ValueError()
+            preview["requestSha256"] = hashlib.sha256(source).hexdigest()
+            preview["localEvidence"] = request["localEvidence"]
+            result = json.dumps(preview, separators=(",", ":"), allow_nan=False).encode("utf8")
+            if len(result) > MAX_REPORT:
+                raise ValueError()
+            return result
+        except (ValueError, TypeError, KeyError, AttributeError, zipfile.BadZipFile, RecursionError) as exc:
+            raise Rejected("Common zone preview snapshot binding failed") from exc
+
+
 def hosted_password(origin, port, password):
     """Fail closed for external origins; TLS terminates at a trusted proxy."""
     if password is not None and (len(password) < 32 or len(password) > 256
@@ -1857,7 +1926,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  independent_correction_runner=independent_assembly_correction,
                  mixed_runner=mixed_review_fabrication, mixed_parts_runner=mixed_parts_review_fabrication,
                  mixed_route_runner=mixed_review_route, common_runner=common_review_fabrication,
-                 common_local_runner=common_local_review_fabrication):
+                 common_local_runner=common_local_review_fabrication, common_zone_runner=common_zone_preview):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -1913,6 +1982,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return
             if self.path == API:
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
+            if self.path == COMMON_ZONE_API:
+                return self.reply(200, COMMON_ZONE_INFO)
             if self.path == COMMON_API:
                 return self.reply(200, COMMON_INFO)
             if self.path == COMMON_LOCAL_API:
@@ -1964,6 +2035,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return
             if self.path == API:
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
+            if self.path == COMMON_ZONE_API:
+                return self.reply(200, COMMON_ZONE_INFO)
             if self.path == COMMON_API:
                 return self.reply(200, COMMON_INFO)
             if self.path == COMMON_LOCAL_API:
@@ -2013,7 +2086,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
+            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -2032,14 +2105,14 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
+                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
                 return self.error_json(422, str(exc))
             except (OSError, ValueError, KeyError, TypeError):
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
-            if self.path in (MIXED_ROUTE_API, REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
+            if self.path in (COMMON_ZONE_API, MIXED_ROUTE_API, REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
                 return self.reply(200, result)
             if self.path == COMMON_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_FILENAME)
