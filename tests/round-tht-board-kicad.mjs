@@ -990,7 +990,7 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
   assert.throws(()=>parseCommonReviewOptions(["--local-evidence","--local-evidence"]),/Invalid common review options/);
   for(const options of [{localEvidence:true},{localEvidence:true,includeDrc:true},
     {localEvidence:true,includeGerbers:true,includeDrc:true,partsReview:true},{localEvidence:"true"}])
-    assert.throws(()=>reviewCommonDrills("unused",options),/Local evidence requires|Invalid common review option/);
+    assert.throws(()=>reviewCommonDrills("unused",options),/Local evidence requires|Invalid common review option|Parts review requires common ZIP output/);
   const reviewOptions={localEvidence:true,includeGerbers:true,includeDrc:true};
   for(const mixed of [false,true]){
     let state=createBlankMixedReviewDocument(catalog,"Synthetic local "+mixed,40,30);
@@ -1032,7 +1032,47 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
       assert.equal(Object.keys(result.files).length,11);
       assert.ok(existsSync(outputPath));
       assert.equal(readFileSync(input,"utf8"),original);
-      console.log("Synthetic design-local KiCad review passed:",mixed?"mixed":"SMD only");
+      const partsZip=join(dir,"local-parts.zip");
+      const withParts=reviewCommonDrills(input,{...reviewOptions,partsReview:true,outputPath:partsZip});
+      assert.equal(withParts.documentSha256,result.documentSha256);
+      assert.equal(withParts.boardSha256,result.boardSha256);
+      assert.deepEqual(withParts.localEvidenceReview,result.localEvidenceReview);
+      assert.equal(Object.keys(withParts.files).length,14);
+      const ar=withParts.assemblyReview;
+      assert.equal(ar.scope,"local-evidence-model-datum-only-not-jlcpcb-cpl");
+      assert.equal(ar.count,2);
+      assert.equal(ar.revisionSha256,result.documentSha256);
+      assert.equal(ar.anchorParity,true);
+      assert.equal(ar.modelAngleParity,true);
+      for(const key of ["sourceAuthenticityVerified","partIdentityVerified","centroidVerified","rotationVerified","assemblyVerified","orderReady"])assert.equal(ar[key],false);
+      const checked=JSON.parse(execFileSync("python3",["-c",`import csv, io, json, pathlib, sys, zipfile
+from scripts.manufacturing_server import common_review_delivery, Rejected
+archive = pathlib.Path(sys.argv[1])
+source = pathlib.Path(sys.argv[2]).read_bytes()
+try:
+ common_review_delivery(archive, source)
+except Rejected:
+ pass
+else:
+ raise AssertionError("offline local review accepted by registered delivery")
+with zipfile.ZipFile(archive) as z:
+ assert len(z.namelist()) == 15 and z.testzip() is None
+ rows = list(csv.DictReader(io.StringIO(z.read("REVIEW_ONLY-parts.csv").decode())))
+ print(json.dumps({"rows": rows, "audit": json.loads(z.read("REVIEW_ONLY-anchor-audit.json"))}))`,partsZip,input],{encoding:"utf8"}));
+      assert.equal(checked.rows.length,2);
+      for(const row of checked.rows.filter(r=>r.LCSC===lcsc)){
+        assert.equal(row["Manufacturer part"],manufacturerPart);
+        assert.equal(row.Status,"REVIEW_ONLY_DO_NOT_ORDER");
+        assert.equal(row["Revision SHA-256"],result.documentSha256);
+      }
+      assert.equal(checked.rows.filter(r=>r.LCSC===lcsc).length,mixed?1:2);
+      assert.equal(checked.audit.boardSha256,result.boardSha256);
+      assert.equal(checked.audit.reviewPartsCount,2);
+      assert.equal(checked.audit.orderReady,false);
+      const {hostedCommonReviewSummary}=await import("../library/browser-independent-review-project.js");
+      await assert.rejects(()=>hostedCommonReviewSummary(new Uint8Array(readFileSync(partsZip)),new TextEncoder().encode(original)));
+      assert.equal(readFileSync(input,"utf8"),original);
+      console.log("Synthetic design-local KiCad review and parts/model anchors passed:",mixed?"mixed":"SMD only");
     }finally{rmSync(dir,{recursive:true,force:true});}
   }
 }
