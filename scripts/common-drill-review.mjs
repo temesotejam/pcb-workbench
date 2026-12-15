@@ -139,7 +139,8 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
     writeFileSync(join(dir,"review-manifest.json"),JSON.stringify(manifest,null,2)+"\n");
     // Standard-library ZIP; explicit names only, never overwrite a user file.
     const archive=join(dir,"review.zip");
-    run("python3",["-c","import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], 'x', zipfile.ZIP_DEFLATED) as z:\n for p in sys.argv[2:]: z.write(p, p)",archive,...paths,"review-manifest.json"]);
+    // Reopen the finished archive and recheck its actual bytes before publication.
+    run("python3",["-c","import sys, zipfile, hashlib, json\narchive, *paths = sys.argv[1:]\nwith open('review-manifest.json', 'rb') as f:\n manifest_bytes = f.read()\nmanifest = json.loads(manifest_bytes)\nexpected = manifest['files']\nif len(paths) != len(set(paths)) or set(paths) != set(expected) | {'review-manifest.json'}:\n raise ValueError('Common review ZIP inventory mismatch')\nwith zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED) as z:\n for p in paths: z.write(p, p)\nwith zipfile.ZipFile(archive) as z:\n if sorted(z.namelist()) != sorted(paths) or z.read('review-manifest.json') != manifest_bytes:\n  raise ValueError('Common review ZIP inventory or manifest changed')\n for p, info in expected.items():\n  data = z.read(p)\n  if len(data) != info['bytes'] or hashlib.sha256(data).hexdigest() != info['sha256']:\n   raise ValueError('Common review ZIP payload changed: ' + p)\n if z.testzip() is not None:\n  raise ValueError('Common review ZIP CRC mismatch')\n",archive,...paths,"review-manifest.json"]);
     copyFileSync(archive,output,constants.COPYFILE_EXCL);
     return manifest;
   }finally{rmSync(dir,{recursive:true,force:true});}
