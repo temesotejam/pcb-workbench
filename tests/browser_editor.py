@@ -381,15 +381,15 @@ def run():
             # Restore the earlier THT-only document (no independent SMD evidence).
             tht_page.locator("#mixed-load").set_input_files(created_path)
             expect(tht_page.locator("#mixed-preview [data-pad]")).to_have_count(6)
-            for invalid_bundle in [
-                {**portable, "orderReady": True},
-                {**portable, "evidence": []},
-                {**portable, "evidence": portable["evidence"] * 2},
+            for invalid_bundle, reason in [
+                ({**portable, "orderReady": True}, "invalid portable logical bundle"),
+                ({**portable, "evidence": []}, "freeze an explicit independent SMD reference first"),
+                ({**portable, "evidence": portable["evidence"] * 2}, "duplicate draft evidence"),
             ]:
                 tht_page.locator("#mixed-load").set_input_files({
                     "name": "invalid-bundle.json", "mimeType": "application/json",
                     "buffer": json.dumps(invalid_bundle).encode("utf8")})
-                expect(tht_page.locator("#mixed-status")).to_contain_text("読込拒否")
+                expect(tht_page.locator("#mixed-status")).to_contain_text(reason)
                 with tht_page.expect_download() as still_tht:
                     tht_page.locator("#mixed-save").click()
                 assert json.loads(Path(still_tht.value.path()).read_text(encoding="utf8")) == created_doc
