@@ -34,6 +34,14 @@ export function mixedAssemblyReviewTables(project,catalog,revision){
   if(!kinds.has("smd")||!kinds.has("tht"))throw Error("Mixed assembly review requires SMD and THT");
   return reviewTables(project,catalog,revision,false,true);
 }
+// Common review admits either supported mounting family, without changing legacy gates.
+export function commonAssemblyReviewTables(project,catalog,revision){
+  if(project?.schemaVersion!==3||!Array.isArray(project.components)||
+     !Array.isArray(catalog?.parts)||project.board?.copperLayerCount!==undefined||
+     project.zones?.length)
+    throw Error("Common assembly review requires a schema-3 two-layer model");
+  return reviewTables(project,catalog,revision,false,true);
+}
 function reviewTables(project,catalog,revision,allowBottom,allowTht=false){
   if(!/^[0-9a-f]{64}$/.test(revision)||!Array.isArray(project?.components)||
      !project.components.length||project.components.length>100||!Array.isArray(catalog?.parts))

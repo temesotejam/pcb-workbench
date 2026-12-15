@@ -10,6 +10,7 @@ import {readJson} from "./workspace-json.mjs";
 import {openPersistentMixedReviewDocument} from "../site/round-tht-migration.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
+import {commonAssemblyReviewTables} from "../site/assembly-review.js";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const sha=v=>createHash("sha256").update(v).digest("hex");
@@ -44,9 +45,9 @@ export function checkCommonGerberAudit(result,preview){
   }
 }
 export function parseCommonReviewOptions(extra){
-  if(!Array.isArray(extra)||new Set(extra).size!==extra.length||extra.some(v=>!["--gerbers","--drc"].includes(v)))
+  if(!Array.isArray(extra)||new Set(extra).size!==extra.length||extra.some(v=>!["--gerbers","--drc","--parts-review"].includes(v)))
     throw Error("Invalid common review options");
-  return {includeGerbers:extra.includes("--gerbers"),includeDrc:extra.includes("--drc")};
+  return {includeGerbers:extra.includes("--gerbers"),includeDrc:extra.includes("--drc"),...(extra.includes("--parts-review")?{partsReview:true}:{})};
 }
 // Retain the existing strict gate; expose the KiCad finding types on rejection.
 // Do not return a successful report or omit physical violations.
@@ -77,10 +78,22 @@ export function commonReviewPlotInventory(drill,gerber,entries){
     throw Error("Unexpected common plot inventory");
   return Object.fromEntries(plots.map(p=>["plots/"+p.file,p.sha256]));
 }
-export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=false,outputPath}={}){
-  if(typeof includeGerbers!=="boolean"||typeof includeDrc!=="boolean")throw Error("Invalid common review option");
+// Bind the existing independent KiCad anchor report to this exact common snapshot.
+export function checkCommonAssemblyAudit(anchor,expected){
+  if(anchor?.format!=="pcbwb-detached-review-anchor-audit"||anchor.version!==1||
+     anchor.revisionSha256!==expected.revision||anchor.boardSha256!==expected.boardSha256||
+     anchor.reviewPartsSha256!==expected.partsSha256||anchor.placementSha256!==expected.placementSha256||
+     anchor.reviewPartsCount!==expected.count||anchor.reviewPartsPlacementParity!==true||
+     !Array.isArray(anchor.placements)||anchor.placements.length!==expected.count||
+     anchor.anchorParity!==true||anchor.modelAngleParity!==true||
+     ["centroidVerified","rotationVerified","assemblyVerified","orderReady"].some(k=>anchor[k]!==false))
+    throw Error("Common review anchor audit mismatch");
+}
+export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=false,outputPath,partsReview=false}={}){
+  if(typeof includeGerbers!=="boolean"||typeof includeDrc!=="boolean"||typeof partsReview!=="boolean")throw Error("Invalid common review option");
   if(outputPath!==undefined&&(typeof outputPath!=="string"||!outputPath.trim()||
      !outputPath.endsWith(".zip")||!includeGerbers||!includeDrc))throw Error("Common ZIP requires Gerber and DRC review");
+  if(partsReview&&outputPath===undefined)throw Error("Parts review requires common ZIP output");
   const output=outputPath===undefined?undefined:resolve(outputPath);
   if(output!==undefined&&existsSync(output))throw Error("Refusing existing review output");
   const catalogBytes=readFileSync(join(root,"library/catalog.json"));
@@ -124,6 +137,24 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
     const expectedHashes={"design.json":result.documentSha256,
       "reference.kicad_pcb":result.boardSha256,"reference.kicad_dru":drc.rulesSha256,
       "drc.json":drc.sha256,...plotHashes};
+    let assemblyReview;
+    if(partsReview){
+      const revision=result.documentSha256;
+      const tables=commonAssemblyReviewTables(document.project,catalog,revision);
+      const bom="REVIEW_ONLY-parts.csv",placement="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
+      writeFileSync(join(dir,bom),tables.bom);
+      writeFileSync(join(dir,placement),tables.placement);
+      const anchor=JSON.parse(run("python3",["-m","scripts.workspace_assembly_position","--detached",
+        join(dir,"reference.kicad_pcb"),join(dir,bom),join(dir,placement),revision,String(tables.count)],{cwd:root}));
+      checkCommonAssemblyAudit(anchor,{revision,boardSha256:result.boardSha256,
+        partsSha256:sha(tables.bom),placementSha256:sha(tables.placement),count:tables.count});
+      const auditBytes=JSON.stringify(anchor,null,2)+"\n";
+      writeFileSync(join(dir,audit),auditBytes);
+      Object.assign(expectedHashes,{[bom]:sha(tables.bom),[placement]:sha(tables.placement),[audit]:sha(auditBytes)});
+      assemblyReview={scope:"model-datum-only-not-jlcpcb-cpl",revisionSha256:revision,count:tables.count,
+        anchorParity:true,modelAngleParity:true,centroidVerified:false,rotationVerified:false,assemblyVerified:false,orderReady:false,
+        files:[bom,placement,audit]};
+    }
     const paths=Object.keys(expectedHashes).sort();
     const files=Object.fromEntries(paths.map(p=>{
       const path=join(dir,p),stat=lstatSync(path);
@@ -133,8 +164,8 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
       return [p,{bytes:stat.size,sha256:hash}];
     }));
     const manifest={...result,format:"pcbwb-common-fabrication-review",status:"review-only",
-      catalogSha256:sha(catalogBytes),files,limitations:["No silkscreen or zone export",
-        "No production BOM/CPL or assembly qualification","Unaudited Gerber job metadata omitted",
+      catalogSha256:sha(catalogBytes),files,...(assemblyReview?{assemblyReview}:{}),limitations:["No silkscreen or zone export",
+        partsReview?"Review parts/model anchors only; no production BOM/CPL or assembly qualification":"No production BOM/CPL or assembly qualification","Unaudited Gerber job metadata omitted",
         "DRC warnings retained","No production or order approval"]};
     writeFileSync(join(dir,"review-manifest.json"),JSON.stringify(manifest,null,2)+"\n");
     // Standard-library ZIP; explicit names only, never overwrite a user file.
@@ -147,7 +178,7 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
   const [input,...extra]=process.argv.slice(2);
-  if(!input)throw Error("Usage: node scripts/common-drill-review.mjs INPUT.json [--gerbers] [--drc] [--zip NEW.zip]");
+  if(!input)throw Error("Usage: node scripts/common-drill-review.mjs INPUT.json [--gerbers] [--drc] [--parts-review] [--zip NEW.zip]");
   const i=extra.indexOf("--zip");
   let outputPath;
   if(i!==-1){

@@ -664,13 +664,31 @@ for(const d of [null,{}, {violations:[],unconnected_items:[{}]},
 
 // Common schema-3 drill review from blank: no dummy mounting family.
 // Default browser and manufacturing admission stay unchanged.
-import {commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,reviewCommonDrills,parseCommonReviewOptions,checkCommonReviewDrc,commonReviewPlotInventory} from "../scripts/common-drill-review.mjs";
+import {commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,reviewCommonDrills,parseCommonReviewOptions,checkCommonReviewDrc,commonReviewPlotInventory,checkCommonAssemblyAudit} from "../scripts/common-drill-review.mjs";
+import {commonAssemblyReviewTables} from "../site/assembly-review.js";
 for(const [args,g,d] of [[[],false,false],[["--gerbers"],true,false],[["--drc"],false,true],
   [["--gerbers","--drc"],true,true],[["--drc","--gerbers"],true,true]])
   assert.deepEqual(parseCommonReviewOptions(args),{includeGerbers:g,includeDrc:d});
 for(const args of [null,["--foo"],["--drc","--drc"],["--gerbers","--gerbers"],[1]])
   assert.throws(()=>parseCommonReviewOptions(args),/Invalid common review options/);
 assert.throws(()=>reviewCommonDrills("unused",{includeDrc:"true"}),/Invalid common review option/);
+assert.throws(()=>reviewCommonDrills("unused",{partsReview:true}),/Parts review requires common ZIP/);
+assert.throws(()=>reviewCommonDrills("unused",{partsReview:"true"}),/Invalid common review option/);
+assert.deepEqual(parseCommonReviewOptions(["--gerbers","--drc","--parts-review"]),{includeGerbers:true,includeDrc:true,partsReview:true});
+assert.throws(()=>parseCommonReviewOptions(["--parts-review","--parts-review"]),/Invalid common review options/);
+{
+  const expected={revision:"a",boardSha256:"b",partsSha256:"c",placementSha256:"d",count:2};
+  const anchor={format:"pcbwb-detached-review-anchor-audit",version:1,revisionSha256:"a",boardSha256:"b",
+    reviewPartsSha256:"c",placementSha256:"d",reviewPartsCount:2,reviewPartsPlacementParity:true,
+    placements:[{},{}],anchorParity:true,modelAngleParity:true,centroidVerified:false,rotationVerified:false,
+    assemblyVerified:false,orderReady:false};
+  assert.doesNotThrow(()=>checkCommonAssemblyAudit(anchor,expected));
+  for(const changed of [{version:2},{revisionSha256:"bad"},{boardSha256:"bad"},{reviewPartsSha256:"bad"},
+    {placementSha256:"bad"},{reviewPartsCount:1},{reviewPartsPlacementParity:false},{placements:[{}]},
+    {anchorParity:false},{modelAngleParity:false},{centroidVerified:true},{rotationVerified:true},
+    {assemblyVerified:true},{orderReady:true}])
+    assert.throws(()=>checkCommonAssemblyAudit({...anchor,...changed},expected),/Common review anchor audit mismatch/);
+}
 for(const options of [{outputPath:"x.zip"},{includeGerbers:true,outputPath:"x.zip"},
   {includeGerbers:true,includeDrc:true,outputPath:"x.txt"}])
   assert.throws(()=>reviewCommonDrills("unused",options),/Common ZIP requires/);
@@ -755,6 +773,34 @@ for(const [holeClass,first,second,layer,points] of [
     assert.equal(combined.format,"pcbwb-common-fabrication-review");
     assert.equal(combined.status,"review-only");
     assert.equal(Object.keys(combined.files).length,11);
+    assert.equal(combined.assemblyReview,undefined);
+    const assemblyZip=join(dir,"common-parts-review.zip");
+    const assembly=reviewCommonDrills(input,{...options,partsReview:true,outputPath:assemblyZip});
+    assert.equal(Object.keys(assembly.files).length,14);
+    assert.equal(assembly.documentSha256,combined.documentSha256);
+    assert.equal(assembly.boardSha256,combined.boardSha256);
+    const ar=assembly.assemblyReview;
+    assert.equal(ar.count,2);
+    assert.equal(ar.revisionSha256,combined.documentSha256);
+    assert.equal(ar.scope,"model-datum-only-not-jlcpcb-cpl");
+    assert.equal(ar.anchorParity,true);
+    assert.equal(ar.modelAngleParity,true);
+    for(const key of ["centroidVerified","rotationVerified","assemblyVerified","orderReady"])assert.equal(ar[key],false);
+    const expectedTables=commonAssemblyReviewTables(state.document.project,catalog,ar.revisionSha256);
+    assert.equal(assembly.files["REVIEW_ONLY-parts.csv"].sha256,createHash("sha256").update(expectedTables.bom).digest("hex"));
+    assert.equal(assembly.files["REVIEW_ONLY-placement.csv"].sha256,createHash("sha256").update(expectedTables.placement).digest("hex"));
+    const assemblyAudit=JSON.parse(execFileSync("python3",["-c",`import sys, zipfile, hashlib, json
+with zipfile.ZipFile(sys.argv[1]) as z:
+ m = json.loads(z.read("review-manifest.json"))
+ assert sorted(z.namelist()) == sorted([*m["files"], "review-manifest.json"])
+ for p, info in m["files"].items():
+  data = z.read(p)
+  assert len(data) == info["bytes"] and hashlib.sha256(data).hexdigest() == info["sha256"]
+ assert z.testzip() is None
+ print(z.read("REVIEW_ONLY-anchor-audit.json").decode())`,assemblyZip],{encoding:"utf8"}));
+    assert.equal(assemblyAudit.reviewPartsCount,2);
+    assert.equal(assemblyAudit.boardSha256,combined.boardSha256);
+    assert.equal(assemblyAudit.orderReady,false);
     const zipAudit=JSON.parse(execFileSync("python3",["-c",`import sys, zipfile, hashlib, json
 with zipfile.ZipFile(sys.argv[1]) as z:
  names = z.namelist()
