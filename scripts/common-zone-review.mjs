@@ -1,0 +1,106 @@
+// Explicit two-layer common zone review. No manufacturing or browser approval.
+import {readFileSync,writeFileSync,mkdtempSync,rmSync,lstatSync,copyFileSync,constants} from "node:fs";
+import {tmpdir} from "node:os";
+import {join,resolve} from "node:path";
+import {fileURLToPath,pathToFileURL} from "node:url";
+import {execFileSync} from "node:child_process";
+import {createHash} from "node:crypto";
+import {readJson} from "./workspace-json.mjs";
+import {openPersistentMixedReviewDocument} from "../site/round-tht-migration.js";
+import {resolveWorkspace,workspaceDocument} from "../site/draft-workspace.js";
+import {validateProject} from "../site/project-model.js";
+import {importReviewedPart} from "../library/reviewed-part-import.js";
+import {referenceReviewRules} from "../site/reference-review-board.js";
+import {checkCommonReviewDrc} from "./common-drill-review.mjs";
+
+const root=fileURLToPath(new URL("../",import.meta.url));
+const sha=v=>createHash("sha256").update(v).digest("hex");
+const exact=(v,keys)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===keys;
+
+// Zones are accepted only by this explicitly selected route. The existing
+// common manufacturing exporter still rejects the original zoned document.
+export function commonZoneInput(catalog,source,{localEvidence=false}={}){
+  if(typeof localEvidence!=="boolean"||source?.project?.schemaVersion!==3)
+    throw Error("Explicit common zone document required");
+  const zones=source.project.zones;
+  if(!Array.isArray(zones)||zones.length<1||zones.length>16||
+     zones.some(z=>!exact(z,"bounds,clearance,id,layer,net")||
+       !exact(z.bounds,"xMax,xMin,yMax,yMin")||!["top","bottom"].includes(z.layer)))
+    throw Error("Expected 1–16 two-layer rectangular zones");
+  const bare=structuredClone(source);
+  delete bare.project.zones;
+  const options=localEvidence?{localImporter:importReviewedPart}:{};
+  const {document,report}=openPersistentMixedReviewDocument(catalog,bare,{includeSingleMountBoard:true,...options});
+  const logical={...document.project,schemaVersion:1,routes:[],zones};
+  const active=resolveWorkspace(catalog,workspaceDocument({...logical,zones:[]},document.evidence),
+    options.localImporter??null,false,{allowIndependentLocal:localEvidence});
+  validateProject(logical,active.catalog);
+  const used=new Set(document.project.components.map(c=>c.lcsc));
+  if(localEvidence&&!document.evidence.some(e=>e.registeredDraft!==true&&used.has(e.candidate.lcsc)))
+    throw Error("Local evidence requires a used design-local part");
+  // Initial scope deliberately requires an already-routed board. A zone
+  // must not be silently counted as a substitute for missing routes.
+  if(!report.board||!report.components||report.preview.ratlines.length)
+    throw Error("Zone review requires a nonempty fully routed common board");
+  return {document:{...document,project:{...document.project,zones:structuredClone(zones)}},board:report.board};
+}
+
+export function reviewCommonZones(inputPath,outputPath,options={}){
+  if(typeof outputPath!=="string"||!outputPath.endsWith(".zip"))throw Error("New review ZIP path required");
+  const output=resolve(outputPath);
+  try{lstatSync(output);throw Error("Refusing existing zone review output");}catch(e){if(e.code!=="ENOENT")throw e;}
+  const catalogBytes=readFileSync(join(root,"library/catalog.json"));
+  const {document,board}=commonZoneInput(JSON.parse(catalogBytes),readJson(inputPath),options);
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-common-zone-"));
+  try{
+    const run=(cmd,args,extra={})=>execFileSync(cmd,args,{cwd:dir,encoding:"utf8",timeout:120000,
+      maxBuffer:4*1024*1024,env:{...process.env,QT_QPA_PLATFORM:"offscreen"},...extra});
+    const boardPath=join(dir,"reference.kicad_pcb"),rulesPath=join(dir,"reference.kicad_dru");
+    writeFileSync(join(dir,"design.json"),JSON.stringify(document));
+    writeFileSync(join(dir,"bare.kicad_pcb"),board);
+    writeFileSync(rulesPath,referenceReviewRules);
+    // Existing adapter's native naming mode uses literal (not slash-prefixed)
+    // net names. Layer restriction was already checked by commonZoneInput.
+    const pythonEnv={...process.env,PYTHONPATH:root,QT_QPA_PLATFORM:"offscreen"};
+    const zones=JSON.stringify(document.project.zones);
+    run("python3",["-c","import sys,json; from pathlib import Path; from scripts.zone_fill import inject_zones; Path('reference.kicad_pcb').write_text(inject_zones(Path('bare.kicad_pcb').read_text(),json.load(sys.stdin),native_four_layer=True),encoding='utf8')"],{input:zones,env:pythonEnv});
+    run("kicad-cli",["pcb","drc","--severity-all","--format","json","--refill-zones","--save-board","-o","drc.json","reference.kicad_pcb"]);
+    const bounded=p=>{const s=lstatSync(p);if(!s.isFile()||!s.size||s.size>32*1024*1024)throw Error("Invalid zone review file");return readFileSync(p);};
+    bounded(boardPath);
+    const drc=checkCommonReviewDrc(JSON.parse(bounded(join(dir,"drc.json"))));
+    const parity=JSON.parse(run("python3",["-c","import sys,json; from pathlib import Path; from scripts.zone_fill import audit_filled_zones; print(json.dumps(audit_filled_zones(Path('reference.kicad_pcb').read_text(),json.load(sys.stdin),native_four_layer=True)))"],{input:zones,env:pythonEnv}));
+    if(!Array.isArray(parity)||parity.length!==document.project.zones.length)throw Error("Incomplete zone parity");
+    if(sha(bounded(rulesPath))!==sha(referenceReviewRules)||sha(bounded(join(dir,"bare.kicad_pcb")))!==sha(board))
+      throw Error("Zone review source changed");
+    const paths=["design.json","bare.kicad_pcb","reference.kicad_pcb","reference.kicad_dru","drc.json"];
+    const files=Object.fromEntries(paths.map(p=>{const data=bounded(join(dir,p));return [p,{bytes:data.length,sha256:sha(data)}]}));
+    const manifest={format:"pcbwb-common-zone-fill-review",version:1,scope:"filled-board-review-only",
+      catalogSha256:sha(catalogBytes),localEvidence:options.localEvidence===true,drc,zoneParity:parity,files,
+      gerberVerified:false,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};
+    writeFileSync(join(dir,"review-manifest.json"),JSON.stringify(manifest,null,2)+"\n");
+    writeFileSync(join(dir,"DO_NOT_ORDER.txt"),"REVIEW ONLY: no Gerber or independent full-board parity.\n");
+    const archive=join(dir,"review.zip");
+    run("python3",["-c",`import sys,json,zipfile,hashlib
+from pathlib import Path
+paths=sys.argv[1:]
+with zipfile.ZipFile("review.zip","x",zipfile.ZIP_DEFLATED) as z:
+    for p in paths: z.write(p,p)
+with zipfile.ZipFile("review.zip") as z:
+    assert sorted(z.namelist())==sorted(paths) and z.testzip() is None
+    manifest=json.loads(z.read("review-manifest.json"))
+    for p,v in manifest["files"].items():
+        data=z.read(p)
+        if len(data)!=v["bytes"] or hashlib.sha256(data).hexdigest()!=v["sha256"]:
+            raise ValueError("Zone review archive mismatch: "+p)
+`,...paths,"review-manifest.json","DO_NOT_ORDER.txt"]);
+    copyFileSync(archive,output,constants.COPYFILE_EXCL);
+    return manifest;
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
+
+if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
+  const [input,output,...extra]=process.argv.slice(2);
+  if(!input||!output||extra.length>1||extra.some(v=>v!=="--local-evidence"))
+    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence]");
+  console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.length===1}),null,2));
+}
