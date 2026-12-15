@@ -969,6 +969,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
 }
 
  
+import {commonZoneInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
 // Synthetic-only local identity; no assertion about any actual supplier part.
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {partReviewRequest,searchResults} from "../site/live-part-search.js";
@@ -1023,7 +1024,44 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
       writeFileSync(input,blank);
       assert.throws(()=>reviewCommonDrills(input,reviewOptions),/requires a used design-local part/);
       writeFileSync(input,original);
+      // Common zone input is explicit and does not alter the ordinary export.
+      const zoned=JSON.parse(original), net=zoned.project.nets[0].name;
+      // Fill a narrow rectangle alongside the known routed first pad.
+      const p=report.preview.pads.find(p=>p.ref===a.ref&&p.pin==="5");
+      assert.ok(p&&Number.isFinite(p.x)&&Number.isFinite(p.y));
+      zoned.project.zones=[{id:"Z1",net,layer:"top",clearance:.25,
+        bounds:{xMin:p.x-.8,xMax:p.x+3,yMin:p.y-1.2,yMax:p.y+.5}}];
+      const zoneBefore=JSON.stringify(zoned);
+      const admitted=commonZoneInput(catalog,zoned,{localEvidence:true});
+      assert.deepEqual(admitted.document.project.zones,zoned.project.zones);
+      assert.equal(admitted.board,report.board);
+      assert.equal(JSON.stringify(zoned),zoneBefore);
+      assert.throws(()=>commonZoneInput(catalog,zoned));
+      for(const mutate of [
+        v=>v.project.zones[0].layer="inner1",
+        v=>v.project.zones[0].net="NONEXISTENT",
+        v=>v.project.zones[0].bounds.xMax=1000,
+        v=>v.project.zones.push(structuredClone(v.project.zones[0])),
+        v=>v.project.zones[0].filled=true,
+      ]){
+        const invalid=structuredClone(zoned);mutate(invalid);
+        assert.throws(()=>commonZoneInput(catalog,invalid,{localEvidence:true}));
+      }
+      const zonePath=join(dir,"zoned.json"),zoneZip=join(dir,"zoned-review.zip");
+      writeFileSync(zonePath,zoneBefore);
+      assert.throws(()=>reviewCommonDrills(zonePath,reviewOptions));
       if(process.argv.includes("--geometry-only"))continue;
+      const zoneResult=reviewCommonZones(zonePath,zoneZip,{localEvidence:true});
+      assert.equal(zoneResult.drc.errors,0);
+      assert.equal(zoneResult.drc.unconnected,0);
+      assert.equal(zoneResult.zoneParity.length,1);
+      assert.equal(zoneResult.zoneParity[0].id,"Z1");
+      assert.ok(zoneResult.zoneParity[0].polygonAreaMm2>0);
+      assert.equal(zoneResult.gerberVerified,false);
+      assert.equal(zoneResult.orderReady,false);
+      assert.equal(readFileSync(zonePath,"utf8"),zoneBefore);
+      assert.throws(()=>reviewCommonZones(zonePath,zoneZip,{localEvidence:true}),/Refusing existing/);
+      console.log(JSON.stringify({commonZone:mixed?"mixed":"smd",zoneParity:zoneResult.zoneParity,orderReady:false}));
       const result=reviewCommonDrills(input,{...reviewOptions,outputPath});
       assert.equal(result.independentDrcExecuted,true);
       assert.equal(result.drc.errors,0);
