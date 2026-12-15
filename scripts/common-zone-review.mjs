@@ -72,13 +72,14 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
     if(!Array.isArray(parity)||parity.length!==document.project.zones.length)throw Error("Incomplete zone parity");
     if(sha(bounded(rulesPath))!==sha(referenceReviewRules)||sha(bounded(join(dir,"bare.kicad_pcb")))!==sha(board))
       throw Error("Zone review source changed");
-    const paths=["design.json","bare.kicad_pcb","reference.kicad_pcb","reference.kicad_dru","drc.json"];
+    if(sha(bounded(join(dir,"design.json")))!==sha(JSON.stringify(document)))throw Error("Zone review design changed");
+    writeFileSync(join(dir,"DO_NOT_ORDER.txt"),"REVIEW ONLY: no Gerber or independent full-board parity.\n");
+    const paths=["design.json","bare.kicad_pcb","reference.kicad_pcb","reference.kicad_dru","drc.json","DO_NOT_ORDER.txt"];
     const files=Object.fromEntries(paths.map(p=>{const data=bounded(join(dir,p));return [p,{bytes:data.length,sha256:sha(data)}]}));
     const manifest={format:"pcbwb-common-zone-fill-review",version:1,scope:"filled-board-review-only",
       catalogSha256:sha(catalogBytes),localEvidence:options.localEvidence===true,drc,zoneParity:parity,files,
       gerberVerified:false,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};
     writeFileSync(join(dir,"review-manifest.json"),JSON.stringify(manifest,null,2)+"\n");
-    writeFileSync(join(dir,"DO_NOT_ORDER.txt"),"REVIEW ONLY: no Gerber or independent full-board parity.\n");
     const archive=join(dir,"review.zip");
     run("python3",["-c",`import sys,json,zipfile,hashlib
 from pathlib import Path
@@ -86,13 +87,16 @@ paths=sys.argv[1:]
 with zipfile.ZipFile("review.zip","x",zipfile.ZIP_DEFLATED) as z:
     for p in paths: z.write(p,p)
 with zipfile.ZipFile("review.zip") as z:
-    assert sorted(z.namelist())==sorted(paths) and z.testzip() is None
+    if sorted(z.namelist())!=sorted(paths) or z.testzip() is not None or z.read("review-manifest.json")!=Path("review-manifest.json").read_bytes():
+        raise ValueError("Zone review archive inventory or manifest mismatch")
     manifest=json.loads(z.read("review-manifest.json"))
+    if set(manifest["files"])!=set(paths)-{"review-manifest.json"}:
+        raise ValueError("Zone review manifest inventory mismatch")
     for p,v in manifest["files"].items():
         data=z.read(p)
         if len(data)!=v["bytes"] or hashlib.sha256(data).hexdigest()!=v["sha256"]:
             raise ValueError("Zone review archive mismatch: "+p)
-`,...paths,"review-manifest.json","DO_NOT_ORDER.txt"]);
+`,...paths,"review-manifest.json"]);
     copyFileSync(archive,output,constants.COPYFILE_EXCL);
     return manifest;
   }finally{rmSync(dir,{recursive:true,force:true});}
