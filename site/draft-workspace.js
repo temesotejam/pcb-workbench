@@ -20,6 +20,17 @@ function independentPreview(reference,part){
     lcsc:c.lcsc,manufacturerPart:c.manufacturerPart,package:c.package,pinCount:c.pads.length,
     pads:[],previewPads:c.pads,independentReference:JSON.parse(JSON.stringify(reference))};
 }
+// Explicit design-local part: bind the search observation and reviewed identity
+// using the existing catalog importer, then normalize independent numbered pads.
+// No global catalog writes, live stock, physical qualification or approval.
+export function createLocalIndependentDraftEvidence(catalog,request,candidate,reference,importer){
+  if(typeof importer!=="function")throw Error("Explicit local part importer required");
+  const derived=importer(catalog,request,candidate).parts.at(-1);
+  if(derived?.assembly!=="smd"||derived.designOnly!==true||canDraftRoute(derived))
+    throw Error("Local independent part requires an unqualified numbered SMD identity");
+  const preview=validateDraftPreview(independentPreview(reference,derived),derived);
+  return JSON.parse(JSON.stringify({request,candidate,preview,editableDraft:true}));
+}
 // Imported geometry is untrusted reference data, even if its source label matches.
 export function validateDraftPreview(raw,part){
   const fail=()=>{throw Error("Invalid reference-only draft footprint")};
@@ -193,7 +204,7 @@ export function pruneUnusedRegisteredDrafts(project,evidence,ids){
 }
 
 // Re-derive local parts from bounded evidence; never trust an imported catalog.
-export function resolveWorkspace(base,data,importer,allowFourLayer=false){
+export function resolveWorkspace(base,data,importer,allowFourLayer=false,{allowIndependentLocal=false}={}){
   if(data?.format!==FORMAT) return {project:validateProject(data,base,allowFourLayer),catalog:base,evidence:[]};
   if(data.version!==1||!Array.isArray(data.evidence)||data.evidence.length<1||data.evidence.length>16||
      Object.keys(data).some(k=>!["format","version","project","evidence"].includes(k)))
@@ -220,7 +231,10 @@ export function resolveWorkspace(base,data,importer,allowFourLayer=false){
     catalog=importer(catalog,item.request,item.candidate);
     if(canDraftRoute(catalog.parts.at(-1)))throw Error("Local draft cannot acquire routing qualification");
     if(Object.hasOwn(item,"preview")){
-      if(item.preview?.source===INDEPENDENT_PREVIEW_SOURCE)throw Error("Independent reference requires registered draft evidence");
+      if(item.preview?.source===INDEPENDENT_PREVIEW_SOURCE&&
+         (!allowIndependentLocal||item.editableDraft!==true||catalog.parts.at(-1)?.assembly!=="smd"||
+          catalog.parts.at(-1)?.designOnly!==true))
+        throw Error("Independent reference requires registered draft evidence or explicit local review admission");
       validateDraftPreview(item.preview,catalog.parts.at(-1));
     }
     if(Object.hasOwn(item,"editableDraft")){if(item.editableDraft!==true||!item.preview)throw Error("Invalid local draft routing opt-in");editableIds.push(item.candidate.lcsc)}
