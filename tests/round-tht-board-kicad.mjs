@@ -967,3 +967,72 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       pasteFlashes:smd,drc:combined.drc,orderReady:false}));
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
+
+ 
+// Synthetic-only local identity; no assertion about any actual supplier part.
+import {importReviewedPart} from "../library/reviewed-part-import.js";
+import {partReviewRequest,searchResults} from "../site/live-part-search.js";
+{
+  const lcsc="C999999999999", manufacturer="Synthetic fixture", manufacturerPart="PCBWB-FIXTURE-8", pkg="SOIC-8";
+  assert.ok(!catalog.parts.some(p=>p.lcsc===lcsc));
+  const candidate={lcsc,manufacturer,manufacturerPart,kind:"ic",value:"FIXTURE",package:pkg,tier:"Extended",
+    description:"Synthetic test identity only; never order",identityChecked:"2026-12-15",pinCount:8,
+    pinoutEvidence:{lcsc,manufacturer,manufacturerPart,package:pkg,datasheetUrl:"https://example.invalid/drawing",
+      orderingUrl:"https://example.invalid/fixture",reference:"Synthetic only",
+      pins:Object.fromEntries(Array.from({length:8},(_,i)=>[String(i+1),"P"+(i+1)]))}};
+  const [hit]=searchResults({components:[{lcsc:999999999999,mfr:manufacturerPart,package:pkg}]},lcsc,catalog);
+  const request=partReviewRequest(hit,lcsc,"2026-12-15T12:00:00.000Z");
+  const reference={format:"pcbwb-exact-footprint-reference",version:1,units:"mm",lcsc,manufacturerPart,package:pkg,
+    source:"https://example.invalid/drawing",drawing:"Synthetic test only",datum:"Synthetic datum",
+    pads:Array.from({length:8},(_,i)=>({pin:String(i+1),x:i<4?-2:2,y:(i%4-1.5)*1.27,width:1,height:.6,rotation:0,shape:"rect"}))};
+  const localImporter=importReviewedPart, opts={localImporter};
+  assert.deepEqual(parseCommonReviewOptions(["--local-evidence","--gerbers","--drc"]),{localEvidence:true,includeGerbers:true,includeDrc:true});
+  assert.throws(()=>parseCommonReviewOptions(["--local-evidence","--local-evidence"]),/Invalid common review options/);
+  for(const options of [{localEvidence:true},{localEvidence:true,includeDrc:true},
+    {localEvidence:true,includeGerbers:true,includeDrc:true,partsReview:true},{localEvidence:"true"}])
+    assert.throws(()=>reviewCommonDrills("unused",options),/Local evidence requires|Invalid common review option/);
+  const reviewOptions={localEvidence:true,includeGerbers:true,includeDrc:true};
+  for(const mixed of [false,true]){
+    let state=createBlankMixedReviewDocument(catalog,"Synthetic local "+mixed,40,30);
+    const blank=JSON.stringify(state.document);
+    state=editPersistentMixedReviewDocument(catalog,state.document,{type:"add-local-independent-part",request,candidate,reference},opts);
+    state=editPersistentMixedReviewDocument(catalog,state.document,{type:"add-component",lcsc,x:-8,y:0,rotation:0},opts);
+    state=editPersistentMixedReviewDocument(catalog,state.document,{type:"add-component",lcsc:mixed?"C158012":lcsc,x:8,y:0,rotation:mixed?180:0},opts);
+    const [a,b]=state.document.project.components;
+    const from=pin(a.ref,"5"),to=pin(b.ref,"1");
+    state=editPersistentMixedReviewDocument(catalog,state.document,{type:"connect-pins",from,to,waypoints:[]},opts);
+    state=editPersistentMixedReviewDocument(catalog,state.document,{type:"add-route",from,to,layer:"top",width:.25},opts);
+    const original=JSON.stringify(state.document);
+    const {report}=openPersistentMixedReviewDocument(catalog,state.document,{includeSingleMountBoard:true,...opts});
+    assert.equal(report.preview.ratlines.length,0);
+    assert.equal(report.preview.pads.length,mixed?10:16);
+    assert.ok(report.board);
+    const dir=mkdtempSync(join(tmpdir(),"pcbwb-local-review-test-"));
+    try{
+      const input=join(dir,"input.json"), outputPath=join(dir,"review.zip");
+      writeFileSync(input,original);
+      assert.throws(()=>reviewCommonDrills(input),/registered evidence/);
+      const invalid=JSON.parse(original); invalid.evidence[0].preview.previewPads[0].x+=.1;
+      writeFileSync(input,JSON.stringify(invalid));
+      assert.throws(()=>reviewCommonDrills(input,reviewOptions));
+      writeFileSync(input,blank);
+      assert.throws(()=>reviewCommonDrills(input,reviewOptions),/requires a used design-local part/);
+      writeFileSync(input,original);
+      if(process.argv.includes("--geometry-only"))continue;
+      const result=reviewCommonDrills(input,{...reviewOptions,outputPath});
+      assert.equal(result.independentDrcExecuted,true);
+      assert.equal(result.drc.errors,0);
+      assert.equal(result.drc.unconnected,0);
+      assert.equal(result.drill.holeClass,mixed?"component-only":"drill-free");
+      assert.equal(result.gerber.mountClass,mixed?"mixed":"smd-only");
+      assert.equal(result.boardSha256,createHash("sha256").update(report.board).digest("hex"));
+      assert.deepEqual(result.localEvidenceReview,{partIds:[lcsc],sourceAuthenticityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false});
+      assert.equal(result.orderReady,false);
+      assert.equal(result.manufacturingQualified,false);
+      assert.equal(Object.keys(result.files).length,11);
+      assert.ok(existsSync(outputPath));
+      assert.equal(readFileSync(input,"utf8"),original);
+      console.log("Synthetic design-local KiCad review passed:",mixed?"mixed":"SMD only");
+    }finally{rmSync(dir,{recursive:true,force:true});}
+  }
+}
