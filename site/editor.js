@@ -1768,17 +1768,20 @@ $("mixed-auto-adopt").onclick=()=>{
   $("mixed-auto-status").textContent="参考配線を採用しました。独立製造検証を実行してください（発注不可）";
 };
 
-async function downloadMixedReview(partsReview,commonReview=false,localEvidence=false){
-  const submit=$("mixed-fabrication"),partsSubmit=$("mixed-parts-fabrication"),commonSubmit=$("common-fabrication"),localSubmit=$("common-local-fabrication"),message=$("mixed-fabrication-status");
-  if(submit.disabled||partsSubmit.disabled||commonSubmit.disabled||localSubmit.disabled)return;
+async function downloadMixedReview(partsReview,commonReview=false,localEvidence=false,zoned=false){
+  const submit=$("mixed-fabrication"),partsSubmit=$("mixed-parts-fabrication"),commonSubmit=$("common-fabrication"),localSubmit=$("common-local-fabrication"),zoneSubmit=$("common-zone-fabrication"),message=$("mixed-fabrication-status");
+  if(submit.disabled||partsSubmit.disabled||commonSubmit.disabled||localSubmit.disabled||zoneSubmit.disabled)return;
   const epoch=mixedEpoch,before=mixedReview,base=baseCatalog;
   const current=()=>epoch===mixedEpoch&&before===mixedReview&&base===baseCatalog;
-  submit.disabled=partsSubmit.disabled=commonSubmit.disabled=localSubmit.disabled=true;message.textContent="参考出力サービスを確認中…";
+  submit.disabled=partsSubmit.disabled=commonSubmit.disabled=localSubmit.disabled=zoneSubmit.disabled=true;message.textContent="参考出力サービスを確認中…";
   try{
     if(!before||!base||!globalThis.crypto?.subtle)throw Error("有効な共通設計とHTTPSまたはlocalhostが必要です");
-    if(before.document.project.zones?.length)throw Error("ゾーン付き基板の製造ZIPは未対応です");
-    const next=openPersistentMixedReviewDocument(base,before.document,commonReview?{includeSingleMountBoard:true,...(localEvidence?mixedEditorOptions:{})}:{});
-    if(!next.report.board)throw Error(commonReview?"対応部品を先に配置してください":"登録THT部品を先に追加してください");
+    if(zoned){
+      if(!before.document.project.zones?.length)throw Error("銅箔ゾーンを先に追加してください");
+      localEvidence=mixedHasLocal(before.document);
+    }else if(before.document.project.zones?.length)throw Error("ゾーン付き基板は銅箔専用の参考ZIPを選択してください");
+    const next=openPersistentMixedReviewDocument(base,before.document,zoned?mixedEditorOptions:commonReview?{includeSingleMountBoard:true,...(localEvidence?mixedEditorOptions:{})}:{});
+    if(!zoned&&!next.report.board)throw Error(commonReview?"対応部品を先に配置してください":"登録THT部品を先に追加してください");
     if(next.report.preview.ratlines.length)throw Error("未配線リンクを先に解消してください");
     if(!commonReview&&!next.report.preview.pads.some(p=>p.drill===undefined))throw Error("対応するSMDランドが必要です");
     if(localEvidence){
@@ -1786,18 +1789,20 @@ async function downloadMixedReview(partsReview,commonReview=false,localEvidence=
       if(!next.document.evidence.some(e=>e.registeredDraft!==true&&used.has(e.candidate.lcsc)))throw Error("配置済みの独自部品が必要です");
       if(!confirm("独自部品の資料・型番・実装適合性は未検証です。発注不可の参考ZIPを生成するため、設計と資料を同一オリジンのサービスに送信しますか？")){message.textContent="送信をキャンセルしました";return;}
     }
-    const source=new TextEncoder().encode(JSON.stringify(next.document));
+    const source=new TextEncoder().encode(JSON.stringify(zoned?{document:next.document,localEvidence}:next.document));
     if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
     const sha=async v=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
-    const sourceHash=await sha(source),endpoint=new URL(localEvidence?"/api/common-local-evidence-review":commonReview?"/api/common-review-fabrication":partsReview?"/api/mixed-review-parts":"/api/mixed-review-fabrication",location.origin);
+    const sourceHash=await sha(source),endpoint=new URL(zoned?"/api/common-zone-plots":localEvidence?"/api/common-local-evidence-review":commonReview?"/api/common-review-fabrication":partsReview?"/api/mixed-review-parts":"/api/mixed-review-fabrication",location.origin);
     if(!current())return;
     const probe=await fetch(endpoint,{cache:"no-store",redirect:"error"});
     if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("参考出力サービス未接続（GitHub Pages単体では利用不可）");
-    const info=await probe.json();
-    if(info.service!==(localEvidence?"pcbwb-common-local-evidence-review-v1":commonReview?"pcbwb-common-review-fabrication-v1":partsReview?"pcbwb-mixed-review-parts-v1":"pcbwb-mixed-review-fabrication-v1")||info.orderReady!==false||info.independentDrc!==true||
+    const info=zoned?await readMixedFillJson(probe,8192,current):await probe.json();
+    if(zoned){
+      if(info?.service!=="pcbwb-common-zone-plots-v1"||info.orderReady!==false||info.copperLayers!==2||info.gerberLayers!==6||info.localEvidenceOptIn!==true||info.assemblyVerified!==false||info.manifestFiles!==13)throw Error("未対応の銅箔参考出力サービス");
+    }else if(info.service!==(localEvidence?"pcbwb-common-local-evidence-review-v1":commonReview?"pcbwb-common-review-fabrication-v1":partsReview?"pcbwb-mixed-review-parts-v1":"pcbwb-mixed-review-fabrication-v1")||info.orderReady!==false||info.independentDrc!==true||
        info.gerberLayers!==6||info.assemblyVerified!==false||(localEvidence&&(info.sourceAuthenticityVerified!==false||info.partIdentityVerified!==false))||(partsReview&&(info.partsReview!==true||info.manifestFiles!==14)))throw Error("未対応の参考出力サービス");
     if(!current())return;
-    message.textContent="独立DRC・主要6 Gerber・ドリル"+(partsReview?"・部品配置基準点":"")+"照合中…";
+    message.textContent=(zoned?"銅箔再充填・":"")+"独立DRC・主要6 Gerber・ドリル"+(partsReview?"・部品配置基準点":"")+"照合中…";
     const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
     if(!current()){await response.body?.cancel();return;}
     const max=32*1024*1024,declared=response.headers.get("Content-Length");
@@ -1825,19 +1830,21 @@ async function downloadMixedReview(partsReview,commonReview=false,localEvidence=
        response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("参考ZIPの送信内容照合に失敗しました");
     if(!current())return;
     const verifier=await import("./browser-independent-review-project.js");
-    const summary=await (localEvidence?verifier.hostedCommonLocalReviewSummary(bytes,source):commonReview?verifier.hostedCommonReviewSummary(bytes,source):verifier.hostedMixedReviewSummary(bytes,source,partsReview));
+    const summary=await (zoned?verifier.hostedCommonZonePlotSummary(bytes,source):localEvidence?verifier.hostedCommonLocalReviewSummary(bytes,source):commonReview?verifier.hostedCommonReviewSummary(bytes,source):verifier.hostedMixedReviewSummary(bytes,source,partsReview));
     if(!current())return;
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=el("a",null,document.body);
-    a.href=url;a.download=localEvidence?"PCBWB-LOCAL-EVIDENCE-REVIEW-DO-NOT-ORDER.zip":commonReview?"PCBWB-COMMON-REVIEW-DO-NOT-ORDER.zip":partsReview?"PCBWB-MIXED-PARTS-REVIEW-DO-NOT-ORDER.zip":"PCBWB-MIXED-REVIEW-DO-NOT-ORDER.zip";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    a.href=url;a.download=zoned?"PCBWB-COMMON-ZONED-DO-NOT-ORDER.zip":localEvidence?"PCBWB-LOCAL-EVIDENCE-REVIEW-DO-NOT-ORDER.zip":commonReview?"PCBWB-COMMON-REVIEW-DO-NOT-ORDER.zip":partsReview?"PCBWB-MIXED-PARTS-REVIEW-DO-NOT-ORDER.zip":"PCBWB-MIXED-REVIEW-DO-NOT-ORDER.zip";a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    if(zoned){message.textContent="銅箔参考ZIP取得（発注不可） · ゾーン "+summary.zoneCount+" 件 · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · シルク・BOM/CPL未対応"+(localEvidence?" · 独自部品の資料真正性・型番未検証":"");return;}
     message.textContent="独立照合済み参考ZIP取得（発注不可） · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · 部品穴 "+summary.componentHoles+" / ビア穴 "+summary.viaHoles+(partsReview?" · 参考部品 "+summary.partsCount+" 件（実装中心・実装角未検証）":"")+" · シルク・実発注用BOM/CPL未対応"+(localEvidence?" · 独自部品 "+summary.localPartIds.join(", ")+"：資料真正性・型番未検証":"");
   }catch(e){if(current())message.textContent="取得不可: "+e.message}
-  finally{if(!current())message.textContent="設計変更のため以前の出力結果を破棄しました";submit.disabled=partsSubmit.disabled=commonSubmit.disabled=localSubmit.disabled=false}
+  finally{if(!current())message.textContent="設計変更のため以前の出力結果を破棄しました";submit.disabled=partsSubmit.disabled=commonSubmit.disabled=localSubmit.disabled=zoneSubmit.disabled=false}
 }
 $("mixed-fabrication").onclick=()=>downloadMixedReview(false);
 $("mixed-parts-fabrication").onclick=()=>downloadMixedReview(true);
 
 $("common-fabrication").onclick=()=>downloadMixedReview(true,true);
 $("common-local-fabrication").onclick=()=>downloadMixedReview(true,true,true);
+$("common-zone-fabrication").onclick=()=>downloadMixedReview(false,true,false,true);
 
 let fourLayerDraft=null,fourLayerEpoch=0;
 const fourLayerOutputIds=["four-layer-map-export","four-layer-bundle-export","four-layer-board-export","four-layer-rules-export"];
