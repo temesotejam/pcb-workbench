@@ -15,6 +15,7 @@ from .inner_copper_audit import edge, parse_inner
 from .probe_copper_plot import audit_plot_files, audit_fabrication_plot_files
 from .outline_audit import audit_outline_bounds
 from .solder_mask_audit import parse_mask_openings
+from .zone_gerber_audit import expected_regions
 
 LAYERS = {"top": "F.Cu", "bottom": "B.Cu"}
 GRID = Decimal("0.000001")
@@ -147,7 +148,9 @@ def audit_mixed_mask(pads, through, gerber, *, side):
 
 
 def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, verify_mask=False,
-                       common_mount_review=False):
+                       common_mount_review=False, filled_board=None):
+    if filled_board is not None and (common_mount_review is not True or not isinstance(filled_board, str)):
+        raise ValueError("Explicit common filled board review required")
     if type(common_mount_review) is not bool or (common_mount_review and
             (verify_paste is not True or verify_mask is not True or board is _NO_BOARD)):
         raise ValueError("Common mount review requires explicit outline, paste and mask verification")
@@ -170,13 +173,18 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
     tracks, pads, through, vias = expected_geometry(preview, common_mount_review=common_mount_review)
     result = {}
     for side, layer in LAYERS.items():
+        regions = Counter() if filled_board is not None else None
         actual_tracks, actual_flashes = parse_inner(
-            by_name[layers[side]["file"]].read_text(encoding="ascii"), allow_rect=True)
+            by_name[layers[side]["file"]].read_text(encoding="ascii"), allow_rect=True, regions=regions)
+        if regions is not None and regions != expected_regions(filled_board, layer):
+            raise ValueError("Common filled polygon mismatch: " + layer)
         if actual_tracks != tracks[side] or actual_flashes != pads[side] + through + vias:
             raise ValueError("Mixed copper geometry mismatch: " + layer)
         result[layer] = {"tracks": sum(actual_tracks.values()), "smdPadFlashes": sum(pads[side].values()),
                          "platedPadFlashes": sum(through.values()), "viaFlashes": sum(vias.values()),
                          **layers[side]}
+        if regions is not None:
+            result[layer]["regions"] = sum(regions.values())
     outline = None if board is _NO_BOARD else audit_mixed_outline(
         board, by_name[layers["outline"]["file"]].read_text(encoding="ascii"))
     report = {"layers": result, "outlineIdentity": layers["outline"],
@@ -200,6 +208,8 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
                 **item, **audit_mixed_mask(pads[side], through,
                     by_name[item["file"]].read_text(encoding="ascii"), side=tag)}
         report["scope"] = "mixed model nominal copper, rectangular outline, zero-margin front paste and tented mask geometry only"
+    if filled_board is not None:
+        report["scope"] += "; exact filled zone contours"
     if common_mount_review:
         report["mountClass"] = ("mixed" if pads["top"] and through else
                                 "smd-only" if pads["top"] else "tht-only")
@@ -207,8 +217,14 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Usage: python3 -m scripts.mixed_copper_audit PLOT_DIRECTORY < preview-or-board-preview.json")
+    if len(sys.argv) not in (2, 3):
+        sys.exit("Usage: python3 -m scripts.mixed_copper_audit PLOT_DIRECTORY [FILLED_BOARD] < preview-or-board-preview.json")
+    filled_board = None
+    if len(sys.argv) == 3:
+        path = Path(sys.argv[2])
+        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 32*1024*1024:
+            raise ValueError("Invalid filled board evidence")
+        filled_board = path.read_text(encoding="utf8")
     data = sys.stdin.read(8*1024*1024 + 1)
     if len(data) > 8*1024*1024:
         raise ValueError("Mixed preview exceeds size limit")
@@ -230,7 +246,9 @@ if __name__ == "__main__":
         report = audit_mixed_copper(request["preview"], paths, board=request["board"],
                                     verify_paste=request.get("verifyPaste", False),
                                     verify_mask=request.get("verifyMask", False),
-                                    common_mount_review=request.get("commonMountReview", False))
+                                    common_mount_review=request.get("commonMountReview", False), filled_board=filled_board)
     else:
+        if filled_board is not None:
+            raise ValueError("Explicit common model envelope required for zone audit")
         report = audit_mixed_copper(request, paths)
     print(json.dumps(report))

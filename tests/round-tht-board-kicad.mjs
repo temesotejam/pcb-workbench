@@ -1150,6 +1150,43 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",pathlib.Path(".")))
       assert.equal(hostedZone.format,zonePreview.format);
       assert.equal(hostedZone.designSha256,zonePreview.designSha256);
       assert.deepEqual(hostedZone.zones,zonePreview.zones);
+      const plottedZip=join(dir,"zoned-plots-review.zip");
+      const plotted=reviewCommonZones(zonePath,plottedZip,{localEvidence:true,includeGerbers:true});
+      assert.equal(plotted.gerberVerified,true);
+      assert.equal(plotted.sourceModelParityVerified,false);
+      assert.equal(plotted.orderReady,false);
+      assert.equal(plotted.drc.errors,0);
+      assert.equal(plotted.drc.unconnected,0);
+      assert.equal(plotted.scope,"filled-board-plot-review-only");
+      assert.equal(plotted.plotEvidence.filledBoardSha256,plotted.files["reference.kicad_pcb"].sha256);
+      assert.equal(plotted.plotEvidence.gerber.layers["F.Cu"].regions,plotted.zoneParity[0].filledPolygons);
+      assert.equal(plotted.plotEvidence.gerber.layers["B.Cu"].regions,0);
+      assert.equal(Object.keys(plotted.files).filter(p=>p.startsWith("plots/")).length,7);
+      assert.throws(()=>reviewCommonZones(zonePath,plottedZip,{localEvidence:true,includeGerbers:true}),/Refusing existing/);
+      // The preview-only decoder must not silently accept a different archive scope.
+      assert.throws(()=>execFileSync("python3",["-m","scripts.common_zone_preview",plottedZip],{encoding:"utf8",stdio:"pipe"}));
+      // Remove the actual first Gerber region while retaining all pad and track commands.
+      // The independent auditor must reject missing filled copper.
+      const tamper=join(dir,"zone-plot-tamper");mkdirSync(tamper);
+      const filledPath=join(tamper,"filled.kicad_pcb"),tamperPlots=join(tamper,"plots");
+      const topFile=plotted.plotEvidence.gerber.layers["F.Cu"].file;
+      execFileSync("python3",["-c",`import sys,zipfile,pathlib,re
+with zipfile.ZipFile(sys.argv[1]) as z:
+    root=pathlib.Path(sys.argv[2])
+    (root/"filled.kicad_pcb").write_bytes(z.read("reference.kicad_pcb"))
+    (root/"plots").mkdir()
+    for name in z.namelist():
+        if name.startswith("plots/"):
+            (root/"plots"/pathlib.Path(name).name).write_bytes(z.read(name))
+    p=root/"plots"/sys.argv[3]
+    changed,n=re.subn(r"G36\\*.*?G37\\*", "", p.read_text(), count=1, flags=re.S)
+    if n!=1: raise ValueError("No region to remove")
+    p.write_text(changed)
+`,plottedZip,tamper,topFile],{encoding:"utf8"});
+      assert.throws(()=>execFileSync("python3",["-m","scripts.mixed_copper_audit",tamperPlots,filledPath],{
+        input:JSON.stringify({board:zoned.project.board,preview:report.preview,verifyPaste:true,verifyMask:true,commonMountReview:true}),
+        encoding:"utf8",stdio:"pipe"}),e=>String(e.stderr).includes("Common filled polygon mismatch"));
+      console.log(JSON.stringify({commonZonePlots:mixed?"mixed":"smd",plotEvidence:plotted.plotEvidence,orderReady:false}));
       assert.equal(readFileSync(zonePath,"utf8"),zoneBefore);
       assert.throws(()=>reviewCommonZones(zonePath,zoneZip,{localEvidence:true}),/Refusing existing/);
       console.log(JSON.stringify({commonZone:mixed?"mixed":"smd",zoneParity:zoneResult.zoneParity,orderReady:false}));

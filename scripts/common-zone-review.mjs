@@ -1,5 +1,5 @@
 // Explicit two-layer common zone review. No manufacturing or browser approval.
-import {readFileSync,writeFileSync,mkdtempSync,rmSync,lstatSync,copyFileSync,constants} from "node:fs";
+import {readFileSync,writeFileSync,mkdtempSync,rmSync,lstatSync,copyFileSync,mkdirSync,readdirSync,constants} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
@@ -11,7 +11,7 @@ import {resolveWorkspace,workspaceDocument} from "../site/draft-workspace.js";
 import {validateProject} from "../site/project-model.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
-import {checkCommonReviewDrc} from "./common-drill-review.mjs";
+import {checkCommonReviewDrc,commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,commonReviewPlotInventory} from "./common-drill-review.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const sha=v=>createHash("sha256").update(v).digest("hex");
@@ -42,15 +42,16 @@ export function commonZoneInput(catalog,source,{localEvidence=false}={}){
   // must not be silently counted as a substitute for missing routes.
   if(!report.board||!report.components||report.preview.ratlines.length)
     throw Error("Zone review requires a nonempty fully routed common board");
-  return {document:{...document,project:{...document.project,zones:structuredClone(zones)}},board:report.board};
+  return {document:{...document,project:{...document.project,zones:structuredClone(zones)}},board:report.board,report};
 }
 
 export function reviewCommonZones(inputPath,outputPath,options={}){
   if(typeof outputPath!=="string"||!outputPath.endsWith(".zip"))throw Error("New review ZIP path required");
+  if(options.includeGerbers!==undefined&&typeof options.includeGerbers!=="boolean")throw Error("Invalid zone plot option");
   const output=resolve(outputPath);
   try{lstatSync(output);throw Error("Refusing existing zone review output");}catch(e){if(e.code!=="ENOENT")throw e;}
   const catalogBytes=readFileSync(join(root,"library/catalog.json"));
-  const {document,board}=commonZoneInput(JSON.parse(catalogBytes),readJson(inputPath),options);
+  const {document,board,report}=commonZoneInput(JSON.parse(catalogBytes),readJson(inputPath),options);
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-common-zone-"));
   try{
     const run=(cmd,args,extra={})=>execFileSync(cmd,args,{cwd:dir,encoding:"utf8",timeout:120000,
@@ -73,12 +74,40 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
     if(sha(bounded(rulesPath))!==sha(referenceReviewRules)||sha(bounded(join(dir,"bare.kicad_pcb")))!==sha(board))
       throw Error("Zone review source changed");
     if(sha(bounded(join(dir,"design.json")))!==sha(JSON.stringify(document)))throw Error("Zone review design changed");
-    writeFileSync(join(dir,"DO_NOT_ORDER.txt"),"REVIEW ONLY: no Gerber or independent full-board parity.\n");
     const paths=["design.json","bare.kicad_pcb","reference.kicad_pcb","reference.kicad_dru","drc.json","DO_NOT_ORDER.txt"];
+    let plotEvidence;
+    if(options.includeGerbers===true){
+      const before=Object.fromEntries(paths.filter(p=>p!=="DO_NOT_ORDER.txt").map(p=>[p,sha(bounded(join(dir,p)))]));
+      const plot=join(dir,"plots");mkdirSync(plot);
+      run("kicad-cli",["pcb","export","gerbers","--layers","F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask",
+        "-o",plot+"/","reference.kicad_pcb"]);
+      run("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute",
+        "--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"]);
+      const expected=commonDrillExpectations(report);
+      const drill=JSON.parse(run("python3",[join(root,"scripts/verify_round_tht_drills.py"),plot],{input:JSON.stringify(expected)}));
+      checkCommonDrillAudit(drill,expected);
+      const gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot,boardPath],{
+        env:pythonEnv,input:JSON.stringify({board:document.project.board,preview:report.preview,
+          verifyPaste:true,verifyMask:true,commonMountReview:true})}));
+      checkCommonGerberAudit(gerber,report.preview);
+      for(const layer of ["F.Cu","B.Cu"]){
+        const expectedRegions=parity.filter(z=>z.layer===layer).reduce((n,z)=>n+z.filledPolygons,0);
+        if(gerber.layers[layer].regions!==expectedRegions)throw Error("Common zone region count mismatch: "+layer);
+      }
+      const drillWithHash={...drill,sha256:sha(bounded(join(plot,drill.file)))};
+      const hashes=commonReviewPlotInventory(drillWithHash,gerber,readdirSync(plot));
+      for(const [p,h] of Object.entries({...before,...hashes}))
+        if(sha(bounded(join(dir,p)))!==h)throw Error("Audited zone plot evidence changed: "+p);
+      paths.push(...Object.keys(hashes));
+      plotEvidence={drill:drillWithHash,gerber,filledBoardSha256:before["reference.kicad_pcb"]};
+    }
+    writeFileSync(join(dir,"DO_NOT_ORDER.txt"),plotEvidence?
+      "REVIEW ONLY: nominal plotted geometry and DRC; no full-board model parity, process or assembly approval.\n":
+      "REVIEW ONLY: no Gerber or independent full-board parity.\n");
     const files=Object.fromEntries(paths.map(p=>{const data=bounded(join(dir,p));return [p,{bytes:data.length,sha256:sha(data)}]}));
-    const manifest={format:"pcbwb-common-zone-fill-review",version:1,scope:"filled-board-review-only",
+    const manifest={format:"pcbwb-common-zone-fill-review",version:1,scope:plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
       catalogSha256:sha(catalogBytes),localEvidence:options.localEvidence===true,drc,zoneParity:parity,files,
-      gerberVerified:false,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};
+      ...(plotEvidence?{plotEvidence}:{}),gerberVerified:!!plotEvidence,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};
     writeFileSync(join(dir,"review-manifest.json"),JSON.stringify(manifest,null,2)+"\n");
     const archive=join(dir,"review.zip");
     run("python3",["-c",`import sys,json,zipfile,hashlib
@@ -104,7 +133,7 @@ with zipfile.ZipFile("review.zip") as z:
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
   const [input,output,...extra]=process.argv.slice(2);
-  if(!input||!output||extra.length>1||extra.some(v=>v!=="--local-evidence"))
-    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence]");
-  console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.length===1}),null,2));
+  if(!input||!output||new Set(extra).size!==extra.length||extra.some(v=>!["--local-evidence","--gerbers"].includes(v)))
+    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--gerbers]");
+  console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.includes("--local-evidence"),includeGerbers:extra.includes("--gerbers")}),null,2));
 }
