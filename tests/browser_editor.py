@@ -332,6 +332,53 @@ def run():
                 four_board.click()
             via_text = Path(via_board.value.path()).read_text()
             assert '(layer "In1.Cu")' in via_text and '(layer "In2.Cu")' in via_text
+            # Edit an existing route without deleting it or changing its logical endpoints.
+            tht_page.locator("#common-four-route").select_option(route["id"])
+            tht_page.locator("#common-four-edit-route").click()
+            expect(tht_page.locator("#common-four-add-route")).to_contain_text(route["id"])
+            point_select = tht_page.locator("#common-four-edit-point")
+            point_select.select_option("0")
+            tht_page.locator("#common-four-point-x").fill("10000")
+            tht_page.locator("#common-four-move-point").click()
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("変更拒否")
+            assert json.loads(four_json.input_value()) == direct_four
+            tht_page.locator("#common-four-point-x").fill("1")
+            tht_page.locator("#common-four-point-y").fill("4")
+            tht_page.locator("#common-four-move-point").click()
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("移動")
+            assert json.loads(four_json.input_value()) == direct_four
+            # Cancel keeps the original committed geometry.
+            tht_page.locator("#common-four-cancel").click()
+            assert json.loads(four_json.input_value()) == direct_four
+            tht_page.locator("#common-four-edit-route").click()
+            point_select.select_option("0")
+            tht_page.locator("#common-four-click-route").check()
+            tht_page.locator("#common-four-move-click").check()
+            four_view.scroll_into_view_if_needed()
+            move_screen = four_view.evaluate("""svg => {
+                const p = new DOMPoint(1, -4).matrixTransform(svg.getScreenCTM());
+                return {x: p.x, y: p.y};
+            }""")
+            tht_page.mouse.click(move_screen["x"], move_screen["y"])
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("移動")
+            assert json.loads(four_json.input_value()) == direct_four
+            tht_page.locator("#common-four-add-route").click()
+            updated_four = json.loads(four_json.input_value())
+            expected_four = json.loads(json.dumps(direct_four))
+            expected_four["project"]["routes"][0]["waypoints"][0].update(x=1, y=4)
+            assert updated_four == expected_four
+            expect(four_view.locator("[data-common-four-via]")).to_have_count(1)
+            expect(four_view.locator("[data-common-four-via]")).to_have_attribute("cx", "1")
+            expect(four_view.locator("[data-common-four-via]")).to_have_attribute("cy", "-4")
+            # Removing the only layer-transition via is a draft operation; cancel restores it.
+            tht_page.locator("#common-four-route").select_option(route["id"])
+            tht_page.locator("#common-four-edit-route").click()
+            point_select.select_option("0")
+            tht_page.locator("#common-four-delete-point").click()
+            assert json.loads(four_json.input_value()) == updated_four
+            tht_page.locator("#common-four-cancel").click()
+            assert json.loads(four_json.input_value()) == updated_four
+            tht_page.locator("#common-four-click-route").uncheck()
             four_json.fill(json.dumps(original_four))
             # Playwright does not classify the fieldset itself as a disabled control.
             expect(route_controls).to_have_attribute("disabled", "")
@@ -1155,6 +1202,9 @@ def run():
             assert local_four["project"]["components"] == local_doc["project"]["components"]
             assert local_four["evidence"] == local_doc["evidence"]
             # No logical nets: the direct control cannot invent one or create copper.
+            review_page.locator("#common-four-edit-route").click()
+            expect(review_page.locator("#common-four-route-status")).to_contain_text("変更拒否")
+            assert json.loads(review_page.locator("#common-four-json").input_value()) == local_four
             expect(review_page.locator("#common-four-from option")).to_have_count(1)
             review_page.locator("#common-four-view-layer").select_option("top")
             review_page.locator("#common-four-pad-click").select_option("from")
