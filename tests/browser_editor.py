@@ -258,6 +258,59 @@ def run():
             assert len(created_doc["project"]["components"]) == 2
             assert len(created_doc["project"]["routes"]) == 1
 
+            # Separate common schema 4 editor: plated endpoints can route directly on an inner layer.
+            tht_page.locator("#common-four-panel > summary").click()
+            tht_page.locator("#common-four-copy").click()
+            four_json = tht_page.locator("#common-four-json")
+            four_save = tht_page.locator("#common-four-save")
+            four_board = tht_page.locator("#common-four-board")
+            four_view = tht_page.locator("#common-four-preview")
+            four_doc = json.loads(four_json.input_value())
+            assert four_doc["project"]["schemaVersion"] == 4
+            assert four_doc["project"]["board"]["copperLayerCount"] == 4
+            assert four_doc["project"]["components"] == created_doc["project"]["components"]
+            assert four_doc["project"]["nets"] == created_doc["project"]["nets"]
+            assert four_doc["evidence"] == created_doc["evidence"]
+            four_doc["project"]["routes"][0]["layer"] = "inner1"
+            four_json.fill(json.dumps(four_doc))
+            expect(four_save).to_be_disabled()
+            expect(four_board).to_be_disabled()
+            tht_page.locator("#common-four-apply").click()
+            expect(four_view.locator('[data-common-four-segment][data-layer="inner1"]')).to_have_count(1)
+            expect(four_save).to_be_enabled()
+            tht_page.locator("#common-four-view-layer").select_option("inner2")
+            expect(four_view.locator("[data-common-four-segment]")).to_have_count(0)
+            expect(four_view.locator("[data-common-four-pad]")).to_have_count(6)
+            tht_page.locator("#common-four-view-layer").select_option("inner1")
+            with tht_page.expect_download() as four_pcb:
+                four_board.click()
+            assert '(layer "In1.Cu")' in Path(four_pcb.value.path()).read_text()
+            bad_four = json.loads(json.dumps(four_doc))
+            bad_four["project"]["routes"][0]["layer"] = "inner3"
+            four_json.fill(json.dumps(bad_four))
+            tht_page.locator("#common-four-apply").click()
+            expect(tht_page.locator("#common-four-status")).to_contain_text("拒否")
+            expect(four_view.locator('[data-common-four-segment][data-layer="inner1"]')).to_have_count(1)
+            expect(four_save).to_be_disabled()
+            tht_page.locator("#common-four-reset").click()
+            assert json.loads(four_json.input_value()) == four_doc
+            four_doc["project"]["zones"] = [
+                {"id": "Z1", "net": four_doc["project"]["nets"][0]["name"], "layer": "inner2",
+                 "clearance": .25, "bounds": {"xMin": -3, "yMin": -3, "xMax": 3, "yMax": 3}}]
+            four_json.fill(json.dumps(four_doc))
+            tht_page.locator("#common-four-apply").click()
+            tht_page.locator("#common-four-view-layer").select_option("inner2")
+            expect(four_view.locator('[data-common-four-zone="Z1"]')).to_have_count(1)
+            expect(four_board).to_be_disabled()
+            with tht_page.expect_download() as four_saved:
+                four_save.click()
+            assert json.loads(Path(four_saved.value.path()).read_text()) == four_doc
+            with tht_page.expect_download() as unchanged_two:
+                tht_page.locator("#mixed-save").click()
+            assert json.loads(Path(unchanged_two.value.path()).read_text()) == created_doc
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            tht_page.locator("#common-four-panel > summary").click()
+
             # Common copper preview: synthetic transport, real browser SVG and edit invalidation.
             import hashlib as fill_hashlib
             zone_doc = json.loads(json.dumps(created_doc))
@@ -1019,6 +1072,25 @@ def run():
             local_doc = json.loads(Path(local_download.value.path()).read_text())
             assert local_doc["project"]["components"][0]["lcsc"] == "C5423"
             assert local_doc["evidence"][0]["editableDraft"] is True
+            # SMD-only local evidence must survive a separate four-layer copy and reload.
+            review_page.locator("#common-four-panel > summary").click()
+            review_page.locator("#common-four-copy").click()
+            expect(review_page.locator("#common-four-preview [data-common-four-pad]")).to_have_count(8)
+            review_page.locator("#common-four-view-layer").select_option("inner1")
+            expect(review_page.locator("#common-four-preview [data-common-four-pad]")).to_have_count(0)
+            with review_page.expect_download() as local_four_saved:
+                review_page.locator("#common-four-save").click()
+            local_four = json.loads(Path(local_four_saved.value.path()).read_text())
+            assert local_four["project"]["schemaVersion"] == 4
+            assert local_four["project"]["components"] == local_doc["project"]["components"]
+            assert local_four["evidence"] == local_doc["evidence"]
+            review_page.locator("#common-four-load").set_input_files(local_four_saved.value.path())
+            expect(review_page.locator("#common-four-status")).to_contain_text("4層参考設計")
+            review_page.locator("#common-four-view-layer").select_option("top")
+            expect(review_page.locator("#common-four-preview [data-common-four-pad]")).to_have_count(8)
+            assert review_page.evaluate("(key) => localStorage.getItem(key)", KEY) == ordinary_before_local
+            review_page.locator("#common-four-panel > summary").click()
+
             # Distinct local capability and request; this transport is deliberately mocked.
             local_status = review_page.locator("#mixed-fabrication-status")
             local_button = review_page.locator("#common-local-fabrication")
