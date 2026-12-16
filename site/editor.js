@@ -1315,7 +1315,7 @@ function showMixedReview(next,action="edit"){
     draw("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#19232e","pointer-events":"none"});
   }
   for(const l of report.preview.ratlines)
-    draw("line",{x1:l.from.x,y1:-l.from.y,x2:l.to.x,y2:-l.to.y,stroke:"#f0e6ae","stroke-width":.12,"stroke-dasharray":".45 .3","pointer-events":"none"});
+    draw("line",{x1:l.from.x,y1:-l.from.y,x2:l.to.x,y2:-l.to.y,stroke:"#f0e6ae","stroke-width":.12,"stroke-dasharray":".45 .3","pointer-events":"none","data-mixed-ratline":"true"});
   for(const p of report.preview.pads){
     const common={fill:"#d7b773","data-pad":p.ref+":"+p.pin,tabindex:0,role:"button","aria-label":p.ref+":"+p.pin+" 配線ランド"};
     if(p.drill!==undefined){
@@ -1325,7 +1325,8 @@ function showMixedReview(next,action="edit"){
     draw("text",{x:p.x,y:-p.y-(p.drill!==undefined?p.radius:.6)-.2,fill:"#fff","font-size":.55,"text-anchor":"middle","pointer-events":"none"},p.ref+":"+p.pin);
   }
   $("mixed-controls").disabled=false;
-  mixedStatus("共通設計（参考）：部品 "+report.components+"、配線区間 "+report.segments+"、ビア "+(report.expectedVias?.length??0)+"、未配線リンク "+report.preview.ratlines.length+"。DRC未実行・発注不可。通常設計とは別に保存してください。"+(mixedHasLocal(doc)?" 独自部品あり：JSON保存・手動編集のみ。論理出力・名前付き保存・製造・ホスト自動配線は未対応。":""));
+  showMixedConnectivity();
+  mixedStatus("共通設計（参考）：部品 "+report.components+"、配線区間 "+report.segments+"、ビア "+(report.expectedVias?.length??0)+"、未配線リンク "+report.preview.ratlines.length+(doc.project.zones?.length?"（配線のみの集計）。充填後の接続はPCB欄を参照。":"。DRC未実行・発注不可。")+"通常設計とは別に保存してください。"+(mixedHasLocal(doc)?" 独自部品あり：JSON保存・手動編集のみ。論理出力・名前付き保存・製造・ホスト自動配線は未対応。":""));
 }
 $("mixed-start").onclick=()=>{
   discardMixedAuto();mixedEpoch++;invalidateMixedTransaction();
@@ -1523,11 +1524,26 @@ $("mixed-zone-id").onchange=()=>{
 $("mixed-zone-add").onclick=()=>mixedZoneEdit("add-zone");
 $("mixed-zone-update").onclick=()=>mixedZoneEdit("update-zone");
 $("mixed-zone-remove").onclick=()=>mixedZoneEdit("remove-zone");
+// The trace-only graph remains intact. Only a fresh, accepted response from
+// the authenticated fill/DRC service suppresses its display; never persist this.
+function showMixedConnectivity(verified=false){
+  const zoned=Boolean(mixedReview?.document.project.zones?.length);
+  const count=mixedReview?.report.preview.ratlines.length??0;
+  const confirmed=zoned&&verified;
+  $("mixed-preview").querySelectorAll("[data-mixed-ratline]").forEach(e=>{
+    if(confirmed)e.setAttribute("display","none");
+    else e.removeAttribute("display");
+  });
+  $("mixed-connectivity-status").textContent=!zoned?"":confirmed
+    ? "充填後の独立DRC：未接続 0（サービス検証済み）。配線のみの未配線リンク "+count+" 件を非表示。発注不可。"
+    : "配線のみの未配線リンク "+count+" 件。充填後の接続は未検証。";
+}
 function clearMixedFill(message=""){
   mixedFillRequest++;
   mixedFillRows=[];
   $("mixed-preview").querySelectorAll("[data-mixed-filled-zone]").forEach(e=>e.remove());
   $("mixed-fill-status").textContent=message;
+  showMixedConnectivity();
 }
 function drawMixedFill(){
   const view=$("mixed-preview"),board=view.querySelector("[data-mixed-board]");
@@ -1596,8 +1612,9 @@ async function runMixedFill(){
     if(!current())return;
     mixedFillRows=inspectCommonZonePreview(data,doc,hash,localEvidence);
     drawMixedFill();
+    showMixedConnectivity(true);
     status.textContent=mixedFillRows.length+" 件の充填形状（表示専用・発注不可）";
-  }catch(e){if(current()){mixedFillRows=[];drawMixedFill();status.textContent="充填不可: "+e.message;}}
+  }catch(e){if(current()){mixedFillRows=[];drawMixedFill();showMixedConnectivity();status.textContent="充填不可: "+e.message;}}
   finally{
     if(!current()&&token===mixedFillRequest)status.textContent="設計操作により以前の充填結果を破棄しました";
     mixedFillBusy=false;button.disabled=false;
