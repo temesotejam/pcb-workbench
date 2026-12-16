@@ -887,9 +887,16 @@ def run():
                         report = json.loads(archive.read("review-manifest.json"))
                         assert report["drc"]["unconnected"] == report["drc"]["errors"] == 0
                         assert report["gerberVerified"] is True and report["orderReady"] is False
-                    page.locator("#mixed-fill-clear").click()
+                    if fixture.stem == "zoned-mixed":
+                        # A valid physical edit invalidates the reviewed snapshot.
+                        page.locator("#mixed-board-width").fill("42")
+                        page.locator("#mixed-settings").click()
+                        dependent["project"]["board"]["width"] = 42
+                    else:
+                        page.locator("#mixed-fill-clear").click()
                     expect(ratlines.first).to_be_visible()
                     expect(connectivity).to_contain_text("充填後の接続は未検証")
+                    expect(page.locator("#mixed-preview [data-mixed-filled-zone]")).to_have_count(0)
                     assert save_mixed() == dependent
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
                     print("Live Chromium zone-dependent connectivity verified:", fixture.name, flush=True)
