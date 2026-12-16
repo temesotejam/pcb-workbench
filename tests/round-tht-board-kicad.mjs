@@ -1134,6 +1134,27 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
           "import json,sys; from pathlib import Path; from scripts.manufacturing_server import common_zone_plot_delivery; sys.stdout.buffer.write(common_zone_plot_delivery(Path(sys.argv[1]),json.load(open(sys.argv[2])),True,four_layer=True))",
           plotZip,planePath],{maxBuffer:80*1024*1024});
         assert.deepEqual(delivered,readFileSync(plotZip));
+        const {hostedCommonZonePlotSummary:inspectFourPlots}=await import("../library/browser-independent-review-project.js");
+        const fourBytes=new Uint8Array(delivered),fourSource=new TextEncoder().encode(JSON.stringify({document:submitted,localEvidence:true}));
+        const summary=await inspectFourPlots(fourBytes,fourSource,{fourLayer:true});
+        assert.equal(summary.zoneCount,2);
+        assert.equal(summary.localEvidence,true);
+        await assert.rejects(()=>inspectFourPlots(fourBytes,fourSource));
+        await assert.rejects(()=>inspectFourPlots(fourBytes,new TextEncoder().encode(JSON.stringify({document:submitted,localEvidence:false})),{fourLayer:true}));
+        const {unzipSync:unzipFour,zipSync:zipFour}=await import("fflate");
+        for(const mutate of [
+          (files,m)=>m.orderReady=true,
+          (files,m)=>delete m.plotEvidence.gerber.layers["In1.Cu"],
+          (files,m)=>m.plotEvidence.gerber.layers["In2.Cu"].regions++,
+          (files,m)=>m.zoneParity[0].layer="F.Cu",
+          (files,m)=>delete files["plots/"+m.plotEvidence.gerber.layers["In1.Cu"].file],
+          (files,m)=>files["plots/"+m.plotEvidence.gerber.layers["In2.Cu"].file][0]^=1,
+        ]){
+          const files=unzipFour(fourBytes),m=JSON.parse(new TextDecoder().decode(files["review-manifest.json"]));
+          mutate(files,m);
+          files["review-manifest.json"]=new TextEncoder().encode(JSON.stringify(m));
+          await assert.rejects(()=>inspectFourPlots(zipFour(files),fourSource,{fourLayer:true}));
+        }
         console.log("Common four-layer inner zone plots, preview and delivery passed:",mixed?"mixed":"SMD only");
       }
             // Common zone input is explicit and does not alter the ordinary export.
