@@ -146,11 +146,13 @@ export function buildOrdinaryRoundThtReview(project,catalog,footprints,evidence=
 
 // Schema 3 preserves ordinary schematic, placement and mixed planar routes
 // in one document. Legacy workspace and native validators reject this schema.
-function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false,includeSingleMountBoard=false,allowLocal=false){
-  if(project?.schemaVersion!==3||!Array.isArray(project.routes))
+function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false,includeSingleMountBoard=false,allowLocal=false,fourLayer=false){
+  if(project?.schemaVersion!==(fourLayer?4:3)||!Array.isArray(project.routes))
     fail("explicit schema 3 mixed review project required");
   const logical={...project,schemaVersion:1,routes:[]};
+  if(fourLayer){logical.board={width:project.board.width,height:project.board.height};delete logical.zones;}
   const doc=copyOrdinaryRoundThtReviewInternal(logical,catalog,footprints,evidence,editingOnly,allowLocal);
+  if(fourLayer){doc.version=2;doc.board=copy(project.board);}
   const pairs=new Set();
   for(const r of project.routes){
     if(!r||typeof r.id!=="string"||!/^T[1-9][0-9]{0,5}$/.test(r.id)||
@@ -162,7 +164,7 @@ function persistentMixedProjection(project,catalog,footprints,evidence,editingOn
     pairs.add(pair);
   }
   doc.routes=copy(project.routes);
-  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true,editingOnly,includeSingleMountBoard});
+  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true,editingOnly,includeSingleMountBoard,allowFourLayer:fourLayer});
   return {doc,report};
 }
 
@@ -465,4 +467,54 @@ export function mixedRouteForest(project){
   for(const r of project.routes)join(r.net,r.from,r.to);
   const remaining=()=>[...nets.values()].reduce((total,p)=>total+Math.max(0,new Set([...p.keys()].map(k=>root(p,k))).size-1),0);
   return {connected,join,remaining};
+}
+
+// Explicit schema-4 common document. The same frozen evidence, schematic,
+// per-instance pads and exact route checks remain authoritative. Existing
+// two-layer editing/manufacturing paths intentionally reject this schema.
+export function openCommonFourLayerReviewDocument(base,document,{localImporter=null}={}){
+  if(!exact(document,"evidence,format,project,version")||
+     document.format!=="pcbwb-persistent-mixed-review"||document.version!==1||
+     document.project?.schemaVersion!==4||
+     !exact(document.project.board,"copperLayerCount,height,width")||
+     document.project.board.copperLayerCount!==4||!Array.isArray(document.project.routes)||
+     document.project.routes.length>256||
+     new TextEncoder().encode(JSON.stringify(document)).length>2000000)
+    fail("explicit common four-layer review document required");
+  const candidate=copy(document),p=candidate.project;
+  // Re-admit logical data and frozen evidence through the current strict
+  // common validator, never infer pad geometry or strip unknown fields.
+  const bare=copy(candidate);
+  bare.project.schemaVersion=3;bare.project.board={width:p.board.width,height:p.board.height};
+  bare.project.routes=[];delete bare.project.zones;
+  const admitted=openPersistentMixedReviewDocument(base,bare,{localImporter});
+  const logical={...admitted.document.project,schemaVersion:1,routes:[]};
+  const allowLocal=typeof localImporter==="function";
+  const active=resolveWorkspace(base,workspaceDocument(logical,admitted.document.evidence),localImporter,false,
+    {allowIndependentLocal:allowLocal});
+  if(p.zones!==undefined){
+    checkCommonZoneShape(p.zones);
+    validateProject({...logical,schemaVersion:2,board:p.board,zones:p.zones},active.catalog,true);
+  }
+  const footprints=workspaceEditingFootprints(null,active.evidence);
+  const {report}=persistentMixedProjection(p,active.catalog,footprints,active.evidence,true,true,allowLocal,true);
+  // No caller can mistake the stripped board for a filled zoned output.
+  if(p.zones?.length)report.board=null;
+  return {document:candidate,report};
+}
+
+// Preserve all outer-layer geometry and each via's original destination;
+// moving existing tracks into inner layers requires an explicit later edit.
+export function upgradeCommonFourLayerReviewDocument(base,source,{localImporter=null}={}){
+  const {document}=openPersistentMixedReviewDocument(base,source,{localImporter,allowZones:true});
+  const next=copy(document),p=next.project;
+  p.schemaVersion=4;p.board.copperLayerCount=4;
+  for(const route of p.routes){
+    let layer=route.layer;
+    for(const point of route.waypoints)if(point.via){
+      layer=layer==="top"?"bottom":"top";
+      point.via.toLayer=layer;
+    }
+  }
+  return openCommonFourLayerReviewDocument(base,next,{localImporter});
 }

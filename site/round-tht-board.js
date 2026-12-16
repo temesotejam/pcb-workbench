@@ -11,16 +11,17 @@ const endpoint=p=>exact(p,"pin,ref")&&name(p.ref)&&typeof p.pin==="string";
 const key=p=>p.ref+":"+p.pin;
 const fail=m=>{throw Error("Detached round THT board: "+m);};
 // Only the persistent workspace opts in; legacy detached editors stay planar.
-export function mixedReviewWaypoint(p,allowVias=false){
+export function mixedReviewWaypoint(p,allowVias=false,fourLayer=false){
   if(!p||!mm(p.x)||!mm(p.y))return false;
   if(exact(p,"x,y"))return true;
-  return allowVias===true&&exact(p,"via,x,y")&&exact(p.via,"diameter,drill")&&
-    mm(p.via.diameter)&&mm(p.via.drill);
+  return allowVias===true&&exact(p,"via,x,y")&&exact(p.via,fourLayer?"diameter,drill,toLayer":"diameter,drill")&&
+    (!fourLayer||["top","inner1","inner2","bottom"].includes(p.via.toLayer))&&mm(p.via.diameter)&&mm(p.via.drill);
 }
-export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false,includeSingleMountBoard=false}={}){
+export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false,includeSingleMountBoard=false,allowFourLayer=false}={}){
+  const four=allowFourLayer===true&&doc?.version===2;
   if(!exact(doc,"board,components,format,nets,routes,version")||
-     doc.format!=="pcbwb-detached-round-tht-board"||doc.version!==1||
-     !exact(doc.board,"height,width")||![doc.board.width,doc.board.height].every(v=>mm(v)&&v>=5)||
+     doc.format!=="pcbwb-detached-round-tht-board"||(!four&&doc.version!==1)||
+     !exact(doc.board,four?"copperLayerCount,height,width":"height,width")||(four&&doc.board.copperLayerCount!==4)||![doc.board.width,doc.board.height].every(v=>mm(v)&&v>=5)||
      !Array.isArray(doc.components)||(doc.components.length<1&&editingOnly!==true)||doc.components.length>64||
      !Array.isArray(doc.nets)||doc.nets.length>128||!Array.isArray(doc.routes)||doc.routes.length>256)
     fail("invalid document");
@@ -57,21 +58,21 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
     }
     return {name:n.name,pins:n.pins.map(p=>({...p}))};
   });
-  const project={schemaVersion:1,board:{...doc.board},components,nets};
+  const project={schemaVersion:four?2:1,board:{...doc.board},components,nets};
   const ids=new Set(),viaCenters=new Set();
   const paths=doc.routes.map(r=>{
     if(!exact(r,"from,id,layer,net,to,waypoints,width")||!name(r.id)||ids.has(r.id)||
        !endpoint(r.from)||!endpoint(r.to)||key(r.from)===key(r.to)||
        !netNames.has(r.net)||owners.get(key(r.from))!==r.net||owners.get(key(r.to))!==r.net||
-       !["top","bottom"].includes(r.layer)||!mm(r.width)||r.width<.05||r.width>5||
+       !(four?["top","inner1","inner2","bottom"]:["top","bottom"]).includes(r.layer)||!mm(r.width)||r.width<.05||r.width>5||
        !Array.isArray(r.waypoints)||r.waypoints.length>128||
-       r.waypoints.some(p=>!mixedReviewWaypoint(p,allowVias)))fail("invalid route or endpoint");
-    if(!r.waypoints.some(p=>p.via)&&r.layer==="bottom"&&(!thtIds.has(r.from.ref)||!thtIds.has(r.to.ref)))fail("bottom routing requires two plated endpoints");
+       r.waypoints.some(p=>!mixedReviewWaypoint(p,allowVias,four)))fail("invalid route or endpoint");
+    if(!four&&!r.waypoints.some(p=>p.via)&&r.layer==="bottom"&&(!thtIds.has(r.from.ref)||!thtIds.has(r.to.ref)))fail("bottom routing requires two plated endpoints");
     ids.add(r.id);
     // An empty plated identity set is not an opt-in to plated endpoint geometry.
     // SMD-only routes use the ordinary two-layer path and must start on top.
     if(!thtIds.size&&r.layer!=="top")fail("SMD-only routing requires top start layer");
-    const path=routeCopper(project,{parts},r,thtIds.size?{platedRefs:thtIds}:{});
+    const path=routeCopper(project,{parts},r,thtIds.size?{platedRefs:thtIds,allowFourLayerPlated:four}:{});
     for(const v of path.vias){
       const k=JSON.stringify([v.x,v.y]);
       if(viaCenters.has(k))fail("duplicate via center");
@@ -81,10 +82,10 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
   });
   // The default editing projection still has no SMD-only exportable board.
   // Explicit opt-in is for independent common drill review, not fabrication admission.
-  const board=thtIds.size?serializeDetachedRoundThtBoard(project,parts,{paths},thtIds):
-    includeSingleMountBoard===true&&components.length?serializeReferenceBoard(project,parts,{paths}):null;
+  const board=thtIds.size?serializeDetachedRoundThtBoard(project,parts,{paths},thtIds,{fourLayer:four}):
+    includeSingleMountBoard===true&&components.length?serializeReferenceBoard(project,parts,{paths},undefined,four?4:2):null;
   const expectedVias=paths.flatMap(p=>p.vias.map(v=>({...v,net:p.net})));
-  return {format:"pcbwb-detached-round-tht-review",version:1,scope:"two-layer-detached-review-only",
+  return {format:"pcbwb-detached-round-tht-review",version:1,scope:four?"four-layer-detached-review-only":"two-layer-detached-review-only",
     board,expectedDrills,...(expectedVias.length?{expectedVias}:{}),components:components.length,segments:paths.reduce((n,p)=>n+p.segments.length,0),
     ...(includePreview?{preview:{pads:components.flatMap(c=>parts[c.ref].pads.map(p=>({ref:c.ref,pin:p.pin,...placedPadGeometry(c.pcb,p),shape:p.shape,...(p.shape==="circle"?{radius:p.radius,drill:p.drill}:{width:p.width,height:p.height,...(p.shape==="pill"?{radius:p.radius}:{})})}))),segments:paths.flatMap(p=>p.segments),...(expectedVias.length?{vias:expectedVias}:{}),ratlines:pcbPadLinks(project,{parts},doc.routes).map(l=>({net:l.name,from:placedPadGeometry(components.find(c=>c.ref===l.from.ref).pcb,l.from.pad),to:placedPadGeometry(components.find(c=>c.ref===l.to.ref).pcb,l.to.pad)}))}}:{}),
     independentDrcExecuted:false,drillParityVerified:false,sourceAuthenticated:false,platingQualified:false,orderReady:false};

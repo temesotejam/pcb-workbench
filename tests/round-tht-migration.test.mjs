@@ -786,3 +786,61 @@ test("portable local logical bundle explicitly re-admits used evidence, for SMD 
   assert.deepEqual(portable.evidence,[]);
   assert.throws(()=>importPersistentMixedLogicalBundle(localBase,{...portable,evidence:unused.document.evidence},localOptions));
 });
+
+import {openCommonFourLayerReviewDocument,upgradeCommonFourLayerReviewDocument} from "../site/round-tht-migration.js";
+test("common four-layer upgrade preserves source and enables explicit inner copper for SMD and mixed fixtures",()=>{
+  for(const mixed of [false,true]){
+    const blank=createBlankMixedReviewDocument(localBase,"Four layer common",40,30);
+    const a=pin("U1","5"),b=pin(mixed?"J1":"U2","1");
+    const edits=[localAdd,{type:"add-component",lcsc:localCandidate.lcsc,x:-7,y:0,rotation:0},
+      {type:"add-component",lcsc:mixed?"C158012":localCandidate.lcsc,x:7,y:0,rotation:0},
+      {type:"connect-pins",from:a,to:b,waypoints:[]},
+      {type:"add-route",from:a,to:b,layer:"top",width:.25,
+       waypoints:[{x:-3,y:4,via:{diameter:.7,drill:.3}},{x:3,y:4,via:{diameter:.7,drill:.3}}]}];
+    const state=applyPersistentMixedReviewTransaction(localBase,blank.document,
+      {version:1,baseDocument:blank.document,edits},localOptions);
+    const snapshot=JSON.stringify(state.document);
+    const upgraded=upgradeCommonFourLayerReviewDocument(localBase,state.document,localOptions);
+    assert.equal(upgraded.document.project.schemaVersion,4);
+    assert.equal(upgraded.document.project.board.copperLayerCount,4);
+    assert.deepEqual(upgraded.document.project.components,state.document.project.components);
+    assert.deepEqual(upgraded.document.project.nets,state.document.project.nets);
+    assert.deepEqual(upgraded.document.evidence,state.document.evidence);
+    assert.deepEqual(upgraded.report.preview.segments,state.report.preview.segments);
+    assert.throws(()=>openPersistentMixedReviewDocument(localBase,upgraded.document,localOptions));
+    const inner=clone(upgraded.document);
+    inner.project.routes[0].waypoints[0].via.toLayer="inner1";
+    const report=openCommonFourLayerReviewDocument(localBase,inner,localOptions).report;
+    assert.deepEqual(report.preview.segments.map(s=>s.layer),["top","inner1","top"]);
+    assert.match(report.board,/\(layer "In1.Cu"\)/);
+    assert.match(report.board,/"In2.Cu" signal/);
+    assert.equal(report.expectedVias.length,2);
+    assert.equal(report.expectedDrills.length,mixed?2:0);
+    assert.equal(report.orderReady,false);
+    assert.equal(report.independentDrcExecuted,false);
+    assert.equal(report.scope,"four-layer-detached-review-only");
+    const zoned=clone(inner);
+    zoned.project.zones=[{id:"Z1",net:inner.project.nets[0].name,layer:"inner2",
+      clearance:.25,bounds:{xMin:-15,yMin:-10,xMax:15,yMax:10}}];
+    const zr=openCommonFourLayerReviewDocument(localBase,zoned,localOptions);
+    assert.equal(zr.report.board,null);
+    assert.deepEqual(zr.document,zoned);
+    for(const mutate of [
+      d=>d.project.board.copperLayerCount=2,d=>d.project.board.extra=1,
+      d=>delete d.project.routes[0].waypoints[0].via.toLayer,
+      d=>d.project.routes[0].waypoints[0].via.toLayer="top",
+      d=>d.project.routes[0].waypoints[0].via.toLayer="inner3",
+      d=>d.project.routes[0].waypoints[1].via.toLayer="bottom",
+      d=>d.project.routes[0].layer="inner1",
+      d=>d.project.zones=[{...zoned.project.zones[0],layer:"inner3"}],
+      d=>d.project.zones=[{...zoned.project.zones[0],bounds:{xMin:-30,yMin:-10,xMax:15,yMax:10}}]
+    ]){
+      // A plated destination is available on bottom, unlike an SMD endpoint.
+      const bad=clone(inner);mutate(bad);
+      if(mixed&&bad.project.routes[0].waypoints[1].via.toLayer==="bottom")
+        assert.equal(openCommonFourLayerReviewDocument(localBase,bad,localOptions).report.preview.segments.at(-1).layer,"bottom");
+      else assert.throws(()=>openCommonFourLayerReviewDocument(localBase,bad,localOptions));
+    }
+    assert.equal(JSON.stringify(state.document),snapshot);
+  }
+});
