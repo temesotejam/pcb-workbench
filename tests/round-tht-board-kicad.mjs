@@ -1150,6 +1150,22 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",pathlib.Path(".")))
       assert.equal(hostedZone.format,zonePreview.format);
       assert.equal(hostedZone.designSha256,zonePreview.designSha256);
       assert.deepEqual(hostedZone.zones,zonePreview.zones);
+      const plottedZip=join(dir,"zoned-plots-review.zip");
+      const plotted=reviewCommonZones(zonePath,plottedZip,{localEvidence:true,includeGerbers:true});
+      assert.equal(plotted.gerberVerified,true);
+      assert.equal(plotted.sourceModelParityVerified,false);
+      assert.equal(plotted.orderReady,false);
+      assert.equal(plotted.drc.errors,0);
+      assert.equal(plotted.drc.unconnected,0);
+      assert.equal(plotted.scope,"filled-board-plot-review-only");
+      assert.equal(plotted.plotEvidence.filledBoardSha256,plotted.files["reference.kicad_pcb"].sha256);
+      assert.equal(plotted.plotEvidence.gerber.layers["F.Cu"].regions,plotted.zoneParity[0].filledPolygons);
+      assert.equal(plotted.plotEvidence.gerber.layers["B.Cu"].regions,0);
+      assert.equal(Object.keys(plotted.files).filter(p=>p.startsWith("plots/")).length,7);
+      assert.throws(()=>reviewCommonZones(zonePath,plottedZip,{localEvidence:true,includeGerbers:true}),/Refusing existing/);
+      // The preview-only decoder must not silently accept a different archive scope.
+      assert.throws(()=>execFileSync("python3",["-m","scripts.common_zone_preview",plottedZip],{encoding:"utf8",stdio:"pipe"}));
+      console.log(JSON.stringify({commonZonePlots:mixed?"mixed":"smd",plotEvidence:plotted.plotEvidence,orderReady:false}));
       assert.equal(readFileSync(zonePath,"utf8"),zoneBefore);
       assert.throws(()=>reviewCommonZones(zonePath,zoneZip,{localEvidence:true}),/Refusing existing/);
       console.log(JSON.stringify({commonZone:mixed?"mixed":"smd",zoneParity:zoneResult.zoneParity,orderReady:false}));
