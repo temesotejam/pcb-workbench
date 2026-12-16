@@ -271,6 +271,76 @@ def run():
             assert four_doc["project"]["components"] == created_doc["project"]["components"]
             assert four_doc["project"]["nets"] == created_doc["project"]["nets"]
             assert four_doc["evidence"] == created_doc["evidence"]
+            # Direct controls use the same validated schema-4 snapshot, not the schema-3 editor.
+            route_controls = tht_page.locator("#common-four-route-controls")
+            expect(route_controls).not_to_have_attribute("disabled", "")
+            expect(tht_page.locator("#common-four-add-route")).to_be_enabled()
+            original_four = json.loads(json.dumps(four_doc))
+            original_route = original_four["project"]["routes"][0]
+            tht_page.locator("#common-four-route").select_option(original_route["id"])
+            tht_page.locator("#common-four-remove-route").click()
+            assert not json.loads(four_json.input_value())["project"]["routes"]
+            # Explicit pad-click mode takes precedence over waypoint mode.
+            tht_page.locator("#common-four-click-route").check()
+            pad_mode = tht_page.locator("#common-four-pad-click")
+            def click_four_pad(side):
+                pin = original_route[side]
+                key = pin["ref"] + ":" + pin["pin"]
+                pad_mode.select_option(side)
+                four_view.locator("[data-common-four-pad=" + json.dumps(key) + "]").click()
+                expect(tht_page.locator("#common-four-" + side)).to_have_value(
+                    json.dumps(pin, separators=(",", ":")))
+                expect(pad_mode).to_have_value("")
+            click_four_pad("from")
+            expect(tht_page.locator("#common-four-to")).to_have_value("")
+            tht_page.locator("#common-four-click-route").uncheck()
+            tht_page.locator("#common-four-start-layer").select_option("inner1")
+            tht_page.locator("#common-four-via-layer").select_option("inner2")
+            tht_page.locator("#common-four-point-x").fill("0")
+            tht_page.locator("#common-four-point-y").fill("3")
+            tht_page.locator("#common-four-via").click()
+            expect(four_view.locator("[data-common-four-draft]")).to_have_count(1)
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("inner2")
+            # Click a model coordinate through the actual SVG screen transform; then undo.
+            tht_page.locator("#common-four-click-route").check()
+            four_view.scroll_into_view_if_needed()
+            screen_point = four_view.evaluate("""svg => {
+                const p = new DOMPoint(2, -3).matrixTransform(svg.getScreenCTM());
+                return {x: p.x, y: p.y};
+            }""")
+            tht_page.mouse.click(screen_point["x"], screen_point["y"])
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("中継点 2 個")
+            tht_page.locator("#common-four-pop").click()
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("中継点 1 個")
+            tht_page.locator("#common-four-click-route").uncheck()
+            # Selecting the end pad preserves the already drafted via.
+            click_four_pad("to")
+            expect(four_view.locator("[data-common-four-draft] polyline")).to_have_count(1)
+            # Same-layer via is rejected and does not append a second point.
+            tht_page.locator("#common-four-via").click()
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("変更拒否")
+            tht_page.locator("#common-four-add-route").click()
+            direct_four = json.loads(four_json.input_value())
+            route = direct_four["project"]["routes"][0]
+            assert route["layer"] == "inner1"
+            assert route["waypoints"] == [{"x": 0, "y": 3,
+                                          "via": {"diameter": .7, "drill": .3, "toLayer": "inner2"}}]
+            expect(four_view.locator('[data-common-four-segment][data-layer="inner1"]')).to_have_count(1)
+            expect(four_view.locator('[data-common-four-segment][data-layer="inner2"]')).to_have_count(1)
+            expect(four_view.locator("[data-common-four-via]")).to_have_count(1)
+            with tht_page.expect_download() as via_board:
+                four_board.click()
+            via_text = Path(via_board.value.path()).read_text()
+            assert '(layer "In1.Cu")' in via_text and '(layer "In2.Cu")' in via_text
+            four_json.fill(json.dumps(original_four))
+            # Playwright does not classify the fieldset itself as a disabled control.
+            expect(route_controls).to_have_attribute("disabled", "")
+            expect(tht_page.locator("#common-four-add-route")).to_be_disabled()
+            expect(pad_mode).to_be_disabled()
+            tht_page.locator("#common-four-apply").click()
+            assert json.loads(four_json.input_value()) == original_four
+            expect(tht_page.locator("#common-four-add-route")).to_be_enabled()
+            expect(pad_mode).to_be_enabled()
             four_doc["project"]["routes"][0]["layer"] = "inner1"
             four_json.fill(json.dumps(four_doc))
             expect(four_save).to_be_disabled()
@@ -1084,6 +1154,16 @@ def run():
             assert local_four["project"]["schemaVersion"] == 4
             assert local_four["project"]["components"] == local_doc["project"]["components"]
             assert local_four["evidence"] == local_doc["evidence"]
+            # No logical nets: the direct control cannot invent one or create copper.
+            expect(review_page.locator("#common-four-from option")).to_have_count(1)
+            review_page.locator("#common-four-view-layer").select_option("top")
+            review_page.locator("#common-four-pad-click").select_option("from")
+            review_page.locator("#common-four-preview [data-common-four-pad]").first.click()
+            expect(review_page.locator("#common-four-route-status")).to_contain_text("変更拒否")
+            expect(review_page.locator("#common-four-from")).to_have_value("")
+            review_page.locator("#common-four-add-route").click()
+            expect(review_page.locator("#common-four-route-status")).to_contain_text("変更拒否")
+            assert json.loads(review_page.locator("#common-four-json").input_value()) == local_four
             local_four["project"]["name"] = "Reloaded common four fixture"
             review_page.locator("#common-four-load").set_input_files({
                 "name": "four-local.json", "mimeType": "application/json",
