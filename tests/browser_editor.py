@@ -280,6 +280,84 @@ def run():
             tht_page.locator("#common-four-route").select_option(original_route["id"])
             tht_page.locator("#common-four-remove-route").click()
             assert not json.loads(four_json.input_value())["project"]["routes"]
+            # Hosted route is a detached preview until explicitly adopted.
+            import hashlib
+            auto_source = json.loads(four_json.input_value())
+            auto_route = dict(original_route, layer="top", width=.25, waypoints=[])
+            auto_url = "**/api/common-four-layer-route"
+            auto_state = {"bad": False}
+            def mock_four_route(route):
+                if route.request.method == "GET":
+                    return route.fulfill(json={"service":"pcbwb-common-four-layer-route-v1",
+                        "orderReady":False,"independentDrc":False,"copperLayers":4,
+                        "candidateOnly":True,"localEvidenceOptIn":True})
+                raw = route.request.post_data_buffer
+                envelope = json.loads(raw)
+                assert envelope == {"document":auto_source,"localEvidence":False}
+                candidate = json.loads(json.dumps(auto_source))
+                candidate["project"]["routes"].append(auto_route)
+                return route.fulfill(json={"format":"pcbwb-common-four-layer-route-candidate","version":1,
+                    "sourceSha256":"0"*64 if auto_state["bad"] else hashlib.sha256(raw).hexdigest(),
+                    "candidate":candidate,"addedRoutes":1,"localEvidence":False,
+                    "independentDrc":False,"orderReady":False})
+            tht_page.route(auto_url,mock_four_route)
+            auto_run = tht_page.locator("#common-four-auto-run")
+            auto_adopt = tht_page.locator("#common-four-auto-adopt")
+            auto_clear = tht_page.locator("#common-four-auto-clear")
+            auto_status = tht_page.locator("#common-four-auto-status")
+            # Browser cancellation must abort a stalled fetch, not merely hide a future response.
+            tht_page.evaluate("""() => {
+                const original=window.fetch;
+                window.__restoreFourFetch=()=>{window.fetch=original;};
+                window.fetch=(url,opts)=>{
+                    if (!String(url).endsWith("/api/common-four-layer-route")) return original(url,opts);
+                    window.__fourPending=true;
+                    return new Promise((resolve,reject)=>{
+                        const signal=opts?.signal;
+                        if(!signal){reject(new Error("missing abort signal"));return;}
+                        if(signal.aborted){reject(new DOMException("Aborted","AbortError"));return;}
+                        signal.addEventListener("abort",()=>{
+                            window.__fourAborted=true;
+                            reject(new DOMException("Aborted","AbortError"));
+                        },{once:true});
+                    });
+                };
+            }""")
+            auto_run.click()
+            tht_page.wait_for_function("window.__fourPending === true")
+            auto_clear.click()
+            tht_page.wait_for_function("window.__fourAborted === true")
+            expect(auto_run).to_be_enabled()
+            expect(auto_adopt).to_be_disabled()
+            expect(auto_status).to_contain_text("候補を破棄しました")
+            assert json.loads(four_json.input_value()) == auto_source
+            tht_page.evaluate("window.__restoreFourFetch()")
+            auto_state["bad"] = True
+            auto_run.click()
+            expect(auto_status).to_contain_text("自動配線不可")
+            expect(auto_adopt).to_be_disabled()
+            auto_state["bad"] = False
+            auto_run.click()
+            expect(auto_adopt).to_be_enabled()
+            expect(four_view.locator("[data-common-four-auto-segment]")).to_have_count(1)
+            assert json.loads(four_json.input_value()) == auto_source
+            auto_clear.click()
+            expect(auto_adopt).to_be_disabled()
+            expect(four_view.locator("[data-common-four-auto-segment]")).to_have_count(0)
+            auto_run.click()
+            expect(auto_adopt).to_be_enabled()
+            four_json.fill(four_json.input_value()+" ")
+            expect(auto_adopt).to_be_disabled()
+            tht_page.locator("#common-four-reset").click()
+            auto_run.click()
+            expect(auto_adopt).to_be_enabled()
+            auto_adopt.click()
+            expect(auto_status).to_contain_text("候補を確定設計に反映")
+            assert json.loads(four_json.input_value())["project"]["routes"] == [auto_route]
+            assert tht_page.evaluate("(key) => localStorage.getItem(key)", KEY) == before_tht_reload
+            tht_page.locator("#common-four-route").select_option(auto_route["id"])
+            tht_page.locator("#common-four-remove-route").click()
+            tht_page.unroute(auto_url)
             # Explicit pad-click mode takes precedence over waypoint mode.
             tht_page.locator("#common-four-click-route").check()
             pad_mode = tht_page.locator("#common-four-pad-click")

@@ -9,7 +9,8 @@ import {moveFromDrag} from "./editor-geometry.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {openCommonFourLayerReviewDocument,upgradeCommonFourLayerReviewDocument,checkCommonZoneConnectivityCandidate,copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,createBlankMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument,applyPersistentMixedReviewTransaction,mixedRouteForest,exportPersistentMixedLogicalNetlist,importPersistentMixedLogicalNetlist,exportPersistentMixedLogicalBundle,importPersistentMixedLogicalBundle} from "./round-tht-migration.js";
-import {routeCopper,parseWaypoints} from "./route-geometry.js";
+import {routeCopper,parseWaypoints,routeDraftCopper} from "./route-geometry.js";
+import {inspectCommonFourLayerRouteCandidate} from "./native-route-candidate.js";
 import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths,jlcTrackReference} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision,referenceRouteMetrics} from "./reference-route-preview.js";
 import {inspectReferenceDrc,referenceReviewBundle,inspectReferenceReviewBundle,inspectSavedWorkspaceDrc,referencePlanReviewBoard,drawDrcFinding} from "./reference-drc-preview.js";
@@ -1016,6 +1017,7 @@ let mixedReview=null,mixedEpoch=0,mixedPadStart=null,mixedRoutePoints=[],mixedDr
 let commonFour=null,commonFourText="",commonFourEpoch=0,commonFourPoints=[],commonFourEditId=null;
 let commonFourFillRows=[],commonFourFillRequest=0,commonFourFillBusy=false;
 let commonFourPlotBusy=false,commonFourPlotRequest=0;
+let commonFourAutoBusy=false,commonFourAutoRequest=0,commonFourAuto=null,commonFourAutoController=null;
 const commonFourColors={top:"#f19a54",inner1:"#7fd58e",inner2:"#b29aef",bottom:"#72a8ef"};
 const commonFourStatus=message=>{$("common-four-status").textContent=message;};
 function commonFourRead(raw){
@@ -1025,14 +1027,18 @@ function commonFourRead(raw){
 }
 function commonFourButtons(){
   const clean=commonFour!==null&&$("common-four-json").value===commonFourText;
-  $("common-four-route-controls").disabled=!clean;
+  $("common-four-route-controls").disabled=!clean||commonFourAutoBusy||!!commonFourAuto;
+  $("common-four-auto-run").disabled=!clean||!commonFour?.report.preview.ratlines.length||commonFourAutoBusy||commonFourFillBusy||commonFourPlotBusy||!!commonFourAuto;
+  $("common-four-auto-adopt").disabled=!clean||!commonFourAuto||commonFourAutoBusy;
+  $("common-four-auto-clear").disabled=!commonFourAuto&&!commonFourAutoBusy;
   $("common-four-reset").disabled=commonFour===null;
   $("common-four-save").disabled=!clean;
   $("common-four-board").disabled=!clean||!commonFour?.report.board;
   $("common-four-fill-run").disabled=!clean||!commonFour?.document.project.zones?.length||commonFourFillBusy;
   $("common-four-fill-clear").disabled=!commonFourFillBusy&&!commonFourFillRows.length;
   $("common-four-plots").disabled=!clean||!commonFour?.document.project.zones?.length||commonFourPlotBusy||commonFourFillBusy;
-  $("common-four-fill-run").disabled||=commonFourPlotBusy;
+  $("common-four-fill-run").disabled||=commonFourPlotBusy||commonFourAutoBusy||!!commonFourAuto;
+  $("common-four-plots").disabled||=commonFourAutoBusy||!!commonFourAuto;
 }
 function drawCommonFour(){
   const view=$("common-four-preview");view.replaceChildren();
@@ -1074,6 +1080,16 @@ function drawCommonFour(){
   if(layer==="all"&&!(commonFourFillRows.length&&$("common-four-json").value===commonFourText))for(const l of report.preview.ratlines)
     draw("line",{x1:l.from.x,y1:-l.from.y,x2:l.to.x,y2:-l.to.y,stroke:"#f0e6ae","stroke-width":.12,
       "stroke-dasharray":".45 .3","pointer-events":"none","data-common-four-ratline":"true"});
+  if(commonFourAuto&&$("common-four-json").value===commonFourText){
+    for(const c of commonFourAuto.copper){
+      for(const s of c.segments)if(visible(s.layer))
+        draw("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:commonFourColors[s.layer],
+          "stroke-width":s.width,"stroke-dasharray":".5 .25","stroke-linecap":"round","pointer-events":"none",
+          "data-common-four-auto-segment":"true","data-layer":s.layer});
+      for(const v of c.vias)draw("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"none",stroke:"#ffd166",
+        "stroke-width":.16,"pointer-events":"none","data-common-four-auto-via":"true"});
+    }
+  }
   drawCommonFourDraft();
 }
 function acceptCommonFour(next){
@@ -1081,6 +1097,7 @@ function acceptCommonFour(next){
   if(new TextEncoder().encode(raw).length>2000000)throw Error("整形JSONが出力上限2 MBを超過");
   clearCommonFourFill("充填未実行");
   clearCommonFourPlots();
+  clearCommonFourAuto("自動配線未実行");
   commonFour=next;commonFourText=raw;$("common-four-json").value=raw;
   commonFourPoints=[];commonFourEditId=null;refreshCommonFourRoutes();drawCommonFour();commonFourButtons();
   commonFourStatus("4層参考設計：部品 "+next.report.components+"、配線区間 "+next.report.segments+
@@ -1100,6 +1117,7 @@ $("common-four-copy").onclick=()=>{
   }catch(e){commonFourError(e);}
 };
 $("common-four-json").oninput=()=>{
+  clearCommonFourAuto("JSON編集：以前の自動配線候補を破棄しました");
   clearCommonFourFill("JSON編集：以前の充填結果を破棄しました");
   clearCommonFourPlots();
   commonFourEpoch++;commonFourPoints=[];commonFourEditId=null;refreshCommonFourDraftControls();drawCommonFour();commonFourButtons();
@@ -1151,7 +1169,7 @@ function clearCommonFourFill(message=""){
   $("common-four-fill-status").textContent=message;
 }
 async function runCommonFourFill(){
-  if(commonFourFillBusy)return;
+  if(commonFourFillBusy||commonFourPlotBusy||commonFourAutoBusy||commonFourAuto)return;
   clearCommonFourFill();
   const before=commonFour,raw=commonFourText,base=baseCatalog,token=commonFourFillRequest;
   const current=()=>token===commonFourFillRequest&&before===commonFour&&raw===commonFourText&&
@@ -1197,7 +1215,7 @@ function clearCommonFourPlots(){
   $("common-four-plots-status").textContent="製造参考ZIP未取得";
 }
 async function downloadCommonFourPlots(){
-  if(commonFourPlotBusy||commonFourFillBusy)return;
+  if(commonFourPlotBusy||commonFourFillBusy||commonFourAutoBusy||commonFourAuto)return;
   const before=commonFour,raw=commonFourText,base=baseCatalog,token=++commonFourPlotRequest;
   const current=()=>token===commonFourPlotRequest&&before===commonFour&&raw===commonFourText&&
     base===baseCatalog&&$("common-four-json").value===raw;
@@ -1264,6 +1282,73 @@ async function downloadCommonFourPlots(){
   finally{commonFourPlotBusy=false;commonFourButtons();}
 }
 $("common-four-plots").onclick=downloadCommonFourPlots;
+
+// Detached candidate only. No mutation or DRC claim until explicit adoption.
+function clearCommonFourAuto(message=""){
+  commonFourAutoRequest++;commonFourAuto=null;
+  commonFourAutoController?.abort();
+  $("common-four-auto-status").textContent=message;
+}
+async function runCommonFourAuto(){
+  if(commonFourAutoBusy||commonFourFillBusy||commonFourPlotBusy||commonFourAuto)return;
+  const before=commonFour,raw=commonFourText,base=baseCatalog,epoch=commonFourEpoch,token=++commonFourAutoRequest;
+  const current=()=>token===commonFourAutoRequest&&before===commonFour&&raw===commonFourText&&
+    base===baseCatalog&&epoch===commonFourEpoch&&$("common-four-json").value===raw;
+  const status=$("common-four-auto-status"),controller=new AbortController();
+  commonFourAutoController=controller;
+  // Bound the browser wait even if a proxy stalls; the server owns its separate job limit.
+  const deadline=setTimeout(()=>controller.abort(),210000);
+  commonFourAutoBusy=true;commonFourButtons();
+  try{
+    if(!current()||!before?.report.preview.ratlines.length||!base||!globalThis.crypto?.subtle)
+      throw Error("未配線のある検証済み4層設計とHTTPSまたはlocalhostが必要です");
+    if(commonFourEditId!==null||commonFourPoints.length)throw Error("先に未確定経路を確定または取消してください");
+    const doc=commonFourRead(raw).document,localEvidence=mixedHasLocal(doc);
+    if(localEvidence&&!window.confirm("独自部品の資料・型番は未検証です。同一オリジンの自動配線サービスに設計と資料を送信しますか？")){
+      status.textContent="送信を取り消しました";return;
+    }
+    const bytes=new TextEncoder().encode(JSON.stringify({document:doc,localEvidence}));
+    if(bytes.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+    if(!current())return;
+    const endpoint=new URL("/api/common-four-layer-route",location.origin),
+      opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
+    status.textContent="4層自動配線サービス確認中…";
+    const info=await readMixedFillJson(await fetch(endpoint,opts),8192,current);
+    if(!current())return;
+    if(info?.service!=="pcbwb-common-four-layer-route-v1"||info.orderReady!==false||
+      info.independentDrc!==false||info.copperLayers!==4||info.candidateOnly!==true||info.localEvidenceOptIn!==true)
+      throw Error("未対応の4層自動配線サービス");
+    status.textContent="4層自動配線中…";
+    const data=await readMixedFillJson(await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:bytes}),4*1024*1024,current);
+    if(!current())return;
+    if(data?.format!=="pcbwb-common-four-layer-route-candidate"||data.version!==1||
+       data.sourceSha256!==hash||data.localEvidence!==localEvidence||data.independentDrc!==false||
+       data.orderReady!==false||!Number.isInteger(data.addedRoutes)||data.addedRoutes<1||data.addedRoutes>8)
+      throw Error("自動配線候補の入力・応答照合に失敗しました");
+    const next=inspectCommonFourLayerRouteCandidate(base,doc,data.candidate,mixedEditorOptions);
+    const added=next.document.project.routes.slice(doc.project.routes.length);
+    if(added.length!==data.addedRoutes)throw Error("追加配線数の不一致");
+    const key=p=>JSON.stringify([p.ref,p.pin]),pads=new Map(before.report.preview.pads.map(p=>[key(p),p]));
+    const copper=added.map(r=>routeDraftCopper({start:pads.get(key(r.from)),waypoints:r.waypoints,
+      width:r.width,startLayer:r.layer,fourLayer:true},pads.get(key(r.to))));
+    commonFourAuto={next,copper,current};
+    drawCommonFour();
+    status.textContent=added.length+" 件の追加配線候補（破線・未採用・独立DRC未実行・発注不可）";
+  }catch(e){if(current()){commonFourAuto=null;drawCommonFour();status.textContent="自動配線不可: "+(controller.signal.aborted?"応答時間の上限を超過しました":e.message);}}
+  finally{clearTimeout(deadline);commonFourAutoController=null;commonFourAutoBusy=false;commonFourButtons();}
+}
+$("common-four-auto-run").onclick=runCommonFourAuto;
+$("common-four-auto-clear").onclick=()=>{clearCommonFourAuto("候補を破棄しました");drawCommonFour();commonFourButtons();};
+$("common-four-auto-adopt").onclick=()=>{
+  try{
+    const pending=commonFourAuto;
+    if(!pending||commonFourAutoBusy||!pending.current())throw Error("設計が変更されています");
+    const next=inspectCommonFourLayerRouteCandidate(baseCatalog,commonFour.document,pending.next.document,mixedEditorOptions);
+    commonFourEpoch++;acceptCommonFour(next);
+    $("common-four-auto-status").textContent="候補を確定設計に反映しました（独立DRC未実行・発注不可）";
+  }catch(e){$("common-four-auto-status").textContent="採用拒否: "+e.message;}
+};
 
 const fourRouteStatus=message=>{$("common-four-route-status").textContent=message;};
 const fourRouteClean=()=>commonFour!==null&&$("common-four-json").value===commonFourText;
@@ -1405,7 +1490,7 @@ function commonFourChoosePad(target,side){
   fourRouteStatus((side==="from"?"開始":"終了")+"端子 "+pin.ref+":"+pin.pin+" を選択（未確定）");
 }
 $("common-four-preview").onclick=event=>{
-  if(!fourRouteClean())return;
+  if(!fourRouteClean()||commonFourAutoBusy||commonFourAuto)return;
   const side=$("common-four-pad-click").value;
   if(side){commonFourRouteAction(()=>commonFourChoosePad(event.target,side));return;}
   if(!$("common-four-click-route").checked)return;

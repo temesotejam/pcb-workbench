@@ -919,6 +919,79 @@ def run():
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
                     print("Live Chromium zone-dependent connectivity verified:", fixture.name, flush=True)
 
+                # Common four-layer browser -> authenticated real route solver -> explicit
+                # adoption -> downloaded KiCad board -> independent DRC on both mount families.
+                four_panel = page.locator("#common-four-panel")
+                if not four_panel.evaluate("(e)=>e.open"):
+                    four_panel.locator(":scope > summary").click()
+                four_json = page.locator("#common-four-json")
+                four_status = page.locator("#common-four-status")
+                four_auto_status = page.locator("#common-four-auto-status")
+                four_run = page.locator("#common-four-auto-run")
+                four_adopt = page.locator("#common-four-auto-adopt")
+                four_clear = page.locator("#common-four-auto-clear")
+                rules = subprocess.check_output(["node", "--input-type=module", "-e",
+                    "import {referenceReviewRules} from './site/reference-review-board.js'; process.stdout.write(referenceReviewRules)"],
+                    cwd=ROOT, timeout=30)
+                for fixture in local_fixtures:
+                    source_two = json.loads(fixture.read_text(encoding="utf8"))
+                    page.locator("#mixed-load").set_input_files(fixture)
+                    expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 0")
+                    assert save_mixed() == source_two
+                    page.locator("#common-four-copy").click()
+                    source = json.loads(four_json.input_value())
+                    assert source["project"]["schemaVersion"] == 4
+                    assert source["project"]["components"] == source_two["project"]["components"]
+                    assert source["evidence"] == source_two["evidence"]
+                    source["project"]["routes"] = []
+                    four_json.fill(json.dumps(source))
+                    page.locator("#common-four-apply").click()
+                    expect(four_status).to_contain_text("未配線リンク 1")
+                    source = json.loads(four_json.input_value())
+                    before = four_json.input_value()
+                    endpoint = origin + "/api/common-four-layer-route"
+                    with page.expect_response(lambda response: response.url == endpoint and
+                                              response.request.method == "POST", timeout=220000) as event:
+                        four_run.click()
+                    response = event.value
+                    assert response.ok
+                    payload = response.json()
+                    raw = response.request.post_data_buffer
+                    assert json.loads(raw) == {"document":source,"localEvidence":True}
+                    assert payload["sourceSha256"] == hashlib.sha256(raw).hexdigest()
+                    assert payload["independentDrc"] is False and payload["orderReady"] is False
+                    expect(four_adopt).to_be_enabled(timeout=220000)
+                    expect(four_auto_status).to_contain_text("独立DRC未実行")
+                    assert four_json.input_value() == before
+                    assert page.locator("[data-common-four-auto-segment]").count() > 0
+                    four_clear.click()
+                    expect(four_adopt).to_be_disabled()
+                    expect(page.locator("[data-common-four-auto-segment]")).to_have_count(0)
+                    assert four_json.input_value() == before
+                    four_run.click()
+                    expect(four_adopt).to_be_enabled(timeout=220000)
+                    four_adopt.click()
+                    expect(four_status).to_contain_text("未配線リンク 0")
+                    expect(four_auto_status).to_contain_text("独立DRC未実行")
+                    adopted = json.loads(four_json.input_value())
+                    assert len(adopted["project"]["routes"]) == 1
+                    assert {**adopted,"project":{**adopted["project"],"routes":[]}} == source
+                    with page.expect_download() as event:
+                        page.locator("#common-four-board").click()
+                    assert event.value.suggested_filename == "DO_NOT_ORDER-common-four-layer.kicad_pcb"
+                    board = Path(directory) / (fixture.stem + "-common-four.kicad_pcb")
+                    event.value.save_as(board)
+                    board.with_suffix(".kicad_dru").write_bytes(rules)
+                    report = board.with_suffix(".drc.json")
+                    subprocess.run(["kicad-cli","pcb","drc","--severity-all","--format","json",
+                                    "-o",str(report),str(board)], cwd=ROOT, check=True, timeout=120)
+                    subprocess.run(["node","--input-type=module","-e",
+                        "import fs from 'node:fs'; import {checkCommonReviewDrc} from './scripts/common-drill-review.mjs'; checkCommonReviewDrc(JSON.parse(fs.readFileSync(process.argv[1],'utf8')));",
+                        str(report)], cwd=ROOT, check=True, timeout=30)
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                    assert json.loads(four_json.input_value()) == adopted
+                    print("Live Chromium common four-layer route and independent DRC verified:", fixture.name, flush=True)
+
                 assert not errors, errors
                 context.close()
                 browser.close()
