@@ -1032,8 +1032,8 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
       const start=report.preview.pads.find(p=>p.ref===from.ref&&p.pin===from.pin);
       const finish=report.preview.pads.find(p=>p.ref===to.ref&&p.pin===to.pin);
       inner.project.routes[0].waypoints=[
-        {x:-3,y:start.y,via:{diameter:.7,drill:.3,toLayer:"inner1"}},
-        {x:3,y:finish.y,via:{diameter:.7,drill:.3,toLayer:"top"}}
+        {x:-3,y:Number(start.y.toFixed(6)),via:{diameter:.7,drill:.3,toLayer:"inner1"}},
+        {x:3,y:Number(finish.y.toFixed(6)),via:{diameter:.7,drill:.3,toLayer:"top"}}
       ];
       const innerReport=openCommonFourLayerReviewDocument(catalog,inner,opts).report;
       assert.deepEqual(innerReport.preview.segments.map(s=>s.layer),["top","inner1","top"]);
