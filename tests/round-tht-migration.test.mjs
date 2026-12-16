@@ -875,3 +875,25 @@ test("common four-layer autorouting preserves existing copper, evidence and sour
     assert.equal(JSON.stringify(four.document),before);
   }
 });
+
+test("common four-layer autoroute uses an inner layer around a foreign top zone reservation",()=>{
+  class UnexpectedSolver { constructor(){throw Error("expected audited via escape");} }
+  let state=createBlankMixedReviewDocument(realCatalog,"Four layer zone barrier",40,30);
+  const edit=e=>{state=editPersistentMixedReviewDocument(realCatalog,state.document,e)};
+  for(const x of [-8,8])edit({type:"add-component",lcsc:"C158012",x,y:0,rotation:0});
+  const [a,b]=state.document.project.components.map(c=>c.ref);
+  for(const p of ["1","2"])edit({type:"connect-pins",from:pin(a,p),to:pin(b,p),waypoints:[]});
+  edit({type:"add-route",from:pin(a,"2"),to:pin(b,"2"),layer:"top",width:.25,waypoints:[]});
+  const {document}=upgradeCommonFourLayerReviewDocument(realCatalog,state.document);
+  document.project.zones=[{id:"Z1",net:document.project.routes[0].net,layer:"top",clearance:.25,
+    bounds:{xMin:-1,xMax:1,yMin:-14.4,yMax:14.4}}];
+  const before=JSON.stringify(document);
+  const candidate=routeCommonFourLayerDocument(realCatalog,document,UnexpectedSolver);
+  const {report}=openCommonFourLayerReviewDocument(realCatalog,candidate);
+  assert.equal(report.preview.ratlines.length,0);
+  assert.ok(candidate.project.routes[1].waypoints.some(p=>p.via?.toLayer==="inner1"));
+  assert.equal(report.board,null);
+  assert.deepEqual(candidate.project.zones,document.project.zones);
+  assert.deepEqual(candidate.project.routes[0],document.project.routes[0]);
+  assert.equal(JSON.stringify(document),before);
+});
