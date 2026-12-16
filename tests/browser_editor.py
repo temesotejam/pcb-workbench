@@ -271,6 +271,44 @@ def run():
             assert four_doc["project"]["components"] == created_doc["project"]["components"]
             assert four_doc["project"]["nets"] == created_doc["project"]["nets"]
             assert four_doc["evidence"] == created_doc["evidence"]
+            # Direct controls use the same validated schema-4 snapshot, not the schema-3 editor.
+            route_controls = tht_page.locator("#common-four-route-controls")
+            expect(route_controls).to_be_enabled()
+            original_four = json.loads(json.dumps(four_doc))
+            original_route = original_four["project"]["routes"][0]
+            tht_page.locator("#common-four-route").select_option(original_route["id"])
+            tht_page.locator("#common-four-remove-route").click()
+            assert not json.loads(four_json.input_value())["project"]["routes"]
+            for side in ("from", "to"):
+                tht_page.locator("#common-four-" + side).select_option(
+                    json.dumps(original_route[side], separators=(",", ":")))
+            tht_page.locator("#common-four-start-layer").select_option("inner1")
+            tht_page.locator("#common-four-via-layer").select_option("inner2")
+            tht_page.locator("#common-four-point-x").fill("0")
+            tht_page.locator("#common-four-point-y").fill("3")
+            tht_page.locator("#common-four-via").click()
+            expect(four_view.locator("[data-common-four-draft]")).to_have_count(1)
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("inner2")
+            # Same-layer via is rejected and does not append a second point.
+            tht_page.locator("#common-four-via").click()
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("変更拒否")
+            tht_page.locator("#common-four-add-route").click()
+            direct_four = json.loads(four_json.input_value())
+            route = direct_four["project"]["routes"][0]
+            assert route["layer"] == "inner1"
+            assert route["waypoints"] == [{"x": 0, "y": 3,
+                                          "via": {"diameter": .7, "drill": .3, "toLayer": "inner2"}}]
+            expect(four_view.locator('[data-common-four-segment][data-layer="inner1"]')).to_have_count(1)
+            expect(four_view.locator('[data-common-four-segment][data-layer="inner2"]')).to_have_count(1)
+            expect(four_view.locator("[data-common-four-via]")).to_have_count(1)
+            with tht_page.expect_download() as via_board:
+                four_board.click()
+            via_text = Path(via_board.value.path()).read_text()
+            assert '(layer "In1.Cu")' in via_text and '(layer "In2.Cu")' in via_text
+            four_json.fill(json.dumps(original_four))
+            expect(route_controls).to_be_disabled()
+            tht_page.locator("#common-four-apply").click()
+            assert json.loads(four_json.input_value()) == original_four
             four_doc["project"]["routes"][0]["layer"] = "inner1"
             four_json.fill(json.dumps(four_doc))
             expect(four_save).to_be_disabled()
