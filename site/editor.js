@@ -1080,8 +1080,8 @@ function acceptCommonFour(next){
   commonFour=next;commonFourText=raw;$("common-four-json").value=raw;
   commonFourPoints=[];commonFourEditId=null;refreshCommonFourRoutes();drawCommonFour();commonFourButtons();
   commonFourStatus("4層参考設計：部品 "+next.report.components+"、配線区間 "+next.report.segments+
-    "、未配線リンク "+next.report.preview.ratlines.length+"。独立DRC未実行・発注不可。"+
-    (next.document.project.zones?.length?" ゾーン未充填のためKiCad基板出力不可。":""));
+    "、配線のみの未配線リンク "+next.report.preview.ratlines.length+"。発注不可。"+
+    (next.document.project.zones?.length?" 独立DRCは銅箔充填欄で確認。参考KiCad基板の直接出力不可。":" 独立DRC未実行。"));
 }
 const commonFourError=e=>{commonFourButtons();commonFourStatus("拒否（最後の検証済み設計を保持）："+e.message);};
 function confirmCommonFourReplace(){
