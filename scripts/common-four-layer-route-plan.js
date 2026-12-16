@@ -1,7 +1,7 @@
 // Common schema-4 draft routing. Use admitted pad geometry and the existing
 // audited four-layer solver. Never persist or promote a candidate to manufacture.
 import {openCommonFourLayerReviewDocument,mixedRouteForest} from "../site/round-tht-migration.js";
-import {nativeZoneObstacles,assertNativeZoneReservation} from "../site/native-route-candidate.js";
+import {nativeZoneObstacles,assertNativeZoneReservation,inspectCommonFourLayerRouteCandidate} from "../site/native-route-candidate.js";
 import {routeDraftCopper} from "../site/route-geometry.js";
 import {copperObstacles} from "./autorouter-input.js";
 import {solveFourLayerCandidates} from "./obstacle-solver.js";
@@ -80,7 +80,5 @@ export function routeCommonFourLayerDocument(base,source,Solver,{localImporter=n
     if(!graph.join(edge.net,edge.a,edge.b))fail("redundant forest edge");
   }
   if(graph.remaining())fail("incomplete routing");
-  const accepted=openCommonFourLayerReviewDocument(base,next,options);
-  if(accepted.report.preview.ratlines.length)fail("incomplete routed document");
-  return accepted.document;
+  return inspectCommonFourLayerRouteCandidate(base,document,next,options).document;
 }
