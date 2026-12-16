@@ -64,11 +64,16 @@ export function routeCommonFourLayerDocument(base,source,Solver,{localImporter=n
     const [candidate]=solveFourLayerCandidates({layerCount:4,minTraceWidth:.25,minCopperClearance:clearance,
       experimentalFastPaths:true,bounds,obstacles,connections:[{name:edge.net,pointsToConnect:[edge.p,edge.q]}]},Solver,limit);
     if(Date.now()>limit)fail("routing budget exhausted");
-    if(candidate.name!==edge.net||mm(candidate.width)!==.25)fail("unexpected route candidate");
+    if(candidate.name!==edge.net||candidate.width!==.25)fail("unexpected route candidate");
     while(used.has("T"+id))id++;
     const route={id:"T"+id,net:edge.net,layer:"top",width:.25,from:{...edge.a},to:{...edge.b},
       waypoints:candidate.waypoints.map(p=>({x:mm(p.x),y:mm(p.y),...(p.via?{via:{diameter:mm(p.via.diameter),drill:mm(p.via.drill),toLayer:p.via.toLayer}}:{})}))};
     const copper=geometry(route);
+    // Recheck the exact saved coordinate grid against the original edge
+    // reserve; unlike copper clearance the solver's edge margin is fixed.
+    const inside=(p,r)=>p.x-r>=bounds.minX+.5&&p.x+r<=bounds.maxX-.5&&p.y-r>=bounds.minY+.5&&p.y+r<=bounds.maxY-.5;
+    if(copper.segments.some(s=>!inside(s.from,s.width/2)||!inside(s.to,s.width/2))||
+       copper.vias.some(v=>!inside(v,v.diameter/2)))fail("rounded board-edge clearance");
     assertNativeZoneReservation(project,route.net,copper);
     if(copper.layer!=="top")fail("unexpected destination layer");
     used.add(route.id);next.project.routes.push(route);reserve(route);
