@@ -1039,6 +1039,53 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
       assert.deepEqual(innerReport.preview.segments.map(s=>s.layer),["top","inner1","top"]);
       assert.equal(innerReport.expectedVias.length,2);
       assert.equal(innerReport.orderReady,false);
+      // Common silk edits reuse the ordinary model without replacing copper.
+      const {openCommonSilkReviewDocument,editCommonSilkReviewDocument}=await import("../site/common-silk-review.js");
+      const {reviewCommonSilk}=await import("../scripts/common-silk-review.mjs");
+      for(const source of [state.document,inner]){
+        const before=JSON.stringify(source);
+        const edit=(doc,change)=>editCommonSilkReviewDocument(catalog,doc,change,opts);
+        const line={type:"add-silk-line",layer:"bottom",width:.2,from:{x:10,y:-8},to:{x:13,y:-8}};
+        let artwork=edit(source,line);
+        artwork=edit(artwork.document,{type:"add-silk-label",text:"R1",layer:"top",height:1.2,width:.2,at:{x:-12,y:8}});
+        assert.equal(artwork.report.silkStrokes.bottom,1);
+        assert.ok(artwork.report.silkStrokes.top>0);
+        assert.deepEqual(artwork.document.project.routes,source.project.routes);
+        assert.deepEqual(artwork.document.evidence,source.evidence);
+        assert.equal(JSON.stringify(source),before);
+        assert.equal(openCommonSilkReviewDocument(catalog,artwork.document,opts).report.board,artwork.report.board);
+        assert.throws(()=>source.project.schemaVersion===4?openCommonFourLayerReviewDocument(catalog,artwork.document,opts):
+          openPersistentMixedReviewDocument(catalog,artwork.document,opts),/existing copper or artwork/);
+        assert.throws(()=>edit(artwork.document,{...line,from:{x:100,y:0}}),/outside board/);
+        const label=artwork.document.project.silkLabels[0];
+        assert.throws(()=>edit(artwork.document,{type:"remove-silk-line",id:label.lineIds[0]}),/owning silk label/);
+        const bad=structuredClone(artwork.document);bad.project.silkscreen.find(l=>l.id===label.lineIds[0]).width=.3;
+        assert.throws(()=>openCommonSilkReviewDocument(catalog,bad,opts),/stroke mismatch/);
+        const changed=edit(artwork.document,{type:"update-silk-label",id:label.id,text:"R2",layer:"top",height:1.2,width:.2,at:{x:-12,y:8}});
+        assert.equal(changed.document.project.silkLabels[0].text,"R2");
+        const removed=edit(changed.document,{type:"remove-silk-label",id:label.id});
+        assert.deepEqual(removed.report.silkStrokes,{top:0,bottom:1});
+        assert.deepEqual(edit(removed.document,{type:"remove-silk-line",id:removed.document.project.silkscreen[0].id}).report.silkStrokes,{top:0,bottom:0});
+        if(!process.argv.includes("--geometry-only")){
+          const silkInput=join(dir,"common-silk-"+source.project.schemaVersion+".json");
+          const silkOut=join(dir,"common-silk-"+source.project.schemaVersion);
+          const silkBefore=JSON.stringify(artwork.document);
+          writeFileSync(silkInput,silkBefore);
+          const manifest=reviewCommonSilk(silkInput,silkOut,{localEvidence:true});
+          assert.equal(manifest.copperLayers,source.project.schemaVersion===4?4:2);
+          assert.equal(manifest.drc.errors,0);assert.equal(manifest.drc.unconnected,0);
+          assert.equal(manifest.silkscreenParity.Top.strokes,artwork.report.silkStrokes.top);
+          assert.equal(manifest.silkscreenParity.Bot.strokes,1);
+          assert.equal(manifest.orderReady,false);
+          for(const [file,record] of Object.entries(manifest.files)){
+            const bytes=readFileSync(join(silkOut,file));assert.equal(bytes.length,record.bytes);
+            assert.equal(createHash("sha256").update(bytes).digest("hex"),record.sha256);
+          }
+          assert.equal(readFileSync(silkInput,"utf8"),silkBefore);
+          assert.throws(()=>reviewCommonSilk(silkInput,silkOut,{localEvidence:true}),/Refusing existing/);
+          console.log("Common silk plot parity passed:",mixed?"mixed":"SMD only",manifest.copperLayers);
+        }
+      }
       // Both inner planes anchor to the same plated through-via. Geometry
       // admission alone is not evidence that the copper actually connects.
       const plane=structuredClone(inner), anchor=inner.project.routes[0].waypoints[0];

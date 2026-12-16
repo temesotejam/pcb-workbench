@@ -142,8 +142,26 @@ function serializeBoard(project,parts,report,settings,copperLayerCount,allowBott
     for(const v of path.vias)out.push('(via (at '+boardXY(v)+') (size '+f(v.diameter)+') (drill '+f(v.drill)+') (layers "F.Cu" "B.Cu") (net '+net+') '+uuid()+')');
   }
   for(const l of project.silkscreen??[])
-    out.push('(gr_line (start '+boardXY(l.from)+') (end '+boardXY(l.to)+') (stroke (width '+f(l.width)+') (type default)) (layer '+q(l.layer==="top"?"F.SilkS":"B.SilkS")+') '+uuid()+')');
+    out.push(referenceSilkLine(l,boardXY,f,q,uuid));
   const {width,height}=project.board;
   out.push('(gr_rect (start '+xy(100-width/2,100-height/2)+') (end '+xy(100+width/2,100+height/2)+') (stroke (width 0.05) (type default)) (fill none) (layer "Edge.Cuts") '+uuid()+')',')');
   return out.join("\n")+"\n";
+}
+
+// Shared stroke syntax for native and explicitly admitted common artwork.
+function referenceSilkLine(l,boardXY,f,q,uuid){
+  return '(gr_line (start '+boardXY(l.from)+') (end '+boardXY(l.to)+') (stroke (width '+f(l.width)+') (type default)) (layer '+q(l.layer==="top"?"F.SilkS":"B.SilkS")+') '+uuid()+')';
+}
+
+// Only an already validated, freshly serialized reference board is accepted.
+// Separate UUID namespace avoids colliding with existing footprint/track IDs.
+export function appendReferenceSilkscreen(board,lines){
+  if(typeof board!=="string"||!board.startsWith('(kicad_pcb (version 20240108) (generator pcbwb_reference_review)\n')||!board.endsWith('\n)\n')||board.includes('(gr_line ')||board.includes('00000000-0000-4001-8000-')||!Array.isArray(lines))
+    throw Error("Expected bare reference board and validated silk lines");
+  const f=v=>{if(!Number.isFinite(v)||Math.abs(v)>10000)throw Error("Invalid review coordinate/dimension");return Number(v.toFixed(6)).toString();};
+  const xy=p=>f(100+p.x)+" "+f(100-p.y);
+  let seq=0;
+  const uuid=()=>'(uuid "00000000-0000-4001-8000-'+(++seq).toString(16).padStart(12,"0")+'")';
+  if(!lines.length)return board;
+  return board.slice(0,-2)+lines.map(l=>referenceSilkLine(l,xy,f,JSON.stringify,uuid)).join("\n")+"\n)\n";
 }
