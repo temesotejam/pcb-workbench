@@ -397,3 +397,68 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
   }
   return summary;
 }
+
+/** Review-only zoned plot archive: verify bytes, scope and reported audit bindings.
+ * KiCad and independent plot geometry audits run on the server, not here. */
+export async function hostedCommonZonePlotSummary(bytes,source){
+  const reject=()=>{throw Error("銅箔参考ZIPの内容照合に失敗しました")};
+  const max=32*1024*1024;
+  if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
+     !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
+  const fixed=["design.json","bare.kicad_pcb","reference.kicad_pcb","reference.kicad_dru","drc.json","DO_NOT_ORDER.txt"];
+  const manifestName="review-manifest.json",seen=new Map();let total=0;
+  const files=unzipSync(bytes,{filter:entry=>{
+    const n=entry.name,s=entry.originalSize;
+    if(seen.has(n)||(!fixed.includes(n)&&n!==manifestName&&!/^plots\/reference[A-Za-z0-9_.-]*$/.test(n))||
+       !Number.isSafeInteger(s)||s<1||s>max)reject();
+    seen.set(n,s);total+=s;
+    if(total>max||seen.size>14)reject();
+    return true;
+  }});
+  if(seen.size!==14||Object.keys(files).length!==14||
+     [...seen].some(([n,s])=>files[n]?.length!==s)||[...fixed,manifestName].some(n=>!seen.has(n)))reject();
+  const decoder=new TextDecoder("utf-8",{fatal:true});
+  const parse=n=>JSON.parse(decoder.decode(files[n]));
+  const stable=v=>v===null||typeof v!=="object"?JSON.stringify(v):
+    Array.isArray(v)?"["+v.map(stable).join(",")+"]":
+    "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+stable(v[k])).join(",")+"}";
+  const request=JSON.parse(decoder.decode(source)),doc=request?.document,local=request?.localEvidence;
+  const zones=doc?.project?.zones;
+  if(typeof local!=="boolean"||!Array.isArray(zones)||!zones.length||zones.length>16||
+     stable(doc)!==stable(parse("design.json")))reject();
+  const m=parse(manifestName),record=m?.files;
+  if(m?.format!=="pcbwb-common-zone-fill-review"||m.version!==1||m.scope!=="filled-board-plot-review-only"||
+     m.localEvidence!==local||m.gerberVerified!==true||
+     ["sourceModelParityVerified","partIdentityVerified","assemblyVerified","orderReady"].some(k=>m[k]!==false)||
+     !record||typeof record!=="object"||Array.isArray(record)||Object.keys(record).length!==13||
+     [...seen.keys()].filter(n=>n!==manifestName).some(n=>!Object.hasOwn(record,n)))reject();
+  const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
+  for(const [n,r] of Object.entries(record)){
+    if(n===manifestName||!seen.has(n)||r?.bytes!==files[n].length||r.sha256!==await sha(files[n]))reject();
+  }
+  const drc=parse("drc.json");
+  if(m.drc?.errors!==0||m.drc.unconnected!==0||!Array.isArray(drc?.unconnected_items)||drc.unconnected_items.length||
+     !Array.isArray(drc.violations)||drc.violations.some(v=>v?.severity!=="warning"))reject();
+  const parity=m.zoneParity,layers={top:"F.Cu",bottom:"B.Cu"};
+  if(!Array.isArray(parity)||parity.length!==zones.length||
+     new Set(zones.map(z=>z.id)).size!==zones.length||
+     new Set(parity.map(z=>z?.id)).size!==zones.length)reject();
+  for(const z of zones){
+    const p=parity.find(v=>v?.id===z.id);
+    if(!p||!Object.hasOwn(layers,z.layer)||p.layer!==layers[z.layer]||p.net!==z.net||
+       !Number.isSafeInteger(p.filledPolygons)||p.filledPolygons<1)reject();
+  }
+  const evidence=m.plotEvidence,d=evidence?.drill,g=evidence?.gerber;
+  if(evidence?.filledBoardSha256!==record["reference.kicad_pcb"].sha256||
+     d?.orderReady!==false||d.platingQualified!==false||g?.orderReady!==false||g.outlineGeometryVerified!==true||
+     Object.keys(g.layers??{}).sort().join(",")!=="B.Cu,F.Cu"||
+     Object.keys(g.maskGeometry??{}).sort().join(",")!=="B.Mask,F.Mask")reject();
+  for(const layer of ["F.Cu","B.Cu"]){
+    const expected=parity.filter(z=>z.layer===layer).reduce((n,z)=>n+z.filledPolygons,0);
+    if(!Number.isSafeInteger(expected)||g.layers[layer]?.regions!==expected)reject();
+  }
+  const audits=[d,g.outlineIdentity,g.frontPasteGeometry,...Object.values(g.layers),...Object.values(g.maskGeometry)];
+  const names=audits.map(v=>"plots/"+v?.file);
+  if(new Set(names).size!==7||names.some((n,i)=>!Object.hasOwn(record,n)||audits[i]?.sha256!==record[n].sha256))reject();
+  return {zoneCount:parity.length,findings:drc.violations.length,localEvidence:local};
+}
