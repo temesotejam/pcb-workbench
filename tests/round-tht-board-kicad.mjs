@@ -1024,7 +1024,33 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
       writeFileSync(input,blank);
       assert.throws(()=>reviewCommonDrills(input,reviewOptions),/requires a used design-local part/);
       writeFileSync(input,original);
-      // Common zone input is explicit and does not alter the ordinary export.
+      // Explicit four-layer common projection: same pads, logical membership and
+      // frozen evidence, with an independently checked inner-layer track.
+      const {upgradeCommonFourLayerReviewDocument,openCommonFourLayerReviewDocument}=await import("../site/round-tht-migration.js");
+      const four=upgradeCommonFourLayerReviewDocument(catalog,state.document,opts);
+      const inner=JSON.parse(JSON.stringify(four.document));
+      const start=report.preview.pads.find(p=>p.ref===from.ref&&p.pin===from.pin);
+      const finish=report.preview.pads.find(p=>p.ref===to.ref&&p.pin===to.pin);
+      inner.project.routes[0].waypoints=[
+        {x:-3,y:start.y,via:{diameter:.7,drill:.3,toLayer:"inner1"}},
+        {x:3,y:finish.y,via:{diameter:.7,drill:.3,toLayer:"top"}}
+      ];
+      const innerReport=openCommonFourLayerReviewDocument(catalog,inner,opts).report;
+      assert.deepEqual(innerReport.preview.segments.map(s=>s.layer),["top","inner1","top"]);
+      assert.equal(innerReport.expectedVias.length,2);
+      assert.equal(innerReport.orderReady,false);
+      assert.equal(JSON.stringify(state.document),original);
+      if(!process.argv.includes("--geometry-only")){
+        const boardPath=join(dir,"common-four-layer.kicad_pcb");
+        const drcPath=join(dir,"common-four-layer-drc.json");
+        writeFileSync(boardPath,innerReport.board);
+        writeFileSync(join(dir,"common-four-layer.kicad_dru"),referenceReviewRules);
+        execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o",drcPath,boardPath],{encoding:"utf8",timeout:120000});
+        const checked=checkCommonReviewDrc(JSON.parse(readFileSync(drcPath,"utf8")));
+        assert.equal(checked.errors,0);assert.equal(checked.unconnected,0);
+        console.log("Common four-layer inner copper DRC passed:",mixed?"mixed":"SMD only");
+      }
+            // Common zone input is explicit and does not alter the ordinary export.
       const zoned=JSON.parse(original), net=zoned.project.nets[0].name;
       // Fill a narrow rectangle alongside the known routed first pad.
       const p=report.preview.pads.find(p=>p.ref===a.ref&&p.pin==="5");
