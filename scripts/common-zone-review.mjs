@@ -6,7 +6,7 @@ import {fileURLToPath,pathToFileURL} from "node:url";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {readJson} from "./workspace-json.mjs";
-import {openPersistentMixedReviewDocument} from "../site/round-tht-migration.js";
+import {openPersistentMixedReviewDocument,checkCommonZoneConnectivityCandidate} from "../site/round-tht-migration.js";
 import {resolveWorkspace,workspaceDocument} from "../site/draft-workspace.js";
 import {validateProject} from "../site/project-model.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
@@ -38,10 +38,11 @@ export function commonZoneInput(catalog,source,{localEvidence=false}={}){
   const used=new Set(document.project.components.map(c=>c.lcsc));
   if(localEvidence&&!document.evidence.some(e=>e.registeredDraft!==true&&used.has(e.candidate.lcsc)))
     throw Error("Local evidence requires a used design-local part");
-  // Initial scope deliberately requires an already-routed board. A zone
-  // must not be silently counted as a substitute for missing routes.
-  if(!report.board||!report.components||report.preview.ratlines.length)
-    throw Error("Zone review requires a nonempty fully routed common board");
+  // Only zone-bearing nets may have missing trace links. This is not a
+  // connectivity assertion: the fresh filled-board DRC below remains mandatory.
+  if(!report.board||!report.components)
+    throw Error("Zone review requires a nonempty common board");
+  checkCommonZoneConnectivityCandidate(zones,report.preview.ratlines);
   return {document:{...document,project:{...document.project,zones:structuredClone(zones)}},board:report.board,report};
 }
 
