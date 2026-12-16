@@ -1015,6 +1015,7 @@ let mixedReview=null,mixedEpoch=0,mixedPadStart=null,mixedRoutePoints=[],mixedDr
  // the schema 3 editor, autosave, router or manufacturing endpoints.
 let commonFour=null,commonFourText="",commonFourEpoch=0,commonFourPoints=[],commonFourEditId=null;
 let commonFourFillRows=[],commonFourFillRequest=0,commonFourFillBusy=false;
+let commonFourPlotBusy=false,commonFourPlotRequest=0;
 const commonFourColors={top:"#f19a54",inner1:"#7fd58e",inner2:"#b29aef",bottom:"#72a8ef"};
 const commonFourStatus=message=>{$("common-four-status").textContent=message;};
 function commonFourRead(raw){
@@ -1030,6 +1031,8 @@ function commonFourButtons(){
   $("common-four-board").disabled=!clean||!commonFour?.report.board;
   $("common-four-fill-run").disabled=!clean||!commonFour?.document.project.zones?.length||commonFourFillBusy;
   $("common-four-fill-clear").disabled=!commonFourFillBusy&&!commonFourFillRows.length;
+  $("common-four-plots").disabled=!clean||!commonFour?.document.project.zones?.length||commonFourPlotBusy||commonFourFillBusy;
+  $("common-four-fill-run").disabled||=commonFourPlotBusy;
 }
 function drawCommonFour(){
   const view=$("common-four-preview");view.replaceChildren();
@@ -1077,6 +1080,7 @@ function acceptCommonFour(next){
   const raw=JSON.stringify(next.document,null,2);
   if(new TextEncoder().encode(raw).length>2000000)throw Error("整形JSONが出力上限2 MBを超過");
   clearCommonFourFill("充填未実行");
+  clearCommonFourPlots();
   commonFour=next;commonFourText=raw;$("common-four-json").value=raw;
   commonFourPoints=[];commonFourEditId=null;refreshCommonFourRoutes();drawCommonFour();commonFourButtons();
   commonFourStatus("4層参考設計：部品 "+next.report.components+"、配線区間 "+next.report.segments+
@@ -1097,6 +1101,7 @@ $("common-four-copy").onclick=()=>{
 };
 $("common-four-json").oninput=()=>{
   clearCommonFourFill("JSON編集：以前の充填結果を破棄しました");
+  clearCommonFourPlots();
   commonFourEpoch++;commonFourPoints=[];commonFourEditId=null;refreshCommonFourDraftControls();drawCommonFour();commonFourButtons();
   commonFourStatus("JSON編集中：検証・反映するまで最後の検証済み銅箔を表示します。");
 };
@@ -1185,6 +1190,80 @@ async function runCommonFourFill(){
 }
 $("common-four-fill-run").onclick=runCommonFourFill;
 $("common-four-fill-clear").onclick=()=>{clearCommonFourFill("充填表示を破棄しました");drawCommonFour();commonFourButtons();};
+
+// Independent review ZIPs are transient; never save them to the design.
+function clearCommonFourPlots(){
+  commonFourPlotRequest++;
+  $("common-four-plots-status").textContent="製造参考ZIP未取得";
+}
+async function downloadCommonFourPlots(){
+  if(commonFourPlotBusy||commonFourFillBusy)return;
+  const before=commonFour,raw=commonFourText,base=baseCatalog,token=++commonFourPlotRequest;
+  const current=()=>token===commonFourPlotRequest&&before===commonFour&&raw===commonFourText&&
+    base===baseCatalog&&$("common-four-json").value===raw;
+  const status=$("common-four-plots-status");
+  commonFourPlotBusy=true;commonFourButtons();
+  try{
+    if(!current()||!before?.document.project.zones?.length||!base||!globalThis.crypto?.subtle)
+      throw Error("検証済みのゾーン付き4層設計とHTTPSまたはlocalhostが必要です");
+    const next=commonFourRead(raw),doc=next.document;
+    checkCommonZoneConnectivityCandidate(doc.project.zones,next.report.preview.ratlines);
+    const localEvidence=mixedHasLocal(doc);
+    if(localEvidence&&!window.confirm("独自部品の資料・型番・実装適合性は未検証です。発注不可の4層参考ZIPを生成するため、同一オリジンのサービスに設計と資料を送信しますか？")){
+      status.textContent="送信を取り消しました";return;
+    }
+    const source=new TextEncoder().encode(JSON.stringify({document:doc,localEvidence}));
+    if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+    const sha=async v=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
+    const hash=await sha(source);
+    if(!current())return;
+    const endpoint=new URL("/api/common-four-layer-zone-plots",location.origin),
+      opts={cache:"no-store",redirect:"error",credentials:"same-origin"};
+    status.textContent="4層製造参考サービスを確認中…";
+    const info=await readMixedFillJson(await fetch(endpoint,opts),8192,current);
+    if(!current())return;
+    if(info?.service!=="pcbwb-common-four-layer-zone-plots-v1"||info.orderReady!==false||
+      info.copperLayers!==4||info.gerberLayers!==8||info.localEvidenceOptIn!==true||
+      info.assemblyVerified!==false||info.manifestFiles!==15)throw Error("未対応の4層製造参考サービス");
+    status.textContent="4層銅箔再充填・独立DRC・Gerber/ドリル照合中…";
+    const response=await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:source});
+    if(!current()){await response.body?.cancel();return;}
+    if(!response.ok||!response.headers.get("content-type")?.startsWith("application/zip")||
+      response.headers.get("X-PCBWB-Source-SHA256")!==hash){
+      await response.body?.cancel();throw Error("4層参考ZIP応答または入力照合が不正です (HTTP "+response.status+")");
+    }
+    const max=32*1024*1024,declared=response.headers.get("Content-Length");
+    if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max)){
+      await response.body?.cancel();throw Error("レスポンスサイズが不正です");
+    }
+    if(!response.body)throw Error("レスポンスがありません");
+    const reader=response.body.getReader(),chunks=[];let size=0;
+    try{
+      for(;;){
+        const {done,value}=await reader.read();
+        if(!current()){if(!done)await reader.cancel();return;}
+        if(done)break;
+        size+=value.byteLength;
+        if(size>max){await reader.cancel();throw Error("レスポンスが大きすぎます");}
+        chunks.push(value);
+      }
+    }finally{reader.releaseLock();}
+    const bytes=new Uint8Array(size);let offset=0;
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+    if(size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||
+      response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("参考ZIPのハッシュ照合に失敗しました");
+    if(!current())return;
+    const {hostedCommonZonePlotSummary}=await import("./browser-independent-review-project.js");
+    const summary=await hostedCommonZonePlotSummary(bytes,source,{fourLayer:true});
+    if(!current())return;
+    const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=el("a",null,document.body);
+    a.href=url;a.download="PCBWB-COMMON-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip";
+    a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    status.textContent="4層銅箔参考ZIP取得（発注不可） · ゾーン "+summary.zoneCount+" 件 · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · シルク・BOM/CPL未対応"+(localEvidence?" · 独自部品の資料真正性・型番未検証":"");
+  }catch(e){if(current())status.textContent="取得不可: "+e.message;}
+  finally{commonFourPlotBusy=false;commonFourButtons();}
+}
+$("common-four-plots").onclick=downloadCommonFourPlots;
 
 const fourRouteStatus=message=>{$("common-four-route-status").textContent=message;};
 const fourRouteClean=()=>commonFour!==null&&$("common-four-json").value===commonFourText;
