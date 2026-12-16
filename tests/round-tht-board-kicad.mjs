@@ -1064,6 +1064,24 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
       }
       assert.equal(JSON.stringify(state.document),original);
       if(!process.argv.includes("--geometry-only")){
+        // Route the same two independent mounting-family fixtures from an
+        // unrouted common document, then run real KiCad on the result.
+        const {routeCommonFourLayerDocument}=await import("../scripts/common-four-layer-route-plan.js");
+        const {AutoroutingPipelineSolver}=await import("pcbwb-capacity-autorouter");
+        const unrouted=structuredClone(four.document);unrouted.project.routes=[];
+        const unroutedBefore=JSON.stringify(unrouted);
+        const routed=routeCommonFourLayerDocument(catalog,unrouted,AutoroutingPipelineSolver,opts);
+        const routedReport=openCommonFourLayerReviewDocument(catalog,routed,opts).report;
+        assert.equal(routedReport.preview.ratlines.length,0);
+        assert.equal(routedReport.orderReady,false);
+        assert.equal(JSON.stringify(unrouted),unroutedBefore);
+        const autoBoardPath=join(dir,"auto-four-layer.kicad_pcb"),autoDrcPath=join(dir,"auto-four-layer-drc.json");
+        writeFileSync(autoBoardPath,routedReport.board);
+        writeFileSync(join(dir,"auto-four-layer.kicad_dru"),referenceReviewRules);
+        execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o",autoDrcPath,autoBoardPath],{encoding:"utf8",timeout:120000});
+        const autoDrc=checkCommonReviewDrc(JSON.parse(readFileSync(autoDrcPath,"utf8")));
+        assert.equal(autoDrc.errors,0);assert.equal(autoDrc.unconnected,0);
+        console.log("Common four-layer automatic routing DRC passed:",mixed?"mixed":"SMD only");
         const boardPath=join(dir,"common-four-layer.kicad_pcb");
         const drcPath=join(dir,"common-four-layer-drc.json");
         writeFileSync(boardPath,innerReport.board);
