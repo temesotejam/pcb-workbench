@@ -215,6 +215,15 @@ function checkCommonZoneShape(zones){
   if(!Array.isArray(zones)||zones.length>16||zones.some(z=>!exact(z,zoneKeys)||!exact(z.bounds,zoneBoundsKeys)))
     fail("expected at most 16 rectangular common zones");
 }
+// Admission only: a matching zone may resolve a missing trace connection.
+// Never claim electrical continuity here; only post-fill independent DRC may do that.
+export function checkCommonZoneConnectivityCandidate(zones,ratlines){
+  if(!Array.isArray(zones)||!zones.length||!Array.isArray(ratlines))
+    throw Error("Invalid zone connectivity candidate");
+  const nets=new Set(zones.map(z=>z.net));
+  if(ratlines.some(link=>typeof link?.net!=="string"||!nets.has(link.net)))
+    throw Error("Unrouted net without a matching copper zone");
+}
 // Explicit editing opt-in only. Never expose the stripped board as a zoned
 // export. Existing manufacturing and routing callers retain default rejection.
 export function openPersistentMixedReviewDocument(base,document,{includeSingleMountBoard=false,localImporter=null,allowZones=false}={}){
