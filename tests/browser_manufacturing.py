@@ -851,6 +851,74 @@ def run():
                 page.unroute(zoned_api, stale_zoned)
                 assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
 
+                # Zone-dependent connectivity through actual authenticated Chromium/KiCad.
+                # Keep the trace-only model and verify the presentation resets on clear/edit.
+                fill_run = page.locator("#mixed-fill-run")
+                fill_status = page.locator("#mixed-fill-status")
+                connectivity = page.locator("#mixed-connectivity-status")
+                ratlines = page.locator("#mixed-preview [data-mixed-ratline]")
+                def expect_ratline_display(hidden):
+                    # A horizontal or vertical SVG line has a zero-size bounding
+                    # box on one axis, even with a visible stroke. Playwright's
+                    # generic visibility assertion cannot distinguish that from
+                    # display:none. Require every actual line to have the expected
+                    # display state, and never accept an empty collection.
+                    expect(page.locator("#mixed-preview")).to_be_visible()
+                    page.wait_for_function("""hidden => {
+                        const lines = [...document.querySelectorAll('#mixed-preview [data-mixed-ratline]')];
+                        return lines.length > 0 && lines.every(e => {
+                            const s = getComputedStyle(e);
+                            return hidden ? e.getAttribute('display') === 'none' && s.display === 'none'
+                                : !e.hasAttribute('display') && s.display !== 'none'
+                                  && s.visibility === 'visible' && s.stroke !== 'none'
+                                  && parseFloat(s.strokeWidth) > 0 && e.getTotalLength() > 0;
+                        });
+                    }""", arg=hidden, timeout=5000)
+                fill_run.locator("xpath=ancestor::details[1]").evaluate("(el)=>el.open=true")
+                for fixture in zoned_fixtures:
+                    dependent = json.loads(fixture.read_text(encoding="utf8"))
+                    dependent["project"]["routes"] = []
+                    def load_zone_case(value):
+                        page.locator("#mixed-load").set_input_files(dict(
+                            name="zone-dependent.json", mimeType="application/json",
+                            buffer=json.dumps(value).encode()))
+                        expect(connectivity).to_contain_text("充填後の接続は未検証")
+                        expect_ratline_display(False)
+                        assert save_mixed() == value
+                    load_zone_case(dependent)
+                    fill_run.click()
+                    expect(fill_status).to_contain_text("充填不可", timeout=390000)
+                    expect_ratline_display(False)
+                    expect(connectivity).to_contain_text("充填後の接続は未検証")
+                    dependent["project"]["zones"][0]["bounds"] = dict(
+                        xMin=-18, xMax=18, yMin=-13, yMax=13)
+                    load_zone_case(dependent)
+                    fill_run.click()
+                    expect(connectivity).to_contain_text("未接続 0", timeout=390000)
+                    expect_ratline_display(True)
+                    assert ratlines.count() > 0
+                    assert save_mixed() == dependent
+                    with page.expect_download(timeout=390000) as event:
+                        zoned_button.click()
+                    with zipfile.ZipFile(event.value.path()) as archive:
+                        assert json.loads(archive.read("design.json")) == dependent
+                        report = json.loads(archive.read("review-manifest.json"))
+                        assert report["drc"]["unconnected"] == report["drc"]["errors"] == 0
+                        assert report["gerberVerified"] is True and report["orderReady"] is False
+                    if fixture.stem == "zoned-mixed":
+                        # A valid physical edit invalidates the reviewed snapshot.
+                        page.locator("#mixed-board-width").fill("42")
+                        page.locator("#mixed-settings").click()
+                        dependent["project"]["board"]["width"] = 42
+                    else:
+                        page.locator("#mixed-fill-clear").click()
+                    expect_ratline_display(False)
+                    expect(connectivity).to_contain_text("充填後の接続は未検証")
+                    expect(page.locator("#mixed-preview [data-mixed-filled-zone]")).to_have_count(0)
+                    assert save_mixed() == dependent
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                    print("Live Chromium zone-dependent connectivity verified:", fixture.name, flush=True)
+
                 assert not errors, errors
                 context.close()
                 browser.close()
