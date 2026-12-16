@@ -508,6 +508,77 @@ def run():
             expect(four_fill).to_be_enabled()
             expect(four_fill_status).to_contain_text("充填未実行")
             tht_page.unroute(four_url)
+            # Synthetic transport + real browser ZIP verification; actual KiCad
+            # plot geometry is covered by the manufacturing workflow.
+            import io
+            import zipfile
+            four_plot_url = "**/api/common-four-layer-zone-plots"
+            four_plot_state = {"bad": True}
+            def four_plot_route(route):
+                if route.request.method == "GET":
+                    route.fulfill(json={"service": "pcbwb-common-four-layer-zone-plots-v1",
+                                        "orderReady": False, "copperLayers": 4, "gerberLayers": 8,
+                                        "localEvidenceOptIn": True, "assemblyVerified": False, "manifestFiles": 15})
+                    return
+                raw = route.request.post_data_buffer
+                request = json.loads(raw)
+                assert request == {"document": four_doc, "localEvidence": False}
+                def encode(v):
+                    return json.dumps(v).encode()
+                def sha(v):
+                    return four_hashlib.sha256(v).hexdigest()
+                payload = {"design.json": encode(request["document"]), "bare.kicad_pcb": b"bare",
+                           "reference.kicad_pcb": b"filled", "reference.kicad_dru": b"rules",
+                           "drc.json": encode({"violations": [], "unconnected_items": []}),
+                           "DO_NOT_ORDER.txt": b"DO NOT ORDER"}
+                def audit(name):
+                    filename = "reference-" + name
+                    payload["plots/" + filename] = name.encode()
+                    return {"file": filename, "sha256": sha(name.encode())}
+                layers = {layer: {**audit(layer), "regions": int(layer == "In2.Cu")}
+                          for layer in ("F.Cu", "In1.Cu", "In2.Cu", "B.Cu")}
+                gerber = {"orderReady": False, "outlineGeometryVerified": True, "layers": layers,
+                          "maskGeometry": {k: audit(k) for k in ("F.Mask", "B.Mask")},
+                          "outlineIdentity": audit("Edge.Cuts"), "frontPasteGeometry": audit("F.Paste")}
+                drill = {**audit("drill"), "orderReady": False, "platingQualified": False}
+                manifest = {"format": "pcbwb-common-four-layer-zone-fill-review", "version": 1,
+                            "scope": "filled-board-plot-review-only", "localEvidence": False,
+                            "gerberVerified": True, "sourceModelParityVerified": False,
+                            "partIdentityVerified": False, "assemblyVerified": False, "orderReady": False,
+                            "files": {n: {"bytes": len(v), "sha256": sha(v)} for n, v in payload.items()},
+                            "drc": {"errors": 0, "unconnected": 0},
+                            "zoneParity": [{"id": "Z1", "net": four_doc["project"]["zones"][0]["net"],
+                                            "layer": "In2.Cu", "filledPolygons": 1}],
+                            "plotEvidence": {"filledBoardSha256": sha(payload["reference.kicad_pcb"]),
+                                             "drill": drill, "gerber": gerber}}
+                stream = io.BytesIO()
+                with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                    for n, v in payload.items():
+                        archive.writestr(n, v)
+                    archive.writestr("review-manifest.json", encode(manifest))
+                body = stream.getvalue()
+                route.fulfill(body=body, headers={"Content-Type": "application/zip",
+                              "X-PCBWB-Source-SHA256": sha(raw),
+                              "X-PCBWB-Bundle-SHA256": "0"*64 if four_plot_state["bad"] else sha(body)})
+            tht_page.route(four_plot_url, four_plot_route)
+            four_plots = tht_page.locator("#common-four-plots")
+            four_plot_status = tht_page.locator("#common-four-plots-status")
+            four_plots.click()
+            expect(four_plot_status).to_contain_text("取得不可")
+            four_plot_state["bad"] = False
+            with tht_page.expect_download() as four_zip:
+                four_plots.click()
+            assert four_zip.value.suggested_filename == "PCBWB-COMMON-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip"
+            expect(four_plot_status).to_contain_text("4層銅箔参考ZIP取得")
+            with zipfile.ZipFile(four_zip.value.path()) as archive:
+                assert len(archive.namelist()) == 16
+                assert json.loads(archive.read("design.json")) == four_doc
+            four_json.fill(json.dumps(four_doc))
+            expect(four_plots).to_be_disabled()
+            expect(four_plot_status).to_contain_text("未取得")
+            tht_page.locator("#common-four-apply").click()
+            expect(four_plots).to_be_enabled()
+            tht_page.unroute(four_plot_url)
             with tht_page.expect_download() as four_saved:
                 four_save.click()
             assert json.loads(Path(four_saved.value.path()).read_text()) == four_doc
