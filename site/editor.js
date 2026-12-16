@@ -1053,12 +1053,13 @@ function drawCommonFour(){
     draw("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#19232e"});
   }
   for(const p of report.preview.pads){
+    const pinKey=JSON.stringify({ref:p.ref,pin:p.pin});
     if(p.drill!==undefined){
-      draw("circle",{cx:p.x,cy:-p.y,r:p.radius,fill:"#d7b773","data-common-four-pad":p.ref+":"+p.pin});
-      draw("circle",{cx:p.x,cy:-p.y,r:p.drill/2,fill:"#19232e"});
+      draw("circle",{cx:p.x,cy:-p.y,r:p.radius,fill:"#d7b773","data-common-four-pad":p.ref+":"+p.pin,"data-common-four-pin":pinKey});
+      draw("circle",{cx:p.x,cy:-p.y,r:p.drill/2,fill:"#19232e","pointer-events":"none"});
     }else if(visible("top"))draw("rect",{x:p.x-p.width/2,y:-p.y-p.height/2,width:p.width,height:p.height,
       rx:p.shape==="pill"?p.radius:0,transform:"rotate("+(-p.rotation)+" "+p.x+" "+(-p.y)+")",
-      fill:"#d7b773","data-common-four-pad":p.ref+":"+p.pin});
+      fill:"#d7b773","data-common-four-pad":p.ref+":"+p.pin,"data-common-four-pin":pinKey});
   }
   // The unfilled trace graph is a review aid, not a DRC result.
   if(layer==="all")for(const l of report.preview.ratlines)
@@ -1136,6 +1137,7 @@ function refreshCommonFourRoutes(){
   const rows=p.nets.flatMap(n=>n.pins.map(q=>[JSON.stringify({ref:q.ref,pin:q.pin}),q.ref+":"+q.pin+" / "+n.name]));
   mixedSelect("common-four-from",rows);
   mixedSelect("common-four-to",rows);
+  $("common-four-pad-click").value="";
   mixedSelect("common-four-route",p.routes.map(q=>[q.id,q.id+" / "+q.net+" / "+q.layer]));
   fourRouteStatus("未確定経路なし");
 }
@@ -1197,8 +1199,33 @@ $("common-four-pop").onclick=()=>{
   if(!fourRouteClean())return;
   commonFourEpoch++;commonFourPoints.pop();drawCommonFourDraft();fourRouteStatus("中継点 "+commonFourPoints.length+" 個 / 現在層 "+fourPointLayer());
 };
+function commonFourChoosePad(target,side){
+  if(!fourRouteClean()||!["from","to"].includes(side))throw Error("先にJSONを検証してください");
+  const raw=target.closest("[data-common-four-pin]")?.getAttribute("data-common-four-pin");
+  if(!raw)throw Error("表示中のランドを選択してください");
+  const pin=JSON.parse(raw),p=commonFour.document.project;
+  const net=p.nets.find(n=>n.pins.some(q=>fourSamePin(q,pin)));
+  if(!net)throw Error("論理ネットのあるランドを選択してください");
+  const select=$("common-four-"+side);
+  if(!Array.from(select.options).some(o=>o.value===raw))throw Error("選択できない端子です");
+  if(side==="to"){
+    const from=commonFourPin("common-four-from");
+    if(fourSamePin(from,pin)||!net.pins.some(q=>fourSamePin(q,from)))
+      throw Error("同じ論理ネットの異なる端子を選択してください");
+  }
+  select.value=raw;
+  if(side==="from"){
+    $("common-four-to").value="";
+    clearCommonFourDraft();
+  }else commonFourEpoch++;
+  $("common-four-pad-click").value="";
+  fourRouteStatus((side==="from"?"開始":"終了")+"端子 "+pin.ref+":"+pin.pin+" を選択（未確定）");
+}
 $("common-four-preview").onclick=event=>{
-  if(!fourRouteClean()||!$("common-four-click-route").checked)return;
+  if(!fourRouteClean())return;
+  const side=$("common-four-pad-click").value;
+  if(side){commonFourRouteAction(()=>commonFourChoosePad(event.target,side));return;}
+  if(!$("common-four-click-route").checked)return;
   commonFourRouteAction(()=>{
     const matrix=$("common-four-preview").getScreenCTM();
     if(!matrix)throw Error("基板座標を取得できません");
