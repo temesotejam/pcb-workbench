@@ -844,3 +844,34 @@ test("common four-layer upgrade preserves source and enables explicit inner copp
     assert.equal(JSON.stringify(state.document),snapshot);
   }
 });
+
+
+import {routeCommonFourLayerDocument} from "../scripts/common-four-layer-route-plan.js";
+test("common four-layer autorouting preserves existing copper, evidence and source for both mounting families",()=>{
+  class UnexpectedSolver { constructor(){throw Error("expected audited fast path");} }
+  for(const code of ["C65189","C158012"]){
+    let state=createBlankMixedReviewDocument(realCatalog,"Four layer autoroute",40,30);
+    const edit=e=>{state=editPersistentMixedReviewDocument(realCatalog,state.document,e)};
+    if(code===mosReference.lcsc)edit({type:"add-independent-references",references:[mosReference]});
+    for(let i=0;i<3;i++)edit({type:"add-component",lcsc:code,x:0,y:(i-1)*8,rotation:0});
+    const refs=state.document.project.components.map(c=>c.ref);
+    for(let i=1;i<3;i++)edit({type:"connect-pins",from:pin(refs[i-1],"1"),to:pin(refs[i],"1"),waypoints:[]});
+    edit({type:"add-route",from:pin(refs[0],"1"),to:pin(refs[1],"1"),layer:"top",width:.25,waypoints:[]});
+    const four=upgradeCommonFourLayerReviewDocument(realCatalog,state.document);
+    const before=JSON.stringify(four.document);
+    const candidate=routeCommonFourLayerDocument(realCatalog,four.document,UnexpectedSolver);
+    const reopened=openCommonFourLayerReviewDocument(realCatalog,candidate);
+    assert.equal(candidate.project.routes.length,2);
+    assert.deepEqual(candidate.project.routes[0],four.document.project.routes[0]);
+    assert.notEqual(candidate.project.routes[1].id,candidate.project.routes[0].id);
+    assert.equal(reopened.report.preview.ratlines.length,0);
+    assert.deepEqual(candidate.evidence,four.document.evidence);
+    assert.deepEqual(candidate.project.components,four.document.project.components);
+    assert.deepEqual(candidate.project.nets,four.document.project.nets);
+    assert.equal(reopened.report.orderReady,false);
+    assert.equal(reopened.report.independentDrcExecuted,false);
+    assert.throws(()=>routeCommonFourLayerDocument(realCatalog,candidate,UnexpectedSolver),/missing terminal connections/);
+    assert.throws(()=>routeCommonFourLayerDocument(realCatalog,state.document,UnexpectedSolver));
+    assert.equal(JSON.stringify(four.document),before);
+  }
+});
