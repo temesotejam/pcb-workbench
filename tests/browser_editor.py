@@ -332,6 +332,93 @@ def run():
                 four_board.click()
             via_text = Path(via_board.value.path()).read_text()
             assert '(layer "In1.Cu")' in via_text and '(layer "In2.Cu")' in via_text
+            # Edit an existing route without deleting it or changing its logical endpoints.
+            tht_page.locator("#common-four-route").select_option(route["id"])
+            tht_page.locator("#common-four-edit-route").click()
+            expect(tht_page.locator("#common-four-add-route")).to_contain_text(route["id"])
+            point_select = tht_page.locator("#common-four-edit-point")
+            point_select.select_option("0")
+            expect(tht_page.locator("#common-four-point-x")).to_have_value("0")
+            expect(tht_page.locator("#common-four-point-y")).to_have_value("3")
+            tht_page.locator("#common-four-point-x").fill("10000")
+            tht_page.locator("#common-four-move-point").click()
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("変更拒否")
+            assert json.loads(four_json.input_value()) == direct_four
+            tht_page.locator("#common-four-point-x").fill("1")
+            tht_page.locator("#common-four-point-y").fill("4")
+            tht_page.locator("#common-four-move-point").click()
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("移動")
+            draft_via = four_view.locator("[data-common-four-draft] circle").last
+            expect(draft_via).to_have_attribute("cx", "1")
+            expect(draft_via).to_have_attribute("cy", "-4")
+            assert json.loads(four_json.input_value()) == direct_four
+            # Cancel keeps the original committed geometry.
+            tht_page.locator("#common-four-cancel").click()
+            assert json.loads(four_json.input_value()) == direct_four
+            tht_page.locator("#common-four-edit-route").click()
+            point_select.select_option("0")
+            tht_page.locator("#common-four-click-route").check()
+            tht_page.locator("#common-four-move-click").check()
+            four_view.scroll_into_view_if_needed()
+            # MouseEvent client coordinates may be integral CSS pixels. Select an actual
+            # pixel and calculate its expected 0.1 mm grid point before clicking, rather
+            # than assuming a fractional screen coordinate arrives unchanged.
+            move_screen = four_view.evaluate("""svg => {
+                const m = svg.getScreenCTM();
+                const p = new DOMPoint(1, -4).matrixTransform(m);
+                const x = Math.round(p.x), y = Math.round(p.y);
+                const q = new DOMPoint(x, y).matrixTransform(m.inverse());
+                return {x, y, modelX: q.x, modelY: -q.y};
+            }""")
+            moved_x = math.floor(move_screen["modelX"] * 10 + .5) / 10
+            moved_y = math.floor(move_screen["modelY"] * 10 + .5) / 10
+            assert abs(moved_x - 1) <= .15 and abs(moved_y - 4) <= .15, move_screen
+            tht_page.mouse.click(move_screen["x"], move_screen["y"])
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("移動")
+            assert float(tht_page.locator("#common-four-point-x").input_value()) == moved_x
+            assert float(tht_page.locator("#common-four-point-y").input_value()) == moved_y
+            assert json.loads(four_json.input_value()) == direct_four
+            # Full model admission must reject an invalid edit atomically.
+            edit_width = tht_page.locator("#common-four-width")
+            edit_width.fill("-1")
+            tht_page.locator("#common-four-add-route").click()
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("変更拒否")
+            assert json.loads(four_json.input_value()) == direct_four
+            edit_width.fill(str(route["width"]))
+            tht_page.locator("#common-four-add-route").click()
+            updated_four = json.loads(four_json.input_value())
+            expected_four = json.loads(json.dumps(direct_four))
+            expected_four["project"]["routes"][0]["waypoints"][0].update(x=moved_x, y=moved_y)
+            assert updated_four == expected_four, (updated_four, expected_four)
+            via_marker = four_view.locator("[data-common-four-via]")
+            expect(via_marker).to_have_count(1)
+            assert float(via_marker.get_attribute("cx")) == moved_x
+            assert float(via_marker.get_attribute("cy")) == -moved_y
+            # Exact numeric revision must still commit the precise coordinate independent of screen resolution.
+            tht_page.locator("#common-four-route").select_option(route["id"])
+            tht_page.locator("#common-four-edit-route").click()
+            point_select.select_option("0")
+            assert float(tht_page.locator("#common-four-point-x").input_value()) == moved_x
+            assert float(tht_page.locator("#common-four-point-y").input_value()) == moved_y
+            tht_page.locator("#common-four-point-x").fill("1.25")
+            tht_page.locator("#common-four-point-y").fill("4.25")
+            tht_page.locator("#common-four-move-point").click()
+            assert json.loads(four_json.input_value()) == updated_four
+            tht_page.locator("#common-four-add-route").click()
+            expected_four["project"]["routes"][0]["waypoints"][0].update(x=1.25, y=4.25)
+            updated_four = json.loads(four_json.input_value())
+            assert updated_four == expected_four, (updated_four, expected_four)
+            expect(via_marker).to_have_attribute("cx", "1.25")
+            expect(via_marker).to_have_attribute("cy", "-4.25")
+            # Removing the only layer-transition via is a draft operation; cancel restores it.
+            tht_page.locator("#common-four-route").select_option(route["id"])
+            tht_page.locator("#common-four-edit-route").click()
+            point_select.select_option("0")
+            tht_page.locator("#common-four-delete-point").click()
+            assert json.loads(four_json.input_value()) == updated_four
+            tht_page.locator("#common-four-cancel").click()
+            assert json.loads(four_json.input_value()) == updated_four
+            tht_page.locator("#common-four-click-route").uncheck()
             four_json.fill(json.dumps(original_four))
             # Playwright does not classify the fieldset itself as a disabled control.
             expect(route_controls).to_have_attribute("disabled", "")
@@ -1155,6 +1242,9 @@ def run():
             assert local_four["project"]["components"] == local_doc["project"]["components"]
             assert local_four["evidence"] == local_doc["evidence"]
             # No logical nets: the direct control cannot invent one or create copper.
+            review_page.locator("#common-four-edit-route").click()
+            expect(review_page.locator("#common-four-route-status")).to_contain_text("変更拒否")
+            assert json.loads(review_page.locator("#common-four-json").input_value()) == local_four
             expect(review_page.locator("#common-four-from option")).to_have_count(1)
             review_page.locator("#common-four-view-layer").select_option("top")
             review_page.locator("#common-four-pad-click").select_option("from")

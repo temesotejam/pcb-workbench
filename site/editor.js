@@ -1013,7 +1013,7 @@ let mixedReview=null,mixedEpoch=0,mixedPadStart=null,mixedRoutePoints=[],mixedDr
 
  // Schema 4 has its own explicit, validated working copy. Never pass it to
  // the schema 3 editor, autosave, router or manufacturing endpoints.
-let commonFour=null,commonFourText="",commonFourEpoch=0,commonFourPoints=[];
+let commonFour=null,commonFourText="",commonFourEpoch=0,commonFourPoints=[],commonFourEditId=null;
 const commonFourColors={top:"#f19a54",inner1:"#7fd58e",inner2:"#b29aef",bottom:"#72a8ef"};
 const commonFourStatus=message=>{$("common-four-status").textContent=message;};
 function commonFourRead(raw){
@@ -1071,7 +1071,7 @@ function acceptCommonFour(next){
   const raw=JSON.stringify(next.document,null,2);
   if(new TextEncoder().encode(raw).length>2000000)throw Error("整形JSONが出力上限2 MBを超過");
   commonFour=next;commonFourText=raw;$("common-four-json").value=raw;
-  commonFourPoints=[];refreshCommonFourRoutes();drawCommonFour();commonFourButtons();
+  commonFourPoints=[];commonFourEditId=null;refreshCommonFourRoutes();drawCommonFour();commonFourButtons();
   commonFourStatus("4層参考設計：部品 "+next.report.components+"、配線区間 "+next.report.segments+
     "、未配線リンク "+next.report.preview.ratlines.length+"。独立DRC未実行・発注不可。"+
     (next.document.project.zones?.length?" ゾーン未充填のためKiCad基板出力不可。":""));
@@ -1089,7 +1089,7 @@ $("common-four-copy").onclick=()=>{
   }catch(e){commonFourError(e);}
 };
 $("common-four-json").oninput=()=>{
-  commonFourEpoch++;commonFourPoints=[];drawCommonFour();commonFourButtons();
+  commonFourEpoch++;commonFourPoints=[];commonFourEditId=null;refreshCommonFourDraftControls();drawCommonFour();commonFourButtons();
   commonFourStatus("JSON編集中：検証・反映するまで最後の検証済み銅箔を表示します。");
 };
 $("common-four-apply").onclick=()=>{
@@ -1139,6 +1139,7 @@ function refreshCommonFourRoutes(){
   mixedSelect("common-four-to",rows);
   $("common-four-pad-click").value="";
   mixedSelect("common-four-route",p.routes.map(q=>[q.id,q.id+" / "+q.net+" / "+q.layer]));
+  refreshCommonFourDraftControls();
   fourRouteStatus("未確定経路なし");
 }
 function commonFourPin(id){
@@ -1147,6 +1148,36 @@ function commonFourPin(id){
   return JSON.parse(raw);
 }
 const fourSamePin=(a,b)=>a.ref===b.ref&&a.pin===b.pin;
+function refreshCommonFourDraftControls(){
+  mixedSelect("common-four-edit-point",commonFourPoints.map((p,i)=>[String(i),(i+1)+" / "+p.x+", "+p.y+(p.via?" / via → "+p.via.toLayer:"")]));
+  if(commonFourEditId===null)$("common-four-move-click").checked=false;
+  $("common-four-add-route").textContent=commonFourEditId===null?"配線を確定":"配線を更新 ("+commonFourEditId+")";
+}
+function commonFourEditPointIndex(){
+  const raw=$("common-four-edit-point").value,i=Number(raw);
+  if(!fourRouteClean()||commonFourEditId===null||raw===""||!Number.isInteger(i)||i<0||i>=commonFourPoints.length)
+    throw Error("編集中の中継点を選択してください");
+  return i;
+}
+function moveCommonFourDraftPoint(points,i,x,y,board){
+  if(!Number.isInteger(i)||i<0||i>=points.length||!Number.isFinite(x)||!Number.isFinite(y)||
+     Math.abs(x)>board.width/2||Math.abs(y)>board.height/2)throw Error("中継点は基板内に指定してください");
+  return points.map((p,j)=>j===i?{...p,x,y}:p);
+}
+function showCommonFourEditPoint(){
+  const raw=$("common-four-edit-point").value,i=Number(raw);
+  if(!fourRouteClean()||commonFourEditId===null||raw===""||!Number.isInteger(i)||!commonFourPoints[i])return;
+  const point=commonFourPoints[i];
+  $("common-four-point-x").value=String(point.x);
+  $("common-four-point-y").value=String(point.y);
+}
+$("common-four-edit-point").onchange=showCommonFourEditPoint;
+function commonFourMovePoint(x,y){
+  const i=commonFourEditPointIndex();
+  commonFourPoints=moveCommonFourDraftPoint(commonFourPoints,i,x,y,commonFour.document.project.board);
+  commonFourEpoch++;refreshCommonFourDraftControls();showCommonFourEditPoint();drawCommonFourDraft();
+  fourRouteStatus("配線 "+commonFourEditId+" / 中継点 "+(i+1)+" 移動（未確定）");
+}
 function fourPointLayer(){
   return commonFourPoints.reduce((layer,p)=>p.via?.toLayer??layer,$("common-four-start-layer").value);
 }
@@ -1181,7 +1212,7 @@ function commonFourAppendPoint(x,y,via){
       throw Error("ビア寸法または接続先が不正です");
     point.via={diameter,drill,toLayer};
   }
-  commonFourEpoch++;commonFourPoints.push(point);drawCommonFourDraft();
+  commonFourEpoch++;commonFourPoints.push(point);refreshCommonFourDraftControls();drawCommonFourDraft();
   fourRouteStatus("中継点 "+commonFourPoints.length+" 個 / 現在層 "+fourPointLayer()+"（未確定）");
 }
 function commonFourRouteAction(action){
@@ -1190,14 +1221,30 @@ function commonFourRouteAction(action){
 for(const [id,via] of [["common-four-point",false],["common-four-via",true]])
   $(id).onclick=()=>commonFourRouteAction(()=>commonFourAppendPoint($("common-four-point-x").valueAsNumber,$("common-four-point-y").valueAsNumber,via));
 function clearCommonFourDraft(){
-  commonFourEpoch++;commonFourPoints=[];drawCommonFourDraft();fourRouteStatus("未確定経路なし");
+  commonFourEpoch++;commonFourPoints=[];commonFourEditId=null;refreshCommonFourDraftControls();drawCommonFourDraft();fourRouteStatus("未確定経路なし");
 }
-$("common-four-from").onchange=clearCommonFourDraft;
-$("common-four-start-layer").onchange=clearCommonFourDraft;
+$("common-four-from").onchange=()=>{
+  if(commonFourEditId!==null){
+    const old=commonFour.document.project.routes.find(q=>q.id===commonFourEditId);
+    $("common-four-from").value=JSON.stringify({ref:old.from.ref,pin:old.from.pin});
+    fourRouteStatus("編集中の開始端子は変更できません");return;
+  }
+  clearCommonFourDraft();
+};
+$("common-four-to").onchange=()=>{
+  if(commonFourEditId===null)return;
+  const old=commonFour.document.project.routes.find(q=>q.id===commonFourEditId);
+  $("common-four-to").value=JSON.stringify({ref:old.to.ref,pin:old.to.pin});
+  fourRouteStatus("編集中の終了端子は変更できません");
+};
+$("common-four-start-layer").onchange=()=>{
+  if(commonFourEditId===null){clearCommonFourDraft();return;}
+  commonFourEpoch++;drawCommonFourDraft();fourRouteStatus("配線 "+commonFourEditId+" / 開始層変更（未確定）");
+};
 $("common-four-cancel").onclick=clearCommonFourDraft;
 $("common-four-pop").onclick=()=>{
   if(!fourRouteClean())return;
-  commonFourEpoch++;commonFourPoints.pop();drawCommonFourDraft();fourRouteStatus("中継点 "+commonFourPoints.length+" 個 / 現在層 "+fourPointLayer());
+  commonFourEpoch++;commonFourPoints.pop();refreshCommonFourDraftControls();drawCommonFourDraft();fourRouteStatus("中継点 "+commonFourPoints.length+" 個 / 現在層 "+fourPointLayer());
 };
 function commonFourChoosePad(target,side){
   if(!fourRouteClean()||!["from","to"].includes(side))throw Error("先にJSONを検証してください");
@@ -1206,6 +1253,7 @@ function commonFourChoosePad(target,side){
   const pin=JSON.parse(raw),p=commonFour.document.project;
   const net=p.nets.find(n=>n.pins.some(q=>fourSamePin(q,pin)));
   if(!net)throw Error("論理ネットのあるランドを選択してください");
+  if(commonFourEditId!==null)throw Error("編集中の端子は変更できません");
   const select=$("common-four-"+side);
   if(!Array.from(select.options).some(o=>o.value===raw))throw Error("選択できない端子です");
   if(side==="to"){
@@ -1230,9 +1278,31 @@ $("common-four-preview").onclick=event=>{
     const matrix=$("common-four-preview").getScreenCTM();
     if(!matrix)throw Error("基板座標を取得できません");
     const p=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
-    commonFourAppendPoint(Math.round(p.x*10)/10||0,Math.round(-p.y*10)/10||0,event.shiftKey);
+    const x=Math.round(p.x*10)/10||0,y=Math.round(-p.y*10)/10||0;
+    if(commonFourEditId!==null&&$("common-four-move-click").checked){
+      if(event.shiftKey)throw Error("中継点移動中はビアを追加できません");
+      commonFourMovePoint(x,y);
+    }else commonFourAppendPoint(x,y,event.shiftKey);
   });
 };
+$("common-four-edit-route").onclick=()=>commonFourRouteAction(()=>{
+  if(!fourRouteClean())throw Error("先にJSONを検証してください");
+  const route=commonFour.document.project.routes.find(q=>q.id===$("common-four-route").value);
+  if(!route)throw Error("配線を選択してください");
+  if((commonFourEditId!==null||commonFourPoints.length)&&!window.confirm("未確定経路を置換しますか？"))return;
+  commonFourEpoch++;commonFourEditId=route.id;commonFourPoints=structuredClone(route.waypoints??[]);
+  for(const side of ["from","to"])$("common-four-"+side).value=JSON.stringify({ref:route[side].ref,pin:route[side].pin});
+  $("common-four-start-layer").value=route.layer;$("common-four-width").value=route.width;
+  $("common-four-pad-click").value="";$("common-four-move-click").checked=false;
+  refreshCommonFourDraftControls();drawCommonFourDraft();fourRouteStatus("配線 "+route.id+" を編集中（確定まで元の配線を保持）");
+});
+$("common-four-move-point").onclick=()=>commonFourRouteAction(()=>commonFourMovePoint(
+  $("common-four-point-x").valueAsNumber,$("common-four-point-y").valueAsNumber));
+$("common-four-delete-point").onclick=()=>commonFourRouteAction(()=>{
+  const i=commonFourEditPointIndex();commonFourEpoch++;commonFourPoints.splice(i,1);
+  $("common-four-edit-point").value="";
+  refreshCommonFourDraftControls();drawCommonFourDraft();fourRouteStatus("配線 "+commonFourEditId+" / 中継点削除（未確定）");
+});
 $("common-four-add-route").onclick=()=>commonFourRouteAction(()=>{
   if(!fourRouteClean())throw Error("先にJSONを検証してください");
   const from=commonFourPin("common-four-from"),to=commonFourPin("common-four-to");
@@ -1240,15 +1310,25 @@ $("common-four-add-route").onclick=()=>commonFourRouteAction(()=>{
   const doc=JSON.parse(commonFourText),p=doc.project;
   const net=p.nets.find(n=>n.pins.some(q=>fourSamePin(q,from))&&n.pins.some(q=>fourSamePin(q,to)));
   if(!net)throw Error("同じ論理ネットの端子を選択してください");
-  if(p.routes.length>=256)throw Error("配線数の上限です");
-  let i=1;while(p.routes.some(q=>q.id==="T"+i))i++;
-  p.routes.push({id:"T"+i,net:net.name,from,to,layer:$("common-four-start-layer").value,width:$("common-four-width").valueAsNumber,waypoints:commonFourPoints});
+  const editId=commonFourEditId;
+  const route={net:net.name,from,to,layer:$("common-four-start-layer").value,width:$("common-four-width").valueAsNumber,waypoints:commonFourPoints};
+  if(editId!==null){
+    const i=p.routes.findIndex(q=>q.id===editId),old=p.routes[i];
+    if(!old||old.net!==net.name||!fourSamePin(old.from,from)||!fourSamePin(old.to,to))
+      throw Error("更新対象のネット・端子は変更できません");
+    p.routes[i]={...route,id:editId};
+  }else{
+    if(p.routes.length>=256)throw Error("配線数の上限です");
+    let i=1;while(p.routes.some(q=>q.id==="T"+i))i++;
+    p.routes.push({...route,id:"T"+i});
+  }
   const next=commonFourRead(JSON.stringify(doc));
-  commonFourEpoch++;acceptCommonFour(next);fourRouteStatus("配線を反映しました（独立DRC未実行）");
+  commonFourEpoch++;acceptCommonFour(next);fourRouteStatus((editId===null?"配線を反映":"配線 "+editId+" を更新")+"しました（独立DRC未実行）");
 });
 $("common-four-remove-route").onclick=()=>commonFourRouteAction(()=>{
   if(!fourRouteClean())throw Error("先にJSONを検証してください");
   const doc=JSON.parse(commonFourText),id=$("common-four-route").value;
+  if(commonFourEditId!==null)throw Error("先に未確定の配線編集を取消または確定してください");
   if(!doc.project.routes.some(q=>q.id===id))throw Error("配線を選択してください");
   doc.project.routes=doc.project.routes.filter(q=>q.id!==id);
   const next=commonFourRead(JSON.stringify(doc));
