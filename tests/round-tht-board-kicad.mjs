@@ -1152,6 +1152,50 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",pathlib.Path(".")))
       assert.deepEqual(hostedZone.zones,zonePreview.zones);
       const plottedZip=join(dir,"zoned-plots-review.zip");
       const plotted=reviewCommonZones(zonePath,plottedZip,{localEvidence:true,includeGerbers:true});
+      // Exercise the real fresh zoned plot export over the authenticated HTTP boundary.
+      const hostedPlot=JSON.parse(execFileSync("python3",["-c",`
+import base64, hashlib, io, json, pathlib, sys, threading, urllib.request, urllib.error, zipfile
+from http.server import HTTPServer
+from scripts.manufacturing_server import make_handler, COMMON_ZONE_PLOT_API
+doc = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+source = json.dumps({"document":doc,"localEvidence":True}).encode()
+password = "x"*32
+auth = "Basic " + base64.b64encode(("pcbwb:"+password).encode()).decode()
+with HTTPServer(("127.0.0.1",0),make_handler("http://unused",pathlib.Path("."))) as server:
+    origin = "http://127.0.0.1:"+str(server.server_port)
+    server.RequestHandlerClass = make_handler(origin,pathlib.Path("."),password=password)
+    worker = threading.Thread(target=server.serve_forever)
+    worker.start()
+    try:
+        url = origin+COMMON_ZONE_PLOT_API
+        headers = {"Authorization":auth}
+        with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=10) as reply:
+            info = json.load(reply)
+            assert info["gerberLayers"] == 6 and info["localEvidenceOptIn"] and not info["orderReady"]
+        headers.update({"Origin":origin,"Content-Type":"application/json"})
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url,source,headers),timeout=180) as reply:
+                assert reply.headers.get_content_type() == "application/zip"
+                assert reply.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(source).hexdigest()
+                data = reply.read()
+                assert reply.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(data).hexdigest()
+        except urllib.error.HTTPError as exc:
+            raise AssertionError(f"Zone plot HTTP {exc.code}: {exc.read(4096)!r}") from exc
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            assert len(z.namelist()) == 14
+            assert json.loads(z.read("design.json")) == doc
+            manifest = json.loads(z.read("review-manifest.json"))
+            assert manifest["localEvidence"] is True and manifest["orderReady"] is False
+            assert manifest["gerberVerified"] is True
+            for name, record in manifest["files"].items():
+                assert hashlib.sha256(z.read(name)).hexdigest() == record["sha256"]
+            print(json.dumps(manifest))
+    finally:
+        server.shutdown()
+        worker.join()
+`,zonePath],{encoding:"utf8",timeout:240000,maxBuffer:5*1024*1024}));
+      assert.deepEqual(hostedPlot.zoneParity,plotted.zoneParity);
+      assert.equal(hostedPlot.plotEvidence.gerber.layers["F.Cu"].regions,plotted.zoneParity[0].filledPolygons);
       assert.equal(plotted.gerberVerified,true);
       assert.equal(plotted.sourceModelParityVerified,false);
       assert.equal(plotted.orderReady,false);
