@@ -8,7 +8,7 @@ import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from
 import {moveFromDrag} from "./editor-geometry.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
-import {copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,createBlankMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument,applyPersistentMixedReviewTransaction,mixedRouteForest,exportPersistentMixedLogicalNetlist,importPersistentMixedLogicalNetlist,exportPersistentMixedLogicalBundle,importPersistentMixedLogicalBundle} from "./round-tht-migration.js";
+import {checkCommonZoneConnectivityCandidate,copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,createBlankMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument,applyPersistentMixedReviewTransaction,mixedRouteForest,exportPersistentMixedLogicalNetlist,importPersistentMixedLogicalNetlist,exportPersistentMixedLogicalBundle,importPersistentMixedLogicalBundle} from "./round-tht-migration.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths,jlcTrackReference} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision,referenceRouteMetrics} from "./reference-route-preview.js";
@@ -1576,7 +1576,7 @@ async function runMixedFill(){
   try{
     if(!before?.document.project.zones?.length||!base||!globalThis.crypto?.subtle)
       throw Error("ゾーン付き共通設計とHTTPSまたはlocalhostが必要です");
-    if(before.report.preview.ratlines.length)throw Error("未配線リンクを先に解消してください");
+    checkCommonZoneConnectivityCandidate(before.document.project.zones,before.report.preview.ratlines);
     const doc=before.document,localEvidence=mixedHasLocal(doc);
     if(localEvidence&&!window.confirm("独自部品資料は真正性・型番未確認です。同一オリジンの銅箔充填サービスに設計と資料を送信しますか？")){
       status.textContent="送信を取り消しました";return;
@@ -1782,7 +1782,8 @@ async function downloadMixedReview(partsReview,commonReview=false,localEvidence=
     }else if(before.document.project.zones?.length)throw Error("ゾーン付き基板は銅箔専用の参考ZIPを選択してください");
     const next=openPersistentMixedReviewDocument(base,before.document,zoned?mixedEditorOptions:commonReview?{includeSingleMountBoard:true,...(localEvidence?mixedEditorOptions:{})}:{});
     if(!zoned&&!next.report.board)throw Error(commonReview?"対応部品を先に配置してください":"登録THT部品を先に追加してください");
-    if(next.report.preview.ratlines.length)throw Error("未配線リンクを先に解消してください");
+    if(zoned)checkCommonZoneConnectivityCandidate(next.document.project.zones,next.report.preview.ratlines);
+    else if(next.report.preview.ratlines.length)throw Error("未配線リンクを先に解消してください");
     if(!commonReview&&!next.report.preview.pads.some(p=>p.drill===undefined))throw Error("対応するSMDランドが必要です");
     if(localEvidence){
       const used=new Set(next.document.project.components.map(c=>c.lcsc));

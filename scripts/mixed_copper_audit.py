@@ -16,6 +16,7 @@ from .probe_copper_plot import audit_plot_files, audit_fabrication_plot_files
 from .outline_audit import audit_outline_bounds
 from .solder_mask_audit import parse_mask_openings
 from .zone_gerber_audit import expected_regions
+from .zone_fill import parse_board, children, one, net_table
 
 LAYERS = {"top": "F.Cu", "bottom": "B.Cu"}
 GRID = Decimal("0.000001")
@@ -44,7 +45,7 @@ def point(row):
     return (Decimal(100) + mm(row["x"]), Decimal(-100) + mm(row["y"]))
 
 
-def expected_geometry(preview, *, common_mount_review=False):
+def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=frozenset()):
     if not isinstance(preview, dict) or set(preview) not in (
             {"pads", "segments", "ratlines"}, {"pads", "segments", "ratlines", "vias"}):
         raise ValueError("Invalid mixed preview")
@@ -52,7 +53,10 @@ def expected_geometry(preview, *, common_mount_review=False):
     if any(not isinstance(rows, list) or len(rows) > limit
            for rows, limit in ((pads, 16384), (segments, 33024), (vias, 32768))):
         raise ValueError("Invalid mixed copper inventory")
-    if not isinstance(preview["ratlines"], list) or preview["ratlines"]:
+    # Geometry only; the caller must independently check filled-board DRC.
+    if (not isinstance(preview["ratlines"], list) or
+            any(not isinstance(link, dict) or not isinstance(link.get("net"), str)
+                or link["net"] not in filled_zone_nets for link in preview["ratlines"])):
         raise ValueError("Unrouted mixed preview")
     tracks = {layer: Counter() for layer in LAYERS}
     flashes = {layer: Counter() for layer in LAYERS}
@@ -170,7 +174,16 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
     else:
         layers = audit_plot_files(paths)
     by_name = {p.name: p for p in paths}
-    tracks, pads, through, vias = expected_geometry(preview, common_mount_review=common_mount_review)
+    filled_zone_nets = set()
+    if filled_board is not None:
+        root = parse_board(filled_board)
+        table = net_table(root)
+        for zone in children(root, "zone"):
+            if children(zone, "filled_polygon"):
+                net = one(zone, "net")[1]
+                filled_zone_nets.add(table.get(net, net))
+    tracks, pads, through, vias = expected_geometry(
+        preview, common_mount_review=common_mount_review, filled_zone_nets=filled_zone_nets)
     result = {}
     for side, layer in LAYERS.items():
         regions = Counter() if filled_board is not None else None
