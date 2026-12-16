@@ -1109,7 +1109,20 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         assert.equal(Object.keys(plotted.files).filter(p=>p.startsWith("plots/")).length,9);
         assert.equal(readFileSync(planePath,"utf8"),planeBefore);
         assert.throws(()=>reviewCommonZones(planePath,plotZip,{fourLayer:true,localEvidence:true,includeGerbers:true}),/Refusing existing/);
-        console.log("Common four-layer inner zone plots and drills passed:",mixed?"mixed":"SMD only");
+        const innerPreview=JSON.parse(execFileSync("python3",["-m","scripts.common_zone_preview",planeZip,"--four-layer"],{encoding:"utf8"}));
+        assert.equal(innerPreview.format,"pcbwb-common-four-layer-zone-preview");
+        assert.equal(innerPreview.orderReady,false);
+        assert.equal(innerPreview.designSha256,fill.files["design.json"].sha256);
+        assert.equal(innerPreview.filledBoardSha256,fill.files["reference.kicad_pcb"].sha256);
+        assert.deepEqual(new Set(innerPreview.zones.map(z=>z.layer)),new Set(["inner1","inner2"]));
+        assert.ok(innerPreview.zones.every(z=>z.contours.length>0));
+        assert.throws(()=>execFileSync("python3",["-m","scripts.common_zone_preview",planeZip],{stdio:"pipe"}));
+        assert.throws(()=>execFileSync("python3",["-m","scripts.common_zone_preview",plotZip,"--four-layer"],{stdio:"pipe"}));
+        const delivered=execFileSync("python3",["-c",
+          "import json,sys; from pathlib import Path; from scripts.manufacturing_server import common_zone_plot_delivery; sys.stdout.buffer.write(common_zone_plot_delivery(Path(sys.argv[1]),json.load(open(sys.argv[2])),True,four_layer=True))",
+          plotZip,planePath],{maxBuffer:80*1024*1024});
+        assert.deepEqual(delivered,readFileSync(plotZip));
+        console.log("Common four-layer inner zone plots, preview and delivery passed:",mixed?"mixed":"SMD only");
       }
             // Common zone input is explicit and does not alter the ordinary export.
       const zoned=JSON.parse(original), net=zoned.project.nets[0].name;
