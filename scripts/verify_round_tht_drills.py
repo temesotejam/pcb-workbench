@@ -14,9 +14,12 @@ if __name__ == "__main__":
     if len(data) > 4 * 1024 * 1024:
         raise ValueError("Too many drill expectations")
     expected = json.loads(data)
-    if isinstance(expected, dict) and set(expected) == {"components", "vias", "holeClass"}:
+    if isinstance(expected, dict) and set(expected) in ({"components", "vias", "holeClass"},
+                                                         {"components", "vias", "holeClass", "copperLayers"}):
+        if "copperLayers" in expected and (type(expected["copperLayers"]) is not int or expected["copperLayers"] != 4):
+            raise ValueError("Explicit four-layer drill profile required")
         report = audit_classified_drills(list(root.iterdir()), expected["components"], expected["vias"],
-                                         hole_class=expected["holeClass"])
+                                         hole_class=expected["holeClass"], copper_layers=expected.get("copperLayers", 2))
     elif isinstance(expected, dict) and set(expected) == {"components", "vias"}:
         report = audit_mixed_drills(list(root.iterdir()), expected["components"], expected["vias"])
     else:

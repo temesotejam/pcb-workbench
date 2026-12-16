@@ -132,18 +132,18 @@ def audit_mixed_drills(plotted, components, vias):
     return _audit_classified_drills(plotted, components, vias, "mixed")
 
 
-def audit_classified_drills(plotted, components, vias, *, hole_class):
-    """Explicit two-layer nominal hole class, including drill-free designs.
+def audit_classified_drills(plotted, components, vias, *, hole_class, copper_layers=2):
+    """Explicit two- or four-layer nominal hole class, including drill-free designs.
 
     Require an actual combined Excellon plot even when empty. Never interpret
     a missing plot as proof of no holes. The caller must derive expectations
     from the validated design, not from the plot.
     """
-    report = _audit_classified_drills(plotted, components, vias, hole_class)
+    report = _audit_classified_drills(plotted, components, vias, hole_class, copper_layers=copper_layers)
     return {**report, "holeClass": hole_class}
 
 
-def _audit_classified_drills(plotted, components, vias, hole_class):
+def _audit_classified_drills(plotted, components, vias, hole_class, *, copper_layers=2):
     files = [p for p in plotted if p.suffix.lower() == ".drl"]
     if len(files) != 1:
         raise ValueError("Expected exactly one combined KiCad mixed drill file")
@@ -182,7 +182,7 @@ def _audit_classified_drills(plotted, components, vias, hole_class):
     path = files[0]
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 32 * 1024 * 1024:
         raise ValueError("Invalid mixed drill file")
-    actual = _parse_round_drills(path.read_text(encoding="ascii"), copper_layers=2, tool_kind=None,
+    actual = _parse_round_drills(path.read_text(encoding="ascii"), copper_layers=copper_layers, tool_kind=None,
                                  require_no_tools=hole_class == "drill-free")
     if actual != expected:
         raise ValueError("Plated mixed drill parity mismatch: missing " +

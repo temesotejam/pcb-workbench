@@ -178,6 +178,25 @@ class ClassifiedDrillAuditTest(unittest.TestCase):
             path.write_text(plot)
             return audit_classified_drills([path], components, vias, hole_class=hole_class)
 
+    def test_explicit_four_layer_classified_drill(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "board.drl"
+            original = MixedDrillAuditTest.plot
+            four = original.replace("MixedPlating,1,2", "MixedPlating,1,4")
+            path.write_text(four)
+            result = audit_classified_drills([path], [self.component], [self.via],
+                                             hole_class="mixed", copper_layers=4)
+            self.assertEqual((result["platedComponentHoles"], result["platedViaHoles"]), (1, 1))
+            self.assertFalse(result["orderReady"])
+            with self.assertRaisesRegex(ValueError, "file function"):
+                audit_classified_drills([path], [self.component], [self.via], hole_class="mixed")
+            for bad in (original, four.replace("Y-102.0", "Y-102.001"),
+                        four.replace("ComponentDrill", "ViaDrill")):
+                path.write_text(bad)
+                with self.assertRaises(ValueError):
+                    audit_classified_drills([path], [self.component], [self.via],
+                                            hole_class="mixed", copper_layers=4)
+
     def test_all_explicit_classes(self):
         for plot, components, vias, kind in (
                 (self.empty, [], [], "drill-free"),

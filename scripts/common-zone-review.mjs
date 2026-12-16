@@ -75,7 +75,6 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
   if(options.includeGerbers!==undefined&&typeof options.includeGerbers!=="boolean")throw Error("Invalid zone plot option");
   if(options.fourLayer!==undefined&&typeof options.fourLayer!=="boolean")throw Error("Invalid four-layer zone option");
   const fourLayer=options.fourLayer===true;
-  if(fourLayer&&options.includeGerbers===true)throw Error("Four-layer Gerber audit not yet supported");
   const output=resolve(outputPath);
   try{lstatSync(output);throw Error("Refusing existing zone review output");}catch(e){if(e.code!=="ENOENT")throw e;}
   const catalogBytes=readFileSync(join(root,"library/catalog.json"));
@@ -107,23 +106,23 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
     if(options.includeGerbers===true){
       const before=Object.fromEntries(paths.filter(p=>p!=="DO_NOT_ORDER.txt").map(p=>[p,sha(bounded(join(dir,p)))]));
       const plot=join(dir,"plots");mkdirSync(plot);
-      run("kicad-cli",["pcb","export","gerbers","--layers","F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask",
+      run("kicad-cli",["pcb","export","gerbers","--layers",fourLayer?"F.Cu,In1.Cu,In2.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask":"F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask",
         "-o",plot+"/","reference.kicad_pcb"]);
       run("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute",
         "--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"]);
       const expected=commonDrillExpectations(report);
-      const drill=JSON.parse(run("python3",[join(root,"scripts/verify_round_tht_drills.py"),plot],{input:JSON.stringify(expected)}));
+      const drill=JSON.parse(run("python3",[join(root,"scripts/verify_round_tht_drills.py"),plot],{input:JSON.stringify(fourLayer?{...expected,copperLayers:4}:expected)}));
       checkCommonDrillAudit(drill,expected);
       const gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot,boardPath],{
-        env:pythonEnv,input:JSON.stringify({board:document.project.board,preview:report.preview,
-          verifyPaste:true,verifyMask:true,commonMountReview:true})}));
-      checkCommonGerberAudit(gerber,report.preview);
-      for(const layer of ["F.Cu","B.Cu"]){
+        env:pythonEnv,input:JSON.stringify({board:{width:document.project.board.width,height:document.project.board.height},preview:report.preview,
+          verifyPaste:true,verifyMask:true,commonMountReview:true,...(fourLayer?{fourLayer:true}:{})})}));
+      checkCommonGerberAudit(gerber,report.preview,{fourLayer});
+      for(const layer of (fourLayer?["F.Cu","In1.Cu","In2.Cu","B.Cu"]:["F.Cu","B.Cu"])){
         const expectedRegions=parity.filter(z=>z.layer===layer).reduce((n,z)=>n+z.filledPolygons,0);
         if(gerber.layers[layer].regions!==expectedRegions)throw Error("Common zone region count mismatch: "+layer);
       }
       const drillWithHash={...drill,sha256:sha(bounded(join(plot,drill.file)))};
-      const hashes=commonReviewPlotInventory(drillWithHash,gerber,readdirSync(plot));
+      const hashes=commonReviewPlotInventory(drillWithHash,gerber,readdirSync(plot),{fourLayer});
       for(const [p,h] of Object.entries({...before,...hashes}))
         if(sha(bounded(join(dir,p)))!==h)throw Error("Audited zone plot evidence changed: "+p);
       paths.push(...Object.keys(hashes));
@@ -162,6 +161,6 @@ with zipfile.ZipFile("review.zip") as z:
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
   const [input,output,...extra]=process.argv.slice(2);
   if(!input||!output||new Set(extra).size!==extra.length||extra.some(v=>!["--local-evidence","--gerbers","--four-layer"].includes(v)))
-    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--gerbers|--four-layer]");
+    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--gerbers] [--four-layer]");
   console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.includes("--local-evidence"),includeGerbers:extra.includes("--gerbers"),fourLayer:extra.includes("--four-layer")}),null,2));
 }

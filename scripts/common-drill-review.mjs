@@ -29,7 +29,11 @@ export function checkCommonDrillAudit(drill,expected){
      drill.file!=="reference.drl")throw Error("Common drill audit mismatch");
 }
 // Bind the independent auditor's geometry summary to this validated model.
-export function checkCommonGerberAudit(result,preview){
+export function checkCommonGerberAudit(result,preview,{fourLayer=false}={}){
+  if(typeof fourLayer!=="boolean")throw Error("Invalid common Gerber layer option");
+  const layers=fourLayer?["F.Cu","In1.Cu","In2.Cu","B.Cu"]:["F.Cu","B.Cu"];
+  if(Object.keys(result?.layers??{}).sort().join(",")!==layers.slice().sort().join(","))
+    throw Error("Unexpected common copper layer inventory");
   const tht=preview.pads.filter(p=>p.drill!==undefined).length,smd=preview.pads.length-tht;
   const mountClass=tht?(smd?"mixed":"tht-only"):"smd-only",vias=preview.vias?.length??0;
   if(!smd&&!tht||result?.mountClass!==mountClass||result.orderReady!==false||
@@ -43,6 +47,12 @@ export function checkCommonGerberAudit(result,preview){
        copper.tracks!==preview.segments.filter(s=>s.layer===side).length||
        opening?.smdPadOpenings!==expectedSmd||opening.platedPadOpenings!==tht||opening.viaOpenings!==0||
        opening.side!==sideTag||opening.viaPolicy!=="tented"||opening.maskQualified!==false||opening.orderReady!==false)
+      throw Error("Common Gerber audit mismatch: "+layer);
+  }
+  if(fourLayer)for(const [layer,side] of [["In1.Cu","inner1"],["In2.Cu","inner2"]]){
+    const copper=result.layers[layer];
+    if(copper?.smdPadFlashes!==0||copper.platedPadFlashes!==tht||copper.viaFlashes!==vias||
+       copper.tracks!==preview.segments.filter(s=>s.layer===side).length)
       throw Error("Common Gerber audit mismatch: "+layer);
   }
 }
@@ -68,11 +78,13 @@ export function checkCommonReviewDrc(report){
   }
 }
 // Only the seven independently audited plot files may enter the review archive.
-export function commonReviewPlotInventory(drill,gerber,entries){
+export function commonReviewPlotInventory(drill,gerber,entries,{fourLayer=false}={}){
+  if(typeof fourLayer!=="boolean")throw Error("Invalid common plot layer option");
+  const count=fourLayer?9:7;
   const plots=[drill,gerber?.outlineIdentity,gerber?.frontPasteGeometry,
     ...Object.values(gerber?.layers??{}),...Object.values(gerber?.maskGeometry??{})];
   const names=plots.map(p=>p?.file);
-  if(plots.length!==7||new Set(names).size!==7||
+  if(plots.length!==count||new Set(names).size!==count||
      plots.some(p=>typeof p?.file!=="string"||!/^reference[A-Za-z0-9_.-]*$/.test(p.file)||
        typeof p.sha256!=="string"||!/^[0-9a-f]{64}$/.test(p.sha256))||
      !Array.isArray(entries)||names.some(n=>!entries.includes(n))||

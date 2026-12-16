@@ -1062,7 +1062,6 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         const invalid=structuredClone(plane);mutate(invalid);
         assert.throws(()=>commonFourLayerZoneInput(catalog,invalid,{localEvidence:true}));
       }
-      assert.throws(()=>reviewCommonZones("unused","unused.zip",{fourLayer:true,includeGerbers:true}),/not yet supported/);
       assert.equal(JSON.stringify(state.document),original);
       if(!process.argv.includes("--geometry-only")){
         const boardPath=join(dir,"common-four-layer.kicad_pcb");
@@ -1086,7 +1085,31 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         assert.ok(fill.zoneParity.every(z=>z.filledPolygons>0&&z.polygonAreaMm2>0));
         assert.equal(readFileSync(planePath,"utf8"),planeBefore);
         assert.throws(()=>reviewCommonZones(planePath,planeZip,{fourLayer:true,localEvidence:true}),/Refusing existing/);
-        console.log("Common four-layer inner zones DRC passed:",mixed?"mixed":"SMD only");
+        const plotZip=join(dir,"four-layer-zone-plots.zip");
+        const plotted=reviewCommonZones(planePath,plotZip,{fourLayer:true,localEvidence:true,includeGerbers:true});
+        assert.equal(plotted.format,fill.format);
+        assert.equal(plotted.scope,"filled-board-plot-review-only");
+        assert.equal(plotted.gerberVerified,true);
+        assert.equal(plotted.orderReady,false);
+        assert.equal(plotted.sourceModelParityVerified,false);
+        assert.equal(plotted.assemblyVerified,false);
+        assert.equal(plotted.drc.unconnected,0);
+        const audit=plotted.plotEvidence.gerber;
+        assert.deepEqual(Object.keys(audit.layers).sort(),["B.Cu","F.Cu","In1.Cu","In2.Cu"]);
+        assert.equal(audit.layers["In1.Cu"].tracks,1);
+        assert.equal(audit.layers["In2.Cu"].tracks,0);
+        for(const layer of ["In1.Cu","In2.Cu"]){
+          assert.equal(audit.layers[layer].viaFlashes,2);
+          assert.equal(audit.layers[layer].smdPadFlashes,0);
+          assert.equal(audit.layers[layer].platedPadFlashes,innerReport.expectedDrills.length);
+          assert.ok(audit.layers[layer].regions>0);
+        }
+        assert.equal(plotted.plotEvidence.drill.platedViaHoles,2);
+        assert.equal(plotted.plotEvidence.drill.platedComponentHoles,innerReport.expectedDrills.length);
+        assert.equal(Object.keys(plotted.files).filter(p=>p.startsWith("plots/")).length,9);
+        assert.equal(readFileSync(planePath,"utf8"),planeBefore);
+        assert.throws(()=>reviewCommonZones(planePath,plotZip,{fourLayer:true,localEvidence:true,includeGerbers:true}),/Refusing existing/);
+        console.log("Common four-layer inner zone plots and drills passed:",mixed?"mixed":"SMD only");
       }
             // Common zone input is explicit and does not alter the ordinary export.
       const zoned=JSON.parse(original), net=zoned.project.nets[0].name;
