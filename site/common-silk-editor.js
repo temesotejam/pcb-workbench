@@ -101,6 +101,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   $("load").onchange=async()=>{
     const file=$("load").files[0],request=++epoch;$("load").value="";
     if(!file)return;
+    status("JSON読込中…（以前の設計を保持）");
     try{if(file.size>2000000)throw Error("入力上限2 MB");const raw=await file.text();
       if(request===epoch)open(JSON.parse(raw));
     }catch(e){if(request===epoch)status("読込拒否（以前の設計を保持）："+e.message);}
