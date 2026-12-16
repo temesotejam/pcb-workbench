@@ -936,6 +936,8 @@ def run():
                 for fixture in local_fixtures:
                     source_two = json.loads(fixture.read_text(encoding="utf8"))
                     page.locator("#mixed-load").set_input_files(fixture)
+                    expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 0")
+                    assert save_mixed() == source_two
                     page.locator("#common-four-copy").click()
                     source = json.loads(four_json.input_value())
                     assert source["project"]["schemaVersion"] == 4
