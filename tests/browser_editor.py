@@ -289,6 +289,18 @@ def run():
             tht_page.locator("#common-four-via").click()
             expect(four_view.locator("[data-common-four-draft]")).to_have_count(1)
             expect(tht_page.locator("#common-four-route-status")).to_contain_text("inner2")
+            # Click a model coordinate through the actual SVG screen transform; then undo.
+            tht_page.locator("#common-four-click-route").check()
+            four_view.scroll_into_view_if_needed()
+            screen_point = four_view.evaluate("""svg => {
+                const p = new DOMPoint(2, -3).matrixTransform(svg.getScreenCTM());
+                return {x: p.x, y: p.y};
+            }""")
+            tht_page.mouse.click(screen_point["x"], screen_point["y"])
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("中継点 2 個")
+            tht_page.locator("#common-four-pop").click()
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("中継点 1 個")
+            tht_page.locator("#common-four-click-route").uncheck()
             # Same-layer via is rejected and does not append a second point.
             tht_page.locator("#common-four-via").click()
             expect(tht_page.locator("#common-four-route-status")).to_contain_text("変更拒否")
@@ -1122,6 +1134,11 @@ def run():
             assert local_four["project"]["schemaVersion"] == 4
             assert local_four["project"]["components"] == local_doc["project"]["components"]
             assert local_four["evidence"] == local_doc["evidence"]
+            # No logical nets: the direct control cannot invent one or create copper.
+            expect(review_page.locator("#common-four-from option")).to_have_count(1)
+            review_page.locator("#common-four-add-route").click()
+            expect(review_page.locator("#common-four-route-status")).to_contain_text("変更拒否")
+            assert json.loads(review_page.locator("#common-four-json").input_value()) == local_four
             local_four["project"]["name"] = "Reloaded common four fixture"
             review_page.locator("#common-four-load").set_input_files({
                 "name": "four-local.json", "mimeType": "application/json",
