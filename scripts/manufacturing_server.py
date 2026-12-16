@@ -29,6 +29,11 @@ COMMON_ZONE_PLOT_FILENAME = "PCBWB-COMMON-ZONED-DO-NOT-ORDER.zip"
 COMMON_ZONE_PLOT_INFO = b'{"service":"pcbwb-common-zone-plots-v1","orderReady":false,"copperLayers":2,"gerberLayers":6,"localEvidenceOptIn":true,"assemblyVerified":false,"manifestFiles":13}'
 COMMON_ZONE_API = "/api/common-zone-preview"
 COMMON_ZONE_INFO = b'{"service":"pcbwb-common-zone-preview-v1","orderReady":false,"copperLayers":2,"previewOnly":true,"localEvidenceOptIn":true}'
+COMMON_FOUR_ZONE_API = "/api/common-four-layer-zone-preview"
+COMMON_FOUR_ZONE_INFO = b'{"service":"pcbwb-common-four-layer-zone-preview-v1","orderReady":false,"copperLayers":4,"previewOnly":true,"localEvidenceOptIn":true}'
+COMMON_FOUR_ZONE_PLOT_API = "/api/common-four-layer-zone-plots"
+COMMON_FOUR_ZONE_PLOT_INFO = b'{"service":"pcbwb-common-four-layer-zone-plots-v1","orderReady":false,"copperLayers":4,"gerberLayers":8,"localEvidenceOptIn":true,"assemblyVerified":false,"manifestFiles":15}'
+COMMON_FOUR_ZONE_PLOT_FILENAME = "PCBWB-COMMON-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip"
 COMMON_LOCAL_API = "/api/common-local-evidence-review"
 COMMON_LOCAL_FILENAME = "PCBWB-LOCAL-EVIDENCE-REVIEW-DO-NOT-ORDER.zip"
 COMMON_LOCAL_INFO = b'{"service":"pcbwb-common-local-evidence-review-v1","orderReady":false,"independentDrc":true,"gerberLayers":6,"partsReview":true,"assemblyVerified":false,"sourceAuthenticityVerified":false,"partIdentityVerified":false,"manifestFiles":14}'
@@ -1837,7 +1842,7 @@ def common_local_review_fabrication(source):
     return common_review_fabrication(source, local_evidence=True)
 
 
-def common_zone_request(source):
+def common_zone_request(source, *, four_layer=False):
     """Validate the explicit request envelope shared by both zone operations."""
     try:
         request = json.loads(source)
@@ -1846,7 +1851,17 @@ def common_zone_request(source):
             raise ValueError()
         document = request["document"]
         document_bytes = json.dumps(document, ensure_ascii=False, allow_nan=False).encode("utf8")
-        mixed_review_input(document_bytes)
+        if four_layer:
+            if (not isinstance(document, dict) or set(document) != {"format", "version", "project", "evidence"}
+                    or document["format"] != "pcbwb-persistent-mixed-review"
+                    or type(document["version"]) is not int or document["version"] != 1
+                    or not isinstance(document["project"], dict)
+                    or type(document["project"].get("schemaVersion")) is not int
+                    or document["project"]["schemaVersion"] != 4
+                    or not isinstance(document["evidence"], list)):
+                raise ValueError()
+        else:
+            mixed_review_input(document_bytes)
         zones = document["project"].get("zones")
         if not isinstance(zones, list) or not 1 <= len(zones) <= 16:
             raise ValueError()
@@ -1855,13 +1870,17 @@ def common_zone_request(source):
     return request, document, document_bytes, zones
 
 
-def common_zone_plot_delivery(output, document, local_evidence):
+def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=False):
     """Check bounded fresh plot archive and exact design binding before delivery.
 
     The CLI independently audits plot geometry; this boundary checks inventory,
     integrity and review scope, not a second independent geometry calculation.
     """
     try:
+        if type(four_layer) is not bool or document["project"]["schemaVersion"] != (4 if four_layer else 3):
+            raise ValueError()
+        plot_count = 9 if four_layer else 7
+        format_name = "pcbwb-common-four-layer-zone-fill-review" if four_layer else "pcbwb-common-zone-fill-review"
         if output.is_symlink() or not output.is_file() or not 0 < output.stat().st_size <= MAX_RESULT:
             raise ValueError()
         body = output.read_bytes()
@@ -1870,7 +1889,7 @@ def common_zone_plot_delivery(output, document, local_evidence):
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
             entries = archive.infolist()
             names = {e.filename for e in entries}
-            if (len(entries) != 14 or len(names) != 14
+            if (len(entries) != plot_count + 7 or len(names) != plot_count + 7
                     or not fixed | {"review-manifest.json"} <= names
                     or any(e.is_dir() or not 0 < e.file_size <= MAX_RESULT for e in entries)
                     or sum(e.file_size for e in entries) > MAX_RESULT):
@@ -1878,14 +1897,14 @@ def common_zone_plot_delivery(output, document, local_evidence):
             manifest = json.loads(archive.read("review-manifest.json"))
             files = manifest["files"]
             plots = set(files) - fixed
-            if (manifest["format"] != "pcbwb-common-zone-fill-review"
+            if (manifest["format"] != format_name
                     or type(manifest["version"]) is not int or manifest["version"] != 1
                     or manifest["scope"] != "filled-board-plot-review-only"
                     or manifest["localEvidence"] is not local_evidence
                     or manifest["gerberVerified"] is not True
                     or any(manifest[k] is not False for k in
                            ("sourceModelParityVerified", "partIdentityVerified", "assemblyVerified", "orderReady"))
-                    or not isinstance(files, dict) or not fixed <= set(files) or len(plots) != 7
+                    or not isinstance(files, dict) or not fixed <= set(files) or len(plots) != plot_count
                     or any(not re.fullmatch(r"plots/reference[A-Za-z0-9_.-]*", n) for n in plots)
                     or names != set(files) | {"review-manifest.json"}):
                 raise ValueError()
@@ -1906,6 +1925,8 @@ def common_zone_plot_delivery(output, document, local_evidence):
             raise ValueError()
         parity = manifest["zoneParity"]
         layers = {"top": "F.Cu", "bottom": "B.Cu"}
+        if four_layer:
+            layers.update({"inner1": "In1.Cu", "inner2": "In2.Cu"})
         if (not isinstance(parity, list)
                 or sorted((z["id"], z["net"], z["layer"]) for z in parity)
                 != sorted((z["id"], z["net"], layers[z["layer"]]) for z in document["project"]["zones"])
@@ -1916,7 +1937,7 @@ def common_zone_plot_delivery(output, document, local_evidence):
         if (evidence["filledBoardSha256"] != files["reference.kicad_pcb"]["sha256"]
                 or drill["orderReady"] is not False or drill["platingQualified"] is not False
                 or gerber["orderReady"] is not False or gerber["outlineGeometryVerified"] is not True
-                or set(gerber["layers"]) != {"F.Cu", "B.Cu"}
+                or set(gerber["layers"]) != set(layers.values())
                 or set(gerber["maskGeometry"]) != {"F.Mask", "B.Mask"}):
             raise ValueError()
         for layer, row in gerber["layers"].items():
@@ -1926,7 +1947,7 @@ def common_zone_plot_delivery(output, document, local_evidence):
         audits = [drill, gerber["outlineIdentity"], gerber["frontPasteGeometry"],
                   *gerber["layers"].values(), *gerber["maskGeometry"].values()]
         identities = ["plots/" + a["file"] for a in audits]
-        if (len(set(identities)) != 7 or set(identities) != plots
+        if (len(set(identities)) != plot_count or set(identities) != plots
                 or any(a["sha256"] != files[n]["sha256"] for a, n in zip(audits, identities))):
             raise ValueError()
         return body
@@ -1935,8 +1956,8 @@ def common_zone_plot_delivery(output, document, local_evidence):
         raise Rejected("Invalid common zone plot ZIP or snapshot binding") from exc
 
 
-def common_zone_plots(source):
-    request, document, document_bytes, _ = common_zone_request(source)
+def common_zone_plots(source, *, four_layer=False):
+    request, document, document_bytes, _ = common_zone_request(source, four_layer=four_layer)
     with tempfile.TemporaryDirectory(prefix="pcbwb-common-zone-plots-") as directory:
         work = Path(directory)
         snapshot, archive = work / "source.json", work / "review.zip"
@@ -1945,16 +1966,18 @@ def common_zone_plots(source):
         env["QT_QPA_PLATFORM"] = "offscreen"
         command = ["node", str(ROOT / "scripts/common-zone-review.mjs"), str(snapshot),
                    str(archive), "--gerbers"]
+        if four_layer:
+            command.append("--four-layer")
         if request["localEvidence"]:
             command.append("--local-evidence")
         if run_stage(command, work, env):
             raise Rejected("Common zone fill, DRC or plot audit rejected")
-        return common_zone_plot_delivery(archive, document, request["localEvidence"])
+        return common_zone_plot_delivery(archive, document, request["localEvidence"], four_layer=four_layer)
 
 
-def common_zone_preview(source):
+def common_zone_preview(source, *, four_layer=False):
     """Fresh isolated fill and audited contours, bound to an exact request."""
-    request, document, document_bytes, zones = common_zone_request(source)
+    request, document, document_bytes, zones = common_zone_request(source, four_layer=four_layer)
     with tempfile.TemporaryDirectory(prefix="pcbwb-common-zone-preview-") as directory:
         work = Path(directory)
         snapshot, archive, output = work / "source.json", work / "review.zip", work / "preview.json"
@@ -1962,13 +1985,15 @@ def common_zone_preview(source):
         env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
         env["QT_QPA_PLATFORM"] = "offscreen"
         command = ["node", str(ROOT / "scripts/common-zone-review.mjs"), str(snapshot), str(archive)]
+        if four_layer:
+            command.append("--four-layer")
         if request["localEvidence"]:
             command.append("--local-evidence")
         if run_stage(command, work, env):
             raise Rejected("Common zone conversion, fill or independent DRC rejected")
         with output.open("wb") as stream:
-            if run_stage([sys.executable, "-m", "scripts.common_zone_preview", str(archive)],
-                         ROOT, env, stdout=stream):
+            if run_stage([sys.executable, "-m", "scripts.common_zone_preview", str(archive)]
+                         + (["--four-layer"] if four_layer else []), ROOT, env, stdout=stream):
                 raise Rejected("Common zone preview audit rejected")
         if not 0 < output.stat().st_size <= MAX_REPORT:
             raise Rejected("Common zone preview exceeds size limit")
@@ -1983,7 +2008,7 @@ def common_zone_preview(source):
                         raise ValueError()
                     payload[name] = bundle.read(entry)
             manifest = json.loads(payload["review-manifest.json"])
-            if (not isinstance(preview, dict) or preview.get("format") != "pcbwb-common-zone-preview"
+            if (not isinstance(preview, dict) or preview.get("format") != ("pcbwb-common-four-layer-zone-preview" if four_layer else "pcbwb-common-zone-preview")
                     or type(preview.get("version")) is not int or preview["version"] != 1
                     or preview.get("orderReady") is not False
                     or manifest.get("localEvidence") is not request["localEvidence"]
@@ -2005,6 +2030,14 @@ def common_zone_preview(source):
             return result
         except (ValueError, TypeError, KeyError, AttributeError, zipfile.BadZipFile, RecursionError) as exc:
             raise Rejected("Common zone preview snapshot binding failed") from exc
+
+
+def common_four_zone_preview(source):
+    return common_zone_preview(source, four_layer=True)
+
+
+def common_four_zone_plots(source):
+    return common_zone_plots(source, four_layer=True)
 
 
 def hosted_password(origin, port, password):
@@ -2033,7 +2066,9 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  mixed_runner=mixed_review_fabrication, mixed_parts_runner=mixed_parts_review_fabrication,
                  mixed_route_runner=mixed_review_route, common_runner=common_review_fabrication,
                  common_local_runner=common_local_review_fabrication, common_zone_runner=common_zone_preview,
-                 common_zone_plot_runner=common_zone_plots):
+                 common_zone_plot_runner=common_zone_plots,
+                 common_four_zone_runner=common_four_zone_preview,
+                 common_four_zone_plot_runner=common_four_zone_plots):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -2089,6 +2124,10 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return
             if self.path == API:
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
+            if self.path == COMMON_FOUR_ZONE_API:
+                return self.reply(200, COMMON_FOUR_ZONE_INFO)
+            if self.path == COMMON_FOUR_ZONE_PLOT_API:
+                return self.reply(200, COMMON_FOUR_ZONE_PLOT_INFO)
             if self.path == COMMON_ZONE_PLOT_API:
                 return self.reply(200, COMMON_ZONE_PLOT_INFO)
             if self.path == COMMON_ZONE_API:
@@ -2144,6 +2183,10 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return
             if self.path == API:
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
+            if self.path == COMMON_FOUR_ZONE_API:
+                return self.reply(200, COMMON_FOUR_ZONE_INFO)
+            if self.path == COMMON_FOUR_ZONE_PLOT_API:
+                return self.reply(200, COMMON_FOUR_ZONE_PLOT_INFO)
             if self.path == COMMON_ZONE_PLOT_API:
                 return self.reply(200, COMMON_ZONE_PLOT_INFO)
             if self.path == COMMON_ZONE_API:
@@ -2197,7 +2240,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
+            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_FOUR_ZONE_PLOT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -2216,17 +2259,19 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
+                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
                 return self.error_json(422, str(exc))
             except (OSError, ValueError, KeyError, TypeError):
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
-            if self.path in (COMMON_ZONE_API, MIXED_ROUTE_API, REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
+            if self.path in (COMMON_ZONE_API, COMMON_FOUR_ZONE_API, MIXED_ROUTE_API, REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
                 return self.reply(200, result)
             if self.path == COMMON_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_FILENAME)
+            if self.path == COMMON_FOUR_ZONE_PLOT_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_FOUR_ZONE_PLOT_FILENAME)
             if self.path == COMMON_ZONE_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_ZONE_PLOT_FILENAME)
             if self.path == COMMON_LOCAL_API:

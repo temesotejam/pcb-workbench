@@ -1,4 +1,4 @@
-"""Read bounded display contours from a common two-layer fill-review ZIP.
+"""Read bounded display contours from a common two- or four-layer fill-review ZIP.
 
 This is a read-only review view, not independent manufacturing qualification.
 """
@@ -17,7 +17,10 @@ FLAGS = ("gerberVerified", "sourceModelParityVerified", "partIdentityVerified",
          "assemblyVerified", "orderReady")
 
 
-def make_preview(path):
+def make_preview(path, *, four_layer=False):
+    if type(four_layer) is not bool:
+        raise ValueError("Explicit preview layer option required")
+    format_name = "pcbwb-common-four-layer-zone-fill-review" if four_layer else "pcbwb-common-zone-fill-review"
     path = Path(path)
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 80*1024*1024:
         raise ValueError("Invalid common fill archive")
@@ -32,7 +35,7 @@ def make_preview(path):
                 raise ValueError("Common fill evidence size invalid")
             data[entry.filename] = archive.read(entry)
     manifest = json.loads(data["review-manifest.json"])
-    if (manifest.get("format") != "pcbwb-common-zone-fill-review"
+    if (manifest.get("format") != format_name
             or manifest.get("version") != 1 or manifest.get("scope") != "filled-board-review-only"
             or any(manifest.get(k) is not False for k in FLAGS)
             or set(manifest.get("files", {})) != FILES):
@@ -42,8 +45,11 @@ def make_preview(path):
             raise ValueError("Common fill evidence hash mismatch: " + name)
     model = json.loads(data["design.json"])["project"]
     specs = model["zones"]
-    if model.get("schemaVersion") != 3 or any(z.get("layer") not in ("top", "bottom") for z in specs):
-        raise ValueError("Expected common two-layer zones")
+    allowed = ("top", "inner1", "inner2", "bottom") if four_layer else ("top", "bottom")
+    if (model.get("schemaVersion") != (4 if four_layer else 3)
+            or not isinstance(specs, list) or not 1 <= len(specs) <= 16
+            or any(z.get("layer") not in allowed for z in specs)):
+        raise ValueError("Expected common zones for selected copper layer profile")
     check_drc(json.loads(data["drc.json"]))
     board = data["reference.kicad_pcb"].decode("utf8")
     parity = audit_filled_zones(board, specs, native_four_layer=True)
@@ -62,7 +68,7 @@ def make_preview(path):
             contours.append([[round(x-100, 6), round(100-y, 6)] for x,y in ps])
         zones.append({"id": row["id"], "net": row["net"], "layer": LAYERS[row["layer"]],
                       "contours": contours})
-    result = {"format": "pcbwb-common-zone-preview", "version": 1,
+    result = {"format": "pcbwb-common-four-layer-zone-preview" if four_layer else "pcbwb-common-zone-preview", "version": 1,
               "designSha256": sha(data["design.json"]),
               "filledBoardSha256": sha(data["reference.kicad_pcb"]),
               "manifestSha256": sha(data["review-manifest.json"]),
@@ -73,6 +79,6 @@ def make_preview(path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Usage: python3 -m scripts.common_zone_preview FILL_REVIEW.zip")
-    print(json.dumps(make_preview(sys.argv[1]), separators=(",", ":"), allow_nan=False))
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--four-layer"):
+        sys.exit("Usage: python3 -m scripts.common_zone_preview FILL_REVIEW.zip [--four-layer]")
+    print(json.dumps(make_preview(sys.argv[1], four_layer=len(sys.argv) == 3), separators=(",", ":"), allow_nan=False))

@@ -78,3 +78,24 @@ class CommonZonePreviewTest(unittest.TestCase):
         self.write()
         with self.assertRaisesRegex(ValueError, "inventory"):
             make_preview(self.path)
+
+    def test_four_layer_explicit_profile_and_inner_contours(self):
+        self.spec["layer"] = "inner1"
+        second = dict(self.spec, id="Z2", layer="inner2")
+        first_board = self.data["reference.kicad_pcb"].replace(b"B.Cu", b"In1.Cu")
+        zone = first_board[first_board.index(b"(zone"): -1]
+        self.data["reference.kicad_pcb"] = first_board[:-1] + zone.replace(b"In1.Cu", b"In2.Cu").replace(b"Z1", b"Z2") + b")"
+        self.data["design.json"] = json.dumps({"project": {"schemaVersion": 4, "zones": [self.spec, second]}}).encode()
+        self.manifest["format"] = "pcbwb-common-four-layer-zone-fill-review"
+        self.manifest["zoneParity"] = audit_filled_zones(self.data["reference.kicad_pcb"].decode(), [self.spec, second], native_four_layer=True)
+        self.write()
+        result = make_preview(self.path, four_layer=True)
+        self.assertEqual(result["format"], "pcbwb-common-four-layer-zone-preview")
+        self.assertEqual({z["layer"] for z in result["zones"]}, {"inner1", "inner2"})
+        self.assertTrue(all(z["contours"] == [[[0,0],[1,0],[1,-1],[0,-1]]] for z in result["zones"]))
+        with self.assertRaises(ValueError):
+            make_preview(self.path)
+        self.manifest["format"] = "pcbwb-common-zone-fill-review"
+        self.write()
+        with self.assertRaises(ValueError):
+            make_preview(self.path, four_layer=True)

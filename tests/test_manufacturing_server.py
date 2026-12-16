@@ -74,13 +74,25 @@ class ManufacturingServerTests(unittest.TestCase):
                     detached_zone_preview(source)
                 state[key]=0
 
+    def test_common_four_zone_plot_delivery_and_http(self):
+        self._common_zone_plot_delivery_and_http(True)
+
     def test_common_zone_plot_delivery_and_http(self):
+        self._common_zone_plot_delivery_and_http(False)
+
+    def _common_zone_plot_delivery_and_http(self, four):
         from unittest.mock import patch
         from scripts.manufacturing_server import (common_zone_plots, common_zone_plot_delivery,
-            COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME)
-        zone = {"id":"Z1","net":"GND","layer":"top"}
+            COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME,
+            COMMON_FOUR_ZONE_PLOT_API, COMMON_FOUR_ZONE_PLOT_FILENAME, common_four_zone_plots)
+        from functools import partial
+        common_zone_plot_delivery = partial(common_zone_plot_delivery, four_layer=four)
+        if four:
+            common_zone_plots = common_four_zone_plots
+            COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME = COMMON_FOUR_ZONE_PLOT_API, COMMON_FOUR_ZONE_PLOT_FILENAME
+        zone = {"id":"Z1","net":"GND","layer":"inner1" if four else "top"}
         doc = {"format":"pcbwb-persistent-mixed-review","version":1,
-               "project":{"schemaVersion":3,"zones":[zone]},"evidence":[]}
+               "project":{"schemaVersion":4 if four else 3,"zones":[zone]},"evidence":[]}
         digest = lambda value: hashlib.sha256(value).hexdigest()
         payload = {"design.json":json.dumps(doc).encode(), "bare.kicad_pcb":b"bare",
                    "reference.kicad_pcb":b"filled", "reference.kicad_dru":b"rules",
@@ -93,16 +105,19 @@ class ManufacturingServerTests(unittest.TestCase):
             return dict(file=name,sha256=digest(data),**extra)
         drill = audit(".drl",orderReady=False,platingQualified=False)
         gerber = {"orderReady":False,"outlineGeometryVerified":True,
-                  "layers":{"F.Cu":audit("-F_Cu.gbr",regions=1),
+                  "layers":{"F.Cu":audit("-F_Cu.gbr",regions=0 if four else 1),
                             "B.Cu":audit("-B_Cu.gbr",regions=0)},
                   "maskGeometry":{"F.Mask":audit("-F_Mask.gbr"),"B.Mask":audit("-B_Mask.gbr")},
                   "frontPasteGeometry":audit("-F_Paste.gbr"),"outlineIdentity":audit("-Edge_Cuts.gbr")}
-        manifest = {"format":"pcbwb-common-zone-fill-review","version":1,
+        if four:
+            gerber["layers"].update({"In1.Cu":audit("-In1_Cu.gbr",regions=1),
+                                      "In2.Cu":audit("-In2_Cu.gbr",regions=0)})
+        manifest = {"format":"pcbwb-common-four-layer-zone-fill-review" if four else "pcbwb-common-zone-fill-review","version":1,
                     "scope":"filled-board-plot-review-only","localEvidence":False,
                     "gerberVerified":True,"sourceModelParityVerified":False,
                     "partIdentityVerified":False,"assemblyVerified":False,"orderReady":False,
                     "drc":{"errors":0,"unconnected":0},
-                    "zoneParity":[dict(zone,layer="F.Cu",filledPolygons=1)],
+                    "zoneParity":[dict(zone,layer="In1.Cu" if four else "F.Cu",filledPolygons=1)],
                     "files":{n:{"bytes":len(v),"sha256":digest(v)} for n,v in payload.items()},
                     "plotEvidence":{"drill":drill,"gerber":gerber,
                                     "filledBoardSha256":digest(payload["reference.kicad_pcb"])}}
@@ -129,7 +144,7 @@ class ManufacturingServerTests(unittest.TestCase):
                 source = json.dumps({"document":doc,"localEvidence":local}).encode()
                 bundle = packed(dict(manifest,localEvidence=local))
                 def run(command,cwd,env):
-                    self.assertEqual(command[4:],["--gerbers"]+(["--local-evidence"] if local else []))
+                    self.assertEqual(command[4:],["--gerbers"]+(["--four-layer"] if four else [])+(["--local-evidence"] if local else []))
                     self.assertEqual(json.loads(Path(command[2]).read_bytes()),doc)
                     self.assertNotIn("PCBWB_HOSTED_PASSWORD",env)
                     Path(command[3]).write_bytes(bundle)
@@ -148,7 +163,8 @@ class ManufacturingServerTests(unittest.TestCase):
             with HTTPServer(("127.0.0.1",0),make_handler("http://unused",directory)) as server:
                 origin = "http://127.0.0.1:"+str(server.server_port)
                 server.RequestHandlerClass = make_handler(origin,directory,password="x"*32,
-                    common_zone_plot_runner=lambda _: output.read_bytes())
+                    common_zone_plot_runner=lambda _: output.read_bytes(),
+                    common_four_zone_plot_runner=lambda _: output.read_bytes())
                 thread = threading.Thread(target=server.serve_forever,daemon=True)
                 thread.start()
                 try:
@@ -158,7 +174,7 @@ class ManufacturingServerTests(unittest.TestCase):
                     self.assertEqual(error.exception.code,401)
                     headers = {"Authorization":auth}
                     with urlopen(Request(url,headers=headers)) as response:
-                        self.assertEqual(json.load(response)["service"],"pcbwb-common-zone-plots-v1")
+                        self.assertEqual(json.load(response)["service"],"pcbwb-common-four-layer-zone-plots-v1" if four else "pcbwb-common-zone-plots-v1")
                     with urlopen(Request(url,headers=headers,method="HEAD")) as response:
                         self.assertEqual(response.read(),b"")
                     headers["Content-Type"]="application/json"
@@ -176,19 +192,27 @@ class ManufacturingServerTests(unittest.TestCase):
                     server.shutdown()
                     thread.join()
 
+    def test_common_four_zone_preview_stages_and_snapshot(self):
+        self._common_zone_preview_stages_and_snapshot(True)
+
     def test_common_zone_preview_stages_and_snapshot(self):
+        self._common_zone_preview_stages_and_snapshot(False)
+
+    def _common_zone_preview_stages_and_snapshot(self, four):
         from unittest.mock import patch
-        from scripts.manufacturing_server import common_zone_preview
-        zone = {"id":"Z1","net":"GND","layer":"top"}
+        from scripts.manufacturing_server import common_zone_preview, common_four_zone_preview
+        if four:
+            common_zone_preview = common_four_zone_preview
+        zone = {"id":"Z1","net":"GND","layer":"inner2" if four else "top"}
         doc = {"format":"pcbwb-persistent-mixed-review","version":1,
-               "project":{"schemaVersion":3,"zones":[zone]},"evidence":[]}
+               "project":{"schemaVersion":4 if four else 3,"zones":[zone]},"evidence":[]}
         for local in (False, True):
             request = {"document":doc,"localEvidence":local}
             source = json.dumps(request).encode()
             payload = {"design.json":json.dumps(doc).encode(),
                        "reference.kicad_pcb":b"filled",
                        "review-manifest.json":json.dumps({"localEvidence":local}).encode()}
-            preview = {"format":"pcbwb-common-zone-preview","version":1,"orderReady":False,
+            preview = {"format":"pcbwb-common-four-layer-zone-preview" if four else "pcbwb-common-zone-preview","version":1,"orderReady":False,
                        "zones":[dict(zone,contours=[[[0,0],[1,0],[1,1]]])],
                        **{k:hashlib.sha256(payload[n]).hexdigest() for k,n in
                           (("designSha256","design.json"),("filledBoardSha256","reference.kicad_pcb"),
@@ -199,7 +223,7 @@ class ManufacturingServerTests(unittest.TestCase):
                 if command[0]=="node":
                     self.assertTrue(command[1].endswith("/scripts/common-zone-review.mjs"))
                     self.assertEqual(json.loads(Path(command[2]).read_bytes()),doc)
-                    self.assertEqual(command[4:],["--local-evidence"] if local else [])
+                    self.assertEqual(command[4:],(["--four-layer"] if four else [])+(["--local-evidence"] if local else []))
                     if state["stage1"]:
                         return 1
                     with zipfile.ZipFile(command[3],"w") as z:
@@ -207,6 +231,7 @@ class ManufacturingServerTests(unittest.TestCase):
                             z.writestr(n,data)
                 else:
                     self.assertEqual(command[1:3],["-m","scripts.common_zone_preview"])
+                    self.assertEqual(command[4:], ["--four-layer"] if four else [])
                     if state["stage2"]:
                         return 1
                     stdout.write(json.dumps(state["response"]).encode())
@@ -216,7 +241,8 @@ class ManufacturingServerTests(unittest.TestCase):
                     dict(preview,requestSha256=hashlib.sha256(source).hexdigest(),localEvidence=local))
                 self.assertEqual(stage.call_count,2)
                 for bad in ([],{},dict(request,localEvidence=1),dict(request,extra=True),
-                            dict(request,document=dict(doc,project={"schemaVersion":3,"zones":[]}))):
+                            dict(request,document=dict(doc,project=dict(doc["project"],schemaVersion=3 if four else 4))),
+                            dict(request,document=dict(doc,project={"schemaVersion":4 if four else 3,"zones":[]}))):
                     stage.reset_mock()
                     with self.assertRaises(Rejected):
                         common_zone_preview(json.dumps(bad).encode())
@@ -237,8 +263,16 @@ class ManufacturingServerTests(unittest.TestCase):
                 with self.assertRaises(Rejected):
                     common_zone_preview(source)
 
+    def test_common_four_zone_preview_http_dispatch(self):
+        self._common_zone_preview_http_dispatch(True)
+
     def test_common_zone_preview_http_dispatch(self):
-        from scripts.manufacturing_server import COMMON_ZONE_API
+        self._common_zone_preview_http_dispatch(False)
+
+    def _common_zone_preview_http_dispatch(self, four):
+        from scripts.manufacturing_server import COMMON_ZONE_API, COMMON_FOUR_ZONE_API
+        if four:
+            COMMON_ZONE_API = COMMON_FOUR_ZONE_API
         calls = []
         password = "x"*32
         auth = "Basic " + base64.b64encode(("pcbwb:"+password).encode()).decode()
@@ -250,7 +284,7 @@ class ManufacturingServerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with HTTPServer(("127.0.0.1",0),make_handler("http://unused",directory)) as server:
                 origin="http://127.0.0.1:"+str(server.server_port)
-                server.RequestHandlerClass=make_handler(origin,directory,password=password,common_zone_runner=runner)
+                server.RequestHandlerClass=make_handler(origin,directory,password=password,common_zone_runner=runner,common_four_zone_runner=runner)
                 thread=threading.Thread(target=server.serve_forever,daemon=True)
                 thread.start()
                 try:
@@ -261,7 +295,7 @@ class ManufacturingServerTests(unittest.TestCase):
                     headers={"Authorization":auth}
                     with urlopen(Request(url,headers=headers)) as response:
                         info=json.load(response)
-                        self.assertEqual(info["service"],"pcbwb-common-zone-preview-v1")
+                        self.assertEqual(info["service"],"pcbwb-common-four-layer-zone-preview-v1" if four else "pcbwb-common-zone-preview-v1")
                         self.assertFalse(info["orderReady"])
                         self.assertTrue(info["previewOnly"])
                     with urlopen(Request(url,headers=headers,method="HEAD")) as response:
