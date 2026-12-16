@@ -1017,7 +1017,7 @@ let mixedReview=null,mixedEpoch=0,mixedPadStart=null,mixedRoutePoints=[],mixedDr
 let commonFour=null,commonFourText="",commonFourEpoch=0,commonFourPoints=[],commonFourEditId=null;
 let commonFourFillRows=[],commonFourFillRequest=0,commonFourFillBusy=false;
 let commonFourPlotBusy=false,commonFourPlotRequest=0;
-let commonFourAutoBusy=false,commonFourAutoRequest=0,commonFourAuto=null;
+let commonFourAutoBusy=false,commonFourAutoRequest=0,commonFourAuto=null,commonFourAutoController=null;
 const commonFourColors={top:"#f19a54",inner1:"#7fd58e",inner2:"#b29aef",bottom:"#72a8ef"};
 const commonFourStatus=message=>{$("common-four-status").textContent=message;};
 function commonFourRead(raw){
@@ -1286,6 +1286,7 @@ $("common-four-plots").onclick=downloadCommonFourPlots;
 // Detached candidate only. No mutation or DRC claim until explicit adoption.
 function clearCommonFourAuto(message=""){
   commonFourAutoRequest++;commonFourAuto=null;
+  commonFourAutoController?.abort();
   $("common-four-auto-status").textContent=message;
 }
 async function runCommonFourAuto(){
@@ -1293,7 +1294,10 @@ async function runCommonFourAuto(){
   const before=commonFour,raw=commonFourText,base=baseCatalog,epoch=commonFourEpoch,token=++commonFourAutoRequest;
   const current=()=>token===commonFourAutoRequest&&before===commonFour&&raw===commonFourText&&
     base===baseCatalog&&epoch===commonFourEpoch&&$("common-four-json").value===raw;
-  const status=$("common-four-auto-status");
+  const status=$("common-four-auto-status"),controller=new AbortController();
+  commonFourAutoController=controller;
+  // Bound the browser wait even if a proxy stalls; the server owns its separate job limit.
+  const deadline=setTimeout(()=>controller.abort(),210000);
   commonFourAutoBusy=true;commonFourButtons();
   try{
     if(!current()||!before?.report.preview.ratlines.length||!base||!globalThis.crypto?.subtle)
@@ -1308,7 +1312,7 @@ async function runCommonFourAuto(){
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
     if(!current())return;
     const endpoint=new URL("/api/common-four-layer-route",location.origin),
-      opts={cache:"no-store",redirect:"error",credentials:"same-origin"};
+      opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
     status.textContent="4層自動配線サービス確認中…";
     const info=await readMixedFillJson(await fetch(endpoint,opts),8192,current);
     if(!current())return;
@@ -1331,8 +1335,8 @@ async function runCommonFourAuto(){
     commonFourAuto={next,copper,current};
     drawCommonFour();
     status.textContent=added.length+" 件の追加配線候補（破線・未採用・独立DRC未実行・発注不可）";
-  }catch(e){if(current()){commonFourAuto=null;drawCommonFour();status.textContent="自動配線不可: "+e.message;}}
-  finally{commonFourAutoBusy=false;commonFourButtons();}
+  }catch(e){if(current()){commonFourAuto=null;drawCommonFour();status.textContent="自動配線不可: "+(controller.signal.aborted?"応答時間の上限を超過しました":e.message);}}
+  finally{clearTimeout(deadline);commonFourAutoController=null;commonFourAutoBusy=false;commonFourButtons();}
 }
 $("common-four-auto-run").onclick=runCommonFourAuto;
 $("common-four-auto-clear").onclick=()=>{clearCommonFourAuto("候補を破棄しました");drawCommonFour();commonFourButtons();};
