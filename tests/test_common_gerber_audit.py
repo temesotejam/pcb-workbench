@@ -63,6 +63,19 @@ class CommonGerberAuditTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Common mount review requires"):
                 audit_mixed_copper(self.preview(self.smd), [], common_mount_review=True, **options)
 
+    def test_zone_connectivity_geometry_scope(self):
+        preview = self.preview(self.smd, self.tht)
+        pending = dict(preview, ratlines=[{"net": "GND"}])
+        with self.assertRaisesRegex(ValueError, "Unrouted mixed preview"):
+            expected_geometry(pending, common_mount_review=True)
+        self.assertEqual(
+            expected_geometry(pending, common_mount_review=True, filled_zone_nets={"GND"}),
+            expected_geometry(preview, common_mount_review=True))
+        for ratlines in ([{"net": "VCC"}], [{"net": "GND"}, {"net": "VCC"}], [{}], [None]):
+            with self.assertRaisesRegex(ValueError, "Unrouted mixed preview"):
+                expected_geometry(dict(preview, ratlines=ratlines),
+                                  common_mount_review=True, filled_zone_nets={"GND"})
+
     def test_full_inventory_cannot_omit_empty_paste(self):
         with self.assertRaisesRegex(ValueError, "Incomplete fabrication Gerber layer set"):
             audit_mixed_copper(self.preview(self.tht), [],
