@@ -1071,12 +1071,25 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         const unrouted=structuredClone(four.document);unrouted.project.routes=[];
         const unroutedBefore=JSON.stringify(unrouted);
         const routed=routeCommonFourLayerDocument(catalog,unrouted,AutoroutingPipelineSolver,opts);
+        const hostSource=JSON.stringify({document:unrouted,localEvidence:true});
+        const host=JSON.parse(execFileSync("python3",["-c",
+          "import sys; from scripts.manufacturing_server import common_four_layer_route; sys.stdout.buffer.write(common_four_layer_route(sys.stdin.buffer.read()))"],
+          {input:hostSource,encoding:"utf8",timeout:200000,maxBuffer:4*1024*1024}));
+        assert.equal(host.format,"pcbwb-common-four-layer-route-candidate");
+        assert.equal(host.sourceSha256,createHash("sha256").update(hostSource).digest("hex"));
+        assert.equal(host.localEvidence,true);
+        assert.equal(host.independentDrc,false);
+        assert.equal(host.orderReady,false);
+        assert.equal(host.addedRoutes,host.candidate.project.routes.length);
+        assert.deepEqual({...host.candidate,project:{...host.candidate.project,routes:[]}},unrouted);
+        const hostedReport=openCommonFourLayerReviewDocument(catalog,host.candidate,opts).report;
+        assert.equal(hostedReport.preview.ratlines.length,0);
         const routedReport=openCommonFourLayerReviewDocument(catalog,routed,opts).report;
         assert.equal(routedReport.preview.ratlines.length,0);
         assert.equal(routedReport.orderReady,false);
         assert.equal(JSON.stringify(unrouted),unroutedBefore);
         const autoBoardPath=join(dir,"auto-four-layer.kicad_pcb"),autoDrcPath=join(dir,"auto-four-layer-drc.json");
-        writeFileSync(autoBoardPath,routedReport.board);
+        writeFileSync(autoBoardPath,hostedReport.board);
         writeFileSync(join(dir,"auto-four-layer.kicad_dru"),referenceReviewRules);
         execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o",autoDrcPath,autoBoardPath],{encoding:"utf8",timeout:120000});
         const autoDrc=checkCommonReviewDrc(JSON.parse(readFileSync(autoDrcPath,"utf8")));

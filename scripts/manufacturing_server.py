@@ -38,6 +38,8 @@ COMMON_LOCAL_API = "/api/common-local-evidence-review"
 COMMON_LOCAL_FILENAME = "PCBWB-LOCAL-EVIDENCE-REVIEW-DO-NOT-ORDER.zip"
 COMMON_LOCAL_INFO = b'{"service":"pcbwb-common-local-evidence-review-v1","orderReady":false,"independentDrc":true,"gerberLayers":6,"partsReview":true,"assemblyVerified":false,"sourceAuthenticityVerified":false,"partIdentityVerified":false,"manifestFiles":14}'
 COMMON_INFO = b'{"service":"pcbwb-common-review-fabrication-v1","orderReady":false,"independentDrc":true,"gerberLayers":6,"partsReview":true,"assemblyVerified":false,"manifestFiles":14}'
+COMMON_FOUR_ROUTE_API = "/api/common-four-layer-route"
+COMMON_FOUR_ROUTE_INFO = b'{"service":"pcbwb-common-four-layer-route-v1","orderReady":false,"independentDrc":false,"copperLayers":4,"candidateOnly":true,"localEvidenceOptIn":true}'
 MIXED_ROUTE_API = "/api/mixed-review-route"
 MIXED_ROUTE_INFO = b'{"service":"pcbwb-mixed-review-route-v1","orderReady":false,"independentDrc":false,"copperLayers":2,"candidateOnly":true}'
 MIXED_PARTS_API = "/api/mixed-review-parts"
@@ -1449,7 +1451,7 @@ def detached_zoned_bundle(source, combined, catalog, pads, assembly):
     return output.getvalue()
 
 
-def mixed_review_input(source):
+def mixed_review_input(source, *, four_layer=False):
     """Accept the persistent mixed document, never a client-selected path."""
     try:
         doc = json.loads(source)
@@ -1458,7 +1460,7 @@ def mixed_review_input(source):
                 or type(doc["version"]) is not int or doc["version"] != 1
                 or not isinstance(doc["project"], dict)
                 or type(doc["project"].get("schemaVersion")) is not int
-                or doc["project"]["schemaVersion"] != 3
+                or doc["project"]["schemaVersion"] != (4 if four_layer else 3)
                 or not isinstance(doc["evidence"], list)):
             raise ValueError()
         return doc
@@ -1608,10 +1610,10 @@ def mixed_review_bundle(output, source, *, parts_review=False):
     return result.getvalue()
 
 
-def mixed_route_candidate(source, candidate):
+def mixed_route_candidate(source, candidate, *, four_layer=False):
     """Check that a trusted solver returned an append-only candidate, not a new design."""
-    original = mixed_review_input(source)
-    result = mixed_review_input(candidate)
+    original = mixed_review_input(source, four_layer=four_layer)
+    result = mixed_review_input(candidate, four_layer=four_layer)
     old, new = original["project"], result["project"]
     before, after = old.get("routes"), new.get("routes")
     nets = old.get("nets")
@@ -1672,6 +1674,45 @@ def mixed_route_candidate(source, candidate):
         "candidate": result, "addedRoutes": len(after) - len(before),
         "independentDrc": False, "orderReady": False,
     }
+
+
+def common_four_layer_route(source):
+    """Isolated append-only draft routing; no independent DRC or approval."""
+    try:
+        request = json.loads(source)
+        if (not isinstance(request, dict) or set(request) != {"document", "localEvidence"}
+                or type(request["localEvidence"]) is not bool):
+            raise ValueError()
+        snapshot_bytes = json.dumps(request["document"], ensure_ascii=False,
+                                    allow_nan=False, separators=(",", ":")).encode("utf8")
+        doc = mixed_review_input(snapshot_bytes, four_layer=True)
+        board = doc["project"].get("board")
+        if (not isinstance(board, dict) or type(board.get("copperLayerCount")) is not int
+                or board["copperLayerCount"] != 4 or not 0 < len(snapshot_bytes) <= MAX_INPUT):
+            raise ValueError()
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise Rejected("Common four-layer document and explicit localEvidence boolean required")
+    with tempfile.TemporaryDirectory(prefix="pcbwb-common-four-route-") as directory:
+        work = Path(directory)
+        snapshot, result_path = work / "source.json", work / "candidate.json"
+        snapshot.write_bytes(snapshot_bytes)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+        command = ["bun", "run", str(ROOT / "scripts/workspace-common-four-layer-route.mjs"), str(snapshot)]
+        if request["localEvidence"]:
+            command.append("--local-evidence")
+        with result_path.open("wb") as output:
+            if run_stage(command, ROOT, env, stdout=output):
+                raise Rejected("Common four-layer routing failed (unsupported geometry or no complete candidate)")
+        if not 0 < result_path.stat().st_size <= MAX_INPUT:
+            raise Rejected("Common four-layer route candidate outside size limit")
+        report = mixed_route_candidate(snapshot_bytes, result_path.read_bytes(), four_layer=True)
+        report.update(format="pcbwb-common-four-layer-route-candidate",
+                      sourceSha256=hashlib.sha256(source).hexdigest(),
+                      localEvidence=request["localEvidence"])
+        data = json.dumps(report, allow_nan=False, separators=(",", ":")).encode()
+        if len(data) > MAX_REPORT:
+            raise Rejected("Common four-layer route report outside size limit")
+        return data
 
 
 def mixed_review_route(source):
@@ -2068,7 +2109,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  common_local_runner=common_local_review_fabrication, common_zone_runner=common_zone_preview,
                  common_zone_plot_runner=common_zone_plots,
                  common_four_zone_runner=common_four_zone_preview,
-                 common_four_zone_plot_runner=common_four_zone_plots):
+                 common_four_zone_plot_runner=common_four_zone_plots,
+                 common_four_route_runner=common_four_layer_route):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -2138,6 +2180,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, COMMON_LOCAL_INFO)
             if self.path == MIXED_API:
                 return self.reply(200, MIXED_INFO)
+            if self.path == COMMON_FOUR_ROUTE_API:
+                return self.reply(200, COMMON_FOUR_ROUTE_INFO)
             if self.path == MIXED_ROUTE_API:
                 return self.reply(200, MIXED_ROUTE_INFO)
             if self.path == MIXED_PARTS_API:
@@ -2197,6 +2241,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, COMMON_LOCAL_INFO)
             if self.path == MIXED_API:
                 return self.reply(200, MIXED_INFO)
+            if self.path == COMMON_FOUR_ROUTE_API:
+                return self.reply(200, COMMON_FOUR_ROUTE_INFO)
             if self.path == MIXED_ROUTE_API:
                 return self.reply(200, MIXED_ROUTE_INFO)
             if self.path == MIXED_PARTS_API:
@@ -2240,7 +2286,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_FOUR_ZONE_PLOT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
+            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_FOUR_ZONE_PLOT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -2259,14 +2305,14 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
+                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, COMMON_FOUR_ROUTE_API: common_four_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
                 return self.error_json(422, str(exc))
             except (OSError, ValueError, KeyError, TypeError):
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
-            if self.path in (COMMON_ZONE_API, COMMON_FOUR_ZONE_API, MIXED_ROUTE_API, REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
+            if self.path in (COMMON_ZONE_API, COMMON_FOUR_ZONE_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
                 return self.reply(200, result)
             if self.path == COMMON_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_FILENAME)
