@@ -305,6 +305,33 @@ def run():
             auto_adopt = tht_page.locator("#common-four-auto-adopt")
             auto_clear = tht_page.locator("#common-four-auto-clear")
             auto_status = tht_page.locator("#common-four-auto-status")
+            # Browser cancellation must abort a stalled fetch, not merely hide a future response.
+            tht_page.evaluate("""() => {
+                const original=window.fetch;
+                window.__restoreFourFetch=()=>{window.fetch=original;};
+                window.fetch=(url,opts)=>{
+                    if (!String(url).endsWith("/api/common-four-layer-route")) return original(url,opts);
+                    window.__fourPending=true;
+                    return new Promise((resolve,reject)=>{
+                        const signal=opts?.signal;
+                        if(!signal){reject(new Error("missing abort signal"));return;}
+                        if(signal.aborted){reject(new DOMException("Aborted","AbortError"));return;}
+                        signal.addEventListener("abort",()=>{
+                            window.__fourAborted=true;
+                            reject(new DOMException("Aborted","AbortError"));
+                        },{once:true});
+                    });
+                };
+            }""")
+            auto_run.click()
+            tht_page.wait_for_function("window.__fourPending === true")
+            auto_clear.click()
+            tht_page.wait_for_function("window.__fourAborted === true")
+            expect(auto_run).to_be_enabled()
+            expect(auto_adopt).to_be_disabled()
+            expect(auto_status).to_contain_text("候補を破棄しました")
+            assert json.loads(four_json.input_value()) == auto_source
+            tht_page.evaluate("window.__restoreFourFetch()")
             auto_state["bad"] = True
             auto_run.click()
             expect(auto_status).to_contain_text("自動配線不可")
