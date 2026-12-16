@@ -847,6 +847,7 @@ test("common four-layer upgrade preserves source and enables explicit inner copp
 
 
 import {routeCommonFourLayerDocument} from "../scripts/common-four-layer-route-plan.js";
+import {inspectCommonFourLayerRouteCandidate} from "../site/native-route-candidate.js";
 test("common four-layer autorouting preserves existing copper, evidence and source for both mounting families",()=>{
   class UnexpectedSolver { constructor(){throw Error("expected audited fast path");} }
   for(const code of ["C65189","C158012"]){
@@ -870,6 +871,20 @@ test("common four-layer autorouting preserves existing copper, evidence and sour
     assert.deepEqual(candidate.project.nets,four.document.project.nets);
     assert.equal(reopened.report.orderReady,false);
     assert.equal(reopened.report.independentDrcExecuted,false);
+    assert.deepEqual(inspectCommonFourLayerRouteCandidate(realCatalog,four.document,candidate).document,candidate);
+    const candidateBefore=JSON.stringify(candidate);
+    for(const mutate of [
+      d=>d.project.name+=" changed",
+      d=>d.project.components[0].schematic.x+=1,
+      d=>d.project.routes[0].width=.3,
+      d=>d.project.routes[1].width=.3,
+      d=>d.project.routes.pop(),
+      d=>d.project.routes.reverse()
+    ]){
+      const bad=clone(candidate);mutate(bad);
+      assert.throws(()=>inspectCommonFourLayerRouteCandidate(realCatalog,four.document,bad));
+    }
+    assert.equal(JSON.stringify(candidate),candidateBefore);
     assert.throws(()=>routeCommonFourLayerDocument(realCatalog,candidate,UnexpectedSolver),/missing terminal connections/);
     assert.throws(()=>routeCommonFourLayerDocument(realCatalog,state.document,UnexpectedSolver));
     assert.equal(JSON.stringify(four.document),before);
