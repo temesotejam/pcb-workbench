@@ -857,6 +857,23 @@ def run():
                 fill_status = page.locator("#mixed-fill-status")
                 connectivity = page.locator("#mixed-connectivity-status")
                 ratlines = page.locator("#mixed-preview [data-mixed-ratline]")
+                def expect_ratline_display(hidden):
+                    # A horizontal or vertical SVG line has a zero-size bounding
+                    # box on one axis, even with a visible stroke. Playwright's
+                    # generic visibility assertion cannot distinguish that from
+                    # display:none. Require every actual line to have the expected
+                    # display state, and never accept an empty collection.
+                    expect(page.locator("#mixed-preview")).to_be_visible()
+                    page.wait_for_function("""hidden => {
+                        const lines = [...document.querySelectorAll('#mixed-preview [data-mixed-ratline]')];
+                        return lines.length > 0 && lines.every(e => {
+                            const s = getComputedStyle(e);
+                            return hidden ? e.getAttribute('display') === 'none' && s.display === 'none'
+                                : !e.hasAttribute('display') && s.display !== 'none'
+                                  && s.visibility === 'visible' && s.stroke !== 'none'
+                                  && parseFloat(s.strokeWidth) > 0 && e.getTotalLength() > 0;
+                        });
+                    }""", arg=hidden, timeout=5000)
                 fill_run.locator("xpath=ancestor::details[1]").evaluate("(el)=>el.open=true")
                 for fixture in zoned_fixtures:
                     dependent = json.loads(fixture.read_text(encoding="utf8"))
@@ -866,18 +883,19 @@ def run():
                             name="zone-dependent.json", mimeType="application/json",
                             buffer=json.dumps(value).encode()))
                         expect(connectivity).to_contain_text("充填後の接続は未検証")
-                        expect(ratlines.first).to_be_visible()
+                        expect_ratline_display(False)
+                        assert save_mixed() == value
                     load_zone_case(dependent)
                     fill_run.click()
                     expect(fill_status).to_contain_text("充填不可", timeout=390000)
-                    expect(ratlines.first).to_be_visible()
+                    expect_ratline_display(False)
                     expect(connectivity).to_contain_text("充填後の接続は未検証")
                     dependent["project"]["zones"][0]["bounds"] = dict(
                         xMin=-18, xMax=18, yMin=-13, yMax=13)
                     load_zone_case(dependent)
                     fill_run.click()
                     expect(connectivity).to_contain_text("未接続 0", timeout=390000)
-                    expect(ratlines.first).to_be_hidden()
+                    expect_ratline_display(True)
                     assert ratlines.count() > 0
                     assert save_mixed() == dependent
                     with page.expect_download(timeout=390000) as event:
@@ -894,7 +912,7 @@ def run():
                         dependent["project"]["board"]["width"] = 42
                     else:
                         page.locator("#mixed-fill-clear").click()
-                    expect(ratlines.first).to_be_visible()
+                    expect_ratline_display(False)
                     expect(connectivity).to_contain_text("充填後の接続は未検証")
                     expect(page.locator("#mixed-preview [data-mixed-filled-zone]")).to_have_count(0)
                     assert save_mixed() == dependent
