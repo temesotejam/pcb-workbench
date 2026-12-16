@@ -12,13 +12,14 @@ from pathlib import Path
 import sys
 
 from .inner_copper_audit import edge, parse_inner
-from .probe_copper_plot import audit_plot_files, audit_fabrication_plot_files
+from .probe_copper_plot import audit_plot_files, audit_fabrication_plot_files, audit_four_layer_review_plots
 from .outline_audit import audit_outline_bounds
 from .solder_mask_audit import parse_mask_openings
 from .zone_gerber_audit import expected_regions
 from .zone_fill import parse_board, children, one, net_table
 
 LAYERS = {"top": "F.Cu", "bottom": "B.Cu"}
+FOUR_LAYERS = {"top": "F.Cu", "inner1": "In1.Cu", "inner2": "In2.Cu", "bottom": "B.Cu"}
 GRID = Decimal("0.000001")
 _NO_BOARD = object()
 
@@ -45,7 +46,10 @@ def point(row):
     return (Decimal(100) + mm(row["x"]), Decimal(-100) + mm(row["y"]))
 
 
-def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=frozenset()):
+def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=frozenset(), four_layer=False):
+    if type(four_layer) is not bool:
+        raise ValueError("Invalid four-layer option")
+    layer_map = FOUR_LAYERS if four_layer else LAYERS
     if not isinstance(preview, dict) or set(preview) not in (
             {"pads", "segments", "ratlines"}, {"pads", "segments", "ratlines", "vias"}):
         raise ValueError("Invalid mixed preview")
@@ -58,8 +62,8 @@ def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=fr
             any(not isinstance(link, dict) or not isinstance(link.get("net"), str)
                 or link["net"] not in filled_zone_nets for link in preview["ratlines"])):
         raise ValueError("Unrouted mixed preview")
-    tracks = {layer: Counter() for layer in LAYERS}
-    flashes = {layer: Counter() for layer in LAYERS}
+    tracks = {layer: Counter() for layer in layer_map}
+    flashes = {layer: Counter() for layer in layer_map}
     through = Counter()
     via_flashes = Counter()
     identities = set()
@@ -105,7 +109,7 @@ def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=fr
         centers.add(center)
         via_flashes[(center, positive(v["diameter"]))] += 1
     for s in segments:
-        if not isinstance(s, dict) or set(s) != {"from", "to", "layer", "width"} or s["layer"] not in LAYERS:
+        if not isinstance(s, dict) or set(s) != {"from", "to", "layer", "width"} or s["layer"] not in layer_map:
             raise ValueError("Invalid mixed segment")
         if any(not isinstance(s[k], dict) or set(s[k]) != {"x", "y"} for k in ("from", "to")):
             raise ValueError("Invalid mixed segment endpoint")
@@ -152,7 +156,10 @@ def audit_mixed_mask(pads, through, gerber, *, side):
 
 
 def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, verify_mask=False,
-                       common_mount_review=False, filled_board=None):
+                       common_mount_review=False, filled_board=None, four_layer=False):
+    if type(four_layer) is not bool or (four_layer and (common_mount_review is not True or filled_board is None)):
+        raise ValueError("Explicit common four-layer filled review required")
+    layer_map = FOUR_LAYERS if four_layer else LAYERS
     if filled_board is not None and (common_mount_review is not True or not isinstance(filled_board, str)):
         raise ValueError("Explicit common filled board review required")
     if type(common_mount_review) is not bool or (common_mount_review and
@@ -168,9 +175,10 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
         profile = ["F.Cu", "B.Cu", "Edge.Cuts", "F.Paste"]
         if verify_mask:
             profile += ["F.Mask", "B.Mask"]
-        inventory = audit_fabrication_plot_files(paths, profile)
-        layers = {"top": inventory["F.Cu"], "bottom": inventory["B.Cu"],
-                  "outline": inventory["Edge.Cuts"], "topPaste": inventory["F.Paste"]}
+        inventory = (audit_four_layer_review_plots(paths, front_paste=True, solder_mask=True)
+                     if four_layer else audit_fabrication_plot_files(paths, profile))
+        layers = {side: inventory[layer] for side, layer in layer_map.items()}
+        layers.update({"outline": inventory["Edge.Cuts"], "topPaste": inventory["F.Paste"]})
     else:
         layers = audit_plot_files(paths)
     by_name = {p.name: p for p in paths}
@@ -183,9 +191,10 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
                 net = one(zone, "net")[1]
                 filled_zone_nets.add(table.get(net, net))
     tracks, pads, through, vias = expected_geometry(
-        preview, common_mount_review=common_mount_review, filled_zone_nets=filled_zone_nets)
+        preview, common_mount_review=common_mount_review, filled_zone_nets=filled_zone_nets,
+        four_layer=four_layer)
     result = {}
-    for side, layer in LAYERS.items():
+    for side, layer in layer_map.items():
         regions = Counter() if filled_board is not None else None
         actual_tracks, actual_flashes = parse_inner(
             by_name[layers[side]["file"]].read_text(encoding="ascii"), allow_rect=True, regions=regions)
@@ -247,7 +256,8 @@ if __name__ == "__main__":
     # silently downgrade to an identity-only check.
     if isinstance(request, dict) and set(request) in ({"board", "preview"}, {"board", "preview", "verifyPaste"},
                                                              {"board", "preview", "verifyPaste", "verifyMask"},
-                                                             {"board", "preview", "verifyPaste", "verifyMask", "commonMountReview"}):
+                                                             {"board", "preview", "verifyPaste", "verifyMask", "commonMountReview"},
+                                                             {"board", "preview", "verifyPaste", "verifyMask", "commonMountReview", "fourLayer"}):
         if not isinstance(request["board"], dict):
             raise ValueError("Missing mixed board dimensions")
         if "verifyPaste" in request and request["verifyPaste"] is not True:
@@ -256,10 +266,13 @@ if __name__ == "__main__":
             raise ValueError("Explicit mixed mask request must be true")
         if "commonMountReview" in request and request["commonMountReview"] is not True:
             raise ValueError("Explicit common mount review must be true")
+        if "fourLayer" in request and request["fourLayer"] is not True:
+            raise ValueError("Explicit four-layer review must be true")
         report = audit_mixed_copper(request["preview"], paths, board=request["board"],
                                     verify_paste=request.get("verifyPaste", False),
                                     verify_mask=request.get("verifyMask", False),
-                                    common_mount_review=request.get("commonMountReview", False), filled_board=filled_board)
+                                    common_mount_review=request.get("commonMountReview", False), filled_board=filled_board,
+                                    four_layer=request.get("fourLayer", False))
     else:
         if filled_board is not None:
             raise ValueError("Explicit common model envelope required for zone audit")
