@@ -1112,6 +1112,44 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         const bounds=zoned.project.zones[0].bounds;
         for(const [x,y] of points)assert.ok(x>=bounds.xMin-1e-5&&x<=bounds.xMax+1e-5&&y>=bounds.yMin-1e-5&&y<=bounds.yMax+1e-5);
       }
+      // Exercise the actual fresh fill via the authenticated same-origin hosted endpoint.
+      const hostedZone=JSON.parse(execFileSync("python3",["-c",`
+import base64, hashlib, json, pathlib, sys, threading, urllib.request, urllib.error
+from http.server import HTTPServer
+from scripts.manufacturing_server import make_handler, COMMON_ZONE_API
+doc = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+source = json.dumps({"document":doc,"localEvidence":True}).encode()
+password = "x"*32
+auth = "Basic " + base64.b64encode(("pcbwb:"+password).encode()).decode()
+with HTTPServer(("127.0.0.1",0),make_handler("http://unused",pathlib.Path("."))) as server:
+    origin = "http://127.0.0.1:"+str(server.server_port)
+    server.RequestHandlerClass = make_handler(origin,pathlib.Path("."),password=password)
+    worker = threading.Thread(target=server.serve_forever)
+    worker.start()
+    try:
+        url = origin+COMMON_ZONE_API
+        headers = {"Authorization":auth}
+        with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=10) as reply:
+            info = json.load(reply)
+            assert info["previewOnly"] and info["localEvidenceOptIn"] and not info["orderReady"]
+        headers.update({"Origin":origin,"Content-Type":"application/json"})
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url,source,headers),timeout=180) as reply:
+                assert reply.headers.get_content_type() == "application/json"
+                assert reply.headers.get("Content-Disposition") is None
+                preview = json.load(reply)
+        except urllib.error.HTTPError as exc:
+            raise AssertionError(f"Zone preview HTTP {exc.code}: {exc.read(4096)!r}") from exc
+        assert preview["requestSha256"] == hashlib.sha256(source).hexdigest()
+        assert preview["localEvidence"] is True and preview["orderReady"] is False
+        print(json.dumps(preview))
+    finally:
+        server.shutdown()
+        worker.join()
+`,zonePath],{encoding:"utf8",timeout:240000,maxBuffer:5*1024*1024}));
+      assert.equal(hostedZone.format,zonePreview.format);
+      assert.equal(hostedZone.designSha256,zonePreview.designSha256);
+      assert.deepEqual(hostedZone.zones,zonePreview.zones);
       assert.equal(readFileSync(zonePath,"utf8"),zoneBefore);
       assert.throws(()=>reviewCommonZones(zonePath,zoneZip,{localEvidence:true}),/Refusing existing/);
       console.log(JSON.stringify({commonZone:mixed?"mixed":"smd",zoneParity:zoneResult.zoneParity,orderReady:false}));

@@ -74,6 +74,113 @@ class ManufacturingServerTests(unittest.TestCase):
                     detached_zone_preview(source)
                 state[key]=0
 
+    def test_common_zone_preview_stages_and_snapshot(self):
+        from unittest.mock import patch
+        from scripts.manufacturing_server import common_zone_preview
+        zone = {"id":"Z1","net":"GND","layer":"top"}
+        doc = {"format":"pcbwb-persistent-mixed-review","version":1,
+               "project":{"schemaVersion":3,"zones":[zone]},"evidence":[]}
+        for local in (False, True):
+            request = {"document":doc,"localEvidence":local}
+            source = json.dumps(request).encode()
+            payload = {"design.json":json.dumps(doc).encode(),
+                       "reference.kicad_pcb":b"filled",
+                       "review-manifest.json":json.dumps({"localEvidence":local}).encode()}
+            preview = {"format":"pcbwb-common-zone-preview","version":1,"orderReady":False,
+                       "zones":[dict(zone,contours=[[[0,0],[1,0],[1,1]]])],
+                       **{k:hashlib.sha256(payload[n]).hexdigest() for k,n in
+                          (("designSha256","design.json"),("filledBoardSha256","reference.kicad_pcb"),
+                           ("manifestSha256","review-manifest.json"))}}
+            state = {"response":preview, "stage1":0,"stage2":0}
+            def run(command,cwd,env,stdout=None):
+                self.assertNotIn("PCBWB_HOSTED_PASSWORD",env)
+                if command[0]=="node":
+                    self.assertTrue(command[1].endswith("/scripts/common-zone-review.mjs"))
+                    self.assertEqual(json.loads(Path(command[2]).read_bytes()),doc)
+                    self.assertEqual(command[4:],["--local-evidence"] if local else [])
+                    if state["stage1"]:
+                        return 1
+                    with zipfile.ZipFile(command[3],"w") as z:
+                        for n,data in payload.items():
+                            z.writestr(n,data)
+                else:
+                    self.assertEqual(command[1:3],["-m","scripts.common_zone_preview"])
+                    if state["stage2"]:
+                        return 1
+                    stdout.write(json.dumps(state["response"]).encode())
+                return 0
+            with patch("scripts.manufacturing_server.run_stage",side_effect=run) as stage:
+                self.assertEqual(json.loads(common_zone_preview(source)),
+                    dict(preview,requestSha256=hashlib.sha256(source).hexdigest(),localEvidence=local))
+                self.assertEqual(stage.call_count,2)
+                for bad in ([],{},dict(request,localEvidence=1),dict(request,extra=True),
+                            dict(request,document=dict(doc,project={"schemaVersion":3,"zones":[]}))):
+                    stage.reset_mock()
+                    with self.assertRaises(Rejected):
+                        common_zone_preview(json.dumps(bad).encode())
+                    stage.assert_not_called()
+                for bad in (dict(preview,orderReady=True),dict(preview,zones=[]),
+                            dict(preview,designSha256="0"*64),dict(preview,manifestSha256="0"*64),
+                            dict(preview,zones=[dict(zone,net="OTHER")])):
+                    state["response"]=bad
+                    with self.assertRaises(Rejected):
+                        common_zone_preview(source)
+                state["response"]=preview
+                for key in ("stage1","stage2"):
+                    state[key]=1
+                    with self.assertRaises(Rejected):
+                        common_zone_preview(source)
+                    state[key]=0
+                payload["design.json"]=b"{}"
+                with self.assertRaises(Rejected):
+                    common_zone_preview(source)
+
+    def test_common_zone_preview_http_dispatch(self):
+        from scripts.manufacturing_server import COMMON_ZONE_API
+        calls = []
+        password = "x"*32
+        auth = "Basic " + base64.b64encode(("pcbwb:"+password).encode()).decode()
+        def runner(source):
+            calls.append(source)
+            if source==b"bad":
+                raise Rejected("Invalid zone")
+            return b'{"orderReady":false}'
+        with tempfile.TemporaryDirectory() as directory:
+            with HTTPServer(("127.0.0.1",0),make_handler("http://unused",directory)) as server:
+                origin="http://127.0.0.1:"+str(server.server_port)
+                server.RequestHandlerClass=make_handler(origin,directory,password=password,common_zone_runner=runner)
+                thread=threading.Thread(target=server.serve_forever,daemon=True)
+                thread.start()
+                try:
+                    url=origin+COMMON_ZONE_API
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(url)
+                    self.assertEqual(error.exception.code,401)
+                    headers={"Authorization":auth}
+                    with urlopen(Request(url,headers=headers)) as response:
+                        info=json.load(response)
+                        self.assertEqual(info["service"],"pcbwb-common-zone-preview-v1")
+                        self.assertFalse(info["orderReady"])
+                        self.assertTrue(info["previewOnly"])
+                    with urlopen(Request(url,headers=headers,method="HEAD")) as response:
+                        self.assertEqual(response.read(),b"")
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(Request(url,b"{}",dict(headers,Origin="https://other.test",**{"Content-Type":"application/json"})))
+                    self.assertEqual(error.exception.code,403)
+                    self.assertEqual(calls,[])
+                    headers.update({"Origin":origin,"Content-Type":"application/json"})
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(Request(url,b"bad",headers))
+                    self.assertEqual(error.exception.code,422)
+                    with urlopen(Request(url,b"{}",headers)) as response:
+                        self.assertEqual(response.headers.get_content_type(),"application/json")
+                        self.assertFalse(json.load(response)["orderReady"])
+                        self.assertIsNone(response.headers.get("Content-Disposition"))
+                    self.assertEqual(calls,[b"bad",b"{}"])
+                finally:
+                    server.shutdown()
+                    thread.join()
+
     def test_accepts_protel_and_standard(self):
         for top, edge in [('board.gtl','board.gko'), ('board-F_Cu.gbr','board-Edge_Cuts.gbr')]:
             with self.subTest(top=top):

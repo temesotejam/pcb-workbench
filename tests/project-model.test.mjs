@@ -1643,3 +1643,16 @@ test("real JST XH catalog supports two logical connector layouts without physica
     assert.throws(()=>edit(p,{type:"add-route",from:{ref:"J1",pin:String(count)},to:{ref:"R1",pin:"1"},width:.25,waypoints:[]}),/Draft-only/);
   }
 });
+
+import {inspectCommonZonePreview,zoneContourPath} from "../site/detached-zone-preview.js";
+test("common fill preview binds exact request, scope and bounded contours",()=>{
+  const h="a".repeat(64),zones=["top","bottom"].map((layer,i)=>({id:"Z"+i,net:"GND",layer,bounds:{xMin:-2,yMin:-2,xMax:2,yMax:2}}));
+  const doc={project:{schemaVersion:3,zones}},data={format:"pcbwb-common-zone-preview",version:1,orderReady:false,localEvidence:false,requestSha256:h,designSha256:h,filledBoardSha256:h,manifestSha256:h,zones:zones.map(({id,net,layer})=>({id,net,layer,contours:[[[0,0],[1,0],[1,1],[0,1]]]}))};
+  const before=JSON.stringify([data,doc]);
+  assert.equal(inspectCommonZonePreview(data,doc,h,false).length,2);
+  assert.equal(zoneContourPath(data.zones[0].contours),"M0 0 L1 0 L1 -1 L0 -1 Z");
+  assert.equal(inspectCommonZonePreview({...data,localEvidence:true},doc,h,true).length,2);
+  for(const patch of [{requestSha256:"b".repeat(64)},{orderReady:true},{localEvidence:true},{filledBoardSha256:"invalid"},{zones:[data.zones[0],data.zones[0]]},{zones:[{...data.zones[0],layer:"bottom"},data.zones[1]]},{zones:[{...data.zones[0],contours:[[[0,0],[5,0],[0,1]]]},data.zones[1]]},{zones:[{...data.zones[0],contours:[[[0,0],[1,0],[2,0]]]},data.zones[1]]},{zones:[{...data.zones[0],contours:[Array(100001).fill([0,0])]},data.zones[1]]}])
+    assert.throws(()=>inspectCommonZonePreview({...data,...patch},doc,h,false));
+  assert.equal(JSON.stringify([data,doc]),before);
+});
