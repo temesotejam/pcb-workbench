@@ -1084,7 +1084,13 @@ def run():
             assert local_four["project"]["schemaVersion"] == 4
             assert local_four["project"]["components"] == local_doc["project"]["components"]
             assert local_four["evidence"] == local_doc["evidence"]
-            review_page.locator("#common-four-load").set_input_files(local_four_saved.value.path())
+            local_four["project"]["name"] = "Reloaded common four fixture"
+            review_page.locator("#common-four-load").set_input_files({
+                "name": "four-local.json", "mimeType": "application/json",
+                "buffer": json.dumps(local_four).encode()})
+            review_page.wait_for_function(
+                "(name) => JSON.parse(document.getElementById('common-four-json').value).project.name === name",
+                arg=local_four["project"]["name"])
             expect(review_page.locator("#common-four-status")).to_contain_text("4層参考設計")
             review_page.locator("#common-four-view-layer").select_option("top")
             expect(review_page.locator("#common-four-preview [data-common-four-pad]")).to_have_count(8)
