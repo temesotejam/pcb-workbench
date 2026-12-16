@@ -2,11 +2,12 @@ import {placedPadGeometry,pcbPlacementSide} from "./footprint-preview.js";
 
 // Coordinates are model millimetres, with positive Y up. No inferred pads.
 // Plated endpoints require an explicit, caller-validated per-instance identity set.
-// This opt-in is limited to two-layer review geometry; it is not workspace admission.
-export function routeEndpointGeometry(project,footprints,pin,{allowBottom=false,platedRefs}={}){
+// Four-layer plated geometry requires a separate explicit opt-in; neither is workspace admission.
+export function routeEndpointGeometry(project,footprints,pin,{allowBottom=false,platedRefs,allowFourLayerPlated=false}={}){
+  const four=allowFourLayerPlated===true&&project.schemaVersion===2&&project.board.copperLayerCount===4;
   if(platedRefs!==undefined&&(!(platedRefs instanceof Set)||!platedRefs.size||
-     project.schemaVersion!==1||project.board.copperLayerCount!==undefined||allowBottom))
-    throw Error("Explicit plated endpoints require two-layer review geometry");
+     (!four&&(project.schemaVersion!==1||project.board.copperLayerCount!==undefined))||allowBottom))
+    throw Error("Explicit plated endpoints require two-layer review geometry or explicit four-layer opt-in");
   const c=project.components.find(c=>c.ref===pin.ref);
   const pad=footprints?.parts?.[c?.lcsc]?.pads?.find(p=>p.pin===pin.pin);
   if(!c||!pad||!Number.isFinite(pad.x)||!Number.isFinite(pad.y))throw new Error("Exact pad unavailable: "+pin.ref+":"+pin.pin);
@@ -15,7 +16,7 @@ export function routeEndpointGeometry(project,footprints,pin,{allowBottom=false,
     if(p.layer!=="top"||pad.shape!=="circle"||!Number.isFinite(pad.radius)||!Number.isFinite(pad.drill)||
        pad.drill<.2||pad.radius>5||2*pad.radius-pad.drill<.3-1e-9)
       throw Error("Invalid explicit plated endpoint geometry");
-    return {x:p.x,y:p.y,layers:["top","bottom"]};
+    return {x:p.x,y:p.y,layers:four?["top","inner1","inner2","bottom"]:["top","bottom"]};
   }
   if(pad.drill!==undefined)throw Error("Plated endpoint requires explicit identity");
   if(p.layer==="bottom"&&(!allowBottom||project.schemaVersion!==2||project.board.copperLayerCount!==4))
@@ -67,17 +68,17 @@ function copperPath(points,width,explicit=false,startLayer="top"){
 }
 
 // Low-level opt-in only: existing editor/model/export remain top-only.
-export function routeCopper(project,footprints,route,{allowBottom=false,platedRefs}={}){
-  const options={allowBottom,platedRefs};
+export function routeCopper(project,footprints,route,{allowBottom=false,platedRefs,allowFourLayerPlated=false}={}){
+  const options={allowBottom,platedRefs,allowFourLayerPlated};
   const points=routePoints(project,footprints,route,options);
   const explicit=project.schemaVersion===2&&project.board.copperLayerCount===4;
   if(platedRefs!==undefined){
     const from=routeEndpointGeometry(project,footprints,route.from,options);
     const to=routeEndpointGeometry(project,footprints,route.to,options);
-    if(!["top","bottom"].includes(route.layer)||!from.layers.includes(route.layer))
+    if(!(explicit&&allowFourLayerPlated===true?["top","inner1","inner2","bottom"]:["top","bottom"]).includes(route.layer)||!from.layers.includes(route.layer))
       throw Error("Route start layer is not available at source endpoint");
     for(const p of points)if(p.via!==undefined)checkVia(project,p,p.via,route.width);
-    const {segments,vias,layer}=copperPath(points,route.width,false,route.layer);
+    const {segments,vias,layer}=copperPath(points,route.width,explicit&&allowFourLayerPlated===true,route.layer);
     if(!to.layers.includes(layer))throw Error("Route finish layer is not available at destination endpoint");
     return {segments,vias};
   }
