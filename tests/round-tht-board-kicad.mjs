@@ -1116,6 +1116,18 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         assert.equal(innerPreview.filledBoardSha256,fill.files["reference.kicad_pcb"].sha256);
         assert.deepEqual(new Set(innerPreview.zones.map(z=>z.layer)),new Set(["inner1","inner2"]));
         assert.ok(innerPreview.zones.every(z=>z.contours.length>0));
+        // Browser's actual parser, with request binding fields supplied by the host.
+        const {inspectCommonZonePreview:inspectFourPreview}=await import("../site/detached-zone-preview.js");
+        const submitted=JSON.parse(planeBefore);
+        const requestHash=createHash("sha256").update(JSON.stringify({document:submitted,localEvidence:true})).digest("hex");
+        const bound={...innerPreview,localEvidence:true,requestSha256:requestHash};
+        const rows=inspectFourPreview(bound,submitted,requestHash,true,{fourLayer:true});
+        assert.deepEqual(rows,bound.zones);
+        assert.throws(()=>inspectFourPreview(bound,submitted,requestHash,true),/不一致/);
+        assert.throws(()=>inspectFourPreview({...bound,requestSha256:"0".repeat(64)},submitted,requestHash,true,{fourLayer:true}),/不一致/);
+        const invalid=structuredClone(bound);
+        invalid.zones[0].contours[0][0][0]=10000;
+        assert.throws(()=>inspectFourPreview(invalid,submitted,requestHash,true,{fourLayer:true}),/ゾーン外/);
         assert.throws(()=>execFileSync("python3",["-m","scripts.common_zone_preview",planeZip],{stdio:"pipe"}));
         assert.throws(()=>execFileSync("python3",["-m","scripts.common_zone_preview",plotZip,"--four-layer"],{stdio:"pipe"}));
         const delivered=execFileSync("python3",["-c",
