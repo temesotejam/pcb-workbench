@@ -74,6 +74,108 @@ class ManufacturingServerTests(unittest.TestCase):
                     detached_zone_preview(source)
                 state[key]=0
 
+    def test_common_zone_plot_delivery_and_http(self):
+        from unittest.mock import patch
+        from scripts.manufacturing_server import (common_zone_plots, common_zone_plot_delivery,
+            COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME)
+        zone = {"id":"Z1","net":"GND","layer":"top"}
+        doc = {"format":"pcbwb-persistent-mixed-review","version":1,
+               "project":{"schemaVersion":3,"zones":[zone]},"evidence":[]}
+        digest = lambda value: hashlib.sha256(value).hexdigest()
+        payload = {"design.json":json.dumps(doc).encode(), "bare.kicad_pcb":b"bare",
+                   "reference.kicad_pcb":b"filled", "reference.kicad_dru":b"rules",
+                   "drc.json":b'{"violations":[],"unconnected_items":[]}',
+                   "DO_NOT_ORDER.txt":b"REVIEW ONLY"}
+        def audit(suffix, **extra):
+            name = "reference" + suffix
+            data = name.encode()
+            payload["plots/"+name] = data
+            return dict(file=name,sha256=digest(data),**extra)
+        drill = audit(".drl",orderReady=False,platingQualified=False)
+        gerber = {"orderReady":False,"outlineGeometryVerified":True,
+                  "layers":{"F.Cu":audit("-F_Cu.gbr",regions=1),
+                            "B.Cu":audit("-B_Cu.gbr",regions=0)},
+                  "maskGeometry":{"F.Mask":audit("-F_Mask.gbr"),"B.Mask":audit("-B_Mask.gbr")},
+                  "frontPasteGeometry":audit("-F_Paste.gbr"),"outlineIdentity":audit("-Edge_Cuts.gbr")}
+        manifest = {"format":"pcbwb-common-zone-fill-review","version":1,
+                    "scope":"filled-board-plot-review-only","localEvidence":False,
+                    "gerberVerified":True,"sourceModelParityVerified":False,
+                    "partIdentityVerified":False,"assemblyVerified":False,"orderReady":False,
+                    "drc":{"errors":0,"unconnected":0},
+                    "zoneParity":[dict(zone,layer="F.Cu",filledPolygons=1)],
+                    "files":{n:{"bytes":len(v),"sha256":digest(v)} for n,v in payload.items()},
+                    "plotEvidence":{"drill":drill,"gerber":gerber,
+                                    "filledBoardSha256":digest(payload["reference.kicad_pcb"])}}
+        def packed(m, files=payload):
+            return gerber_zip([*files.items(),("review-manifest.json",json.dumps(m).encode())]).getvalue()
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)/"review.zip"
+            output.write_bytes(packed(manifest))
+            self.assertEqual(common_zone_plot_delivery(output,doc,False),output.read_bytes())
+            for bad in (dict(manifest,orderReady=True),dict(manifest,localEvidence=True),
+                        dict(manifest,scope="filled-board-review-only"),dict(manifest,gerberVerified=False),
+                        dict(manifest,zoneParity=[]),
+                        dict(manifest,plotEvidence=dict(manifest["plotEvidence"],filledBoardSha256="0"*64))):
+                output.write_bytes(packed(bad))
+                with self.assertRaises(Rejected):
+                    common_zone_plot_delivery(output,doc,False)
+            output.write_bytes(packed(manifest,dict(payload,**{"plots/reference-F_Cu.gbr":b"tampered"})))
+            with self.assertRaises(Rejected):
+                common_zone_plot_delivery(output,doc,False)
+            output.write_bytes(packed(manifest))
+            with self.assertRaises(Rejected):
+                common_zone_plot_delivery(output,dict(doc,evidence=[{}]),False)
+            for local in (False,True):
+                source = json.dumps({"document":doc,"localEvidence":local}).encode()
+                bundle = packed(dict(manifest,localEvidence=local))
+                def run(command,cwd,env):
+                    self.assertEqual(command[4:],["--gerbers"]+(["--local-evidence"] if local else []))
+                    self.assertEqual(json.loads(Path(command[2]).read_bytes()),doc)
+                    self.assertNotIn("PCBWB_HOSTED_PASSWORD",env)
+                    Path(command[3]).write_bytes(bundle)
+                    return 0
+                with patch("scripts.manufacturing_server.run_stage",side_effect=run):
+                    self.assertEqual(common_zone_plots(source),bundle)
+                with patch("scripts.manufacturing_server.run_stage",return_value=1):
+                    with self.assertRaises(Rejected):
+                        common_zone_plots(source)
+            with patch("scripts.manufacturing_server.run_stage") as stage:
+                for bad in (b"{}",json.dumps({"document":doc,"localEvidence":1}).encode()):
+                    with self.assertRaises(Rejected):
+                        common_zone_plots(bad)
+                stage.assert_not_called()
+            auth = "Basic "+base64.b64encode(("pcbwb:"+"x"*32).encode()).decode()
+            with HTTPServer(("127.0.0.1",0),make_handler("http://unused",directory)) as server:
+                origin = "http://127.0.0.1:"+str(server.server_port)
+                server.RequestHandlerClass = make_handler(origin,directory,password="x"*32,
+                    common_zone_plot_runner=lambda _: output.read_bytes())
+                thread = threading.Thread(target=server.serve_forever,daemon=True)
+                thread.start()
+                try:
+                    url = origin+COMMON_ZONE_PLOT_API
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(url)
+                    self.assertEqual(error.exception.code,401)
+                    headers = {"Authorization":auth}
+                    with urlopen(Request(url,headers=headers)) as response:
+                        self.assertEqual(json.load(response)["service"],"pcbwb-common-zone-plots-v1")
+                    with urlopen(Request(url,headers=headers,method="HEAD")) as response:
+                        self.assertEqual(response.read(),b"")
+                    headers["Content-Type"]="application/json"
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(Request(url,b"{}",dict(headers,Origin="https://other.test")))
+                    self.assertEqual(error.exception.code,403)
+                    with urlopen(Request(url,b"{}",dict(headers,Origin=origin))) as response:
+                        data = response.read()
+                        self.assertEqual(response.headers.get_content_type(),"application/zip")
+                        self.assertIn(COMMON_ZONE_PLOT_FILENAME,response.headers["Content-Disposition"])
+                        self.assertEqual(response.headers["X-PCBWB-Source-SHA256"],digest(b"{}"))
+                        self.assertEqual(response.headers["X-PCBWB-Bundle-SHA256"],digest(data))
+                        self.assertEqual(data,output.read_bytes())
+                finally:
+                    server.shutdown()
+                    thread.join()
+
     def test_common_zone_preview_stages_and_snapshot(self):
         from unittest.mock import patch
         from scripts.manufacturing_server import common_zone_preview
