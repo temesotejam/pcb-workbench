@@ -8,7 +8,7 @@ import {attachGraphicEditor,drawFourLayerPreview,schematicConnectivityText} from
 import {moveFromDrag} from "./editor-geometry.js";
 import {inspectPinGeometry,completePinPads} from "./footprint-preview.js";
 import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
-import {checkCommonZoneConnectivityCandidate,copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,createBlankMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument,applyPersistentMixedReviewTransaction,mixedRouteForest,exportPersistentMixedLogicalNetlist,importPersistentMixedLogicalNetlist,exportPersistentMixedLogicalBundle,importPersistentMixedLogicalBundle} from "./round-tht-migration.js";
+import {openCommonFourLayerReviewDocument,upgradeCommonFourLayerReviewDocument,checkCommonZoneConnectivityCandidate,copyOrdinaryRoundThtReview,buildOrdinaryRoundThtReview,startPersistentMixedReviewDocument,createBlankMixedReviewDocument,openPersistentMixedReviewDocument,editPersistentMixedReviewDocument,applyPersistentMixedReviewTransaction,mixedRouteForest,exportPersistentMixedLogicalNetlist,importPersistentMixedLogicalNetlist,exportPersistentMixedLogicalBundle,importPersistentMixedLogicalBundle} from "./round-tht-migration.js";
 import {routeCopper,parseWaypoints} from "./route-geometry.js";
 import {inspectDraftClearance,inspectDraftViaHoles,formatViaHoles,applyJlcViaReference,inspectDraftTrackWidths,formatTrackWidths,jlcTrackReference} from "./copper-clearance.js";
 import {inspectReferenceRoutePlan,drawReferenceRoutePlan,adoptWorkspaceRoutePlan,canAdoptWorkspacePlan,referenceRevision,referenceRouteMetrics} from "./reference-route-preview.js";
@@ -1010,6 +1010,122 @@ $("round-tht-board-export").onclick=()=>{
 // Explicit isolated schema-3 review state: never pass this document to legacy
 // autosave, route, manufacturing or schematic consumers.
 let mixedReview=null,mixedEpoch=0,mixedPadStart=null,mixedRoutePoints=[],mixedDrag=null;
+
+ // Schema 4 has its own explicit, validated working copy. Never pass it to
+ // the schema 3 editor, autosave, router or manufacturing endpoints.
+let commonFour=null,commonFourText="",commonFourEpoch=0;
+const commonFourColors={top:"#f19a54",inner1:"#7fd58e",inner2:"#b29aef",bottom:"#72a8ef"};
+const commonFourStatus=message=>{$("common-four-status").textContent=message;};
+function commonFourRead(raw){
+  if(new TextEncoder().encode(raw).length>2000000)throw Error("入力上限2 MB");
+  if(!baseCatalog)throw Error("カタログ未取得");
+  return openCommonFourLayerReviewDocument(baseCatalog,JSON.parse(raw),mixedEditorOptions);
+}
+function commonFourButtons(){
+  const clean=commonFour!==null&&$("common-four-json").value===commonFourText;
+  $("common-four-reset").disabled=commonFour===null;
+  $("common-four-save").disabled=!clean;
+  $("common-four-board").disabled=!clean||!commonFour?.report.board;
+}
+function drawCommonFour(){
+  const view=$("common-four-preview");view.replaceChildren();
+  if(!commonFour)return;
+  const {document:doc,report}=commonFour,{width:w,height:h}=doc.project.board;
+  const layer=$("common-four-view-layer").value,visible=l=>layer==="all"||layer===l;
+  view.setAttribute("viewBox",[-w/2-1,-h/2-1,w+2,h+2].join(" "));
+  const draw=(tag,attrs)=>{
+    const e=document.createElementNS("http://www.w3.org/2000/svg",tag);
+    for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));
+    view.append(e);
+  };
+  draw("rect",{x:-w/2,y:-h/2,width:w,height:h,fill:"#254b3b","data-common-four-board":"true"});
+  for(const z of doc.project.zones??[])if(visible(z.layer)){
+    const b=z.bounds;
+    draw("rect",{x:b.xMin,y:-b.yMax,width:b.xMax-b.xMin,height:b.yMax-b.yMin,fill:"none",
+      stroke:commonFourColors[z.layer],"stroke-width":.18,"stroke-dasharray":".6 .3","data-common-four-zone":z.id,"data-layer":z.layer});
+  }
+  for(const s of report.preview.segments)if(visible(s.layer))
+    draw("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:commonFourColors[s.layer],
+      "stroke-width":s.width,"stroke-linecap":"round","data-common-four-segment":"true","data-layer":s.layer});
+  for(const v of report.preview.vias??[]){
+    draw("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#d7b773","data-common-four-via":"true"});
+    draw("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#19232e"});
+  }
+  for(const p of report.preview.pads){
+    if(p.drill!==undefined){
+      draw("circle",{cx:p.x,cy:-p.y,r:p.radius,fill:"#d7b773","data-common-four-pad":p.ref+":"+p.pin});
+      draw("circle",{cx:p.x,cy:-p.y,r:p.drill/2,fill:"#19232e"});
+    }else if(visible("top"))draw("rect",{x:p.x-p.width/2,y:-p.y-p.height/2,width:p.width,height:p.height,
+      rx:p.shape==="pill"?p.radius:0,transform:"rotate("+(-p.rotation)+" "+p.x+" "+(-p.y)+")",
+      fill:"#d7b773","data-common-four-pad":p.ref+":"+p.pin});
+  }
+  // The unfilled trace graph is a review aid, not a DRC result.
+  if(layer==="all")for(const l of report.preview.ratlines)
+    draw("line",{x1:l.from.x,y1:-l.from.y,x2:l.to.x,y2:-l.to.y,stroke:"#f0e6ae","stroke-width":.12,
+      "stroke-dasharray":".45 .3","data-common-four-ratline":"true"});
+}
+function acceptCommonFour(next){
+  const raw=JSON.stringify(next.document,null,2);
+  if(new TextEncoder().encode(raw).length>2000000)throw Error("整形JSONが出力上限2 MBを超過");
+  commonFour=next;commonFourText=raw;$("common-four-json").value=raw;
+  drawCommonFour();commonFourButtons();
+  commonFourStatus("4層参考設計：部品 "+next.report.components+"、配線区間 "+next.report.segments+
+    "、未配線リンク "+next.report.preview.ratlines.length+"。独立DRC未実行・発注不可。"+
+    (next.document.project.zones?.length?" ゾーン未充填のためKiCad基板出力不可。":""));
+}
+const commonFourError=e=>{commonFourButtons();commonFourStatus("拒否（最後の検証済み設計を保持）："+e.message);};
+function confirmCommonFourReplace(){
+  return !commonFour&&!$("common-four-json").value.trim()||window.confirm("共通4層作業コピーを置換します。未保存の変更は失われます。続行しますか？");
+}
+$("common-four-copy").onclick=()=>{
+  commonFourEpoch++;
+  try{
+    if(!mixedReview||!baseCatalog)throw Error("共通2層設計を開始してください");
+    const next=upgradeCommonFourLayerReviewDocument(baseCatalog,mixedReview.document,mixedEditorOptions);
+    if(confirmCommonFourReplace())acceptCommonFour(next);
+  }catch(e){commonFourError(e);}
+};
+$("common-four-json").oninput=()=>{
+  commonFourEpoch++;commonFourButtons();
+  commonFourStatus("JSON編集中：検証・反映するまで最後の検証済み銅箔を表示します。");
+};
+$("common-four-apply").onclick=()=>{
+  commonFourEpoch++;
+  try{acceptCommonFour(commonFourRead($("common-four-json").value));}catch(e){commonFourError(e);}
+};
+$("common-four-reset").onclick=()=>{
+  commonFourEpoch++;
+  if(commonFour)acceptCommonFour(commonFour);
+};
+$("common-four-load").onchange=async()=>{
+  const input=$("common-four-load"),file=input.files[0];input.value="";
+  if(!file)return;
+  const token=++commonFourEpoch,base=baseCatalog;
+  try{
+    if(file.size>2000000)throw Error("入力上限2 MB");
+    const raw=await file.text();
+    if(token!==commonFourEpoch||base!==baseCatalog)return;
+    const next=commonFourRead(raw);
+    if(confirmCommonFourReplace())acceptCommonFour(next);
+  }catch(e){if(token===commonFourEpoch)commonFourError(e);}
+};
+$("common-four-view-layer").onchange=drawCommonFour;
+$("common-four-save").onclick=()=>{
+  try{
+    if(!commonFour||$("common-four-json").value!==commonFourText)throw Error("先にJSONを検証してください");
+    const next=commonFourRead(commonFourText);
+    downloadSavedReviewText("DO_NOT_ORDER-common-four-layer.json",JSON.stringify(next.document,null,2));
+  }catch(e){commonFourError(e);}
+};
+$("common-four-board").onclick=()=>{
+  try{
+    if(!commonFour||$("common-four-json").value!==commonFourText)throw Error("先にJSONを検証してください");
+    const next=commonFourRead(commonFourText);
+    if(!next.report.board)throw Error("ゾーン未充填または対応部品なし");
+    downloadSavedReviewText("DO_NOT_ORDER-common-four-layer.kicad_pcb",next.report.board);
+  }catch(e){commonFourError(e);}
+};
+
 const mixedEditorOptions={localImporter:mixedLocalImporter,allowZones:true};
 let mixedEditorCatalog=null;
 let mixedFillRows=[],mixedFillRequest=0,mixedFillBusy=false;
