@@ -851,6 +851,49 @@ def run():
                 page.unroute(zoned_api, stale_zoned)
                 assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
 
+                # Zone-dependent connectivity through actual authenticated Chromium/KiCad.
+                # Keep the trace-only model and verify the presentation resets on clear/edit.
+                fill_run = page.locator("#mixed-fill-run")
+                fill_status = page.locator("#mixed-fill-status")
+                connectivity = page.locator("#mixed-connectivity-status")
+                ratlines = page.locator("#mixed-preview [data-mixed-ratline]")
+                fill_run.locator("xpath=ancestor::details[1]").evaluate("(el)=>el.open=true")
+                for fixture in zoned_fixtures:
+                    dependent = json.loads(fixture.read_text(encoding="utf8"))
+                    dependent["project"]["routes"] = []
+                    def load_zone_case(value):
+                        page.locator("#mixed-load").set_input_files(dict(
+                            name="zone-dependent.json", mimeType="application/json",
+                            buffer=json.dumps(value).encode()))
+                        expect(connectivity).to_contain_text("充填後の接続は未検証")
+                        expect(ratlines.first).to_be_visible()
+                    load_zone_case(dependent)
+                    fill_run.click()
+                    expect(fill_status).to_contain_text("充填不可", timeout=390000)
+                    expect(ratlines.first).to_be_visible()
+                    expect(connectivity).to_contain_text("充填後の接続は未検証")
+                    dependent["project"]["zones"][0]["bounds"] = dict(
+                        xMin=-18, xMax=18, yMin=-13, yMax=13)
+                    load_zone_case(dependent)
+                    fill_run.click()
+                    expect(connectivity).to_contain_text("未接続 0", timeout=390000)
+                    expect(ratlines.first).to_be_hidden()
+                    assert ratlines.count() > 0
+                    assert save_mixed() == dependent
+                    with page.expect_download(timeout=390000) as event:
+                        zoned_button.click()
+                    with zipfile.ZipFile(event.value.path()) as archive:
+                        assert json.loads(archive.read("design.json")) == dependent
+                        report = json.loads(archive.read("review-manifest.json"))
+                        assert report["drc"]["unconnected"] == report["drc"]["errors"] == 0
+                        assert report["gerberVerified"] is True and report["orderReady"] is False
+                    page.locator("#mixed-fill-clear").click()
+                    expect(ratlines.first).to_be_visible()
+                    expect(connectivity).to_contain_text("充填後の接続は未検証")
+                    assert save_mixed() == dependent
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                    print("Live Chromium zone-dependent connectivity verified:", fixture.name, flush=True)
+
                 assert not errors, errors
                 context.close()
                 browser.close()
