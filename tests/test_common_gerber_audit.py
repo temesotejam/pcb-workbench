@@ -76,6 +76,28 @@ class CommonGerberAuditTests(unittest.TestCase):
                 expected_geometry(dict(preview, ratlines=ratlines),
                                   common_mount_review=True, filled_zone_nets={"GND"})
 
+    def test_explicit_four_layer_geometry(self):
+        p = self.preview(self.smd, self.tht)
+        p["segments"] = [{"from": {"x": 1, "y": 0}, "to": {"x": 2, "y": 0},
+                          "layer": "inner1", "width": .3}]
+        p["vias"] = [{"x": 1, "y": 0, "diameter": .7, "drill": .3, "net": "GND"}]
+        with self.assertRaisesRegex(ValueError, "Invalid mixed segment"):
+            expected_geometry(p, common_mount_review=True)
+        tracks, pads, tht, vias = expected_geometry(p, common_mount_review=True, four_layer=True)
+        self.assertEqual(set(tracks), {"top", "inner1", "inner2", "bottom"})
+        self.assertEqual(sum(tracks["inner1"].values()), 1)
+        self.assertEqual(tracks["inner2"], Counter())
+        self.assertEqual(pads["inner1"], Counter())
+        self.assertEqual(pads["inner2"], Counter())
+        self.assertEqual(sum(tht.values()), 1)
+        self.assertEqual(sum(vias.values()), 1)
+        with self.assertRaisesRegex(ValueError, "Explicit common four-layer"):
+            audit_mixed_copper(p, [], four_layer=True)
+        with self.assertRaisesRegex(ValueError, "Incomplete four-layer review Gerber set"):
+            audit_mixed_copper(p, [], board={"width":30, "height":25},
+                               verify_paste=True, verify_mask=True, common_mount_review=True,
+                               filled_board="synthetic", four_layer=True)
+
     def test_full_inventory_cannot_omit_empty_paste(self):
         with self.assertRaisesRegex(ValueError, "Incomplete fabrication Gerber layer set"):
             audit_mixed_copper(self.preview(self.tht), [],
