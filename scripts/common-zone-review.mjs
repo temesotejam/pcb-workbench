@@ -1,4 +1,4 @@
-// Explicit two-layer common zone review. No manufacturing or browser approval.
+// Explicit common zone review. Four-layer fill is a separate opt-in; no manufacturing or browser approval.
 import {readFileSync,writeFileSync,mkdtempSync,rmSync,lstatSync,copyFileSync,mkdirSync,readdirSync,constants} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
@@ -6,7 +6,7 @@ import {fileURLToPath,pathToFileURL} from "node:url";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {readJson} from "./workspace-json.mjs";
-import {openPersistentMixedReviewDocument,checkCommonZoneConnectivityCandidate} from "../site/round-tht-migration.js";
+import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument,checkCommonZoneConnectivityCandidate} from "../site/round-tht-migration.js";
 import {resolveWorkspace,workspaceDocument} from "../site/draft-workspace.js";
 import {validateProject} from "../site/project-model.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
@@ -46,13 +46,40 @@ export function commonZoneInput(catalog,source,{localEvidence=false}={}){
   return {document:{...document,project:{...document.project,zones:structuredClone(zones)}},board:report.board,report};
 }
 
+// Schema 4 uses the existing common four-layer admission twice: first with
+// zones (validates all bounds/net/layer fields), then without (exposes the
+// identical unfilled board only to this explicitly selected fill path).
+export function commonFourLayerZoneInput(catalog,source,{localEvidence=false}={}){
+  if(typeof localEvidence!=="boolean"||source?.project?.schemaVersion!==4)
+    throw Error("Explicit common four-layer zone document required");
+  const {document}=openCommonFourLayerReviewDocument(catalog,source,
+    localEvidence?{localImporter:importReviewedPart}:{});
+  const zones=document.project.zones;
+  if(!Array.isArray(zones)||!zones.length)
+    throw Error("Expected nonempty four-layer rectangular zones");
+  const used=new Set(document.project.components.map(c=>c.lcsc));
+  if(localEvidence&&!document.evidence.some(e=>e.registeredDraft!==true&&used.has(e.candidate.lcsc)))
+    throw Error("Local evidence requires a used design-local part");
+  const bare=structuredClone(document);
+  delete bare.project.zones;
+  const {report}=openCommonFourLayerReviewDocument(catalog,bare,
+    localEvidence?{localImporter:importReviewedPart}:{});
+  if(!report.board||!report.components)
+    throw Error("Zone review requires a nonempty common board");
+  checkCommonZoneConnectivityCandidate(zones,report.preview.ratlines);
+  return {document,board:report.board,report};
+}
+
 export function reviewCommonZones(inputPath,outputPath,options={}){
   if(typeof outputPath!=="string"||!outputPath.endsWith(".zip"))throw Error("New review ZIP path required");
   if(options.includeGerbers!==undefined&&typeof options.includeGerbers!=="boolean")throw Error("Invalid zone plot option");
+  if(options.fourLayer!==undefined&&typeof options.fourLayer!=="boolean")throw Error("Invalid four-layer zone option");
+  const fourLayer=options.fourLayer===true;
+  if(fourLayer&&options.includeGerbers===true)throw Error("Four-layer Gerber audit not yet supported");
   const output=resolve(outputPath);
   try{lstatSync(output);throw Error("Refusing existing zone review output");}catch(e){if(e.code!=="ENOENT")throw e;}
   const catalogBytes=readFileSync(join(root,"library/catalog.json"));
-  const {document,board,report}=commonZoneInput(JSON.parse(catalogBytes),readJson(inputPath),options);
+  const {document,board,report}=(fourLayer?commonFourLayerZoneInput:commonZoneInput)(JSON.parse(catalogBytes),readJson(inputPath),options);
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-common-zone-"));
   try{
     const run=(cmd,args,extra={})=>execFileSync(cmd,args,{cwd:dir,encoding:"utf8",timeout:120000,
@@ -106,7 +133,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
       "REVIEW ONLY: nominal plotted geometry and DRC; no full-board model parity, process or assembly approval.\n":
       "REVIEW ONLY: no Gerber or independent full-board parity.\n");
     const files=Object.fromEntries(paths.map(p=>{const data=bounded(join(dir,p));return [p,{bytes:data.length,sha256:sha(data)}]}));
-    const manifest={format:"pcbwb-common-zone-fill-review",version:1,scope:plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
+    const manifest={format:fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
       catalogSha256:sha(catalogBytes),localEvidence:options.localEvidence===true,drc,zoneParity:parity,files,
       ...(plotEvidence?{plotEvidence}:{}),gerberVerified:!!plotEvidence,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};
     writeFileSync(join(dir,"review-manifest.json"),JSON.stringify(manifest,null,2)+"\n");
@@ -134,7 +161,7 @@ with zipfile.ZipFile("review.zip") as z:
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
   const [input,output,...extra]=process.argv.slice(2);
-  if(!input||!output||new Set(extra).size!==extra.length||extra.some(v=>!["--local-evidence","--gerbers"].includes(v)))
-    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--gerbers]");
-  console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.includes("--local-evidence"),includeGerbers:extra.includes("--gerbers")}),null,2));
+  if(!input||!output||new Set(extra).size!==extra.length||extra.some(v=>!["--local-evidence","--gerbers","--four-layer"].includes(v)))
+    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--gerbers|--four-layer]");
+  console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.includes("--local-evidence"),includeGerbers:extra.includes("--gerbers"),fourLayer:extra.includes("--four-layer")}),null,2));
 }

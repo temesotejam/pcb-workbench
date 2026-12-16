@@ -969,7 +969,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
 }
 
  
-import {commonZoneInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
+import {commonZoneInput,commonFourLayerZoneInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
 // Synthetic-only local identity; no assertion about any actual supplier part.
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {partReviewRequest,searchResults} from "../site/live-part-search.js";
@@ -1039,6 +1039,30 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
       assert.deepEqual(innerReport.preview.segments.map(s=>s.layer),["top","inner1","top"]);
       assert.equal(innerReport.expectedVias.length,2);
       assert.equal(innerReport.orderReady,false);
+      // Both inner planes anchor to the same plated through-via. Geometry
+      // admission alone is not evidence that the copper actually connects.
+      const plane=structuredClone(inner), anchor=inner.project.routes[0].waypoints[0];
+      plane.project.zones=["inner1","inner2"].map((layer,i)=>({id:"Z"+(i+1),
+        net:inner.project.routes[0].net,layer,clearance:.3,
+        bounds:{xMin:anchor.x-1.2,xMax:anchor.x+1.2,yMin:anchor.y-1.2,yMax:anchor.y+1.2}}));
+      const planeBefore=JSON.stringify(plane);
+      const planeInput=commonFourLayerZoneInput(catalog,plane,{localEvidence:true});
+      assert.deepEqual(planeInput.document,plane);
+      assert.equal(planeInput.board,innerReport.board);
+      assert.equal(JSON.stringify(plane),planeBefore);
+      assert.equal(openCommonFourLayerReviewDocument(catalog,plane,opts).report.board,null);
+      assert.throws(()=>commonFourLayerZoneInput(catalog,plane));
+      assert.throws(()=>commonFourLayerZoneInput(catalog,inner,{localEvidence:true}),/nonempty/);
+      assert.throws(()=>commonZoneInput(catalog,plane,{localEvidence:true}));
+      for(const mutate of [
+        v=>v.project.zones[0].layer="inner3",
+        v=>v.project.zones[0].net="NONEXISTENT",
+        v=>v.project.zones[0].bounds.xMax=100,
+        v=>v.project.zones[0].extra=true]){
+        const invalid=structuredClone(plane);mutate(invalid);
+        assert.throws(()=>commonFourLayerZoneInput(catalog,invalid,{localEvidence:true}));
+      }
+      assert.throws(()=>reviewCommonZones("unused","unused.zip",{fourLayer:true,includeGerbers:true}),/not yet supported/);
       assert.equal(JSON.stringify(state.document),original);
       if(!process.argv.includes("--geometry-only")){
         const boardPath=join(dir,"common-four-layer.kicad_pcb");
@@ -1049,6 +1073,20 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         const checked=checkCommonReviewDrc(JSON.parse(readFileSync(drcPath,"utf8")));
         assert.equal(checked.errors,0);assert.equal(checked.unconnected,0);
         console.log("Common four-layer inner copper DRC passed:",mixed?"mixed":"SMD only");
+        const planePath=join(dir,"four-layer-zones.json"),planeZip=join(dir,"four-layer-zones.zip");
+        writeFileSync(planePath,planeBefore);
+        const fill=reviewCommonZones(planePath,planeZip,{fourLayer:true,localEvidence:true});
+        assert.equal(fill.format,"pcbwb-common-four-layer-zone-fill-review");
+        assert.equal(fill.drc.errors,0);
+        assert.equal(fill.drc.unconnected,0);
+        assert.equal(fill.orderReady,false);
+        assert.equal(fill.gerberVerified,false);
+        assert.equal(fill.sourceModelParityVerified,false);
+        assert.deepEqual(fill.zoneParity.map(z=>z.layer).sort(),["In1.Cu","In2.Cu"]);
+        assert.ok(fill.zoneParity.every(z=>z.filledPolygons>0&&z.polygonAreaMm2>0));
+        assert.equal(readFileSync(planePath,"utf8"),planeBefore);
+        assert.throws(()=>reviewCommonZones(planePath,planeZip,{fourLayer:true,localEvidence:true}),/Refusing existing/);
+        console.log("Common four-layer inner zones DRC passed:",mixed?"mixed":"SMD only");
       }
             // Common zone input is explicit and does not alter the ordinary export.
       const zoned=JSON.parse(original), net=zoned.project.nets[0].name;
