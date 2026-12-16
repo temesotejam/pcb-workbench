@@ -459,6 +459,55 @@ def run():
             tht_page.locator("#common-four-view-layer").select_option("inner2")
             expect(four_view.locator('[data-common-four-zone="Z1"]')).to_have_count(1)
             expect(four_board).to_be_disabled()
+            # Actual browser rendering with synthetic same-origin four-layer response.
+            import hashlib as four_hashlib
+            four_url = "**/api/common-four-layer-zone-preview"
+            four_state = {"bad": False}
+            def four_fill_route(route):
+                if route.request.method == "GET":
+                    route.fulfill(json={"service": "pcbwb-common-four-layer-zone-preview-v1",
+                                        "orderReady": False, "copperLayers": 4,
+                                        "previewOnly": True, "localEvidenceOptIn": True})
+                    return
+                raw = route.request.post_data_buffer
+                request = json.loads(raw)
+                assert request["localEvidence"] is False
+                assert request["document"] == four_doc
+                route.fulfill(json={"format": "pcbwb-common-four-layer-zone-preview", "version": 1,
+                    "orderReady": False, "localEvidence": False,
+                    "requestSha256": "0"*64 if four_state["bad"] else four_hashlib.sha256(raw).hexdigest(),
+                    "designSha256": "1"*64, "filledBoardSha256": "2"*64, "manifestSha256": "3"*64,
+                    "zones": [{**{k: z[k] for k in ("id", "net", "layer")},
+                               "contours": [[[-1,-1],[1,-1],[1,1],[-1,1]]]}
+                              for z in request["document"]["project"]["zones"]]})
+            tht_page.route(four_url, four_fill_route)
+            four_fill = tht_page.locator("#common-four-fill-run")
+            four_fill_status = tht_page.locator("#common-four-fill-status")
+            filled = four_view.locator("[data-common-four-filled-zone]")
+            four_fill.click()
+            expect(four_fill_status).to_contain_text("1 件の充填形状")
+            expect(filled).to_have_count(1)
+            expect(filled).to_have_attribute("data-layer", "inner2")
+            tht_page.locator("#common-four-view-layer").select_option("inner1")
+            expect(filled).to_have_count(0)
+            tht_page.locator("#common-four-view-layer").select_option("all")
+            expect(filled).to_have_count(1)
+            tht_page.locator("#common-four-fill-clear").click()
+            expect(filled).to_have_count(0)
+            four_state["bad"] = True
+            four_fill.click()
+            expect(four_fill_status).to_contain_text("充填不可")
+            expect(filled).to_have_count(0)
+            four_state["bad"] = False
+            four_fill.click()
+            expect(filled).to_have_count(1)
+            four_json.fill(json.dumps(four_doc))
+            expect(filled).to_have_count(0)
+            expect(four_fill).to_be_disabled()
+            tht_page.locator("#common-four-apply").click()
+            expect(four_fill).to_be_enabled()
+            expect(four_fill_status).to_contain_text("充填未実行")
+            tht_page.unroute(four_url)
             with tht_page.expect_download() as four_saved:
                 four_save.click()
             assert json.loads(Path(four_saved.value.path()).read_text()) == four_doc
