@@ -1,6 +1,7 @@
 // Inspect a detached untrusted response. This is not independent physical DRC.
 import {validateProject,validateDetachedSideProject} from "./project-model.js";
-import {routeCopper} from "./route-geometry.js";
+import {routeCopper,routeDraftCopper} from "./route-geometry.js";
+import {openCommonFourLayerReviewDocument,mixedRouteForest} from "./round-tht-migration.js";
 
 function canonical(value){
   if(Array.isArray(value))return "["+value.map(canonical).join(",")+"]";
@@ -109,4 +110,40 @@ function inspectRouteCandidate(source,report,digest,catalog,footprints,sideAware
     geometry.push(copper);
   }
   return {project:structuredClone(next),geometry};
+}
+
+ // Schema-4 common route adoption boundary. This is structural/model parity
+ // plus reservation and edge checks, NOT independent copper clearance or DRC.
+ // Caller must bind the response to the current request before adoption.
+export function inspectCommonFourLayerRouteCandidate(base,source,candidate,{localImporter=null}={}){
+  const opts={localImporter};
+  const before=openCommonFourLayerReviewDocument(base,source,opts);
+  const after=openCommonFourLayerReviewDocument(base,candidate,opts);
+  const reject=()=>{throw Error("Common four-layer candidate must only complete missing routes")};
+  const old=before.document.project.routes, next=after.document.project.routes;
+  const graph=mixedRouteForest(before.document.project), missing=graph.remaining();
+  if(missing<1||missing>8||next.length!==old.length+missing||
+     canonical(next.slice(0,old.length))!==canonical(old))reject();
+  const withoutRoutes=d=>({...d,project:{...d.project,routes:[]}});
+  if(canonical(withoutRoutes(before.document))!==canonical(withoutRoutes(after.document)))reject();
+  const key=p=>JSON.stringify([p.ref,p.pin]);
+  const pads=new Map(before.report.preview.pads.map(p=>[key(p),p]));
+  const {width,height}=before.document.project.board;
+  const inside=(p,r)=>p.x-r>=-width/2+.5&&p.x+r<=width/2-.5&&
+    p.y-r>=-height/2+.5&&p.y+r<=height/2-.5;
+  for(const route of next.slice(old.length)){
+    if(route.layer!=="top"||route.width!==.25||
+       route.waypoints.some(p=>p.via&&(p.via.diameter!==.6||p.via.drill!==.3)))reject();
+    if(!graph.join(route.net,route.from,route.to))reject();
+    const start=pads.get(key(route.from)),end=pads.get(key(route.to));
+    if(!start||!end)reject();
+    const copper=routeDraftCopper({start,waypoints:route.waypoints,width:route.width,startLayer:route.layer,fourLayer:true},end);
+    if(copper.layer!=="top"||
+       copper.segments.some(s=>!inside(s.from,s.width/2)||!inside(s.to,s.width/2))||
+       copper.vias.some(v=>!inside(v,v.diameter/2)))reject();
+    assertNativeZoneReservation(before.document.project,route.net,copper);
+  }
+  if(graph.remaining()||after.report.preview.ratlines.length||after.report.orderReady!==false||
+     after.report.independentDrcExecuted!==false)reject();
+  return after;
 }
