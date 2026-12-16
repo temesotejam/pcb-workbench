@@ -24,6 +24,86 @@ def gerber_zip(entries):
 
 class ManufacturingServerTests(unittest.TestCase):
 
+    def test_common_four_layer_route_host_boundary(self):
+        from copy import deepcopy
+        from unittest.mock import patch
+        from scripts.manufacturing_server import common_four_layer_route, COMMON_FOUR_ROUTE_API
+        a, b = {"ref":"R1","pin":"1"}, {"ref":"R2","pin":"1"}
+        doc = {"format":"pcbwb-persistent-mixed-review","version":1,"evidence":[],
+               "project":{"schemaVersion":4,"board":{"copperLayerCount":4,"width":20,"height":20},
+                          "nets":[{"name":"N","pins":[a,b]}],"routes":[]}}
+        candidate = deepcopy(doc)
+        candidate["project"]["routes"].append({"id":"T1","net":"N","from":a,"to":b,
+                                               "layer":"top","width":.25,"waypoints":[]})
+        state = {"candidate":candidate,"failure":False}
+        def stage(command, cwd, env, stdout=None):
+            self.assertEqual(command[:2],["bun","run"])
+            self.assertTrue(command[2].endswith("/scripts/workspace-common-four-layer-route.mjs"))
+            self.assertEqual(json.loads(Path(command[3]).read_bytes()),doc)
+            self.assertNotIn("PCBWB_HOSTED_PASSWORD",env)
+            self.assertEqual(command[4:],["--local-evidence"] if opt_in else [])
+            if state["failure"]:
+                return 1
+            stdout.write(json.dumps(state["candidate"]).encode())
+            return 0
+        with patch("scripts.manufacturing_server.run_stage",side_effect=stage) as run:
+            for opt_in in (False,True):
+                source = json.dumps({"document":doc,"localEvidence":opt_in}).encode()
+                report = json.loads(common_four_layer_route(source))
+                self.assertEqual(report,{"format":"pcbwb-common-four-layer-route-candidate","version":1,
+                    "sourceSha256":hashlib.sha256(source).hexdigest(),"candidate":candidate,
+                    "addedRoutes":1,"independentDrc":False,"orderReady":False,"localEvidence":opt_in})
+            for bad in ({},{"document":doc,"localEvidence":1},
+                        {"document":dict(doc,project=dict(doc["project"],schemaVersion=3)),"localEvidence":True},
+                        {"document":dict(doc,project=dict(doc["project"],board={"copperLayerCount":2})),"localEvidence":True}):
+                run.reset_mock()
+                with self.assertRaises(Rejected):
+                    common_four_layer_route(json.dumps(bad).encode())
+                run.assert_not_called()
+            for bad in (doc,dict(candidate,evidence=[{}]),
+                        dict(candidate,project=dict(candidate["project"],board={"copperLayerCount":4})),
+                        dict(candidate,project=dict(candidate["project"],routes=candidate["project"]["routes"]*2))):
+                state["candidate"]=bad
+                with self.assertRaises(Rejected):
+                    common_four_layer_route(source)
+            state["failure"]=True
+            with self.assertRaises(Rejected):
+                common_four_layer_route(source)
+        password = "x"*32
+        auth = "Basic " + base64.b64encode(("pcbwb:"+password).encode()).decode()
+        with tempfile.TemporaryDirectory() as directory:
+            with BoundedHTTPServer(("127.0.0.1",0),make_handler("http://unused",directory)) as server:
+                origin = "http://127.0.0.1:"+str(server.server_port)
+                calls=[]
+                def runner(raw):
+                    calls.append(raw)
+                    return b'{"orderReady":false}'
+                server.RequestHandlerClass=make_handler(origin,directory,password=password,common_four_route_runner=runner)
+                thread=threading.Thread(target=server.serve_forever,daemon=True)
+                thread.start()
+                try:
+                    for method in ("GET","HEAD"):
+                        with urlopen(Request(origin+COMMON_FOUR_ROUTE_API,headers={"Authorization":auth},method=method)) as response:
+                            self.assertEqual(response.status,200)
+                            if method=="GET":
+                                self.assertEqual(json.load(response)["service"],"pcbwb-common-four-layer-route-v1")
+                    for credential,sender,status in ((None,origin,401),(auth,"https://other.test",403)):
+                        headers={"Origin":sender,"Content-Type":"application/json"}
+                        if credential:
+                            headers["Authorization"]=credential
+                        with self.assertRaises(HTTPError) as error:
+                            urlopen(Request(origin+COMMON_FOUR_ROUTE_API,source,headers),timeout=3)
+                        self.assertEqual(error.exception.code,status)
+                    self.assertEqual(calls,[])
+                    with urlopen(Request(origin+COMMON_FOUR_ROUTE_API,source,{"Origin":origin,"Content-Type":"application/json","Authorization":auth}),timeout=3) as response:
+                        self.assertEqual(response.headers.get_content_type(),"application/json")
+                        self.assertEqual(json.load(response),{"orderReady":False})
+                    self.assertEqual(calls,[source])
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+
     def test_detached_zone_preview_stages_and_identity(self):
         from unittest.mock import patch
         from scripts.manufacturing_server import detached_zone_preview
