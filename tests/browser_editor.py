@@ -362,6 +362,13 @@ def run():
             tht_page.mouse.click(move_screen["x"], move_screen["y"])
             expect(tht_page.locator("#common-four-route-status")).to_contain_text("移動")
             assert json.loads(four_json.input_value()) == direct_four
+            # Full model admission must reject an invalid edit atomically.
+            edit_width = tht_page.locator("#common-four-width")
+            edit_width.fill("-1")
+            tht_page.locator("#common-four-add-route").click()
+            expect(tht_page.locator("#common-four-route-status")).to_contain_text("変更拒否")
+            assert json.loads(four_json.input_value()) == direct_four
+            edit_width.fill(str(route["width"]))
             tht_page.locator("#common-four-add-route").click()
             updated_four = json.loads(four_json.input_value())
             expected_four = json.loads(json.dumps(direct_four))
