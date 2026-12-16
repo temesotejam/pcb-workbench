@@ -1014,6 +1014,7 @@ let mixedReview=null,mixedEpoch=0,mixedPadStart=null,mixedRoutePoints=[],mixedDr
  // Schema 4 has its own explicit, validated working copy. Never pass it to
  // the schema 3 editor, autosave, router or manufacturing endpoints.
 let commonFour=null,commonFourText="",commonFourEpoch=0,commonFourPoints=[],commonFourEditId=null;
+let commonFourFillRows=[],commonFourFillRequest=0,commonFourFillBusy=false;
 const commonFourColors={top:"#f19a54",inner1:"#7fd58e",inner2:"#b29aef",bottom:"#72a8ef"};
 const commonFourStatus=message=>{$("common-four-status").textContent=message;};
 function commonFourRead(raw){
@@ -1027,6 +1028,8 @@ function commonFourButtons(){
   $("common-four-reset").disabled=commonFour===null;
   $("common-four-save").disabled=!clean;
   $("common-four-board").disabled=!clean||!commonFour?.report.board;
+  $("common-four-fill-run").disabled=!clean||!commonFour?.document.project.zones?.length||commonFourFillBusy;
+  $("common-four-fill-clear").disabled=!commonFourFillBusy&&!commonFourFillRows.length;
 }
 function drawCommonFour(){
   const view=$("common-four-preview");view.replaceChildren();
@@ -1040,6 +1043,9 @@ function drawCommonFour(){
     view.append(e);
   };
   draw("rect",{x:-w/2,y:-h/2,width:w,height:h,fill:"#254b3b","data-common-four-board":"true"});
+  if($("common-four-json").value===commonFourText)for(const z of commonFourFillRows)if(visible(z.layer))
+    draw("path",{d:zoneContourPath(z.contours),fill:commonFourColors[z.layer],"fill-rule":"evenodd",
+      "fill-opacity":.38,"pointer-events":"none","data-common-four-filled-zone":z.id,"data-layer":z.layer});
   for(const z of doc.project.zones??[])if(visible(z.layer)){
     const b=z.bounds;
     draw("rect",{x:b.xMin,y:-b.yMax,width:b.xMax-b.xMin,height:b.yMax-b.yMin,fill:"none",
@@ -1062,7 +1068,7 @@ function drawCommonFour(){
       fill:"#d7b773","data-common-four-pad":p.ref+":"+p.pin,"data-common-four-pin":pinKey});
   }
   // The unfilled trace graph is a review aid, not a DRC result.
-  if(layer==="all")for(const l of report.preview.ratlines)
+  if(layer==="all"&&!(commonFourFillRows.length&&$("common-four-json").value===commonFourText))for(const l of report.preview.ratlines)
     draw("line",{x1:l.from.x,y1:-l.from.y,x2:l.to.x,y2:-l.to.y,stroke:"#f0e6ae","stroke-width":.12,
       "stroke-dasharray":".45 .3","pointer-events":"none","data-common-four-ratline":"true"});
   drawCommonFourDraft();
@@ -1070,11 +1076,12 @@ function drawCommonFour(){
 function acceptCommonFour(next){
   const raw=JSON.stringify(next.document,null,2);
   if(new TextEncoder().encode(raw).length>2000000)throw Error("整形JSONが出力上限2 MBを超過");
+  clearCommonFourFill("充填未実行");
   commonFour=next;commonFourText=raw;$("common-four-json").value=raw;
   commonFourPoints=[];commonFourEditId=null;refreshCommonFourRoutes();drawCommonFour();commonFourButtons();
   commonFourStatus("4層参考設計：部品 "+next.report.components+"、配線区間 "+next.report.segments+
-    "、未配線リンク "+next.report.preview.ratlines.length+"。独立DRC未実行・発注不可。"+
-    (next.document.project.zones?.length?" ゾーン未充填のためKiCad基板出力不可。":""));
+    "、配線のみの未配線リンク "+next.report.preview.ratlines.length+"。発注不可。"+
+    (next.document.project.zones?.length?" 独立DRCは銅箔充填欄で確認。参考KiCad基板の直接出力不可。":" 独立DRC未実行。"));
 }
 const commonFourError=e=>{commonFourButtons();commonFourStatus("拒否（最後の検証済み設計を保持）："+e.message);};
 function confirmCommonFourReplace(){
@@ -1089,6 +1096,7 @@ $("common-four-copy").onclick=()=>{
   }catch(e){commonFourError(e);}
 };
 $("common-four-json").oninput=()=>{
+  clearCommonFourFill("JSON編集：以前の充填結果を破棄しました");
   commonFourEpoch++;commonFourPoints=[];commonFourEditId=null;refreshCommonFourDraftControls();drawCommonFour();commonFourButtons();
   commonFourStatus("JSON編集中：検証・反映するまで最後の検証済み銅箔を表示します。");
 };
@@ -1129,6 +1137,54 @@ $("common-four-board").onclick=()=>{
   }catch(e){commonFourError(e);}
 };
 
+
+// The fill preview is ephemeral and bound to the exact accepted schema-4 document.
+// Draft waypoints are not submitted. A committed edit or JSON input clears it.
+function clearCommonFourFill(message=""){
+  commonFourFillRequest++;
+  commonFourFillRows=[];
+  $("common-four-fill-status").textContent=message;
+}
+async function runCommonFourFill(){
+  if(commonFourFillBusy)return;
+  clearCommonFourFill();
+  const before=commonFour,raw=commonFourText,base=baseCatalog,token=commonFourFillRequest;
+  const current=()=>token===commonFourFillRequest&&before===commonFour&&raw===commonFourText&&
+    base===baseCatalog&&$("common-four-json").value===raw;
+  const status=$("common-four-fill-status");
+  commonFourFillBusy=true;commonFourButtons();drawCommonFour();
+  try{
+    if(!current()||!before?.document.project.zones?.length||!base||!globalThis.crypto?.subtle)
+      throw Error("検証済みのゾーン付き4層設計とHTTPSまたはlocalhostが必要です");
+    const next=commonFourRead(raw),doc=next.document;
+    checkCommonZoneConnectivityCandidate(doc.project.zones,next.report.preview.ratlines);
+    const localEvidence=mixedHasLocal(doc);
+    if(localEvidence&&!window.confirm("独自部品資料は真正性・型番未確認です。同一オリジンの4層銅箔充填サービスに設計と資料を送信しますか？")){
+      status.textContent="送信を取り消しました";return;
+    }
+    const bytes=new TextEncoder().encode(JSON.stringify({document:doc,localEvidence}));
+    if(bytes.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+    if(!current())return;
+    const endpoint=new URL("/api/common-four-layer-zone-preview",location.origin),
+      opts={cache:"no-store",redirect:"error",credentials:"same-origin"};
+    status.textContent="4層銅箔充填サービスを確認中…";
+    const info=await readMixedFillJson(await fetch(endpoint,opts),8192,current);
+    if(!current())return;
+    if(info?.service!=="pcbwb-common-four-layer-zone-preview-v1"||info.orderReady!==false||
+      info.copperLayers!==4||info.previewOnly!==true||info.localEvidenceOptIn!==true)
+      throw Error("未対応の4層銅箔充填サービス");
+    status.textContent="4層KiCad銅箔充填・独立DRC中…";
+    const data=await readMixedFillJson(await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:bytes}),PREVIEW_LIMIT,current);
+    if(!current())return;
+    commonFourFillRows=inspectCommonZonePreview(data,doc,hash,localEvidence,{fourLayer:true});
+    drawCommonFour();
+    status.textContent=commonFourFillRows.length+" 件の充填形状・確定設計の独立DRC未接続 0（サービス検証済み・発注不可）";
+  }catch(e){if(current()){commonFourFillRows=[];drawCommonFour();status.textContent="充填不可: "+e.message;}}
+  finally{commonFourFillBusy=false;commonFourButtons();}
+}
+$("common-four-fill-run").onclick=runCommonFourFill;
+$("common-four-fill-clear").onclick=()=>{clearCommonFourFill("充填表示を破棄しました");drawCommonFour();commonFourButtons();};
 
 const fourRouteStatus=message=>{$("common-four-route-status").textContent=message;};
 const fourRouteClean=()=>commonFour!==null&&$("common-four-json").value===commonFourText;

@@ -14,15 +14,17 @@ export async function inspectDetachedZonePreview(data,project,catalog,footprints
   return inspectZoneContours(data,project);
 }
 
-export function inspectCommonZonePreview(data, document, requestHash, localEvidence) {
+export function inspectCommonZonePreview(data, document, requestHash, localEvidence, {fourLayer=false}={}) {
+  if(typeof fourLayer!=="boolean")throw Error("銅箔層指定不正");
+  const allowed=fourLayer?["top","inner1","inner2","bottom"]:["top","bottom"];
   const isHash = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
-  if (data?.format !== "pcbwb-common-zone-preview" || data.version !== 1 ||
+  if (data?.format !== (fourLayer?"pcbwb-common-four-layer-zone-preview":"pcbwb-common-zone-preview") || data.version !== 1 ||
       data.orderReady !== false || typeof localEvidence !== "boolean" ||
       data.localEvidence !== localEvidence || !isHash(requestHash) ||
       data.requestSha256 !== requestHash ||
       !["designSha256","filledBoardSha256","manifestSha256"].every(key => isHash(data[key])) ||
-      document?.project?.schemaVersion !== 3 ||
-      !document.project.zones?.every(z => z.layer === "top" || z.layer === "bottom"))
+      document?.project?.schemaVersion !== (fourLayer?4:3) ||
+      !Array.isArray(document.project.zones) || !document.project.zones.every(z => allowed.includes(z.layer)))
     throw Error("共通銅箔プレビュー形式または送信リビジョン不一致");
   return inspectZoneContours(data, document.project);
 }
