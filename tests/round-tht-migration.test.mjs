@@ -883,7 +883,11 @@ test("common four-layer autoroute uses an inner layer around a foreign top zone 
   for(const x of [-8,8])edit({type:"add-component",lcsc:"C158012",x,y:0,rotation:0});
   const [a,b]=state.document.project.components.map(c=>c.ref);
   for(const p of ["1","2"])edit({type:"connect-pins",from:pin(a,p),to:pin(b,p),waypoints:[]});
-  edit({type:"add-route",from:pin(a,"2"),to:pin(b,"2"),layer:"top",width:.25,waypoints:[]});
+  // JST pin 1 is right of pin 2. A straight pin-2 trace crosses the
+  // left connector pin 1 and makes the starting terminal a foreign short.
+  // Detour below both connectors so only the zone forces the inner escape.
+  edit({type:"add-route",from:pin(a,"2"),to:pin(b,"2"),layer:"top",width:.25,
+    waypoints:[{x:-9.25,y:-5},{x:6.75,y:-5}]});
   const {document}=upgradeCommonFourLayerReviewDocument(realCatalog,state.document);
   document.project.zones=[{id:"Z1",net:document.project.routes[0].net,layer:"top",clearance:.25,
     bounds:{xMin:-1,xMax:1,yMin:-14.4,yMax:14.4}}];
