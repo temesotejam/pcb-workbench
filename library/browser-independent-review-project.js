@@ -312,7 +312,7 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
   }
   const g=m.gerber,d=m.drill;
   if(g?.outlineGeometryVerified!==true||g.orderReady!==false||d?.orderReady!==false||d.platingQualified!==false||
-     Object.keys(g.layers??{}).sort().join(",")!==Object.values(layers).sort().join(",")||
+     Object.keys(g.layers??{}).sort().join(",")!=="B.Cu,F.Cu"||
      Object.keys(g.maskGeometry??{}).sort().join(",")!=="B.Mask,F.Mask")reject();
   const audited=[g.outlineIdentity,g.frontPasteGeometry,...Object.values(g.layers),...Object.values(g.maskGeometry)];
   const names=[d.file,...audited.map(v=>v?.file)];
@@ -453,7 +453,7 @@ export async function hostedCommonZonePlotSummary(bytes,source,{fourLayer=false}
   const evidence=m.plotEvidence,d=evidence?.drill,g=evidence?.gerber;
   if(evidence?.filledBoardSha256!==record["reference.kicad_pcb"].sha256||
      d?.orderReady!==false||d.platingQualified!==false||g?.orderReady!==false||g.outlineGeometryVerified!==true||
-     Object.keys(g.layers??{}).sort().join(",")!=="B.Cu,F.Cu"||
+     Object.keys(g.layers??{}).sort().join(",")!==Object.values(layers).sort().join(",")||
      Object.keys(g.maskGeometry??{}).sort().join(",")!=="B.Mask,F.Mask")reject();
   for(const layer of Object.values(layers)){
     const expected=parity.filter(z=>z.layer===layer).reduce((n,z)=>n+z.filledPolygons,0);
