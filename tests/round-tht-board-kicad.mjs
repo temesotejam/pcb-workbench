@@ -1086,6 +1086,7 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
       }
       const zonePath=join(dir,"zoned.json"),zoneZip=join(dir,"zoned-review.zip");
       writeFileSync(zonePath,zoneBefore);
+      if(fixtureArg!==-1)writeFileSync(join(process.argv[fixtureArg+1],mixed?"zoned-mixed.json":"zoned-smd.json"),zoneBefore,{flag:"wx"});
       assert.throws(()=>reviewCommonDrills(zonePath,reviewOptions));
       if(process.argv.includes("--geometry-only"))continue;
       const zoneResult=reviewCommonZones(zonePath,zoneZip,{localEvidence:true});
@@ -1194,6 +1195,28 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",pathlib.Path(".")))
         server.shutdown()
         worker.join()
 `,zonePath],{encoding:"utf8",timeout:240000,maxBuffer:5*1024*1024}));
+      const {hostedCommonZonePlotSummary}=await import("../library/browser-independent-review-project.js");
+      const plotBytes=new Uint8Array(readFileSync(plottedZip)),plotSource=new TextEncoder().encode(JSON.stringify({document:zoned,localEvidence:true}));
+      const zoneSummary=await hostedCommonZonePlotSummary(plotBytes,plotSource);
+      assert.equal(zoneSummary.zoneCount,1);
+      assert.equal(zoneSummary.localEvidence,true);
+      await assert.rejects(()=>hostedCommonZonePlotSummary(plotBytes,new TextEncoder().encode(JSON.stringify({document:zoned,localEvidence:false}))));
+      {
+        const {unzipSync,zipSync}=await import("fflate");
+        for(const mutate of [
+          (files,m)=>m.orderReady=true,
+          (files,m)=>m.zoneParity[0].net="WRONG",
+          (files,m)=>m.plotEvidence.gerber.layers["F.Cu"].regions++,
+          (files,m)=>m.plotEvidence.filledBoardSha256="0".repeat(64),
+          (files,m)=>delete files["DO_NOT_ORDER.txt"],
+          (files,m)=>files["reference.kicad_pcb"][0]^=1,
+        ]){
+          const files=unzipSync(plotBytes),m=JSON.parse(new TextDecoder().decode(files["review-manifest.json"]));
+          mutate(files,m);
+          files["review-manifest.json"]=new TextEncoder().encode(JSON.stringify(m));
+          await assert.rejects(()=>hostedCommonZonePlotSummary(zipSync(files),plotSource));
+        }
+      }
       assert.deepEqual(hostedPlot.zoneParity,plotted.zoneParity);
       assert.equal(hostedPlot.plotEvidence.gerber.layers["F.Cu"].regions,plotted.zoneParity[0].filledPolygons);
       assert.equal(plotted.gerberVerified,true);

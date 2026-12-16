@@ -797,6 +797,60 @@ def run():
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
                     print("Live Chromium local manufacturing verified:", local_fixture.name, flush=True)
 
+                # Actual Chromium -> authenticated zoned plot endpoint -> KiCad -> ZIP.
+                zoned_button = page.locator("#common-zone-fabrication")
+                zoned_fixtures = sorted(fixture_dir.glob("zoned-*.json"))
+                assert len(zoned_fixtures) == 2
+                for fixture in zoned_fixtures:
+                    zoned_design = json.loads(fixture.read_text(encoding="utf8"))
+                    page.locator("#mixed-load").set_input_files(fixture)
+                    expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 0")
+                    before_zoned = len(downloads)
+                    with page.expect_download(timeout=390000) as event:
+                        zoned_button.click()
+                    download = event.value
+                    assert download.suggested_filename == "PCBWB-COMMON-ZONED-DO-NOT-ORDER.zip"
+                    with zipfile.ZipFile(download.path()) as archive:
+                        assert archive.testzip() is None and len(archive.namelist()) == 14
+                        assert json.loads(archive.read("design.json")) == zoned_design
+                        manifest = json.loads(archive.read("review-manifest.json"))
+                        assert manifest["localEvidence"] is True and manifest["orderReady"] is False
+                        assert manifest["gerberVerified"] is True
+                        assert manifest["drc"]["errors"] == manifest["drc"]["unconnected"] == 0
+                        for name, record in manifest["files"].items():
+                            payload = archive.read(name)
+                            assert len(payload) == record["bytes"]
+                            assert hashlib.sha256(payload).hexdigest() == record["sha256"]
+                    expect(mixed_status).to_contain_text("銅箔参考ZIP取得")
+                    expect(zoned_button).to_be_enabled()
+                    assert len(downloads) == before_zoned + 1
+                    assert save_mixed() == zoned_design
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                    print("Live Chromium zoned manufacturing verified:", fixture.name, flush=True)
+
+                # Stale delivery after a route edit must never trigger another download.
+                zoned_bytes = Path(download.path()).read_bytes()
+                zoned_api = origin + "/api/common-zone-plots"
+                page.locator("#mixed-route").select_option(index=1)
+                def stale_zoned(route):
+                    if route.request.method != "POST":
+                        return route.continue_()
+                    submitted = route.request.post_data_buffer
+                    assert json.loads(submitted) == {"document":zoned_design,"localEvidence":True}
+                    page.evaluate("document.getElementById('mixed-remove').click()")
+                    route.fulfill(status=200, content_type="application/zip",
+                                  headers={"X-PCBWB-Source-SHA256":hashlib.sha256(submitted).hexdigest(),
+                                           "X-PCBWB-Bundle-SHA256":hashlib.sha256(zoned_bytes).hexdigest()},
+                                  body=zoned_bytes)
+                before_stale = len(downloads)
+                page.route(zoned_api, stale_zoned)
+                zoned_button.click()
+                expect(mixed_status).to_contain_text("以前の出力結果を破棄", timeout=30000)
+                expect(zoned_button).to_be_enabled()
+                assert len(downloads) == before_stale
+                page.unroute(zoned_api, stale_zoned)
+                assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+
                 assert not errors, errors
                 context.close()
                 browser.close()
