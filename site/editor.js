@@ -1164,10 +1164,18 @@ function moveCommonFourDraftPoint(points,i,x,y,board){
      Math.abs(x)>board.width/2||Math.abs(y)>board.height/2)throw Error("中継点は基板内に指定してください");
   return points.map((p,j)=>j===i?{...p,x,y}:p);
 }
+function showCommonFourEditPoint(){
+  const raw=$("common-four-edit-point").value,i=Number(raw);
+  if(!fourRouteClean()||commonFourEditId===null||raw===""||!Number.isInteger(i)||!commonFourPoints[i])return;
+  const point=commonFourPoints[i];
+  $("common-four-point-x").value=String(point.x);
+  $("common-four-point-y").value=String(point.y);
+}
+$("common-four-edit-point").onchange=showCommonFourEditPoint;
 function commonFourMovePoint(x,y){
   const i=commonFourEditPointIndex();
   commonFourPoints=moveCommonFourDraftPoint(commonFourPoints,i,x,y,commonFour.document.project.board);
-  commonFourEpoch++;refreshCommonFourDraftControls();drawCommonFourDraft();
+  commonFourEpoch++;refreshCommonFourDraftControls();showCommonFourEditPoint();drawCommonFourDraft();
   fourRouteStatus("配線 "+commonFourEditId+" / 中継点 "+(i+1)+" 移動（未確定）");
 }
 function fourPointLayer(){
