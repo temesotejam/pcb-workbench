@@ -1223,6 +1223,12 @@ $("common-four-from").onchange=()=>{
   }
   clearCommonFourDraft();
 };
+$("common-four-to").onchange=()=>{
+  if(commonFourEditId===null)return;
+  const old=commonFour.document.project.routes.find(q=>q.id===commonFourEditId);
+  $("common-four-to").value=JSON.stringify({ref:old.to.ref,pin:old.to.pin});
+  fourRouteStatus("編集中の終了端子は変更できません");
+};
 $("common-four-start-layer").onchange=()=>{
   if(commonFourEditId===null){clearCommonFourDraft();return;}
   commonFourEpoch++;drawCommonFourDraft();fourRouteStatus("配線 "+commonFourEditId+" / 開始層変更（未確定）");
@@ -1286,6 +1292,7 @@ $("common-four-move-point").onclick=()=>commonFourRouteAction(()=>commonFourMove
   $("common-four-point-x").valueAsNumber,$("common-four-point-y").valueAsNumber));
 $("common-four-delete-point").onclick=()=>commonFourRouteAction(()=>{
   const i=commonFourEditPointIndex();commonFourEpoch++;commonFourPoints.splice(i,1);
+  $("common-four-edit-point").value="";
   refreshCommonFourDraftControls();drawCommonFourDraft();fourRouteStatus("配線 "+commonFourEditId+" / 中継点削除（未確定）");
 });
 $("common-four-add-route").onclick=()=>commonFourRouteAction(()=>{
