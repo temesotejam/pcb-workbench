@@ -557,6 +557,90 @@ def run():
             assert combined_doc["project"]["zones"][0]["clearance"] == .35
             assert combined_doc["project"]["routes"] == four_doc["project"]["routes"]
             assert combined_doc["evidence"] == four_doc["evidence"]
+            # Synthetic service tests exercise real browser ZIP validation, not KiCad geometry.
+            import hashlib
+            import io
+            import zipfile
+            def exercise_combined_download(expected):
+                url = "**/api/common-zoned-silk-plots"
+                state = {"bad": False, "posts": 0}
+                four = expected["project"]["schemaVersion"] == 4
+                digest = lambda data: hashlib.sha256(data).hexdigest()
+                encoded = lambda value: json.dumps(value).encode("utf8")
+                def combined_route(route):
+                    if route.request.method == "GET":
+                        route.fulfill(json={"service": "pcbwb-common-zoned-silk-plots-v1",
+                            "orderReady": False, "copperLayers": [2, 4], "localEvidenceOptIn": True,
+                            "assemblyVerified": False, "silkQualified": False})
+                        return
+                    raw = route.request.post_data_buffer
+                    request = json.loads(raw)
+                    assert request == {"document": expected, "localEvidence": False}
+                    state["posts"] += 1
+                    payload = {name: b"synthetic" for name in ("bare.kicad_pcb", "reference.kicad_pcb",
+                        "reference.kicad_dru", "DO_NOT_ORDER.txt")}
+                    payload["design.json"] = encoded(expected)
+                    payload["drc.json"] = encoded({"violations": [], "unconnected_items": []})
+                    def plot(name):
+                        path = "plots/reference-" + name
+                        payload[path] = b"synthetic"
+                        return {"file": path.split("/")[1], "sha256": digest(payload[path])}
+                    layers = {"top": "F.Cu", "bottom": "B.Cu"}
+                    if four:
+                        layers.update({"inner1": "In1.Cu", "inner2": "In2.Cu"})
+                    parity = [{"id": z["id"], "net": z["net"], "layer": layers[z["layer"]],
+                               "filledPolygons": 1} for z in expected["project"]["zones"]]
+                    copper = {l: {**plot(l), "regions": sum(z["layer"] == l for z in parity)}
+                              for l in layers.values()}
+                    legend = {}
+                    for side, layer in [("Top", "top"), ("Bot", "bottom")]:
+                        name = "legend/reference-" + side
+                        payload[name] = b"synthetic"
+                        legend[side] = {"file": name, "side": side, "sha256": digest(payload[name]),
+                            "strokes": sum(s["layer"] == layer for s in expected["project"]["silkscreen"]),
+                            "silkQualified": False, "orderReady": False}
+                    if state["bad"]:
+                        legend["Top"]["strokes"] += 1
+                    manifest = {"format": "pcbwb-common-zoned-silk-review", "version": 1,
+                        "scope": "filled-board-silk-plot-review-only", "copperLayers": 4 if four else 2,
+                        "localEvidence": False, "gerberVerified": True, "silkQualified": False,
+                        "sourceModelParityVerified": False, "partIdentityVerified": False,
+                        "assemblyVerified": False, "orderReady": False, "zoneParity": parity,
+                        "drc": {"errors": 0, "unconnected": 0},
+                        "plotEvidence": {"filledBoardSha256": digest(payload["reference.kicad_pcb"]),
+                            "drill": {**plot("drill"), "orderReady": False, "platingQualified": False},
+                            "gerber": {"orderReady": False, "outlineGeometryVerified": True,
+                                "layers": copper, "maskGeometry": {l: plot(l) for l in ("F.Mask", "B.Mask")},
+                                "outlineIdentity": plot("outline"), "frontPasteGeometry": plot("paste")},
+                            "silkscreenParity": legend}}
+                    manifest["files"] = {n: {"bytes": len(v), "sha256": digest(v)} for n, v in payload.items()}
+                    payload["review-manifest.json"] = encoded(manifest)
+                    out = io.BytesIO()
+                    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+                        for name, data in payload.items():
+                            bundle.writestr(name, data)
+                    body = out.getvalue()
+                    route.fulfill(body=body, headers={"Content-Type": "application/zip",
+                        "X-PCBWB-Source-SHA256": digest(raw), "X-PCBWB-Bundle-SHA256": digest(body)})
+                tht_page.route(url, combined_route)
+                button = tht_page.locator("#common-silk-plots")
+                status = tht_page.locator("#common-silk-plots-status")
+                try:
+                    expect(button).to_be_enabled()
+                    with tht_page.expect_download() as result:
+                        button.click()
+                    expect(status).to_contain_text("統合製造参考ZIP取得")
+                    assert "DO-NOT-ORDER" in result.value.suggested_filename
+                    with zipfile.ZipFile(result.value.path()) as bundle:
+                        assert json.loads(bundle.read("design.json")) == expected
+                    state["bad"] = True
+                    button.click()
+                    expect(status).to_contain_text("取得不可")
+                    expect(button).to_be_enabled()
+                    assert state["posts"] == 2
+                finally:
+                    tht_page.unroute(url, combined_route)
+            exercise_combined_download(combined_doc)
             assert json.loads(four_json.input_value()) == four_doc
             tht_page.once("dialog", lambda dialog: dialog.accept())
             tht_page.locator("#common-silk-load").set_input_files(combined_saved.value.path())
@@ -564,6 +648,7 @@ def run():
             tht_page.locator("#common-silk-zone-select").select_option("Z1")
             tht_page.locator("#common-silk-zone-remove").click()
             expect(combined_status).to_contain_text("未充填ゾーン 0")
+            expect(tht_page.locator("#common-silk-plots")).to_be_disabled()
             expect(tht_page.locator("#common-silk-board")).to_be_enabled()
             expect(tht_page.locator("#common-silk-preview [data-common-silk-stroke]")).to_have_count(1)
             assert json.loads(four_json.input_value()) == four_doc
@@ -736,6 +821,7 @@ def run():
             assert combined_two["project"]["zones"][:2] == zone_doc["project"]["zones"]
             assert combined_two["project"]["routes"] == zone_doc["project"]["routes"]
             assert combined_two["evidence"] == zone_doc["evidence"]
+            exercise_combined_download(combined_two)
             tht_page.locator("#common-silk-panel > summary").click()
             tht_page.locator("#mixed-fill-run").locator("xpath=ancestor::details[1]").locator("summary").click()
             fill_url = "**/api/common-zone-preview"
