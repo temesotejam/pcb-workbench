@@ -1282,6 +1282,46 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         assert.equal(readFileSync(file,"utf8"),snapshot);
         assert.equal(JSON.stringify(full),snapshot);
         await assert.rejects(()=>hostedCommonZonedSilkPlotSummary(new Uint8Array(readFileSync(assemblyZip)),request,{fourLayer}));
+        // Fresh POS audit and explicit correction review on the same immutable archive.
+        const beforeCorrection=readFileSync(assemblyZip);
+        const correctionPath=join(dir,"combined-corrections-"+suffix+".json");
+        const runCorrection=(zip=assemblyZip,extra=[])=>JSON.parse(execFileSync("python3",
+          ["-m","scripts.common_artwork_assembly_candidate",zip,...extra],{cwd:root,encoding:"utf8",stdio:"pipe",timeout:120000}));
+        const template=runCorrection();
+        assert.equal(template.format,"pcbwb-common-artwork-assembly-correction-input");
+        assert.equal(template.reviewManifestSha256,createHash("sha256").update(assemblyFiles["review-manifest.json"]).digest("hex"));
+        assert.equal(template.boardSha256,ar.boardSha256);
+        assert.equal(template.revisionSha256,ar.revisionSha256);
+        assert.equal(template.placements.length,ar.count);
+        for(const row of template.placements){
+          for(const key of ["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"])assert.equal(row[key],null);
+          Object.assign(row,{offsetXmm:.1,offsetYmm:-.2,angleOffsetDeg:15,
+            datumSource:"Synthetic regression datum",orientationSource:"Synthetic regression orientation"});
+        }
+        writeFileSync(correctionPath,JSON.stringify(template));
+        const corrected=runCorrection(assemblyZip,["--corrections",correctionPath]);
+        assert.equal(corrected.format,"pcbwb-common-artwork-assembly-correction-review");
+        assert.equal(corrected.freshIndependentPosAudit,true);
+        for(const key of ["freshIndependentDrc","freshGerberAudit","centroidVerified","rotationVerified","sourceAuthenticated","partIdentityVerified","assemblyVerified","orderReady"])
+          assert.equal(corrected[key],false);
+        for(const row of corrected.placements){
+          const p=audit.placements.find(a=>a.ref===row.ref);
+          const [dx,dy]=[[.1,-.2],[.2,.1],[-.1,.2],[-.2,-.1]][p.modelRotationDeg/90];
+          assert.ok(Math.abs(row.candidateXmm-p.kiCadXmm-dx)<.000001);
+          assert.ok(Math.abs(row.candidateYmm-p.kiCadYmm-dy)<.000001);
+          assert.equal(row.candidateRotationDeg,(p.modelRotationDeg+15)%360);
+        }
+        const stale=structuredClone(template);stale.reviewManifestSha256="0".repeat(64);
+        writeFileSync(correctionPath,JSON.stringify(stale));
+        assert.throws(()=>runCorrection(assemblyZip,["--corrections",correctionPath]));
+        const incomplete=structuredClone(template);incomplete.placements[0].offsetXmm=null;
+        writeFileSync(correctionPath,JSON.stringify(incomplete));
+        assert.throws(()=>runCorrection(assemblyZip,["--corrections",correctionPath]));
+        const tamperZip=join(dir,"combined-tampered-parts-"+suffix+".zip");
+        writeFileSync(tamperZip,zipSync({...assemblyFiles,"REVIEW_ONLY-parts.csv":new TextEncoder().encode("tampered")}));
+        assert.throws(()=>runCorrection(tamperZip));
+        assert.deepEqual(readFileSync(assemblyZip),beforeCorrection);
+        console.log("Combined filled-board explicit correction review passed:",mixed?"mixed":"SMD only",suffix);
         console.log("Combined filled-board assembly anchor review passed:",mixed?"mixed":"SMD only",suffix);
         console.log("Combined copper/zone/silk review passed:",mixed?"mixed":"SMD only",suffix);
       };
