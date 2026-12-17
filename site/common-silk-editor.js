@@ -14,6 +14,32 @@ function dragPlacementTarget(origin,press,point,board){
   return {x,y};
 }
 
+// Verify the exact hosted exchange, then replay the bounded patch locally.
+// Hashes are integrity checks, not signatures; only a locally admitted replay is adoptable.
+export async function verifyExternalArtworkCandidate(bundle,document,localEvidence,replay){
+  const exact=(v,keys)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===keys;
+  const encoder=new TextEncoder();
+  const bounded=s=>typeof s==="string"&&s.length>0&&encoder.encode(s).length<=2000000;
+  const digest=async s=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",encoder.encode(s))),x=>x.toString(16).padStart(2,"0")).join("");
+  if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
+  if(!exact(bundle,"requestJson,response")||!bounded(bundle.requestJson))throw Error("編集候補の形式またはサイズが不正です");
+  const request=JSON.parse(bundle.requestJson),response=bundle.response;
+  if(!exact(request,"document,localEvidence,patch")||request.localEvidence!==localEvidence||
+     !exact(request.patch,"baseSha256,edits,version")||request.patch.version!==1||
+     !exact(response,"baseSha256,documentJson,format,independentDrcExecuted,localEvidence,orderReady,resultSha256,sourceSha256,version")||
+     response.format!=="pcbwb-common-artwork-edit-candidate"||response.version!==1||
+     response.localEvidence!==localEvidence||response.orderReady!==false||response.independentDrcExecuted!==false||
+     !bounded(response.documentJson))throw Error("編集候補のスコープまたは形式が不正です");
+  const snapshot=JSON.stringify(document);
+  if(JSON.stringify(request.document)!==snapshot||request.patch.baseSha256!==response.baseSha256||
+     response.baseSha256!==await digest(snapshot))throw Error("現在の設計と候補の編集元が一致しません");
+  if(response.sourceSha256!==await digest(bundle.requestJson)||response.resultSha256!==await digest(response.documentJson))
+    throw Error("候補のハッシュ照合に失敗しました");
+  const next=replay(request.patch.edits);
+  if(JSON.stringify(next.document)!==response.documentJson)throw Error("ローカル再実行と候補が一致しません");
+  return {next,edits:request.patch.edits};
+}
+
 export function mountCommonSilkEditor(parent,{catalog,options,source,download,confirmReplace,readServiceJson,checkConnectivity,hasLocalEvidence}){
   const panel=document.createElement("details");
   panel.id="common-silk-panel";
@@ -30,6 +56,11 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <label>一括編集 JSON（最大16操作・64 KB、全成功時のみ反映）<textarea id="common-silk-batch" rows="3" maxlength="64000" required></textarea></label>
   <button type="submit" id="common-silk-batch-submit">一括編集を適用</button>
   </form>
+  <label>外部AI編集候補（requestJson / response のJSON）<input type="file" id="common-silk-external-load" accept=".json,application/json"></label>
+  <pre id="common-silk-external-status" role="status">外部候補未選択</pre>
+  <label>変更内容<textarea id="common-silk-external-edits" rows="5" readonly></textarea></label>
+  <button type="button" id="common-silk-external-adopt" disabled>外部候補を採用</button>
+  <button type="button" id="common-silk-external-cancel" disabled>外部候補を取消</button>
   <label>既存オブジェクト<select id="common-silk-select"><option value="">新規</option></select></label>
   <form id="common-silk-form">
   <label>種類<select id="common-silk-kind"><option value="line">直線</option><option value="label">文字</option></select></label>
@@ -100,6 +131,13 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   const $=id=>panel.querySelector("#common-silk-"+id);
   let active=null,epoch=0,plotController=null;
   const undo=[],redo=[],historyLimit=8;
+  let external=null,externalToken=0;
+  function clearExternal(message="外部候補未選択"){
+    external=null;externalToken++;
+    $("external-edits").value="";
+    $("external-status").textContent=message;
+    $("external-adopt").disabled=$("external-cancel").disabled=true;
+  }
   let graphicStart=null,graphicEnd=null,graphicWaypoint=null,dragPlacement=null;
   const graphicStatus=s=>{$("graphic-status").textContent=s;};
   function resetGraphic(){
@@ -264,6 +302,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     $(id).addEventListener("change",clearRouteCheck);
   }
   function accept(next,mode="edit"){
+    clearExternal();
     if(mode==="open"){undo.length=redo.length=0;$("batch").value="";}
     else if(mode==="edit"&&active&&JSON.stringify(active.document)!==JSON.stringify(next.document)){
       pushHistory(undo,active.document);redo.length=0;
@@ -313,13 +352,43 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     const next=batchCommonZonedSilkEditorDocument(catalog(),active.document,JSON.parse($("batch").value),artworkOptions());
     accept(next);$("batch").value="";
   });};
+  $("external-load").onchange=async()=>{
+    const file=$("external-load").files[0];$("external-load").value="";
+    if(!file)return;
+    clearExternal("外部候補を照合中…");
+    const token=externalToken,before=active,revision=epoch,base=catalog();
+    const current=()=>token===externalToken&&active===before&&epoch===revision&&catalog()===base;
+    $("external-cancel").disabled=false;
+    try{
+      if(!before||!base||file.size>12000000)throw Error("設計を開き、12 MB以下の候補を指定してください");
+      const bundle=JSON.parse(await file.text());
+      if(!current())return;
+      const result=await verifyExternalArtworkCandidate(bundle,before.document,hasLocalEvidence(before.document),
+        edits=>batchCommonZonedSilkEditorDocument(base,before.document,edits,artworkOptions()));
+      if(!current())return;
+      external={...result,before,revision,base};
+      $("external-edits").value=JSON.stringify(result.edits,null,2);
+      $("external-status").textContent="照合・再実行済み "+result.edits.length+" 操作。未採用・独立DRC未実行・発注不可";
+      $("external-adopt").disabled=false;
+    }catch(e){if(current())clearExternal("外部候補拒否："+e.message);}
+    finally{if(token===externalToken&&!current())clearExternal("編集元が変更されたため候補を破棄しました");}
+  };
+  $("external-cancel").onclick=()=>clearExternal("外部候補を取り消しました");
+  $("external-adopt").onclick=()=>{
+    if(!external||active!==external.before||epoch!==external.revision||catalog()!==external.base){
+      clearExternal("編集元が変更されたため候補を破棄しました");return;
+    }
+    if(!window.confirm("表示した外部編集候補を現在の共通設計に採用しますか？ 未検証・発注不可です。"))return;
+    const next=external.next;
+    guard(()=>{accept(next);$("external-status").textContent="外部候補採用済み（Undo可能・独立DRC未実行・発注不可）";});
+  };
   for(const n of [2,4])$(n===2?"copy-two":"copy-four").onclick=()=>guard(()=>{
-    epoch++;invalidatePlots();const doc=source(n);if(!doc)throw Error("対象の共通設計を開始してください");open(doc);
+    clearExternal();epoch++;invalidatePlots();const doc=source(n);if(!doc)throw Error("対象の共通設計を開始してください");open(doc);
   });
   $("load").onchange=async()=>{
     const file=$("load").files[0];$("load").value="";
     if(!file)return;
-    const request=++epoch;invalidatePlots();
+    clearExternal();const request=++epoch;invalidatePlots();
     status("JSON読込中…（以前の設計を保持）");
     try{if(file.size>2000000)throw Error("入力上限2 MB");const raw=await file.text();
       if(request===epoch)open(JSON.parse(raw));
