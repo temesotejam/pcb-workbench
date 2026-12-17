@@ -5,12 +5,14 @@ import {join,resolve} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
+import {isDeepStrictEqual} from "node:util";
+import {openCommonSilkReviewDocument} from "../site/common-silk-review.js";
 import {readJson} from "./workspace-json.mjs";
 import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument,checkCommonZoneConnectivityCandidate} from "../site/round-tht-migration.js";
 import {resolveWorkspace,workspaceDocument} from "../site/draft-workspace.js";
 import {validateProject} from "../site/project-model.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
-import {referenceReviewRules} from "../site/reference-review-board.js";
+import {referenceReviewRules,appendReferenceSilkscreen} from "../site/reference-review-board.js";
 import {checkCommonReviewDrc,commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,commonReviewPlotInventory} from "./common-drill-review.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
@@ -70,15 +72,42 @@ export function commonFourLayerZoneInput(catalog,source,{localEvidence=false}={}
   return {document,board:report.board,report};
 }
 
+// Explicit combined admission: validate each restricted projection and require
+// identical normalized copper/evidence before restoring both feature sets.
+export function commonZoneSilkInput(catalog,source,{localEvidence=false,fourLayer=false}={}){
+  if(typeof localEvidence!=="boolean"||typeof fourLayer!=="boolean"||
+     source?.project?.schemaVersion!==(fourLayer?4:3)||
+     !Array.isArray(source.project.silkscreen)||!source.project.silkscreen.length)
+    throw Error("Explicit zoned silk document with nonempty artwork required");
+  const zonesOnly=structuredClone(source),silkOnly=structuredClone(source);
+  delete zonesOnly.project.silkscreen;delete zonesOnly.project.silkLabels;
+  delete silkOnly.project.zones;
+  const zone=(fourLayer?commonFourLayerZoneInput:commonZoneInput)(catalog,zonesOnly,{localEvidence});
+  const silk=openCommonSilkReviewDocument(catalog,silkOnly,localEvidence?{localImporter:importReviewedPart}:{});
+  const a=structuredClone(zone.document),b=structuredClone(silk.document);
+  delete a.project.zones;delete b.project.silkscreen;delete b.project.silkLabels;
+  if(!isDeepStrictEqual(a,b))throw Error("Combined review projections disagree");
+  const board=appendReferenceSilkscreen(zone.board,silk.document.project.silkscreen);
+  if(board!==silk.report.board)throw Error("Combined review board projections disagree");
+  const document=structuredClone(zone.document);
+  for(const key of ["silkscreen","silkLabels"])
+    if(Object.hasOwn(silk.document.project,key))document.project[key]=silk.document.project[key];
+  if(Buffer.byteLength(JSON.stringify(document))>2000000)throw Error("Combined review exceeds 2 MB");
+  return {document,board,report:zone.report,silkStrokes:silk.report.silkStrokes};
+}
+
 export function reviewCommonZones(inputPath,outputPath,options={}){
   if(typeof outputPath!=="string"||!outputPath.endsWith(".zip"))throw Error("New review ZIP path required");
   if(options.includeGerbers!==undefined&&typeof options.includeGerbers!=="boolean")throw Error("Invalid zone plot option");
   if(options.fourLayer!==undefined&&typeof options.fourLayer!=="boolean")throw Error("Invalid four-layer zone option");
   const fourLayer=options.fourLayer===true;
+  if(options.includeSilk!==undefined&&typeof options.includeSilk!=="boolean")throw Error("Invalid combined silk option");
+  const includeSilk=options.includeSilk===true;
+  if(includeSilk&&options.includeGerbers!==true)throw Error("Combined silk review requires Gerber export");
   const output=resolve(outputPath);
   try{lstatSync(output);throw Error("Refusing existing zone review output");}catch(e){if(e.code!=="ENOENT")throw e;}
   const catalogBytes=readFileSync(join(root,"library/catalog.json"));
-  const {document,board,report}=(fourLayer?commonFourLayerZoneInput:commonZoneInput)(JSON.parse(catalogBytes),readJson(inputPath),options);
+  const {document,board,report,silkStrokes}=(includeSilk?commonZoneSilkInput:fourLayer?commonFourLayerZoneInput:commonZoneInput)(JSON.parse(catalogBytes),readJson(inputPath),options);
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-common-zone-"));
   try{
     const run=(cmd,args,extra={})=>execFileSync(cmd,args,{cwd:dir,encoding:"utf8",timeout:120000,
@@ -127,12 +156,36 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
         if(sha(bounded(join(dir,p)))!==h)throw Error("Audited zone plot evidence changed: "+p);
       paths.push(...Object.keys(hashes));
       plotEvidence={drill:drillWithHash,gerber,filledBoardSha256:before["reference.kicad_pcb"]};
+      if(includeSilk){
+        // Plot the same filled/DRC-checked board, but compare legend against
+        // the validated pre-fill reference: KiCad rewrites board formatting.
+        const legend=join(dir,"legend");mkdirSync(legend);
+        run("kicad-cli",["pcb","export","gerbers","--layers","F.SilkS,B.SilkS",
+          "--exclude-refdes","--exclude-value","-o",legend+"/","reference.kicad_pcb"]);
+        const entries=readdirSync(legend).filter(n=>n!=="reference-job.gbrjob");
+        if(entries.length!==2||entries.some(n=>!/^reference[A-Za-z0-9_.-]*$/.test(n)))throw Error("Unexpected combined silk inventory");
+        const silkParity={};
+        for(const [side,layer] of [["Top","top"],["Bot","bottom"]]){
+          const names=entries.filter(n=>bounded(join(legend,n)).includes(Buffer.from("TF.FileFunction,Legend,"+side+"*")));
+          if(names.length!==1)throw Error("Missing or duplicate combined silk plot: "+side);
+          const p="legend/"+names[0],digest=sha(bounded(join(dir,p)));
+          const audit=JSON.parse(run("python3",["-m","scripts.silkscreen_audit","bare.kicad_pcb",p,"--side",side],{env:pythonEnv}));
+          if(audit.side!==side||audit.strokes!==silkStrokes[layer]||audit.silkQualified!==false||
+             audit.orderReady!==false||sha(bounded(join(dir,p)))!==digest)
+            throw Error("Combined silk plot parity mismatch: "+side);
+          silkParity[side]={...audit,file:p,sha256:digest};paths.push(p);
+        }
+        for(const [p,h] of Object.entries({...before,...hashes}))
+          if(sha(bounded(join(dir,p)))!==h)throw Error("Combined plot evidence changed: "+p);
+        plotEvidence.silkscreenParity=silkParity;
+      }
     }
     writeFileSync(join(dir,"DO_NOT_ORDER.txt"),plotEvidence?
       "REVIEW ONLY: nominal plotted geometry and DRC; no full-board model parity, process or assembly approval.\n":
       "REVIEW ONLY: no Gerber or independent full-board parity.\n");
     const files=Object.fromEntries(paths.map(p=>{const data=bounded(join(dir,p));return [p,{bytes:data.length,sha256:sha(data)}]}));
-    const manifest={format:fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
+    const manifest={format:includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:includeSilk?"filled-board-silk-plot-review-only":plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
+      ...(includeSilk?{copperLayers:fourLayer?4:2,silkQualified:false}:{}),
       catalogSha256:sha(catalogBytes),localEvidence:options.localEvidence===true,drc,zoneParity:parity,files,
       ...(plotEvidence?{plotEvidence}:{}),gerberVerified:!!plotEvidence,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};
     writeFileSync(join(dir,"review-manifest.json"),JSON.stringify(manifest,null,2)+"\n");
@@ -160,7 +213,7 @@ with zipfile.ZipFile("review.zip") as z:
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
   const [input,output,...extra]=process.argv.slice(2);
-  if(!input||!output||new Set(extra).size!==extra.length||extra.some(v=>!["--local-evidence","--gerbers","--four-layer"].includes(v)))
-    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--gerbers] [--four-layer]");
-  console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.includes("--local-evidence"),includeGerbers:extra.includes("--gerbers"),fourLayer:extra.includes("--four-layer")}),null,2));
+  if(!input||!output||new Set(extra).size!==extra.length||extra.some(v=>!["--local-evidence","--gerbers","--four-layer","--silk"].includes(v)))
+    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--gerbers] [--four-layer] [--silk]");
+  console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.includes("--local-evidence"),includeGerbers:extra.includes("--gerbers"),fourLayer:extra.includes("--four-layer"),includeSilk:extra.includes("--silk")}),null,2));
 }
