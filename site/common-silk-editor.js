@@ -2,11 +2,11 @@
 // sends an artwork-bearing design to an exporter which would omit it.
 import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument} from "./common-silk-review.js";
 
-export function mountCommonSilkEditor(parent,{catalog,options,source,download,confirmReplace}){
+export function mountCommonSilkEditor(parent,{catalog,options,source,download,confirmReplace,readServiceJson,checkConnectivity,hasLocalEvidence}){
   const panel=document.createElement("details");
   panel.id="common-silk-panel";
   panel.innerHTML=`<summary>共通2層・4層ゾーン・シルク編集（参考）</summary>
-  <p>共通設計の独立コピーです。ゾーンは未充填の外形のみ表示します。表面から透視した中心原点座標（右・上が正）。通常設計・配線編集・保存版は変更しません。統合JSONはCLIで独立検証できます。ブラウザからの統合出力・発注承認は未対応です。</p>
+  <p>共通設計の独立コピーです。ゾーンは未充填の外形のみ表示します。表面から透視した中心原点座標（右・上が正）。通常設計・配線編集・保存版は変更しません。統合JSONはCLIまたは同一オリジンの参考出力サービスで独立検証できます。発注承認は未対応です。</p>
   <button type="button" id="common-silk-copy-two">現在の2層設計からコピー</button>
   <button type="button" id="common-silk-copy-four">現在の4層設計からコピー</button>
   <label>シルク付き共通JSON読込<input type="file" id="common-silk-load" accept=".json,application/json"></label>
@@ -42,10 +42,13 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <div class="graphic-grid"><svg id="common-silk-preview" aria-label="共通シルク参考表示"></svg></div>
   <button id="common-silk-save" type="button">シルク付き設計JSON保存</button>
   <button id="common-silk-board" type="button">参考KiCad基板保存（未検証）</button>
+  <button id="common-silk-plots" type="button" disabled>統合製造参考ZIP取得（発注不可）</button>
+  <button id="common-silk-plots-cancel" type="button" disabled>取得取消</button>
+  <p role="status" id="common-silk-plots-status">製造参考ZIP未取得</p>
   </fieldset>`;
   parent.append(panel);
   const $=id=>panel.querySelector("#common-silk-"+id);
-  let active=null,epoch=0;
+  let active=null,epoch=0,plotController=null;
   const status=s=>{$("status").textContent=s;};
   const opt=(value,label)=>{const e=document.createElement("option");e.value=value;e.textContent=label;$("select").append(e);};
   const svg=(tag,attrs)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",tag);
@@ -99,8 +102,18 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       svg("line",{x1:l.from.x,y1:-l.from.y,x2:l.to.x,y2:-l.to.y,stroke:l.layer==="top"?"#fff":"#c9b4ff",
         "stroke-width":l.width,"stroke-linecap":"round","data-common-silk-stroke":l.id,"data-layer":l.layer});
   }
+  const plotStatus=s=>{$("plots-status").textContent=s;};
+  function plotButtons(){
+    const p=active?.document.project;
+    $("plots").disabled=!!plotController||!p?.zones?.length||!p?.silkscreen?.length;
+    $("plots-cancel").disabled=!plotController;
+  }
+  function invalidatePlots(message="製造参考ZIP未取得"){
+    const controller=plotController;plotController=null;controller?.abort();
+    plotStatus(message);plotButtons();
+  }
   function accept(next){
-    active=next;epoch++;
+    active=next;epoch++;invalidatePlots();
     $("controls").disabled=false;
     $("select").replaceChildren();opt("","新規");
     for(const {kind,item:l} of objects())opt(l.id,l.id+" / "+l.layer+" / "+(kind==="label"?l.text:"直線"));
@@ -129,11 +142,12 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   }
   function guard(fn){try{fn();}catch(e){status("拒否（以前の設計を保持）："+e.message);}}
   for(const n of [2,4])$(n===2?"copy-two":"copy-four").onclick=()=>guard(()=>{
-    epoch++;const doc=source(n);if(!doc)throw Error("対象の共通設計を開始してください");open(doc);
+    epoch++;invalidatePlots();const doc=source(n);if(!doc)throw Error("対象の共通設計を開始してください");open(doc);
   });
   $("load").onchange=async()=>{
-    const file=$("load").files[0],request=++epoch;$("load").value="";
+    const file=$("load").files[0];$("load").value="";
     if(!file)return;
+    const request=++epoch;invalidatePlots();
     status("JSON読込中…（以前の設計を保持）");
     try{if(file.size>2000000)throw Error("入力上限2 MB");const raw=await file.text();
       if(request===epoch)open(JSON.parse(raw));
@@ -173,6 +187,76 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   $("zone-remove").onclick=()=>guard(()=>{
     accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"remove-zone",id:$("zone-select").value},options()));
   });
+  $("plots-cancel").onclick=()=>invalidatePlots("取得を取り消しました");
+  $("plots").onclick=async()=>{
+    if($("plots").disabled||plotController)return;
+    const before=active,token=epoch,base=catalog(),controller=new AbortController();
+    plotController=controller;plotButtons();
+    const current=()=>plotController===controller&&active===before&&epoch===token&&catalog()===base;
+    const timer=setTimeout(()=>controller.abort(),210000);
+    const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+    try{
+      if(!base||!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
+      const next=openCommonZonedSilkEditorDocument(base,before.document,options()),doc=next.document;
+      const fourLayer=doc.project.schemaVersion===4;
+      if(!doc.project.zones?.length||!doc.project.silkscreen?.length)throw Error("ゾーンとシルクの両方が必要です");
+      checkConnectivity(doc.project.zones,next.report.preview.ratlines);
+      const localEvidence=hasLocalEvidence(doc);
+      if(localEvidence&&!window.confirm("独自部品の資料・型番・実装適合性は未検証です。発注不可の統合参考ZIPのため、設計と資料を同一オリジンのサービスに送信しますか？")){
+        plotStatus("送信を取り消しました");return;
+      }
+      const source=new TextEncoder().encode(JSON.stringify({document:doc,localEvidence}));
+      if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+      const hash=await sha(source);
+      if(!current())return;
+      const endpoint=new URL("/api/common-zoned-silk-plots",location.origin);
+      const opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
+      plotStatus("統合製造参考サービスを確認中…");
+      const info=await readServiceJson(await fetch(endpoint,opts),8192,current);
+      if(!current())return;
+      if(info?.service!=="pcbwb-common-zoned-silk-plots-v1"||info.orderReady!==false||
+        JSON.stringify(info.copperLayers)!=="[2,4]"||info.localEvidenceOptIn!==true||
+        info.assemblyVerified!==false||info.silkQualified!==false)throw Error("未対応の統合製造参考サービス");
+      plotStatus("KiCad銅箔充填・独立DRC・Gerber/ドリル・シルク照合中…");
+      const response=await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:source});
+      if(!current()){await response.body?.cancel();return;}
+      if(!response.ok||!response.headers.get("content-type")?.startsWith("application/zip")||
+        response.headers.get("X-PCBWB-Source-SHA256")!==hash){
+        await response.body?.cancel();throw Error("統合参考ZIP応答または入力照合が不正です (HTTP "+response.status+")");
+      }
+      const max=32*1024*1024,declared=response.headers.get("Content-Length");
+      if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max)){
+        await response.body?.cancel();throw Error("レスポンスサイズが不正です");
+      }
+      if(!response.body)throw Error("レスポンスがありません");
+      const reader=response.body.getReader(),chunks=[];let size=0;
+      try{
+        for(;;){
+          const {done,value}=await reader.read();
+          if(!current()){if(!done)await reader.cancel();return;}
+          if(done)break;
+          size+=value.byteLength;
+          if(size>max){await reader.cancel();throw Error("レスポンスが大きすぎます");}
+          chunks.push(value);
+        }
+      }finally{reader.releaseLock();}
+      const bytes=new Uint8Array(size);let offset=0;
+      for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+      if(size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||
+        response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("統合参考ZIPのハッシュ照合に失敗しました");
+      if(!current())return;
+      const {hostedCommonZonedSilkPlotSummary}=await import("./browser-independent-review-project.js");
+      const result=await hostedCommonZonedSilkPlotSummary(bytes,source,{fourLayer});
+      if(!current())return;
+      if(controller.signal.aborted)throw Error("取得時間上限");
+      const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=document.createElement("a");
+      a.href=url;a.download="PCBWB-COMMON-"+(fourLayer?"FOUR":"TWO")+"-LAYER-ZONED-SILK-DO-NOT-ORDER.zip";
+      document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      plotStatus("統合製造参考ZIP取得（発注不可） · ゾーン "+result.zoneCount+" 件 · シルク表 "+result.silkStrokes.top+" / 裏 "+result.silkStrokes.bottom+
+        " 線分 · 警告 "+result.findings+" 件 · エラー 0 / 未接続 0 · BOM/CPL未対応");
+    }catch(e){if(current())plotStatus("取得不可: "+(controller.signal.aborted?"取得時間上限":e.message));}
+    finally{clearTimeout(timer);if(plotController===controller){plotController=null;plotButtons();}}
+  };
   $("save").onclick=()=>guard(()=>download("DO_NOT_ORDER-common-silk.json",JSON.stringify(active.document)));
   $("board").onclick=()=>guard(()=>{
     if(typeof active.report.board!=="string")throw Error("参考基板を生成できません");
