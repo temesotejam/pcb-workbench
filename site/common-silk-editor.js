@@ -145,9 +145,9 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     epoch++;invalidatePlots();const doc=source(n);if(!doc)throw Error("対象の共通設計を開始してください");open(doc);
   });
   $("load").onchange=async()=>{
-    const file=$("load").files[0],request=++epoch;$("load").value="";
+    const file=$("load").files[0];$("load").value="";
     if(!file)return;
-    invalidatePlots();
+    const request=++epoch;invalidatePlots();
     status("JSON読込中…（以前の設計を保持）");
     try{if(file.size>2000000)throw Error("入力上限2 MB");const raw=await file.text();
       if(request===epoch)open(JSON.parse(raw));
