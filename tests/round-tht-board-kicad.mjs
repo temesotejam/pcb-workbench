@@ -665,7 +665,28 @@ for(const d of [null,{}, {violations:[],unconnected_items:[{}]},
 // Common schema-3 drill review from blank: no dummy mounting family.
 // Default browser and manufacturing admission stay unchanged.
 import {commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,reviewCommonDrills,parseCommonReviewOptions,checkCommonReviewDrc,commonReviewPlotInventory,checkCommonAssemblyAudit} from "../scripts/common-drill-review.mjs";
-import {commonAssemblyReviewTables} from "../site/assembly-review.js";
+import {commonAssemblyReviewTables,commonZonedSilkAssemblyReviewTables} from "../site/assembly-review.js";
+// Isolated table regression: synthetic identities, not catalog qualification.
+{
+  const revision="a".repeat(64),parts={parts:[
+    {lcsc:"C123",assembly:"smd",manufacturerPart:"X",value:"1k",package:"0603"},
+    {lcsc:"C124",assembly:"tht",manufacturerPart:"Y",value:"Header",package:"2-pin"}]};
+  const source={schemaVersion:3,zones:[{}],silkscreen:[{}],components:[
+    {ref:"R1",lcsc:"C123",pcb:{x:2,y:-1,rotation:90}},
+    {ref:"J1",lcsc:"C124",pcb:{x:5,y:3,rotation:180}}]};
+  const snapshot=JSON.stringify(source),a=commonZonedSilkAssemblyReviewTables(source,parts,revision);
+  assert.equal(a.count,2);
+  assert.ok(a.bom.includes('"C124"'));
+  assert.ok(a.placement.includes('"2","-1","90","Top"'));
+  assert.deepEqual(commonZonedSilkAssemblyReviewTables({...source,schemaVersion:4},parts,revision),a);
+  assert.equal(JSON.stringify(source),snapshot);
+  for(const mutate of [p=>p.zones=[],p=>p.silkscreen=[],p=>p.schemaVersion=2,
+    p=>p.components[1].ref="r1",p=>p.components[1].pcb.side="bottom",
+    p=>p.components[1].lcsc="C999",p=>p.components[1].pcb.rotation=45]){
+    const bad=structuredClone(source);mutate(bad);
+    assert.throws(()=>commonZonedSilkAssemblyReviewTables(bad,parts,revision));
+  }
+}
 for(const [args,g,d] of [[[],false,false],[["--gerbers"],true,false],[["--drc"],false,true],
   [["--gerbers","--drc"],true,true],[["--drc","--gerbers"],true,true]])
   assert.deepEqual(parseCommonReviewOptions(args),{includeGerbers:g,includeDrc:d});
@@ -1230,6 +1251,38 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
           mutate(files,m);files["review-manifest.json"]=encode(m);
           await assert.rejects(()=>hostedCommonZonedSilkPlotSummary(zipSync(files),request,{fourLayer}));
         }
+        // Separate opt-in assembly archive; the existing hosted inventory stays unchanged.
+        const assemblyZip=join(dir,"combined-parts-"+suffix+".zip");
+        assert.throws(()=>reviewCommonZones(file,assemblyZip,{...options,partsReview:true,includeGerbers:false}),/requires silk and Gerber/);
+        assert.throws(()=>reviewCommonZones(file,assemblyZip,{...options,partsReview:true,includeSilk:false}),/requires silk and Gerber/);
+        assert.equal(existsSync(assemblyZip),false);
+        assert.equal(manifest.assemblyReview,undefined);
+        const assembly=reviewCommonZones(file,assemblyZip,{...options,partsReview:true});
+        const ar=assembly.assemblyReview;
+        assert.equal(ar.count,full.project.components.length);
+        assert.equal(ar.revisionSha256,assembly.files["design.json"].sha256);
+        assert.equal(ar.boardSha256,assembly.files["reference.kicad_pcb"].sha256);
+        assert.equal(ar.boardSha256,assembly.plotEvidence.filledBoardSha256);
+        assert.equal(ar.anchorParity,true);assert.equal(ar.modelAngleParity,true);
+        for(const key of ["centroidVerified","rotationVerified","partIdentityVerified","sourceAuthenticityVerified","assemblyVerified","orderReady"])
+          assert.equal(ar[key],false);
+        const assemblyFiles=unzipSync(new Uint8Array(readFileSync(assemblyZip)));
+        const audit=JSON.parse(new TextDecoder().decode(assemblyFiles["REVIEW_ONLY-anchor-audit.json"]));
+        assert.equal(audit.boardSha256,ar.boardSha256);
+        assert.equal(audit.reviewPartsCount,ar.count);
+        assert.equal(audit.reviewPartsSha256,assembly.files["REVIEW_ONLY-parts.csv"].sha256);
+        assert.equal(audit.placementSha256,assembly.files["REVIEW_ONLY-placement.csv"].sha256);
+        assert.equal(audit.orderReady,false);
+        assert.deepEqual(audit.placements.map(p=>p.ref).sort(),full.project.components.map(p=>p.ref).sort());
+        for(const [name,record] of Object.entries(assembly.files)){
+          assert.equal(assemblyFiles[name].length,record.bytes);
+          assert.equal(createHash("sha256").update(assemblyFiles[name]).digest("hex"),record.sha256);
+        }
+        assert.throws(()=>reviewCommonZones(file,assemblyZip,{...options,partsReview:true}),/Refusing existing/);
+        assert.equal(readFileSync(file,"utf8"),snapshot);
+        assert.equal(JSON.stringify(full),snapshot);
+        await assert.rejects(()=>hostedCommonZonedSilkPlotSummary(new Uint8Array(readFileSync(assemblyZip)),request,{fourLayer}));
+        console.log("Combined filled-board assembly anchor review passed:",mixed?"mixed":"SMD only",suffix);
         console.log("Combined copper/zone/silk review passed:",mixed?"mixed":"SMD only",suffix);
       };
       await verifyCombined(plane,true);
