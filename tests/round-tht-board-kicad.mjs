@@ -1040,7 +1040,7 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
       assert.equal(innerReport.expectedVias.length,2);
       assert.equal(innerReport.orderReady,false);
       // Common silk edits reuse the ordinary model without replacing copper.
-      const {openCommonSilkReviewDocument,editCommonSilkReviewDocument,openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument}=await import("../site/common-silk-review.js");
+      const {openCommonSilkReviewDocument,editCommonSilkReviewDocument,openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument,batchCommonZonedSilkEditorDocument}=await import("../site/common-silk-review.js");
       const {reviewCommonSilk}=await import("../scripts/common-silk-review.mjs");
       for(const source of [state.document,inner]){
         const before=JSON.stringify(source);
@@ -1143,6 +1143,16 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         const restored=editCommonZonedSilkEditorDocument(catalog,changed.document,{type:"update-zone",...zone},opts);
         assert.deepEqual(restored.document,full);
         const newLine={type:"add-silk-line",layer:"top",width:.2,from:{x:-3,y:8},to:{x:0,y:8}};
+        const batchEdits=[{type:"remove-route",id:route.id},newLine];
+        const batched=batchCommonZonedSilkEditorDocument(catalog,full,batchEdits,opts);
+        assert.deepEqual(batched,physicalEdit(physicalEdit(full,batchEdits[0]).document,newLine));
+        assert.deepEqual(batched.document.evidence,full.evidence);
+        assert.deepEqual(batched.document.project.zones,full.project.zones);
+        assert.throws(()=>batchCommonZonedSilkEditorDocument(catalog,full,[batchEdits[0],{type:"remove-route",id:"missing"}],opts),/edit 2 rejected/);
+        assert.throws(()=>batchCommonZonedSilkEditorDocument(catalog,full,[],opts));
+        assert.throws(()=>batchCommonZonedSilkEditorDocument(catalog,full,Array(17).fill(newLine),opts));
+        assert.throws(()=>batchCommonZonedSilkEditorDocument(catalog,full,[{type:"bad",text:"x".repeat(64000)}],opts));
+        assert.equal(JSON.stringify(full),snapshot);
         const edited=editCommonZonedSilkEditorDocument(catalog,full,newLine,opts);
         assert.deepEqual(edited.document.project.zones,full.project.zones);
         assert.deepEqual(edited.document.project.routes,full.project.routes);
