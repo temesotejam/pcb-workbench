@@ -666,6 +666,72 @@ def run():
             expect(tht_page.locator("#common-silk-route").locator("option")).to_have_count(len(combined_doc["project"]["routes"]) + 1)
             expect(tht_page.locator("#common-silk-undo")).to_be_disabled()
             expect(tht_page.locator("#common-silk-redo")).to_be_disabled()
+            # Real pointer drag keeps the grabbed pad offset and never changes the document until submit.
+            def drag_graph_pad(pin, dx, dy):
+                key = json.dumps({"ref": pin["ref"], "pin": pin["pin"]}, separators=(",", ":"))
+                pad = graph.locator("[data-common-silk-pad]")
+                idx = pad.evaluate_all("(pads, key) => pads.findIndex(p => p.getAttribute('data-common-silk-pad') === key)", key)
+                assert idx >= 0
+                pad = pad.nth(idx)
+                pad.scroll_into_view_if_needed()
+                coords = pad.evaluate("""(pad, delta) => {
+                    const r = pad.getBoundingClientRect(), svg = pad.ownerSVGElement;
+                    const x = r.x+r.width/2, y = r.y+r.height/2;
+                    const m = svg.getScreenCTM();
+                    return [x,y,x+m.a*delta[0]-m.c*delta[1],y+m.b*delta[0]-m.d*delta[1]];
+                }""", [dx, dy])
+                tht_page.mouse.move(coords[0], coords[1])
+                tht_page.mouse.down()
+                tht_page.mouse.move(coords[2], coords[3], steps=5)
+                tht_page.mouse.up()
+
+            mode.select_option("drag")
+            click_graph_pad(route["from"])
+            expect(graphic_status).to_contain_text("接続配線")
+            ref = route["from"]["ref"]
+            attached = [r for r in combined_doc["project"]["routes"] if ref in (r["from"]["ref"], r["to"]["ref"])]
+            batch.fill(json.dumps([{"type": "remove-route", "id": r["id"]} for r in attached]))
+            tht_page.locator("#common-silk-batch-submit").click()
+            with tht_page.expect_download() as drag_source:
+                tht_page.locator("#common-silk-save").click()
+            drag_doc = json.loads(Path(drag_source.value.path()).read_text())
+            assert not any(ref in (r["from"]["ref"], r["to"]["ref"]) for r in drag_doc["project"]["routes"])
+            original = next(c["pcb"] for c in drag_doc["project"]["components"] if c["ref"] == ref)
+            dx = -1 if original["x"] > 0 else 1
+            expected_x = math.floor((original["x"] + dx)*4+.5)/4
+            expected_y = math.floor(original["y"]*4+.5)/4
+            for cancel in (True, False):
+                mode.select_option("drag")
+                drag_graph_pad(route["from"], dx, 0)
+                expect(graphic_status).to_contain_text("配置候補")
+                assert float(tht_page.locator("#common-silk-pcb-x").input_value()) == expected_x
+                assert float(tht_page.locator("#common-silk-pcb-y").input_value()) == expected_y
+                assert graph.locator("[data-common-silk-drag-pad]").count() > 0
+                with tht_page.expect_download() as drag_staged:
+                    tht_page.locator("#common-silk-save").click()
+                assert json.loads(Path(drag_staged.value.path()).read_text()) == drag_doc
+                if cancel:
+                    graph.press("Escape")
+                    expect(mode).to_have_value("none")
+                    expect(graph.locator("[data-common-silk-drag-pad]")).to_have_count(0)
+                    assert float(tht_page.locator("#common-silk-pcb-x").input_value()) == original["x"]
+                else:
+                    tht_page.locator("#common-silk-place").click()
+                    expect(mode).to_have_value("none")
+                    with tht_page.expect_download() as drag_committed:
+                        tht_page.locator("#common-silk-save").click()
+                    expected = json.loads(json.dumps(drag_doc))
+                    next(c["pcb"] for c in expected["project"]["components"] if c["ref"] == ref).update(x=expected_x, y=expected_y)
+                    assert json.loads(Path(drag_committed.value.path()).read_text()) == expected
+                    tht_page.locator("#common-silk-undo").click()
+                    with tht_page.expect_download() as drag_undone:
+                        tht_page.locator("#common-silk-save").click()
+                    assert json.loads(Path(drag_undone.value.path()).read_text()) == drag_doc
+            tht_page.once("dialog", lambda dialog: dialog.accept())
+            tht_page.locator("#common-silk-load").set_input_files(combined_saved.value.path())
+            expect(tht_page.locator("#common-silk-route").locator("option")).to_have_count(len(combined_doc["project"]["routes"]) + 1)
+            expect(tht_page.locator("#common-silk-undo")).to_be_disabled()
+            expect(tht_page.locator("#common-silk-redo")).to_be_disabled()
             # Existing-route graphical edits are staged and cancellation restores the exact form.
             tht_page.locator("#common-silk-route").select_option(route["id"])
             mode.select_option("edit-route")
@@ -1028,6 +1094,30 @@ def run():
             with tht_page.expect_download() as via_two_cancelled:
                 tht_page.locator("#common-silk-save").click()
             assert json.loads(Path(via_two_cancelled.value.path()).read_text()) == combined_two
+            # Two-layer working copy also stages a real drag without altering the source.
+            ref = two_route["from"]["ref"]
+            attached = [r for r in combined_two["project"]["routes"] if ref in (r["from"]["ref"], r["to"]["ref"])]
+            batch.fill(json.dumps([{"type": "remove-route", "id": r["id"]} for r in attached]))
+            tht_page.locator("#common-silk-batch-submit").click()
+            with tht_page.expect_download() as two_drag_source:
+                tht_page.locator("#common-silk-save").click()
+            two_drag_doc = json.loads(Path(two_drag_source.value.path()).read_text())
+            assert not any(ref in (r["from"]["ref"], r["to"]["ref"]) for r in two_drag_doc["project"]["routes"])
+            original = next(c["pcb"] for c in two_drag_doc["project"]["components"] if c["ref"] == ref)
+            tht_page.locator("#common-silk-view").select_option("all")
+            mode.select_option("drag")
+            drag_graph_pad(two_route["from"], -1 if original["x"] > 0 else 1, 0)
+            expect(graphic_status).to_contain_text("配置候補")
+            assert graph.locator("[data-common-silk-drag-pad]").count() > 0
+            mode.select_option("none")
+            expect(graph.locator("[data-common-silk-drag-pad]")).to_have_count(0)
+            with tht_page.expect_download() as two_drag_cancelled:
+                tht_page.locator("#common-silk-save").click()
+            assert json.loads(Path(two_drag_cancelled.value.path()).read_text()) == two_drag_doc
+            tht_page.locator("#common-silk-undo").click()
+            with tht_page.expect_download() as two_drag_undone:
+                tht_page.locator("#common-silk-save").click()
+            assert json.loads(Path(two_drag_undone.value.path()).read_text()) == combined_two
             exercise_combined_download(combined_two)
             tht_page.locator("#common-silk-panel > summary").click()
             tht_page.locator("#mixed-fill-run").locator("xpath=ancestor::details[1]").locator("summary").click()
