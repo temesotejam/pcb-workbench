@@ -42,6 +42,17 @@ export function commonAssemblyReviewTables(project,catalog,revision){
     throw Error("Common assembly review requires a schema-3 two-layer model");
   return reviewTables(project,catalog,revision,false,true);
 }
+// Combined artwork review: callers must first admit the full zoned/silk model.
+// Keep the existing common schema-3 entry and detached bottom-side gate unchanged.
+export function commonZonedSilkAssemblyReviewTables(project,catalog,revision){
+  if(![3,4].includes(project?.schemaVersion)||!Array.isArray(project.components)||
+     !Array.isArray(project.zones)||!project.zones.length||project.zones.length>16||
+     !Array.isArray(project.silkscreen)||!project.silkscreen.length)
+    throw Error("Combined assembly review requires zoned common artwork");
+  const refs=project.components.map(c=>String(c.ref).toUpperCase());
+  if(new Set(refs).size!==refs.length)throw Error("Case-insensitive duplicate assembly reference");
+  return reviewTables(project,catalog,revision,false,true);
+}
 function reviewTables(project,catalog,revision,allowBottom,allowTht=false){
   if(!/^[0-9a-f]{64}$/.test(revision)||!Array.isArray(project?.components)||
      !project.components.length||project.components.length>100||!Array.isArray(catalog?.parts))
