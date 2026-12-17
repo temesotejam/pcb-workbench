@@ -80,7 +80,45 @@ export function openCommonZonedSilkEditorDocument(base,source,options={}){
 
 export function editCommonZonedSilkEditorDocument(base,source,edit,options={}){
   const {document}=openCommonZonedSilkEditorDocument(base,source,options);
-  if(["add-zone","update-zone","remove-zone"].includes(edit?.type)){
+  if(["add-route","update-route","remove-route"].includes(edit?.type)){
+    // Use the same strict common geometry admission as the separate route
+    // editors. Endpoints and net identity cannot change on an update.
+    const keys=edit.type==="remove-route"?"id,type":edit.type==="update-route"?
+      "id,layer,type,waypoints,width":"from,layer,to,type,waypoints,width";
+    if(!exact(edit,keys))throw Error("Explicit common route edit required");
+    const p=document.project;
+    if(edit.type==="remove-route"){
+      if(!p.routes.some(r=>r.id===edit.id))throw Error("Unknown route");
+      p.routes=p.routes.filter(r=>r.id!==edit.id);
+    }else{
+      if(!Array.isArray(edit.waypoints)||edit.waypoints.length>100)throw Error("Invalid route waypoints");
+      const geometry={layer:edit.layer,width:edit.width,waypoints:structuredClone(edit.waypoints)};
+      if(edit.type==="update-route"){
+        const i=p.routes.findIndex(r=>r.id===edit.id);
+        if(i<0)throw Error("Unknown route");
+        p.routes[i]={...p.routes[i],...geometry};
+      }else{
+        const {from,to}=edit;
+        const pin=q=>exact(q,"pin,ref")&&typeof q.ref==="string"&&typeof q.pin==="string";
+        const same=(a,b)=>a.ref===b.ref&&a.pin===b.pin;
+        if(!pin(from)||!pin(to)||same(from,to))throw Error("Distinct route endpoints required");
+        const net=p.nets.find(n=>[from,to].every(q=>n.pins.some(v=>same(q,v))));
+        if(!net)throw Error("Route endpoints must share a logical net");
+        if(p.routes.length>=256)throw Error("Route limit exceeded");
+        let i=1;while(p.routes.some(r=>r.id==="T"+i))i++;
+        p.routes.push({id:"T"+i,net:net.name,from:structuredClone(from),to:structuredClone(to),...geometry});
+      }
+    }
+  }else if(edit?.type==="place"){
+    if(!exact(edit,"ref,rotation,type,view,x,y")||!["pcb","schematic"].includes(edit.view))
+      throw Error("Explicit common placement edit required");
+    if(edit.view==="pcb"&&document.project.routes.some(r=>r.from.ref===edit.ref||r.to.ref===edit.ref))
+      throw Error("Remove attached routes before moving a PCB component");
+    const silkOnly=structuredClone(document);delete silkOnly.project.zones;
+    const {project,catalog}=admit(base,silkOnly,options);
+    const next=applyEdit(project,edit,catalog);
+    document.project.components=next.components;
+  }else if(["add-zone","update-zone","remove-zone"].includes(edit?.type)){
     const keys=edit.type==="remove-zone"?"id,type":edit.type==="update-zone"?
       "bounds,clearance,id,layer,net,type":"bounds,clearance,layer,net,type";
     if(!exact(edit,keys)||(edit.type!=="remove-zone"&&!exact(edit.bounds,"xMax,xMin,yMax,yMin")))
