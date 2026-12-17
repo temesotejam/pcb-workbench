@@ -39,6 +39,9 @@ COMMON_ARTWORK_EDIT_INFO = b'{"service":"pcbwb-common-artwork-edit-v1","orderRea
 COMMON_ZONED_SILK_API = "/api/common-zoned-silk-plots"
 COMMON_ZONED_SILK_INFO = b'{"service":"pcbwb-common-zoned-silk-plots-v1","orderReady":false,"copperLayers":[2,4],"localEvidenceOptIn":true,"assemblyVerified":false,"silkQualified":false}'
 COMMON_ZONED_SILK_FILENAME = "PCBWB-COMMON-ZONED-SILK-DO-NOT-ORDER.zip"
+COMMON_ARTWORK_PARTS_API = "/api/common-artwork-parts-review"
+COMMON_ARTWORK_PARTS_INFO = b'{"service":"pcbwb-common-artwork-parts-review-v1","orderReady":false,"copperLayers":[2,4],"localEvidenceOptIn":true,"partsReview":true,"assemblyVerified":false,"correctionsRequired":true}'
+COMMON_ARTWORK_PARTS_FILENAME = "PCBWB-COMMON-ARTWORK-PARTS-DO-NOT-ORDER.zip"
 COMMON_LOCAL_API = "/api/common-local-evidence-review"
 COMMON_LOCAL_FILENAME = "PCBWB-LOCAL-EVIDENCE-REVIEW-DO-NOT-ORDER.zip"
 COMMON_LOCAL_INFO = b'{"service":"pcbwb-common-local-evidence-review-v1","orderReady":false,"independentDrc":true,"gerberLayers":6,"partsReview":true,"assemblyVerified":false,"sourceAuthenticityVerified":false,"partIdentityVerified":false,"manifestFiles":14}'
@@ -1916,7 +1919,7 @@ def common_zone_request(source, *, four_layer=False):
     return request, document, document_bytes, zones
 
 
-def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=False, include_silk=False):
+def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=False, include_silk=False, include_parts=False):
     """Check bounded fresh plot archive and exact design binding before delivery.
 
     The CLI independently audits plot geometry; this boundary checks inventory,
@@ -1927,25 +1930,31 @@ def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=Fa
             raise ValueError()
         plot_count = 9 if four_layer else 7
         format_name = "pcbwb-common-four-layer-zone-fill-review" if four_layer else "pcbwb-common-zone-fill-review"
-        if type(include_silk) is not bool:
+        if (type(include_silk) is not bool or type(include_parts) is not bool
+                or (include_parts and not include_silk)):
             raise ValueError()
         if include_silk:
             format_name = "pcbwb-common-zoned-silk-review"
         legend_count = 2 if include_silk else 0
+        part_count = 3 if include_parts else 0
         if output.is_symlink() or not output.is_file() or not 0 < output.stat().st_size <= MAX_RESULT:
             raise ValueError()
         body = output.read_bytes()
         fixed = {"design.json", "bare.kicad_pcb", "reference.kicad_pcb",
                  "reference.kicad_dru", "drc.json", "DO_NOT_ORDER.txt"}
+        if include_parts:
+            fixed.update({"REVIEW_ONLY-parts.csv", "REVIEW_ONLY-placement.csv",
+                          "REVIEW_ONLY-anchor-audit.json"})
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
             entries = archive.infolist()
             names = {e.filename for e in entries}
-            if (len(entries) != plot_count + legend_count + 7 or len(names) != plot_count + legend_count + 7
+            if (len(entries) != plot_count + legend_count + part_count + 7 or len(names) != plot_count + legend_count + part_count + 7
                     or not fixed | {"review-manifest.json"} <= names
                     or any(e.is_dir() or not 0 < e.file_size <= MAX_RESULT for e in entries)
                     or sum(e.file_size for e in entries) > MAX_RESULT):
                 raise ValueError()
-            manifest = json.loads(archive.read("review-manifest.json"))
+            manifest_bytes = archive.read("review-manifest.json")
+            manifest = json.loads(manifest_bytes)
             files = manifest["files"]
             legends = {n for n in files if n.startswith("legend/")}
             plots = set(files) - fixed - legends
@@ -2030,13 +2039,30 @@ def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=Fa
                 raise ValueError()
         elif "silkscreenParity" in evidence or "silkQualified" in manifest:
             raise ValueError()
+        if include_parts:
+            # Reuse the independent correction admission rather than maintaining
+            # another POS/parts/outline verifier. No corrections are inferred.
+            from .common_artwork_assembly_candidate import checked_inputs
+            manifest_hash, inputs, frame = checked_inputs(output, verify_origin=True)
+            anchor = inputs[0]
+            if (manifest_hash != hashlib.sha256(manifest_bytes).hexdigest()):
+                raise ValueError()
+            if (anchor["reviewPartsCount"] != len(document["project"]["components"])
+                    or anchor["boardSha256"] != files["reference.kicad_pcb"]["sha256"]
+                    or anchor["revisionSha256"] != files["design.json"]["sha256"]
+                    or frame["posAndGerberOutlineFrameVerified"] is not True
+                    or frame["factoryOriginVerified"] is not False):
+                raise ValueError()
+        elif "assemblyReview" in manifest:
+            raise ValueError()
         return body
     except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError,
-            OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+            OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError,
+            subprocess.SubprocessError, csv.Error) as exc:
         raise Rejected("Invalid common zone plot ZIP or snapshot binding") from exc
 
 
-def common_zone_plots(source, *, four_layer=False, include_silk=False):
+def common_zone_plots(source, *, four_layer=False, include_silk=False, include_parts=False):
     request, document, document_bytes, _ = common_zone_request(source, four_layer=four_layer)
     if include_silk and (not isinstance(document["project"].get("silkscreen"), list)
                          or not document["project"]["silkscreen"]):
@@ -2051,16 +2077,18 @@ def common_zone_plots(source, *, four_layer=False, include_silk=False):
                    str(archive), "--gerbers"]
         if include_silk:
             command.append("--silk")
+        if include_parts:
+            command.append("--parts-review")
         if four_layer:
             command.append("--four-layer")
         if request["localEvidence"]:
             command.append("--local-evidence")
         if run_stage(command, work, env):
             raise Rejected("Common zone fill, DRC or plot audit rejected")
-        return common_zone_plot_delivery(archive, document, request["localEvidence"], four_layer=four_layer, include_silk=include_silk)
+        return common_zone_plot_delivery(archive, document, request["localEvidence"], four_layer=four_layer, include_silk=include_silk, include_parts=include_parts)
 
 
-def common_zoned_silk_plots(source):
+def common_zoned_silk_plots(source, *, include_parts=False):
     """Explicit combined endpoint; infer stack only from validated schema."""
     try:
         schema = json.loads(source)["document"]["project"]["schemaVersion"]
@@ -2068,7 +2096,12 @@ def common_zoned_silk_plots(source):
             raise ValueError()
     except (ValueError, TypeError, KeyError, UnicodeError, RecursionError) as exc:
         raise Rejected("Common 2/4-layer design required") from exc
-    return common_zone_plots(source, four_layer=schema == 4, include_silk=True)
+    return common_zone_plots(source, four_layer=schema == 4, include_silk=True, include_parts=include_parts)
+
+
+def common_artwork_parts_review(source):
+    """Fresh server-generated archive for explicit assembly correction review."""
+    return common_zoned_silk_plots(source, include_parts=True)
 
 
 def common_zone_preview(source, *, four_layer=False):
@@ -2239,7 +2272,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  common_four_zone_runner=common_four_zone_preview,
                  common_four_zone_plot_runner=common_four_zone_plots,
                  common_four_route_runner=common_four_layer_route,
-                 common_zoned_silk_runner=common_zoned_silk_plots, common_artwork_edit_runner=common_artwork_edit):
+                 common_zoned_silk_runner=common_zoned_silk_plots, common_artwork_edit_runner=common_artwork_edit,
+                 common_artwork_parts_runner=common_artwork_parts_review):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -2299,6 +2333,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, COMMON_FOUR_ZONE_INFO)
             if self.path == COMMON_ARTWORK_EDIT_API:
                 return self.reply(200, COMMON_ARTWORK_EDIT_INFO)
+            if self.path == COMMON_ARTWORK_PARTS_API:
+                return self.reply(200, COMMON_ARTWORK_PARTS_INFO)
             if self.path == COMMON_ZONED_SILK_API:
                 return self.reply(200, COMMON_ZONED_SILK_INFO)
             if self.path == COMMON_FOUR_ZONE_PLOT_API:
@@ -2364,6 +2400,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, COMMON_FOUR_ZONE_INFO)
             if self.path == COMMON_ARTWORK_EDIT_API:
                 return self.reply(200, COMMON_ARTWORK_EDIT_INFO)
+            if self.path == COMMON_ARTWORK_PARTS_API:
+                return self.reply(200, COMMON_ARTWORK_PARTS_INFO)
             if self.path == COMMON_ZONED_SILK_API:
                 return self.reply(200, COMMON_ZONED_SILK_INFO)
             if self.path == COMMON_FOUR_ZONE_PLOT_API:
@@ -2423,7 +2461,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_FOUR_ZONE_PLOT_API, COMMON_ZONED_SILK_API, COMMON_ARTWORK_EDIT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
+            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_FOUR_ZONE_PLOT_API, COMMON_ZONED_SILK_API, COMMON_ARTWORK_EDIT_API, COMMON_ARTWORK_PARTS_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -2442,7 +2480,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, COMMON_ZONED_SILK_API: common_zoned_silk_runner, COMMON_ARTWORK_EDIT_API: common_artwork_edit_runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, COMMON_FOUR_ROUTE_API: common_four_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
+                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, COMMON_ZONED_SILK_API: common_zoned_silk_runner, COMMON_ARTWORK_EDIT_API: common_artwork_edit_runner, COMMON_ARTWORK_PARTS_API: common_artwork_parts_runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, COMMON_FOUR_ROUTE_API: common_four_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
@@ -2453,6 +2491,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, result)
             if self.path == COMMON_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_FILENAME)
+            if self.path == COMMON_ARTWORK_PARTS_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_ARTWORK_PARTS_FILENAME)
             if self.path == COMMON_ZONED_SILK_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_ZONED_SILK_FILENAME)
             if self.path == COMMON_FOUR_ZONE_PLOT_API:
