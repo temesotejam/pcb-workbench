@@ -701,13 +701,17 @@ def run():
             via_drill = tht_page.locator("#common-silk-via-drill")
             mode.select_option("edit-route")
             expect(via_layer).to_be_enabled()
-            via_layer.select_option(route["layer"])
+            terminal_layer = route["layer"]
+            for waypoint in original_points:
+                if "via" in waypoint:
+                    terminal_layer = waypoint["via"]["toLayer"]
+            via_layer.select_option(terminal_layer)
             via_next.check()
             click_graph_point(.5, .75)
             expect(graphic_status).to_contain_text("図上指定拒否")
             assert json.loads(route_points.input_value()) == original_points
             expect(via_next).to_be_checked()
-            via_layer.select_option("bottom" if route["layer"] != "bottom" else "top")
+            via_layer.select_option("bottom" if terminal_layer != "bottom" else "top")
             via_diameter.fill(".6")
             via_drill.fill(".6")
             click_graph_point(.5, .75)
@@ -731,6 +735,18 @@ def run():
             assert json.loads(route_points.input_value()) == original_points
             expect(via_next).not_to_be_checked()
             expect(graph.locator("[data-common-silk-draft-via]")).to_have_count(0)
+            # The new-route path also accepts one-shot via geometry after the first pad.
+            mode.select_option("route")
+            tht_page.locator("#common-silk-route-layer").select_option("top")
+            click_graph_pad(route["from"])
+            via_layer.select_option("inner2")
+            via_next.check()
+            click_graph_point(.5, .75)
+            assert json.loads(route_points.input_value()) == [
+                {"x": .5, "y": .75, "via": {"diameter": .6, "drill": .3, "toLayer": "inner2"}}]
+            expect(graph.locator("[data-common-silk-draft-via]")).to_have_count(1)
+            tht_page.locator("#common-silk-graphic-cancel").click()
+            assert json.loads(route_points.input_value()) == []
             # Synthetic service tests exercise real browser ZIP validation, not KiCad geometry.
             import hashlib
             import io
