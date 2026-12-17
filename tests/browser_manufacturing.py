@@ -1014,6 +1014,43 @@ def run():
                     source["project"]["silkscreen"] = [
                         {"id":"S1","layer":"bottom","width":.2,"from":{"x":10,"y":-8},"to":{"x":13,"y":-8}},
                         {"id":"S2","layer":"top","width":.2,"from":{"x":-13,"y":8},"to":{"x":-10,"y":8}}]
+                    # Actual hosted external edit, then carry that exact candidate through
+                    # the existing graphical via and independent fabrication workflow.
+                    snapshot = page.evaluate("(d)=>JSON.stringify(d)", source)
+                    digest = hashlib.sha256(snapshot.encode("utf8")).hexdigest()
+                    edit = {"type":"update-silk-line","id":"S2","layer":"top","width":.2,
+                            "from":{"x":-12.5,"y":8},"to":{"x":-10,"y":8}}
+                    envelope = {"document":source,"localEvidence":True,
+                                "patch":{"version":1,"baseSha256":digest,"edits":[edit]}}
+                    def external_edit(body):
+                        return page.evaluate("""async body=>{
+                            const raw=JSON.stringify(body);
+                            const res=await fetch('/api/common-artwork-edit',{
+                                method:'POST',credentials:'same-origin',
+                                headers:{'Content-Type':'application/json'},body:raw});
+                            return {status:res.status,raw,payload:await res.json()};
+                        }""", body)
+                    for bad in (
+                        {**envelope,"localEvidence":False},
+                        {**envelope,"patch":{**envelope["patch"],"baseSha256":"0"*64}},
+                        {**envelope,"patch":{**envelope["patch"],"edits":[edit,{"type":"remove-route","id":"missing"}]}}
+                    ):
+                        failed = external_edit(bad)
+                        assert failed["status"] == 422 and "documentJson" not in failed["payload"]
+                    response = external_edit(envelope)
+                    assert response["status"] == 200, response["payload"]
+                    candidate = response["payload"]
+                    assert candidate["sourceSha256"] == hashlib.sha256(response["raw"].encode("utf8")).hexdigest()
+                    assert candidate["baseSha256"] == digest
+                    assert candidate["resultSha256"] == hashlib.sha256(candidate["documentJson"].encode("utf8")).hexdigest()
+                    assert candidate["orderReady"] is False and candidate["independentDrcExecuted"] is False
+                    assert candidate["localEvidence"] is True
+                    assert page.evaluate("(d)=>JSON.stringify(d)", source) == snapshot
+                    expected_edit = json.loads(snapshot)
+                    expected_edit["project"]["silkscreen"][1]["from"]["x"] = -12.5
+                    source = json.loads(candidate["documentJson"])
+                    assert source == expected_edit
+                    print("Live authenticated external artwork edit verified:", fixture_name, flush=True)
                     control("load").set_input_files(dict(name="graphical-via.json",mimeType="application/json",
                                                          buffer=json.dumps(source).encode()))
                     expect(control("status")).to_contain_text("共通"+("4" if four else "2")+"層")
