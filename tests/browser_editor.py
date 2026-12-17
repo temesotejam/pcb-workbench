@@ -602,6 +602,65 @@ def run():
             with tht_page.expect_download() as batched:
                 tht_page.locator("#common-silk-save").click()
             assert json.loads(Path(batched.value.path()).read_text()) == detached
+            # Graphical staging uses the SVG screen transform, not CSS pixel ratios.
+            mode = tht_page.locator("#common-silk-graphic-mode")
+            graph = tht_page.locator("#common-silk-preview")
+            graphic_status = tht_page.locator("#common-silk-graphic-status")
+            tht_page.locator("#common-silk-view").select_option("all")
+            tht_page.locator("#common-silk-component").select_option(route["from"]["ref"])
+            def click_graph_point(x, y):
+                client = graph.evaluate("(svg, p) => { const q = new DOMPoint(p[0], -p[1]).matrixTransform(svg.getScreenCTM()); return {clientX:q.x, clientY:q.y}; }", [x, y])
+                graph.locator("rect").first.dispatch_event("click", client)
+            def click_graph_pad(pin):
+                key = json.dumps({"ref": pin["ref"], "pin": pin["pin"]}, separators=(",", ":"))
+                pads = graph.locator("[data-common-silk-pad]")
+                idx = pads.evaluate_all("(pads, key) => pads.findIndex(p => p.getAttribute('data-common-silk-pad') === key)", key)
+                assert idx >= 0
+                pads.nth(idx).click()
+            mode.select_option("place")
+            click_graph_point(.5, .75)
+            expect(tht_page.locator("#common-silk-pcb-x")).to_have_value("0.5")
+            expect(tht_page.locator("#common-silk-pcb-y")).to_have_value("0.75")
+            tht_page.locator("#common-silk-graphic-cancel").click()
+            expect(mode).to_have_value("none")
+            original_component = next(c for c in detached["project"]["components"] if c["ref"] == route["from"]["ref"])
+            assert float(tht_page.locator("#common-silk-pcb-x").input_value()) == original_component["pcb"]["x"]
+            mode.select_option("route")
+            click_graph_pad(route["from"])
+            click_graph_pad(route["from"])
+            expect(graphic_status).to_contain_text("図上指定拒否")
+            click_graph_point(.5, .75)
+            assert json.loads(tht_page.locator("#common-silk-route-points").input_value()) == [{"x": .5, "y": .75}]
+            expect(graph.locator("[data-common-silk-draft-route]")).to_have_count(1)
+            click_graph_pad(route["to"])
+            expect(graphic_status).to_contain_text("終点")
+            with tht_page.expect_download() as staged:
+                tht_page.locator("#common-silk-save").click()
+            assert json.loads(Path(staged.value.path()).read_text()) == detached
+            tht_page.locator("#common-silk-graphic-cancel").click()
+            expect(graph.locator("[data-common-silk-draft-route]")).to_have_count(0)
+            expect(tht_page.locator("#common-silk-route-points")).to_have_value("[]")
+            mode.select_option("route")
+            click_graph_pad(route["from"])
+            click_graph_pad(route["to"])
+            # Reuse the original known-valid geometry, including any via waypoints.
+            tht_page.locator("#common-silk-route-layer").select_option(route["layer"])
+            tht_page.locator("#common-silk-route-width").fill(str(route["width"]))
+            tht_page.locator("#common-silk-route-points").fill(json.dumps(route["waypoints"]))
+            tht_page.locator("#common-silk-route-submit").click()
+            expect(mode).to_have_value("none")
+            with tht_page.expect_download() as graphical:
+                tht_page.locator("#common-silk-save").click()
+            graphical_doc = json.loads(Path(graphical.value.path()).read_text())
+            assert len(graphical_doc["project"]["routes"]) == len(detached["project"]["routes"]) + 1
+            assert any(all(v == candidate[k] for k, v in route.items() if k != "id") for candidate in graphical_doc["project"]["routes"])
+            for field in ("zones", "silkscreen", "nets", "components"):
+                assert graphical_doc["project"][field] == detached["project"][field]
+            assert graphical_doc["evidence"] == detached["evidence"]
+            tht_page.locator("#common-silk-undo").click()
+            with tht_page.expect_download() as graph_undone:
+                tht_page.locator("#common-silk-save").click()
+            assert json.loads(Path(graph_undone.value.path()).read_text()) == detached
             tht_page.once("dialog", lambda dialog: dialog.accept())
             tht_page.locator("#common-silk-load").set_input_files(combined_saved.value.path())
             expect(tht_page.locator("#common-silk-route").locator("option")).to_have_count(len(combined_doc["project"]["routes"]) + 1)
