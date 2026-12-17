@@ -1282,6 +1282,80 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         assert.equal(readFileSync(file,"utf8"),snapshot);
         assert.equal(JSON.stringify(full),snapshot);
         await assert.rejects(()=>hostedCommonZonedSilkPlotSummary(new Uint8Array(readFileSync(assemblyZip)),request,{fourLayer}));
+        // Separate authenticated parts ZIP: fresh server generation and delivery.
+        const partsHost=JSON.parse(execFileSync("python3",["-c",`
+import base64, hashlib, io, json, pathlib, sys, threading, urllib.request, urllib.error, zipfile
+from http.server import HTTPServer
+from scripts.manufacturing_server import make_handler, COMMON_ARTWORK_PARTS_API
+doc = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+source = json.dumps({"document":doc,"localEvidence":True}).encode()
+password = "x"*32
+auth = "Basic " + base64.b64encode(("pcbwb:"+password).encode()).decode()
+with HTTPServer(("127.0.0.1",0),make_handler("http://unused",pathlib.Path("."))) as server:
+    origin = "http://127.0.0.1:"+str(server.server_port)
+    server.RequestHandlerClass = make_handler(origin,pathlib.Path("."),password=password)
+    worker = threading.Thread(target=server.serve_forever)
+    worker.start()
+    try:
+        url = origin+COMMON_ARTWORK_PARTS_API
+        def rejected(req, code):
+            try:
+                urllib.request.urlopen(req,timeout=10)
+            except urllib.error.HTTPError as exc:
+                assert exc.code == code, (exc.code, code)
+            else:
+                raise AssertionError("Unexpected admission")
+        rejected(urllib.request.Request(url),401)
+        headers = {"Authorization":auth}
+        with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=10) as reply:
+            info = json.load(reply)
+            assert info["partsReview"] is True and info["correctionsRequired"] is True
+            assert info["orderReady"] is False and info["assemblyVerified"] is False
+        with urllib.request.urlopen(urllib.request.Request(url,headers=headers,method="HEAD"),timeout=10) as reply:
+            assert reply.status == 200 and reply.read() == b""
+        headers.update({"Origin":"https://wrong.invalid","Content-Type":"application/json"})
+        rejected(urllib.request.Request(url,source,headers),403)
+        headers["Origin"] = origin
+        rejected(urllib.request.Request(url,b"{}",headers),422)
+        with urllib.request.urlopen(urllib.request.Request(url,source,headers),timeout=200) as reply:
+            assert reply.headers.get_content_type() == "application/zip"
+            assert "DO-NOT-ORDER" in reply.headers["Content-Disposition"]
+            assert reply.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(source).hexdigest()
+            data = reply.read()
+            assert reply.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(data).hexdigest()
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            m = json.loads(z.read("review-manifest.json"))
+            assert len(z.namelist()) == (21 if doc["project"]["schemaVersion"] == 4 else 19)
+            assert json.loads(z.read("design.json")) == doc
+            assert m["orderReady"] is False and m["localEvidence"] is True
+            assert m["drc"]["errors"] == m["drc"]["unconnected"] == 0
+            assert set(z.namelist()) == set(m["files"]) | {"review-manifest.json"}
+            for name, record in m["files"].items():
+                assert hashlib.sha256(z.read(name)).hexdigest() == record["sha256"]
+            print(json.dumps(m))
+    finally:
+        server.shutdown()
+        worker.join()
+`,file],{encoding:"utf8",timeout:260000,maxBuffer:5*1024*1024}));
+        assert.equal(partsHost.assemblyReview.count,ar.count);
+        assert.equal(partsHost.assemblyReview.anchorParity,true);
+        assert.equal(partsHost.assemblyReview.modelAngleParity,true);
+        assert.equal(partsHost.assemblyReview.centroidVerified,false);
+        assert.equal(partsHost.assemblyReview.rotationVerified,false);
+        assert.equal(partsHost.assemblyReview.orderReady,false);
+        const deliveryScript="import json,sys; from pathlib import Path; from scripts.manufacturing_server import common_zone_plot_delivery; sys.stdout.buffer.write(common_zone_plot_delivery(Path(sys.argv[1]),json.load(open(sys.argv[2])),True,four_layer=sys.argv[3]=='4',include_silk=True,include_parts=sys.argv[4]=='parts'))";
+        const delivery=(path,mode)=>execFileSync("python3",["-c",deliveryScript,path,file,suffix,mode],{stdio:"pipe",timeout:120000,maxBuffer:80*1024*1024});
+        assert.deepEqual(delivery(assemblyZip,"parts"),readFileSync(assemblyZip));
+        assert.throws(()=>delivery(zip,"parts"));
+        assert.throws(()=>delivery(assemblyZip,"ordinary"));
+        const partsTampered=unzipSync(new Uint8Array(readFileSync(assemblyZip)));
+        const partsManifest=JSON.parse(new TextDecoder().decode(partsTampered["review-manifest.json"]));
+        partsManifest.assemblyReview.centroidVerified=true;
+        partsTampered["review-manifest.json"]=encode(partsManifest);
+        const partsTamperedPath=join(dir,"parts-host-tamper-"+suffix+".zip");
+        writeFileSync(partsTamperedPath,zipSync(partsTampered));
+        assert.throws(()=>delivery(partsTamperedPath,"parts"));
+        console.log("Combined hosted parts-review archive passed:",mixed?"mixed":"SMD only",suffix);
         // Fresh POS audit and explicit correction review on the same immutable archive.
         const beforeCorrection=readFileSync(assemblyZip);
         const correctionPath=join(dir,"combined-corrections-"+suffix+".json");
