@@ -13,7 +13,8 @@ import {resolveWorkspace,workspaceDocument} from "../site/draft-workspace.js";
 import {validateProject} from "../site/project-model.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {referenceReviewRules,appendReferenceSilkscreen} from "../site/reference-review-board.js";
-import {checkCommonReviewDrc,commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,commonReviewPlotInventory} from "./common-drill-review.mjs";
+import {commonZonedSilkAssemblyReviewTables} from "../site/assembly-review.js";
+import {checkCommonAssemblyAudit,checkCommonReviewDrc,commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,commonReviewPlotInventory} from "./common-drill-review.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const sha=v=>createHash("sha256").update(v).digest("hex");
@@ -103,6 +104,9 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
   const fourLayer=options.fourLayer===true;
   if(options.includeSilk!==undefined&&typeof options.includeSilk!=="boolean")throw Error("Invalid combined silk option");
   const includeSilk=options.includeSilk===true;
+  if(options.partsReview!==undefined&&typeof options.partsReview!=="boolean")throw Error("Invalid parts review option");
+  const partsReview=options.partsReview===true;
+  if(partsReview&&(!includeSilk||options.includeGerbers!==true))throw Error("Combined parts review requires silk and Gerber export");
   if(includeSilk&&options.includeGerbers!==true)throw Error("Combined silk review requires Gerber export");
   const output=resolve(outputPath);
   try{lstatSync(output);throw Error("Refusing existing zone review output");}catch(e){if(e.code!=="ENOENT")throw e;}
@@ -180,6 +184,41 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
         plotEvidence.silkscreenParity=silkParity;
       }
     }
+    let assemblyReview;
+    if(partsReview){
+      const revision=sha(bounded(join(dir,"design.json")));
+      const filledHash=sha(bounded(boardPath));
+      if(revision!==sha(JSON.stringify(document))||filledHash!==plotEvidence.filledBoardSha256)
+        throw Error("Combined assembly input changed");
+      const catalog=JSON.parse(catalogBytes);
+      const localEvidence=options.localEvidence===true;
+      // Same re-admitted evidence and catalog as the geometry path; never trust
+      // a supplied assembly table. All current common footprints are top-side.
+      const logical=structuredClone(document.project);
+      logical.schemaVersion=1;logical.routes=[];
+      delete logical.zones;delete logical.silkscreen;delete logical.silkLabels;
+      delete logical.board.copperLayerCount;
+      const {catalog:partsCatalog}=resolveWorkspace(catalog,workspaceDocument(logical,document.evidence),
+        localEvidence?importReviewedPart:null,false,{allowIndependentLocal:localEvidence});
+      const tables=commonZonedSilkAssemblyReviewTables(document.project,partsCatalog,revision);
+      const bom="REVIEW_ONLY-parts.csv",placement="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
+      writeFileSync(join(dir,bom),tables.bom,{flag:"wx"});
+      writeFileSync(join(dir,placement),tables.placement,{flag:"wx"});
+      const anchor=JSON.parse(run("python3",["-m","scripts.workspace_assembly_position","--detached",
+        boardPath,join(dir,bom),join(dir,placement),revision,String(tables.count)],{env:pythonEnv}));
+      checkCommonAssemblyAudit(anchor,{revision,boardSha256:filledHash,partsSha256:sha(tables.bom),
+        placementSha256:sha(tables.placement),count:tables.count});
+      const auditBytes=JSON.stringify(anchor,null,2)+"\n";
+      writeFileSync(join(dir,audit),auditBytes,{flag:"wx"});
+      for(const [p,h] of Object.entries({"design.json":revision,"reference.kicad_pcb":filledHash,
+        [bom]:sha(tables.bom),[placement]:sha(tables.placement),[audit]:sha(auditBytes)}))
+        if(sha(bounded(join(dir,p)))!==h)throw Error("Audited assembly evidence changed: "+p);
+      paths.push(bom,placement,audit);
+      assemblyReview={scope:"model-datum-only-not-jlcpcb-cpl",revisionSha256:revision,boardSha256:filledHash,
+        count:tables.count,anchorParity:true,modelAngleParity:true,centroidVerified:false,rotationVerified:false,
+        partIdentityVerified:false,sourceAuthenticityVerified:false,assemblyVerified:false,orderReady:false,
+        files:[bom,placement,audit]};
+    }
     writeFileSync(join(dir,"DO_NOT_ORDER.txt"),plotEvidence?
       "REVIEW ONLY: nominal plotted geometry and DRC; no full-board model parity, process or assembly approval.\n":
       "REVIEW ONLY: no Gerber or independent full-board parity.\n");
@@ -187,7 +226,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
     const manifest={format:includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:includeSilk?"filled-board-silk-plot-review-only":plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
       ...(includeSilk?{copperLayers:fourLayer?4:2,silkQualified:false}:{}),
       catalogSha256:sha(catalogBytes),localEvidence:options.localEvidence===true,drc,zoneParity:parity,files,
-      ...(plotEvidence?{plotEvidence}:{}),gerberVerified:!!plotEvidence,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};
+      ...(plotEvidence?{plotEvidence}:{}),...(assemblyReview?{assemblyReview}:{}),gerberVerified:!!plotEvidence,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};
     writeFileSync(join(dir,"review-manifest.json"),JSON.stringify(manifest,null,2)+"\n");
     const archive=join(dir,"review.zip");
     run("python3",["-c",`import sys,json,zipfile,hashlib
@@ -213,7 +252,7 @@ with zipfile.ZipFile("review.zip") as z:
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
   const [input,output,...extra]=process.argv.slice(2);
-  if(!input||!output||new Set(extra).size!==extra.length||extra.some(v=>!["--local-evidence","--gerbers","--four-layer","--silk"].includes(v)))
-    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--gerbers] [--four-layer] [--silk]");
-  console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.includes("--local-evidence"),includeGerbers:extra.includes("--gerbers"),fourLayer:extra.includes("--four-layer"),includeSilk:extra.includes("--silk")}),null,2));
+  if(!input||!output||new Set(extra).size!==extra.length||extra.some(v=>!["--local-evidence","--gerbers","--four-layer","--silk","--parts-review"].includes(v)))
+    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--gerbers] [--four-layer] [--silk] [--parts-review]");
+  console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.includes("--local-evidence"),includeGerbers:extra.includes("--gerbers"),fourLayer:extra.includes("--four-layer"),includeSilk:extra.includes("--silk"),partsReview:extra.includes("--parts-review")}),null,2));
 }
