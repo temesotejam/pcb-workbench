@@ -1128,6 +1128,14 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
           assert.equal(record.sha256,manifest.files[record.file].sha256);
         assert.equal(readFileSync(file,"utf8"),snapshot);
         assert.throws(()=>reviewCommonZones(file,zip,options),/Refusing existing/);
+        // Exercise delivery on the actual KiCad-generated combined archive.
+        const delivered=execFileSync("python3",["-c",
+          "import json,sys; from pathlib import Path; from scripts.manufacturing_server import common_zone_plot_delivery; sys.stdout.buffer.write(common_zone_plot_delivery(Path(sys.argv[1]),json.load(open(sys.argv[2])),True,four_layer=sys.argv[3]=='4',include_silk=True))",
+          zip,file,suffix],{maxBuffer:80*1024*1024});
+        assert.deepEqual(delivered,readFileSync(zip));
+        assert.throws(()=>execFileSync("python3",["-c",
+          "import json,sys; from pathlib import Path; from scripts.manufacturing_server import common_zone_plot_delivery; common_zone_plot_delivery(Path(sys.argv[1]),json.load(open(sys.argv[2])),True,four_layer=sys.argv[3]=='4')",
+          zip,file,suffix],{stdio:"pipe"}));
         console.log("Combined copper/zone/silk review passed:",mixed?"mixed":"SMD only",suffix);
       };
       verifyCombined(plane,true);
