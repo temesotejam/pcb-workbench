@@ -115,7 +115,8 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     for(const id of ["zone-layer","view"]){
       const select=$(id);
       for(const o of select.options)if(o.value==="inner1"||o.value==="inner2")o.disabled=!four;
-      if(select.selectedOptions[0]?.disabled)select.value=id==="view"?"all":"top";
+      // Reset a now-illegal selection explicitly, including a select with no selected option.
+      if(!select.selectedOptions.length||select.selectedOptions[0].disabled)select.value=id==="view"?"all":"top";
     }
     $("zone-submit").disabled=!project.nets.length;
     chooseZone();draw();
