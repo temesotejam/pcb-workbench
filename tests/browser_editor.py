@@ -571,6 +571,19 @@ def run():
             with tht_page.expect_download() as candidate_saved:
                 tht_page.locator("#common-silk-save").click()
             assert json.loads(Path(candidate_saved.value.path()).read_text()) == combined_doc
+            # Both committed and candidate reports count physical holes, not copper layers.
+            via_rule_status = tht_page.locator("#common-silk-via-rule-status")
+            rule_drill = tht_page.locator("#common-silk-rule-drill")
+            hole_count = sum("via" in w for r in combined_doc["project"]["routes"] for w in r["waypoints"])
+            expect(via_rule_status).to_contain_text(f"{hole_count} 穴")
+            expect(candidate_status).to_contain_text(f"{hole_count} 穴")
+            rule_drill.fill("1")
+            expect(candidate_status).to_have_text("候補未検査")
+            expect(via_rule_status).to_contain_text("最小穴径 1")
+            candidate_check.click()
+            expect(candidate_status).to_contain_text("最小穴径 1")
+            rule_drill.fill(".3")
+            expect(candidate_status).to_have_text("候補未検査")
             candidate_points = tht_page.locator("#common-silk-route-points")
             candidate_points.fill("invalid")
             expect(candidate_status).to_have_text("候補未検査")
@@ -1116,6 +1129,9 @@ def run():
             with tht_page.expect_download() as two_candidate_saved:
                 tht_page.locator("#common-silk-save").click()
             assert json.loads(Path(two_candidate_saved.value.path()).read_text()) == combined_two
+            two_holes = sum("via" in w for r in combined_two["project"]["routes"] for w in r["waypoints"])
+            expect(via_rule_status).to_contain_text(f"{two_holes} 穴")
+            expect(candidate_status).to_contain_text(f"{two_holes} 穴")
             mode.select_option("edit-route")
             expect(candidate_status).to_have_text("候補未検査")
             expect(via_layer).to_be_disabled()

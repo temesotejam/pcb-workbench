@@ -3,7 +3,7 @@
 import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument,batchCommonZonedSilkEditorDocument} from "./common-silk-review.js";
 
 import {appendRouteWaypoint} from "./route-geometry.js";
-import {inspectCommonPreviewClearance,formatSideClearance} from "./copper-clearance.js";
+import {inspectCommonPreviewClearance,formatSideClearance,inspectCommonViaHoles,formatViaHoles} from "./copper-clearance.js";
 
 // Preserve the grabbed pad offset; snap the component origin, not the pointer.
 function dragPlacementTarget(origin,press,point,board){
@@ -86,6 +86,10 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <div class="graphic-grid"><svg id="common-silk-preview" aria-label="共通シルク参考表示" tabindex="0"></svg></div>
   <label>確定済み銅箔の参考間隔 mm<input id="common-silk-clearance" type="number" min="0" max="5" step=".05" value=".2"></label>
   <pre id="common-silk-clearance-status" role="status">未検査</pre>
+  <label>ビア最小穴径（参考）mm<input id="common-silk-rule-drill" type="number" min="0" max="5" step=".05" value=".3"></label>
+  <label>ビア最小環幅（参考）mm<input id="common-silk-rule-annular" type="number" min="0" max="5" step=".025" value=".15"></label>
+  <label>ビア穴同士の最小間隔（参考）mm<input id="common-silk-rule-gap" type="number" min="0" max="5" step=".05" value=".25"></label>
+  <pre id="common-silk-via-rule-status" role="status">未検査</pre>
   <button id="common-silk-save" type="button">シルク付き設計JSON保存</button>
   <button id="common-silk-board" type="button">参考KiCad基板保存（未検証）</button>
   <button id="common-silk-plots" type="button" disabled>統合製造参考ZIP取得（発注不可）</button>
@@ -243,7 +247,18 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       output.textContent=scope+"\n"+formatSideClearance(report);
     }catch(e){output.textContent=scope+"\n検査未完了: "+e.message;}
   }
+  function viaRuleText(project){
+    const scope="モデル上の貫通ビア穴のみ（全ネット・全層を通して1穴1回。部品穴・穴と銅箔・実ドリルファイルは対象外）。独立DRCではありません・発注不可。";
+    try{
+      const rules={minDrill:$("rule-drill").valueAsNumber,minAnnular:$("rule-annular").valueAsNumber,minGap:$("rule-gap").valueAsNumber};
+      return scope+"\n"+formatViaHoles(inspectCommonViaHoles(project,rules));
+    }catch(e){return scope+"\n検査未完了: "+e.message;}
+  }
+  function renderViaRules(){
+    if(active)$("via-rule-status").textContent=viaRuleText(active.document.project);
+  }
   $("clearance").addEventListener("input",()=>{renderClearance();clearRouteCheck();});
+  for(const id of ["rule-drill","rule-annular","rule-gap"])$(id).addEventListener("input",()=>{renderViaRules();clearRouteCheck();});
   for(const id of ["route-form","via-next"]){
     $(id).addEventListener("input",clearRouteCheck);
     $(id).addEventListener("change",clearRouteCheck);
@@ -276,7 +291,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       if(!select.selectedOptions.length||select.selectedOptions[0].disabled)select.value=id==="view"?"all":"top";
     }
     $("zone-submit").disabled=!project.nets.length;
-    chooseZone();choosePlacement();chooseRoute();draw();renderClearance();
+    chooseZone();choosePlacement();chooseRoute();draw();renderClearance();renderViaRules();
     $("board").disabled=typeof next.report.board!=="string";
     status("共通"+(next.document.project.schemaVersion===4?"4":"2")+"層：表面 "+next.report.silkStrokes.top+" / 裏面 "+next.report.silkStrokes.bottom+" 線分 / 未充填ゾーン "+(next.document.project.zones??[]).length+"。独立DRC未実行・発注不可");
   }
@@ -533,7 +548,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       // The exact same admission and projection as submit, but never call accept.
       const next=editCommonZonedSilkEditorDocument(catalog(),active.document,routeEdit(),artworkOptions());
       const report=inspectCommonPreviewClearance(next.document.project,{...next.report.preview,segments:next.report.clearanceSegments},$("clearance").valueAsNumber);
-      output.textContent=scope+"\n"+formatSideClearance(report);
+      output.textContent=scope+"\n"+formatSideClearance(report)+"\n\n"+viaRuleText(next.document.project);
     }catch(e){output.textContent=scope+"\n候補検査未完了: "+e.message;}
   };
   $("route-form").onsubmit=e=>{e.preventDefault();guard(()=>{

@@ -780,3 +780,30 @@ test("common committed preview clearance is layer-aware, net-aware and bounded i
   assert.ok(edge.findings.some(f=>f.kind==="board-edge"));
   assert.throws(()=>inspectCommonPreviewClearance(project,preview,NaN));
 });
+
+import {inspectCommonViaHoles,formatViaHoles} from "../site/copper-clearance.js";
+test("common through-via advisory counts each physical hole once in either stack",()=>{
+  for(const schemaVersion of [3,4]){
+    const project={schemaVersion,routes:[{id:"T1",waypoints:[
+      {x:0,y:0,via:{diameter:.5,drill:.2}},
+      {x:.35,y:0,via:{diameter:.6,drill:.3}}
+    ]},{id:"T2",waypoints:[{x:4,y:0}]}]};
+    const original=JSON.stringify(project), report=inspectCommonViaHoles(project);
+    assert.equal(report.viaCount,2);
+    assert.equal(report.complete,true);
+    assert.equal(report.orderReady,false);
+    assert.deepEqual(report.findings.map(f=>f.kind).sort(),["drill","hole-gap"]);
+    assert.match(formatViaHoles(report),/2 穴/);
+    assert.equal(JSON.stringify(project),original);
+    assert.equal(inspectCommonViaHoles(project,{maxItems:1}).complete,false);
+    assert.equal(inspectCommonViaHoles(project,{maxComparisons:0}).complete,false);
+    project.routes[0].waypoints[0].via=null;
+    assert.equal(inspectCommonViaHoles(project).complete,false);
+  }
+  const cross={schemaVersion:4,routes:[{id:"A",waypoints:[{x:0,y:0,via:{diameter:.7,drill:.3,toLayer:"inner1"}}]},
+    {id:"B",waypoints:[{x:.4,y:0,via:{diameter:.7,drill:.3,toLayer:"bottom"}}]}]};
+  assert.deepEqual(inspectCommonViaHoles(cross).findings.map(f=>f.kind),["hole-gap"]);
+  assert.equal(inspectCommonViaHoles({schemaVersion:3,routes:[]}).viaCount,0);
+  assert.throws(()=>inspectCommonViaHoles({schemaVersion:2,routes:[]}));
+  assert.throws(()=>inspectCommonViaHoles(cross,{minDrill:NaN}));
+});
