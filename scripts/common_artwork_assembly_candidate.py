@@ -66,6 +66,8 @@ def load_archive(path):
                         FALSE_FLAGS + ('partIdentityVerified', 'sourceAuthenticityVerified'))
                 and a.get('anchorParity') is True and a.get('modelAngleParity') is True
                 and type(a.get('count')) is int and 1 <= a['count'] <= 100
+                and sum(n.startswith('plots/') for n in names) == (9 if m['copperLayers'] == 4 else 7)
+                and sum(n.startswith('legend/') for n in names) == 2
                 and set(files) == set(names) - {MANIFEST},
                 'Unsupported combined assembly review manifest')
         data = {}
