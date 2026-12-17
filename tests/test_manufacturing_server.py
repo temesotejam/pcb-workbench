@@ -160,19 +160,31 @@ class ManufacturingServerTests(unittest.TestCase):
     def test_common_zone_plot_delivery_and_http(self):
         self._common_zone_plot_delivery_and_http(False)
 
-    def _common_zone_plot_delivery_and_http(self, four):
+    def test_combined_two_layer_zone_silk_delivery_and_http(self):
+        self._common_zone_plot_delivery_and_http(False, silk=True)
+
+    def test_combined_four_layer_zone_silk_delivery_and_http(self):
+        self._common_zone_plot_delivery_and_http(True, silk=True)
+
+    def _common_zone_plot_delivery_and_http(self, four, silk=False):
         from unittest.mock import patch
         from scripts.manufacturing_server import (common_zone_plots, common_zone_plot_delivery,
             COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME,
-            COMMON_FOUR_ZONE_PLOT_API, COMMON_FOUR_ZONE_PLOT_FILENAME, common_four_zone_plots)
+            COMMON_FOUR_ZONE_PLOT_API, COMMON_FOUR_ZONE_PLOT_FILENAME, common_four_zone_plots,
+            COMMON_ZONED_SILK_API, COMMON_ZONED_SILK_FILENAME, common_zoned_silk_plots)
         from functools import partial
-        common_zone_plot_delivery = partial(common_zone_plot_delivery, four_layer=four)
+        common_zone_plot_delivery = partial(common_zone_plot_delivery, four_layer=four, include_silk=silk)
         if four:
             common_zone_plots = common_four_zone_plots
             COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME = COMMON_FOUR_ZONE_PLOT_API, COMMON_FOUR_ZONE_PLOT_FILENAME
+        if silk:
+            common_zone_plots = common_zoned_silk_plots
+            COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME = COMMON_ZONED_SILK_API, COMMON_ZONED_SILK_FILENAME
         zone = {"id":"Z1","net":"GND","layer":"inner1" if four else "top"}
         doc = {"format":"pcbwb-persistent-mixed-review","version":1,
                "project":{"schemaVersion":4 if four else 3,"zones":[zone]},"evidence":[]}
+        if silk:
+            doc["project"]["silkscreen"] = [{"layer":"top"}, {"layer":"top"}, {"layer":"bottom"}]
         digest = lambda value: hashlib.sha256(value).hexdigest()
         payload = {"design.json":json.dumps(doc).encode(), "bare.kicad_pcb":b"bare",
                    "reference.kicad_pcb":b"filled", "reference.kicad_dru":b"rules",
@@ -201,6 +213,17 @@ class ManufacturingServerTests(unittest.TestCase):
                     "files":{n:{"bytes":len(v),"sha256":digest(v)} for n,v in payload.items()},
                     "plotEvidence":{"drill":drill,"gerber":gerber,
                                     "filledBoardSha256":digest(payload["reference.kicad_pcb"])}}
+        if silk:
+            records = {}
+            for side, count in (("Top", 2), ("Bot", 1)):
+                name = "legend/reference-" + side + ".gbr"
+                payload[name] = name.encode()
+                records[side] = {"side":side, "strokes":count, "file":name,
+                                 "sha256":digest(payload[name]), "silkQualified":False, "orderReady":False}
+            manifest.update(format="pcbwb-common-zoned-silk-review", scope="filled-board-silk-plot-review-only",
+                            copperLayers=4 if four else 2, silkQualified=False)
+            manifest["plotEvidence"]["silkscreenParity"] = records
+            manifest["files"] = {n:{"bytes":len(v),"sha256":digest(v)} for n,v in payload.items()}
         def packed(m, files=payload):
             return gerber_zip([*files.items(),("review-manifest.json",json.dumps(m).encode())]).getvalue()
         with tempfile.TemporaryDirectory() as directory:
@@ -220,11 +243,26 @@ class ManufacturingServerTests(unittest.TestCase):
             output.write_bytes(packed(manifest))
             with self.assertRaises(Rejected):
                 common_zone_plot_delivery(output,dict(doc,evidence=[{}]),False)
+            if silk:
+                for bad in (dict(manifest,silkQualified=True), dict(manifest,copperLayers=2 if four else 4),
+                            dict(manifest,plotEvidence=dict(manifest["plotEvidence"],silkscreenParity={})),
+                            dict(manifest,plotEvidence=dict(manifest["plotEvidence"],silkscreenParity=dict(records,Top=dict(records["Top"],strokes=3)))),
+                            dict(manifest,plotEvidence=dict(manifest["plotEvidence"],silkscreenParity=dict(records,Top=dict(records["Top"],file=records["Bot"]["file"]))))):
+                    output.write_bytes(packed(bad))
+                    with self.assertRaises(Rejected):
+                        common_zone_plot_delivery(output,doc,False)
+                output.write_bytes(packed(manifest,dict(payload,**{"legend/reference-Top.gbr":b"tampered"})))
+                with self.assertRaises(Rejected):
+                    common_zone_plot_delivery(output,doc,False)
+                output.write_bytes(packed(manifest))
+                from scripts.manufacturing_server import common_zone_plot_delivery as legacy_delivery
+                with self.assertRaises(Rejected):
+                    legacy_delivery(output,doc,False,four_layer=four)
             for local in (False,True):
                 source = json.dumps({"document":doc,"localEvidence":local}).encode()
                 bundle = packed(dict(manifest,localEvidence=local))
                 def run(command,cwd,env):
-                    self.assertEqual(command[4:],["--gerbers"]+(["--four-layer"] if four else [])+(["--local-evidence"] if local else []))
+                    self.assertEqual(command[4:],["--gerbers"]+(["--silk"] if silk else [])+(["--four-layer"] if four else [])+(["--local-evidence"] if local else []))
                     self.assertEqual(json.loads(Path(command[2]).read_bytes()),doc)
                     self.assertNotIn("PCBWB_HOSTED_PASSWORD",env)
                     Path(command[3]).write_bytes(bundle)
@@ -244,7 +282,8 @@ class ManufacturingServerTests(unittest.TestCase):
                 origin = "http://127.0.0.1:"+str(server.server_port)
                 server.RequestHandlerClass = make_handler(origin,directory,password="x"*32,
                     common_zone_plot_runner=lambda _: output.read_bytes(),
-                    common_four_zone_plot_runner=lambda _: output.read_bytes())
+                    common_four_zone_plot_runner=lambda _: output.read_bytes(),
+                    common_zoned_silk_runner=lambda _: output.read_bytes())
                 thread = threading.Thread(target=server.serve_forever,daemon=True)
                 thread.start()
                 try:
@@ -254,7 +293,7 @@ class ManufacturingServerTests(unittest.TestCase):
                     self.assertEqual(error.exception.code,401)
                     headers = {"Authorization":auth}
                     with urlopen(Request(url,headers=headers)) as response:
-                        self.assertEqual(json.load(response)["service"],"pcbwb-common-four-layer-zone-plots-v1" if four else "pcbwb-common-zone-plots-v1")
+                        self.assertEqual(json.load(response)["service"],"pcbwb-common-zoned-silk-plots-v1" if silk else ("pcbwb-common-four-layer-zone-plots-v1" if four else "pcbwb-common-zone-plots-v1"))
                     with urlopen(Request(url,headers=headers,method="HEAD")) as response:
                         self.assertEqual(response.read(),b"")
                     headers["Content-Type"]="application/json"
