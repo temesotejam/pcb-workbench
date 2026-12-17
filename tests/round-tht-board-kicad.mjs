@@ -1336,7 +1336,10 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
           count++;return prefix+(Number(x)+10**Number(format[1]))+tail;
         });
         assert.ok(count>=5);
-        shiftedFiles[frame.file]=encode(shifted);
+        // Gerber is raw ASCII text, not a JSON value. Keep its header and
+        // line structure intact so this negative test reaches geometry parity.
+        shiftedFiles[frame.file]=new TextEncoder().encode(shifted);
+        assert.equal(new TextDecoder().decode(shiftedFiles[frame.file]),shifted);
         const shiftedHash=createHash("sha256").update(shiftedFiles[frame.file]).digest("hex");
         shiftedManifest.files[frame.file]={bytes:shiftedFiles[frame.file].length,sha256:shiftedHash};
         shiftedManifest.plotEvidence.gerber.outlineIdentity.sha256=shiftedHash;
