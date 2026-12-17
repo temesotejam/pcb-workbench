@@ -289,6 +289,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   $("component").onchange=choosePlacement;
   $("route").onchange=()=>{resetGraphic();chooseRoute();draw();};
   $("graphic-mode").onchange=()=>{
+    if(graphicStart&&!$("route").value){chooseRoute();$("route-from").selectedIndex=0;$("route-to").selectedIndex=0;}
     graphicStart=graphicEnd=null;
     if($("graphic-mode").value==="route"){
       $("route").value="";chooseRoute();
@@ -299,11 +300,14 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     draw();
   };
   function cancelGraphic(){
-    if($("graphic-mode").value==="route"&&!$("route").value)chooseRoute();
+    if($("graphic-mode").value==="route"&&!$("route").value){
+      chooseRoute();$("route-from").selectedIndex=0;$("route-to").selectedIndex=0;
+    }
     if($("graphic-mode").value==="place")choosePlacement();
     resetGraphic();draw();
   }
   $("graphic-cancel").onclick=cancelGraphic;
+  $("route-points").oninput=()=>{if($("graphic-mode").value==="route")draw();};
   $("preview").onkeydown=e=>{if(e.key==="Escape"){e.preventDefault();cancelGraphic();}};
   $("preview").onclick=e=>{
     const mode=$("graphic-mode").value;
@@ -346,7 +350,9 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       x:num("pcb-x"),y:num("pcb-y"),rotation:num("pcb-rotation")},options()));
   });};
   $("route-form").onsubmit=e=>{e.preventDefault();guard(()=>{
-    if($("graphic-mode").value==="route"&&(!graphicStart||!graphicEnd))throw Error("図上配線の始点と終点を指定してください");
+    if($("graphic-mode").value==="route"&&(!graphicStart||!graphicEnd||
+      $("route-from").value!==graphicStart||$("route-to").value!==graphicEnd))
+      throw Error("図上配線の始点と終点を指定してください");
     const id=$("route").value,edit={type:id?"update-route":"add-route",layer:$("route-layer").value,
       width:num("route-width"),waypoints:JSON.parse($("route-points").value)};
     if(id)edit.id=id;else for(const side of ["from","to"])edit[side]=JSON.parse($("route-"+side).value);
