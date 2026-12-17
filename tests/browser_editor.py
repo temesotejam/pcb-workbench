@@ -1885,6 +1885,13 @@ def run():
             for layers, source in [(2, local_doc), (4, local_four)]:
                 review_page.locator("#common-silk-copy-" + ("two" if layers == 2 else "four")).click()
                 expect(silk_status).to_contain_text(f"共通{layers}層")
+                clearance_status = review_page.locator("#common-silk-clearance-status")
+                clearance = review_page.locator("#common-silk-clearance")
+                expect(clearance_status).to_contain_text("独立DRCではありません")
+                expect(clearance_status).to_contain_text("0.2 mm")
+                clearance.fill("0.4")
+                expect(clearance_status).to_contain_text("0.4 mm")
+                clearance.fill("0.2")
                 review_page.locator("#common-silk-kind").select_option("line")
                 review_page.locator("#common-silk-layer").select_option("top")
                 review_page.locator("#common-silk-x").fill("-2")
