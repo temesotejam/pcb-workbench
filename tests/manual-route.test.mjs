@@ -755,3 +755,28 @@ test("explicit two-layer plated endpoints share route geometry without enabling 
   assert.throws(()=>routeCopper(p,f,path(a,b,"top",[{x:-8,y:1.25}]),options),/Zero-length/);
   assert.equal(JSON.stringify([p,f]),before);
 });
+
+import {inspectCommonPreviewClearance} from "../site/copper-clearance.js";
+test("common committed preview clearance is layer-aware, net-aware and bounded in scope",()=>{
+  const segment=(net,layer,y)=>({routeId:net,net,layer,width:.3,from:{x:-2,y},to:{x:2,y}});
+  const project={schemaVersion:3,board:{width:20,height:20},nets:[]};
+  const preview={pads:[],segments:[segment("A","top",0),segment("B","top",.4)]};
+  const snapshot=JSON.stringify([project,preview]);
+  assert.equal(inspectCommonPreviewClearance(project,preview).totalFindings,1);
+  assert.equal(inspectCommonPreviewClearance(project,preview,.05).totalFindings,0);
+  assert.equal(JSON.stringify([project,preview]),snapshot);
+  preview.segments[1].layer="bottom";
+  assert.equal(inspectCommonPreviewClearance(project,preview).totalFindings,0);
+  preview.segments[1].layer="top";preview.segments[1].net="A";
+  assert.equal(inspectCommonPreviewClearance(project,preview).totalFindings,0);
+  const four={...project,schemaVersion:4,board:{...project.board,copperLayerCount:4}};
+  const inner={pads:[],segments:[segment("A","inner2",0)],vias:[{x:0,y:0,diameter:.6,drill:.3,net:"B"}]};
+  assert.equal(inspectCommonPreviewClearance(four,inner).findings[0].layer,"inner2");
+  const pad={ref:"J1",pin:"1",x:0,y:0,shape:"circle",radius:.5,drill:.3,layer:"top"};
+  assert.equal(inspectCommonPreviewClearance(four,{pads:[pad],segments:inner.segments}).totalFindings,1);
+  const rounded=inspectCommonPreviewClearance(four,{pads:[{...pad,shape:"pill"}],segments:[]});
+  assert.equal(rounded.complete,false);assert.equal(rounded.unavailable.length,1);assert.equal(rounded.orderReady,false);
+  const edge=inspectCommonPreviewClearance(project,{pads:[],segments:[{...segment("A","top",9.8)}]});
+  assert.ok(edge.findings.some(f=>f.kind==="board-edge"));
+  assert.throws(()=>inspectCommonPreviewClearance(project,preview,NaN));
+});

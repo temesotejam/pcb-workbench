@@ -3,6 +3,7 @@
 import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument,batchCommonZonedSilkEditorDocument} from "./common-silk-review.js";
 
 import {appendRouteWaypoint} from "./route-geometry.js";
+import {inspectCommonPreviewClearance,formatSideClearance} from "./copper-clearance.js";
 
 // Preserve the grabbed pad offset; snap the component origin, not the pointer.
 function dragPlacementTarget(origin,press,point,board){
@@ -81,6 +82,8 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <button id="common-silk-graphic-cancel" type="button">図上操作取消</button>
   <p id="common-silk-graphic-status" role="status">閲覧モード</p>
   <div class="graphic-grid"><svg id="common-silk-preview" aria-label="共通シルク参考表示" tabindex="0"></svg></div>
+  <label>確定済み銅箔の参考間隔 mm<input id="common-silk-clearance" type="number" min="0" max="5" step=".05" value=".2"></label>
+  <pre id="common-silk-clearance-status" role="status">未検査</pre>
   <button id="common-silk-save" type="button">シルク付き設計JSON保存</button>
   <button id="common-silk-board" type="button">参考KiCad基板保存（未検証）</button>
   <button id="common-silk-plots" type="button" disabled>統合製造参考ZIP取得（発注不可）</button>
@@ -227,6 +230,16 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     const controller=plotController;plotController=null;controller?.abort();
     plotStatus(message);plotButtons();
   }
+  function renderClearance(){
+    if(!active)return;
+    const output=$("clearance-status");
+    const scope="確定済み配線・貫通ビア・対応パッド・矩形基板端のみ（未確定候補・ゾーン・穴・丸角SMD・接続性は対象外）。独立DRCではありません・発注不可。";
+    try{
+      const report=inspectCommonPreviewClearance(active.document.project,{...active.report.preview,segments:active.report.clearanceSegments},$("clearance").valueAsNumber);
+      output.textContent=scope+"\n"+formatSideClearance(report);
+    }catch(e){output.textContent=scope+"\n検査未完了: "+e.message;}
+  }
+  $("clearance").addEventListener("input",renderClearance);
   function accept(next,mode="edit"){
     if(mode==="open"){undo.length=redo.length=0;$("batch").value="";}
     else if(mode==="edit"&&active&&JSON.stringify(active.document)!==JSON.stringify(next.document)){
@@ -255,25 +268,26 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       if(!select.selectedOptions.length||select.selectedOptions[0].disabled)select.value=id==="view"?"all":"top";
     }
     $("zone-submit").disabled=!project.nets.length;
-    chooseZone();choosePlacement();chooseRoute();draw();
+    chooseZone();choosePlacement();chooseRoute();draw();renderClearance();
     $("board").disabled=typeof next.report.board!=="string";
     status("共通"+(next.document.project.schemaVersion===4?"4":"2")+"層：表面 "+next.report.silkStrokes.top+" / 裏面 "+next.report.silkStrokes.bottom+" 線分 / 未充填ゾーン "+(next.document.project.zones??[]).length+"。独立DRC未実行・発注不可");
   }
+  const artworkOptions=()=>({...options(),includeRouteIdentity:true});
   function open(doc){
-    const next=openCommonZonedSilkEditorDocument(catalog(),doc,options());
+    const next=openCommonZonedSilkEditorDocument(catalog(),doc,artworkOptions());
     if(!active||confirmReplace())accept(next,"open");
   }
   function guard(fn){try{fn();}catch(e){status("拒否（以前の設計を保持）："+e.message);}}
   function restoreHistory(from,to){
     if(!active||!from.length)return;
-    const next=openCommonZonedSilkEditorDocument(catalog(),from.at(-1),options());
+    const next=openCommonZonedSilkEditorDocument(catalog(),from.at(-1),artworkOptions());
     pushHistory(to,active.document);from.pop();accept(next,"restore");
   }
   $("undo").onclick=()=>guard(()=>restoreHistory(undo,redo));
   $("redo").onclick=()=>guard(()=>restoreHistory(redo,undo));
   $("batch-form").onsubmit=e=>{e.preventDefault();guard(()=>{
     if(!active)throw Error("共通設計を読み込んでください");
-    const next=batchCommonZonedSilkEditorDocument(catalog(),active.document,JSON.parse($("batch").value),options());
+    const next=batchCommonZonedSilkEditorDocument(catalog(),active.document,JSON.parse($("batch").value),artworkOptions());
     accept(next);$("batch").value="";
   });};
   for(const n of [2,4])$(n===2?"copy-two":"copy-four").onclick=()=>guard(()=>{
@@ -296,11 +310,11 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     if(o)edit.id=o.item.id;
     if(kind==="line"){edit.from=at;edit.to={x:num("x2"),y:num("y2")};}
     else{edit.at=at;edit.text=$("text").value;edit.height=num("height");}
-    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,edit,options()));
+    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,edit,artworkOptions()));
   });};
   $("remove").onclick=()=>guard(()=>{
     const o=selection();if(!o)throw Error("オブジェクトを選択してください");
-    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"remove-silk-"+o.kind,id:o.item.id},options()));
+    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"remove-silk-"+o.kind,id:o.item.id},artworkOptions()));
   });
   function chooseZone(){
     const z=(active?.document.project.zones??[]).find(z=>z.id===$("zone-select").value);
@@ -317,10 +331,10 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     const edit={type:id?"update-zone":"add-zone",net:$("zone-net").value,layer:$("zone-layer").value,
       clearance:num("zone-clearance"),bounds:Object.fromEntries(["xMin","yMin","xMax","yMax"].map(k=>[k,num("zone-"+k)]))};
     if(id)edit.id=id;
-    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,edit,options()));
+    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,edit,artworkOptions()));
   });};
   $("zone-remove").onclick=()=>guard(()=>{
-    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"remove-zone",id:$("zone-select").value},options()));
+    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"remove-zone",id:$("zone-select").value},artworkOptions()));
   });
   function choosePlacement(){
     const c=active?.document.project.components.find(c=>c.ref===$("component").value);
@@ -489,7 +503,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   $("placement-form").onsubmit=e=>{e.preventDefault();guard(()=>{
     if(dragPlacement?.pointerId!=null)throw Error("ドラッグを終了してください");
     accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"place",view:"pcb",ref:$("component").value,
-      x:num("pcb-x"),y:num("pcb-y"),rotation:num("pcb-rotation")},options()));
+      x:num("pcb-x"),y:num("pcb-y"),rotation:num("pcb-rotation")},artworkOptions()));
   });};
   $("route-form").onsubmit=e=>{e.preventDefault();guard(()=>{
     if($("graphic-mode").value==="route"&&(!graphicStart||!graphicEnd||
@@ -500,10 +514,10 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     const id=$("route").value,edit={type:id?"update-route":"add-route",layer:$("route-layer").value,
       width:num("route-width"),waypoints:JSON.parse($("route-points").value)};
     if(id)edit.id=id;else for(const side of ["from","to"])edit[side]=JSON.parse($("route-"+side).value);
-    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,edit,options()));
+    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,edit,artworkOptions()));
   });};
   $("route-remove").onclick=()=>guard(()=>{
-    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"remove-route",id:$("route").value},options()));
+    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"remove-route",id:$("route").value},artworkOptions()));
   });
   $("plots-cancel").onclick=()=>invalidatePlots("取得を取り消しました");
   $("plots").onclick=async()=>{
@@ -515,7 +529,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
     try{
       if(!base||!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
-      const next=openCommonZonedSilkEditorDocument(base,before.document,options()),doc=next.document;
+      const next=openCommonZonedSilkEditorDocument(base,before.document,artworkOptions()),doc=next.document;
       const fourLayer=doc.project.schemaVersion===4;
       if(!doc.project.zones?.length||!doc.project.silkscreen?.length)throw Error("ゾーンとシルクの両方が必要です");
       checkConnectivity(doc.project.zones,next.report.preview.ratlines);

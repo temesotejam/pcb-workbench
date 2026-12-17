@@ -237,3 +237,25 @@ export function jlcTrackReference(copperLayerCount,oz){
   const mm=values.get(oz);
   return {minWidth:mm,minSpacing:mm};
 }
+
+// Committed common-model preview only. Rounded SMD pads are deliberately
+// omitted rather than approximated as exact copper. Zones are not filled here.
+export function inspectCommonPreviewClearance(project,preview,clearance=.2){
+  const copperLayerCount=project.schemaVersion===4?4:2;
+  const layers=copperLayerCount===4?["top","inner1","inner2","bottom"]:["top","bottom"];
+  const items=[],unavailable=[];
+  const owners=new Map(project.nets.flatMap(n=>n.pins.map(p=>[JSON.stringify([p.ref,p.pin]),n.name])));
+  for(const [i,s] of preview.segments.entries())
+    items.push({id:s.routeId+":S"+(i+1),net:s.net,layer:s.layer,a:s.from,b:s.to,radius:s.width/2,track:true});
+  for(const [i,v] of (preview.vias??[]).entries())for(const layer of layers)
+    items.push({id:"via:"+(i+1),net:v.net,layer,a:v,b:v,radius:v.diameter/2});
+  for(const p of preview.pads){
+    const id="pad:"+p.ref+":"+p.pin,net=owners.get(JSON.stringify([p.ref,p.pin]));
+    if(p.shape!=="circle"&&p.shape!=="rect"&&p.shape!=="rotated_rect"){unavailable.push({id,message:"Unsupported exact pad contour"});continue;}
+    for(const layer of p.drill!==undefined?layers:[p.layer])
+      items.push({id,net:net??"未割当",unassigned:net===undefined,layer,a:p,b:p,
+        ...(p.shape==="circle"?{radius:p.radius}:{rectangle:{width:p.width,height:p.height,rotation:p.rotation}})});
+  }
+  const report=scanCopperClearance(items,clearance,{copperLayerCount,boardEdge:project.board});
+  return {...report,complete:report.complete&&!unavailable.length,unavailable};
+}

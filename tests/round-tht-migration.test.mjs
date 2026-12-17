@@ -812,6 +812,23 @@ test("common four-layer upgrade preserves source and enables explicit inner copp
     inner.project.routes[0].waypoints[0].via.toLayer="inner1";
     const report=openCommonFourLayerReviewDocument(localBase,inner,localOptions).report;
     assert.deepEqual(report.preview.segments.map(s=>s.layer),["top","inner1","top"]);
+    // Editor-only net/route sidecar must never alter the exact plot-audit schema.
+    for(const doc of [state.document,inner]){
+      const normal=openCommonZonedSilkEditorDocument(localBase,doc,localOptions);
+      const editor=openCommonZonedSilkEditorDocument(localBase,doc,{...localOptions,includeRouteIdentity:true});
+      assert.deepEqual(editor.document,normal.document);
+      assert.deepEqual(editor.report.preview,normal.report.preview);
+      assert.equal(editor.report.board,normal.report.board);
+      assert.equal(Object.hasOwn(normal.report,"clearanceSegments"),false);
+      assert.ok(editor.report.clearanceSegments.length>0);
+      assert.deepEqual(editor.report.clearanceSegments.map(({net,routeId,...geometry})=>{
+        assert.equal(net,doc.project.routes[0].net);
+        assert.equal(routeId,doc.project.routes[0].id);
+        return geometry;
+      }),normal.report.preview.segments);
+      for(const segment of normal.report.preview.segments)
+        assert.deepEqual(Object.keys(segment).sort(),["from","layer","to","width"]);
+    }
     assert.match(report.board,/\(layer "In1.Cu"\)/);
     assert.match(report.board,/"In2.Cu" signal/);
     assert.equal(report.expectedVias.length,2);
@@ -916,3 +933,5 @@ test("common four-layer autoroute uses an inner layer around a foreign top zone 
   assert.deepEqual(candidate.project.routes[0],document.project.routes[0]);
   assert.equal(JSON.stringify(document),before);
 });
+
+import {openCommonZonedSilkEditorDocument} from "../site/common-silk-review.js";

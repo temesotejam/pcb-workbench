@@ -7,7 +7,7 @@ import {appendReferenceSilkscreen} from "./reference-review-board.js";
 
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
 const fields=["silkscreen","silkLabels"];
-function admit(base,source,{localImporter=null}={}){
+function admit(base,source,{localImporter=null,includeRouteIdentity=false}={}){
   const schema=source?.project?.schemaVersion;
   if(![3,4].includes(schema)||source.project.zones?.length)
     throw Error("Common silk review requires a zone-free schema 3 or 4 document");
@@ -16,8 +16,8 @@ function admit(base,source,{localImporter=null}={}){
   for(const k of fields)if(Object.hasOwn(bare.project,k)){
     artwork[k]=bare.project[k];delete bare.project[k];
   }
-  const {document,report}=schema===4?openCommonFourLayerReviewDocument(base,bare,{localImporter}):
-    openPersistentMixedReviewDocument(base,bare,{includeSingleMountBoard:true,localImporter});
+  const {document,report}=schema===4?openCommonFourLayerReviewDocument(base,bare,{localImporter,includeRouteIdentity}):
+    openPersistentMixedReviewDocument(base,bare,{includeSingleMountBoard:true,localImporter,includeRouteIdentity});
   const logical={...document.project,schemaVersion:1,board:{width:document.project.board.width,height:document.project.board.height},routes:[]};
   const active=resolveWorkspace(base,workspaceDocument(logical,document.evidence),localImporter,false,
     {allowIndependentLocal:typeof localImporter==="function"});
