@@ -70,6 +70,8 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <label>開始層<select id="common-silk-route-layer"><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
   <label>線幅 mm<input id="common-silk-route-width" type="number" step="any" value=".3" required></label>
   <label>中継点 JSON（mm、via 対応）<textarea id="common-silk-route-points" rows="3" maxlength="24000">[]</textarea></label>
+  <button id="common-silk-route-check" type="button">確定前の配線間隔を参考検査</button>
+  <pre id="common-silk-route-check-status" role="status">候補未検査</pre>
   <button id="common-silk-route-submit" type="submit">配線追加・更新</button>
   <button id="common-silk-route-remove" type="button" disabled>配線削除</button>
   </form>
@@ -156,7 +158,9 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     }
     fields();
   }
+  function clearRouteCheck(){$("route-check-status").textContent="候補未検査";}
   function draw(){
+    clearRouteCheck();
     const routeMode=["route","edit-route"].includes($("graphic-mode").value);
     for(const id of ["via-next","via-diameter","via-drill"])$(id).disabled=!routeMode;
     $("via-layer").disabled=!routeMode||active?.document.project.schemaVersion!==4;
@@ -239,7 +243,11 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       output.textContent=scope+"\n"+formatSideClearance(report);
     }catch(e){output.textContent=scope+"\n検査未完了: "+e.message;}
   }
-  $("clearance").addEventListener("input",renderClearance);
+  $("clearance").addEventListener("input",()=>{renderClearance();clearRouteCheck();});
+  for(const id of ["route-form","via-next"]){
+    $(id).addEventListener("input",clearRouteCheck);
+    $(id).addEventListener("change",clearRouteCheck);
+  }
   function accept(next,mode="edit"){
     if(mode==="open"){undo.length=redo.length=0;$("batch").value="";}
     else if(mode==="edit"&&active&&JSON.stringify(active.document)!==JSON.stringify(next.document)){
@@ -346,6 +354,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     for(const id of ["route-from","route-to"])$(id).disabled=!!r;
     $("route-remove").disabled=!r;
     $("route-submit").disabled=!r&&(!p||!p.nets.some(n=>n.pins.length>=2));
+    $("route-check").disabled=$("route-submit").disabled;
     if(r){
       for(const side of ["from","to"])$("route-"+side).value=JSON.stringify({ref:r[side].ref,pin:r[side].pin});
       $("route-layer").value=r.layer;$("route-width").value=r.width;$("route-points").value=JSON.stringify(r.waypoints);
@@ -505,7 +514,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"place",view:"pcb",ref:$("component").value,
       x:num("pcb-x"),y:num("pcb-y"),rotation:num("pcb-rotation")},artworkOptions()));
   });};
-  $("route-form").onsubmit=e=>{e.preventDefault();guard(()=>{
+  function routeEdit(){
     if($("graphic-mode").value==="route"&&(!graphicStart||!graphicEnd||
       $("route-from").value!==graphicStart||$("route-to").value!==graphicEnd))
       throw Error("図上配線の始点と終点を指定してください");
@@ -514,7 +523,21 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     const id=$("route").value,edit={type:id?"update-route":"add-route",layer:$("route-layer").value,
       width:num("route-width"),waypoints:JSON.parse($("route-points").value)};
     if(id)edit.id=id;else for(const side of ["from","to"])edit[side]=JSON.parse($("route-"+side).value);
-    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,edit,artworkOptions()));
+    return edit;
+  }
+  $("route-check").onclick=()=>{
+    const output=$("route-check-status");
+    const scope="未確定候補を含む全体の参考間隔（対応銅箔・基板端のみ。ゾーン・穴・丸角SMD・接続性は対象外）。独立DRCではありません・発注不可。";
+    try{
+      if(!active)throw Error("設計を開いてください");
+      // The exact same admission and projection as submit, but never call accept.
+      const next=editCommonZonedSilkEditorDocument(catalog(),active.document,routeEdit(),artworkOptions());
+      const report=inspectCommonPreviewClearance(next.document.project,{...next.report.preview,segments:next.report.clearanceSegments},$("clearance").valueAsNumber);
+      output.textContent=scope+"\n"+formatSideClearance(report);
+    }catch(e){output.textContent=scope+"\n候補検査未完了: "+e.message;}
+  };
+  $("route-form").onsubmit=e=>{e.preventDefault();guard(()=>{
+    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,routeEdit(),artworkOptions()));
   });};
   $("route-remove").onclick=()=>guard(()=>{
     accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"remove-route",id:$("route").value},artworkOptions()));
