@@ -400,14 +400,16 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
 
 /** Review-only zoned plot archive: verify bytes, scope and reported audit bindings.
  * KiCad and independent plot geometry audits run on the server, not here. */
-async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=false}={}){
+async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=false,includeParts=false}={}){
   const reject=()=>{throw Error("銅箔参考ZIPの内容照合に失敗しました")};
   const max=32*1024*1024;
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
      !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
-  if(typeof fourLayer!=="boolean"||typeof includeSilk!=="boolean")reject();
-  const plotCount=fourLayer?9:7,legendCount=includeSilk?2:0,zipCount=plotCount+legendCount+7;
+  if(typeof fourLayer!=="boolean"||typeof includeSilk!=="boolean"||typeof includeParts!=="boolean"||(includeParts&&!includeSilk))reject();
+  const plotCount=fourLayer?9:7,legendCount=includeSilk?2:0,zipCount=plotCount+legendCount+7+(includeParts?3:0);
   const fixed=["design.json","bare.kicad_pcb","reference.kicad_pcb","reference.kicad_dru","drc.json","DO_NOT_ORDER.txt"];
+  const bom="REVIEW_ONLY-parts.csv",pos="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
+  if(includeParts)fixed.push(bom,pos,audit);
   const manifestName="review-manifest.json",seen=new Map();let total=0;
   const files=unzipSync(bytes,{filter:entry=>{
     const n=entry.name,s=entry.originalSize;
@@ -432,7 +434,7 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
   const m=parse(manifestName),record=m?.files;
   if(m?.format!==(includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review")||m.version!==1||
      m.scope!==(includeSilk?"filled-board-silk-plot-review-only":"filled-board-plot-review-only")||
-     m.localEvidence!==local||m.gerberVerified!==true||
+     m.localEvidence!==local||m.gerberVerified!==true||Object.hasOwn(m,"assemblyReview")!==includeParts||
      ["sourceModelParityVerified","partIdentityVerified","assemblyVerified","orderReady"].some(k=>m[k]!==false)||
      !record||typeof record!=="object"||Array.isArray(record)||Object.keys(record).length!==zipCount-1||
      [...seen.keys()].filter(n=>n!==manifestName).some(n=>!Object.hasOwn(record,n)))reject();
@@ -482,6 +484,21 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
     }
     summary.silkStrokes={top:rows.Top.strokes,bottom:rows.Bot.strokes};
   }else if(Object.hasOwn(evidence,"silkscreenParity")||Object.hasOwn(m,"silkQualified"))reject();
+  if(includeParts){
+    const a=m.assemblyReview,p=parse(audit),cs=doc.project.components,rev=record['design.json'].sha256,board=record['reference.kicad_pcb'].sha256;
+    const count=a?.count;
+    const flags=['centroidVerified','rotationVerified','assemblyVerified','orderReady'];
+    if(!Number.isSafeInteger(count)||count<1||count>100||!Array.isArray(cs)||cs.length!==count||
+       a.scope!=='model-datum-only-not-jlcpcb-cpl'||a.revisionSha256!==rev||a.boardSha256!==board||
+       JSON.stringify(a.files)!==JSON.stringify([bom,pos,audit])||a.partIdentityVerified!==false||a.sourceAuthenticityVerified!==false||
+       p?.format!=='pcbwb-detached-review-anchor-audit'||p.version!==1||p.revisionSha256!==rev||p.boardSha256!==board||
+       p.reviewPartsSha256!==record[bom].sha256||p.placementSha256!==record[pos].sha256||p.reviewPartsCount!==count||p.reviewPartsPlacementParity!==true||
+       [a,p].some(v=>v.anchorParity!==true||v.modelAngleParity!==true||flags.some(k=>v[k]!==false))||
+       !Array.isArray(p.placements)||p.placements.length!==count)reject();
+    const refs=new Set(cs.map(c=>c.ref)), actual=new Set(p.placements.map(v=>v?.ref));
+    if(refs.size!==count||new Set(cs.map(c=>c.ref.toUpperCase())).size!==count||actual.size!==count||[...refs].some(ref=>!actual.has(ref)))reject();
+    summary.partCount=count;
+  }
   return summary;
 }
 
@@ -494,3 +511,8 @@ export function hostedCommonZonedSilkPlotSummary(bytes,source,{fourLayer=false}=
   return hostedZonePlotSummary(bytes,source,{fourLayer,includeSilk:true});
 }
 
+
+// Explicit parts-only extension; ordinary plot callers remain strict.
+export function hostedCommonArtworkPartsSummary(bytes,source,{fourLayer=false}={}){
+  return hostedZonePlotSummary(bytes,source,{fourLayer,includeSilk:true,includeParts:true});
+}
