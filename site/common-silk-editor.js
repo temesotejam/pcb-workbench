@@ -4,6 +4,15 @@ import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument,batc
 
 import {appendRouteWaypoint} from "./route-geometry.js";
 
+// Preserve the grabbed pad offset; snap the component origin, not the pointer.
+function dragPlacementTarget(origin,press,point,board){
+  const snap=v=>Math.round(v*4)/4;
+  const x=snap(origin.x+point.x-press.x),y=snap(origin.y+point.y-press.y);
+  if(!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(x)>board.width/2||Math.abs(y)>board.height/2)
+    throw Error("配置原点が基板外です");
+  return {x,y};
+}
+
 export function mountCommonSilkEditor(parent,{catalog,options,source,download,confirmReplace,readServiceJson,checkConnectivity,hasLocalEvidence}){
   const panel=document.createElement("details");
   panel.id="common-silk-panel";
@@ -64,7 +73,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <button id="common-silk-route-remove" type="button" disabled>配線削除</button>
   </form>
   <label>表示面<select id="common-silk-view"><option value="all">両面</option><option value="top">表面</option><option value="bottom">裏面（透視）</option><option value="inner1">第1内層</option><option value="inner2">第2内層</option></select></label>
-  <label>図上操作<select id="common-silk-graphic-mode"><option value="none">閲覧</option><option value="place">選択部品の配置座標を指定</option><option value="route">新規配線の端子・中継点を指定</option><option value="edit-route">選択配線の中継点を編集</option></select></label>
+  <label>図上操作<select id="common-silk-graphic-mode"><option value="none">閲覧</option><option value="place">選択部品の配置座標を指定</option><option value="drag">パッドをドラッグして部品配置</option><option value="route">新規配線の端子・中継点を指定</option><option value="edit-route">選択配線の中継点を編集</option></select></label>
   <label><input id="common-silk-via-next" type="checkbox">次の中継点を貫通ビアにする（1回）</label>
   <label>ビア外径 mm<input id="common-silk-via-diameter" type="number" step="any" value=".6"></label>
   <label>ビア穴径 mm<input id="common-silk-via-drill" type="number" step="any" value=".3"></label>
@@ -82,19 +91,21 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   const $=id=>panel.querySelector("#common-silk-"+id);
   let active=null,epoch=0,plotController=null;
   const undo=[],redo=[],historyLimit=8;
-  let graphicStart=null,graphicEnd=null,graphicWaypoint=null;
+  let graphicStart=null,graphicEnd=null,graphicWaypoint=null,dragPlacement=null;
   const graphicStatus=s=>{$("graphic-status").textContent=s;};
   function resetGraphic(){
+    clearPlacementDrag(true);
     graphicStart=graphicEnd=graphicWaypoint=null;$("via-next").checked=false;$("graphic-mode").value="none";
     graphicStatus("閲覧モード");
   }
-  function boardPoint(event){
+  function boardPoint(event,snapped=true){
     const matrix=$("preview").getScreenCTM();
     if(!matrix)throw Error("基板座標を取得できません");
     const q=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
     const b=active.document.project.board;
     if(!Number.isFinite(q.x)||!Number.isFinite(q.y)||Math.abs(q.x)>b.width/2||Math.abs(q.y)>b.height/2)
       throw Error("基板内を指定してください");
+    if(!snapped)return {x:q.x,y:-q.y};
     const snap=v=>Math.round(v*4)/4;
     const point={x:snap(q.x),y:snap(-q.y)};
     if(Math.abs(point.x)>b.width/2||Math.abs(point.y)>b.height/2)throw Error("グリッド点が基板外です");
@@ -146,6 +157,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     const routeMode=["route","edit-route"].includes($("graphic-mode").value);
     for(const id of ["via-next","via-diameter","via-drill"])$(id).disabled=!routeMode;
     $("via-layer").disabled=!routeMode||active?.document.project.schemaVersion!==4;
+    $("preview").style.touchAction=$("graphic-mode").value==="drag"?"none":"";
     $("preview").replaceChildren();
     if(!active)return;
     const p=active.document.project,{width:w,height:h}=p.board,view=$("view").value;
@@ -173,6 +185,16 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     for(const l of p.silkscreen??[])if(visible(l.layer))
       svg("line",{x1:l.from.x,y1:-l.from.y,x2:l.to.x,y2:-l.to.y,stroke:l.layer==="top"?"#fff":"#c9b4ff",
         "stroke-width":l.width,"stroke-linecap":"round","data-common-silk-stroke":l.id,"data-layer":l.layer,"pointer-events":"none"});
+    if($("graphic-mode").value==="drag"&&dragPlacement?.point){
+      const {ref,origin,point}=dragPlacement,dx=point.x-origin.x,dy=point.y-origin.y;
+      for(const pad of active.report.preview.pads??[])if(pad.ref===ref){
+        const x=pad.x+dx,y=-(pad.y+dy),attrs={fill:"none",stroke:"#ffd166","stroke-width":.15,
+          "stroke-dasharray":".35 .2","pointer-events":"none","data-common-silk-drag-pad":""};
+        if(pad.drill!==undefined)svg("circle",{cx:x,cy:y,r:pad.radius,...attrs});
+        else svg("rect",{x:x-pad.width/2,y:y-pad.height/2,width:pad.width,height:pad.height,
+          transform:"rotate("+(-pad.rotation)+" "+x+" "+y+")",...attrs});
+      }
+    }
     const editing=$("graphic-mode").value==="edit-route";
     const selected=editing?p.routes.find(r=>r.id===$("route").value):null;
     if(($("graphic-mode").value==="route"&&graphicStart)||selected){
@@ -317,9 +339,20 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       $("route-points").value="[]";
     }
   }
-  $("component").onchange=choosePlacement;
+  function clearPlacementDrag(restore){
+    const drag=dragPlacement;dragPlacement=null;
+    if(!drag)return;
+    const surface=$("preview");
+    if(drag.pointerId!==null&&surface.hasPointerCapture(drag.pointerId))surface.releasePointerCapture(drag.pointerId);
+    if(restore)choosePlacement();
+  }
+  $("component").onchange=()=>{clearPlacementDrag(false);choosePlacement();draw();};
+  for(const k of ["x","y","rotation"])$("pcb-"+k).oninput=()=>{
+    if(dragPlacement){clearPlacementDrag(false);draw();}
+  };
   $("route").onchange=()=>{resetGraphic();chooseRoute();draw();};
   $("graphic-mode").onchange=()=>{
+    clearPlacementDrag(true);
     if(graphicStart&&!$("route").value){chooseRoute();$("route-from").selectedIndex=0;$("route-to").selectedIndex=0;}
     if(graphicWaypoint!==null||$("route").value)chooseRoute();
     graphicStart=graphicEnd=graphicWaypoint=null;$("via-next").checked=false;
@@ -329,6 +362,8 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     }else if($("graphic-mode").value==="edit-route"){
       if(!$("route").value){resetGraphic();graphicStatus("既存配線を選択してください");}
       else graphicStatus("中継点を選択して移動先をクリック。未選択なら末尾に追加。配線更新で確定。");
+    }else if($("graphic-mode").value==="drag"){
+      graphicStatus("未配線部品のパッドをドラッグ。部品配置更新で確定。");
     }else if($("graphic-mode").value==="place"){
       graphicStatus("部品を選び、基板上をクリックして座標入力。部品配置更新で確定。");
     }else graphicStatus("閲覧モード");
@@ -345,9 +380,51 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   $("graphic-cancel").onclick=cancelGraphic;
   $("route-points").oninput=()=>{graphicWaypoint=null;if(["route","edit-route"].includes($("graphic-mode").value))draw();};
   $("preview").onkeydown=e=>{if(e.key==="Escape"){e.preventDefault();cancelGraphic();}};
+  const surface=$("preview");
+  function updatePlacementDrag(e){
+    const d=dragPlacement;
+    if(!d||d.pointerId!==e.pointerId)return false;
+    if(!d.moved&&Math.hypot(e.clientX-d.clientX,e.clientY-d.clientY)<3)return false;
+    d.moved=true;
+    try{
+      d.point=dragPlacementTarget(d.origin,d.press,boardPoint(e,false),active.document.project.board);
+      $("pcb-x").value=d.point.x;$("pcb-y").value=d.point.y;
+      graphicStatus("配置候補 "+d.ref+" ("+d.point.x+", "+d.point.y+") mm。部品配置更新で確定。");
+      draw();return true;
+    }catch(err){
+      d.point=null;choosePlacement();draw();graphicStatus("図上指定拒否："+err.message);return false;
+    }
+  }
+  surface.onpointerdown=e=>{
+    if(!active||$("graphic-mode").value!=="drag"||e.button!==0||!e.isPrimary||dragPlacement?.pointerId!=null)return;
+    const key=e.target.closest("[data-common-silk-pad]")?.getAttribute("data-common-silk-pad");
+    if(!key)return;
+    try{
+      const ref=JSON.parse(key).ref,p=active.document.project,c=p.components.find(c=>c.ref===ref);
+      if(!c)throw Error("部品を選択してください");
+      if(p.routes.some(r=>r.from.ref===ref||r.to.ref===ref))throw Error("接続配線を先に削除してください");
+      const press=boardPoint(e,false);
+      clearPlacementDrag(true);
+      surface.setPointerCapture(e.pointerId);
+      $("component").value=ref;choosePlacement();
+      dragPlacement={pointerId:e.pointerId,ref,origin:{...c.pcb},press,clientX:e.clientX,clientY:e.clientY,moved:false,point:null};
+      e.preventDefault();surface.focus();
+      graphicStatus("部品 "+ref+" をドラッグ中");draw();
+    }catch(err){graphicStatus("図上指定拒否："+err.message);}
+  };
+  surface.onpointermove=e=>{updatePlacementDrag(e);};
+  surface.onpointerup=e=>{
+    if(!dragPlacement||dragPlacement.pointerId!==e.pointerId)return;
+    if(updatePlacementDrag(e)){dragPlacement.pointerId=null;}
+    else{clearPlacementDrag(true);draw();graphicStatus("配置ドラッグを取り消しました");}
+  };
+  surface.onpointercancel=surface.onlostpointercapture=e=>{
+    if(!dragPlacement||dragPlacement.pointerId!==e.pointerId)return;
+    clearPlacementDrag(true);draw();graphicStatus("配置ドラッグを取り消しました");
+  };
   $("preview").onclick=e=>{
     const mode=$("graphic-mode").value;
-    if(!active||mode==="none")return;
+    if(!active||mode==="none"||mode==="drag")return;
     try{
       if(mode==="place"){
         const c=active.document.project.components.find(c=>c.ref===$("component").value);
@@ -410,6 +487,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     }catch(err){graphicStatus("図上指定拒否："+err.message);}
   };
   $("placement-form").onsubmit=e=>{e.preventDefault();guard(()=>{
+    if(dragPlacement?.pointerId!=null)throw Error("ドラッグを終了してください");
     accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"place",view:"pcb",ref:$("component").value,
       x:num("pcb-x"),y:num("pcb-y"),rotation:num("pcb-rotation")},options()));
   });};
