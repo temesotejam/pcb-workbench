@@ -17,7 +17,7 @@ export function mixedReviewWaypoint(p,allowVias=false,fourLayer=false){
   return allowVias===true&&exact(p,"via,x,y")&&exact(p.via,fourLayer?"diameter,drill,toLayer":"diameter,drill")&&
     (!fourLayer||["top","inner1","inner2","bottom"].includes(p.via.toLayer))&&mm(p.via.diameter)&&mm(p.via.drill);
 }
-export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false,includeSingleMountBoard=false,allowFourLayer=false}={}){
+export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false,includeSingleMountBoard=false,allowFourLayer=false,includeRouteIdentity=false}={}){
   const four=allowFourLayer===true&&doc?.version===2;
   if(!exact(doc,"board,components,format,nets,routes,version")||
      doc.format!=="pcbwb-detached-round-tht-board"||(!four&&doc.version!==1)||
@@ -87,6 +87,7 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
   const expectedVias=paths.flatMap(p=>p.vias.map(v=>({...v,net:p.net})));
   return {format:"pcbwb-detached-round-tht-review",version:1,scope:four?"four-layer-detached-review-only":"two-layer-detached-review-only",
     board,expectedDrills,...(expectedVias.length?{expectedVias}:{}),components:components.length,segments:paths.reduce((n,p)=>n+p.segments.length,0),
-    ...(includePreview?{preview:{pads:components.flatMap(c=>parts[c.ref].pads.map(p=>({ref:c.ref,pin:p.pin,...placedPadGeometry(c.pcb,p),shape:p.shape,...(p.shape==="circle"?{radius:p.radius,drill:p.drill}:{width:p.width,height:p.height,...(p.shape==="pill"?{radius:p.radius}:{})})}))),segments:paths.flatMap((p,i)=>p.segments.map(s=>({...s,net:p.net,routeId:doc.routes[i].id}))),...(expectedVias.length?{vias:expectedVias}:{}),ratlines:pcbPadLinks(project,{parts},doc.routes).map(l=>({net:l.name,from:placedPadGeometry(components.find(c=>c.ref===l.from.ref).pcb,l.from.pad),to:placedPadGeometry(components.find(c=>c.ref===l.to.ref).pcb,l.to.pad)}))}}:{}),
+    ...(includePreview?{preview:{pads:components.flatMap(c=>parts[c.ref].pads.map(p=>({ref:c.ref,pin:p.pin,...placedPadGeometry(c.pcb,p),shape:p.shape,...(p.shape==="circle"?{radius:p.radius,drill:p.drill}:{width:p.width,height:p.height,...(p.shape==="pill"?{radius:p.radius}:{})})}))),segments:paths.flatMap(p=>p.segments),...(expectedVias.length?{vias:expectedVias}:{}),ratlines:pcbPadLinks(project,{parts},doc.routes).map(l=>({net:l.name,from:placedPadGeometry(components.find(c=>c.ref===l.from.ref).pcb,l.from.pad),to:placedPadGeometry(components.find(c=>c.ref===l.to.ref).pcb,l.to.pad)}))}}:{}),
+    ...(includePreview&&includeRouteIdentity===true?{clearanceSegments:paths.flatMap((p,i)=>p.segments.map(s=>({...s,net:p.net,routeId:doc.routes[i].id})))}:{}),
     independentDrcExecuted:false,drillParityVerified:false,sourceAuthenticated:false,platingQualified:false,orderReady:false};
 }
