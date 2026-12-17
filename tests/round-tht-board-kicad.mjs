@@ -1093,7 +1093,7 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         net:inner.project.routes[0].net,layer,clearance:.3,
         bounds:{xMin:anchor.x-1.2,xMax:anchor.x+1.2,yMin:anchor.y-1.2,yMax:anchor.y+1.2}}));
       // Same exact source snapshot for both copper and artwork, both stacks.
-      const verifyCombined=(source,fourLayer)=>{
+      const verifyCombined=async(source,fourLayer)=>{
         const original=JSON.stringify(source),suffix=fourLayer?"4":"2";
         const bare=structuredClone(source);delete bare.project.zones;
         let artwork=editCommonSilkReviewDocument(catalog,bare,{type:"add-silk-line",layer:"bottom",width:.2,from:{x:10,y:-8},to:{x:13,y:-8}},opts);
@@ -1165,9 +1165,32 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         assert.throws(()=>execFileSync("python3",["-c",
           "import json,sys; from pathlib import Path; from scripts.manufacturing_server import common_zone_plot_delivery; common_zone_plot_delivery(Path(sys.argv[1]),json.load(open(sys.argv[2])),True,four_layer=sys.argv[3]=='4')",
           zip,file,suffix],{stdio:"pipe"}));
+        const {hostedCommonZonedSilkPlotSummary,hostedCommonZonePlotSummary}=await import("../library/browser-independent-review-project.js");
+        const bytes=new Uint8Array(delivered),encode=v=>new TextEncoder().encode(JSON.stringify(v));
+        const request=encode({document:full,localEvidence:true});
+        const summary=await hostedCommonZonedSilkPlotSummary(bytes,request,{fourLayer});
+        assert.equal(summary.zoneCount,full.project.zones.length);
+        assert.deepEqual(summary.silkStrokes,admitted.silkStrokes);
+        await assert.rejects(()=>hostedCommonZonePlotSummary(bytes,request,{fourLayer}));
+        await assert.rejects(()=>hostedCommonZonedSilkPlotSummary(bytes,request,{fourLayer:!fourLayer}));
+        await assert.rejects(()=>hostedCommonZonedSilkPlotSummary(bytes,encode({document:full,localEvidence:false}),{fourLayer}));
+        const {unzipSync,zipSync}=await import("fflate");
+        for(const mutate of [
+          (files,m)=>{m.silkQualified=true;},
+          (files,m)=>{m.plotEvidence.silkscreenParity.Top.strokes++;},
+          (files,m)=>{m.plotEvidence.silkscreenParity.Bot.file=m.plotEvidence.silkscreenParity.Top.file;},
+          (files,m)=>{m.plotEvidence.silkscreenParity.Bot.side="Top";},
+          (files,m)=>{files[m.plotEvidence.silkscreenParity.Top.file][0]^=1;},
+          (files,m)=>{delete files[m.plotEvidence.silkscreenParity.Top.file];},
+          (files,m)=>{m.orderReady=true;},
+        ]){
+          const files=unzipSync(bytes),m=JSON.parse(new TextDecoder().decode(files["review-manifest.json"]));
+          mutate(files,m);files["review-manifest.json"]=encode(m);
+          await assert.rejects(()=>hostedCommonZonedSilkPlotSummary(zipSync(files),request,{fourLayer}));
+        }
         console.log("Combined copper/zone/silk review passed:",mixed?"mixed":"SMD only",suffix);
       };
-      verifyCombined(plane,true);
+      await verifyCombined(plane,true);
       const planeBefore=JSON.stringify(plane);
       const planeInput=commonFourLayerZoneInput(catalog,plane,{localEvidence:true});
       assert.deepEqual(planeInput.document,plane);
@@ -1355,7 +1378,7 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
       assert.equal(removed.document.project.zones,undefined);
       assert.throws(()=>editPersistentMixedReviewDocument(catalog,added.document,{type:"update-zone",id:zoneId,...zoneFields,layer:"inner1"},zoneOpts));
       assert.throws(()=>editPersistentMixedReviewDocument(catalog,added.document,{type:"add-zone",...zoneFields,net:"NONEXISTENT"},zoneOpts));
-      verifyCombined(zoned,false);
+      await verifyCombined(zoned,false);
       const zoneBefore=JSON.stringify(zoned);
       const admitted=commonZoneInput(catalog,zoned,{localEvidence:true});
       assert.deepEqual(admitted.document.project.zones,zoned.project.zones);
