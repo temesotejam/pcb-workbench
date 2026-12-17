@@ -24,6 +24,90 @@ def gerber_zip(entries):
 
 class ManufacturingServerTests(unittest.TestCase):
 
+    def test_common_artwork_edit_boundary(self):
+        from copy import deepcopy
+        from unittest.mock import patch
+        from scripts.manufacturing_server import common_artwork_edit, COMMON_ARTWORK_EDIT_API
+        doc = {"format":"pcbwb-persistent-mixed-review","version":1,"evidence":[],
+               "project":{"schemaVersion":3,"board":{"width":20,"height":20},"nets":[]}}
+        envelope = {"document":doc,"localEvidence":False,
+                    "patch":{"version":1,"baseSha256":"a"*64,"edits":[{"type":"add-silk-line"}]}}
+        candidate = deepcopy(doc)
+        candidate["project"]["silkscreen"] = []
+        state = {}
+        def stage(command, cwd, env, stdout=None):
+            self.assertEqual(command[0],"node")
+            self.assertTrue(command[1].endswith("/scripts/common-artwork-http.mjs"))
+            self.assertEqual(Path(command[2]).read_bytes(),source)
+            self.assertNotIn("PCBWB_HOSTED_PASSWORD",env)
+            if state.get("failure"):
+                return 1
+            stdout.write(json.dumps(state["response"]).encode())
+            return 0
+        def make_report(opt_in):
+            serialized = json.dumps(candidate,separators=(",",":"))
+            return {"format":"pcbwb-common-artwork-edit-candidate","version":1,
+                    "baseSha256":"a"*64,"resultSha256":hashlib.sha256(serialized.encode()).hexdigest(),
+                    "documentJson":serialized,"localEvidence":opt_in,
+                    "independentDrcExecuted":False,"orderReady":False}
+        with patch("scripts.manufacturing_server.run_stage",side_effect=stage) as run:
+            for opt_in in (False,True):
+                envelope["localEvidence"] = opt_in
+                source = json.dumps(envelope).encode()
+                state["response"] = make_report(opt_in)
+                report = json.loads(common_artwork_edit(source))
+                self.assertEqual(report,{**state["response"],"sourceSha256":hashlib.sha256(source).hexdigest()})
+            for bad in ({}, {**envelope,"localEvidence":1},
+                        {**envelope,"patch":{**envelope["patch"],"edits":[]}}):
+                run.reset_mock()
+                with self.assertRaises(Rejected):
+                    common_artwork_edit(json.dumps(bad).encode())
+                run.assert_not_called()
+            for bad in ({"resultSha256":"b"*64},{"baseSha256":"b"*64},{"localEvidence":False},
+                        {"orderReady":True},{"independentDrcExecuted":True},
+                        {"documentJson":"{}","resultSha256":hashlib.sha256(b"{}").hexdigest()}):
+                state["response"] = {**make_report(True),**bad}
+                with self.assertRaises(Rejected):
+                    common_artwork_edit(source)
+            state["failure"] = True
+            with self.assertRaises(Rejected):
+                common_artwork_edit(source)
+
+        password = "x"*32
+        auth = "Basic " + base64.b64encode(("pcbwb:"+password).encode()).decode()
+        with tempfile.TemporaryDirectory() as directory:
+            with BoundedHTTPServer(("127.0.0.1",0),make_handler("http://unused",directory)) as server:
+                origin = "http://127.0.0.1:"+str(server.server_port)
+                calls = []
+                def runner(raw):
+                    calls.append(raw)
+                    return b'{"orderReady":false}'
+                server.RequestHandlerClass = make_handler(origin,directory,password=password,common_artwork_edit_runner=runner)
+                thread = threading.Thread(target=server.serve_forever,daemon=True)
+                thread.start()
+                try:
+                    for method in ("GET","HEAD"):
+                        with urlopen(Request(origin+COMMON_ARTWORK_EDIT_API,headers={"Authorization":auth},method=method)) as response:
+                            self.assertEqual(response.status,200)
+                            if method=="GET":
+                                self.assertEqual(json.load(response)["service"],"pcbwb-common-artwork-edit-v1")
+                    for credential,sender,status in ((None,origin,401),(auth,"https://other.test",403)):
+                        headers={"Origin":sender,"Content-Type":"application/json"}
+                        if credential:
+                            headers["Authorization"]=credential
+                        with self.assertRaises(HTTPError) as error:
+                            urlopen(Request(origin+COMMON_ARTWORK_EDIT_API,source,headers),timeout=3)
+                        self.assertEqual(error.exception.code,status)
+                    self.assertEqual(calls,[])
+                    with urlopen(Request(origin+COMMON_ARTWORK_EDIT_API,source,{"Origin":origin,"Content-Type":"application/json","Authorization":auth}),timeout=3) as response:
+                        self.assertEqual(response.headers.get_content_type(),"application/json")
+                        self.assertEqual(json.load(response),{"orderReady":False})
+                    self.assertEqual(calls,[source])
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+
     def test_common_four_layer_route_host_boundary(self):
         from copy import deepcopy
         from unittest.mock import patch
