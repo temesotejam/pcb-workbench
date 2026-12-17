@@ -1311,6 +1311,44 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
           assert.ok(Math.abs(row.candidateYmm-p.kiCadYmm-dy)<.000001);
           assert.equal(row.candidateRotationDeg,(p.modelRotationDeg+15)%360);
         }
+        const framed=runCorrection(assemblyZip,["--corrections",correctionPath,"--verify-origin"]);
+        assert.equal(framed.freshGerberOutlineAudit,true);
+        assert.equal(framed.freshGerberAudit,false);
+        assert.equal(framed.orderReady,false);
+        assert.deepEqual(framed.placements,corrected.placements);
+        const frame=framed.gerberOutlineFrame;
+        assert.equal(frame.posAndGerberOutlineFrameVerified,true);
+        assert.equal(frame.factoryOriginVerified,false);
+        assert.deepEqual(frame.modelCenterInPosAndGerberMm,[100,-100]);
+        assert.equal(frame.sha256,assembly.files[frame.file].sha256);
+        assert.equal(Number(frame.outlineGeometry.widthMm),full.project.board.width);
+        assert.equal(Number(frame.outlineGeometry.heightMm),full.project.board.height);
+        assert.throws(()=>runCorrection(assemblyZip,["--verify-origin"]),/Origin audit requires explicit corrections/);
+        // Translate every outline stroke by 1 mm in X and recompute all the
+        // affected digests, including the evidence manifest binding.
+        const shiftedFiles=unzipSync(new Uint8Array(beforeCorrection));
+        const shiftedManifest=JSON.parse(new TextDecoder().decode(shiftedFiles["review-manifest.json"]));
+        const outline=new TextDecoder().decode(shiftedFiles[frame.file]);
+        const format=outline.match(/%FSLAX[1-6]([3-6])Y[1-6][3-6]\*%/);
+        assert.ok(format);
+        let count=0;
+        const shifted=outline.replace(/^((?:G01)?X)(-?\d+)(Y-?\d+D0[12]\*)/gm,(_,prefix,x,tail)=>{
+          count++;return prefix+(Number(x)+10**Number(format[1]))+tail;
+        });
+        assert.ok(count>=5);
+        shiftedFiles[frame.file]=encode(shifted);
+        const shiftedHash=createHash("sha256").update(shiftedFiles[frame.file]).digest("hex");
+        shiftedManifest.files[frame.file]={bytes:shiftedFiles[frame.file].length,sha256:shiftedHash};
+        shiftedManifest.plotEvidence.gerber.outlineIdentity.sha256=shiftedHash;
+        shiftedFiles["review-manifest.json"]=encode(shiftedManifest);
+        const shiftedZip=join(dir,"shifted-assembly-"+suffix+".zip");
+        writeFileSync(shiftedZip,zipSync(shiftedFiles));
+        const shiftedEvidence=structuredClone(template);
+        shiftedEvidence.reviewManifestSha256=createHash("sha256").update(shiftedFiles["review-manifest.json"]).digest("hex");
+        const shiftedCorrection=join(dir,"shifted-correction-"+suffix+".json");
+        writeFileSync(shiftedCorrection,JSON.stringify(shiftedEvidence));
+        assert.throws(()=>runCorrection(shiftedZip,["--corrections",shiftedCorrection,"--verify-origin"]),/Gerber board outline geometry mismatch/);
+        console.log("Combined POS/Gerber outline coordinate frame review passed:",fourLayer?4:2);
         const stale=structuredClone(template);stale.reviewManifestSha256="0".repeat(64);
         writeFileSync(correctionPath,JSON.stringify(stale));
         assert.throws(()=>runCorrection(assemblyZip,["--corrections",correctionPath]));
