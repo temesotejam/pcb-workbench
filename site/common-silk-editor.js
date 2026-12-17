@@ -408,7 +408,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       surface.setPointerCapture(e.pointerId);
       $("component").value=ref;choosePlacement();
       dragPlacement={pointerId:e.pointerId,ref,origin:{...c.pcb},press,clientX:e.clientX,clientY:e.clientY,moved:false,point:null};
-      e.preventDefault();surface.focus();
+      e.preventDefault();surface.focus({preventScroll:true});
       graphicStatus("部品 "+ref+" をドラッグ中");draw();
     }catch(err){graphicStatus("図上指定拒否："+err.message);}
   };
