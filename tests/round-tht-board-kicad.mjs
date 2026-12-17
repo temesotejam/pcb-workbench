@@ -1324,6 +1324,51 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         assert.equal(Number(frame.outlineGeometry.widthMm),full.project.board.width);
         assert.equal(Number(frame.outlineGeometry.heightMm),full.project.board.height);
         assert.throws(()=>runCorrection(assemblyZip,["--verify-origin"]),/Origin audit requires explicit corrections/);
+        // Standard headers, actual CSV parsing, source and output bindings.
+        const jlcZip=join(dir,"DO-NOT-ORDER-jlcpcb-"+suffix+".zip");
+        assert.throws(()=>runCorrection(assemblyZip,["--corrections",correctionPath,"--jlcpcb-review-zip",jlcZip]),/requires corrections and --verify-origin/);
+        assert.equal(existsSync(jlcZip),false);
+        const jlc=runCorrection(assemblyZip,["--corrections",correctionPath,"--verify-origin","--jlcpcb-review-zip",jlcZip]);
+        const jlcBytes=readFileSync(jlcZip), jf=unzipSync(new Uint8Array(jlcBytes));
+        assert.deepEqual(Object.keys(jf).sort(),["DO_NOT_ORDER.txt","REVIEW_ONLY-JLCPCB-BOM.csv","REVIEW_ONLY-JLCPCB-CPL.csv","correction-review.json","review-manifest.json"].sort());
+        const jm=JSON.parse(new TextDecoder().decode(jf["review-manifest.json"]));
+        assert.deepEqual(jm,jlc.jlcpcbTableReview);
+        assert.equal(jm.format,"pcbwb-common-jlcpcb-table-review");
+        assert.equal(jm.reviewManifestSha256,framed.reviewManifestSha256);
+        assert.equal(jm.boardSha256,ar.boardSha256);
+        assert.equal(jm.revisionSha256,ar.revisionSha256);
+        assert.equal(jm.sourceBomSha256,framed.bomSha256);
+        assert.equal(jm.sourcePlacementSha256,framed.placementSha256);
+        assert.equal(jm.count,ar.count);
+        for(const key of ["centroidVerified","rotationVerified","assemblyVerified","orderReady","partIdentityVerified","sourceAuthenticated","factoryOriginVerified","stockVerified"])assert.equal(jm[key],false);
+        assert.deepEqual(Object.keys(jm.files).sort(),Object.keys(jf).filter(n=>n!=="review-manifest.json").sort());
+        for(const [name,record] of Object.entries(jm.files)){
+          assert.equal(record.bytes,jf[name].length);
+          assert.equal(record.sha256,createHash("sha256").update(jf[name]).digest("hex"));
+        }
+        assert.deepEqual(JSON.parse(new TextDecoder().decode(jf["correction-review.json"])),framed);
+        const [sourceParts,bomTable,cplTable]=JSON.parse(execFileSync("python3",["-c",
+          "import csv,io,json,sys,zipfile; read=lambda p,n:list(csv.reader(io.StringIO(zipfile.ZipFile(p).read(n).decode('utf-8')))); print(json.dumps([read(sys.argv[1],'REVIEW_ONLY-parts.csv'),read(sys.argv[2],'REVIEW_ONLY-JLCPCB-BOM.csv'),read(sys.argv[2],'REVIEW_ONLY-JLCPCB-CPL.csv')]))",
+          assemblyZip,jlcZip],{encoding:"utf8",timeout:10000}));
+        assert.deepEqual(bomTable[0],["Comment","Designator","Footprint","JLCPCB Part #"]);
+        assert.deepEqual(cplTable[0],["Designator","Mid X","Mid Y","Layer","Rotation"]);
+        assert.equal(bomTable.length,ar.count+1);assert.equal(cplTable.length,ar.count+1);
+        const sourceRows=sourceParts.slice(1);
+        assert.deepEqual(bomTable.slice(1).map(row=>row[1]).sort(),framed.placements.map(p=>p.ref).sort());
+        assert.deepEqual(cplTable.slice(1).map(row=>row[0]).sort(),framed.placements.map(p=>p.ref).sort());
+        for(const [value,ref,pkg,lcsc] of bomTable.slice(1)){
+          const original=sourceRows.find(row=>row[2]===ref);
+          assert.deepEqual([value,pkg,lcsc],[original[5],original[6],original[3]]);
+        }
+        for(const [ref,x,y,side,angle] of cplTable.slice(1)){
+          const p=framed.placements.find(p=>p.ref===ref);
+          assert.equal(Number(x),p.candidateXmm);assert.equal(Number(y),p.candidateYmm);
+          assert.equal(side,p.side);assert.equal(Number(angle),p.candidateRotationDeg);
+        }
+        assert.throws(()=>runCorrection(assemblyZip,["--corrections",correctionPath,"--verify-origin","--jlcpcb-review-zip",jlcZip]));
+        assert.deepEqual(readFileSync(jlcZip),jlcBytes);
+        console.log("Combined JLCPCB-header review BOM/CPL passed:",mixed?"mixed":"SMD only",suffix);
+
         // Translate every outline stroke by 1 mm in X and recompute all the
         // affected digests, including the evidence manifest binding.
         const shiftedFiles=unzipSync(new Uint8Array(beforeCorrection));
@@ -1351,6 +1396,9 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         const shiftedCorrection=join(dir,"shifted-correction-"+suffix+".json");
         writeFileSync(shiftedCorrection,JSON.stringify(shiftedEvidence));
         assert.throws(()=>runCorrection(shiftedZip,["--corrections",shiftedCorrection,"--verify-origin"]),/Gerber board outline geometry mismatch/);
+        const rejectedJlcZip=join(dir,"rejected-jlcpcb-"+suffix+".zip");
+        assert.throws(()=>runCorrection(shiftedZip,["--corrections",shiftedCorrection,"--verify-origin","--jlcpcb-review-zip",rejectedJlcZip]),/Gerber board outline geometry mismatch/);
+        assert.equal(existsSync(rejectedJlcZip),false);
         console.log("Combined POS/Gerber outline coordinate frame review passed:",fourLayer?4:2);
         const stale=structuredClone(template);stale.reviewManifestSha256="0".repeat(64);
         writeFileSync(correctionPath,JSON.stringify(stale));
