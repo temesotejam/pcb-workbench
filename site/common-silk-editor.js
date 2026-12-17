@@ -3,6 +3,7 @@
 import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument,batchCommonZonedSilkEditorDocument} from "./common-silk-review.js";
 
 import {appendRouteWaypoint} from "./route-geometry.js";
+import {inspectCommonPreviewClearance,formatSideClearance} from "./copper-clearance.js";
 
 // Preserve the grabbed pad offset; snap the component origin, not the pointer.
 function dragPlacementTarget(origin,press,point,board){
@@ -81,6 +82,8 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <button id="common-silk-graphic-cancel" type="button">図上操作取消</button>
   <p id="common-silk-graphic-status" role="status">閲覧モード</p>
   <div class="graphic-grid"><svg id="common-silk-preview" aria-label="共通シルク参考表示" tabindex="0"></svg></div>
+  <label>確定済み銅箔の参考間隔 mm<input id="common-silk-clearance" type="number" min="0" max="5" step=".05" value=".2"></label>
+  <pre id="common-silk-clearance-status" role="status">未検査</pre>
   <button id="common-silk-save" type="button">シルク付き設計JSON保存</button>
   <button id="common-silk-board" type="button">参考KiCad基板保存（未検証）</button>
   <button id="common-silk-plots" type="button" disabled>統合製造参考ZIP取得（発注不可）</button>
@@ -227,6 +230,16 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     const controller=plotController;plotController=null;controller?.abort();
     plotStatus(message);plotButtons();
   }
+  function renderClearance(){
+    if(!active)return;
+    const output=$("clearance-status");
+    const scope="確定済み配線・貫通ビア・対応パッド・矩形基板端のみ（未確定候補・ゾーン・穴・丸角SMD・接続性は対象外）。独立DRCではありません・発注不可。";
+    try{
+      const report=inspectCommonPreviewClearance(active.document.project,active.report.preview,$("clearance").valueAsNumber);
+      output.textContent=scope+"\n"+formatSideClearance(report);
+    }catch(e){output.textContent=scope+"\n検査未完了: "+e.message;}
+  }
+  $("clearance").addEventListener("input",renderClearance);
   function accept(next,mode="edit"){
     if(mode==="open"){undo.length=redo.length=0;$("batch").value="";}
     else if(mode==="edit"&&active&&JSON.stringify(active.document)!==JSON.stringify(next.document)){
@@ -255,7 +268,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       if(!select.selectedOptions.length||select.selectedOptions[0].disabled)select.value=id==="view"?"all":"top";
     }
     $("zone-submit").disabled=!project.nets.length;
-    chooseZone();choosePlacement();chooseRoute();draw();
+    chooseZone();choosePlacement();chooseRoute();draw();renderClearance();
     $("board").disabled=typeof next.report.board!=="string";
     status("共通"+(next.document.project.schemaVersion===4?"4":"2")+"層：表面 "+next.report.silkStrokes.top+" / 裏面 "+next.report.silkStrokes.bottom+" 線分 / 未充填ゾーン "+(next.document.project.zones??[]).length+"。独立DRC未実行・発注不可");
   }
