@@ -34,6 +34,8 @@ COMMON_FOUR_ZONE_INFO = b'{"service":"pcbwb-common-four-layer-zone-preview-v1","
 COMMON_FOUR_ZONE_PLOT_API = "/api/common-four-layer-zone-plots"
 COMMON_FOUR_ZONE_PLOT_INFO = b'{"service":"pcbwb-common-four-layer-zone-plots-v1","orderReady":false,"copperLayers":4,"gerberLayers":8,"localEvidenceOptIn":true,"assemblyVerified":false,"manifestFiles":15}'
 COMMON_FOUR_ZONE_PLOT_FILENAME = "PCBWB-COMMON-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip"
+COMMON_ARTWORK_EDIT_API = "/api/common-artwork-edit"
+COMMON_ARTWORK_EDIT_INFO = b'{"service":"pcbwb-common-artwork-edit-v1","orderReady":false,"independentDrcExecuted":false,"copperLayers":[2,4],"candidateOnly":true,"localEvidenceOptIn":true}'
 COMMON_ZONED_SILK_API = "/api/common-zoned-silk-plots"
 COMMON_ZONED_SILK_INFO = b'{"service":"pcbwb-common-zoned-silk-plots-v1","orderReady":false,"copperLayers":[2,4],"localEvidenceOptIn":true,"assemblyVerified":false,"silkQualified":false}'
 COMMON_ZONED_SILK_FILENAME = "PCBWB-COMMON-ZONED-SILK-DO-NOT-ORDER.zip"
@@ -2134,6 +2136,79 @@ def common_four_zone_plots(source):
     return common_zone_plots(source, four_layer=True)
 
 
+def common_artwork_edit(source):
+    """Apply an explicit detached patch; never persist or approve a design."""
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON key")
+            result[key] = value
+        return result
+
+    try:
+        if not 0 < len(source) <= MAX_INPUT:
+            raise ValueError()
+        request = json.loads(source.decode("utf8"), object_pairs_hook=unique_pairs)
+        if (not isinstance(request, dict) or set(request) != {"document", "localEvidence", "patch"}
+                or type(request["localEvidence"]) is not bool):
+            raise ValueError()
+        doc, patch = request["document"], request["patch"]
+        schema = doc["project"]["schemaVersion"]
+        if (type(schema) is not int or schema not in (3, 4)
+                or not isinstance(patch, dict) or set(patch) != {"version", "baseSha256", "edits"}
+                or type(patch["version"]) is not int or patch["version"] != 1
+                or not isinstance(patch["baseSha256"], str)
+                or not re.fullmatch(r"[a-f0-9]{64}", patch["baseSha256"])
+                or not isinstance(patch["edits"], list) or not 1 <= len(patch["edits"]) <= 16):
+            raise ValueError()
+        # Reject non-JSON numeric values before handing bytes to Node.
+        json.dumps(request, allow_nan=False)
+    except (ValueError, TypeError, KeyError, UnicodeError, RecursionError) as exc:
+        raise Rejected("Invalid common artwork request") from exc
+    with tempfile.TemporaryDirectory(prefix="pcbwb-artwork-edit-") as directory:
+        work = Path(directory)
+        request_path, output_path = work / "request.json", work / "candidate.json"
+        request_path.write_bytes(source)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+        command = ["node", str(ROOT / "scripts/common-artwork-http.mjs"), str(request_path)]
+        with output_path.open("wb") as output:
+            if run_stage(command, ROOT, env, stdout=output):
+                raise Rejected("Common artwork edit rejected (stale snapshot or invalid edit)")
+        if not 0 < output_path.stat().st_size <= MAX_REPORT:
+            raise Rejected("Artwork candidate outside size limit")
+        try:
+            report = json.loads(output_path.read_text(encoding="utf8"), object_pairs_hook=unique_pairs)
+            if (set(report) != {"format", "version", "baseSha256", "resultSha256", "documentJson",
+                                "localEvidence", "independentDrcExecuted", "orderReady"}
+                    or report["format"] != "pcbwb-common-artwork-edit-candidate"
+                    or type(report["version"]) is not int or report["version"] != 1
+                    or report["baseSha256"] != patch["baseSha256"]
+                    or report["localEvidence"] is not request["localEvidence"]
+                    or report["independentDrcExecuted"] is not False or report["orderReady"] is not False
+                    or not isinstance(report["documentJson"], str)):
+                raise ValueError()
+            encoded = report["documentJson"].encode("utf8")
+            if (not 0 < len(encoded) <= MAX_INPUT
+                    or hashlib.sha256(encoded).hexdigest() != report["resultSha256"]):
+                raise ValueError()
+            candidate = json.loads(encoded, object_pairs_hook=unique_pairs)
+            if (candidate["project"]["schemaVersion"] != schema
+                    or candidate.get("format") != doc.get("format")
+                    or candidate.get("version") != doc.get("version")
+                    or candidate.get("evidence") != doc.get("evidence")
+                    or candidate["project"].get("nets") != doc["project"].get("nets")
+                    or candidate["project"].get("board") != doc["project"].get("board")):
+                raise ValueError()
+            report["sourceSha256"] = hashlib.sha256(source).hexdigest()
+            data = json.dumps(report, allow_nan=False, ensure_ascii=False, separators=(",", ":")).encode("utf8")
+            if len(data) > MAX_REPORT:
+                raise ValueError()
+            return data
+        except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError) as exc:
+            raise Rejected("Artwork candidate snapshot binding failed") from exc
+
+
 def hosted_password(origin, port, password):
     """Fail closed for external origins; TLS terminates at a trusted proxy."""
     if password is not None and (len(password) < 32 or len(password) > 256
@@ -2164,7 +2239,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  common_four_zone_runner=common_four_zone_preview,
                  common_four_zone_plot_runner=common_four_zone_plots,
                  common_four_route_runner=common_four_layer_route,
-                 common_zoned_silk_runner=common_zoned_silk_plots):
+                 common_zoned_silk_runner=common_zoned_silk_plots, common_artwork_edit_runner=common_artwork_edit):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     expected = None if password is None else hashlib.sha256(
@@ -2222,6 +2297,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
             if self.path == COMMON_FOUR_ZONE_API:
                 return self.reply(200, COMMON_FOUR_ZONE_INFO)
+            if self.path == COMMON_ARTWORK_EDIT_API:
+                return self.reply(200, COMMON_ARTWORK_EDIT_INFO)
             if self.path == COMMON_ZONED_SILK_API:
                 return self.reply(200, COMMON_ZONED_SILK_INFO)
             if self.path == COMMON_FOUR_ZONE_PLOT_API:
@@ -2285,6 +2362,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
             if self.path == COMMON_FOUR_ZONE_API:
                 return self.reply(200, COMMON_FOUR_ZONE_INFO)
+            if self.path == COMMON_ARTWORK_EDIT_API:
+                return self.reply(200, COMMON_ARTWORK_EDIT_INFO)
             if self.path == COMMON_ZONED_SILK_API:
                 return self.reply(200, COMMON_ZONED_SILK_INFO)
             if self.path == COMMON_FOUR_ZONE_PLOT_API:
@@ -2344,7 +2423,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_FOUR_ZONE_PLOT_API, COMMON_ZONED_SILK_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
+            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_FOUR_ZONE_PLOT_API, COMMON_ZONED_SILK_API, COMMON_ARTWORK_EDIT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -2363,14 +2442,14 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 if not manufacturing_slot.acquire(blocking=False):
                     return self.error_json(503, "Another manufacturing job is running; retry later")
                 try:
-                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, COMMON_ZONED_SILK_API: common_zoned_silk_runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, COMMON_FOUR_ROUTE_API: common_four_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
+                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, COMMON_ZONED_SILK_API: common_zoned_silk_runner, COMMON_ARTWORK_EDIT_API: common_artwork_edit_runner, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, COMMON_FOUR_ROUTE_API: common_four_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
                 finally:
                     manufacturing_slot.release()
             except Rejected as exc:
                 return self.error_json(422, str(exc))
             except (OSError, ValueError, KeyError, TypeError):
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
-            if self.path in (COMMON_ZONE_API, COMMON_FOUR_ZONE_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
+            if self.path in (COMMON_ARTWORK_EDIT_API, COMMON_ZONE_API, COMMON_FOUR_ZONE_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
                 return self.reply(200, result)
             if self.path == COMMON_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_FILENAME)
