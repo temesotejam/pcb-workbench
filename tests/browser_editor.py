@@ -1094,6 +1094,30 @@ def run():
             with tht_page.expect_download() as via_two_cancelled:
                 tht_page.locator("#common-silk-save").click()
             assert json.loads(Path(via_two_cancelled.value.path()).read_text()) == combined_two
+            # Two-layer working copy also stages a real drag without altering the source.
+            ref = two_route["from"]["ref"]
+            attached = [r for r in combined_two["project"]["routes"] if ref in (r["from"]["ref"], r["to"]["ref"])]
+            batch.fill(json.dumps([{"type": "remove-route", "id": r["id"]} for r in attached]))
+            tht_page.locator("#common-silk-batch-submit").click()
+            with tht_page.expect_download() as two_drag_source:
+                tht_page.locator("#common-silk-save").click()
+            two_drag_doc = json.loads(Path(two_drag_source.value.path()).read_text())
+            assert not any(ref in (r["from"]["ref"], r["to"]["ref"]) for r in two_drag_doc["project"]["routes"])
+            original = next(c["pcb"] for c in two_drag_doc["project"]["components"] if c["ref"] == ref)
+            tht_page.locator("#common-silk-view").select_option("all")
+            mode.select_option("drag")
+            drag_graph_pad(two_route["from"], -1 if original["x"] > 0 else 1, 0)
+            expect(graphic_status).to_contain_text("配置候補")
+            assert graph.locator("[data-common-silk-drag-pad]").count() > 0
+            mode.select_option("none")
+            expect(graph.locator("[data-common-silk-drag-pad]")).to_have_count(0)
+            with tht_page.expect_download() as two_drag_cancelled:
+                tht_page.locator("#common-silk-save").click()
+            assert json.loads(Path(two_drag_cancelled.value.path()).read_text()) == two_drag_doc
+            tht_page.locator("#common-silk-undo").click()
+            with tht_page.expect_download() as two_drag_undone:
+                tht_page.locator("#common-silk-save").click()
+            assert json.loads(Path(two_drag_undone.value.path()).read_text()) == combined_two
             exercise_combined_download(combined_two)
             tht_page.locator("#common-silk-panel > summary").click()
             tht_page.locator("#mixed-fill-run").locator("xpath=ancestor::details[1]").locator("summary").click()
