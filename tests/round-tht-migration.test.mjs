@@ -937,7 +937,10 @@ test("common four-layer autoroute uses an inner layer around a foreign top zone 
 import {openCommonZonedSilkEditorDocument} from "../site/common-silk-review.js";
 
 import {artworkSnapshotSha256,applyCommonArtworkPatch} from "../scripts/common-artwork-edit.mjs";
-test("snapshot-bound external artwork edits preserve evidence and reject stale or partial batches",()=>{
+import {verifyExternalArtworkCandidate} from "../site/common-silk-editor.js";
+import {createHash} from "node:crypto";
+import {batchCommonZonedSilkEditorDocument} from "../site/common-silk-review.js";
+test("snapshot-bound external artwork edits preserve evidence and reject stale or partial batches",async()=>{
   for(const mixed of [false,true]){
     const blank=createBlankMixedReviewDocument(localBase,"External artwork patch",40,30);
     const a=pin("U1","5"),b=pin(mixed?"J1":"U2","1");
@@ -961,6 +964,21 @@ test("snapshot-bound external artwork edits preserve evidence and reject stale o
       assert.notEqual(next.resultSha256,next.baseSha256);
       assert.equal(next.orderReady,false);
       assert.equal(next.independentDrcExecuted,false);
+      const hash=s=>createHash("sha256").update(s,"utf8").digest("hex");
+      const requestJson=JSON.stringify({document:doc,localEvidence:true,patch});
+      const response={format:"pcbwb-common-artwork-edit-candidate",version:1,baseSha256:patch.baseSha256,
+        resultSha256:next.resultSha256,sourceSha256:hash(requestJson),documentJson:JSON.stringify(next.document),
+        localEvidence:true,orderReady:false,independentDrcExecuted:false};
+      const bundle={requestJson,response};
+      const replay=edits=>batchCommonZonedSilkEditorDocument(localBase,doc,edits,localOptions);
+      const checked=await verifyExternalArtworkCandidate(bundle,doc,true,replay);
+      assert.deepEqual(checked.next.document,next.document);
+      assert.deepEqual(checked.edits,patch.edits);
+      await assert.rejects(verifyExternalArtworkCandidate(bundle,next.document,true,replay),/一致しません/);
+      await assert.rejects(verifyExternalArtworkCandidate(bundle,doc,false,replay),/スコープ/);
+      for(const field of ["sourceSha256","resultSha256"])
+        await assert.rejects(verifyExternalArtworkCandidate({...bundle,response:{...response,[field]:"0".repeat(64)}},doc,true,replay),/ハッシュ/);
+      await assert.rejects(verifyExternalArtworkCandidate({...bundle,response:{...response,documentJson:before,resultSha256:hash(before)}},doc,true,replay),/ローカル再実行/);
       assert.throws(()=>applyCommonArtworkPatch(localBase,next.document,patch,localOptions),/Stale artwork snapshot/);
       assert.throws(()=>applyCommonArtworkPatch(localBase,doc,{...patch,orderReady:true},localOptions),/envelope/);
       assert.throws(()=>applyCommonArtworkPatch(localBase,doc,{...patch,edits:[...patch.edits,{type:"remove-route",id:"missing"}]},localOptions),/edit 3 rejected/);

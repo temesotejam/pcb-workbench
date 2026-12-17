@@ -1016,6 +1016,10 @@ def run():
                         {"id":"S2","layer":"top","width":.2,"from":{"x":-13,"y":8},"to":{"x":-10,"y":8}}]
                     # Actual hosted external edit, then carry that exact candidate through
                     # the existing graphical via and independent fabrication workflow.
+                    control("load").set_input_files(dict(name="external-base.json",mimeType="application/json",
+                                                         buffer=json.dumps(source).encode()))
+                    expect(control("status")).to_contain_text("共通"+("4" if four else "2")+"層")
+                    source = save_artwork()
                     snapshot = page.evaluate("(d)=>JSON.stringify(d)", source)
                     digest = hashlib.sha256(snapshot.encode("utf8")).hexdigest()
                     edit = {"type":"update-silk-line","id":"S2","layer":"top","width":.2,
@@ -1050,10 +1054,45 @@ def run():
                     expected_edit["project"]["silkscreen"][1]["from"]["x"] = -12.5
                     source = json.loads(candidate["documentJson"])
                     assert source == expected_edit
-                    print("Live authenticated external artwork edit verified:", fixture_name, flush=True)
-                    control("load").set_input_files(dict(name="graphical-via.json",mimeType="application/json",
-                                                         buffer=json.dumps(source).encode()))
-                    expect(control("status")).to_contain_text("共通"+("4" if four else "2")+"層")
+                    bundle = {"requestJson":response["raw"],"response":candidate}
+                    def stage_external(value):
+                        control("external-load").set_input_files(dict(name="external-candidate.json",
+                            mimeType="application/json",buffer=json.dumps(value).encode()))
+                    for bad in (
+                        {**bundle,"response":{**candidate,"orderReady":True}},
+                        {**bundle,"response":{**candidate,"sourceSha256":"0"*64}},
+                        {**bundle,"response":{**candidate,"resultSha256":"0"*64}},
+                    ):
+                        stage_external(bad)
+                        expect(control("external-status")).to_contain_text("外部候補拒否")
+                        expect(control("external-adopt")).to_be_disabled()
+                        assert save_artwork() == json.loads(snapshot)
+                    # Rehash a different but valid design: the local replay must still reject it.
+                    forged = {**candidate,"documentJson":snapshot,"resultSha256":digest}
+                    stage_external({**bundle,"response":forged})
+                    expect(control("external-status")).to_contain_text("ローカル再実行と候補が一致しません")
+                    stage_external(bundle)
+                    expect(control("external-adopt")).to_be_enabled()
+                    assert json.loads(control("external-edits").input_value()) == [edit]
+                    assert save_artwork() == json.loads(snapshot)
+                    control("external-cancel").click()
+                    expect(control("external-adopt")).to_be_disabled()
+                    stage_external(bundle)
+                    expect(control("external-adopt")).to_be_enabled()
+                    control("external-adopt").click()
+                    expect(control("external-status")).to_contain_text("外部候補採用済み")
+                    assert save_artwork() == source
+                    control("undo").click()
+                    assert save_artwork() == json.loads(snapshot)
+                    stage_external(bundle)
+                    expect(control("external-adopt")).to_be_enabled()
+                    control("redo").click()
+                    expect(control("external-adopt")).to_be_disabled()
+                    stage_external(bundle)
+                    expect(control("external-status")).to_contain_text("編集元が一致しません")
+                    assert save_artwork() == source
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                    print("Live authenticated external artwork adoption verified:", fixture_name, flush=True)
                     before = save_artwork()
                     assert before == source
                     route_model = before["project"]["routes"][0]
