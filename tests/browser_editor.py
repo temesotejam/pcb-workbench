@@ -694,6 +694,43 @@ def run():
             mode.select_option("none")
             assert json.loads(route_points.input_value()) == original_points
             expect(tht_page.locator("#common-silk-undo")).to_be_disabled()
+            # One-shot via staging uses the same geometry checks as the route model.
+            via_next = tht_page.locator("#common-silk-via-next")
+            via_layer = tht_page.locator("#common-silk-via-layer")
+            via_diameter = tht_page.locator("#common-silk-via-diameter")
+            via_drill = tht_page.locator("#common-silk-via-drill")
+            mode.select_option("edit-route")
+            expect(via_layer).to_be_enabled()
+            via_layer.select_option(route["layer"])
+            via_next.check()
+            click_graph_point(.5, .75)
+            expect(graphic_status).to_contain_text("図上指定拒否")
+            assert json.loads(route_points.input_value()) == original_points
+            expect(via_next).to_be_checked()
+            via_layer.select_option("bottom" if route["layer"] != "bottom" else "top")
+            via_diameter.fill(".6")
+            via_drill.fill(".6")
+            click_graph_point(.5, .75)
+            expect(graphic_status).to_contain_text("図上指定拒否")
+            assert json.loads(route_points.input_value()) == original_points
+            via_drill.fill(".3")
+            click_graph_point(.5, .75)
+            expect(via_next).not_to_be_checked()
+            destination = via_layer.input_value()
+            assert json.loads(route_points.input_value()) == original_points + [
+                {"x": .5, "y": .75, "via": {"diameter": .6, "drill": .3, "toLayer": destination}}]
+            expect(graph.locator("[data-common-silk-draft-via]")).to_have_count(
+                sum("via" in point for point in original_points) + 1)
+            via_next.check()
+            tht_page.locator("#common-silk-route-submit").click()
+            expect(combined_status).to_contain_text("拒否")
+            with tht_page.expect_download() as via_staged:
+                tht_page.locator("#common-silk-save").click()
+            assert json.loads(Path(via_staged.value.path()).read_text()) == combined_doc
+            tht_page.locator("#common-silk-graphic-cancel").click()
+            assert json.loads(route_points.input_value()) == original_points
+            expect(via_next).not_to_be_checked()
+            expect(graph.locator("[data-common-silk-draft-via]")).to_have_count(0)
             # Synthetic service tests exercise real browser ZIP validation, not KiCad geometry.
             import hashlib
             import io
@@ -958,6 +995,23 @@ def run():
             assert combined_two["project"]["zones"][:2] == zone_doc["project"]["zones"]
             assert combined_two["project"]["routes"] == zone_doc["project"]["routes"]
             assert combined_two["evidence"] == zone_doc["evidence"]
+            # Two-layer via has implicit alternating copper layers, no toLayer.
+            two_route = combined_two["project"]["routes"][0]
+            tht_page.locator("#common-silk-route").select_option(two_route["id"])
+            mode.select_option("edit-route")
+            expect(via_layer).to_be_disabled()
+            via_diameter.fill(str(max(.6, two_route["width"])))
+            via_drill.fill(".3")
+            via_next.check()
+            click_graph_point(.5, .75)
+            expect(via_next).not_to_be_checked()
+            assert json.loads(route_points.input_value()) == two_route["waypoints"] + [
+                {"x": .5, "y": .75, "via": {"diameter": max(.6, two_route["width"]), "drill": .3}}]
+            tht_page.locator("#common-silk-graphic-cancel").click()
+            assert json.loads(route_points.input_value()) == two_route["waypoints"]
+            with tht_page.expect_download() as via_two_cancelled:
+                tht_page.locator("#common-silk-save").click()
+            assert json.loads(Path(via_two_cancelled.value.path()).read_text()) == combined_two
             exercise_combined_download(combined_two)
             tht_page.locator("#common-silk-panel > summary").click()
             tht_page.locator("#mixed-fill-run").locator("xpath=ancestor::details[1]").locator("summary").click()
