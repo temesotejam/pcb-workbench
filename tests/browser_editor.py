@@ -537,6 +537,37 @@ def run():
             tht_page.locator("#common-four-view-layer").select_option("inner2")
             expect(four_view.locator('[data-common-four-zone="Z1"]')).to_have_count(1)
             expect(four_board).to_be_disabled()
+            # Combined working copy must retain zones and existing copper, including inner layers.
+            tht_page.locator("#common-silk-panel > summary").click()
+            tht_page.locator("#common-silk-copy-four").click()
+            combined_status = tht_page.locator("#common-silk-status")
+            expect(combined_status).to_contain_text("未充填ゾーン 1")
+            expect(tht_page.locator("#common-silk-board")).to_be_disabled()
+            tht_page.locator("#common-silk-view").select_option("inner2")
+            expect(tht_page.locator("#common-silk-preview [data-common-silk-zone]")).to_have_count(1)
+            tht_page.locator("#common-silk-zone-select").select_option("Z1")
+            tht_page.locator("#common-silk-zone-clearance").fill(".35")
+            tht_page.locator("#common-silk-zone-submit").click()
+            tht_page.locator("#common-silk-view").select_option("all")
+            tht_page.locator("#common-silk-submit").click()
+            expect(tht_page.locator("#common-silk-preview [data-common-silk-stroke]")).to_have_count(1)
+            with tht_page.expect_download() as combined_saved:
+                tht_page.locator("#common-silk-save").click()
+            combined_doc = json.loads(Path(combined_saved.value.path()).read_text())
+            assert combined_doc["project"]["zones"][0]["clearance"] == .35
+            assert combined_doc["project"]["routes"] == four_doc["project"]["routes"]
+            assert combined_doc["evidence"] == four_doc["evidence"]
+            assert json.loads(four_json.input_value()) == four_doc
+            tht_page.once("dialog", lambda dialog: dialog.accept())
+            tht_page.locator("#common-silk-load").set_input_files(combined_saved.value.path())
+            expect(combined_status).to_contain_text("未充填ゾーン 1")
+            tht_page.locator("#common-silk-zone-select").select_option("Z1")
+            tht_page.locator("#common-silk-zone-remove").click()
+            expect(combined_status).to_contain_text("未充填ゾーン 0")
+            expect(tht_page.locator("#common-silk-board")).to_be_enabled()
+            expect(tht_page.locator("#common-silk-preview [data-common-silk-stroke]")).to_have_count(1)
+            assert json.loads(four_json.input_value()) == four_doc
+            tht_page.locator("#common-silk-panel > summary").click()
             # Actual browser rendering with synthetic same-origin four-layer response.
             import hashlib as four_hashlib
             four_url = "**/api/common-four-layer-zone-preview"
@@ -680,6 +711,32 @@ def run():
                 "name": "zoned.json", "mimeType": "application/json",
                 "buffer": json.dumps(zone_doc).encode("utf8")})
             expect(tht_page.locator("#mixed-preview [data-mixed-zone]")).to_have_count(2)
+            tht_page.locator("#common-silk-panel > summary").click()
+            tht_page.once("dialog", lambda dialog: dialog.accept())
+            tht_page.locator("#common-silk-copy-two").click()
+            expect(combined_status).to_contain_text("未充填ゾーン 2")
+            # Native option.disabled is authoritative; this pinned Playwright
+            # version's enabled matcher does not classify HTML option elements.
+            for control, legal in (("zone-layer", ("top", "bottom")),
+                                   ("view", ("all", "top", "bottom"))):
+                select = tht_page.locator("#common-silk-" + control)
+                assert select.evaluate("(el) => [...el.options].filter(o => !o.disabled).map(o => o.value)") == list(legal)
+                assert select.input_value() in legal
+                for layer in ("inner1", "inner2"):
+                    option = select.locator(f"option[value={layer}]")
+                    assert option.evaluate("(el) => el.disabled") is True
+            tht_page.locator("#common-silk-zone-layer").select_option("top")
+            tht_page.locator("#common-silk-zone-submit").click()
+            expect(combined_status).to_contain_text("未充填ゾーン 3")
+            tht_page.locator("#common-silk-submit").click()
+            expect(tht_page.locator("#common-silk-preview [data-common-silk-stroke]")).to_have_count(1)
+            with tht_page.expect_download() as combined_two_saved:
+                tht_page.locator("#common-silk-save").click()
+            combined_two = json.loads(Path(combined_two_saved.value.path()).read_text())
+            assert combined_two["project"]["zones"][:2] == zone_doc["project"]["zones"]
+            assert combined_two["project"]["routes"] == zone_doc["project"]["routes"]
+            assert combined_two["evidence"] == zone_doc["evidence"]
+            tht_page.locator("#common-silk-panel > summary").click()
             tht_page.locator("#mixed-fill-run").locator("xpath=ancestor::details[1]").locator("summary").click()
             fill_url = "**/api/common-zone-preview"
             fill_state = {"bad": False}
