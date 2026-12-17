@@ -1,0 +1,9 @@
+# Common artwork drag placement — 2026-12-17 JST
+
+PR #387 final head f9b64f3 passed build/Chromium 50013552432, manufacturing 50013552190, and hosted container 50013552121; squash merged 025cb129c03db3f0b3588f1c25a13248d2a81b4d. README, docs/ROADMAP.md, branches and open PRs/issues reviewed. No open issue observed before this change.
+
+Candidate: explicit drag mode in the combined two/four-layer artwork editor; grab a visible pad, retain its offset relative to the component origin, convert pointer through the existing SVG transform, snap component origin at 0.25 mm. Capture on stable SVG root, show translated pad outlines, preserve actual document until explicit placement submission through existing admission/undo. Attached-route components rejected before staging. Cancel on Escape, mode switch, pointer cancellation/loss or invalid release; manual coordinate edits discard drag ghost. No automatic rerouting, component body hit-testing, live DRC, or production approval. Existing source projects and manufacturing gates unchanged.
+
+Implementation 14ea5c1, f625ae6; actual Chromium regression additions 750572b, d36ca01 for four-layer staging/cancel/commit/undo and two-layer staging/cancel/undo. Six isolated V8 assertions against the implemented drag target helper passed (offset, snap, boundaries, nonfinite rejection); changed module syntax parsed after import/export adaptation. Git clone DNS failed, Bun/KiCad unavailable locally; Chromium and manufacturing regressions added but not run locally. Require final-head build/Chromium, manufacturing and hosted container success before merge. No new dependencies, user-design edits or orders.
+
+Next: close the graphical via commit-to-real-Gerber/drill parity gap with two independent fixture families, then live clearance feedback and snapshot-bound external AI edit API; prioritize new design-to-manufacturing and BOM/CPL verification over further fixture-specific refinements.
