@@ -577,9 +577,36 @@ def run():
                 assert detached["project"][field] == combined_doc["project"][field]
             assert detached["evidence"] == combined_doc["evidence"]
             assert json.loads(four_json.input_value()) == four_doc
+            tht_page.locator("#common-silk-undo").click()
+            with tht_page.expect_download() as undone:
+                tht_page.locator("#common-silk-save").click()
+            assert json.loads(Path(undone.value.path()).read_text()) == combined_doc
+            tht_page.locator("#common-silk-redo").click()
+            with tht_page.expect_download() as redone:
+                tht_page.locator("#common-silk-save").click()
+            assert json.loads(Path(redone.value.path()).read_text()) == detached
+            tht_page.locator("#common-silk-undo").click()
+            batch = tht_page.locator("#common-silk-batch")
+            remove = {"type": "remove-route", "id": route["id"]}
+            batch.fill(json.dumps([remove, {"type": "remove-route", "id": "missing"}]))
+            tht_page.locator("#common-silk-batch-submit").click()
+            expect(combined_status).to_contain_text("edit 2 rejected")
+            expect(tht_page.locator("#common-silk-redo")).to_be_enabled()
+            with tht_page.expect_download() as rejected:
+                tht_page.locator("#common-silk-save").click()
+            assert json.loads(Path(rejected.value.path()).read_text()) == combined_doc
+            batch.fill(json.dumps([remove]))
+            tht_page.locator("#common-silk-batch-submit").click()
+            expect(combined_status).to_contain_text("未充填ゾーン 1")
+            expect(tht_page.locator("#common-silk-redo")).to_be_disabled()
+            with tht_page.expect_download() as batched:
+                tht_page.locator("#common-silk-save").click()
+            assert json.loads(Path(batched.value.path()).read_text()) == detached
             tht_page.once("dialog", lambda dialog: dialog.accept())
             tht_page.locator("#common-silk-load").set_input_files(combined_saved.value.path())
             expect(tht_page.locator("#common-silk-route").locator("option")).to_have_count(len(combined_doc["project"]["routes"]) + 1)
+            expect(tht_page.locator("#common-silk-undo")).to_be_disabled()
+            expect(tht_page.locator("#common-silk-redo")).to_be_disabled()
             # Synthetic service tests exercise real browser ZIP validation, not KiCad geometry.
             import hashlib
             import io
