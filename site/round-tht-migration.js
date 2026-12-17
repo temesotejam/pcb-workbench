@@ -146,7 +146,7 @@ export function buildOrdinaryRoundThtReview(project,catalog,footprints,evidence=
 
 // Schema 3 preserves ordinary schematic, placement and mixed planar routes
 // in one document. Legacy workspace and native validators reject this schema.
-function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false,includeSingleMountBoard=false,allowLocal=false,fourLayer=false){
+function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false,includeSingleMountBoard=false,allowLocal=false,fourLayer=false,includeRouteIdentity=false){
   if(project?.schemaVersion!==(fourLayer?4:3)||!Array.isArray(project.routes))
     fail("explicit schema 3 mixed review project required");
   const logical={...project,schemaVersion:1,routes:[]};
@@ -164,7 +164,7 @@ function persistentMixedProjection(project,catalog,footprints,evidence,editingOn
     pairs.add(pair);
   }
   doc.routes=copy(project.routes);
-  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true,editingOnly,includeSingleMountBoard,allowFourLayer:fourLayer});
+  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true,editingOnly,includeSingleMountBoard,allowFourLayer:fourLayer,includeRouteIdentity});
   return {doc,report};
 }
 
@@ -228,12 +228,12 @@ export function checkCommonZoneConnectivityCandidate(zones,ratlines){
 }
 // Explicit editing opt-in only. Never expose the stripped board as a zoned
 // export. Existing manufacturing and routing callers retain default rejection.
-export function openPersistentMixedReviewDocument(base,document,{includeSingleMountBoard=false,localImporter=null,allowZones=false}={}){
+export function openPersistentMixedReviewDocument(base,document,{includeSingleMountBoard=false,localImporter=null,allowZones=false,includeRouteIdentity=false}={}){
   if(allowZones===true&&document?.project?.zones!==undefined){
     const zones=document.project.zones;
     checkCommonZoneShape(zones);
     const bare=copy(document);delete bare.project.zones;
-    const next=openPersistentMixedReviewDocument(base,bare,{includeSingleMountBoard,localImporter});
+    const next=openPersistentMixedReviewDocument(base,bare,{includeSingleMountBoard,localImporter,includeRouteIdentity});
     const logical={...next.document.project,schemaVersion:1,routes:[],zones};
     const active=resolveWorkspace(base,workspaceDocument({...logical,zones:[]},next.document.evidence),localImporter,false,{allowIndependentLocal:typeof localImporter==="function"});
     validateProject(logical,active.catalog);
@@ -253,7 +253,7 @@ export function openPersistentMixedReviewDocument(base,document,{includeSingleMo
   const logical={...doc.project,schemaVersion:1,routes:[]};
   const active=resolveWorkspace(base,workspaceDocument(logical,doc.evidence),localImporter,false,{allowIndependentLocal:allowLocal});
   const footprints=workspaceEditingFootprints(null,active.evidence);
-  const report=persistentMixedProjection(doc.project,active.catalog,footprints,active.evidence,true,includeSingleMountBoard,allowLocal).report;
+  const report=persistentMixedProjection(doc.project,active.catalog,footprints,active.evidence,true,includeSingleMountBoard,allowLocal,false,includeRouteIdentity).report;
   return {document:doc,report};
 }
 // Create a genuinely empty review workspace; evidence is revalidated, never copied geometry.
@@ -472,7 +472,7 @@ export function mixedRouteForest(project){
 // Explicit schema-4 common document. The same frozen evidence, schematic,
 // per-instance pads and exact route checks remain authoritative. Existing
 // two-layer editing/manufacturing paths intentionally reject this schema.
-export function openCommonFourLayerReviewDocument(base,document,{localImporter=null}={}){
+export function openCommonFourLayerReviewDocument(base,document,{localImporter=null,includeRouteIdentity=false}={}){
   if(!exact(document,"evidence,format,project,version")||
      document.format!=="pcbwb-persistent-mixed-review"||document.version!==1||
      document.project?.schemaVersion!==4||
@@ -497,7 +497,7 @@ export function openCommonFourLayerReviewDocument(base,document,{localImporter=n
     validateProject({...logical,schemaVersion:2,board:p.board,zones:p.zones},active.catalog,true);
   }
   const footprints=workspaceEditingFootprints(null,active.evidence);
-  const {report}=persistentMixedProjection(p,active.catalog,footprints,active.evidence,true,true,allowLocal,true);
+  const {report}=persistentMixedProjection(p,active.catalog,footprints,active.evidence,true,true,allowLocal,true,includeRouteIdentity);
   // No caller can mistake the stripped board for a filled zoned output.
   if(p.zones?.length)report.board=null;
   return {document:candidate,report};
