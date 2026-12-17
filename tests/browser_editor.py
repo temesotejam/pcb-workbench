@@ -666,6 +666,34 @@ def run():
             expect(tht_page.locator("#common-silk-route").locator("option")).to_have_count(len(combined_doc["project"]["routes"]) + 1)
             expect(tht_page.locator("#common-silk-undo")).to_be_disabled()
             expect(tht_page.locator("#common-silk-redo")).to_be_disabled()
+            # Existing-route graphical edits are staged and cancellation restores the exact form.
+            tht_page.locator("#common-silk-route").select_option(route["id"])
+            mode.select_option("edit-route")
+            route_points = tht_page.locator("#common-silk-route-points")
+            original_points = json.loads(route_points.input_value())
+            assert original_points == route["waypoints"]
+            click_graph_point(.5, .75)
+            staged_points = json.loads(route_points.input_value())
+            assert staged_points == original_points + [{"x": .5, "y": .75}]
+            handles = graph.locator("[data-common-silk-waypoint]")
+            expect(handles).to_have_count(len(staged_points))
+            handles.last.dispatch_event("click")
+            expect(graphic_status).to_contain_text("移動先")
+            click_graph_point(.75, 1)
+            assert json.loads(route_points.input_value()) == original_points + [{"x": .75, "y": 1}]
+            with tht_page.expect_download() as existing_staged:
+                tht_page.locator("#common-silk-save").click()
+            assert json.loads(Path(existing_staged.value.path()).read_text()) == combined_doc
+            tht_page.locator("#common-silk-graphic-cancel").click()
+            assert json.loads(route_points.input_value()) == original_points
+            expect(handles).to_have_count(0)
+            expect(mode).to_have_value("none")
+            # Changing modes also discards staged geometry, without changing the document.
+            mode.select_option("edit-route")
+            click_graph_point(.5, .75)
+            mode.select_option("none")
+            assert json.loads(route_points.input_value()) == original_points
+            expect(tht_page.locator("#common-silk-undo")).to_be_disabled()
             # Synthetic service tests exercise real browser ZIP validation, not KiCad geometry.
             import hashlib
             import io
