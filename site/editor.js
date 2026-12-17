@@ -3011,5 +3011,6 @@ mountCommonSilkEditor($("controls"),{
   source:n=>n===2?mixedReview?.document:
     (commonFour&&$("common-four-json").value===commonFourText&&!commonFourPoints.length&&commonFourEditId===null&&!commonFourAutoBusy&&!commonFourAuto?commonFour.document:null),
   download:downloadSavedReviewText,
+  readServiceJson:readMixedFillJson,checkConnectivity:checkCommonZoneConnectivityCandidate,hasLocalEvidence:mixedHasLocal,
   confirmReplace:()=>window.confirm("シルク作業コピーを置換します。未保存の変更は失われます。続行しますか？")
 });
