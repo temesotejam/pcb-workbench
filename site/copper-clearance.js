@@ -259,3 +259,29 @@ export function inspectCommonPreviewClearance(project,preview,clearance=.2){
   const report=scanCopperClearance(items,clearance,{copperLayerCount,boardEdge:project.board});
   return {...report,complete:report.complete&&!unavailable.length,unavailable};
 }
+
+// Common schema 3/4 route waypoints contain the exact declared through-via
+// coordinates. Inspect each physical hole once, not once per copper layer.
+// This is a model-only advisory, not an Excellon or component-hole audit.
+export function inspectCommonViaHoles(project,rules={}){
+  if(![3,4].includes(project.schemaVersion)||!Array.isArray(project.routes))throw Error("Invalid common via review project");
+  const vias=[],unavailable=[];
+  for(const route of project.routes){
+    if(typeof route.id!=="string"||!route.id||!Array.isArray(route.waypoints)){
+      unavailable.push({id:route.id??"",message:"Invalid route waypoints"});continue;
+    }
+    for(const [index,point] of route.waypoints.entries()){
+      if(point?.via===undefined)continue;
+      const id=route.id+":W"+(index+1);
+      const {x,y}=point,{diameter,drill}=point.via??{};
+      if(![x,y,diameter,drill].every(Number.isFinite)||drill<=0||diameter<=drill){
+        unavailable.push({id,message:"Invalid through-via geometry"});continue;
+      }
+      vias.push({id,x,y,diameter,drill});
+      if(vias.length>(rules.maxItems??5000))break;
+    }
+    if(vias.length>(rules.maxItems??5000))break;
+  }
+  const report=scanViaHoles(vias,rules);
+  return {...report,complete:report.complete&&!unavailable.length,unavailable};
+}
