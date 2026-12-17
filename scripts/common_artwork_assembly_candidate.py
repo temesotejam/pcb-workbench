@@ -6,6 +6,8 @@ centroid qualification or production CPL. No extraction of untrusted paths.
 import argparse
 import json
 import csv
+import io
+import math
 import pathlib
 import re
 import subprocess
@@ -163,7 +165,100 @@ def checked_inputs(path, *, verify_origin=False):
     return manifest_hash, (fresh, shared, bom, placement), origin
 
 
-def review(path, evidence=None, *, verify_origin=False):
+def jlcpcb_review_tables(report, bom):
+    """Format a freshly framed correction review, without qualifying it."""
+    require(report.get('freshGerberOutlineAudit') is True
+            and report.get('freshIndependentPosAudit') is True
+            and report['gerberOutlineFrame'].get('posAndGerberOutlineFrameVerified') is True
+            and report['gerberOutlineFrame'].get('factoryOriginVerified') is False
+            and all(report.get(k) is False for k in FALSE_FLAGS +
+                    ('sourceAuthenticated', 'partIdentityVerified'))
+            and report['bomSha256'] == digest(bom),
+            'Fresh review-only POS and Gerber outline audit required')
+    parts = rows(bom, BOM_HEADER)
+    placements = report['placements']
+    by_ref = {p['ref']: p for p in placements}
+    require(len(by_ref) == len(placements) == len(parts)
+            and set(by_ref) == set(parts)
+            and len({r.upper() for r in parts}) == len(parts),
+            'JLCPCB review reference mismatch')
+
+    def table(header, records):
+        stream = io.StringIO(newline='')
+        writer = csv.writer(stream, lineterminator='\r\n')
+        writer.writerow(header)
+        writer.writerows(records)
+        return stream.getvalue().encode('utf-8')
+
+    def decimal(n, *, angle=False):
+        require(type(n) in (int, float) and math.isfinite(n)
+                and (0 <= n < 360 if angle else abs(n) <= 10200),
+                'Invalid corrected placement number')
+        n = round(n, 6)
+        if angle:
+            n %= 360
+        return format(n or 0, '.6f')
+
+    bom_records, cpl_records = [], []
+    for ref in sorted(parts):
+        p, loc = parts[ref], by_ref[ref]
+        require(p['Status'] == 'REVIEW_ONLY_DO_NOT_ORDER'
+                and p['Revision SHA-256'] == report['revisionSha256']
+                and p['Quantity'] == '1' and p['LCSC'] == loc['lcsc']
+                and re.fullmatch(r'C[1-9][0-9]{0,11}', p['LCSC'])
+                and loc['side'] == 'Top'
+                and all(p[k].strip() and len(p[k]) <= 256
+                        and not re.search(r'[\x00-\x1f\x7f]', p[k])
+                        and not re.match(r'^\s*[=+@-]', p[k])
+                        for k in ('Value', 'Package', 'Manufacturer part')),
+                'Unsupported JLCPCB review part: ' + ref)
+        bom_records.append([p['Value'], ref, p['Package'], p['LCSC']])
+        cpl_records.append([ref, decimal(loc['candidateXmm']),
+                            decimal(loc['candidateYmm']), loc['side'],
+                            decimal(loc['candidateRotationDeg'], angle=True)])
+    return {
+        'REVIEW_ONLY-JLCPCB-BOM.csv': table(
+            ['Comment', 'Designator', 'Footprint', 'JLCPCB Part #'], bom_records),
+        'REVIEW_ONLY-JLCPCB-CPL.csv': table(
+            ['Designator', 'Mid X', 'Mid Y', 'Layer', 'Rotation'], cpl_records),
+    }
+
+
+def write_jlcpcb_review_zip(path, report, bom):
+    files = jlcpcb_review_tables(report, bom)
+    files['correction-review.json'] = json.dumps(
+        report, indent=2, allow_nan=False).encode('utf-8')
+    files['DO_NOT_ORDER.txt'] = (
+        b'Review only. Part identity, stock, physical centroid, factory rotation, '
+        b'assembly process and ordering are NOT qualified. Do not upload for ordering.\n')
+    manifest = {
+        'format': 'pcbwb-common-jlcpcb-table-review', 'version': 1,
+        'scope': 'jlcpcb-headers-review-only',
+        'reviewManifestSha256': report['reviewManifestSha256'],
+        'revisionSha256': report['revisionSha256'], 'boardSha256': report['boardSha256'],
+        'sourceBomSha256': report['bomSha256'],
+        'sourcePlacementSha256': report['placementSha256'],
+        'count': len(report['placements']), 'coordinateUnits': 'mm',
+        'rotationConvention': 'counterclockwise degrees, candidate only',
+        'files': {n: {'sha256': digest(b), 'bytes': len(b)} for n, b in files.items()},
+        **{k: False for k in FALSE_FLAGS + ('partIdentityVerified', 'sourceAuthenticated',
+                                            'factoryOriginVerified', 'stockVerified')},
+    }
+    files['review-manifest.json'] = json.dumps(
+        manifest, indent=2, allow_nan=False).encode('utf-8')
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, 'w', compression=zipfile.ZIP_DEFLATED) as z:
+        for name, raw in files.items():
+            z.writestr(name, raw)
+    # Never replace an existing file (including symlinks).
+    with path.open('xb') as target:
+        target.write(stream.getvalue())
+    return manifest
+
+
+def review(path, evidence=None, *, verify_origin=False, jlcpcb_review_zip=None):
+    require(jlcpcb_review_zip is None or (verify_origin and evidence is not None),
+            'JLCPCB review ZIP requires corrections and --verify-origin')
     require(not verify_origin or evidence is not None, 'Origin audit requires explicit corrections')
     manifest_hash, inputs, origin = checked_inputs(path, verify_origin=verify_origin)
     if evidence is None:
@@ -175,12 +270,16 @@ def review(path, evidence=None, *, verify_origin=False):
     shared = {k: v for k, v in evidence.items() if k != 'reviewManifestSha256'}
     shared['format'] = 'pcbwb-detached-assembly-correction-input'
     result = candidate(*inputs, shared, detached=True)
-    return {**result, 'format': OUTPUT, 'reviewManifestSha256': manifest_hash,
+    report = {**result, 'format': OUTPUT, 'reviewManifestSha256': manifest_hash,
             'freshIndependentPosAudit': True, 'freshIndependentDrc': False,
             'freshGerberAudit': False, 'partIdentityVerified': False,
             'anchorAudit': inputs[0],
             **({'coordinateFrame': 'KiCad POS absolute X right Y up; archived Gerber outline matches model frame',
                 'freshGerberOutlineAudit': True, 'gerberOutlineFrame': origin} if origin else {})}
+    if jlcpcb_review_zip is not None:
+        report = {**report, 'jlcpcbTableReview': write_jlcpcb_review_zip(
+            jlcpcb_review_zip, report, inputs[2])}
+    return report
 
 
 def main():
@@ -189,9 +288,12 @@ def main():
     parser.add_argument('--corrections', type=pathlib.Path)
     parser.add_argument('--verify-origin', action='store_true',
                         help='Re-audit the archived Gerber outline in the absolute POS coordinate frame')
+    parser.add_argument('--jlcpcb-review-zip', type=pathlib.Path,
+                        help='Write new review-only JLCPCB-header BOM/CPL ZIP; requires --verify-origin')
     args = parser.parse_args()
     evidence = json.loads(read_bounded(args.corrections)) if args.corrections else None
-    print(json.dumps(review(args.archive, evidence, verify_origin=args.verify_origin), indent=2, allow_nan=False))
+    print(json.dumps(review(args.archive, evidence, verify_origin=args.verify_origin,
+                            jlcpcb_review_zip=args.jlcpcb_review_zip), indent=2, allow_nan=False))
 
 
 if __name__ == '__main__':
