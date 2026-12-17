@@ -1,3 +1,4 @@
+import {mountCommonSilkEditor} from "./common-silk-editor.js";
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
 import {importReviewedPart as mixedLocalImporter} from "./browser-reviewed-part-import.js";
@@ -3003,3 +3004,12 @@ $("mixed-named-delete").onclick=async()=>{
 };
 window.addEventListener("storage",e=>{if(e.key===mixedProjectsKey||e.key===null)refreshMixedNamedDirectory()});
 refreshMixedNamedDirectory();
+
+// The artwork working copy is isolated from common route/fabrication state.
+mountCommonSilkEditor($("controls"),{
+  catalog:()=>baseCatalog,options:()=>mixedEditorOptions,
+  source:n=>n===2?mixedReview?.document:
+    (commonFour&&$("common-four-json").value===commonFourText&&!commonFourPoints.length&&commonFourEditId===null&&!commonFourAutoBusy&&!commonFourAuto?commonFour.document:null),
+  download:downloadSavedReviewText,
+  confirmReplace:()=>window.confirm("シルク作業コピーを置換します。未保存の変更は失われます。続行しますか？")
+});

@@ -1439,6 +1439,57 @@ def run():
             assert local_four["project"]["schemaVersion"] == 4
             assert local_four["project"]["components"] == local_doc["project"]["components"]
             assert local_four["evidence"] == local_doc["evidence"]
+            # Common artwork is an independent copy, preserving both copper and evidence.
+            review_page.locator("#common-silk-panel > summary").click()
+            silk_status = review_page.locator("#common-silk-status")
+            for layers, source in [(2, local_doc), (4, local_four)]:
+                review_page.locator("#common-silk-copy-" + ("two" if layers == 2 else "four")).click()
+                expect(silk_status).to_contain_text(f"共通{layers}層")
+                review_page.locator("#common-silk-kind").select_option("line")
+                review_page.locator("#common-silk-layer").select_option("top")
+                review_page.locator("#common-silk-x").fill("-2")
+                review_page.locator("#common-silk-y").fill("3")
+                review_page.locator("#common-silk-x2").fill("2")
+                review_page.locator("#common-silk-y2").fill("3")
+                review_page.locator("#common-silk-width").fill(".2")
+                review_page.locator("#common-silk-submit").click()
+                expect(review_page.locator("#common-silk-preview [data-common-silk-stroke]")).to_have_count(1)
+                review_page.locator("#common-silk-kind").select_option("label")
+                review_page.locator("#common-silk-layer").select_option("bottom")
+                review_page.locator("#common-silk-x").fill("5")
+                review_page.locator("#common-silk-y").fill("-5")
+                review_page.locator("#common-silk-text").fill("R1")
+                review_page.locator("#common-silk-submit").click()
+                expect(review_page.locator("#common-silk-select option")).to_have_count(3)
+                review_page.locator("#common-silk-view").select_option("bottom")
+                expect(review_page.locator("#common-silk-preview [data-layer=top]")).to_have_count(0)
+                expect(review_page.locator("#common-silk-preview [data-layer=bottom]").first).to_be_attached()
+                with review_page.expect_download() as silk_saved:
+                    review_page.locator("#common-silk-save").click()
+                silk_doc = json.loads(Path(silk_saved.value.path()).read_text())
+                assert silk_doc["evidence"] == source["evidence"]
+                assert silk_doc["project"]["routes"] == source["project"]["routes"]
+                assert silk_doc["project"]["components"] == source["project"]["components"]
+                assert silk_doc["project"]["schemaVersion"] == source["project"]["schemaVersion"]
+                review_page.locator("#common-silk-load").set_input_files(silk_saved.value.path())
+                expect(silk_status).to_contain_text(f"共通{layers}層")
+                review_page.locator("#common-silk-select").select_option("L1")
+                review_page.locator("#common-silk-text").fill("R2")
+                review_page.locator("#common-silk-submit").click()
+                expect(review_page.locator("#common-silk-select option").last).to_contain_text("R2")
+                review_page.locator("#common-silk-select").select_option("S1")
+                review_page.locator("#common-silk-x").fill("999")
+                review_page.locator("#common-silk-submit").click()
+                expect(silk_status).to_contain_text("拒否")
+                review_page.locator("#common-silk-remove").click()
+                expect(review_page.locator("#common-silk-select option")).to_have_count(2)
+                review_page.locator("#common-silk-select").select_option("L1")
+                review_page.locator("#common-silk-remove").click()
+                expect(review_page.locator("#common-silk-preview [data-common-silk-stroke]")).to_have_count(0)
+                review_page.locator("#common-silk-view").select_option("all")
+            assert json.loads(review_page.locator("#common-four-json").input_value()) == local_four
+            assert review_page.evaluate("(key) => localStorage.getItem(key)", KEY) == ordinary_before_local
+            review_page.locator("#common-silk-panel > summary").click()
             # No logical nets: the direct control cannot invent one or create copper.
             review_page.locator("#common-four-edit-route").click()
             expect(review_page.locator("#common-four-route-status")).to_contain_text("変更拒否")
