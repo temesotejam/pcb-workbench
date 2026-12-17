@@ -969,7 +969,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
 }
 
  
-import {commonZoneInput,commonFourLayerZoneInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
+import {commonZoneInput,commonFourLayerZoneInput,commonZoneSilkInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
 // Synthetic-only local identity; no assertion about any actual supplier part.
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {partReviewRequest,searchResults} from "../site/live-part-search.js";
@@ -1092,6 +1092,45 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
       plane.project.zones=["inner1","inner2"].map((layer,i)=>({id:"Z"+(i+1),
         net:inner.project.routes[0].net,layer,clearance:.3,
         bounds:{xMin:anchor.x-1.2,xMax:anchor.x+1.2,yMin:anchor.y-1.2,yMax:anchor.y+1.2}}));
+      // Same exact source snapshot for both copper and artwork, both stacks.
+      const verifyCombined=(source,fourLayer)=>{
+        const original=JSON.stringify(source),suffix=fourLayer?"4":"2";
+        const bare=structuredClone(source);delete bare.project.zones;
+        let artwork=editCommonSilkReviewDocument(catalog,bare,{type:"add-silk-line",layer:"bottom",width:.2,from:{x:10,y:-8},to:{x:13,y:-8}},opts);
+        artwork=editCommonSilkReviewDocument(catalog,artwork.document,{type:"add-silk-label",text:"R1",layer:"top",height:1.2,width:.2,at:{x:-12,y:8}},opts);
+        const full=structuredClone(artwork.document);full.project.zones=structuredClone(source.project.zones);
+        const snapshot=JSON.stringify(full),options={localEvidence:true,fourLayer,includeGerbers:true,includeSilk:true};
+        const admitted=commonZoneSilkInput(catalog,full,options);
+        assert.deepEqual(admitted.document,full);assert.equal(admitted.board,artwork.report.board);
+        assert.deepEqual(admitted.silkStrokes,artwork.report.silkStrokes);
+        assert.throws(()=>commonZoneSilkInput(catalog,source,options),/nonempty artwork/);
+        const broken=structuredClone(full);broken.project.silkscreen[0].from.x=100;
+        assert.throws(()=>commonZoneSilkInput(catalog,broken,options));
+        assert.throws(()=>commonZoneSilkInput(catalog,full,{...options,fourLayer:!fourLayer}));
+        assert.equal(JSON.stringify(full),snapshot);assert.equal(JSON.stringify(source),original);
+        if(process.argv.includes("--geometry-only"))return;
+        const file=join(dir,"combined-"+suffix+".json"),zip=join(dir,"combined-"+suffix+".zip");
+        writeFileSync(file,snapshot);
+        assert.throws(()=>reviewCommonZones(file,zip,{...options,includeGerbers:false}),/requires Gerber/);
+        assert.throws(()=>reviewCommonZones(file,zip,{...options,includeSilk:false}));
+        assert.equal(existsSync(zip),false);
+        const manifest=reviewCommonZones(file,zip,options);
+        assert.equal(manifest.format,"pcbwb-common-zoned-silk-review");
+        assert.equal(manifest.copperLayers,fourLayer?4:2);
+        assert.equal(manifest.drc.errors,0);assert.equal(manifest.drc.unconnected,0);
+        assert.equal(manifest.orderReady,false);assert.equal(manifest.silkQualified,false);
+        assert.equal(manifest.plotEvidence.silkscreenParity.Top.strokes,admitted.silkStrokes.top);
+        assert.equal(manifest.plotEvidence.silkscreenParity.Bot.strokes,admitted.silkStrokes.bottom);
+        assert.equal(manifest.plotEvidence.filledBoardSha256,manifest.files["reference.kicad_pcb"].sha256);
+        assert.equal(Object.keys(manifest.files).filter(p=>p.startsWith("plots/")).length,fourLayer?9:7);
+        assert.equal(Object.keys(manifest.files).filter(p=>p.startsWith("legend/")).length,2);
+        for(const record of Object.values(manifest.plotEvidence.silkscreenParity))
+          assert.equal(record.sha256,manifest.files[record.file].sha256);
+        assert.equal(readFileSync(file,"utf8"),snapshot);
+        assert.throws(()=>reviewCommonZones(file,zip,options),/Refusing existing/);
+        console.log("Combined copper/zone/silk review passed:",mixed?"mixed":"SMD only",suffix);
+      };
+      verifyCombined(plane,true);
       const planeBefore=JSON.stringify(plane);
       const planeInput=commonFourLayerZoneInput(catalog,plane,{localEvidence:true});
       assert.deepEqual(planeInput.document,plane);
@@ -1279,6 +1318,7 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
       assert.equal(removed.document.project.zones,undefined);
       assert.throws(()=>editPersistentMixedReviewDocument(catalog,added.document,{type:"update-zone",id:zoneId,...zoneFields,layer:"inner1"},zoneOpts));
       assert.throws(()=>editPersistentMixedReviewDocument(catalog,added.document,{type:"add-zone",...zoneFields,net:"NONEXISTENT"},zoneOpts));
+      verifyCombined(zoned,false);
       const zoneBefore=JSON.stringify(zoned);
       const admitted=commonZoneInput(catalog,zoned,{localEvidence:true});
       assert.deepEqual(admitted.document.project.zones,zoned.project.zones);
