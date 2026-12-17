@@ -1,12 +1,12 @@
 // An explicit artwork working copy. Never writes ordinary/common archives or
 // sends an artwork-bearing design to an exporter which would omit it.
-import {openCommonSilkReviewDocument,editCommonSilkReviewDocument} from "./common-silk-review.js";
+import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument} from "./common-silk-review.js";
 
 export function mountCommonSilkEditor(parent,{catalog,options,source,download,confirmReplace}){
   const panel=document.createElement("details");
   panel.id="common-silk-panel";
-  panel.innerHTML=`<summary>共通2層・4層シルク編集（参考）</summary>
-  <p>ゾーンのない共通設計の独立コピーです。表面から透視した中心原点座標（右・上が正）。通常設計・配線編集・保存版は変更しません。銅箔との統合出力・独立DRC・発注承認は未対応です。</p>
+  panel.innerHTML=`<summary>共通2層・4層ゾーン・シルク編集（参考）</summary>
+  <p>共通設計の独立コピーです。ゾーンは未充填の外形のみ表示します。表面から透視した中心原点座標（右・上が正）。通常設計・配線編集・保存版は変更しません。統合JSONはCLIで独立検証できます。ブラウザからの統合出力・発注承認は未対応です。</p>
   <button type="button" id="common-silk-copy-two">現在の2層設計からコピー</button>
   <button type="button" id="common-silk-copy-four">現在の4層設計からコピー</button>
   <label>シルク付き共通JSON読込<input type="file" id="common-silk-load" accept=".json,application/json"></label>
@@ -26,7 +26,19 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <button id="common-silk-submit" type="submit">追加</button>
   <button id="common-silk-remove" type="button" disabled>選択を削除</button>
   </form>
-  <label>表示面<select id="common-silk-view"><option value="all">両面</option><option value="top">表面</option><option value="bottom">裏面（透視）</option></select></label>
+  <form id="common-silk-zone-form">
+  <label>ゾーン<select id="common-silk-zone-select"><option value="">新規</option></select></label>
+  <label>ネット<select id="common-silk-zone-net"></select></label>
+  <label>銅箔層<select id="common-silk-zone-layer"><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
+  <label>X min<input id="common-silk-zone-xMin" type="number" step="any" value="-1" required></label>
+  <label>Y min<input id="common-silk-zone-yMin" type="number" step="any" value="-1" required></label>
+  <label>X max<input id="common-silk-zone-xMax" type="number" step="any" value="1" required></label>
+  <label>Y max<input id="common-silk-zone-yMax" type="number" step="any" value="1" required></label>
+  <label>間隔 mm<input id="common-silk-zone-clearance" type="number" step="any" value=".3" required></label>
+  <button id="common-silk-zone-submit" type="submit">ゾーン追加・更新</button>
+  <button id="common-silk-zone-remove" type="button" disabled>ゾーン削除</button>
+  </form>
+  <label>表示面<select id="common-silk-view"><option value="all">両面</option><option value="top">表面</option><option value="bottom">裏面（透視）</option><option value="inner1">第1内層</option><option value="inner2">第2内層</option></select></label>
   <div class="graphic-grid"><svg id="common-silk-preview" aria-label="共通シルク参考表示"></svg></div>
   <button id="common-silk-save" type="button">シルク付き設計JSON保存</button>
   <button id="common-silk-board" type="button">参考KiCad基板保存（未検証）</button>
@@ -68,6 +80,12 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     const visible=l=>view==="all"||l===view;
     $("preview").setAttribute("viewBox",[-w/2-1,-h/2-1,w+2,h+2].join(" "));
     svg("rect",{x:-w/2,y:-h/2,width:w,height:h,fill:"#254b3b"});
+    for(const z of p.zones??[])if(visible(z.layer)){
+      const b=z.bounds;
+      svg("rect",{x:b.xMin,y:-b.yMax,width:b.xMax-b.xMin,height:b.yMax-b.yMin,
+        fill:"none",stroke:{"top":"#f19a54","bottom":"#72a8ef","inner1":"#7fd58e","inner2":"#b29aef"}[z.layer],
+        "stroke-width":.18,"stroke-dasharray":".6 .3","data-common-silk-zone":z.id,"data-layer":z.layer});
+    }
     for(const s of active.report.preview.segments??[])if(visible(s.layer))
       svg("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:"#bc894c","stroke-width":s.width,opacity:.6});
     for(const v of active.report.preview.vias??[])
@@ -86,12 +104,26 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     $("controls").disabled=false;
     $("select").replaceChildren();opt("","新規");
     for(const {kind,item:l} of objects())opt(l.id,l.id+" / "+l.layer+" / "+(kind==="label"?l.text:"直線"));
-    $("select").value="";choose();draw();
+    $("select").value="";choose();
+    const project=next.document.project,four=project.schemaVersion===4;
+    function optionsFor(id,values){
+      const select=$(id);select.replaceChildren();
+      for(const [value,label] of values){const e=document.createElement("option");e.value=value;e.textContent=label;select.append(e);}
+    }
+    optionsFor("zone-select",[["","新規"],...(project.zones??[]).map(z=>[z.id,z.id+" / "+z.net+" / "+z.layer])]);
+    optionsFor("zone-net",project.nets.map(n=>[n.name,n.name]));
+    for(const id of ["zone-layer","view"]){
+      const select=$(id);
+      for(const o of select.options)if(o.value==="inner1"||o.value==="inner2")o.disabled=!four;
+      if(select.selectedOptions[0]?.disabled)select.value=id==="view"?"all":"top";
+    }
+    $("zone-submit").disabled=!project.nets.length;
+    chooseZone();draw();
     $("board").disabled=typeof next.report.board!=="string";
-    status("共通"+(next.document.project.schemaVersion===4?"4":"2")+"層：表面 "+next.report.silkStrokes.top+" / 裏面 "+next.report.silkStrokes.bottom+" 線分。独立DRC未実行・発注不可");
+    status("共通"+(next.document.project.schemaVersion===4?"4":"2")+"層：表面 "+next.report.silkStrokes.top+" / 裏面 "+next.report.silkStrokes.bottom+" 線分 / 未充填ゾーン "+(next.document.project.zones??[]).length+"。独立DRC未実行・発注不可");
   }
   function open(doc){
-    const next=openCommonSilkReviewDocument(catalog(),doc,options());
+    const next=openCommonZonedSilkEditorDocument(catalog(),doc,options());
     if(!active||confirmReplace())accept(next);
   }
   function guard(fn){try{fn();}catch(e){status("拒否（以前の設計を保持）："+e.message);}}
@@ -114,11 +146,31 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     if(o)edit.id=o.item.id;
     if(kind==="line"){edit.from=at;edit.to={x:num("x2"),y:num("y2")};}
     else{edit.at=at;edit.text=$("text").value;edit.height=num("height");}
-    accept(editCommonSilkReviewDocument(catalog(),active.document,edit,options()));
+    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,edit,options()));
   });};
   $("remove").onclick=()=>guard(()=>{
     const o=selection();if(!o)throw Error("オブジェクトを選択してください");
-    accept(editCommonSilkReviewDocument(catalog(),active.document,{type:"remove-silk-"+o.kind,id:o.item.id},options()));
+    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"remove-silk-"+o.kind,id:o.item.id},options()));
+  });
+  function chooseZone(){
+    const z=(active?.document.project.zones??[]).find(z=>z.id===$("zone-select").value);
+    $("zone-remove").disabled=!z;
+    if(z){
+      $("zone-net").value=z.net;$("zone-layer").value=z.layer;
+      $("zone-clearance").value=z.clearance;
+      for(const k of ["xMin","yMin","xMax","yMax"])$("zone-"+k).value=z.bounds[k];
+    }
+  }
+  $("zone-select").onchange=chooseZone;
+  $("zone-form").onsubmit=e=>{e.preventDefault();guard(()=>{
+    const id=$("zone-select").value;
+    const edit={type:id?"update-zone":"add-zone",net:$("zone-net").value,layer:$("zone-layer").value,
+      clearance:num("zone-clearance"),bounds:Object.fromEntries(["xMin","yMin","xMax","yMax"].map(k=>[k,num("zone-"+k)]))};
+    if(id)edit.id=id;
+    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,edit,options()));
+  });};
+  $("zone-remove").onclick=()=>guard(()=>{
+    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"remove-zone",id:$("zone-select").value},options()));
   });
   $("save").onclick=()=>guard(()=>download("DO_NOT_ORDER-common-silk.json",JSON.stringify(active.document)));
   $("board").onclick=()=>guard(()=>{
