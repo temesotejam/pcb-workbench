@@ -715,7 +715,16 @@ def run():
             tht_page.once("dialog", lambda dialog: dialog.accept())
             tht_page.locator("#common-silk-copy-two").click()
             expect(combined_status).to_contain_text("未充填ゾーン 2")
-            expect(tht_page.locator("#common-silk-zone-layer option[value=inner1]")).to_be_disabled()
+            # Native option.disabled is authoritative; this pinned Playwright
+            # version's enabled matcher does not classify HTML option elements.
+            for control, legal in (("zone-layer", ("top", "bottom")),
+                                   ("view", ("all", "top", "bottom"))):
+                select = tht_page.locator("#common-silk-" + control)
+                assert select.evaluate("(el) => [...el.options].filter(o => !o.disabled).map(o => o.value)") == list(legal)
+                assert select.input_value() in legal
+                for layer in ("inner1", "inner2"):
+                    option = select.locator(f"option[value={layer}]")
+                    assert option.evaluate("(el) => el.disabled") is True
             tht_page.locator("#common-silk-zone-layer").select_option("top")
             tht_page.locator("#common-silk-zone-submit").click()
             expect(combined_status).to_contain_text("未充填ゾーン 3")
