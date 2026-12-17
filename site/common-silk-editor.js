@@ -1,6 +1,6 @@
 // An explicit artwork working copy. Never writes ordinary/common archives or
 // sends an artwork-bearing design to an exporter which would omit it.
-import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument} from "./common-silk-review.js";
+import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument,batchCommonZonedSilkEditorDocument} from "./common-silk-review.js";
 
 export function mountCommonSilkEditor(parent,{catalog,options,source,download,confirmReplace,readServiceJson,checkConnectivity,hasLocalEvidence}){
   const panel=document.createElement("details");
@@ -12,6 +12,12 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <label>シルク付き共通JSON読込<input type="file" id="common-silk-load" accept=".json,application/json"></label>
   <p role="status" id="common-silk-status">未読込</p>
   <fieldset id="common-silk-controls" disabled>
+  <button id="common-silk-undo" type="button" disabled>元に戻す</button>
+  <button id="common-silk-redo" type="button" disabled>やり直す</button>
+  <form id="common-silk-batch-form">
+  <label>一括編集 JSON（最大16操作・64 KB、全成功時のみ反映）<textarea id="common-silk-batch" rows="3" maxlength="64000" required></textarea></label>
+  <button type="submit" id="common-silk-batch-submit">一括編集を適用</button>
+  </form>
   <label>既存オブジェクト<select id="common-silk-select"><option value="">新規</option></select></label>
   <form id="common-silk-form">
   <label>種類<select id="common-silk-kind"><option value="line">直線</option><option value="label">文字</option></select></label>
@@ -66,6 +72,9 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   parent.append(panel);
   const $=id=>panel.querySelector("#common-silk-"+id);
   let active=null,epoch=0,plotController=null;
+  const undo=[],redo=[],historyLimit=8;
+  function pushHistory(stack,doc){stack.push(structuredClone(doc));if(stack.length>historyLimit)stack.shift();}
+  function historyButtons(){ $("undo").disabled=!undo.length;$("redo").disabled=!redo.length; }
   const status=s=>{$("status").textContent=s;};
   const opt=(value,label)=>{const e=document.createElement("option");e.value=value;e.textContent=label;$("select").append(e);};
   const svg=(tag,attrs)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",tag);
@@ -131,8 +140,12 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     const controller=plotController;plotController=null;controller?.abort();
     plotStatus(message);plotButtons();
   }
-  function accept(next){
-    active=next;epoch++;invalidatePlots();
+  function accept(next,mode="edit"){
+    if(mode==="open"){undo.length=redo.length=0;$("batch").value="";}
+    else if(mode==="edit"&&active&&JSON.stringify(active.document)!==JSON.stringify(next.document)){
+      pushHistory(undo,active.document);redo.length=0;
+    }
+    active=next;epoch++;invalidatePlots();historyButtons();
     $("controls").disabled=false;
     $("select").replaceChildren();opt("","新規");
     for(const {kind,item:l} of objects())opt(l.id,l.id+" / "+l.layer+" / "+(kind==="label"?l.text:"直線"));
@@ -161,9 +174,21 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   }
   function open(doc){
     const next=openCommonZonedSilkEditorDocument(catalog(),doc,options());
-    if(!active||confirmReplace())accept(next);
+    if(!active||confirmReplace())accept(next,"open");
   }
   function guard(fn){try{fn();}catch(e){status("拒否（以前の設計を保持）："+e.message);}}
+  function restoreHistory(from,to){
+    if(!active||!from.length)return;
+    const next=openCommonZonedSilkEditorDocument(catalog(),from.at(-1),options());
+    pushHistory(to,active.document);from.pop();accept(next,"restore");
+  }
+  $("undo").onclick=()=>guard(()=>restoreHistory(undo,redo));
+  $("redo").onclick=()=>guard(()=>restoreHistory(redo,undo));
+  $("batch-form").onsubmit=e=>{e.preventDefault();guard(()=>{
+    if(!active)throw Error("共通設計を読み込んでください");
+    const next=batchCommonZonedSilkEditorDocument(catalog(),active.document,JSON.parse($("batch").value),options());
+    accept(next);$("batch").value="";
+  });};
   for(const n of [2,4])$(n===2?"copy-two":"copy-four").onclick=()=>guard(()=>{
     epoch++;invalidatePlots();const doc=source(n);if(!doc)throw Error("対象の共通設計を開始してください");open(doc);
   });
