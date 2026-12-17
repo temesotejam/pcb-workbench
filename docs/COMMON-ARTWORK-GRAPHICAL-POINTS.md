@@ -1,0 +1,17 @@
+# Common artwork graphical point staging — 2026-12-17 JST
+
+PR #385 final head b4923f9 passed build/Chromium 49986096266, manufacturing 49986096240 and container 49986096262; squash merged f03861121ce471ffcfa0cd27f9657ed82694bd5a. No open issues observed. README and docs/ROADMAP.md reviewed.
+
+Candidate: explicit view/place/new-route modes in the combined artwork working copy. Transform click coordinates through the SVG screen matrix, snap to 0.25 mm, reject out-of-board points. Selected component placement and new same-net pad/waypoint choices populate existing validated forms. A dashed draft is not physical copper. Require distinct matching endpoints and explicit submit; cancellation and Escape discard staging, acceptance resets graphical mode. Existing numeric and via JSON controls remain, existing-route graphical editing, drag placement, live clearance and graphical vias are not implemented. Attached-route movement remains blocked. Existing independent manufacturing and approval gates unchanged.
+
+Verification: 12 isolated V8 assertions against the committed coordinate and click handler with mocked DOM and transform; whole module syntax parsed (imports/export adapted). Added four-layer Chromium regression for coordinate staging, same-pad rejection, draft cancellation, unchanged design before commit, explicit valid route recreation and undo. Local git DNS failed, Bun/KiCad absent; full browser and manufacturing CI pending. No user design edits, dependency additions or orders.
+
+Next: verify final-head CI and fix regressions, add graphical editing of existing routes/vias and two-layer browser coverage, snapshot-bound external AI API and authenticated combined ZIP integration; then BOM/CPL and process qualification.
+
+## Follow-up — 2026-12-17 JST
+
+Initial PR #386 head 297d2df: build/Chromium 49994536843 and hosted container 49994536848 passed. Manufacturing was not triggered: the workflow's paths omitted the common artwork editor and browser test. No three-workflow success or merge is claimed. Added the common editor, model and browser test paths to both push and PR filters (55ea1d4); do not weaken the manufacturing checks.
+
+Extended the same PR with selected-existing-route graphical waypoint editing (cc0aa2f). Click a waypoint handle then a board point to stage a move, or click the board with no handle selected to append a waypoint. Existing via metadata is preserved when moving a waypoint, endpoints remain fixed, and explicit form submit uses the existing model validation. Cancel or mode switch restores original geometry; the dashed preview is not physical copper. Still no drag, graphical creation of new vias, or live clearance validation.
+
+16 isolated V8 assertions passed against the actual committed click/cancel handlers with mocked DOM and boardPoint: move/append, via metadata, invalid index, outside point, size limit, invalid JSON, missing route, unchanged source and cancellation. Full module syntax parsed with imports/exports adapted. Added Chromium staging/cancellation/mode-switch regression (d32757d) on the existing four-layer fixture. Full final-head CI not yet verified; require all three workflows before merge. No production approval, dependencies, orders or existing user-design edits. Next: verify CI, extend two-layer and via browser coverage, graphical via creation, external snapshot-bound AI edit API, and integrated manufacturing/BOM/CPL qualification.

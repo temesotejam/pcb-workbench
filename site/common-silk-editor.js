@@ -62,7 +62,10 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <button id="common-silk-route-remove" type="button" disabled>配線削除</button>
   </form>
   <label>表示面<select id="common-silk-view"><option value="all">両面</option><option value="top">表面</option><option value="bottom">裏面（透視）</option><option value="inner1">第1内層</option><option value="inner2">第2内層</option></select></label>
-  <div class="graphic-grid"><svg id="common-silk-preview" aria-label="共通シルク参考表示"></svg></div>
+  <label>図上操作<select id="common-silk-graphic-mode"><option value="none">閲覧</option><option value="place">選択部品の配置座標を指定</option><option value="route">新規配線の端子・中継点を指定</option><option value="edit-route">選択配線の中継点を編集</option></select></label>
+  <button id="common-silk-graphic-cancel" type="button">図上操作取消</button>
+  <p id="common-silk-graphic-status" role="status">閲覧モード</p>
+  <div class="graphic-grid"><svg id="common-silk-preview" aria-label="共通シルク参考表示" tabindex="0"></svg></div>
   <button id="common-silk-save" type="button">シルク付き設計JSON保存</button>
   <button id="common-silk-board" type="button">参考KiCad基板保存（未検証）</button>
   <button id="common-silk-plots" type="button" disabled>統合製造参考ZIP取得（発注不可）</button>
@@ -73,12 +76,30 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   const $=id=>panel.querySelector("#common-silk-"+id);
   let active=null,epoch=0,plotController=null;
   const undo=[],redo=[],historyLimit=8;
+  let graphicStart=null,graphicEnd=null,graphicWaypoint=null;
+  const graphicStatus=s=>{$("graphic-status").textContent=s;};
+  function resetGraphic(){
+    graphicStart=graphicEnd=graphicWaypoint=null;$("graphic-mode").value="none";
+    graphicStatus("閲覧モード");
+  }
+  function boardPoint(event){
+    const matrix=$("preview").getScreenCTM();
+    if(!matrix)throw Error("基板座標を取得できません");
+    const q=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+    const b=active.document.project.board;
+    if(!Number.isFinite(q.x)||!Number.isFinite(q.y)||Math.abs(q.x)>b.width/2||Math.abs(q.y)>b.height/2)
+      throw Error("基板内を指定してください");
+    const snap=v=>Math.round(v*4)/4;
+    const point={x:snap(q.x),y:snap(-q.y)};
+    if(Math.abs(point.x)>b.width/2||Math.abs(point.y)>b.height/2)throw Error("グリッド点が基板外です");
+    return point;
+  }
   function pushHistory(stack,doc){stack.push(structuredClone(doc));if(stack.length>historyLimit)stack.shift();}
   function historyButtons(){ $("undo").disabled=!undo.length;$("redo").disabled=!redo.length; }
   const status=s=>{$("status").textContent=s;};
   const opt=(value,label)=>{const e=document.createElement("option");e.value=value;e.textContent=label;$("select").append(e);};
   const svg=(tag,attrs)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",tag);
-    for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));$("preview").append(e);};
+    for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));$("preview").append(e);return e;};
   const objects=()=>{
     const p=active.document.project,labels=p.silkLabels??[],owned=new Set(labels.flatMap(l=>l.lineIds));
     return [...(p.silkscreen??[]).filter(l=>!owned.has(l.id)).map(l=>({kind:"line",item:l})),...labels.map(l=>({kind:"label",item:l}))];
@@ -122,13 +143,31 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     for(const v of active.report.preview.vias??[])
       svg("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#d7b773",opacity:.7});
     for(const p of active.report.preview.pads??[]){
-      if(p.drill!==undefined)svg("circle",{cx:p.x,cy:-p.y,r:p.radius,fill:"#d7b773",opacity:.7});
+      const pin={"data-common-silk-pad":JSON.stringify({ref:p.ref,pin:p.pin})};
+      if(p.drill!==undefined)svg("circle",{cx:p.x,cy:-p.y,r:p.radius,fill:"#d7b773",opacity:.7,...pin});
       else if(visible("top"))svg("rect",{x:p.x-p.width/2,y:-p.y-p.height/2,width:p.width,height:p.height,
-        transform:"rotate("+(-p.rotation)+" "+p.x+" "+(-p.y)+")",fill:"#d7b773",opacity:.7});
+        transform:"rotate("+(-p.rotation)+" "+p.x+" "+(-p.y)+")",fill:"#d7b773",opacity:.7,...pin});
     }
     for(const l of p.silkscreen??[])if(visible(l.layer))
       svg("line",{x1:l.from.x,y1:-l.from.y,x2:l.to.x,y2:-l.to.y,stroke:l.layer==="top"?"#fff":"#c9b4ff",
-        "stroke-width":l.width,"stroke-linecap":"round","data-common-silk-stroke":l.id,"data-layer":l.layer});
+        "stroke-width":l.width,"stroke-linecap":"round","data-common-silk-stroke":l.id,"data-layer":l.layer,"pointer-events":"none"});
+    const editing=$("graphic-mode").value==="edit-route";
+    const selected=editing?p.routes.find(r=>r.id===$("route").value):null;
+    if(($("graphic-mode").value==="route"&&graphicStart)||selected){
+      const getPad=key=>(active.report.preview.pads??[]).find(p=>JSON.stringify({ref:p.ref,pin:p.pin})===key);
+      const start=getPad(selected?JSON.stringify({ref:selected.from.ref,pin:selected.from.pin}):graphicStart),
+        end=selected?getPad(JSON.stringify({ref:selected.to.ref,pin:selected.to.pin})):graphicEnd?getPad(graphicEnd):null;
+      try{
+        const waypoints=JSON.parse($("route-points").value);
+        if(start&&Array.isArray(waypoints)&&waypoints.every(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y))){
+          const pts=[start,...waypoints,...(end?[end]:[])];
+          svg("polyline",{points:pts.map(p=>p.x+","+(-p.y)).join(" "),fill:"none",stroke:"#ffd166",
+            "stroke-width":.18,"stroke-dasharray":".5 .3","pointer-events":"none","data-common-silk-draft-route":""});
+          if(selected)waypoints.forEach((p,i)=>svg("circle",{cx:p.x,cy:-p.y,r:.45,fill:graphicWaypoint===i?"#ffd166":"#254b3b",
+            stroke:"#ffd166","stroke-width":.15,"data-common-silk-waypoint":i}));
+        }
+      }catch{/* An invalid manually typed draft stays uncommitted. */}
+    }
   }
   const plotStatus=s=>{$("plots-status").textContent=s;};
   function plotButtons(){
@@ -145,7 +184,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     else if(mode==="edit"&&active&&JSON.stringify(active.document)!==JSON.stringify(next.document)){
       pushHistory(undo,active.document);redo.length=0;
     }
-    active=next;epoch++;invalidatePlots();historyButtons();
+    active=next;resetGraphic();epoch++;invalidatePlots();historyButtons();
     $("controls").disabled=false;
     $("select").replaceChildren();opt("","新規");
     for(const {kind,item:l} of objects())opt(l.id,l.id+" / "+l.layer+" / "+(kind==="label"?l.text:"直線"));
@@ -252,12 +291,101 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       $("route-points").value="[]";
     }
   }
-  $("component").onchange=choosePlacement;$("route").onchange=chooseRoute;
+  $("component").onchange=choosePlacement;
+  $("route").onchange=()=>{resetGraphic();chooseRoute();draw();};
+  $("graphic-mode").onchange=()=>{
+    if(graphicStart&&!$("route").value){chooseRoute();$("route-from").selectedIndex=0;$("route-to").selectedIndex=0;}
+    if(graphicWaypoint!==null||$("route").value)chooseRoute();
+    graphicStart=graphicEnd=graphicWaypoint=null;
+    if($("graphic-mode").value==="route"){
+      $("route").value="";chooseRoute();
+      graphicStatus("始点パッド→基板上の中継点→同一ネットの終点パッド。配線追加で確定。");
+    }else if($("graphic-mode").value==="edit-route"){
+      if(!$("route").value){resetGraphic();graphicStatus("既存配線を選択してください");}
+      else graphicStatus("中継点を選択して移動先をクリック。未選択なら末尾に追加。配線更新で確定。");
+    }else if($("graphic-mode").value==="place"){
+      graphicStatus("部品を選び、基板上をクリックして座標入力。部品配置更新で確定。");
+    }else graphicStatus("閲覧モード");
+    draw();
+  };
+  function cancelGraphic(){
+    if($("graphic-mode").value==="route"&&!$("route").value){
+      chooseRoute();$("route-from").selectedIndex=0;$("route-to").selectedIndex=0;
+    }
+    if($("graphic-mode").value==="edit-route")chooseRoute();
+    if($("graphic-mode").value==="place")choosePlacement();
+    resetGraphic();draw();
+  }
+  $("graphic-cancel").onclick=cancelGraphic;
+  $("route-points").oninput=()=>{graphicWaypoint=null;if(["route","edit-route"].includes($("graphic-mode").value))draw();};
+  $("preview").onkeydown=e=>{if(e.key==="Escape"){e.preventDefault();cancelGraphic();}};
+  $("preview").onclick=e=>{
+    const mode=$("graphic-mode").value;
+    if(!active||mode==="none")return;
+    try{
+      if(mode==="place"){
+        const c=active.document.project.components.find(c=>c.ref===$("component").value);
+        if(!c)throw Error("部品を選択してください");
+        const p=boardPoint(e);$("pcb-x").value=p.x;$("pcb-y").value=p.y;
+        graphicStatus("配置候補 "+c.ref+" ("+p.x+", "+p.y+") mm。部品配置更新で確定。");
+        return;
+      }
+      if(mode==="edit-route"){
+        if(!active.document.project.routes.some(r=>r.id===$("route").value))throw Error("既存配線を選択してください");
+        const points=JSON.parse($("route-points").value);
+        if(!Array.isArray(points)||points.length>100||!points.every(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y)))throw Error("中継点JSONが不正です");
+        const handle=e.target.closest("[data-common-silk-waypoint]");
+        if(handle){
+          const i=Number(handle.getAttribute("data-common-silk-waypoint"));
+          if(!Number.isInteger(i)||i<0||i>=points.length)throw Error("中継点が見つかりません");
+          graphicWaypoint=i;graphicStatus("中継点 "+(i+1)+" の移動先を指定してください");
+        }else{
+          const point=boardPoint(e);
+          if(graphicWaypoint!==null){
+            if(graphicWaypoint>=points.length)throw Error("中継点が見つかりません");
+            points[graphicWaypoint]={...points[graphicWaypoint],...point};graphicWaypoint=null;
+          }else{
+            if(points.length>=100)throw Error("中継点は100点までです");
+            points.push(point);
+          }
+          $("route-points").value=JSON.stringify(points);graphicStatus("中継点候補 "+points.length+" 件。配線更新で確定。");
+        }
+        draw();return;
+      }
+      if($("route").value)throw Error("新規配線のみ図上指定できます");
+      const key=e.target.closest("[data-common-silk-pad]")?.getAttribute("data-common-silk-pad");
+      if(key){
+        const pin=JSON.parse(key),net=active.document.project.nets.find(n=>n.pins.some(p=>p.ref===pin.ref&&p.pin===pin.pin));
+        if(!net)throw Error("論理ネットに属するパッドを指定してください");
+        if(!graphicStart){
+          graphicStart=key;$("route-from").value=key;
+          graphicStatus("始点 "+pin.ref+"."+pin.pin+"。中継点または終点を指定。");
+        }else{
+          const start=JSON.parse(graphicStart);
+          if(key===graphicStart||!net.pins.some(p=>p.ref===start.ref&&p.pin===start.pin))
+            throw Error("異なる同一ネットの終点パッドを指定してください");
+          graphicEnd=key;$("route-to").value=key;
+          graphicStatus("終点 "+pin.ref+"."+pin.pin+"。配線追加で確定。");
+        }
+      }else{
+        if(!graphicStart||graphicEnd)throw Error("始点と終点の間で中継点を指定してください");
+        const points=JSON.parse($("route-points").value);
+        if(!Array.isArray(points)||points.length>=100)throw Error("中継点は100点までです");
+        points.push(boardPoint(e));$("route-points").value=JSON.stringify(points);
+        graphicStatus("中継点 "+points.length+" 件。終点パッドを指定してください。");
+      }
+      draw();
+    }catch(err){graphicStatus("図上指定拒否："+err.message);}
+  };
   $("placement-form").onsubmit=e=>{e.preventDefault();guard(()=>{
     accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"place",view:"pcb",ref:$("component").value,
       x:num("pcb-x"),y:num("pcb-y"),rotation:num("pcb-rotation")},options()));
   });};
   $("route-form").onsubmit=e=>{e.preventDefault();guard(()=>{
+    if($("graphic-mode").value==="route"&&(!graphicStart||!graphicEnd||
+      $("route-from").value!==graphicStart||$("route-to").value!==graphicEnd))
+      throw Error("図上配線の始点と終点を指定してください");
+    if($("graphic-mode").value==="edit-route"&&graphicWaypoint!==null)throw Error("中継点の移動先を指定してください");
     const id=$("route").value,edit={type:id?"update-route":"add-route",layer:$("route-layer").value,
       width:num("route-width"),waypoints:JSON.parse($("route-points").value)};
     if(id)edit.id=id;else for(const side of ["from","to"])edit[side]=JSON.parse($("route-"+side).value);
