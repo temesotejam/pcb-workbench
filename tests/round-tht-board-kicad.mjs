@@ -1286,7 +1286,7 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         const beforeCorrection=readFileSync(assemblyZip);
         const correctionPath=join(dir,"combined-corrections-"+suffix+".json");
         const runCorrection=(zip=assemblyZip,extra=[])=>JSON.parse(execFileSync("python3",
-          ["-m","scripts.common_artwork_assembly_candidate",zip,...extra],{cwd:root,encoding:"utf8",stdio:"pipe",timeout:120000}));
+          ["-m","scripts.common_artwork_assembly_candidate",zip,...extra],{cwd:fileURLToPath(new URL("../",import.meta.url)),encoding:"utf8",stdio:"pipe",timeout:120000}));
         const template=runCorrection();
         assert.equal(template.format,"pcbwb-common-artwork-assembly-correction-input");
         assert.equal(template.reviewManifestSha256,createHash("sha256").update(assemblyFiles["review-manifest.json"]).digest("hex"));
