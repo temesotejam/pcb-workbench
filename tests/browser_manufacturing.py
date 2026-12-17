@@ -992,6 +992,113 @@ def run():
                     assert json.loads(four_json.input_value()) == adopted
                     print("Live Chromium common four-layer route and independent DRC verified:", fixture.name, flush=True)
 
+                # Graphical through-via commit -> authenticated combined artwork ZIP ->
+                # independent KiCad DRC, Gerber and Excellon audit. Two mount families.
+                artwork = page.locator("#common-silk-panel")
+                if not artwork.evaluate("(el)=>el.open"):
+                    artwork.locator(":scope > summary").click()
+                def control(name):
+                    return page.locator("#common-silk-" + name)
+                def save_artwork():
+                    with page.expect_download() as event:
+                        control("save").click()
+                    return json.loads(Path(event.value.path()).read_text(encoding="utf8"))
+                for four, fixture_name in ((False, "local-smd.json"), (True, "local-mixed.json")):
+                    source = json.loads((fixture_dir / fixture_name).read_text(encoding="utf8"))
+                    if four:
+                        page.locator("#mixed-load").set_input_files(fixture_dir / fixture_name)
+                        expect(page.locator("#mixed-status")).to_contain_text("未配線リンク 0")
+                        page.locator("#common-four-copy").click()
+                        source = json.loads(four_json.input_value())
+                    assert source["project"]["schemaVersion"] == (4 if four else 3)
+                    source["project"]["silkscreen"] = [
+                        {"id":"S1","layer":"bottom","width":.2,"from":{"x":10,"y":-8},"to":{"x":13,"y":-8}},
+                        {"id":"S2","layer":"top","width":.2,"from":{"x":-13,"y":8},"to":{"x":-10,"y":8}}]
+                    control("load").set_input_files(dict(name="graphical-via.json",mimeType="application/json",
+                                                         buffer=json.dumps(source).encode()))
+                    expect(control("status")).to_contain_text("共通"+("4" if four else "2")+"層")
+                    before = save_artwork()
+                    assert before == source
+                    route_model = before["project"]["routes"][0]
+                    assert route_model["layer"] == "top" and route_model["waypoints"] == []
+                    control("view").select_option("all")
+                    graph = control("preview")
+                    def pad_y(pin):
+                        key = json.dumps({"ref":pin["ref"],"pin":pin["pin"]},separators=(",",":"))
+                        return graph.locator("[data-common-silk-pad]").evaluate_all("""(pads,key)=>{
+                            const p=pads.find(e=>e.getAttribute('data-common-silk-pad')===key);
+                            if(!p)throw Error('Missing exact pad');
+                            const y=p.tagName.toLowerCase()==='circle' ? +p.getAttribute('cy') :
+                                +p.getAttribute('y') + +p.getAttribute('height')/2;
+                            return Math.round(-y*4)/4;
+                        }""",key)
+                    points = [(-3,pad_y(route_model["from"])),(3,pad_y(route_model["to"]))]
+                    control("route").select_option(route_model["id"])
+                    control("graphic-mode").select_option("edit-route")
+                    control("via-diameter").fill(".7")
+                    control("via-drill").fill(".3")
+                    expected_points = []
+                    for i,(x,y) in enumerate(points):
+                        via = {"diameter":.7,"drill":.3}
+                        if four:
+                            via["toLayer"] = "inner1" if i==0 else "top"
+                            control("via-layer").select_option(via["toLayer"])
+                        control("via-next").check()
+                        # Real SVG coordinate transformation, dispatch to the board background.
+                        client = graph.evaluate("""(svg,p)=>{
+                            const q=new DOMPoint(p[0],-p[1]).matrixTransform(svg.getScreenCTM());
+                            return {clientX:q.x,clientY:q.y};
+                        }""",[x,y])
+                        graph.locator("rect").first.dispatch_event("click",client)
+                        expected_points.append({"x":x,"y":y,"via":via})
+                        assert json.loads(control("route-points").input_value()) == expected_points
+                        expect(control("via-next")).not_to_be_checked()
+                    expect(graph.locator("[data-common-silk-draft-via]")).to_have_count(2)
+                    control("route-check").click()
+                    expect(control("route-check-status")).to_contain_text("2 穴")
+                    assert save_artwork() == before
+                    control("route-submit").click()
+                    expect(control("via-rule-status")).to_contain_text("2 穴")
+                    expected = json.loads(json.dumps(before))
+                    expected["project"]["routes"][0]["waypoints"] = expected_points
+                    assert save_artwork() == expected
+                    control("undo").click()
+                    assert save_artwork() == before
+                    control("redo").click()
+                    assert save_artwork() == expected
+                    # Same-net zone anchored at the first via, and retained artwork.
+                    control("zone-select").select_option("")
+                    control("zone-net").select_option(route_model["net"])
+                    control("zone-layer").select_option("inner1" if four else "bottom")
+                    x,y = points[0]
+                    for k,v in {"xMin":x-1.2,"xMax":x+1.2,"yMin":y-1.2,"yMax":y+1.2}.items():
+                        control("zone-"+k).fill(str(v))
+                    control("zone-clearance").fill(".3")
+                    control("zone-submit").click()
+                    expect(control("status")).to_contain_text("未充填ゾーン 1")
+                    committed = save_artwork()
+                    assert {**committed,"project":{k:v for k,v in committed["project"].items() if k!="zones"}} == expected
+                    with page.expect_download(timeout=390000) as event:
+                        control("plots").click()
+                    with zipfile.ZipFile(event.value.path()) as archive:
+                        assert archive.testzip() is None
+                        assert json.loads(archive.read("design.json")) == committed
+                        manifest = json.loads(archive.read("review-manifest.json"))
+                        assert manifest["copperLayers"] == (4 if four else 2)
+                        assert manifest["drc"]["errors"] == manifest["drc"]["unconnected"] == 0
+                        assert manifest["gerberVerified"] is True and manifest["orderReady"] is False
+                        drill = manifest["plotEvidence"]["drill"]
+                        assert drill["platedViaHoles"] == 2
+                        assert drill["platedComponentHoles"] == (2 if four else 0)
+                        assert hashlib.sha256(archive.read("plots/"+drill["file"])).hexdigest() == drill["sha256"]
+                        for name,record in manifest["files"].items():
+                            payload = archive.read(name)
+                            assert len(payload) == record["bytes"]
+                            assert hashlib.sha256(payload).hexdigest() == record["sha256"]
+                    assert save_artwork() == committed
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                    print("Live Chromium graphical via to combined fabrication verified:",fixture_name,flush=True)
+
                 assert not errors, errors
                 context.close()
                 browser.close()
