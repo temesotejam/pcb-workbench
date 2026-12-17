@@ -6,7 +6,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   const panel=document.createElement("details");
   panel.id="common-silk-panel";
   panel.innerHTML=`<summary>共通2層・4層ゾーン・シルク編集（参考）</summary>
-  <p>共通設計の独立コピーです。ゾーンは未充填の外形のみ表示します。表面から透視した中心原点座標（右・上が正）。通常設計・配線編集・保存版は変更しません。統合JSONはCLIまたは同一オリジンの参考出力サービスで独立検証できます。発注承認は未対応です。</p>
+  <p>共通設計の独立コピーです。ゾーンは未充填の外形のみ表示します。表面から透視した中心原点座標（右・上が正）。このコピー内で配置・配線・ゾーン・シルクを編集できます。元の設計・保存版は変更しません。統合JSONはCLIまたは同一オリジンの参考出力サービスで独立検証できます。発注承認は未対応です。</p>
   <button type="button" id="common-silk-copy-two">現在の2層設計からコピー</button>
   <button type="button" id="common-silk-copy-four">現在の4層設計からコピー</button>
   <label>シルク付き共通JSON読込<input type="file" id="common-silk-load" accept=".json,application/json"></label>
@@ -37,6 +37,23 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <label>間隔 mm<input id="common-silk-zone-clearance" type="number" step="any" value=".3" required></label>
   <button id="common-silk-zone-submit" type="submit">ゾーン追加・更新</button>
   <button id="common-silk-zone-remove" type="button" disabled>ゾーン削除</button>
+  </form>
+  <form id="common-silk-placement-form">
+  <label>部品<select id="common-silk-component"></select></label>
+  <label>PCB X mm<input id="common-silk-pcb-x" type="number" step="any" required></label>
+  <label>PCB Y mm<input id="common-silk-pcb-y" type="number" step="any" required></label>
+  <label>回転 °<input id="common-silk-pcb-rotation" type="number" step="any" required></label>
+  <button type="submit" id="common-silk-place">部品配置更新（接続配線の削除後）</button>
+  </form>
+  <form id="common-silk-route-form">
+  <label>配線<select id="common-silk-route"><option value="">新規</option></select></label>
+  <label>始点<select id="common-silk-route-from"></select></label>
+  <label>終点<select id="common-silk-route-to"></select></label>
+  <label>開始層<select id="common-silk-route-layer"><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
+  <label>線幅 mm<input id="common-silk-route-width" type="number" step="any" value=".3" required></label>
+  <label>中継点 JSON（mm、via 対応）<textarea id="common-silk-route-points" rows="3" maxlength="24000">[]</textarea></label>
+  <button id="common-silk-route-submit" type="submit">配線追加・更新</button>
+  <button id="common-silk-route-remove" type="button" disabled>配線削除</button>
   </form>
   <label>表示面<select id="common-silk-view"><option value="all">両面</option><option value="top">表面</option><option value="bottom">裏面（透視）</option><option value="inner1">第1内層</option><option value="inner2">第2内層</option></select></label>
   <div class="graphic-grid"><svg id="common-silk-preview" aria-label="共通シルク参考表示"></svg></div>
@@ -91,6 +108,8 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     }
     for(const s of active.report.preview.segments??[])if(visible(s.layer))
       svg("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,stroke:"#bc894c","stroke-width":s.width,opacity:.6});
+    for(const l of active.report.preview.ratlines??[])svg("line",{x1:l.from.x,y1:-l.from.y,x2:l.to.x,y2:-l.to.y,
+      stroke:"#fff","stroke-width":.1,"stroke-dasharray":".4 .3",opacity:.7,"data-common-silk-ratline":l.net});
     for(const v of active.report.preview.vias??[])
       svg("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#d7b773",opacity:.7});
     for(const p of active.report.preview.pads??[]){
@@ -125,14 +144,18 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     }
     optionsFor("zone-select",[["","新規"],...(project.zones??[]).map(z=>[z.id,z.id+" / "+z.net+" / "+z.layer])]);
     optionsFor("zone-net",project.nets.map(n=>[n.name,n.name]));
-    for(const id of ["zone-layer","view"]){
+    optionsFor("component",project.components.map(c=>[c.ref,c.ref+" / "+c.lcsc]));
+    optionsFor("route",[["","新規"],...project.routes.map(r=>[r.id,r.id+" / "+r.net])]);
+    const pins=project.nets.flatMap(n=>n.pins.map(p=>[JSON.stringify({ref:p.ref,pin:p.pin}),p.ref+"."+p.pin+" / "+n.name]));
+    for(const id of ["route-from","route-to"])optionsFor(id,pins);
+    for(const id of ["zone-layer","route-layer","view"]){
       const select=$(id);
       for(const o of select.options)if(o.value==="inner1"||o.value==="inner2")o.disabled=!four;
       // Reset a now-illegal selection explicitly, including a select with no selected option.
       if(!select.selectedOptions.length||select.selectedOptions[0].disabled)select.value=id==="view"?"all":"top";
     }
     $("zone-submit").disabled=!project.nets.length;
-    chooseZone();draw();
+    chooseZone();choosePlacement();chooseRoute();draw();
     $("board").disabled=typeof next.report.board!=="string";
     status("共通"+(next.document.project.schemaVersion===4?"4":"2")+"層：表面 "+next.report.silkStrokes.top+" / 裏面 "+next.report.silkStrokes.bottom+" 線分 / 未充填ゾーン "+(next.document.project.zones??[]).length+"。独立DRC未実行・発注不可");
   }
@@ -186,6 +209,37 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   });};
   $("zone-remove").onclick=()=>guard(()=>{
     accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"remove-zone",id:$("zone-select").value},options()));
+  });
+  function choosePlacement(){
+    const c=active?.document.project.components.find(c=>c.ref===$("component").value);
+    $("place").disabled=!c;
+    if(c)for(const k of ["x","y","rotation"])$("pcb-"+k).value=c.pcb[k];
+  }
+  function chooseRoute(){
+    const p=active?.document.project,r=p?.routes.find(r=>r.id===$("route").value);
+    for(const id of ["route-from","route-to"])$(id).disabled=!!r;
+    $("route-remove").disabled=!r;
+    $("route-submit").disabled=!r&&(!p||!p.nets.some(n=>n.pins.length>=2));
+    if(r){
+      for(const side of ["from","to"])$("route-"+side).value=JSON.stringify({ref:r[side].ref,pin:r[side].pin});
+      $("route-layer").value=r.layer;$("route-width").value=r.width;$("route-points").value=JSON.stringify(r.waypoints);
+    }else{
+      $("route-points").value="[]";
+    }
+  }
+  $("component").onchange=choosePlacement;$("route").onchange=chooseRoute;
+  $("placement-form").onsubmit=e=>{e.preventDefault();guard(()=>{
+    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"place",view:"pcb",ref:$("component").value,
+      x:num("pcb-x"),y:num("pcb-y"),rotation:num("pcb-rotation")},options()));
+  });};
+  $("route-form").onsubmit=e=>{e.preventDefault();guard(()=>{
+    const id=$("route").value,edit={type:id?"update-route":"add-route",layer:$("route-layer").value,
+      width:num("route-width"),waypoints:JSON.parse($("route-points").value)};
+    if(id)edit.id=id;else for(const side of ["from","to"])edit[side]=JSON.parse($("route-"+side).value);
+    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,edit,options()));
+  });};
+  $("route-remove").onclick=()=>guard(()=>{
+    accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"remove-route",id:$("route").value},options()));
   });
   $("plots-cancel").onclick=()=>invalidatePlots("取得を取り消しました");
   $("plots").onclick=async()=>{

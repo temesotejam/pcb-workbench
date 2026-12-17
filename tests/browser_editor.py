@@ -557,6 +557,29 @@ def run():
             assert combined_doc["project"]["zones"][0]["clearance"] == .35
             assert combined_doc["project"]["routes"] == four_doc["project"]["routes"]
             assert combined_doc["evidence"] == four_doc["evidence"]
+            # Unified route controls must operate on the artwork copy, not the four-layer source.
+            route = combined_doc["project"]["routes"][0]
+            tht_page.locator("#common-silk-route").select_option(route["id"])
+            expect(tht_page.locator("#common-silk-route-from")).to_be_disabled()
+            tht_page.locator("#common-silk-route-submit").click()
+            expect(combined_status).to_contain_text("未充填ゾーン 1")
+            tht_page.locator("#common-silk-component").select_option(route["from"]["ref"])
+            tht_page.locator("#common-silk-place").click()
+            expect(combined_status).to_contain_text("拒否")
+            tht_page.locator("#common-silk-route").select_option(route["id"])
+            tht_page.locator("#common-silk-route-remove").click()
+            expect(combined_status).to_contain_text("未充填ゾーン 1")
+            with tht_page.expect_download() as without_route:
+                tht_page.locator("#common-silk-save").click()
+            detached = json.loads(Path(without_route.value.path()).read_text())
+            assert len(detached["project"]["routes"]) == len(combined_doc["project"]["routes"]) - 1
+            for field in ("zones", "silkscreen", "nets", "components"):
+                assert detached["project"][field] == combined_doc["project"][field]
+            assert detached["evidence"] == combined_doc["evidence"]
+            assert json.loads(four_json.input_value()) == four_doc
+            tht_page.once("dialog", lambda dialog: dialog.accept())
+            tht_page.locator("#common-silk-load").set_input_files(combined_saved.value.path())
+            expect(tht_page.locator("#common-silk-route").locator("option")).to_have_count(len(combined_doc["project"]["routes"]) + 1)
             # Synthetic service tests exercise real browser ZIP validation, not KiCad geometry.
             import hashlib
             import io

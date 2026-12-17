@@ -1103,6 +1103,38 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         // The browser model edits either feature without discarding the other.
         const opened=openCommonZonedSilkEditorDocument(catalog,full,opts);
         assert.deepEqual(opened.document,full);assert.equal(opened.report.board,null);
+        const route=full.project.routes.at(-1);
+        const physicalEdit=(doc,change)=>editCommonZonedSilkEditorDocument(catalog,doc,change,opts);
+        const keepArtwork=doc=>{
+          for(const k of ["zones","silkscreen","silkLabels","nets"])assert.deepEqual(doc.project[k],full.project[k]);
+          assert.deepEqual(doc.evidence,full.evidence);
+        };
+        const updated=physicalEdit(full,{type:"update-route",id:route.id,layer:route.layer,width:route.width,waypoints:route.waypoints});
+        assert.deepEqual(updated.document,full);
+        const removedRoute=physicalEdit(full,{type:"remove-route",id:route.id});
+        keepArtwork(removedRoute.document);
+        assert.equal(removedRoute.document.project.routes.length,full.project.routes.length-1);
+        assert.equal(removedRoute.report.board,null);
+        const restoredRoute=physicalEdit(removedRoute.document,{type:"add-route",from:route.from,to:route.to,
+          layer:route.layer,width:route.width,waypoints:route.waypoints});
+        keepArtwork(restoredRoute.document);
+        const {id:oldRouteId,...oldGeometry}=route,{id:newRouteId,...newGeometry}=restoredRoute.document.project.routes.at(-1);
+        assert.deepEqual(newGeometry,oldGeometry);
+        assert.deepEqual(restoredRoute.report.preview,opened.report.preview);
+        assert.throws(()=>physicalEdit(full,{type:"update-route",id:route.id,layer:"inner3",width:route.width,waypoints:route.waypoints}));
+        assert.throws(()=>physicalEdit(full,{type:"update-route",id:route.id,layer:route.layer,width:0,waypoints:route.waypoints}));
+        assert.throws(()=>physicalEdit(full,{type:"add-route",from:route.from,to:route.from,layer:route.layer,width:route.width,waypoints:[]}));
+        const c=full.project.components.find(c=>c.ref===route.from.ref);
+        const place={type:"place",ref:c.ref,view:"pcb",...c.pcb};
+        assert.throws(()=>physicalEdit(full,place),/Remove attached routes/);
+        let detached=full;
+        for(const r of full.project.routes.filter(r=>r.from.ref===c.ref||r.to.ref===c.ref))
+          detached=physicalEdit(detached,{type:"remove-route",id:r.id}).document;
+        const moved=physicalEdit(detached,{...place,x:c.pcb.x*.99});
+        keepArtwork(moved.document);
+        assert.equal(moved.document.project.components.find(v=>v.ref===c.ref).pcb.x,c.pcb.x*.99);
+        assert.deepEqual(moved.document.project.routes,detached.project.routes);
+        assert.equal(JSON.stringify(full),snapshot);
         const zone=full.project.zones[0];
         const changed=editCommonZonedSilkEditorDocument(catalog,full,{type:"update-zone",...zone,clearance:.35},opts);
         assert.deepEqual(changed.document.project.silkscreen,full.project.silkscreen);
