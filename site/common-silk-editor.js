@@ -2,6 +2,8 @@
 // sends an artwork-bearing design to an exporter which would omit it.
 import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument,batchCommonZonedSilkEditorDocument} from "./common-silk-review.js";
 
+import {appendRouteWaypoint} from "./route-geometry.js";
+
 export function mountCommonSilkEditor(parent,{catalog,options,source,download,confirmReplace,readServiceJson,checkConnectivity,hasLocalEvidence}){
   const panel=document.createElement("details");
   panel.id="common-silk-panel";
@@ -63,6 +65,10 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   </form>
   <label>表示面<select id="common-silk-view"><option value="all">両面</option><option value="top">表面</option><option value="bottom">裏面（透視）</option><option value="inner1">第1内層</option><option value="inner2">第2内層</option></select></label>
   <label>図上操作<select id="common-silk-graphic-mode"><option value="none">閲覧</option><option value="place">選択部品の配置座標を指定</option><option value="route">新規配線の端子・中継点を指定</option><option value="edit-route">選択配線の中継点を編集</option></select></label>
+  <label><input id="common-silk-via-next" type="checkbox">次の中継点を貫通ビアにする（1回）</label>
+  <label>ビア外径 mm<input id="common-silk-via-diameter" type="number" step="any" value=".6"></label>
+  <label>ビア穴径 mm<input id="common-silk-via-drill" type="number" step="any" value=".3"></label>
+  <label>ビア移動先層（4層）<select id="common-silk-via-layer"><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom" selected>B.Cu</option></select></label>
   <button id="common-silk-graphic-cancel" type="button">図上操作取消</button>
   <p id="common-silk-graphic-status" role="status">閲覧モード</p>
   <div class="graphic-grid"><svg id="common-silk-preview" aria-label="共通シルク参考表示" tabindex="0"></svg></div>
@@ -79,7 +85,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   let graphicStart=null,graphicEnd=null,graphicWaypoint=null;
   const graphicStatus=s=>{$("graphic-status").textContent=s;};
   function resetGraphic(){
-    graphicStart=graphicEnd=graphicWaypoint=null;$("graphic-mode").value="none";
+    graphicStart=graphicEnd=graphicWaypoint=null;$("via-next").checked=false;$("graphic-mode").value="none";
     graphicStatus("閲覧モード");
   }
   function boardPoint(event){
@@ -93,6 +99,19 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     const point={x:snap(q.x),y:snap(-q.y)};
     if(Math.abs(point.x)>b.width/2||Math.abs(point.y)>b.height/2)throw Error("グリッド点が基板外です");
     return point;
+  }
+  function stageVia(points,point){
+    const p=active.document.project,four=p.schemaVersion===4;
+    const startKey=$("graphic-mode").value==="route"?graphicStart:$("route-from").value;
+    const start=(active.report.preview.pads??[]).find(p=>JSON.stringify({ref:p.ref,pin:p.pin})===startKey);
+    if(!start)throw Error("始点パッドを指定してください");
+    const number=id=>{const s=$(id).value,v=Number(s);if(!s.trim()||!Number.isFinite(v)||Number(v.toFixed(6))!==v)throw Error("ビアまたは配線寸法が不正です");return v;};
+    const width=number("route-width");
+    if(width<.05||width>5)throw Error("配線幅が不正です");
+    const via={diameter:number("via-diameter"),drill:number("via-drill"),...(four?{toLayer:$("via-layer").value}:{})};
+    const projected={schemaVersion:four?2:1,board:p.board};
+    return appendRouteWaypoint(projected,{start,startLayer:$("route-layer").value,width,fourLayer:four,waypoints:points},
+      {x:point.x,y:-point.y},via).waypoints;
   }
   function pushHistory(stack,doc){stack.push(structuredClone(doc));if(stack.length>historyLimit)stack.shift();}
   function historyButtons(){ $("undo").disabled=!undo.length;$("redo").disabled=!redo.length; }
@@ -124,6 +143,9 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     fields();
   }
   function draw(){
+    const routeMode=["route","edit-route"].includes($("graphic-mode").value);
+    for(const id of ["via-next","via-diameter","via-drill"])$(id).disabled=!routeMode;
+    $("via-layer").disabled=!routeMode||active?.document.project.schemaVersion!==4;
     $("preview").replaceChildren();
     if(!active)return;
     const p=active.document.project,{width:w,height:h}=p.board,view=$("view").value;
@@ -163,6 +185,10 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
           const pts=[start,...waypoints,...(end?[end]:[])];
           svg("polyline",{points:pts.map(p=>p.x+","+(-p.y)).join(" "),fill:"none",stroke:"#ffd166",
             "stroke-width":.18,"stroke-dasharray":".5 .3","pointer-events":"none","data-common-silk-draft-route":""});
+          for(const pt of waypoints)if(Number.isFinite(pt.via?.diameter)&&pt.via.diameter>0&&pt.via.diameter<=5&&
+            Number.isFinite(pt.via?.drill)&&pt.via.drill>0&&pt.via.drill<pt.via.diameter)
+            svg("circle",{cx:pt.x,cy:-pt.y,r:pt.via.diameter/2,fill:"none",stroke:"#ffd166","stroke-width":.12,
+              "pointer-events":"none","data-common-silk-draft-via":""});
           if(selected)waypoints.forEach((p,i)=>svg("circle",{cx:p.x,cy:-p.y,r:.45,fill:graphicWaypoint===i?"#ffd166":"#254b3b",
             stroke:"#ffd166","stroke-width":.15,"data-common-silk-waypoint":i}));
         }
@@ -296,7 +322,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   $("graphic-mode").onchange=()=>{
     if(graphicStart&&!$("route").value){chooseRoute();$("route-from").selectedIndex=0;$("route-to").selectedIndex=0;}
     if(graphicWaypoint!==null||$("route").value)chooseRoute();
-    graphicStart=graphicEnd=graphicWaypoint=null;
+    graphicStart=graphicEnd=graphicWaypoint=null;$("via-next").checked=false;
     if($("graphic-mode").value==="route"){
       $("route").value="";chooseRoute();
       graphicStatus("始点パッド→基板上の中継点→同一ネットの終点パッド。配線追加で確定。");
@@ -332,7 +358,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       }
       if(mode==="edit-route"){
         if(!active.document.project.routes.some(r=>r.id===$("route").value))throw Error("既存配線を選択してください");
-        const points=JSON.parse($("route-points").value);
+        let points=JSON.parse($("route-points").value);
         if(!Array.isArray(points)||points.length>100||!points.every(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y)))throw Error("中継点JSONが不正です");
         const handle=e.target.closest("[data-common-silk-waypoint]");
         if(handle){
@@ -342,11 +368,13 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
         }else{
           const point=boardPoint(e);
           if(graphicWaypoint!==null){
+            if($("via-next").checked)throw Error("ビア追加は中継点の移動とは別に指定してください");
             if(graphicWaypoint>=points.length)throw Error("中継点が見つかりません");
             points[graphicWaypoint]={...points[graphicWaypoint],...point};graphicWaypoint=null;
           }else{
             if(points.length>=100)throw Error("中継点は100点までです");
-            points.push(point);
+            if($("via-next").checked){points=stageVia(points,point);$("via-next").checked=false;}
+            else points.push(point);
           }
           $("route-points").value=JSON.stringify(points);graphicStatus("中継点候補 "+points.length+" 件。配線更新で確定。");
         }
@@ -357,6 +385,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       if(key){
         const pin=JSON.parse(key),net=active.document.project.nets.find(n=>n.pins.some(p=>p.ref===pin.ref&&p.pin===pin.pin));
         if(!net)throw Error("論理ネットに属するパッドを指定してください");
+        if($("via-next").checked)throw Error("ビアはパッド以外の基板上を指定してください");
         if(!graphicStart){
           graphicStart=key;$("route-from").value=key;
           graphicStatus("始点 "+pin.ref+"."+pin.pin+"。中継点または終点を指定。");
@@ -369,9 +398,12 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
         }
       }else{
         if(!graphicStart||graphicEnd)throw Error("始点と終点の間で中継点を指定してください");
-        const points=JSON.parse($("route-points").value);
+        let points=JSON.parse($("route-points").value);
         if(!Array.isArray(points)||points.length>=100)throw Error("中継点は100点までです");
-        points.push(boardPoint(e));$("route-points").value=JSON.stringify(points);
+        const point=boardPoint(e);
+        if($("via-next").checked){points=stageVia(points,point);$("via-next").checked=false;}
+        else points.push(point);
+        $("route-points").value=JSON.stringify(points);
         graphicStatus("中継点 "+points.length+" 件。終点パッドを指定してください。");
       }
       draw();
@@ -386,6 +418,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       $("route-from").value!==graphicStart||$("route-to").value!==graphicEnd))
       throw Error("図上配線の始点と終点を指定してください");
     if($("graphic-mode").value==="edit-route"&&graphicWaypoint!==null)throw Error("中継点の移動先を指定してください");
+    if($("via-next").checked&&["route","edit-route"].includes($("graphic-mode").value))throw Error("ビア位置を指定またはビア追加を解除してください");
     const id=$("route").value,edit={type:id?"update-route":"add-route",layer:$("route-layer").value,
       width:num("route-width"),waypoints:JSON.parse($("route-points").value)};
     if(id)edit.id=id;else for(const side of ["from","to"])edit[side]=JSON.parse($("route-"+side).value);
