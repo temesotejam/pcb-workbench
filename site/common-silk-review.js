@@ -140,3 +140,16 @@ export function editCommonZonedSilkEditorDocument(base,source,edit,options={}){
   }
   return openCommonZonedSilkEditorDocument(base,document,options);
 }
+
+ // Bounded human/AI edits against an explicit snapshot; publish only on success.
+export function batchCommonZonedSilkEditorDocument(base,source,edits,options={}){
+  if(!Array.isArray(edits)||edits.length<1||edits.length>16||
+    new TextEncoder().encode(JSON.stringify(edits)).length>64000)
+    throw Error("Artwork batch requires 1–16 edits and at most 64 KB");
+  let next=openCommonZonedSilkEditorDocument(base,source,options);
+  for(let i=0;i<edits.length;i++){
+    try{next=editCommonZonedSilkEditorDocument(base,next.document,edits[i],options);}
+    catch(e){throw Error("Artwork batch edit "+(i+1)+" rejected: "+e.message);}
+  }
+  return next;
+}
