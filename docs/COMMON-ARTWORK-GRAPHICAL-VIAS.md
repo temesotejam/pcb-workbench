@@ -1,0 +1,9 @@
+# Common artwork graphical via staging — 2026-12-17 JST
+
+PR #386 final head 9634511 passed build/Chromium 50003545859, manufacturing 50003545847 and hosted container 50003546089; squash merged 2e9c85cb5e807a34781023b424cdedfce50330d3. README, docs/ROADMAP.md, branches and open issues reviewed; no open issue observed.
+
+Candidate 74287c6: one-shot graphical through-via waypoint insertion in both new-route and existing-route append modes of the common artwork copy. Reuse appendRouteWaypoint from route-geometry.js and the real start pad, with explicit start layer and existing waypoints, 0.25 mm snapped coordinates, outer/drill diameter and explicit four-layer destination; two-layer omits toLayer. Reject invalid size, annulus, board edge, same-layer transition, repeated point and missing start. Draw a dashed route and via ring only as a draft, reset one-shot selection on cancellation/mode switch/acceptance, reject submission while a via is armed. Existing route admission still validates final destination and exact geometry; no DRC or manufacturing gate changes.
+
+13 isolated V8 assertions executed on the actual committed stageVia helper and existing route geometry code, with mocked form values and synthetic pad/board; full changed JS module syntax parsed with import/export adaptation. Added Chromium regressions for four-layer existing/new-route draft and two-layer draft, invalid dimensions, current-layer rejection, source isolation, pending-via submit rejection and cancellation (960e068, 2cac457). Full CI not yet verified; local git DNS failed, Bun and KiCad CLI unavailable. No new dependencies, user design edits or orders.
+
+Next: require all three workflows on final head; fix any regression before merging. Then verify committed via paths and Gerber/drill parity in a browser/host integration test, add drag placement and live clearance, followed by external snapshot-bound AI edits and BOM/CPL manufacturing gates. Not production approved.
