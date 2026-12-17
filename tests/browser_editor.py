@@ -1110,7 +1110,14 @@ def run():
             # Two-layer via has implicit alternating copper layers, no toLayer.
             two_route = combined_two["project"]["routes"][0]
             tht_page.locator("#common-silk-route").select_option(two_route["id"])
+            candidate_check.click()
+            expect(candidate_status).to_contain_text("0.2 mm")
+            assert "候補検査未完了:" not in candidate_status.inner_text()
+            with tht_page.expect_download() as two_candidate_saved:
+                tht_page.locator("#common-silk-save").click()
+            assert json.loads(Path(two_candidate_saved.value.path()).read_text()) == combined_two
             mode.select_option("edit-route")
+            expect(candidate_status).to_have_text("候補未検査")
             expect(via_layer).to_be_disabled()
             via_diameter.fill(str(max(.6, two_route["width"])))
             via_drill.fill(".3")
