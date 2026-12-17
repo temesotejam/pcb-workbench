@@ -969,3 +969,37 @@ test("snapshot-bound external artwork edits preserve evidence and reject stale o
     }
   }
 });
+
+import {runArtworkCli} from "../scripts/common-artwork-edit.mjs";
+import {mkdtempSync,writeFileSync,existsSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+test("external artwork CLI writes a reloadable copy, never overwrites or publishes rejected edits",()=>{
+  let state=createBlankMixedReviewDocument(realCatalog,"CLI artwork",40,30);
+  const edit=e=>{state=editPersistentMixedReviewDocument(realCatalog,state.document,e)};
+  for(const x of [-8,8])edit({type:"add-component",lcsc:"C158012",x,y:0,rotation:0});
+  const [a,b]=state.document.project.components.map(c=>pin(c.ref,"1"));
+  edit({type:"connect-pins",from:a,to:b,waypoints:[]});
+  edit({type:"add-route",from:a,to:b,layer:"top",width:.25,waypoints:[]});
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-artwork-cli-"));
+  try{
+    const input=join(dir,"source.json"),patch=join(dir,"patch.json"),output=join(dir,"new.json"),failed=join(dir,"failed.json");
+    const before=JSON.stringify(state.document);
+    writeFileSync(input,before);
+    const snapshot=runArtworkCli(["snapshot",input]);
+    const edits=[{type:"add-silk-line",layer:"top",width:.2,from:{x:-5,y:8},to:{x:5,y:8}}];
+    const envelope={version:1,baseSha256:snapshot.baseSha256,edits};
+    writeFileSync(patch,JSON.stringify(envelope));
+    const result=runArtworkCli(["apply",input,patch,output]);
+    const saved=JSON.parse(readFileSync(output,"utf8"));
+    assert.equal(result.resultSha256,artworkSnapshotSha256(saved));
+    assert.deepEqual(openCommonZonedSilkEditorDocument(realCatalog,saved).document,saved);
+    assert.throws(()=>runArtworkCli(["apply",input,patch,output]),{code:"EEXIST"});
+    assert.throws(()=>runArtworkCli(["apply",input,patch,input]),{code:"EEXIST"});
+    assert.throws(()=>runArtworkCli(["apply",output,patch,failed]),/Stale/);
+    writeFileSync(patch,JSON.stringify({...envelope,edits:[...edits,{type:"remove-route",id:"missing"}]}));
+    assert.throws(()=>runArtworkCli(["apply",input,patch,failed]),/edit 2 rejected/);
+    assert.equal(existsSync(failed),false);
+    assert.equal(readFileSync(input,"utf8"),before);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
