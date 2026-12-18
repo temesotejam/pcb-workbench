@@ -2,7 +2,7 @@
 // sends an artwork-bearing design to an exporter which would omit it.
 import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument,batchCommonZonedSilkEditorDocument} from "./common-silk-review.js";
 
-import {collectCommonCorrections,restoreCommonCorrections,collectCommonVariant,restoreCommonVariant,commonVariantStorageKey,readCommonNamedVariants,editCommonNamedVariants,exportCommonNamedVariants,mergeCommonNamedVariants} from "./assembly-evidence-model.js";
+import {collectCommonCorrections,restoreCommonCorrections,collectCommonVariant,restoreCommonVariant,commonVariantStorageKey,readCommonNamedVariants,editCommonNamedVariants,exportCommonNamedVariants,mergeCommonNamedVariants,commonVariantProjectFormat,createCommonVariantProject,readCommonVariantProject,mergeCommonVariantProject} from "./assembly-evidence-model.js";
 import {appendRouteWaypoint} from "./route-geometry.js";
 import {inspectCommonPreviewClearance,formatSideClearance,inspectCommonViaHoles,formatViaHoles} from "./copper-clearance.js";
 
@@ -48,7 +48,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <p>共通設計の独立コピーです。ゾーンは未充填の外形のみ表示します。表面から透視した中心原点座標（右・上が正）。このコピー内で配置・配線・ゾーン・シルクを編集できます。元の設計・保存版は変更しません。統合JSONはCLIまたは同一オリジンの参考出力サービスで独立検証できます。発注承認は未対応です。</p>
   <button type="button" id="common-silk-copy-two">現在の2層設計からコピー</button>
   <button type="button" id="common-silk-copy-four">現在の4層設計からコピー</button>
-  <label>シルク付き共通JSON読込<input type="file" id="common-silk-load" accept=".json,application/json"></label>
+  <label>シルク付き共通JSON・統合プロジェクト読込<input type="file" id="common-silk-load" accept=".json,application/json"></label>
   <p role="status" id="common-silk-status">未読込</p>
   <fieldset id="common-silk-controls" disabled>
   <button id="common-silk-undo" type="button" disabled>元に戻す</button>
@@ -144,7 +144,9 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
    <button id="common-silk-variant-named-delete" type="button">選択した設定を削除</button>
    <button id="common-silk-variant-archive-export" type="button">全DNP設定をJSONバックアップ</button>
    <label>全DNP設定JSONを追加読込（同名は拒否）<input id="common-silk-variant-archive-import" type="file" accept=".json,application/json"></label>
-   <p>別ブラウザへ移す場合は設計JSONも別途保存し、同じ設計・PCBの部品表付き参考ZIPを再取得してください。読込は設定追加のみで、現在のDNP選択・補正値・製造承認は変更しません。</p>
+   <button id="common-silk-variant-project-export" type="button">設計と全DNP設定を1ファイルで保存（発注不可）</button>
+   <label>統合プロジェクトからDNP設定を追加読込（同名は拒否）<input id="common-silk-variant-project-import" type="file" accept=".json,application/json"></label>
+   <p>統合プロジェクトは上の共通JSON読込で設計を開き、部品表付き参考ZIPを再取得してから、この欄で同じファイルのDNP設定を追加してください。補正値・製造承認は保存しません。別々のJSONも引き続き利用できます。</p>
    <p>設計・PCBが一致する場合のみ一覧表示します。別の製造マニフェストの場合は上の引継ぎ許可が必要です。ブラウザ保存はバックアップではありません。</p>
    <button id="common-silk-variant-review" type="button">DNP版参考BOM/CPL ZIP取得（発注不可）</button>
    <p id="common-silk-variant-status" role="status"></p>
@@ -386,7 +388,15 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       $("variant-status").textContent="DNP設定一括バックアップ済み。発注不可。";
     }catch(e){$("variant-status").textContent="バックアップ不可: "+e.message;}
   };
-  $("variant-archive-import").onchange=async event=>{
+  $("variant-project-export").onclick=()=>{
+    try{
+      const ctx=namedContext(),raw=createCommonVariantProject(active.document,ctx.template,ctx.raw);
+      if(new Blob([raw]).size>4000000)throw Error("統合プロジェクトは4 MB以下にしてください");
+      download("DO_NOT_ORDER-common-artwork-project-variants.json",raw);
+      $("variant-status").textContent="設計・DNP統合プロジェクト保存済み。発注不可。";
+    }catch(e){$("variant-status").textContent="統合保存不可: "+e.message;}
+  };
+  const importNamedArchive=async (event,portable)=>{
     const file=event.target.files?.[0];
     event.target.value="";
     if(!file)return;
@@ -398,10 +408,11 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     try{
       ctx=namedContext();
       if(!current())return;
-      if(file.size<1||file.size>2000000)throw Error("DNPアーカイブは2 MB以下にしてください");
+      if(file.size<1||file.size>(portable?4000000:2000000))throw Error("DNPアーカイブのサイズが不正です");
       const raw=await file.text();
       if(!current())return;
-      const next=mergeCommonNamedVariants(ctx.template,ctx.raw,raw);
+      const next=portable?mergeCommonVariantProject(active.document,ctx.template,ctx.raw,raw):
+        mergeCommonNamedVariants(ctx.template,ctx.raw,raw);
       if(localStorage.getItem(ctx.key)!==ctx.raw)throw Error("別の操作で保存が変更されました。一覧を更新してください");
       if(!current())return;
       localStorage.setItem(ctx.key,next);
@@ -409,6 +420,8 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       $("variant-status").textContent="DNP設定一括追加済み。現在の選択は変更していません。発注不可。";
     }catch(e){if(token===archiveLoadToken&&(!ctx||current()))$("variant-status").textContent="一括読込不可: "+e.message;}
   };
+  $("variant-archive-import").onchange=event=>importNamedArchive(event,false);
+  $("variant-project-import").onchange=event=>importNamedArchive(event,true);
   $("variant-named-refresh").onclick=()=>refreshNamedVariants();
   $("variant-named-save").onclick=()=>{
     try{
@@ -593,7 +606,8 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   const artworkOptions=()=>({...options(),includeRouteIdentity:true});
   function open(doc){
     const next=openCommonZonedSilkEditorDocument(catalog(),doc,artworkOptions());
-    if(!active||confirmReplace())accept(next,"open");
+    if(!active||confirmReplace()){accept(next,"open");return true;}
+    return false;
   }
   function guard(fn){try{fn();}catch(e){status("拒否（以前の設計を保持）："+e.message);}}
   function restoreHistory(from,to){
@@ -646,8 +660,19 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     if(!file)return;
     clearExternal();const request=++epoch;invalidatePlots();
     status("JSON読込中…（以前の設計を保持）");
-    try{if(file.size>2000000)throw Error("入力上限2 MB");const raw=await file.text();
-      if(request===epoch)open(JSON.parse(raw));
+    try{
+      if(file.size<1||file.size>4000000)throw Error("入力上限4 MB");
+      const raw=await file.text();
+      if(request!==epoch)return;
+      const parsed=JSON.parse(raw);
+      if(parsed?.format===commonVariantProjectFormat){
+        const incoming=readCommonVariantProject(raw);
+        if(new Blob([incoming.documentJson]).size>2000000)throw Error("設計JSON入力上限2 MB");
+        if(open(incoming.document))status($("status").textContent+"。DNP設定は未読込：参考ZIP再取得後に同じ統合ファイルを追加読込してください");
+      }else{
+        if(file.size>2000000)throw Error("入力上限2 MB");
+        open(parsed);
+      }
     }catch(e){if(request===epoch)status("読込拒否（以前の設計を保持）："+e.message);}
   };
   $("select").onchange=choose;$("kind").onchange=fields;$("view").onchange=draw;
