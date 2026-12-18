@@ -14,6 +14,19 @@ const absent=p=>{try{lstatSync(p);return false}catch(e){if(e.code==="ENOENT")ret
 // Independent cardinal model pad projection; do not parse the serialized PCB
 // for expected coordinates or paste dimensions. Existing route kernel supplies
 // the model path geometry; independent DRC remains mandatory.
+// KiCad stores integer nanometres. Round the model's serialization inputs,
+// not the actual Gerber or the final comparison. Local pad offsets and the
+// absolute footprint anchor are serialized separately; preserve that distinction.
+const nm=v=>{
+  if(!Number.isFinite(v)||Math.abs(v)>10000)throw Error("Invalid detached Gerber coordinate/dimension");
+  return Math.round(Number(v.toFixed(6))*1e6);
+};
+const sizeMm=v=>{
+  const n=nm(v);
+  if(n<=0)throw Error("Detached Gerber size below serialization resolution");
+  return n/1e6;
+};
+const boardPoint=p=>({x:(nm(100+p.x)-100000000)/1e6,y:(100000000-nm(100-p.y))/1e6});
 export function detachedGerberPreview(project,parts){
   const pads=[];
   for(const c of project.components){
@@ -26,17 +39,19 @@ export function detachedGerberPreview(project,parts){
         throw Error("Detached model Gerber audit requires rectangular or circular SMD pads");
       if(![0,90,180,270].includes(((p.rotation??0)%360+360)%360))
         throw Error("Detached model Gerber audit requires cardinal pad angles");
-      pads.push({ref:c.ref,pin:p.pin,x:c.pcb.x+mirror*p.x*cos-p.y*sin,
-        y:c.pcb.y+mirror*p.x*sin+p.y*cos,layer:side,
+      const lx=nm(mirror*p.x),ly=-nm(-p.y);
+      const ax=nm(100+c.pcb.x)-100000000,ay=100000000-nm(100-c.pcb.y);
+      pads.push({ref:c.ref,pin:p.pin,x:(ax+lx*cos-ly*sin)/1e6,
+        y:(ay+lx*sin+ly*cos)/1e6,layer:side,
         rotation:((angle+mirror*(p.rotation??0))%360+360)%360,shape:p.shape,
-        ...(p.shape==="circle"?{radius:p.radius}:{width:p.width,height:p.height})});
+        ...(p.shape==="circle"?{radius:sizeMm(2*p.radius)/2}:{width:sizeMm(p.width),height:sizeMm(p.height)})});
     }
   }
   const segments=[],vias=[];
   for(const route of project.routes??[]){
     const path=routeCopper(project,{parts},route,{allowBottom:true});
-    segments.push(...path.segments);
-    vias.push(...path.vias.map(v=>({...v,net:route.net})));
+    segments.push(...path.segments.map(s=>({...s,from:boardPoint(s.from),to:boardPoint(s.to),width:sizeMm(s.width)})));
+    vias.push(...path.vias.map(v=>({...boardPoint(v),diameter:sizeMm(v.diameter),drill:sizeMm(v.drill),net:route.net})));
   }
   // The caller has already required actual KiCad DRC with no unconnected items.
   return {pads,segments,vias,ratlines:[]};
