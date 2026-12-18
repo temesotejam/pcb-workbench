@@ -151,11 +151,17 @@ export function collectCommonVariant(template,excludedRefs){
 // Restore only selection intent, never approval or correction evidence.
 // An explicit rebind permits a newly generated manifest for an identical design
 // and PCB; the returned selection always belongs to the current checked snapshot.
-export function restoreCommonVariant(template,saved,allowManifestRebind=false){
+function validateVariantShape(saved){
  const keys=["format","version","revisionSha256","boardSha256","reviewManifestSha256","excludedRefs"];
  if(!exact(saved,keys)||saved.format!=="pcbwb-common-artwork-assembly-variant-input"||saved.version!==1||
     !["revisionSha256","boardSha256","reviewManifestSha256"].every(k=>hash(saved[k]))||
-    typeof allowManifestRebind!=="boolean")throw Error("DNP選択JSONの形式が不正です");
+    !Array.isArray(saved.excludedRefs)||saved.excludedRefs.length<1||saved.excludedRefs.length>99||
+    !saved.excludedRefs.every(r=>typeof r==="string"&&r.length<=128&&/^[A-Za-z]+[0-9]+$/.test(r))||
+    new Set(saved.excludedRefs).size!==saved.excludedRefs.length)throw Error("DNP選択JSONの形式が不正です");
+}
+export function restoreCommonVariant(template,saved,allowManifestRebind=false){
+ validateVariantShape(saved);
+ if(typeof allowManifestRebind!=="boolean")throw Error("DNP引継ぎ指定が不正です");
  const selection=collectCommonVariant(template,saved.excludedRefs);
  if(["revisionSha256","boardSha256"].some(k=>saved[k]!==selection[k]))
    throw Error("現在の設計・PCBとDNP選択JSONが一致しません");
@@ -177,8 +183,7 @@ export function commonVariantStorageKey(template){
   const t=validateTemplate(template,false,"pcbwb-common-artwork-assembly-correction-input");
   return "pcbwb.common-dnp.v1."+t.revisionSha256+"."+t.boardSha256;
 }
-export function readCommonNamedVariants(template,raw){
-  commonVariantStorageKey(template);
+function parseNamedArchive(raw){
   if(raw===null)return [];
   if(typeof raw!=="string"||raw.length>500000)throw Error("DNP保存データのサイズが不正です");
   const doc=JSON.parse(raw);
@@ -188,6 +193,13 @@ export function readCommonNamedVariants(template,raw){
   return doc.entries.map(e=>{
     if(!exact(e,["name","selection"])||seen.has(variantName(e.name)))throw Error("DNP保存名が不正・重複しています");
     seen.add(e.name);
+    validateVariantShape(e.selection);
+    return e;
+  });
+}
+export function readCommonNamedVariants(template,raw){
+  commonVariantStorageKey(template);
+  return parseNamedArchive(raw).map(e=>{
     // Validate against current design, but do not silently rebind stored manifest.
     const {selection}=restoreCommonVariant(template,e.selection,true);
     return {name:e.name,selection:{...selection,reviewManifestSha256:e.selection.reviewManifestSha256}};
@@ -228,4 +240,46 @@ export function mergeCommonNamedVariants(template,raw,incomingRaw){
   const next=JSON.stringify({format:variantArchiveFormat,version:1,entries:[...existing,...incoming]});
   readCommonNamedVariants(template,next);
   return next;
+}
+
+/** Portable artwork project + named assembly intent. Not an approved design or
+ * a replacement for the native schema. Open the design first, then generate a
+ * fresh checked parts snapshot before explicitly importing the named variants. */
+export const commonVariantProjectFormat="pcbwb-common-artwork-project-variants";
+export function readCommonVariantProject(raw){
+  if(typeof raw!=="string"||raw.length<1||raw.length>4000000)throw Error("統合プロジェクトのサイズが不正です");
+  const envelope=JSON.parse(raw);
+  if(!exact(envelope,["format","version","documentJson","revisionSha256","boardSha256","archiveJson"])||
+     envelope.format!==commonVariantProjectFormat||envelope.version!==1||
+     !hash(envelope.revisionSha256)||!hash(envelope.boardSha256)||
+     typeof envelope.documentJson!=="string"||envelope.documentJson.length>2000000||
+     typeof envelope.archiveJson!=="string")throw Error("統合プロジェクトの形式が不正です");
+  const document=JSON.parse(envelope.documentJson),p=document?.project;
+  // The actual artwork editor must still admit this document with its catalog.
+  if(!p||![3,4].includes(p.schemaVersion)||!Array.isArray(p.components)||p.components.length<2||p.components.length>100||
+     !p.components.every(c=>typeof c?.ref==="string"&&c.ref.length<=128&&/^[A-Za-z]+[0-9]+$/.test(c.ref)))
+    throw Error("統合プロジェクトの部品情報が不正です");
+  const refs=new Set(p.components.map(c=>c.ref));
+  if(refs.size!==p.components.length||new Set([...refs].map(r=>r.toUpperCase())).size!==refs.size)
+    throw Error("部品番号が重複しています");
+  const entries=parseNamedArchive(envelope.archiveJson);
+  if(!entries.length||entries.some(({selection:s})=>s.revisionSha256!==envelope.revisionSha256||
+     s.boardSha256!==envelope.boardSha256||s.excludedRefs.length>=refs.size||
+     !s.excludedRefs.every(r=>refs.has(r))))throw Error("統合プロジェクトのDNP設定が一致しません");
+  return {document,documentJson:envelope.documentJson,archiveJson:envelope.archiveJson,
+    revisionSha256:envelope.revisionSha256,boardSha256:envelope.boardSha256};
+}
+export function createCommonVariantProject(document,template,raw){
+  const archiveJson=exportCommonNamedVariants(template,raw);
+  const result=JSON.stringify({format:commonVariantProjectFormat,version:1,documentJson:JSON.stringify(document),
+    revisionSha256:template.revisionSha256,boardSha256:template.boardSha256,archiveJson});
+  readCommonVariantProject(result);
+  return result;
+}
+export function mergeCommonVariantProject(document,template,raw,incomingRaw){
+  const incoming=readCommonVariantProject(incomingRaw);
+  if(incoming.documentJson!==JSON.stringify(document)||
+     incoming.revisionSha256!==template.revisionSha256||incoming.boardSha256!==template.boardSha256)
+    throw Error("現在の設計・検証済みPCBと統合プロジェクトが一致しません");
+  return mergeCommonNamedVariants(template,raw,incoming.archiveJson);
 }
