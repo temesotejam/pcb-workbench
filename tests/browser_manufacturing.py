@@ -950,17 +950,42 @@ def run():
                     source = json.loads(four_json.input_value())
                     before = four_json.input_value()
                     endpoint = origin + "/api/common-four-layer-route"
-                    with page.expect_response(lambda response: response.url == endpoint and
-                                              response.request.method == "POST", timeout=220000) as event:
-                        four_run.click()
-                    response = event.value
-                    assert response.ok
-                    payload = response.json()
-                    raw = response.request.post_data_buffer
-                    assert json.loads(raw) == {"document":source,"localEvidence":True}
-                    assert payload["sourceSha256"] == hashlib.sha256(raw).hexdigest()
-                    assert payload["independentDrc"] is False and payload["orderReady"] is False
-                    expect(four_adopt).to_be_enabled(timeout=220000)
+                    # Chromium may evict an old CDP Network response body in this long
+                    # suite. Clone the next real POST response at fetch delivery instead;
+                    # keep the actual HTTP request, response and application stream intact.
+                    page.evaluate("""(endpoint)=>{
+                        const original = window.fetch;
+                        const state = window.__fourRouteCapture = {original, body: null};
+                        window.fetch = function(input, init) {
+                            if (new URL(input, location.href).href !== endpoint ||
+                                init?.method !== 'POST') return original.call(this, input, init);
+                            window.fetch = original;
+                            return original.call(this, input, init).then(response => {
+                                state.body = response.clone().text().then(text => ({text}),
+                                    error => ({error: String(error)}));
+                                return response;
+                            });
+                        };
+                    }""", endpoint)
+                    try:
+                        with page.expect_response(lambda response: response.url == endpoint and
+                                                  response.request.method == "POST", timeout=220000) as event:
+                            four_run.click()
+                        response = event.value
+                        assert response.ok
+                        raw = response.request.post_data_buffer
+                        expect(four_adopt).to_be_enabled(timeout=220000)
+                        captured = page.evaluate("()=>window.__fourRouteCapture.body")
+                        assert captured is not None and "text" in captured, captured
+                        payload = json.loads(captured["text"])
+                        assert json.loads(raw) == {"document":source,"localEvidence":True}
+                        assert payload["sourceSha256"] == hashlib.sha256(raw).hexdigest()
+                        assert payload["independentDrc"] is False and payload["orderReady"] is False
+                    finally:
+                        page.evaluate("""()=>{
+                            window.fetch = window.__fourRouteCapture.original;
+                            delete window.__fourRouteCapture;
+                        }""")
                     expect(four_auto_status).to_contain_text("独立DRC未実行")
                     assert four_json.input_value() == before
                     assert page.locator("[data-common-four-auto-segment]").count() > 0
