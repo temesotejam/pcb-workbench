@@ -1,4 +1,6 @@
 import pathlib
+import uuid
+from unittest.mock import patch
 import tempfile
 import unittest
 from scripts.zone_fill import inject_zones, audit_filled_zones, audit_zone_gerbers, zone_specs
@@ -12,6 +14,27 @@ def filled():
     return s.rstrip()[:-1].rstrip()[:-1]+FILL+'))'
 
 class ZoneFillTests(unittest.TestCase):
+    def test_deterministic_common_zone_ids(self):
+        for native, source, other_layer in ((False, BOARD, 'bottom'), (True, BOARD.replace('/GND','GND').replace('/VCC','VCC'), 'inner1')):
+            with self.subTest(native=native):
+                zones = ZONES + [dict(ZONES[0], id='Z2', layer=other_layer)]
+                opts = dict(native_four_layer=native, deterministic_ids=True)
+                a = inject_zones(source, zones, **opts)
+                self.assertEqual(a, inject_zones(source, zones, **opts))
+                import re
+                ids = re.findall(r'\(uuid "([^"]+)"\)', a)
+                self.assertEqual(len(set(ids)), 2)
+                self.assertTrue(all(uuid.UUID(v).version == 5 for v in ids))
+                self.assertNotEqual(ids, re.findall(r'\(uuid "([^"]+)"\)', inject_zones(source+'\n', zones, **opts)))
+                self.assertNotEqual(a, inject_zones(source, [dict(zones[0], clearance=.3), zones[1]], **opts))
+                with self.assertRaises(ValueError):
+                    inject_zones(source, [zones[0], zones[0]], **opts)
+        with patch('scripts.zone_fill.uuid.uuid4', return_value=uuid.UUID('00000000-0000-4000-8000-000000000001')) as random_id:
+            self.assertIn(str(random_id.return_value), inject_zones(BOARD, ZONES))
+            random_id.assert_called_once()
+        with self.assertRaises(ValueError):
+            inject_zones(BOARD,ZONES,deterministic_ids=1)
+
     def test_inject_and_audit(self):
         s=filled()
         self.assertIn('(net 1) (net_name "/GND")',s)
