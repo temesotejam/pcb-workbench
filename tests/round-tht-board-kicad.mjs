@@ -1290,13 +1290,26 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         await assert.rejects(()=>hostedCommonArtworkPartsSummary(bytes,request,{fourLayer}));
         await assert.rejects(()=>hostedCommonArtworkPartsSummary(partsBytes,request,{fourLayer:!fourLayer}));
         await assert.rejects(()=>hostedCommonArtworkPartsSummary(partsBytes,encode({document:full,localEvidence:false}),{fourLayer}));
-        for(const mode of ["missing","promoted","rehashed-ref","rehashed-board"]){
+        for(const mode of ["missing","promoted","rehashed-ref","rehashed-board","rehashed-bom"]){
           const changed=unzipSync(partsBytes);
           const manifest=JSON.parse(new TextDecoder().decode(changed["review-manifest.json"]));
           const auditName="REVIEW_ONLY-anchor-audit.json";
           if(mode==="missing")delete changed[auditName];
           if(mode==="promoted")manifest.assemblyReview.centroidVerified=true;
-          if(mode.startsWith("rehashed")){
+          if(mode==="rehashed-bom"){
+            const name="REVIEW_ONLY-parts.csv";
+            const raw=new TextDecoder().decode(changed[name]);
+            // Synthetic fixtures may already use the maximum valid-looking LCSC ID.
+            const changedText=raw.replace(/"C[1-9][0-9]*"/,id=>id==='"C999999999999"'?'"C999999999998"':'"C999999999999"');
+            assert.notEqual(changedText,raw);
+            changed[name]=new TextEncoder().encode(changedText);
+            const sha=createHash("sha256").update(changed[name]).digest("hex");
+            manifest.files[name]={bytes:changed[name].length,sha256:sha};
+            const a=JSON.parse(new TextDecoder().decode(changed[auditName]));
+            a.reviewPartsSha256=sha;
+            changed[auditName]=encode(a);
+            manifest.files[auditName]={bytes:changed[auditName].length,sha256:createHash("sha256").update(changed[auditName]).digest("hex")};
+          }else if(mode.startsWith("rehashed")){
             const a=JSON.parse(new TextDecoder().decode(changed[auditName]));
             if(mode==="rehashed-ref")a.placements[0].ref="UNEXPECTED";
             else a.boardSha256="0".repeat(64);
@@ -1387,6 +1400,7 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",pathlib.Path(".")))
         const runCorrection=(zip=assemblyZip,extra=[])=>JSON.parse(execFileSync("python3",
           ["-m","scripts.common_artwork_assembly_candidate",zip,...extra],{cwd:fileURLToPath(new URL("../",import.meta.url)),encoding:"utf8",stdio:"pipe",timeout:120000}));
         const template=runCorrection();
+        assert.deepEqual(browserParts.correctionTemplate,template);
         assert.equal(template.format,"pcbwb-common-artwork-assembly-correction-input");
         assert.equal(template.reviewManifestSha256,createHash("sha256").update(assemblyFiles["review-manifest.json"]).digest("hex"));
         assert.equal(template.boardSha256,ar.boardSha256);

@@ -35,7 +35,7 @@ export async function browserIndependentReviewZip(base,doc,footprints,importer){
 
 // Parse the exact review-only BOM schema, including CSV-quoted fields. No
 // source or manufacturing authentication is implied by these internal checks.
-function evidenceParts(csv,template){
+function parseReviewParts(csv){
   const header=["Status","Revision SHA-256","Reference","LCSC","Manufacturer part","Value","Package","Quantity"];
   const rows=[], field=/"((?:[^"]|"")*)"|([^",\r\n]*)/y;
   let i=0;
@@ -57,9 +57,15 @@ function evidenceParts(csv,template){
     else if(csv[i]==="\n")i++;
     else invalid();
   }
-  if(rows.length!==template.placements.length+1||rows[0]?.some((v,j)=>v!==header[j]))invalid();
+  if(!rows.length||rows[0].some((v,j)=>v!==header[j]))invalid();
+  return rows.slice(1);
+}
+function evidenceParts(csv,template){
+  const rows=parseReviewParts(csv);
+  const invalid=()=>{throw Error("実装補正テンプレートと部品表が一致しません")};
+  if(rows.length!==template.placements.length)invalid();
   const byRef=new Map(template.placements.map(p=>[p.ref,p]));
-  for(const [status,revision,ref,lcsc,mpn,,pkg,quantity] of rows.slice(1)){
+  for(const [status,revision,ref,lcsc,mpn,,pkg,quantity] of rows){
     const p=byRef.get(ref);
     if(!p||status!=="REVIEW_ONLY_DO_NOT_ORDER"||revision!==template.revisionSha256||
       lcsc!==p.lcsc||mpn!==p.manufacturerPart||pkg!==p.package||quantity!=="1")invalid();
@@ -497,7 +503,26 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
        !Array.isArray(p.placements)||p.placements.length!==count)reject();
     const refs=new Set(cs.map(c=>c.ref)), actual=new Set(p.placements.map(v=>v?.ref));
     if(refs.size!==count||new Set(cs.map(c=>c.ref.toUpperCase())).size!==count||actual.size!==count||[...refs].some(ref=>!actual.has(ref)))reject();
+    const rows=parseReviewParts(decoder.decode(files[bom]));
+    const byRef=new Map(cs.map(c=>[c.ref,c])), anchors=new Map(p.placements.map(v=>[v.ref,v]));
+    const placements=[];
+    if(rows.length!==count)reject();
+    for(const [status,revision,ref,lcsc,mpn,,pkg,quantity] of rows){
+      const c=byRef.get(ref),v=anchors.get(ref),pcb=c?.pcb;
+      if(!pcb||!v||status!=="REVIEW_ONLY_DO_NOT_ORDER"||revision!==rev||lcsc!==c.lcsc||
+         !/^C[1-9][0-9]{0,11}$/.test(lcsc)||quantity!=="1"||
+         [mpn,pkg].some(x=>!x.trim()||/[\u0000-\u001f\u007f]/.test(x))||
+         (pcb.side??"top")!=="top"||v.side!=="Top"||![0,90,180,270].includes(pcb.rotation)||
+         v.modelRotationDeg!==pcb.rotation||v.modelXmm!==pcb.x||v.modelYmm!==pcb.y)reject();
+      byRef.delete(ref);
+      placements.push({ref,lcsc,manufacturerPart:mpn,package:pkg,side:v.side,
+        offsetXmm:null,offsetYmm:null,angleOffsetDeg:null,datumSource:null,orientationSource:null});
+    }
+    if(byRef.size)reject();
+    placements.sort((a,b)=>a.ref<b.ref?-1:a.ref>b.ref?1:0);
     summary.partCount=count;
+    summary.correctionTemplate={format:"pcbwb-common-artwork-assembly-correction-input",version:1,
+      revisionSha256:rev,boardSha256:board,placements,reviewManifestSha256:await sha(files[manifestName])};
   }
   return summary;
 }
