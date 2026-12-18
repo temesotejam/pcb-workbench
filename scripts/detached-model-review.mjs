@@ -8,9 +8,41 @@ import {readJson,LIMIT} from "./workspace-json.mjs";
 import {validateDetachedSideProject} from "../site/project-model.js";
 import {referenceRouteFootprints} from "../site/draft-workspace.js";
 import {serializeSideAwareReferenceBoard,referenceReviewRules} from "../site/reference-review-board.js";
+import {routeCopper} from "../site/route-geometry.js";
 const sha=v=>createHash("sha256").update(v).digest("hex");
 const absent=p=>{try{lstatSync(p);return false}catch(e){if(e.code==="ENOENT")return true;throw e}};
-export function detachedModelReview(catalog,project,footprints,out){
+// Independent cardinal model pad projection; do not parse the serialized PCB
+// for expected coordinates or paste dimensions. Existing route kernel supplies
+// the model path geometry; independent DRC remains mandatory.
+export function detachedGerberPreview(project,parts){
+  const pads=[];
+  for(const c of project.components){
+    const side=c.pcb.side??"top",angle=c.pcb.rotation;
+    const cardinal={0:[1,0],90:[0,1],180:[-1,0],270:[0,-1]}[angle];
+    if(!cardinal||!["top","bottom"].includes(side))throw Error("Unsupported detached Gerber placement");
+    const [cos,sin]=cardinal,mirror=side==="bottom"?-1:1;
+    for(const p of parts[c.lcsc].pads){
+      if(p.drill!==undefined||!["rect","rotated_rect","circle"].includes(p.shape))
+        throw Error("Detached model Gerber audit requires rectangular or circular SMD pads");
+      if(![0,90,180,270].includes(((p.rotation??0)%360+360)%360))
+        throw Error("Detached model Gerber audit requires cardinal pad angles");
+      pads.push({ref:c.ref,pin:p.pin,x:c.pcb.x+mirror*p.x*cos-p.y*sin,
+        y:c.pcb.y+mirror*p.x*sin+p.y*cos,layer:side,
+        rotation:((angle+mirror*(p.rotation??0))%360+360)%360,shape:p.shape,
+        ...(p.shape==="circle"?{radius:p.radius}:{width:p.width,height:p.height})});
+    }
+  }
+  const segments=[],vias=[];
+  for(const route of project.routes??[]){
+    const path=routeCopper(project,{parts},route,{allowBottom:true});
+    segments.push(...path.segments);
+    vias.push(...path.vias.map(v=>({...v,net:route.net})));
+  }
+  // The caller has already required actual KiCad DRC with no unconnected items.
+  return {pads,segments,vias,ratlines:[]};
+}
+export function detachedModelReview(catalog,project,footprints,out,{auditModelGerbers=false}={}){
+  if(typeof auditModelGerbers!=="boolean")throw Error("Invalid model Gerber audit option");
   out=resolve(out);
   if(!absent(out))throw Error("Refusing existing detached model output");
   if(catalog?.version!==1||!Array.isArray(catalog.parts))throw Error("Invalid base catalog");
@@ -20,6 +52,7 @@ export function detachedModelReview(catalog,project,footprints,out){
   if((project.routes??[]).reduce((n,r)=>n+r.waypoints.length+1+r.waypoints.filter(p=>p.via).length,0)>10000)
     throw Error("Detached model copper limit exceeded");
   const {parts}=referenceRouteFootprints(catalog,project,[],footprints);
+  const preview=auditModelGerbers?detachedGerberPreview(project,parts):null;
   const board=serializeSideAwareReferenceBoard(project,parts);
   const inputs={"model.json":JSON.stringify(project,null,2)+"\n","catalog.json":JSON.stringify(catalog,null,2)+"\n","footprints.json":JSON.stringify(footprints,null,2)+"\n","reference-4layer.kicad_pcb":board,"reference-4layer.kicad_dru":referenceReviewRules};
   if(Object.values(inputs).some(v=>Buffer.byteLength(v)>LIMIT))throw Error("Detached review input exceeds 4 MiB");
@@ -31,11 +64,62 @@ export function detachedModelReview(catalog,project,footprints,out){
     if(report.orderReady!==false||report.independentDrcExecuted!==true||
        report.inputSha256.board!==sha(board)||report.inputSha256.rules!==sha(referenceReviewRules))
       throw Error("Detached review result does not match model-generated board");
+    let modelGerberAuditSha256;
+    if(preview){
+      // Existing plot manifest positively identifies the nine audited layers.
+      // Preserve original silk/drill/DRC checks, and recheck file hashes.
+      const layers=["F.Cu","In1.Cu","In2.Cu","B.Cu","Edge.Cuts","F.Mask","B.Mask","F.Paste","B.Paste"];
+      const request={board:{width:project.board.width,height:project.board.height},preview};
+      const audit=JSON.parse(execFileSync("python3",["-c",`import sys,json
+from pathlib import Path
+from scripts.mixed_copper_audit import audit_mixed_copper
+from scripts.probe_copper_plot import sha
+root=Path(sys.argv[1])
+source=Path(sys.argv[2])
+manifest=json.loads((root/"manifest.json").read_text())
+request=json.load(sys.stdin)
+layers=("F.Cu","In1.Cu","In2.Cu","B.Cu","Edge.Cuts","F.Mask","B.Mask","F.Paste","B.Paste")
+paths=[]
+for layer in layers:
+    item=manifest["layers"][layer]
+    name=item["file"]
+    if Path(name).name != name:
+        raise ValueError("Invalid model Gerber filename")
+    path=root/"plots"/name
+    if path.is_symlink() or sha(path)!=item["sha256"]:
+        raise ValueError("Model Gerber input digest mismatch")
+    paths.append(path)
+if sha(source)!=manifest["inputSha256"]["board"]:
+    raise ValueError("Model Gerber board digest mismatch")
+result=audit_mixed_copper(request["preview"],paths,board=request["board"],
+    verify_paste=True,verify_mask=True,common_mount_review=True,
+    four_layer=True,verify_back_paste=True,filled_board=source.read_text())
+print(json.dumps(result))
+`,review,join(temp,"reference-4layer.kicad_pcb")],{input:JSON.stringify(request),encoding:"utf8",timeout:60000}));
+      if(audit.orderReady!==false||audit.outlineGeometryVerified!==true||
+         audit.frontPasteGeometry?.padFlashes!==preview.pads.filter(p=>p.layer==="top").length||
+         audit.backPasteGeometry?.padFlashes!==preview.pads.filter(p=>p.layer==="bottom").length||
+         Object.keys(audit.layers??{}).length!==4)
+        throw Error("Incomplete detached model Gerber audit");
+      for(const layer of layers){
+        const item=report.layers[layer];
+        if(sha(readFileSync(join(review,"plots",item.file)))!==item.sha256)
+          throw Error("Detached model plot changed during audit");
+      }
+      const evidence={format:"pcbwb-detached-model-gerber-audit",version:1,
+        modelSha256:sha(inputs["model.json"]),footprintsSha256:sha(inputs["footprints.json"]),
+        boardSha256:sha(board),reviewManifestSha256:sha(readFileSync(join(review,"manifest.json"))),
+        modelGerberGeometryVerified:true,sourceModelParityVerified:false,assemblyVerified:false,orderReady:false,audit};
+      const data=JSON.stringify(evidence,null,2)+"\n";
+      writeFileSync(join(review,"model-gerber-audit.json"),data,{flag:"wx"});
+      modelGerberAuditSha256=sha(data);
+    }
     for(const [name,data] of Object.entries(inputs))writeFileSync(join(review,name),data,{flag:"wx"});
     const provenance={format:"pcbwb-detached-model-review",version:1,
       scope:"validated native model and registered footprint snapshot; serialized geometry review only",
       inputs:Object.fromEntries(Object.entries(inputs).map(([name,data])=>[name,sha(data)])),
       reviewManifestSha256:sha(readFileSync(join(review,"manifest.json"))),
+      ...(modelGerberAuditSha256?{modelGerberGeometryVerified:true,modelGerberAuditSha256}:{}),
       sourceModelParityVerified:false,assemblyVerified:false,orderReady:false};
     writeFileSync(join(review,"model-provenance.json"),JSON.stringify(provenance,null,2)+"\n",{flag:"wx"});
     if(!absent(out))throw Error("Refusing existing detached model output");
@@ -46,7 +130,7 @@ export function detachedModelReview(catalog,project,footprints,out){
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   try{
     const [catalog,model,footprints,out,...extra]=process.argv.slice(2);
-    if(!catalog||!model||!footprints||!out||extra.length)throw Error("Usage: node scripts/detached-model-review.mjs CATALOG.json MODEL.json FOOTPRINTS.json NEW_DIRECTORY");
-    console.log(JSON.stringify(detachedModelReview(readJson(catalog),readJson(model),readJson(footprints),out),null,2));
+    if(!catalog||!model||!footprints||!out||extra.length>1||(extra.length===1&&extra[0]!=="--audit-model-gerbers"))throw Error("Usage: node scripts/detached-model-review.mjs CATALOG.json MODEL.json FOOTPRINTS.json NEW_DIRECTORY [--audit-model-gerbers]");
+    console.log(JSON.stringify(detachedModelReview(readJson(catalog),readJson(model),readJson(footprints),out,{auditModelGerbers:extra.length===1}),null,2));
   }catch(e){console.error(e.message);process.exitCode=1}
 }
