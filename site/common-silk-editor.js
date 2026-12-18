@@ -134,6 +134,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <label>保存した補正JSONを読込（現在の製造参考ZIPと完全一致する場合のみ・入力欄を置換）<input type="file" id="common-silk-correction-load" accept=".json,application/json"></label>
   <p>DNP（未実装）選択はBOM/CPLの参考バリエーション用です。PCB・ペーストは変更せず、通常の補正再検証ZIPには反映しません。</p>
    <button id="common-silk-variant-save" type="button">DNP選択JSON保存（CLI用・発注不可）</button>
+   <button id="common-silk-variant-review" type="button">DNP版参考BOM/CPL ZIP取得（発注不可）</button>
    <p id="common-silk-variant-status" role="status"></p>
    <button id="common-silk-correction-draft" type="button">補正途中JSON保存</button>
   <button id="common-silk-correction-complete" type="button">補正入力済みJSON保存（未検証）</button>
@@ -333,13 +334,16 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       $("correction-status").textContent="補正入力JSON保存。独立再検証が必要です。発注不可。";
     }catch(e){$("correction-status").textContent="保存不可: "+e.message;}
   }
-  $("variant-save").onclick=()=>{
-    try{
+  function readVariant(){
       plotButtons();
       if($("correction-template").disabled||!correctionTemplate||renderedCorrection!==correctionTemplate)
         throw Error("現在の設計の部品表付き参考ZIPを取得してください");
       const excluded=Array.from($("correction-rows").querySelectorAll("[data-variant-dnp]:checked"),el=>el.closest("[data-correction-ref]").dataset.correctionRef);
-      const next=collectCommonVariant(correctionTemplate.value,excluded);
+      return collectCommonVariant(correctionTemplate.value,excluded);
+  }
+  $("variant-save").onclick=()=>{
+    try{
+      const next=readVariant();
       download("DO_NOT_ORDER-common-artwork-variant.json",JSON.stringify(next,null,2));
       $("variant-status").textContent="DNP選択JSON保存済み。独立CLI再検証が必要です。発注不可。";
     }catch(e){$("variant-status").textContent="保存不可: "+e.message;}
@@ -818,28 +822,28 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     finally{clearTimeout(timer);if(plotController===controller){plotController=null;plotButtons();}}
   };
 
-  async function getCorrectedTables(){
+  async function getCorrectedTables(variant=false){
     if(plotController)return;
-    let input;
-    try{input=readCorrection(true);}catch(e){$("correction-status").textContent="取得不可: "+e.message;return;}
+    const status=s=>{$(variant?"variant-status":"correction-status").textContent=s;};
+    let input,selection;
+    try{input=readCorrection(true);if(variant)selection=readVariant();}catch(e){status("取得不可: "+e.message);return;}
     const saved=correctionTemplate,controller=new AbortController();
     plotController=controller;plotButtons();
     const current=()=>plotController===controller&&correctionTemplate===saved&&active===saved.active&&catalog()===saved.base&&epoch===saved.epoch;
-    const status=s=>{$("correction-status").textContent=s;};
     const timer=setTimeout(()=>controller.abort(),210000);
     const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
     try{
-      const source=new TextEncoder().encode(JSON.stringify({bundleSha256:saved.bundleSha256,corrections:input}));
+      const source=new TextEncoder().encode(JSON.stringify({bundleSha256:saved.bundleSha256,corrections:input,...(variant?{selection}:{})}));
       if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
       const requestHash=await sha(source);
       if(!current())return;
-      const endpoint=new URL("/api/common-artwork-correction",location.origin);
+      const endpoint=new URL(variant?"/api/common-artwork-variant":"/api/common-artwork-correction",location.origin);
       const opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
       status("実装補正サービスを確認中…");
       const info=await readServiceJson(await fetch(endpoint,opts),8192,current);
       if(!current())return;
-      if(info?.service!=="pcbwb-common-artwork-correction-v1"||info.orderReady!==false||info.assemblyVerified!==false||
-         info.requiresLatestPartsSnapshot!==true||info.snapshotTtlSeconds!==3600)throw Error("未対応の実装補正サービス");
+      if(info?.service!==(variant?"pcbwb-common-artwork-variant-v1":"pcbwb-common-artwork-correction-v1")||info.orderReady!==false||info.assemblyVerified!==false||
+         info.requiresLatestPartsSnapshot!==true||info.snapshotTtlSeconds!==3600||(variant&&info.pasteAdjusted!==false))throw Error("未対応の実装補正サービス");
       status("配置原点・Gerber外形を独立再検証中…");
       const response=await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:source});
       if(!current()){await response.body?.cancel();return;}
@@ -868,18 +872,19 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       if(size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||
          response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("補正ZIPのハッシュ照合に失敗しました");
       if(!current())return;
-      const {hostedCommonCorrectionSummary}=await import("./browser-independent-review-project.js");
-      const result=await hostedCommonCorrectionSummary(bytes,input,saved.snapshot);
+      const {hostedCommonCorrectionSummary,hostedCommonVariantSummary}=await import("./browser-independent-review-project.js");
+      const result=await (variant?hostedCommonVariantSummary(bytes,input,saved.snapshot,selection):hostedCommonCorrectionSummary(bytes,input,saved.snapshot));
       if(!current())return;
       if(controller.signal.aborted)throw Error("取得時間上限");
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=document.createElement("a");
-      a.href=url;a.download="PCBWB-COMMON-JLCPCB-TABLES-DO-NOT-ORDER.zip";
+      a.href=url;a.download=variant?"PCBWB-COMMON-JLCPCB-VARIANT-DO-NOT-ORDER.zip":"PCBWB-COMMON-JLCPCB-TABLES-DO-NOT-ORDER.zip";
       document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      status("補正再検証済み参考BOM/CPL ZIP取得 · 部品 "+result.count+" 件 · 発注不可");
+      status((variant?"DNP再検証済み参考BOM/CPL ZIP取得":"補正再検証済み参考BOM/CPL ZIP取得")+" · 部品 "+result.count+" 件 · 発注不可");
     }catch(e){if(current())status("取得不可: "+(controller.signal.aborted?"取得時間上限":e.message));}
     finally{clearTimeout(timer);if(plotController===controller){plotController=null;plotButtons();}}
   }
-  $("correction-review").onclick=getCorrectedTables;
+  $("correction-review").onclick=()=>getCorrectedTables(false);
+  $("variant-review").onclick=()=>getCorrectedTables(true);
   $("plots").onclick=()=>getPlots(false);
   $("parts").onclick=()=>getPlots(true);
   $("correction-template").onclick=()=>guard(()=>{
