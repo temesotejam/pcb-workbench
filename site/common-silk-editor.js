@@ -2,7 +2,7 @@
 // sends an artwork-bearing design to an exporter which would omit it.
 import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument,batchCommonZonedSilkEditorDocument} from "./common-silk-review.js";
 
-import {collectCommonCorrections,restoreCommonCorrections,collectCommonVariant} from "./assembly-evidence-model.js";
+import {collectCommonCorrections,restoreCommonCorrections,collectCommonVariant,restoreCommonVariant} from "./assembly-evidence-model.js";
 import {appendRouteWaypoint} from "./route-geometry.js";
 import {inspectCommonPreviewClearance,formatSideClearance,inspectCommonViaHoles,formatViaHoles} from "./copper-clearance.js";
 
@@ -134,6 +134,8 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <label>保存した補正JSONを読込（現在の製造参考ZIPと完全一致する場合のみ・入力欄を置換）<input type="file" id="common-silk-correction-load" accept=".json,application/json"></label>
   <p>DNP（未実装）選択はBOM/CPLの参考バリエーション用です。PCB・ペーストは変更せず、通常の補正再検証ZIPには反映しません。</p>
    <button id="common-silk-variant-save" type="button">DNP選択JSON保存（CLI用・発注不可）</button>
+   <label>同じ設計・PCBの場合のみ、新しい製造マニフェストへDNP選択だけ引継ぐ<input type="checkbox" id="common-silk-variant-rebind"></label>
+   <label>保存したDNP選択JSONを読込（現在の選択を置換）<input type="file" id="common-silk-variant-load" accept=".json,application/json"></label>
    <button id="common-silk-variant-review" type="button">DNP版参考BOM/CPL ZIP取得（発注不可）</button>
    <p id="common-silk-variant-status" role="status"></p>
    <button id="common-silk-correction-draft" type="button">補正途中JSON保存</button>
@@ -286,12 +288,13 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   const plotStatus=s=>{$("plots-status").textContent=s;};
   const correctionFields=[["offsetXmm","ΔX mm"],["offsetYmm","ΔY mm"],["angleOffsetDeg","Δθ °"],
     ["datumSource","実装中心の根拠"],["orientationSource","角度の根拠"]];
-  let renderedCorrection=null,correctionLoadToken=0;
+  let renderedCorrection=null,correctionLoadToken=0,variantLoadToken=0;
   function syncCorrectionEditor(current){
     const editor=$("correction-editor"), rows=$("correction-rows");
-    if(!current){correctionLoadToken++;$("correction-load").value="";editor.hidden=true;editor.disabled=true;rows.replaceChildren();renderedCorrection=null;
+    if(!current){correctionLoadToken++;variantLoadToken++;$("variant-load").value="";$("variant-rebind").checked=false;$("correction-load").value="";editor.hidden=true;editor.disabled=true;rows.replaceChildren();renderedCorrection=null;
       $("correction-status").textContent="";$("variant-status").textContent="";return;}
     if(renderedCorrection===correctionTemplate)return;
+    variantLoadToken++;$("variant-load").value="";$("variant-rebind").checked=false;
     rows.replaceChildren();editor.hidden=false;editor.disabled=false;
     for(const p of correctionTemplate.value.placements){
       const group=document.createElement("fieldset"),legend=document.createElement("legend");
@@ -345,11 +348,43 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     try{
       const next=readVariant();
       download("DO_NOT_ORDER-common-artwork-variant.json",JSON.stringify(next,null,2));
-      $("variant-status").textContent="DNP選択JSON保存済み。独立CLI再検証が必要です。発注不可。";
+      $("variant-status").textContent="DNP選択JSON保存済み。独立再検証が必要です。発注不可。";
     }catch(e){$("variant-status").textContent="保存不可: "+e.message;}
+  };
+  $("variant-rebind").addEventListener("input",()=>{
+    variantLoadToken++;
+    if($("variant-status").textContent==="DNP選択JSON読込中…")
+      $("variant-status").textContent="引継ぎ条件が変更されたため読込を取り消しました。";
+  });
+  $("variant-load").onchange=async event=>{
+    const file=event.target.files?.[0];
+    event.target.value="";
+    if(!file)return;
+    plotButtons();
+    const saved=correctionTemplate,token=++variantLoadToken,allow=$("variant-rebind").checked;
+    const boxes=()=>Array.from($("correction-rows").querySelectorAll("[data-variant-dnp]"));
+    const initial=JSON.stringify(boxes().map(el=>el.checked));
+    const current=()=>token===variantLoadToken&&saved&&saved===correctionTemplate&&
+      saved===renderedCorrection&&saved.active===active&&saved.base===catalog()&&saved.epoch===epoch&&!plotController&&
+      allow===$("variant-rebind").checked&&initial===JSON.stringify(boxes().map(el=>el.checked));
+    try{
+      if(!current())return;
+      if(file.size<1||file.size>2000000)throw Error("DNP選択JSONは2 MB以下にしてください");
+      $("variant-status").textContent="DNP選択JSON読込中…";
+      const raw=await file.text();
+      if(!current())return;
+      const {selection,rebound}=restoreCommonVariant(saved.value,JSON.parse(raw),allow);
+      const excluded=new Set(selection.excludedRefs);
+      const assignments=boxes().map(el=>[el,excluded.has(el.closest("[data-correction-ref]").dataset.correctionRef)]);
+      if(!current())return;
+      for(const [el,checked] of assignments)el.checked=checked;
+      $("variant-rebind").checked=false;
+      $("variant-status").textContent="DNP選択JSON読込済み"+(rebound?"（新しいマニフェストへ選択のみ引継ぎ）":"")+" · 独立再検証が必要です。発注不可。";
+    }catch(e){if(current())$("variant-status").textContent="読込不可: "+e.message;}
   };
   $("correction-rows").addEventListener("input",event=>{
     if(event.target.matches("[data-variant-dnp]")){
+      variantLoadToken++;
       $("variant-status").textContent="DNP選択変更。JSONを再保存してください。";return;
     }
     correctionLoadToken++;
@@ -393,7 +428,8 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     $("correction-template").disabled=!!plotController||!valid;
     syncCorrectionEditor(valid);
     $("correction-editor").disabled=!!plotController||!valid;
-    if(plotController)correctionLoadToken++;
+    if(plotController){correctionLoadToken++;variantLoadToken++;
+      if($("variant-status").textContent==="DNP選択JSON読込中…")$("variant-status").textContent="製造処理を開始したため読込を取り消しました。";}
   }
   function invalidatePlots(message="製造参考ZIP未取得"){
     const controller=plotController;plotController=null;correctionTemplate=null;controller?.abort();
