@@ -1324,7 +1324,7 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         const partsHost=JSON.parse(execFileSync("python3",["-c",`
 import base64, hashlib, io, json, pathlib, sys, threading, urllib.request, urllib.error, zipfile
 from http.server import HTTPServer
-from scripts.manufacturing_server import make_handler, COMMON_ARTWORK_PARTS_API, COMMON_ARTWORK_CORRECTION_API
+from scripts.manufacturing_server import make_handler, COMMON_ARTWORK_PARTS_API, COMMON_ARTWORK_CORRECTION_API, COMMON_ARTWORK_VARIANT_API
 doc = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
 source = json.dumps({"document":doc,"localEvidence":True}).encode()
 password = "x"*32
@@ -1411,9 +1411,50 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",pathlib.Path(".")))
                 assert review_report["freshGerberOutlineAudit"] is True and review_report["orderReady"] is False
                 cpl = list(csv.DictReader(io.StringIO(z.read("REVIEW_ONLY-JLCPCB-CPL.csv").decode())))
                 assert len(cpl) == len(expected["placements"])
+            variant_url = origin+COMMON_ARTWORK_VARIANT_API
+            rejected(urllib.request.Request(variant_url),401)
+            with urllib.request.urlopen(urllib.request.Request(variant_url,headers=headers),timeout=10) as reply:
+                cap = json.load(reply)
+                assert cap["service"] == "pcbwb-common-artwork-variant-v1"
+                assert cap["requiresLatestPartsSnapshot"] is True and cap["pasteAdjusted"] is False
+            with urllib.request.urlopen(urllib.request.Request(variant_url,headers=headers,method="HEAD"),timeout=10) as reply:
+                assert reply.status == 200 and reply.read() == b""
+            omitted = expected["placements"][0]["ref"]
+            selection = {"format":"pcbwb-common-artwork-assembly-variant-input","version":1,
+                         **{k:evidence[k] for k in ("revisionSha256","boardSha256","reviewManifestSha256")},
+                         "excludedRefs":[omitted]}
+            variant_request = {**request,"selection":selection}
+            variant_payload = json.dumps(variant_request).encode()
+            rejected(urllib.request.Request(variant_url,variant_payload,{**headers,"Origin":"https://wrong.invalid"}),403)
+            rejected(urllib.request.Request(variant_url,variant_payload,{"Origin":origin,"Content-Type":"application/json"}),401)
+            rejected(urllib.request.Request(variant_url,payload,headers),422)
+            rejected(urllib.request.Request(correction_url,variant_payload,headers),422)
+            rejected(urllib.request.Request(variant_url,json.dumps({**variant_request,"bundleSha256":"0"*64}).encode(),headers),422)
+            rejected(urllib.request.Request(variant_url,json.dumps({**variant_request,"selection":{**selection,"boardSha256":"0"*64}}).encode(),headers),422)
+            with urllib.request.urlopen(urllib.request.Request(variant_url,variant_payload,headers),timeout=200) as reply:
+                assert reply.headers.get_content_type() == "application/zip"
+                assert "VARIANT-DO-NOT-ORDER" in reply.headers["Content-Disposition"]
+                assert reply.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(variant_payload).hexdigest()
+                variant_data = reply.read()
+                assert reply.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(variant_data).hexdigest()
+            with zipfile.ZipFile(io.BytesIO(variant_data)) as z, zipfile.ZipFile(expected_zip) as local:
+                vm = json.loads(z.read("review-manifest.json"))
+                assert vm["format"] == "pcbwb-common-jlcpcb-variant-review"
+                assert vm["excludedRefs"] == [omitted]
+                assert vm["sourceCount"] == len(expected["placements"]) and vm["count"] == vm["sourceCount"]-1
+                assert all(vm[k] is False for k in ("orderReady","assemblyVerified","pasteAdjusted","physicalDesignChanged"))
+                assert set(z.namelist()) == set(vm["files"]) | {"review-manifest.json"}
+                assert all(hashlib.sha256(z.read(n)).hexdigest() == rec["sha256"] and len(z.read(n)) == rec["bytes"] for n,rec in vm["files"].items())
+                assert json.loads(z.read("assembly-variant.json")) == selection
+                assert z.read("correction-review.json") == local.read("correction-review.json")
+                for table in ("REVIEW_ONLY-JLCPCB-BOM.csv","REVIEW_ONLY-JLCPCB-CPL.csv"):
+                    parse = lambda src: list(csv.DictReader(io.StringIO(src.read(table).decode())))
+                    assert parse(z) == [row for row in parse(local) if row["Designator"] != omitted]
+                    assert vm["fullTableSha256"][table] == hashlib.sha256(local.read(table)).hexdigest()
             # A new parts attempt invalidates the previous slot even on rejection.
             rejected(urllib.request.Request(url,b"{}",headers),422)
             rejected(urllib.request.Request(correction_url,payload,headers),422)
+            rejected(urllib.request.Request(variant_url,variant_payload,headers),422)
             assert path.read_bytes() == data
         print(json.dumps(m))
     finally:
