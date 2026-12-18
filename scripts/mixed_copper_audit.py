@@ -85,7 +85,15 @@ def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=fr
         if p["rotation"] not in (0, 90, 180, 270) or type(p["rotation"]) not in (int, float):
             raise ValueError("Unsupported pad rotation")
         if p["shape"] == "circle" and set(p) in (base | {"radius"}, base | {"radius", "drill"}):
-            size = positive(p["radius"]) * 2
+            # A serialized circular SMD diameter can be an odd integer nm.
+            # Its radius then lies on the half-nm grid; only the diameter
+            # enters the Gerber aperture. Keep legacy and plated checks strict.
+            if allow_bottom_smd and "drill" not in p:
+                if type(p["radius"]) not in (int, float):
+                    raise ValueError("Invalid model copper size")
+                size = positive(p["radius"] * 2)
+            else:
+                size = positive(p["radius"]) * 2
             if "drill" in p:
                 if p["layer"] != "top" or positive(p["drill"]) >= size:
                     raise ValueError("Invalid plated pad")

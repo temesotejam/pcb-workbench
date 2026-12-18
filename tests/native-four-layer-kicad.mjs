@@ -11,12 +11,37 @@ import {upgradeFourLayerProject,editFourLayerProject} from "../site/native-four-
 import {serializeSideAwareReferenceBoard,serializeReferenceBoard,referenceReviewRules} from "../site/reference-review-board.js";
 import {inspectDetachedZonePreview} from "../site/detached-zone-preview.js";
 import {detachedAssemblyReviewTables} from "../site/assembly-review.js";
+import {detachedGerberPreview} from "../scripts/detached-model-review.mjs";
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const catalog=read("dist/catalog.json"),fp="dist/footprint-preview.json";
 const fixture=read("projects/native-resistors-vias/native.json");
 const dir=mkdtempSync(join(tmpdir(),"pcbwb-native-four-layer-"));
 const physical=new Set(["shorting_items","clearance","copper_edge_clearance","track_width","tracks_crossing","hole_clearance"]);
 try{
+  // Fractional importer precision is not a Gerber tolerance. Quantize the
+  // separate anchor/local inputs and diameter, keeping exact aperture parity.
+  const precisionParts={C1:{pads:[
+    {pin:"1",x:.1234567,y:-.2345678,shape:"rect",width:1.2345678,height:.7654321,rotation:90},
+    {pin:"2",x:-.8,y:.3,shape:"circle",radius:.5000006,rotation:0}]}};
+  const precisionProject={components:[{ref:"R1",lcsc:"C1",pcb:{x:.3456789,y:-.4567894,side:"bottom",rotation:90}}],routes:[]};
+  const raw=JSON.stringify([precisionProject,precisionParts]);
+  const precision=detachedGerberPreview(precisionProject,precisionParts);
+  assert.deepEqual(precision.pads[0],{ref:"R1",pin:"1",x:.580247,y:-.580246,layer:"bottom",rotation:0,shape:"rect",width:1.234568,height:.765432});
+  assert.equal(precision.pads[1].radius,.5000005);
+  assert.equal(JSON.stringify([precisionProject,precisionParts]),raw);
+  execFileSync("python3",["-c",`import json,sys
+from decimal import Decimal
+from scripts.mixed_copper_audit import expected_geometry
+p=json.load(sys.stdin)
+_,pads,_,_=expected_geometry(p,common_mount_review=True,four_layer=True,allow_bottom_smd=True)
+assert sorted(size for (_,size) in pads["bottom"] if isinstance(size,Decimal))==[Decimal("1.000001")]
+assert len(pads["bottom"])==2
+bad=json.loads(json.dumps(p))
+bad["pads"][1]["radius"]=.5000006
+try: expected_geometry(bad,common_mount_review=True,four_layer=True,allow_bottom_smd=True)
+except ValueError: pass
+else: raise AssertionError("Accepted a sub-nanometre diameter")
+`],{input:JSON.stringify(precision),timeout:30000});
   // Detached side-aware geometry only: real registered RR and RC pads,
   // independent top-view coordinates, six plotted outer layers. No delivery gate.
   for(const [label,source] of [["rr-side",fixture],["rc-side",read("projects/native-rc-manual/native.json")]]){
@@ -548,11 +573,24 @@ print(json.dumps(result))
       assert.throws(()=>validateProject(p,catalog,true),/component side/);
       const model=board+"-model.json",modelReview=board+"-model-review";
       writeFileSync(model,JSON.stringify(p));
-      const modelArgs=["scripts/detached-model-review.mjs","dist/catalog.json",model,fp,modelReview];
+      const modelArgs=["scripts/detached-model-review.mjs","dist/catalog.json",model,fp,modelReview,"--audit-model-gerbers"];
       const provenance=JSON.parse(execFileSync("node",modelArgs,{encoding:"utf8",timeout:200000}));
       assert.deepEqual(read(join(modelReview,"model-provenance.json")),provenance);
       assert.equal(provenance.orderReady,false);
       assert.equal(provenance.sourceModelParityVerified,false);
+      assert.equal(provenance.modelGerberGeometryVerified,true);
+      const modelAuditFile=join(modelReview,"model-gerber-audit.json"),modelAudit=read(modelAuditFile);
+      assert.equal(provenance.modelGerberAuditSha256,createHash("sha256").update(readFileSync(modelAuditFile)).digest("hex"));
+      assert.equal(modelAudit.modelSha256,provenance.inputs["model.json"]);
+      assert.equal(modelAudit.footprintsSha256,provenance.inputs["footprints.json"]);
+      assert.equal(modelAudit.boardSha256,boardHash);
+      assert.equal(modelAudit.reviewManifestSha256,provenance.reviewManifestSha256);
+      assert.equal(modelAudit.audit.frontPasteGeometry.padFlashes,bothBottom?0:2);
+      assert.equal(modelAudit.audit.backPasteGeometry.padFlashes,bothBottom?4:2);
+      assert.equal(modelAudit.audit.layers["In1.Cu"].viaFlashes,viaCount);
+      assert.equal(modelAudit.audit.outlineGeometryVerified,true);
+      assert.equal(modelAudit.orderReady,false);
+      assert.equal(modelAudit.assemblyVerified,false);
       assert.deepEqual(read(join(modelReview,"model.json")),p);
       assert.equal(provenance.inputs["reference-4layer.kicad_pcb"],boardHash);
       assert.deepEqual(read(model),p);
