@@ -116,3 +116,20 @@ export function collectCommonCorrections(template,values,complete=false){
  }
  return validateTemplate(copy,complete,format);
 }
+
+
+/** Restore user-entered evidence only against the exact checked snapshot.
+ * Import is not qualification, and cannot rebind an older board or manifest. */
+export function restoreCommonCorrections(template,saved){
+ const format="pcbwb-common-artwork-assembly-correction-input";
+ const current=validateTemplate(template,false,format), imported=validateTemplate(saved,false,format);
+ if(["revisionSha256","boardSha256","reviewManifestSha256"].some(k=>current[k]!==imported[k])||
+    current.placements.length!==imported.placements.length)throw Error("現在の製造参考ZIPと補正JSONが一致しません");
+ const byRef=new Map(imported.placements.map(p=>[p.ref,p]));
+ const values=current.placements.map(p=>{
+  const row=byRef.get(p.ref);
+  if(!row||identity.some(k=>row[k]!==p[k]))throw Error("部品識別情報が一致しません: "+p.ref);
+  return Object.fromEntries(["ref",...correction].map(k=>[k,row[k]]));
+ });
+ return collectCommonCorrections(current,values);
+}
