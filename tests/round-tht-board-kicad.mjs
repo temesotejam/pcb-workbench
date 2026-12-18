@@ -1551,6 +1551,46 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",pathlib.Path(".")))
         assert.deepEqual(readFileSync(jlcZip),jlcBytes);
         console.log("Combined JLCPCB-header review BOM/CPL passed:",mixed?"mixed":"SMD only",suffix);
 
+        // DNP is an explicit assembly variant; physical design and complete corrected
+        // review remain untouched. Run against the same four real KiCad fixtures.
+        const dnpRef=framed.placements[0].ref;
+        const selection={format:"pcbwb-common-artwork-assembly-variant-input",version:1,
+          revisionSha256:framed.revisionSha256,boardSha256:framed.boardSha256,
+          reviewManifestSha256:framed.reviewManifestSha256,excludedRefs:[dnpRef]};
+        const selectionPath=join(dir,"combined-variant-"+suffix+".json"), variantZip=join(dir,"DO-NOT-ORDER-variant-"+suffix+".zip");
+        const runVariant=()=>JSON.parse(execFileSync("python3",["-m","scripts.common_artwork_variant",
+          assemblyZip,correctionPath,selectionPath,variantZip],
+          {cwd:fileURLToPath(new URL("../",import.meta.url)),encoding:"utf8",stdio:"pipe",timeout:120000}));
+        writeFileSync(selectionPath,JSON.stringify({...selection,boardSha256:"f".repeat(64)}));
+        assert.throws(runVariant,/Assembly variant snapshot mismatch/);
+        assert.equal(existsSync(variantZip),false);
+        writeFileSync(selectionPath,JSON.stringify(selection));
+        const vm=runVariant(), variantBytes=readFileSync(variantZip), vf=unzipSync(new Uint8Array(variantBytes));
+        assert.equal(vm.format,"pcbwb-common-jlcpcb-variant-review");
+        assert.equal(vm.sourceCount,ar.count);assert.equal(vm.count,ar.count-1);
+        assert.deepEqual(vm.excludedRefs,[dnpRef]);
+        for(const key of ["orderReady","assemblyVerified","physicalDesignChanged","pasteAdjusted"])assert.equal(vm[key],false);
+        assert.deepEqual(JSON.parse(new TextDecoder().decode(vf["review-manifest.json"])),vm);
+        assert.deepEqual(JSON.parse(new TextDecoder().decode(vf["assembly-variant.json"])),selection);
+        assert.deepEqual(JSON.parse(new TextDecoder().decode(vf["correction-review.json"])),framed);
+        for(const [name,record] of Object.entries(vm.files)){
+          assert.equal(record.bytes,vf[name].length);
+          assert.equal(record.sha256,createHash("sha256").update(vf[name]).digest("hex"));
+        }
+        for(const [name,sha] of Object.entries(vm.fullTableSha256))
+          assert.equal(sha,createHash("sha256").update(jf[name]).digest("hex"));
+        const [variantBom,variantCpl]=JSON.parse(execFileSync("python3",["-c",
+          "import csv,io,json,sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); print(json.dumps([list(csv.reader(io.StringIO(z.read(n).decode('utf-8')))) for n in ['REVIEW_ONLY-JLCPCB-BOM.csv','REVIEW_ONLY-JLCPCB-CPL.csv']]))",
+          variantZip],{encoding:"utf8",timeout:10000}));
+        assert.deepEqual(variantBom,bomTable.filter((row,i)=>i===0||row[1]!==dnpRef));
+        assert.deepEqual(variantCpl,cplTable.filter((row,i)=>i===0||row[0]!==dnpRef));
+        assert.throws(runVariant);
+        assert.deepEqual(readFileSync(variantZip),variantBytes);
+        assert.deepEqual(readFileSync(assemblyZip),beforeCorrection);
+        assert.deepEqual(readFileSync(jlcZip),jlcBytes);
+        console.log("Combined explicit DNP variant passed:",mixed?"mixed":"SMD only",suffix);
+
+
         // Translate every outline stroke by 1 mm in X and recompute all the
         // affected digests, including the evidence manifest binding.
         const shiftedFiles=unzipSync(new Uint8Array(beforeCorrection));
