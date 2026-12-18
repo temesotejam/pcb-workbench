@@ -3,7 +3,7 @@ import {zipSync,strToU8,unzipSync} from "fflate";
 import {independentReviewProjectInput,localLibraryTable} from "../site/independent-review-project.js";
 import {createIndependentFootprintCandidate} from "../site/independent-footprint.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
-import {validateTemplate} from "../site/assembly-evidence-model.js";
+import {validateTemplate,collectCommonVariant} from "../site/assembly-evidence-model.js";
 
 export async function browserIndependentReviewZip(base,doc,footprints,importer){
   const {board,references,covered,uncovered}=independentReviewProjectInput(base,doc,footprints,importer);
@@ -544,19 +544,31 @@ export function hostedCommonArtworkPartsSummary(bytes,source,{fourLayer=false}={
 
 /** Admit only the five-file corrected tables archive, bound to the previously
  * checked parts archive and exact complete evidence. No factory qualification. */
-export async function hostedCommonCorrectionSummary(bytes,input,snapshot){
+export function hostedCommonCorrectionSummary(bytes,input,snapshot){
+  return commonTableSummary(bytes,input,snapshot,null);
+}
+
+export async function hostedCommonVariantSummary(bytes,input,snapshot,selection){
+  const expected=collectCommonVariant(input,selection?.excludedRefs);
+  if(!selection||Object.keys(selection).length!==Object.keys(expected).length||
+     Object.keys(expected).some(k=>JSON.stringify(selection[k])!==JSON.stringify(expected[k])))
+    throw Error("DNP選択が補正入力と一致しません");
+  return commonTableSummary(bytes,input,snapshot,expected);
+}
+
+async function commonTableSummary(bytes,input,snapshot,selection){
   const reject=()=>{throw Error("補正済みBOM/CPLの内容照合に失敗しました")};
   input=validateTemplate(input,true,"pcbwb-common-artwork-assembly-correction-input");
   const max=32*1024*1024;
   const bom="REVIEW_ONLY-JLCPCB-BOM.csv",cpl="REVIEW_ONLY-JLCPCB-CPL.csv",reportName="correction-review.json",manifestName="review-manifest.json";
-  const names=[bom,cpl,reportName,manifestName,"DO_NOT_ORDER.txt"];
+  const names=[bom,cpl,reportName,manifestName,"DO_NOT_ORDER.txt",...(selection?["assembly-variant.json"]:[])];
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||!snapshot?.anchor||!Array.isArray(snapshot.bomRows)||!snapshot.outline)reject();
   const seen=new Map();let total=0;
   const files=unzipSync(bytes,{filter:e=>{
     if(!names.includes(e.name)||seen.has(e.name)||!Number.isSafeInteger(e.originalSize)||e.originalSize<1||e.originalSize>max)reject();
     seen.set(e.name,e.originalSize);total+=e.originalSize;if(total>max)reject();return true;
   }});
-  if(seen.size!==5||Object.keys(files).length!==5||names.some(n=>!seen.has(n)||files[n]?.length!==seen.get(n)))reject();
+  if(seen.size!==names.length||Object.keys(files).length!==names.length||names.some(n=>!seen.has(n)||files[n]?.length!==seen.get(n)))reject();
   const decoder=new TextDecoder("utf-8",{fatal:true}),read=n=>decoder.decode(files[n]),parse=n=>JSON.parse(read(n));
   const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
   const m=parse(manifestName),p=parse(reportName),a=snapshot.anchor,f=p?.anchorAudit;
@@ -566,8 +578,17 @@ export async function hostedCommonCorrectionSummary(bytes,input,snapshot){
   const count=input.placements.length;
   const isHash=s=>typeof s==="string"&&/^[0-9a-f]{64}$/.test(s);
   const exact=(o,k)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===k.length&&k.every(n=>Object.hasOwn(o,n));
-  if(m?.format!=="pcbwb-common-jlcpcb-table-review"||m.version!==1||m.scope!=="jlcpcb-headers-review-only"||
-     m.count!==count||m.coordinateUnits!=="mm"||m.rotationConvention!=="counterclockwise degrees, candidate only"||
+  const omitted=new Set(selection?.excludedRefs??[]), retained=count-omitted.size;
+  if(selection){
+    const actual=parse("assembly-variant.json");
+    if(!exact(actual,Object.keys(selection))||Object.keys(selection).some(k=>JSON.stringify(actual[k])!==JSON.stringify(selection[k]))||
+       m?.sourceCount!==count||JSON.stringify(m.excludedRefs)!==JSON.stringify(selection.excludedRefs)||
+       m.physicalDesignChanged!==false||m.pasteAdjusted!==false||
+       !exact(m.fullTableSha256,[bom,cpl])||!Object.values(m.fullTableSha256).every(isHash))reject();
+  }
+  if(m?.format!==(selection?"pcbwb-common-jlcpcb-variant-review":"pcbwb-common-jlcpcb-table-review")||m.version!==1||
+     m.scope!==(selection?"jlcpcb-headers-dnp-selection-review-only":"jlcpcb-headers-review-only")||
+     m.count!==retained||m.coordinateUnits!=="mm"||m.rotationConvention!=="counterclockwise degrees, candidate only"||
      [...flags,"factoryOriginVerified","stockVerified"].some(k=>m[k]!==false)||
      p?.format!=="pcbwb-common-artwork-assembly-correction-review"||p.version!==1||
      p.coordinateFrame!=="KiCad POS absolute X right Y up; archived Gerber outline matches model frame"||
@@ -597,24 +618,25 @@ export async function hostedCommonCorrectionSummary(bytes,input,snapshot){
   const b=new Map(),c=new Map();
   for(const row of parseReviewParts(read(bom),["Comment","Designator","Footprint","JLCPCB Part #"])){if(b.has(row[1]))reject();b.set(row[1],row);}
   for(const row of parseReviewParts(read(cpl),["Designator","Mid X","Mid Y","Layer","Rotation"])){if(c.has(row[0]))reject();c.set(row[0],row);}
-  if([source,b,c].some(map=>map.size!==count)||snapshot.bomRows.length!==count)reject();
+  if(source.size!==count||b.size!==retained||c.size!==retained||snapshot.bomRows.length!==count)reject();
   const coord=["modelXmm","modelYmm","modelRotationDeg","kiCadXmm","kiCadYmm","kiCadRotationDeg"];
   const near=(v,w)=>Number.isFinite(v)&&Math.abs(v-w)<=0.0000011;
   const angleNear=(v,w)=>Number.isFinite(v)&&v>=0&&v<360&&Math.abs(((v-w+180)%360+360)%360-180)<=0.0000011;
   const decimal=v=>/^-?\d+\.\d{6}$/.test(v)&&Number.isFinite(Number(v));
   for(const e of input.placements){
     const o=old.get(e.ref),n=fresh.get(e.ref),q=corrected.get(e.ref),r=source.get(e.ref),br=b.get(e.ref),cr=c.get(e.ref);
-    if(!o||!n||!q||!r||!br||!cr||e.side!=="Top"||[o,n,q].some(v=>v.side!==e.side)||
+    if(!o||!n||!q||!r||e.side!=="Top"||[o,n,q].some(v=>v.side!==e.side)||
        coord.some(k=>!Number.isFinite(o[k])||o[k]!==n[k])||![0,90,180,270].includes(o.modelRotationDeg)||
        q.lcsc!==e.lcsc||!exact(q.correction,Object.keys(e))||Object.keys(e).some(k=>q.correction[k]!==e[k])||
-       r[3]!==e.lcsc||r[4]!==e.manufacturerPart||r[6]!==e.package||
-       br[0]!==r[5]||br[2]!==e.package||br[3]!==e.lcsc||cr[3]!==e.side||
-       ![cr[1],cr[2],cr[4]].every(decimal))reject();
+       r[3]!==e.lcsc||r[4]!==e.manufacturerPart||r[6]!==e.package)reject();
     const x=e.offsetXmm,y=e.offsetYmm,[dx,dy]=[[x,y],[-y,x],[-x,-y],[y,-x]][o.modelRotationDeg/90];
     const angle=((o.modelRotationDeg+e.angleOffsetDeg)%360+360)%360;
     if(!near(q.candidateXmm,o.kiCadXmm+dx)||!near(q.candidateYmm,o.kiCadYmm+dy)||
-       !angleNear(q.candidateRotationDeg,angle)||!near(Number(cr[1]),q.candidateXmm)||!near(Number(cr[2]),q.candidateYmm)||
-       !angleNear(Number(cr[4]),q.candidateRotationDeg))reject();
+       !angleNear(q.candidateRotationDeg,angle))reject();
+    if(omitted.has(e.ref)){if(br||cr)reject();continue;}
+    if(!br||!cr||br[0]!==r[5]||br[2]!==e.package||br[3]!==e.lcsc||cr[3]!==e.side||
+       ![cr[1],cr[2],cr[4]].every(decimal)||!near(Number(cr[1]),q.candidateXmm)||
+       !near(Number(cr[2]),q.candidateYmm)||!angleNear(Number(cr[4]),q.candidateRotationDeg))reject();
   }
-  return {count,orderReady:false};
+  return {count:retained,orderReady:false};
 }
