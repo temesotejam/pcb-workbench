@@ -1294,6 +1294,18 @@ def run():
                     expect(control("variant-status")).to_contain_text("保存不可")
                     control("variant-named-refresh").click()
                     expect(control("variant-named-list").locator("option")).to_have_count(2)
+                    with page.expect_download() as archive_event:
+                        control("variant-archive-export").click()
+                    assert archive_event.value.suggested_filename == "DO_NOT_ORDER-common-named-dnp-archive.json"
+                    archive = json.loads(Path(archive_event.value.path()).read_text(encoding="utf8"))
+                    assert [entry["name"] for entry in archive["entries"]] == ["Fixture A", "Fixture B"]
+                    def load_archive(payload):
+                        control("variant-archive-import").set_input_files(
+                            {"name": "named-dnp.json", "mimeType": "application/json",
+                             "buffer": json.dumps(payload).encode("utf8")})
+                    load_archive(archive)
+                    expect(control("variant-status")).to_contain_text("一括読込不可")
+                    expect(control("variant-named-list").locator("option")).to_have_count(2)
                     control("variant-named-list").select_option("Fixture A")
                     control("variant-named-restore").click()
                     expect(dnp.first).to_be_checked()
@@ -1306,6 +1318,20 @@ def run():
                     control("variant-named-restore").click()
                     expect(dnp.first).not_to_be_checked()
                     expect(dnp.nth(1)).to_be_checked()
+                    control("variant-named-delete").click()
+                    expect(control("variant-named-list").locator("option")).to_have_count(0)
+                    expect(dnp.nth(1)).to_be_checked()
+                    load_archive(archive)
+                    expect(control("variant-status")).to_contain_text("一括追加済み")
+                    expect(control("variant-named-list").locator("option")).to_have_count(2)
+                    expect(dnp.nth(1)).to_be_checked()
+                    control("variant-named-list").select_option("Fixture A")
+                    control("variant-named-restore").click()
+                    expect(dnp.first).to_be_checked()
+                    expect(dnp.nth(1)).not_to_be_checked()
+                    control("variant-named-delete").click()
+                    control("variant-named-list").select_option("Fixture B")
+                    control("variant-named-restore").click()
                     control("variant-named-delete").click()
                     expect(control("variant-named-list").locator("option")).to_have_count(0)
                     expect(dnp.nth(1)).to_be_checked()
