@@ -1324,7 +1324,7 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         const partsHost=JSON.parse(execFileSync("python3",["-c",`
 import base64, hashlib, io, json, pathlib, sys, threading, urllib.request, urllib.error, zipfile
 from http.server import HTTPServer
-from scripts.manufacturing_server import make_handler, COMMON_ARTWORK_PARTS_API
+from scripts.manufacturing_server import make_handler, COMMON_ARTWORK_PARTS_API, COMMON_ARTWORK_CORRECTION_API
 doc = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
 source = json.dumps({"document":doc,"localEvidence":True}).encode()
 password = "x"*32
@@ -1370,11 +1370,56 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",pathlib.Path(".")))
             assert set(z.namelist()) == set(m["files"]) | {"review-manifest.json"}
             for name, record in m["files"].items():
                 assert hashlib.sha256(z.read(name)).hexdigest() == record["sha256"]
-            print(json.dumps(m))
+        correction_url = origin+COMMON_ARTWORK_CORRECTION_API
+        rejected(urllib.request.Request(correction_url),401)
+        with urllib.request.urlopen(urllib.request.Request(correction_url,headers=headers),timeout=10) as reply:
+            capability = json.load(reply)
+            assert capability["requiresLatestPartsSnapshot"] is True and capability["orderReady"] is False
+        with urllib.request.urlopen(urllib.request.Request(correction_url,headers=headers,method="HEAD"),timeout=10) as reply:
+            assert reply.status == 200 and reply.read() == b""
+        from scripts.common_artwork_assembly_candidate import review
+        import tempfile, csv
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp)/"source.zip"
+            path.write_bytes(data)
+            evidence = review(path)
+            for row in evidence["placements"]:
+                row.update(offsetXmm=.1,offsetYmm=-.2,angleOffsetDeg=15,
+                           datumSource="Synthetic test datum",orientationSource="Synthetic test rotation")
+            expected_zip = pathlib.Path(tmp)/"expected.zip"
+            expected = review(path,evidence,verify_origin=True,jlcpcb_review_zip=expected_zip)
+            request = {"bundleSha256":hashlib.sha256(data).hexdigest(),"corrections":evidence}
+            payload = json.dumps(request).encode()
+            rejected(urllib.request.Request(correction_url,payload,{**headers,"Origin":"https://wrong.invalid"}),403)
+            rejected(urllib.request.Request(correction_url,payload,{"Origin":origin,"Content-Type":"application/json"}),401)
+            rejected(urllib.request.Request(correction_url,json.dumps({**request,"bundleSha256":"0"*64}).encode(),headers),422)
+            rejected(urllib.request.Request(correction_url,json.dumps({**request,"archive":"client PCB"}).encode(),headers),422)
+            for key in ("boardSha256","revisionSha256","reviewManifestSha256"):
+                bad = {**evidence,key:"0"*64}
+                rejected(urllib.request.Request(correction_url,json.dumps({**request,"corrections":bad}).encode(),headers),422)
+            with urllib.request.urlopen(urllib.request.Request(correction_url,payload,headers),timeout=200) as reply:
+                assert reply.headers.get_content_type() == "application/zip"
+                assert "DO-NOT-ORDER" in reply.headers["Content-Disposition"]
+                assert reply.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(payload).hexdigest()
+                tables = reply.read()
+                assert reply.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(tables).hexdigest()
+            with zipfile.ZipFile(io.BytesIO(tables)) as z, zipfile.ZipFile(expected_zip) as local:
+                assert len(z.namelist()) == 5 and set(z.namelist()) == set(local.namelist())
+                assert all(z.read(n) == local.read(n) for n in z.namelist())
+                review_report = json.loads(z.read("correction-review.json"))
+                assert review_report["freshIndependentPosAudit"] is True
+                assert review_report["freshGerberOutlineAudit"] is True and review_report["orderReady"] is False
+                cpl = list(csv.DictReader(io.StringIO(z.read("REVIEW_ONLY-JLCPCB-CPL.csv").decode())))
+                assert len(cpl) == len(expected["placements"])
+            # A new parts attempt invalidates the previous slot even on rejection.
+            rejected(urllib.request.Request(url,b"{}",headers),422)
+            rejected(urllib.request.Request(correction_url,payload,headers),422)
+            assert path.read_bytes() == data
+        print(json.dumps(m))
     finally:
         server.shutdown()
         worker.join()
-`,file],{encoding:"utf8",timeout:260000,maxBuffer:5*1024*1024}));
+`,file],{encoding:"utf8",timeout:360000,maxBuffer:5*1024*1024}));
         assert.equal(partsHost.assemblyReview.count,ar.count);
         assert.equal(partsHost.assemblyReview.anchorParity,true);
         assert.equal(partsHost.assemblyReview.modelAngleParity,true);
