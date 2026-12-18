@@ -83,12 +83,12 @@ export function detachedModelReview(catalog,project,footprints,out,{auditModelGe
     if(preview){
       // Existing plot manifest positively identifies the nine audited layers.
       // Preserve original silk/drill/DRC checks, and recheck file hashes.
-      const layers=["F.Cu","In1.Cu","In2.Cu","B.Cu","Edge.Cuts","F.Mask","B.Mask","F.Paste","B.Paste"];
       const request={board:{width:project.board.width,height:project.board.height},preview};
       const audit=JSON.parse(execFileSync("python3",["-c",`import sys,json
 from pathlib import Path
 from scripts.mixed_copper_audit import audit_mixed_copper
 from scripts.probe_copper_plot import sha
+from scripts.drill_audit import audit_detached_model_via_drills
 root=Path(sys.argv[1])
 source=Path(sys.argv[2])
 manifest=json.loads((root/"manifest.json").read_text())
@@ -109,22 +109,35 @@ if sha(source)!=manifest["inputSha256"]["board"]:
 result=audit_mixed_copper(request["preview"],paths,board=request["board"],
     verify_paste=True,verify_mask=True,common_mount_review=True,
     four_layer=True,verify_back_paste=True,filled_board=source.read_text())
+# Compare the actual complete drill inventory against the same projected model,
+# not against via holes read back from the serialized PCB.
+drills=[p for p in (root/"plots").iterdir() if p.suffix.lower()==".drl"]
+declared={name for name in manifest["files"] if name.lower().endswith(".drl")}
+if {p.name for p in drills}!=declared:
+    raise ValueError("Detached model drill inventory mismatch")
+for path in drills:
+    if path.is_symlink() or not path.is_file() or sha(path)!=manifest["files"][path.name]:
+        raise ValueError("Detached model drill digest mismatch")
+result["modelDrillParity"]=audit_detached_model_via_drills(drills,request["preview"]["vias"])
 print(json.dumps(result))
 `,review,join(temp,"reference-4layer.kicad_pcb")],{input:JSON.stringify(request),encoding:"utf8",timeout:60000}));
       if(audit.orderReady!==false||audit.outlineGeometryVerified!==true||
          audit.frontPasteGeometry?.padFlashes!==preview.pads.filter(p=>p.layer==="top").length||
          audit.backPasteGeometry?.padFlashes!==preview.pads.filter(p=>p.layer==="bottom").length||
-         Object.keys(audit.layers??{}).length!==4)
+         Object.keys(audit.layers??{}).length!==4||
+         audit.modelDrillParity?.platedViaHoles!==preview.vias.length||
+         audit.modelDrillParity?.noDrillFileEmitted!==(preview.vias.length===0)||
+         audit.modelDrillParity?.orderReady!==false)
         throw Error("Incomplete detached model Gerber audit");
-      for(const layer of layers){
-        const item=report.layers[layer];
-        if(sha(readFileSync(join(review,"plots",item.file)))!==item.sha256)
+      for(const [name,digest] of Object.entries(report.files)){
+        if(name!==name.split("/").pop()||name.includes("\\")||
+           sha(readFileSync(join(review,"plots",name)))!==digest)
           throw Error("Detached model plot changed during audit");
       }
       const evidence={format:"pcbwb-detached-model-gerber-audit",version:1,
         modelSha256:sha(inputs["model.json"]),footprintsSha256:sha(inputs["footprints.json"]),
         boardSha256:sha(board),reviewManifestSha256:sha(readFileSync(join(review,"manifest.json"))),
-        modelGerberGeometryVerified:true,sourceModelParityVerified:false,assemblyVerified:false,orderReady:false,audit};
+        modelGerberGeometryVerified:true,modelDrillInventoryVerified:true,sourceModelParityVerified:false,assemblyVerified:false,orderReady:false,audit};
       const data=JSON.stringify(evidence,null,2)+"\n";
       writeFileSync(join(review,"model-gerber-audit.json"),data,{flag:"wx"});
       modelGerberAuditSha256=sha(data);
@@ -134,7 +147,7 @@ print(json.dumps(result))
       scope:"validated native model and registered footprint snapshot; serialized geometry review only",
       inputs:Object.fromEntries(Object.entries(inputs).map(([name,data])=>[name,sha(data)])),
       reviewManifestSha256:sha(readFileSync(join(review,"manifest.json"))),
-      ...(modelGerberAuditSha256?{modelGerberGeometryVerified:true,modelGerberAuditSha256}:{}),
+      ...(modelGerberAuditSha256?{modelGerberGeometryVerified:true,modelDrillInventoryVerified:true,modelGerberAuditSha256}:{}),
       sourceModelParityVerified:false,assemblyVerified:false,orderReady:false};
     writeFileSync(join(review,"model-provenance.json"),JSON.stringify(provenance,null,2)+"\n",{flag:"wx"});
     if(!absent(out))throw Error("Refusing existing detached model output");
