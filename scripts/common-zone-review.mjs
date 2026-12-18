@@ -124,7 +124,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
     // net names. Layer restriction was already checked by commonZoneInput.
     const pythonEnv={...process.env,PYTHONPATH:root,QT_QPA_PLATFORM:"offscreen"};
     const zones=JSON.stringify(document.project.zones);
-    run("python3",["-c","import sys,json; from pathlib import Path; from scripts.zone_fill import inject_zones; Path('reference.kicad_pcb').write_text(inject_zones(Path('bare.kicad_pcb').read_text(),json.load(sys.stdin),native_four_layer=True),encoding='utf8')"],{input:zones,env:pythonEnv});
+    run("python3",["-c","import sys,json; from pathlib import Path; from scripts.zone_fill import inject_zones; Path('reference.kicad_pcb').write_text(inject_zones(Path('bare.kicad_pcb').read_text(),json.load(sys.stdin),native_four_layer=True,deterministic_ids=True),encoding='utf8')"],{input:zones,env:pythonEnv});
     run("kicad-cli",["pcb","drc","--severity-all","--format","json","--refill-zones","--save-board","-o","drc.json","reference.kicad_pcb"]);
     const bounded=p=>{const s=lstatSync(p);if(!s.isFile()||!s.size||s.size>32*1024*1024)throw Error("Invalid zone review file");return readFileSync(p);};
     bounded(boardPath);
