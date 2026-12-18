@@ -133,3 +133,17 @@ export function restoreCommonCorrections(template,saved){
  });
  return collectCommonCorrections(current,values);
 }
+
+/** Explicit DNP selection for the checked common artwork snapshot.
+ * This changes neither the board nor the correction evidence. */
+export function collectCommonVariant(template,excludedRefs){
+ const current=validateTemplate(template,false,"pcbwb-common-artwork-assembly-correction-input");
+ const refs=new Set(current.placements.map(p=>p.ref));
+ if(new Set([...refs].map(r=>r.toUpperCase())).size!==refs.size||
+    !Array.isArray(excludedRefs)||excludedRefs.length<1||excludedRefs.length>=refs.size||
+    !excludedRefs.every(r=>typeof r==="string"&&refs.has(r))||
+    new Set(excludedRefs).size!==excludedRefs.length)throw Error("実在する部品を重複なく選び、少なくとも1部品を実装してください");
+ return {format:"pcbwb-common-artwork-assembly-variant-input",version:1,
+  revisionSha256:current.revisionSha256,boardSha256:current.boardSha256,
+  reviewManifestSha256:current.reviewManifestSha256,excludedRefs:[...excludedRefs].sort()};
+}

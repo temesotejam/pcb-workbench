@@ -1260,6 +1260,27 @@ def run():
                         assert all(row[k] is None for k in (
                             "offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"))
                     expect(control("correction-editor")).to_be_visible()
+                    dnp = control("correction-rows").locator("[data-variant-dnp]")
+                    assert dnp.count() == len(template["placements"]) >= 2
+                    control("variant-save").click()
+                    expect(control("variant-status")).to_contain_text("保存不可")
+                    for checkbox in dnp.all():
+                        checkbox.check()
+                    control("variant-save").click()
+                    expect(control("variant-status")).to_contain_text("保存不可")
+                    for checkbox in dnp.all():
+                        checkbox.uncheck()
+                    dnp.first.check()
+                    with page.expect_download() as event:
+                        control("variant-save").click()
+                    assert event.value.suggested_filename == "DO_NOT_ORDER-common-artwork-variant.json"
+                    selection = json.loads(Path(event.value.path()).read_text(encoding="utf8"))
+                    assert selection == {
+                        "format": "pcbwb-common-artwork-assembly-variant-input", "version": 1,
+                        **{key: template[key] for key in ("revisionSha256","boardSha256","reviewManifestSha256")},
+                        "excludedRefs": [template["placements"][0]["ref"]]}
+                    expect(control("variant-status")).to_contain_text("保存済み")
+                    dnp.first.uncheck()
                     control("correction-complete").click()
                     expect(control("correction-status")).to_contain_text("保存不可")
                     control("correction-review").click()
