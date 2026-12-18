@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {validateTemplate,editTemplate,prefillTemplate,restoreCommonCorrections,collectCommonVariant,restoreCommonVariant} from "../site/assembly-evidence-model.js";
+import {validateTemplate,editTemplate,prefillTemplate,restoreCommonCorrections,collectCommonVariant,restoreCommonVariant,commonVariantStorageKey,readCommonNamedVariants,editCommonNamedVariants} from "../site/assembly-evidence-model.js";
 const row={"ref":"R1","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null};
 const doc={"format":"pcbwb-independent-assembly-correction-input","version":1,"revisionSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","boardSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","reviewManifestSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","placements":[{"ref":"R1","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null},{"ref":"R2","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null}]};
 const anchor={"format":"pcbwb-independent-review-anchor-audit","version":1,"scope":"model-anchor-and-angle-only-not-jlcpcb-cpl","revisionSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","boardSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","reviewManifestSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","footprintsSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","orderReady":false,"sourceAuthenticated":false,"drcRerun":false,"centroidVerified":false,"rotationVerified":false,"assemblyVerified":false,"anchorParity":true,"modelAngleParity":true,"reviewPartsPlacementParity":true};
@@ -96,4 +96,49 @@ test("common DNP restore: malformed shape, hashes, flags and stale references re
   {...saved,orderReady:true},{...saved,reviewManifestSha256:"bad"},
   ...[[],["R1","R2"],["R1","R1"],["R3"],["r1"],[1]].map(excludedRefs=>({...saved,excludedRefs}))])
   assert.throws(()=>restoreCommonVariant(template,invalid,true));
+});
+
+test("named DNP archive: save two independent choices, restore and delete without mutation",()=>{
+ const t=common(),before=JSON.stringify(t);
+ const first=editCommonNamedVariants(t,null,"A",["R1"]);
+ const both=editCommonNamedVariants(t,first,"B",["R2"]);
+ assert.deepEqual(readCommonNamedVariants(t,both).map(e=>[e.name,e.selection.excludedRefs]),[["A",["R1"]],["B",["R2"]]]);
+ assert.deepEqual(readCommonNamedVariants(t,first).map(e=>e.name),["A"]);
+ assert.deepEqual(readCommonNamedVariants(t,editCommonNamedVariants(t,both,"A",null)).map(e=>e.name),["B"]);
+ assert.equal(JSON.stringify(t),before);
+});
+test("named DNP archive: stable key across manifest only; explicit restore still required",()=>{
+ const t=common(),fresh={...t,reviewManifestSha256:"d".repeat(64)};
+ const raw=editCommonNamedVariants(t,null,"A",["R1"]);
+ assert.equal(commonVariantStorageKey(t),commonVariantStorageKey(fresh));
+ const saved=readCommonNamedVariants(fresh,raw)[0].selection;
+ assert.equal(saved.reviewManifestSha256,t.reviewManifestSha256);
+ assert.throws(()=>restoreCommonVariant(fresh,saved));
+ assert.equal(restoreCommonVariant(fresh,saved,true).selection.reviewManifestSha256,fresh.reviewManifestSha256);
+ for(const k of ["revisionSha256","boardSha256"]){
+  const changed={...t,[k]:"e".repeat(64)};
+  assert.ok(commonVariantStorageKey(changed)!==commonVariantStorageKey(t));
+  assert.throws(()=>readCommonNamedVariants(changed,raw));
+ }
+});
+test("named DNP archive: reject corrupt, duplicate and promoted entries without overwriting",()=>{
+ const t=common(),raw=editCommonNamedVariants(t,null,"A",["R1"]);
+ for(const name of [""," A","A ","a".repeat(81),"A\n","A"])
+  assert.throws(()=>editCommonNamedVariants(t,raw,name,["R2"]));
+ assert.throws(()=>editCommonNamedVariants(t,raw,"absent",null));
+ for(const value of ["{","null","x".repeat(500001)])assert.throws(()=>readCommonNamedVariants(t,value));
+ const d=JSON.parse(raw);
+ assert.throws(()=>readCommonNamedVariants(t,JSON.stringify({...d,entries:[...d.entries,...d.entries]})));
+ assert.throws(()=>readCommonNamedVariants(t,JSON.stringify({...d,orderReady:true})));
+ d.entries[0].selection.orderReady=true;
+ assert.throws(()=>readCommonNamedVariants(t,JSON.stringify(d)));
+ assert.deepEqual(readCommonNamedVariants(t,raw).map(e=>e.name),["A"]);
+});
+test("named DNP archive: bounded capacity and empty archive",()=>{
+ const t=common();let raw=null;
+ assert.deepEqual(readCommonNamedVariants(t,raw),[]);
+ for(let i=0;i<20;i++)raw=editCommonNamedVariants(t,raw,"variant "+i,["R1"]);
+ assert.equal(readCommonNamedVariants(t,raw).length,20);
+ assert.throws(()=>editCommonNamedVariants(t,raw,"overflow",["R2"]));
+ assert.throws(()=>editCommonNamedVariants(t,raw,"all",["R1","R2"]));
 });
