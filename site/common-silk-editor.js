@@ -2,6 +2,7 @@
 // sends an artwork-bearing design to an exporter which would omit it.
 import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument,batchCommonZonedSilkEditorDocument} from "./common-silk-review.js";
 
+import {collectCommonCorrections} from "./assembly-evidence-model.js";
 import {appendRouteWaypoint} from "./route-geometry.js";
 import {inspectCommonPreviewClearance,formatSideClearance,inspectCommonViaHoles,formatViaHoles} from "./copper-clearance.js";
 
@@ -126,6 +127,14 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <button id="common-silk-plots" type="button" disabled>統合製造参考ZIP取得（発注不可）</button>
   <button id="common-silk-parts" type="button" disabled>部品表・配置原点付き統合参考ZIP取得（発注不可）</button>
   <button id="common-silk-correction-template" type="button" disabled>実装補正入力JSON保存（未入力・発注不可）</button>
+  <fieldset id="common-silk-correction-editor" hidden disabled>
+  <legend>実装補正入力（参考・発注不可）</legend>
+  <p>部品の0°時のローカル座標で中心補正を入力（右・上が正）、角度は反時計回り。根拠がある場合のみ明示的に0を入力してください。保存後もCLIで独立再検証が必要です。</p>
+  <div id="common-silk-correction-rows"></div>
+  <button id="common-silk-correction-draft" type="button">補正途中JSON保存</button>
+  <button id="common-silk-correction-complete" type="button">補正入力済みJSON保存（未検証）</button>
+  <p id="common-silk-correction-status" role="status"></p>
+  </fieldset>
   <button id="common-silk-plots-cancel" type="button" disabled>取得取消</button>
   <p role="status" id="common-silk-plots-status">製造参考ZIP未取得</p>
   </fieldset>`;
@@ -269,12 +278,57 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     }
   }
   const plotStatus=s=>{$("plots-status").textContent=s;};
+  const correctionFields=[["offsetXmm","ΔX mm"],["offsetYmm","ΔY mm"],["angleOffsetDeg","Δθ °"],
+    ["datumSource","実装中心の根拠"],["orientationSource","角度の根拠"]];
+  let renderedCorrection=null;
+  function syncCorrectionEditor(current){
+    const editor=$("correction-editor"), rows=$("correction-rows");
+    if(!current){editor.hidden=true;editor.disabled=true;rows.replaceChildren();renderedCorrection=null;
+      $("correction-status").textContent="";return;}
+    if(renderedCorrection===correctionTemplate)return;
+    rows.replaceChildren();editor.hidden=false;editor.disabled=false;
+    for(const p of correctionTemplate.value.placements){
+      const group=document.createElement("fieldset"),legend=document.createElement("legend");
+      legend.textContent=[p.ref,p.lcsc,p.manufacturerPart,p.package,p.side].join(" · ");
+      group.append(legend);group.dataset.correctionRef=p.ref;
+      for(const [key,title] of correctionFields){
+        const label=document.createElement("label"),input=document.createElement("input");
+        label.textContent=title;input.dataset.correctionField=key;
+        if(key.endsWith("Source")){input.type="text";input.maxLength=500;}
+        else{const max=key==="angleOffsetDeg"?360:100;input.type="number";input.min=-max;input.max=max;input.step="any";}
+        input.value=p[key]??"";label.append(input);group.append(label);
+      }
+      rows.append(group);
+    }
+    renderedCorrection=correctionTemplate;
+    $("correction-status").textContent="すべて未入力です。";
+  }
+  function saveCorrection(complete){
+    try{
+      plotButtons();
+      if($("correction-template").disabled||!correctionTemplate||renderedCorrection!==correctionTemplate)
+        throw Error("現在の設計の部品表付き参考ZIPを取得してください");
+      const values=Array.from($("correction-rows").querySelectorAll("[data-correction-ref]"),group=>{
+        const row={ref:group.dataset.correctionRef};
+        for(const input of group.querySelectorAll("[data-correction-field]")){
+          if(!input.validity.valid)throw Error("入力範囲を確認してください: "+row.ref);
+          const key=input.dataset.correctionField;
+          row[key]=input.value.trim()===""?null:key.endsWith("Source")?input.value:input.valueAsNumber;
+        }
+        return row;
+      });
+      const next=collectCommonCorrections(correctionTemplate.value,values,complete);
+      download(complete?"DO_NOT_ORDER-common-artwork-corrections-filled.json":"DO_NOT_ORDER-common-artwork-corrections-draft.json",JSON.stringify(next,null,2));
+      $("correction-status").textContent="補正入力JSON保存。独立再検証が必要です。発注不可。";
+    }catch(e){$("correction-status").textContent="保存不可: "+e.message;}
+  }
   function plotButtons(){
     const p=active?.document.project;
     $("plots").disabled=!!plotController||!p?.zones?.length||!p?.silkscreen?.length;
     $("parts").disabled=$("plots").disabled;
     $("plots-cancel").disabled=!plotController;
     $("correction-template").disabled=!!plotController||!correctionTemplate||correctionTemplate.active!==active||correctionTemplate.base!==catalog()||correctionTemplate.epoch!==epoch;
+    syncCorrectionEditor(!$("correction-template").disabled);
   }
   function invalidatePlots(message="製造参考ZIP未取得"){
     const controller=plotController;plotController=null;correctionTemplate=null;controller?.abort();
@@ -708,6 +762,8 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     if($("correction-template").disabled||!correctionTemplate?.value)throw Error("現在の設計の部品表付き参考ZIPを取得してください");
     download("DO_NOT_ORDER-common-artwork-corrections.json",JSON.stringify(correctionTemplate.value,null,2));
   });
+  $("correction-draft").onclick=()=>saveCorrection(false);
+  $("correction-complete").onclick=()=>saveCorrection(true);
   $("save").onclick=()=>guard(()=>download("DO_NOT_ORDER-common-silk.json",JSON.stringify(active.document)));
   $("board").onclick=()=>guard(()=>{
     if(typeof active.report.board!=="string")throw Error("参考基板を生成できません");

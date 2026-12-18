@@ -9,8 +9,8 @@ function validIdentity(v,allowBottom=false){return typeof v.lcsc==="string"&&/^C
 
 function validValue(k,v,partial){if(v===null)return partial;if(k==="datumSource"||k==="orientationSource")return description(v);return typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=(k==="angleOffsetDeg"?360:100)}
 
-function validateTemplate(doc,complete=false){
- if(!exact(doc,top)||doc.format!=="pcbwb-independent-assembly-correction-input"||doc.version!==1||!["revisionSha256","boardSha256","reviewManifestSha256"].every(k=>hash(doc[k]))||!Array.isArray(doc.placements)||doc.placements.length<1||doc.placements.length>100)throw Error("独立実装補正テンプレートの形式が不正です");
+function validateTemplate(doc,complete=false,format="pcbwb-independent-assembly-correction-input"){
+ if(!exact(doc,top)||doc.format!==format||doc.version!==1||!["revisionSha256","boardSha256","reviewManifestSha256"].every(k=>hash(doc[k]))||!Array.isArray(doc.placements)||doc.placements.length<1||doc.placements.length>100)throw Error("独立実装補正テンプレートの形式が不正です");
  const seen=new Set();
  for(const row of doc.placements){
   if(!exact(row,["ref",...identity,...correction])||typeof row.ref!=="string"||!/^[A-Za-z]+[0-9]+$/.test(row.ref)||row.ref.length>128||seen.has(row.ref)||!validIdentity(row)||!correction.every(k=>validValue(k,row[k],!complete)))throw Error("部品識別情報または補正値が不正・未入力です: "+String(row?.ref??"?"));
@@ -96,3 +96,23 @@ function validateHostedCorrection(report,doc,anchor,requestSha){
  return report;
 }
 export {validateHostedCorrection};
+
+/** Common artwork inputs are deliberately distinct from independent workspace inputs.
+ * Copy immutable identities and digest bindings from the checked snapshot only. */
+export function collectCommonCorrections(template,values,complete=false){
+ const format="pcbwb-common-artwork-assembly-correction-input";
+ const copy=validateTemplate(template,false,format);
+ if(!Array.isArray(values)||values.length!==copy.placements.length)throw Error("全部品の補正入力が必要です");
+ const rows=new Map();
+ for(const row of values){
+  if(!exact(row,["ref",...correction])||typeof row.ref!=="string"||rows.has(row.ref)||
+     !correction.every(k=>validValue(k,row[k],!complete)))throw Error("補正入力が不正・未入力です");
+  rows.set(row.ref,row);
+ }
+ for(const p of copy.placements){
+  const row=rows.get(p.ref);
+  if(!row)throw Error("部品番号が一致しません");
+  for(const k of correction)p[k]=row[k];
+ }
+ return validateTemplate(copy,complete,format);
+}

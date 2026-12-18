@@ -72,3 +72,32 @@ test("silkscreen source rejects a legacy plot bundle",()=>fixture(true,({root,ex
   expected.hasSilkscreen=true;
   assert.throws(()=>verifyPlotIntegrity(root,expected),/silkscreen/);
 }));
+
+import {collectCommonCorrections,validateTemplate} from "../site/assembly-evidence-model.js";
+const commonRow={ref:"R1",lcsc:"C123",manufacturerPart:"SYNTHETIC",package:"TEST",side:"Top",offsetXmm:null,offsetYmm:null,angleOffsetDeg:null,datumSource:null,orientationSource:null};
+const commonTemplate={format:"pcbwb-common-artwork-assembly-correction-input",version:1,revisionSha256:"a".repeat(64),boardSha256:"b".repeat(64),reviewManifestSha256:"c".repeat(64),placements:[commonRow,{...commonRow,ref:"C1"}]};
+const edits=commonTemplate.placements.map(({ref})=>({ref,offsetXmm:0,offsetYmm:-.25,angleOffsetDeg:90,datumSource:"Synthetic datum",orientationSource:"Synthetic orientation"}));
+test("common correction copies immutable snapshot and preserves explicit zero",()=>{
+ const result=collectCommonCorrections(commonTemplate,edits,true);
+ assert.equal(result.placements[0].offsetXmm,0);
+ assert.equal(result.placements[1].offsetYmm,-.25);
+ assert.equal(result.placements[0].lcsc,commonRow.lcsc);
+ assert.equal(result.reviewManifestSha256,commonTemplate.reviewManifestSha256);
+ assert.equal(commonTemplate.placements[0].offsetXmm,null);
+});
+test("common correction partial accepts blanks; complete rejects them",()=>{
+ const partial=edits.map(e=>({...e,datumSource:null}));
+ assert.equal(collectCommonCorrections(commonTemplate,partial).placements[0].datumSource,null);
+ assert.throws(()=>collectCommonCorrections(commonTemplate,partial,true));
+});
+for(const [name,change] of [
+ ["duplicate ref",e=>[e[0],e[0]]],["missing ref",e=>[e[0]]],["unknown ref",e=>[{...e[0],ref:"Q9"},e[1]]],
+ ["identity injection",e=>[{...e[0],lcsc:"C456"},e[1]]],["string number",e=>[{...e[0],offsetXmm:"0"},e[1]]],
+ ["infinite number",e=>[{...e[0],offsetYmm:Infinity},e[1]]],["angle limit",e=>[{...e[0],angleOffsetDeg:361},e[1]]],
+ ["empty evidence",e=>[{...e[0],orientationSource:" "},e[1]]],["oversize evidence",e=>[{...e[0],datumSource:"x".repeat(501)},e[1]]]
+])test("common correction rejects "+name,()=>assert.throws(()=>collectCommonCorrections(commonTemplate,change(edits),true)));
+test("common correction scope cannot cross into ordinary independent input",()=>{
+ assert.throws(()=>validateTemplate(commonTemplate));
+ assert.throws(()=>collectCommonCorrections({...commonTemplate,format:"pcbwb-independent-assembly-correction-input"},edits,true));
+ assert.throws(()=>collectCommonCorrections({...commonTemplate,orderReady:true},edits,true));
+});
