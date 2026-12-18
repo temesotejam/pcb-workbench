@@ -1392,7 +1392,10 @@ def run():
                     expect(control("correction-status")).to_contain_text("補正再検証済み参考BOM/CPL ZIP取得")
                     control("variant-review").click()
                     expect(control("variant-status")).to_contain_text("取得不可")
-                    dnp.first.check()
+                    control("variant-rebind").check()
+                    restore_variant(stale)
+                    expect(control("variant-status")).to_contain_text("選択のみ引継ぎ")
+                    expect(dnp.first).to_be_checked()
                     with page.expect_download(timeout=240000) as event:
                         control("variant-review").click()
                     variant = event.value
