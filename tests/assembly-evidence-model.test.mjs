@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {validateTemplate,editTemplate,prefillTemplate,restoreCommonCorrections,collectCommonVariant,restoreCommonVariant,commonVariantStorageKey,readCommonNamedVariants,editCommonNamedVariants,exportCommonNamedVariants,mergeCommonNamedVariants} from "../site/assembly-evidence-model.js";
+import {validateTemplate,editTemplate,prefillTemplate,restoreCommonCorrections,collectCommonVariant,restoreCommonVariant,commonVariantStorageKey,readCommonNamedVariants,editCommonNamedVariants,exportCommonNamedVariants,mergeCommonNamedVariants,createCommonVariantProject,readCommonVariantProject,mergeCommonVariantProject} from "../site/assembly-evidence-model.js";
 const row={"ref":"R1","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null};
 const doc={"format":"pcbwb-independent-assembly-correction-input","version":1,"revisionSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","boardSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","reviewManifestSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","placements":[{"ref":"R1","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null},{"ref":"R2","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null}]};
 const anchor={"format":"pcbwb-independent-review-anchor-audit","version":1,"scope":"model-anchor-and-angle-only-not-jlcpcb-cpl","revisionSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","boardSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","reviewManifestSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","footprintsSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","orderReady":false,"sourceAuthenticated":false,"drcRerun":false,"centroidVerified":false,"rotationVerified":false,"assemblyVerified":false,"anchorParity":true,"modelAngleParity":true,"reviewPartsPlacementParity":true};
@@ -178,4 +178,45 @@ test("portable named DNP archive: empty, malformed and aggregate limit rejected"
  for(let i=0;i<20;i++)local=editCommonNamedVariants(t,local,"local "+i,["R1"]);
  assert.throws(()=>mergeCommonNamedVariants(t,local,raw));
  assert.equal(readCommonNamedVariants(t,local).length,20);
+});
+
+const projectFixture=(schemaVersion=3)=>({project:{schemaVersion,components:[{ref:"R1"},{ref:"R2"}],board:{width:30,height:20}}});
+test("portable project: two and four layer round trips keep exact design and source manifest",()=>{
+ for(const schemaVersion of [3,4]){
+  const d=projectFixture(schemaVersion),t=common(),fresh={...t,reviewManifestSha256:"d".repeat(64)};
+  const raw=editCommonNamedVariants(t,null,"A",["R1"]);
+  const envelope=createCommonVariantProject(d,t,raw),p=readCommonVariantProject(envelope);
+  assert.deepEqual(p.document,d);
+  assert.equal(p.documentJson,JSON.stringify(d));
+  assert.equal(p.archiveJson,raw);
+  const merged=mergeCommonVariantProject(d,fresh,editCommonNamedVariants(fresh,null,"B",["R2"]),envelope);
+  const entries=readCommonNamedVariants(fresh,merged);
+  assert.deepEqual(entries.map(e=>e.name),["B","A"]);
+  assert.equal(entries[1].selection.reviewManifestSha256,t.reviewManifestSha256);
+  assert.throws(()=>restoreCommonVariant(fresh,entries[1].selection));
+  assert.equal(restoreCommonVariant(fresh,entries[1].selection,true).rebound,true);
+ }
+});
+test("portable project: reject changed design, revision, PCB and duplicate names",()=>{
+ const d=projectFixture(),t=common(),raw=editCommonNamedVariants(t,null,"A",["R1"]);
+ const envelope=createCommonVariantProject(d,t,raw);
+ assert.throws(()=>mergeCommonVariantProject({...d,project:{...d.project,board:{width:31,height:20}}},t,null,envelope));
+ for(const key of ["revisionSha256","boardSha256"])
+  assert.throws(()=>mergeCommonVariantProject(d,{...t,[key]:"f".repeat(64)},null,envelope));
+ assert.throws(()=>mergeCommonVariantProject(d,t,raw,envelope));
+ assert.deepEqual(readCommonNamedVariants(t,raw).map(e=>e.name),["A"]);
+});
+test("portable project: malformed archives and foreign refs rejected before opening",()=>{
+ const d=projectFixture(),t=common(),raw=editCommonNamedVariants(t,null,"A",["R1"]);
+ const envelope=JSON.parse(createCommonVariantProject(d,t,raw));
+ for(const bad of [{...envelope,orderReady:true},{...envelope,version:2},
+  {...envelope,revisionSha256:"e".repeat(64)},{...envelope,documentJson:"{}"},
+  {...envelope,documentJson:JSON.stringify({project:{schemaVersion:3,components:[{ref:"R2"},{ref:"R3"}]}})},
+  {...envelope,archiveJson:"{}"},{...envelope,archiveJson:JSON.stringify({...JSON.parse(raw),entries:[]})}]){
+  assert.throws(()=>readCommonVariantProject(JSON.stringify(bad)));
+ }
+ const archive=JSON.parse(raw);archive.entries[0].selection.orderReady=true;
+ assert.throws(()=>readCommonVariantProject(JSON.stringify({...envelope,archiveJson:JSON.stringify(archive)})));
+ assert.throws(()=>createCommonVariantProject(d,t,null));
+ assert.throws(()=>readCommonVariantProject("x".repeat(4000001)));
 });
