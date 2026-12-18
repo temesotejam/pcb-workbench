@@ -93,6 +93,37 @@ def audit_manual_via_drills(plotted, expected, *, copper_layers=2):
             "coordinateSystem": "absolute metric; x=100+x_model, y=-100+y_model"}
 
 
+def audit_detached_model_via_drills(plotted, expected):
+    """Compare projected SMD-model through vias with actual four-layer drills.
+
+    Caller must already validate model copper and verify the plot inventory and
+    digests. Via-free detached SMD boards intentionally emit no drill file;
+    this does not certify arbitrary hole-free boards or plating capability.
+    """
+    if not isinstance(expected, list) or len(expected) > 32768:
+        raise ValueError("Invalid detached model via inventory")
+    for via in expected:
+        if (not isinstance(via, dict) or set(via) != {"x", "y", "diameter", "drill", "net"}
+                or any(type(via[k]) not in (int, float) or not -100 <= via[k] <= 100
+                       for k in ("x", "y", "diameter", "drill"))
+                or not 0 < via["drill"] < via["diameter"]
+                or not isinstance(via["net"], str) or not via["net"]):
+            raise ValueError("Invalid detached model via")
+    files = [p for p in plotted if p.suffix.lower() == ".drl"]
+    if not expected:
+        if files:
+            raise ValueError("Unexpected drill file for via-free detached model")
+        return {"file": None, "platedViaHoles": 0, "resolutionMm": None,
+                "noDrillFileEmitted": True, "platingQualified": False, "orderReady": False}
+    if len(files) != 1:
+        raise ValueError("Expected one detached model drill file")
+    path = files[0]
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 32 * 1024 * 1024:
+        raise ValueError("Invalid detached model drill file")
+    return {**audit_manual_via_drills(files, expected, copper_layers=4),
+            "noDrillFileEmitted": False, "platingQualified": False, "orderReady": False}
+
+
 def audit_component_drills(plotted, expected):
     """Detached two-layer, round PTH component-only parity; never via/NPTH."""
     files = [p for p in plotted if p.suffix.lower() == ".drl"]

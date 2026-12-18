@@ -589,6 +589,40 @@ print(json.dumps(result))
       assert.equal(modelAudit.audit.backPasteGeometry.padFlashes,bothBottom?4:2);
       assert.equal(modelAudit.audit.layers["In1.Cu"].viaFlashes,viaCount);
       assert.equal(modelAudit.audit.outlineGeometryVerified,true);
+      assert.equal(provenance.modelDrillInventoryVerified,true);
+      assert.equal(modelAudit.modelDrillInventoryVerified,true);
+      const drillParity=modelAudit.audit.modelDrillParity;
+      assert.equal(drillParity.platedViaHoles,viaCount);
+      assert.equal(drillParity.noDrillFileEmitted,viaCount===0);
+      assert.equal(drillParity.resolutionMm,viaCount ? .001 : null);
+      assert.equal(drillParity.orderReady,false);
+      assert.equal(drillParity.platingQualified,false);
+      // Hold actual drill bytes fixed, mutate only independent model
+      // expectations. The serialized-board audit alone cannot catch this.
+      const expectedVias=detachedGerberPreview(p,parts).vias;
+      assert.equal(expectedVias.length,viaCount);
+      execFileSync("python3",["-c",`import json,sys
+from pathlib import Path
+from scripts.drill_audit import audit_detached_model_via_drills as audit
+vias=json.load(sys.stdin)
+files=list(Path(sys.argv[1]).iterdir())
+drills=[p for p in files if p.suffix.lower()==".drl"]
+assert audit(files,vias)["platedViaHoles"]==len(vias)
+def reject(paths,rows):
+    try: audit(paths,rows)
+    except ValueError: return
+    raise AssertionError("Accepted invalid detached model drill inventory")
+if vias:
+    reject([],vias)
+    reject(files,[])
+    reject(files,vias[1:])
+    reject(files,[dict(vias[0],x=vias[0]["x"]+.01),*vias[1:]])
+    reject(files,[dict(vias[0],y=vias[0]["y"]+.01),*vias[1:]])
+    reject(files,[dict(vias[0],drill=vias[0]["drill"]-.01),*vias[1:]])
+    reject(files+drills,vias)
+else:
+    reject(files,[{"x":0,"y":0,"diameter":.6,"drill":.3,"net":"test"}])
+`,join(modelReview,"plots")],{input:JSON.stringify(expectedVias),timeout:30000});
       assert.equal(modelAudit.orderReady,false);
       assert.equal(modelAudit.assemblyVerified,false);
       assert.deepEqual(read(join(modelReview,"model.json")),p);
