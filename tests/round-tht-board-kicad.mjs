@@ -1299,7 +1299,8 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
           if(mode==="rehashed-bom"){
             const name="REVIEW_ONLY-parts.csv";
             const raw=new TextDecoder().decode(changed[name]);
-            const changedText=raw.replace(/"C[1-9][0-9]*"/,'"C999999999999"');
+            // Synthetic fixtures may already use the maximum valid-looking LCSC ID.
+            const changedText=raw.replace(/"C[1-9][0-9]*"/,id=>id==='"C999999999999"'?'"C999999999998"':'"C999999999999"');
             assert.notEqual(changedText,raw);
             changed[name]=new TextEncoder().encode(changedText);
             const sha=createHash("sha256").update(changed[name]).digest("hex");
