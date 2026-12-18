@@ -29,7 +29,7 @@ class CorrectionSession:
         self.snapshot = (hashlib.sha256(archive).hexdigest(), archive,
                          self.clock() + TTL_SECONDS)
 
-    def admit(self, source):
+    def admit(self, source, *, variant=False):
         # Expiry is checked on use; no background worker or persistent storage.
         if self.snapshot is not None and self.clock() >= self.snapshot[2]:
             self.clear()
@@ -41,14 +41,31 @@ class CorrectionSession:
                 result[key] = value
             return result
         request = json.loads(source, object_pairs_hook=unique)
+        fields = {"bundleSha256", "corrections"} | ({"selection"} if variant else set())
         if (not isinstance(request, dict)
-                or set(request) != {"bundleSha256", "corrections"}
+                or set(request) != fields
                 or not isinstance(request["bundleSha256"], str)
                 or not re.fullmatch(r"[0-9a-f]{64}", request["bundleSha256"])
                 or not isinstance(request["corrections"], dict)):
             raise ValueError("Invalid correction request")
         if self.snapshot is None or self.snapshot[0] != request["bundleSha256"]:
             raise ValueError("Parts snapshot unavailable; obtain a new parts ZIP")
+        if variant:
+            from .assembly_variant import BINDINGS, FORMAT
+            selection, evidence = request["selection"], request["corrections"]
+            if (not isinstance(selection, dict)
+                    or set(selection) != {"format", "version", "excludedRefs", *BINDINGS}
+                    or selection["format"] != FORMAT
+                    or type(selection["version"]) is not int or selection["version"] != 1
+                    or any(not isinstance(selection[k], str)
+                           or not re.fullmatch(r"[0-9a-f]{64}", selection[k])
+                           or selection[k] != evidence.get(k) for k in BINDINGS)
+                    or not isinstance(selection["excludedRefs"], list)
+                    or not 0 < len(selection["excludedRefs"]) < 100
+                    or not all(isinstance(ref, str) and ref for ref in selection["excludedRefs"])
+                    or len(set(selection["excludedRefs"])) != len(selection["excludedRefs"])):
+                raise ValueError("Invalid variant selection or correction binding")
+            return self.snapshot[1], evidence, selection
         return self.snapshot[1], request["corrections"]
 
     def submit(self, source):
@@ -75,4 +92,29 @@ class CorrectionSession:
                     or output.is_symlink() or not output.is_file()
                     or not 0 < output.stat().st_size <= MAX_ARCHIVE):
                 raise ValueError("Invalid correction review result")
+            return output.read_bytes()
+
+    def submit_variant(self, source):
+        from .assembly_variant import BINDINGS
+        from .common_artwork_variant import export_variant
+        from .common_artwork_assembly_candidate import FALSE_FLAGS
+        archive, evidence, selection = self.admit(source, variant=True)
+        with tempfile.TemporaryDirectory(prefix="pcbwb-hosted-variant-") as name:
+            root = Path(name)
+            original, output = root / "parts.zip", root / "variant.zip"
+            original.write_bytes(archive)
+            manifest = export_variant(original, evidence, selection, output)
+            if (manifest.get("format") != "pcbwb-common-jlcpcb-variant-review"
+                    or manifest.get("excludedRefs") != sorted(selection["excludedRefs"])
+                    or type(manifest.get("sourceCount")) is not int
+                    or type(manifest.get("count")) is not int
+                    or not 0 < manifest["count"] == manifest["sourceCount"] - len(selection["excludedRefs"])
+                    or any(manifest.get(k) is not False for k in FALSE_FLAGS +
+                           ("sourceAuthenticated", "partIdentityVerified",
+                            "factoryOriginVerified", "stockVerified",
+                            "physicalDesignChanged", "pasteAdjusted"))
+                    or any(manifest.get(k) != selection[k] for k in BINDINGS)
+                    or output.is_symlink() or not output.is_file()
+                    or not 0 < output.stat().st_size <= MAX_ARCHIVE):
+                raise ValueError("Invalid variant review result")
             return output.read_bytes()
