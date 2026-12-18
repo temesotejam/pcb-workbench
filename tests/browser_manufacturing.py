@@ -1024,10 +1024,36 @@ def run():
                     artwork.locator(":scope > summary").click()
                 def control(name):
                     return page.locator("#common-silk-" + name)
-                def save_artwork():
-                    with page.expect_download() as event:
-                        control("save").click()
-                    return json.loads(Path(event.value.path()).read_text(encoding="utf8"))
+                def save_artwork(real_download=False):
+                    # Repeated state assertions inspect the exact Blob emitted by the
+                    # real save handler, without exhausting the browser download path.
+                    # Keep actual Playwright file downloads at both fixture boundaries.
+                    button = control("save")
+                    expect(button).to_be_enabled()
+                    if real_download:
+                        with page.expect_download() as event:
+                            button.click()
+                        assert event.value.suggested_filename == "DO_NOT_ORDER-common-silk.json"
+                        return json.loads(Path(event.value.path()).read_text(encoding="utf8"))
+                    raw = button.evaluate("""button=>{
+                        const create=URL.createObjectURL;
+                        const blobs=new Map(), hits=[];
+                        const intercept=e=>{
+                            const a=e.target;
+                            if(!(a instanceof HTMLAnchorElement)||a.download!=="DO_NOT_ORDER-common-silk.json")return;
+                            e.preventDefault();
+                            hits.push(blobs.get(a.href));
+                        };
+                        URL.createObjectURL=function(blob){const url=create.call(URL,blob);blobs.set(url,blob);return url;};
+                        document.addEventListener("click",intercept,true);
+                        try{button.click();}finally{
+                            document.removeEventListener("click",intercept,true);
+                            URL.createObjectURL=create;
+                        }
+                        if(hits.length!==1||!(hits[0] instanceof Blob))throw Error("Expected one artwork JSON Blob");
+                        return hits[0].text();
+                    }""")
+                    return json.loads(raw)
                 for four, fixture_name in ((False, "local-smd.json"), (True, "local-mixed.json")):
                     source = json.loads((fixture_dir / fixture_name).read_text(encoding="utf8"))
                     if four:
@@ -1044,7 +1070,7 @@ def run():
                     control("load").set_input_files(dict(name="external-base.json",mimeType="application/json",
                                                          buffer=json.dumps(source).encode()))
                     expect(control("status")).to_contain_text("共通"+("4" if four else "2")+"層")
-                    source = save_artwork()
+                    source = save_artwork(real_download=True)
                     snapshot = page.evaluate("(d)=>JSON.stringify(d)", source)
                     digest = hashlib.sha256(snapshot.encode("utf8")).hexdigest()
                     edit = {"type":"update-silk-line","id":"S2","layer":"top","width":.2,
@@ -1177,7 +1203,7 @@ def run():
                     control("zone-clearance").fill(".3")
                     control("zone-submit").click()
                     expect(control("status")).to_contain_text("未充填ゾーン 1")
-                    committed = save_artwork()
+                    committed = save_artwork(real_download=True)
                     assert {**committed,"project":{k:v for k,v in committed["project"].items() if k!="zones"}} == expected
                     with page.expect_download(timeout=390000) as event:
                         control("plots").click()
@@ -1238,6 +1264,43 @@ def run():
                     expect(control("correction-status")).to_contain_text("保存不可")
                     control("correction-review").click()
                     expect(control("correction-status")).to_contain_text("取得不可")
+                    # Restore only an exact-snapshot draft; rejected files must not mutate inputs.
+                    def restore_correction(payload):
+                        control("correction-load").set_input_files(
+                            {"name": "correction.json", "mimeType": "application/json",
+                             "buffer": json.dumps(payload).encode("utf8")})
+                    def correction_field(ref, key):
+                        return control("correction-rows").locator(
+                            '[data-correction-ref="'+ref+'"] [data-correction-field="'+key+'"]')
+                    first = template["placements"][0]["ref"]
+                    draft = json.loads(json.dumps(template))
+                    draft["placements"][0].update(offsetXmm=0, offsetYmm=-0.25,
+                                                   datumSource="Synthetic test datum")
+                    draft["placements"].reverse()
+                    restore_correction(draft)
+                    expect(control("correction-status")).to_contain_text("読込済み")
+                    expect(correction_field(first,"offsetXmm")).to_have_value("0")
+                    expect(correction_field(first,"offsetYmm")).to_have_value("-0.25")
+                    expect(correction_field(first,"angleOffsetDeg")).to_have_value("")
+                    with page.expect_download() as event:
+                        control("correction-draft").click()
+                    roundtrip = json.loads(Path(event.value.path()).read_text(encoding="utf8"))
+                    draft["placements"].reverse()
+                    assert roundtrip == draft
+                    for key in ("reviewManifestSha256","boardSha256","revisionSha256"):
+                        invalid = json.loads(json.dumps(template))
+                        invalid[key] = "0"*64 if invalid[key] != "0"*64 else "1"*64
+                        restore_correction(invalid)
+                        expect(control("correction-status")).to_contain_text("読込不可")
+                        expect(correction_field(first,"offsetYmm")).to_have_value("-0.25")
+                    invalid = json.loads(json.dumps(template))
+                    invalid["placements"][0]["manufacturerPart"] += " altered"
+                    restore_correction(invalid)
+                    expect(control("correction-status")).to_contain_text("部品識別情報")
+                    expect(correction_field(first,"offsetYmm")).to_have_value("-0.25")
+                    restore_correction(template)
+                    expect(control("correction-status")).to_contain_text("読込済み")
+                    expect(correction_field(first,"offsetYmm")).to_have_value("")
                     for group in control("correction-rows").locator("[data-correction-ref]").all():
                         for key,value in (("offsetXmm","0"),("offsetYmm","0"),("angleOffsetDeg","0"),
                                           ("datumSource","Synthetic test datum"),("orientationSource","Synthetic test orientation")):
@@ -1252,6 +1315,12 @@ def run():
                         row.update(offsetXmm=0, offsetYmm=0, angleOffsetDeg=0,
                                    datumSource="Synthetic test datum", orientationSource="Synthetic test orientation")
                     assert filled == expected
+                    restore_correction(template)
+                    expect(control("correction-status")).to_contain_text("読込済み")
+                    expect(correction_field(first,"offsetXmm")).to_have_value("")
+                    restore_correction(filled)
+                    expect(control("correction-status")).to_contain_text("読込済み")
+                    expect(correction_field(first,"offsetXmm")).to_have_value("0")
                     result = json.loads(subprocess.check_output(
                         ["python3", "-m", "scripts.common_artwork_assembly_candidate", str(parts_download.path()),
                          "--corrections", str(filled_download.path()), "--verify-origin"], cwd=ROOT, timeout=120))
