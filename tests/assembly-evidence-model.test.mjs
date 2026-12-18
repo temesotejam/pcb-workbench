@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {validateTemplate,editTemplate,prefillTemplate,restoreCommonCorrections} from "../site/assembly-evidence-model.js";
+import {validateTemplate,editTemplate,prefillTemplate,restoreCommonCorrections,collectCommonVariant} from "../site/assembly-evidence-model.js";
 const row={"ref":"R1","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null};
 const doc={"format":"pcbwb-independent-assembly-correction-input","version":1,"revisionSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","boardSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","reviewManifestSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","placements":[{"ref":"R1","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null},{"ref":"R2","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null}]};
 const anchor={"format":"pcbwb-independent-review-anchor-audit","version":1,"scope":"model-anchor-and-angle-only-not-jlcpcb-cpl","revisionSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","boardSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","reviewManifestSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","footprintsSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","orderReady":false,"sourceAuthenticated":false,"drcRerun":false,"centroidVerified":false,"rotationVerified":false,"assemblyVerified":false,"anchorParity":true,"modelAngleParity":true,"reviewPartsPlacementParity":true};
@@ -51,4 +51,23 @@ test("common correction restore: malformed values, flags and wrong format reject
  }
  assert.throws(()=>restoreCommonCorrections(common(),{...common(),orderReady:true}));
  assert.throws(()=>restoreCommonCorrections(common(),doc));
+});
+
+test("common DNP: export exact snapshot and deterministic exclusion order",()=>{
+ const template=common();template.placements.push({...row,ref:"J1"});
+ const original=structuredClone(template),refs=["R2","J1"];
+ assert.deepEqual(collectCommonVariant(template,refs),{
+  format:"pcbwb-common-artwork-assembly-variant-input",version:1,
+  revisionSha256:template.revisionSha256,boardSha256:template.boardSha256,
+  reviewManifestSha256:template.reviewManifestSha256,excludedRefs:["J1","R2"]});
+ assert.deepEqual(template,original);assert.deepEqual(refs,["R2","J1"]);
+});
+test("common DNP: reject empty, all, duplicate, unknown and case mismatch",()=>{
+ for(const refs of [[],["R1","R2"],["R1","R1"],["R3"],["r1"],[1],null])
+  assert.throws(()=>collectCommonVariant(common(),refs));
+});
+test("common DNP: reject malformed or foreign templates",()=>{
+ for(const template of [doc,{...common(),boardSha256:"bad"},
+   {...common(),placements:[row,{...row,ref:"r1"}]},{...common(),orderReady:true}])
+  assert.throws(()=>collectCommonVariant(template,["R1"]));
 });
