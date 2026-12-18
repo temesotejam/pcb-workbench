@@ -19,9 +19,12 @@ from http.server import HTTPServer, SimpleHTTPRequestHandler
 from urllib.parse import urlsplit
 import zipfile
 
-from .hosted_common_correction import CorrectionSession
-
 ROOT = Path(__file__).resolve().parents[1]
+# The container also starts this file directly, not only via python -m.
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+    __package__ = "scripts"
+from .hosted_common_correction import CorrectionSession
 API = "/api/manufacture"
 MIXED_API = "/api/mixed-review-fabrication"
 COMMON_API = "/api/common-review-fabrication"
