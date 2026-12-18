@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {validateTemplate,editTemplate,prefillTemplate,restoreCommonCorrections,collectCommonVariant,restoreCommonVariant,commonVariantStorageKey,readCommonNamedVariants,editCommonNamedVariants} from "../site/assembly-evidence-model.js";
+import {validateTemplate,editTemplate,prefillTemplate,restoreCommonCorrections,collectCommonVariant,restoreCommonVariant,commonVariantStorageKey,readCommonNamedVariants,editCommonNamedVariants,exportCommonNamedVariants,mergeCommonNamedVariants} from "../site/assembly-evidence-model.js";
 const row={"ref":"R1","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null};
 const doc={"format":"pcbwb-independent-assembly-correction-input","version":1,"revisionSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","boardSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","reviewManifestSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","placements":[{"ref":"R1","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null},{"ref":"R2","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null}]};
 const anchor={"format":"pcbwb-independent-review-anchor-audit","version":1,"scope":"model-anchor-and-angle-only-not-jlcpcb-cpl","revisionSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","boardSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","reviewManifestSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","footprintsSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","orderReady":false,"sourceAuthenticated":false,"drcRerun":false,"centroidVerified":false,"rotationVerified":false,"assemblyVerified":false,"anchorParity":true,"modelAngleParity":true,"reviewPartsPlacementParity":true};
@@ -141,4 +141,41 @@ test("named DNP archive: bounded capacity and empty archive",()=>{
  assert.equal(readCommonNamedVariants(t,raw).length,20);
  assert.throws(()=>editCommonNamedVariants(t,raw,"overflow",["R2"]));
  assert.throws(()=>editCommonNamedVariants(t,raw,"all",["R1","R2"]));
+});
+
+
+test("portable named DNP archive: round trip and additive import preserve original manifest",()=>{
+ const t=common(),fresh={...t,reviewManifestSha256:"d".repeat(64)};
+ const raw=editCommonNamedVariants(t,null,"A",["R1"]);
+ const exported=exportCommonNamedVariants(t,raw);
+ const local=editCommonNamedVariants(fresh,null,"B",["R2"]);
+ const merged=mergeCommonNamedVariants(fresh,local,exported);
+ const entries=readCommonNamedVariants(fresh,merged);
+ assert.deepEqual(entries.map(e=>e.name),["B","A"]);
+ assert.equal(entries[1].selection.reviewManifestSha256,t.reviewManifestSha256);
+ assert.throws(()=>restoreCommonVariant(fresh,entries[1].selection));
+ assert.equal(restoreCommonVariant(fresh,entries[1].selection,true).rebound,true);
+ assert.deepEqual(readCommonNamedVariants(fresh,local).map(e=>e.name),["B"]);
+ assert.equal(mergeCommonNamedVariants(t,null,exported),exported);
+});
+test("portable named DNP archive: conflict or invalid entry rejects entire import",()=>{
+ const t=common(),local=editCommonNamedVariants(t,null,"A",["R1"]);
+ const incoming=editCommonNamedVariants(t,editCommonNamedVariants(t,null,"B",["R2"]),"A",["R2"]);
+ assert.throws(()=>mergeCommonNamedVariants(t,local,incoming));
+ const bad=JSON.parse(incoming);bad.entries[1].selection.orderReady=true;
+ assert.throws(()=>mergeCommonNamedVariants(t,null,JSON.stringify(bad)));
+ for(const key of ["boardSha256","revisionSha256"])
+   assert.throws(()=>mergeCommonNamedVariants({...t,[key]:"e".repeat(64)},null,local));
+ assert.deepEqual(readCommonNamedVariants(t,local).map(e=>e.name),["A"]);
+});
+test("portable named DNP archive: empty, malformed and aggregate limit rejected",()=>{
+ const t=common();let local=null;
+ const raw=editCommonNamedVariants(t,null,"A",["R1"]);
+ const empty=editCommonNamedVariants(t,raw,"A",null);
+ assert.throws(()=>exportCommonNamedVariants(t,empty));
+ for(const bad of [null,empty,"{","x".repeat(500001)])
+   assert.throws(()=>mergeCommonNamedVariants(t,null,bad));
+ for(let i=0;i<20;i++)local=editCommonNamedVariants(t,local,"local "+i,["R1"]);
+ assert.throws(()=>mergeCommonNamedVariants(t,local,raw));
+ assert.equal(readCommonNamedVariants(t,local).length,20);
 });

@@ -2,7 +2,7 @@
 // sends an artwork-bearing design to an exporter which would omit it.
 import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument,batchCommonZonedSilkEditorDocument} from "./common-silk-review.js";
 
-import {collectCommonCorrections,restoreCommonCorrections,collectCommonVariant,restoreCommonVariant,commonVariantStorageKey,readCommonNamedVariants,editCommonNamedVariants} from "./assembly-evidence-model.js";
+import {collectCommonCorrections,restoreCommonCorrections,collectCommonVariant,restoreCommonVariant,commonVariantStorageKey,readCommonNamedVariants,editCommonNamedVariants,exportCommonNamedVariants,mergeCommonNamedVariants} from "./assembly-evidence-model.js";
 import {appendRouteWaypoint} from "./route-geometry.js";
 import {inspectCommonPreviewClearance,formatSideClearance,inspectCommonViaHoles,formatViaHoles} from "./copper-clearance.js";
 
@@ -142,6 +142,9 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
    <button id="common-silk-variant-named-refresh" type="button">一覧更新</button>
    <button id="common-silk-variant-named-restore" type="button">選択した設定を復元</button>
    <button id="common-silk-variant-named-delete" type="button">選択した設定を削除</button>
+   <button id="common-silk-variant-archive-export" type="button">全DNP設定をJSONバックアップ</button>
+   <label>全DNP設定JSONを追加読込（同名は拒否）<input id="common-silk-variant-archive-import" type="file" accept=".json,application/json"></label>
+   <p>別ブラウザへ移す場合は設計JSONも別途保存し、同じ設計・PCBの部品表付き参考ZIPを再取得してください。読込は設定追加のみで、現在のDNP選択・補正値・製造承認は変更しません。</p>
    <p>設計・PCBが一致する場合のみ一覧表示します。別の製造マニフェストの場合は上の引継ぎ許可が必要です。ブラウザ保存はバックアップではありません。</p>
    <button id="common-silk-variant-review" type="button">DNP版参考BOM/CPL ZIP取得（発注不可）</button>
    <p id="common-silk-variant-status" role="status"></p>
@@ -375,6 +378,37 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     localStorage.setItem(ctx.key,raw);
     refreshNamedVariants(name);
   }
+  let archiveLoadToken=0;
+  $("variant-archive-export").onclick=()=>{
+    try{
+      const ctx=namedContext(),raw=exportCommonNamedVariants(ctx.template,ctx.raw);
+      download("DO_NOT_ORDER-common-named-dnp-archive.json",raw);
+      $("variant-status").textContent="DNP設定一括バックアップ済み。発注不可。";
+    }catch(e){$("variant-status").textContent="バックアップ不可: "+e.message;}
+  };
+  $("variant-archive-import").onchange=async event=>{
+    const file=event.target.files?.[0];
+    event.target.value="";
+    if(!file)return;
+    const token=++archiveLoadToken;
+    const snapshot=correctionTemplate;
+    let ctx;
+    const current=()=>token===archiveLoadToken&&snapshot&&snapshot===correctionTemplate&&
+      snapshot===renderedCorrection&&snapshot.active===active&&snapshot.base===catalog()&&snapshot.epoch===epoch&&!plotController;
+    try{
+      ctx=namedContext();
+      if(!current())return;
+      if(file.size<1||file.size>2000000)throw Error("DNPアーカイブは2 MB以下にしてください");
+      const raw=await file.text();
+      if(!current())return;
+      const next=mergeCommonNamedVariants(ctx.template,ctx.raw,raw);
+      if(localStorage.getItem(ctx.key)!==ctx.raw)throw Error("別の操作で保存が変更されました。一覧を更新してください");
+      if(!current())return;
+      localStorage.setItem(ctx.key,next);
+      refreshNamedVariants();
+      $("variant-status").textContent="DNP設定一括追加済み。現在の選択は変更していません。発注不可。";
+    }catch(e){if(token===archiveLoadToken&&(!ctx||current()))$("variant-status").textContent="一括読込不可: "+e.message;}
+  };
   $("variant-named-refresh").onclick=()=>refreshNamedVariants();
   $("variant-named-save").onclick=()=>{
     try{
