@@ -163,3 +163,46 @@ export function restoreCommonVariant(template,saved,allowManifestRebind=false){
  if(rebound&&!allowManifestRebind)throw Error("製造マニフェストが異なります。選択のみ引継ぐ場合は明示的に許可してください");
  return {selection,rebound};
 }
+
+
+// Named local intent only. Keep storage separate from physical design and
+// manufacturing hashes. A fresh checked template is required for every action.
+const variantArchiveFormat="pcbwb-common-named-dnp-local";
+function variantName(name){
+  if(typeof name!=="string"||name!==name.trim()||!name||[...name].length>80||/[\u0000-\u001f\u007f]/u.test(name))
+    throw Error("DNP名は1〜80文字で入力してください");
+  return name;
+}
+export function commonVariantStorageKey(template){
+  const t=validateTemplate(template,false,"pcbwb-common-artwork-assembly-correction-input");
+  return "pcbwb.common-dnp.v1."+t.revisionSha256+"."+t.boardSha256;
+}
+export function readCommonNamedVariants(template,raw){
+  commonVariantStorageKey(template);
+  if(raw===null)return [];
+  if(typeof raw!=="string"||raw.length>500000)throw Error("DNP保存データのサイズが不正です");
+  const doc=JSON.parse(raw);
+  if(!exact(doc,["format","version","entries"])||doc.format!==variantArchiveFormat||doc.version!==1||
+     !Array.isArray(doc.entries)||doc.entries.length>20)throw Error("DNP保存データの形式が不正です");
+  const seen=new Set();
+  return doc.entries.map(e=>{
+    if(!exact(e,["name","selection"])||seen.has(variantName(e.name)))throw Error("DNP保存名が不正・重複しています");
+    seen.add(e.name);
+    // Validate against current design, but do not silently rebind stored manifest.
+    const {selection}=restoreCommonVariant(template,e.selection,true);
+    return {name:e.name,selection:{...selection,reviewManifestSha256:e.selection.reviewManifestSha256}};
+  });
+}
+export function editCommonNamedVariants(template,raw,name,excludedRefs){
+  name=variantName(name);
+  const entries=readCommonNamedVariants(template,raw),index=entries.findIndex(e=>e.name===name);
+  if(excludedRefs===null){
+    if(index<0)throw Error("保存名が存在しません");
+    entries.splice(index,1);
+  }else{
+    if(index>=0)throw Error("同名のDNP設定が存在します。別名で保存してください");
+    if(entries.length>=20)throw Error("DNP保存数は20件までです");
+    entries.push({name,selection:collectCommonVariant(template,excludedRefs)});
+  }
+  return JSON.stringify({format:variantArchiveFormat,version:1,entries});
+}

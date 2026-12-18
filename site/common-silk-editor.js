@@ -2,7 +2,7 @@
 // sends an artwork-bearing design to an exporter which would omit it.
 import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument,batchCommonZonedSilkEditorDocument} from "./common-silk-review.js";
 
-import {collectCommonCorrections,restoreCommonCorrections,collectCommonVariant,restoreCommonVariant} from "./assembly-evidence-model.js";
+import {collectCommonCorrections,restoreCommonCorrections,collectCommonVariant,restoreCommonVariant,commonVariantStorageKey,readCommonNamedVariants,editCommonNamedVariants} from "./assembly-evidence-model.js";
 import {appendRouteWaypoint} from "./route-geometry.js";
 import {inspectCommonPreviewClearance,formatSideClearance,inspectCommonViaHoles,formatViaHoles} from "./copper-clearance.js";
 
@@ -136,6 +136,13 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
    <button id="common-silk-variant-save" type="button">DNP選択JSON保存（CLI用・発注不可）</button>
    <label>同じ設計・PCBの場合のみ、新しい製造マニフェストへDNP選択だけ引継ぐ<input type="checkbox" id="common-silk-variant-rebind"></label>
    <label>保存したDNP選択JSONを読込（現在の選択を置換）<input type="file" id="common-silk-variant-load" accept=".json,application/json"></label>
+   <label>新しいDNP設定名<input id="common-silk-variant-name" maxlength="80"></label>
+   <button id="common-silk-variant-named-save" type="button">現在の選択を別名保存（このブラウザ）</button>
+   <label>保存済みDNP設定<select id="common-silk-variant-named-list"></select></label>
+   <button id="common-silk-variant-named-refresh" type="button">一覧更新</button>
+   <button id="common-silk-variant-named-restore" type="button">選択した設定を復元</button>
+   <button id="common-silk-variant-named-delete" type="button">選択した設定を削除</button>
+   <p>設計・PCBが一致する場合のみ一覧表示します。別の製造マニフェストの場合は上の引継ぎ許可が必要です。ブラウザ保存はバックアップではありません。</p>
    <button id="common-silk-variant-review" type="button">DNP版参考BOM/CPL ZIP取得（発注不可）</button>
    <p id="common-silk-variant-status" role="status"></p>
    <button id="common-silk-correction-draft" type="button">補正途中JSON保存</button>
@@ -291,7 +298,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   let renderedCorrection=null,correctionLoadToken=0,variantLoadToken=0;
   function syncCorrectionEditor(current){
     const editor=$("correction-editor"), rows=$("correction-rows");
-    if(!current){correctionLoadToken++;variantLoadToken++;$("variant-load").value="";$("variant-rebind").checked=false;$("correction-load").value="";editor.hidden=true;editor.disabled=true;rows.replaceChildren();renderedCorrection=null;
+    if(!current){correctionLoadToken++;variantLoadToken++;$("variant-load").value="";$("variant-rebind").checked=false;$("correction-load").value="";editor.hidden=true;editor.disabled=true;rows.replaceChildren();renderedCorrection=null;$("variant-named-list").replaceChildren();$("variant-name").value="";
       $("correction-status").textContent="";$("variant-status").textContent="";return;}
     if(renderedCorrection===correctionTemplate)return;
     variantLoadToken++;$("variant-load").value="";$("variant-rebind").checked=false;
@@ -314,6 +321,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     renderedCorrection=correctionTemplate;
     $("correction-status").textContent="すべて未入力です。";
      $("variant-status").textContent="全実装（DNP未選択）。";
+    refreshNamedVariants();
   }
   function readCorrection(complete){
       plotButtons();
@@ -344,6 +352,61 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       const excluded=Array.from($("correction-rows").querySelectorAll("[data-variant-dnp]:checked"),el=>el.closest("[data-correction-ref]").dataset.correctionRef);
       return collectCommonVariant(correctionTemplate.value,excluded);
   }
+  function namedContext(){
+    plotButtons();
+    if($("correction-template").disabled||!correctionTemplate||renderedCorrection!==correctionTemplate)
+      throw Error("現在の設計の部品表付き参考ZIPを取得してください");
+    const template=correctionTemplate.value,key=commonVariantStorageKey(template),raw=localStorage.getItem(key);
+    return {template,key,raw,entries:readCommonNamedVariants(template,raw)};
+  }
+  function refreshNamedVariants(preferred){
+    const list=$("variant-named-list"),previous=preferred??list.value;
+    list.replaceChildren();
+    try{
+      if(!correctionTemplate||renderedCorrection!==correctionTemplate)return;
+      const t=correctionTemplate.value,entries=readCommonNamedVariants(t,localStorage.getItem(commonVariantStorageKey(t)));
+      for(const {name} of entries){const opt=document.createElement("option");opt.value=name;opt.textContent=name;list.append(opt);}
+      if(entries.some(e=>e.name===previous))list.value=previous;
+    }catch(e){$("variant-status").textContent="保存一覧を読込不可: "+e.message;}
+  }
+  function writeNamed(ctx,name,refs){
+    const raw=editCommonNamedVariants(ctx.template,ctx.raw,name,refs);
+    if(localStorage.getItem(ctx.key)!==ctx.raw)throw Error("別の画面で保存が変更されました。一覧を更新してください");
+    localStorage.setItem(ctx.key,raw);
+    refreshNamedVariants(name);
+  }
+  $("variant-named-refresh").onclick=()=>refreshNamedVariants();
+  $("variant-named-save").onclick=()=>{
+    try{
+      const selection=readVariant(),ctx=namedContext(),name=$("variant-name").value.trim();
+      writeNamed(ctx,name,selection.excludedRefs);
+      $("variant-name").value="";
+      $("variant-status").textContent="DNP設定をブラウザ保存済み。発注不可。";
+    }catch(e){$("variant-status").textContent="保存不可: "+e.message;}
+  };
+  $("variant-named-restore").onclick=()=>{
+    try{
+      const ctx=namedContext(),entry=ctx.entries.find(e=>e.name===$("variant-named-list").value);
+      if(!entry)throw Error("保存設定を選択してください");
+      const {selection,rebound}=restoreCommonVariant(ctx.template,entry.selection,$("variant-rebind").checked);
+      const refs=new Set(selection.excludedRefs);
+      const boxes=Array.from($("correction-rows").querySelectorAll("[data-variant-dnp]"));
+      const assignments=boxes.map(el=>[el,refs.has(el.closest("[data-correction-ref]").dataset.correctionRef)]);
+      variantLoadToken++;
+      for(const [el,checked] of assignments)el.checked=checked;
+      $("variant-rebind").checked=false;
+      $("variant-status").textContent="保存DNP設定を復元"+(rebound?"（選択のみ引継ぎ）":"")+"。独立再検証が必要です。発注不可。";
+    }catch(e){$("variant-status").textContent="復元不可: "+e.message;}
+  };
+  $("variant-named-delete").onclick=()=>{
+    try{
+      const ctx=namedContext(),name=$("variant-named-list").value;
+      if(!ctx.entries.some(e=>e.name===name))throw Error("保存設定を選択してください");
+      if(!confirm("保存DNP設定を削除しますか？ 現在の選択・設計は変更しません。"))return;
+      writeNamed(ctx,name,null);
+      $("variant-status").textContent="保存DNP設定を削除しました。";
+    }catch(e){$("variant-status").textContent="削除不可: "+e.message;}
+  };
   $("variant-save").onclick=()=>{
     try{
       const next=readVariant();

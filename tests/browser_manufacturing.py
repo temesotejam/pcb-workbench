@@ -1280,7 +1280,36 @@ def run():
                         **{key: template[key] for key in ("revisionSha256","boardSha256","reviewManifestSha256")},
                         "excludedRefs": [template["placements"][0]["ref"]]}
                     expect(control("variant-status")).to_contain_text("保存済み")
+                    # Local names store intent only; neither the design nor the checked template changes.
+                    control("variant-name").fill("Fixture A")
+                    control("variant-named-save").click()
+                    expect(control("variant-status")).to_contain_text("ブラウザ保存済み")
                     dnp.first.uncheck()
+                    dnp.nth(1).check()
+                    control("variant-name").fill("Fixture B")
+                    control("variant-named-save").click()
+                    expect(control("variant-status")).to_contain_text("ブラウザ保存済み")
+                    control("variant-name").fill("Fixture A")
+                    control("variant-named-save").click()
+                    expect(control("variant-status")).to_contain_text("保存不可")
+                    control("variant-named-refresh").click()
+                    expect(control("variant-named-list").locator("option")).to_have_count(2)
+                    control("variant-named-list").select_option("Fixture A")
+                    control("variant-named-restore").click()
+                    expect(dnp.first).to_be_checked()
+                    expect(dnp.nth(1)).not_to_be_checked()
+                    expect(control("variant-status")).to_contain_text("復元")
+                    control("variant-named-delete").click()
+                    expect(control("variant-named-list").locator("option")).to_have_count(1)
+                    expect(dnp.first).to_be_checked()
+                    control("variant-named-list").select_option("Fixture B")
+                    control("variant-named-restore").click()
+                    expect(dnp.first).not_to_be_checked()
+                    expect(dnp.nth(1)).to_be_checked()
+                    control("variant-named-delete").click()
+                    expect(control("variant-named-list").locator("option")).to_have_count(0)
+                    expect(dnp.nth(1)).to_be_checked()
+                    dnp.nth(1).uncheck()
                     def restore_variant(payload):
                         control("variant-load").set_input_files(
                             {"name": "variant.json", "mimeType": "application/json",
