@@ -1358,6 +1358,23 @@ def run():
                         assert manifest["orderReady"] is False and manifest["count"] == len(expected["placements"])
                         assert set(archive.namelist()) == {"review-manifest.json", "correction-review.json", "DO_NOT_ORDER.txt", "REVIEW_ONLY-JLCPCB-BOM.csv", "REVIEW_ONLY-JLCPCB-CPL.csv"}
                     expect(control("correction-status")).to_contain_text("補正再検証済み参考BOM/CPL ZIP取得")
+                    control("variant-review").click()
+                    expect(control("variant-status")).to_contain_text("取得不可")
+                    dnp.first.check()
+                    with page.expect_download(timeout=240000) as event:
+                        control("variant-review").click()
+                    variant = event.value
+                    assert variant.suggested_filename == "PCBWB-COMMON-JLCPCB-VARIANT-DO-NOT-ORDER.zip"
+                    with zipfile.ZipFile(variant.path()) as archive:
+                        assert archive.testzip() is None
+                        vm = json.loads(archive.read("review-manifest.json"))
+                        selection = json.loads(archive.read("assembly-variant.json"))
+                        assert vm["excludedRefs"] == selection["excludedRefs"] == [first]
+                        assert vm["count"] == len(expected["placements"])-1
+                        assert all(vm[k] is False for k in ("orderReady","assemblyVerified","physicalDesignChanged","pasteAdjusted"))
+                        assert json.loads(archive.read("correction-review.json")) == result
+                    expect(control("variant-status")).to_contain_text("DNP再検証済み参考BOM/CPL ZIP取得")
+
                     assert save_artwork() == committed
                     control("undo").click()
                     expect(control("correction-template")).to_be_disabled()

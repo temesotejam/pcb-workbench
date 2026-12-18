@@ -1546,7 +1546,7 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",pathlib.Path(".")))
           assert.equal(record.sha256,createHash("sha256").update(jf[name]).digest("hex"));
         }
         assert.deepEqual(JSON.parse(new TextDecoder().decode(jf["correction-review.json"])),framed);
-        const {hostedCommonCorrectionSummary}=await import("../library/browser-independent-review-project.js");
+        const {hostedCommonCorrectionSummary,hostedCommonVariantSummary}=await import("../library/browser-independent-review-project.js");
         const tableBytes=new Uint8Array(jlcBytes);
         assert.deepEqual(await hostedCommonCorrectionSummary(tableBytes,template,browserParts.correctionSnapshot),{count:ar.count,orderReady:false});
         const wrong=structuredClone(template);wrong.placements[0].offsetXmm+=1;
@@ -1625,6 +1625,31 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",pathlib.Path(".")))
           variantZip],{encoding:"utf8",timeout:10000}));
         assert.deepEqual(variantBom,bomTable.filter((row,i)=>i===0||row[1]!==dnpRef));
         assert.deepEqual(variantCpl,cplTable.filter((row,i)=>i===0||row[0]!==dnpRef));
+        const vb=new Uint8Array(variantBytes), snap=browserParts.correctionSnapshot;
+        assert.deepEqual(await hostedCommonVariantSummary(vb,template,snap,selection),{count:ar.count-1,orderReady:false});
+        await assert.rejects(()=>hostedCommonCorrectionSummary(vb,template,snap));
+        await assert.rejects(()=>hostedCommonVariantSummary(tableBytes,template,snap,selection));
+        await assert.rejects(()=>hostedCommonVariantSummary(vb,template,snap,{...selection,excludedRefs:[framed.placements[1].ref]}));
+        for(const mode of ["paste","selection","restore-bom","restore-cpl","omitted-report","retained-cpl"]){
+          const changed=unzipSync(vb), manifest=JSON.parse(new TextDecoder().decode(changed["review-manifest.json"]));
+          const alter=(name,data)=>{changed[name]=data;manifest.files[name]={bytes:data.length,sha256:createHash("sha256").update(data).digest("hex")};};
+          if(mode==="paste")manifest.pasteAdjusted=true;
+          if(mode==="selection")alter("assembly-variant.json",encode({...selection,excludedRefs:[framed.placements[1].ref]}));
+          if(mode==="restore-bom")alter("REVIEW_ONLY-JLCPCB-BOM.csv",jf["REVIEW_ONLY-JLCPCB-BOM.csv"]);
+          if(mode==="restore-cpl")alter("REVIEW_ONLY-JLCPCB-CPL.csv",jf["REVIEW_ONLY-JLCPCB-CPL.csv"]);
+          if(mode==="omitted-report"){
+            const report=structuredClone(framed);report.placements.find(p=>p.ref===dnpRef).candidateXmm+=1;
+            alter("correction-review.json",encode(report));
+          }
+          if(mode==="retained-cpl"){
+            const name="REVIEW_ONLY-JLCPCB-CPL.csv",raw=new TextDecoder().decode(changed[name]);
+            const edited=raw.replace(/,(-?\d+\.\d{6}),/,(_,x)=>","+(Number(x)+1).toFixed(6)+",");
+            assert.notEqual(edited,raw);alter(name,new TextEncoder().encode(edited));
+          }
+          changed["review-manifest.json"]=encode(manifest);
+          await assert.rejects(()=>hostedCommonVariantSummary(zipSync(changed),template,snap,selection),mode);
+        }
+        console.log("Browser DNP variant admission passed:",mixed?"mixed":"SMD only",suffix);
         assert.throws(runVariant);
         assert.deepEqual(readFileSync(variantZip),variantBytes);
         assert.deepEqual(readFileSync(assemblyZip),beforeCorrection);
