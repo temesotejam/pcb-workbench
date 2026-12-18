@@ -147,3 +147,19 @@ export function collectCommonVariant(template,excludedRefs){
   revisionSha256:current.revisionSha256,boardSha256:current.boardSha256,
   reviewManifestSha256:current.reviewManifestSha256,excludedRefs:[...excludedRefs].sort()};
 }
+
+// Restore only selection intent, never approval or correction evidence.
+// An explicit rebind permits a newly generated manifest for an identical design
+// and PCB; the returned selection always belongs to the current checked snapshot.
+export function restoreCommonVariant(template,saved,allowManifestRebind=false){
+ const keys=["format","version","revisionSha256","boardSha256","reviewManifestSha256","excludedRefs"];
+ if(!exact(saved,keys)||saved.format!=="pcbwb-common-artwork-assembly-variant-input"||saved.version!==1||
+    !["revisionSha256","boardSha256","reviewManifestSha256"].every(k=>hash(saved[k]))||
+    typeof allowManifestRebind!=="boolean")throw Error("DNP選択JSONの形式が不正です");
+ const selection=collectCommonVariant(template,saved.excludedRefs);
+ if(["revisionSha256","boardSha256"].some(k=>saved[k]!==selection[k]))
+   throw Error("現在の設計・PCBとDNP選択JSONが一致しません");
+ const rebound=saved.reviewManifestSha256!==selection.reviewManifestSha256;
+ if(rebound&&!allowManifestRebind)throw Error("製造マニフェストが異なります。選択のみ引継ぐ場合は明示的に許可してください");
+ return {selection,rebound};
+}
