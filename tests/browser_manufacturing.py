@@ -1,5 +1,8 @@
 """Live Chromium download through the actual independent manufacturing service."""
 import hashlib
+import difflib
+import itertools
+import re
 import json
 import secrets
 import subprocess
@@ -1516,7 +1519,19 @@ def run():
                         assert json.loads(fresh_zip.read("design.json")) == committed
                         for name in ("design.json", "bare.kicad_pcb", "reference.kicad_pcb"):
                             old, new = original_zip.read(name), fresh_zip.read(name)
+                            if old != new:
+                                # These are synthetic CI fixtures only. Keep the exact-byte gate
+                                # and expose a bounded diff to diagnose KiCad-added fields/order.
+                                delta = difflib.unified_diff(old.decode("utf8").splitlines(),
+                                    new.decode("utf8").splitlines(), fromfile="original", tofile="regenerated", n=2)
+                                print("\n".join(line[:500] for line in itertools.islice(delta, 100)), flush=True)
                             assert old == new, (fixture_name, name, hashlib.sha256(old).hexdigest(), hashlib.sha256(new).hexdigest())
+                        bare = fresh_zip.read("bare.kicad_pcb").decode("utf8")
+                        filled = fresh_zip.read("reference.kicad_pcb").decode("utf8")
+                        fields = re.findall(r'\(property "(?:Datasheet|Description)" ""[^\n]*\(uuid "([^"]+)"\)\)', bare)
+                        assert len(fields) == 2 * len(expected["placements"])
+                        assert len(set(fields)) == len(fields)
+                        assert all(uid in filled for uid in fields)
                         assert hashlib.sha256(fresh_zip.read("reference.kicad_pcb")).hexdigest() == portable_project["boardSha256"]
                     expect(control("correction-template")).to_be_enabled()
                     expect(control("variant-named-list").locator("option")).to_have_count(0)
