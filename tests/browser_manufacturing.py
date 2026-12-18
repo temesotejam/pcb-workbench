@@ -1512,8 +1512,12 @@ def run():
                     # Opening a project alone cannot restore a checked parts snapshot.
                     with page.expect_download(timeout=390000) as regenerated:
                         control("parts").click()
-                    with zipfile.ZipFile(regenerated.value.path()) as fresh_zip:
+                    with zipfile.ZipFile(regenerated.value.path()) as fresh_zip, zipfile.ZipFile(parts_download.path()) as original_zip:
                         assert json.loads(fresh_zip.read("design.json")) == committed
+                        for name in ("design.json", "bare.kicad_pcb", "reference.kicad_pcb"):
+                            old, new = original_zip.read(name), fresh_zip.read(name)
+                            assert old == new, (fixture_name, name, hashlib.sha256(old).hexdigest(), hashlib.sha256(new).hexdigest())
+                        assert hashlib.sha256(fresh_zip.read("reference.kicad_pcb")).hexdigest() == portable_project["boardSha256"]
                     expect(control("correction-template")).to_be_enabled()
                     expect(control("variant-named-list").locator("option")).to_have_count(0)
                     load_project_variants(portable_project)
