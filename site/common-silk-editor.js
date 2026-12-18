@@ -327,6 +327,11 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       $("correction-status").textContent="補正入力JSON保存。独立再検証が必要です。発注不可。";
     }catch(e){$("correction-status").textContent="保存不可: "+e.message;}
   }
+  $("correction-rows").addEventListener("input",()=>{
+    correctionLoadToken++;
+    if($("correction-status").textContent==="補正JSON読込中…")
+      $("correction-status").textContent="入力が変更されたため読込を取り消しました。";
+  });
   $("correction-load").onchange=async event=>{
     const file=event.target.files?.[0];
     event.target.value="";
@@ -341,6 +346,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     try{
       if(!current())return;
       if(file.size<1||file.size>2000000)throw Error("補正JSONは2 MB以下にしてください");
+      $("correction-status").textContent="補正JSON読込中…";
       const raw=await file.text();
       if(!current())return;
       const next=restoreCommonCorrections(saved.value,JSON.parse(raw));
