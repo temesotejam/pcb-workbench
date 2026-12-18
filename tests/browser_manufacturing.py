@@ -1236,6 +1236,8 @@ def run():
                     expect(control("correction-editor")).to_be_visible()
                     control("correction-complete").click()
                     expect(control("correction-status")).to_contain_text("保存不可")
+                    control("correction-review").click()
+                    expect(control("correction-status")).to_contain_text("取得不可")
                     for group in control("correction-rows").locator("[data-correction-ref]").all():
                         for key,value in (("offsetXmm","0"),("offsetYmm","0"),("angleOffsetDeg","0"),
                                           ("datumSource","Synthetic test datum"),("orientationSource","Synthetic test orientation")):
@@ -1254,6 +1256,18 @@ def run():
                         ["python3", "-m", "scripts.common_artwork_assembly_candidate", str(parts_download.path()),
                          "--corrections", str(filled_download.path()), "--verify-origin"], cwd=ROOT, timeout=120))
                     assert result["orderReady"] is False and result["freshIndependentPosAudit"] is True
+                    with page.expect_download(timeout=240000) as event:
+                        control("correction-review").click()
+                    tables = event.value
+                    assert tables.suggested_filename == "PCBWB-COMMON-JLCPCB-TABLES-DO-NOT-ORDER.zip"
+                    with zipfile.ZipFile(tables.path()) as archive:
+                        assert archive.testzip() is None
+                        report = json.loads(archive.read("correction-review.json"))
+                        assert report == result
+                        manifest = json.loads(archive.read("review-manifest.json"))
+                        assert manifest["orderReady"] is False and manifest["count"] == len(expected["placements"])
+                        assert set(archive.namelist()) == {"review-manifest.json", "correction-review.json", "DO_NOT_ORDER.txt", "REVIEW_ONLY-JLCPCB-BOM.csv", "REVIEW_ONLY-JLCPCB-CPL.csv"}
+                    expect(control("correction-status")).to_contain_text("補正再検証済み参考BOM/CPL ZIP取得")
                     assert save_artwork() == committed
                     control("undo").click()
                     expect(control("correction-template")).to_be_disabled()
