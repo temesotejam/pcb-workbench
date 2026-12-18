@@ -1299,6 +1299,21 @@ def run():
                     assert archive_event.value.suggested_filename == "DO_NOT_ORDER-common-named-dnp-archive.json"
                     archive = json.loads(Path(archive_event.value.path()).read_text(encoding="utf8"))
                     assert [entry["name"] for entry in archive["entries"]] == ["Fixture A", "Fixture B"]
+                    with page.expect_download() as project_event:
+                        control("variant-project-export").click()
+                    assert project_event.value.suggested_filename == "DO_NOT_ORDER-common-artwork-project-variants.json"
+                    portable_project = json.loads(Path(project_event.value.path()).read_text(encoding="utf8"))
+                    assert json.loads(portable_project["documentJson"]) == committed
+                    assert json.loads(portable_project["archiveJson"]) == archive
+                    assert portable_project["revisionSha256"] == template["revisionSha256"]
+                    assert portable_project["boardSha256"] == template["boardSha256"]
+                    def load_project_variants(payload):
+                        control("variant-project-import").set_input_files(
+                            {"name": "portable-project.json", "mimeType": "application/json",
+                             "buffer": json.dumps(payload).encode("utf8")})
+                    load_project_variants(portable_project)
+                    expect(control("variant-status")).to_contain_text("一括読込不可")
+                    expect(control("variant-named-list").locator("option")).to_have_count(2)
                     def load_archive(payload):
                         control("variant-archive-import").set_input_files(
                             {"name": "named-dnp.json", "mimeType": "application/json",
@@ -1321,7 +1336,12 @@ def run():
                     control("variant-named-delete").click()
                     expect(control("variant-named-list").locator("option")).to_have_count(0)
                     expect(dnp.nth(1)).to_be_checked()
-                    load_archive(archive)
+                    foreign_project = json.loads(portable_project["documentJson"])
+                    foreign_project["project"]["board"]["width"] += 1
+                    load_project_variants({**portable_project, "documentJson": json.dumps(foreign_project)})
+                    expect(control("variant-status")).to_contain_text("一括読込不可")
+                    expect(control("variant-named-list").locator("option")).to_have_count(0)
+                    load_project_variants(portable_project)
                     expect(control("variant-status")).to_contain_text("一括追加済み")
                     expect(control("variant-named-list").locator("option")).to_have_count(2)
                     expect(dnp.nth(1)).to_be_checked()
@@ -1475,7 +1495,14 @@ def run():
                     expect(control("correction-editor")).to_be_hidden()
                     assert save_artwork() == committed
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
-                    print("Live Chromium parts ZIP and CLI-equivalent correction template verified:", fixture_name, flush=True)
+                    control("load").set_input_files(
+                        {"name": "portable-project.json", "mimeType": "application/json",
+                         "buffer": json.dumps(portable_project).encode("utf8")})
+                    expect(control("status")).to_contain_text("DNP設定は未読込")
+                    expect(control("correction-template")).to_be_disabled()
+                    assert save_artwork() == committed
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                    print("Live Chromium parts ZIP, portable project and CLI-equivalent correction template verified:", fixture_name, flush=True)
 
                 assert not errors, errors
                 context.close()
