@@ -1233,11 +1233,35 @@ def run():
                     for row in template["placements"]:
                         assert all(row[k] is None for k in (
                             "offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"))
+                    expect(control("correction-editor")).to_be_visible()
+                    control("correction-complete").click()
+                    expect(control("correction-status")).to_contain_text("保存不可")
+                    for group in control("correction-rows").locator("[data-correction-ref]").all():
+                        for key,value in (("offsetXmm","0"),("offsetYmm","0"),("angleOffsetDeg","0"),
+                                          ("datumSource","Synthetic test datum"),("orientationSource","Synthetic test orientation")):
+                            group.locator('[data-correction-field="'+key+'"]').fill(value)
+                    with page.expect_download() as event:
+                        control("correction-complete").click()
+                    filled_download = event.value
+                    assert filled_download.suggested_filename == "DO_NOT_ORDER-common-artwork-corrections-filled.json"
+                    filled = json.loads(Path(filled_download.path()).read_text(encoding="utf8"))
+                    expected = json.loads(json.dumps(template))
+                    for row in expected["placements"]:
+                        row.update(offsetXmm=0, offsetYmm=0, angleOffsetDeg=0,
+                                   datumSource="Synthetic test datum", orientationSource="Synthetic test orientation")
+                    assert filled == expected
+                    result = json.loads(subprocess.check_output(
+                        ["python3", "-m", "scripts.common_artwork_assembly_candidate", str(parts_download.path()),
+                         "--corrections", str(filled_download.path()), "--verify-origin"], cwd=ROOT, timeout=120))
+                    assert result["orderReady"] is False and result["freshIndependentPosAudit"] is True
                     assert save_artwork() == committed
                     control("undo").click()
                     expect(control("correction-template")).to_be_disabled()
+                    expect(control("correction-editor")).to_be_hidden()
+                    assert control("correction-rows").locator("input").count() == 0
                     control("redo").click()
                     expect(control("correction-template")).to_be_disabled()
+                    expect(control("correction-editor")).to_be_hidden()
                     assert save_artwork() == committed
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
                     print("Live Chromium parts ZIP and CLI-equivalent correction template verified:", fixture_name, flush=True)
