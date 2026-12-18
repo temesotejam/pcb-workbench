@@ -580,7 +580,7 @@ export async function hostedCommonCorrectionSummary(bytes,input,snapshot){
      !f||anchorKeys.some(k=>f[k]!==a[k])||a.reviewPartsCount!==count||
      [a,f].some(v=>["anchorParity","modelAngleParity","reviewPartsPlacementParity"].some(k=>v[k]!==true))||
      !p.gerberOutlineFrame||p.gerberOutlineFrame.posAndGerberOutlineFrameVerified!==true||
-     p.gerberOutlineFrame.factoryOriginVerified!==false||p.gerberOutlineFrame.file!==snapshot.outline.file||
+     p.gerberOutlineFrame.factoryOriginVerified!==false||p.gerberOutlineFrame.file!=="plots/"+snapshot.outline.file||
      p.gerberOutlineFrame.sha256!==snapshot.outline.sha256||
      JSON.stringify(p.gerberOutlineFrame.modelCenterInPosAndGerberMm)!=="[100,-100]"||
      !exact(m.files,names.filter(n=>n!==manifestName)))reject();
