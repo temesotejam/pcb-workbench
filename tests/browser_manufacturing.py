@@ -1,5 +1,8 @@
 """Live Chromium download through the actual independent manufacturing service."""
 import hashlib
+import difflib
+import itertools
+import re
 import json
 import secrets
 import subprocess
@@ -1299,6 +1302,21 @@ def run():
                     assert archive_event.value.suggested_filename == "DO_NOT_ORDER-common-named-dnp-archive.json"
                     archive = json.loads(Path(archive_event.value.path()).read_text(encoding="utf8"))
                     assert [entry["name"] for entry in archive["entries"]] == ["Fixture A", "Fixture B"]
+                    with page.expect_download() as project_event:
+                        control("variant-project-export").click()
+                    assert project_event.value.suggested_filename == "DO_NOT_ORDER-common-artwork-project-variants.json"
+                    portable_project = json.loads(Path(project_event.value.path()).read_text(encoding="utf8"))
+                    assert json.loads(portable_project["documentJson"]) == committed
+                    assert json.loads(portable_project["archiveJson"]) == archive
+                    assert portable_project["revisionSha256"] == template["revisionSha256"]
+                    assert portable_project["boardSha256"] == template["boardSha256"]
+                    def load_project_variants(payload):
+                        control("variant-project-import").set_input_files(
+                            {"name": "portable-project.json", "mimeType": "application/json",
+                             "buffer": json.dumps(payload).encode("utf8")})
+                    load_project_variants(portable_project)
+                    expect(control("variant-status")).to_contain_text("一括読込不可")
+                    expect(control("variant-named-list").locator("option")).to_have_count(2)
                     def load_archive(payload):
                         control("variant-archive-import").set_input_files(
                             {"name": "named-dnp.json", "mimeType": "application/json",
@@ -1321,6 +1339,19 @@ def run():
                     control("variant-named-delete").click()
                     expect(control("variant-named-list").locator("option")).to_have_count(0)
                     expect(dnp.nth(1)).to_be_checked()
+                    foreign_project = json.loads(portable_project["documentJson"])
+                    foreign_project["project"]["board"]["width"] += 1
+                    load_project_variants({**portable_project, "documentJson": json.dumps(foreign_project)})
+                    expect(control("variant-status")).to_contain_text("一括読込不可")
+                    expect(control("variant-named-list").locator("option")).to_have_count(0)
+                    load_project_variants(portable_project)
+                    expect(control("variant-status")).to_contain_text("一括追加済み")
+                    expect(control("variant-named-list").locator("option")).to_have_count(2)
+                    expect(dnp.nth(1)).to_be_checked()
+                    # Retain the existing stand-alone archive success case.
+                    for name in ("Fixture A", "Fixture B"):
+                        control("variant-named-list").select_option(name)
+                        control("variant-named-delete").click()
                     load_archive(archive)
                     expect(control("variant-status")).to_contain_text("一括追加済み")
                     expect(control("variant-named-list").locator("option")).to_have_count(2)
@@ -1475,7 +1506,45 @@ def run():
                     expect(control("correction-editor")).to_be_hidden()
                     assert save_artwork() == committed
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
-                    print("Live Chromium parts ZIP and CLI-equivalent correction template verified:", fixture_name, flush=True)
+                    control("load").set_input_files(
+                        {"name": "portable-project.json", "mimeType": "application/json",
+                         "buffer": json.dumps(portable_project).encode("utf8")})
+                    expect(control("status")).to_contain_text("DNP設定は未読込")
+                    expect(control("correction-template")).to_be_disabled()
+                    assert save_artwork() == committed
+                    # Opening a project alone cannot restore a checked parts snapshot.
+                    with page.expect_download(timeout=390000) as regenerated:
+                        control("parts").click()
+                    with zipfile.ZipFile(regenerated.value.path()) as fresh_zip, zipfile.ZipFile(parts_download.path()) as original_zip:
+                        assert json.loads(fresh_zip.read("design.json")) == committed
+                        for name in ("design.json", "bare.kicad_pcb", "reference.kicad_pcb"):
+                            old, new = original_zip.read(name), fresh_zip.read(name)
+                            if old != new:
+                                # These are synthetic CI fixtures only. Keep the exact-byte gate
+                                # and expose a bounded diff to diagnose KiCad-added fields/order.
+                                delta = difflib.unified_diff(old.decode("utf8").splitlines(),
+                                    new.decode("utf8").splitlines(), fromfile="original", tofile="regenerated", n=2)
+                                print("\n".join(line[:500] for line in itertools.islice(delta, 100)), flush=True)
+                            assert old == new, (fixture_name, name, hashlib.sha256(old).hexdigest(), hashlib.sha256(new).hexdigest())
+                        bare = fresh_zip.read("bare.kicad_pcb").decode("utf8")
+                        filled = fresh_zip.read("reference.kicad_pcb").decode("utf8")
+                        fields = re.findall(r'\(property "(?:Datasheet|Description)" ""[^\n]*\(uuid "([^"]+)"\)\)', bare)
+                        assert len(fields) == 2 * len(expected["placements"])
+                        assert len(set(fields)) == len(fields)
+                        assert all(uid in filled for uid in fields)
+                        assert hashlib.sha256(fresh_zip.read("reference.kicad_pcb")).hexdigest() == portable_project["boardSha256"]
+                    expect(control("correction-template")).to_be_enabled()
+                    expect(control("variant-named-list").locator("option")).to_have_count(0)
+                    load_project_variants(portable_project)
+                    expect(control("variant-status")).to_contain_text("一括追加済み")
+                    expect(control("variant-named-list").locator("option")).to_have_count(2)
+                    expect(dnp.first).not_to_be_checked()
+                    expect(dnp.nth(1)).not_to_be_checked()
+                    for name in ("Fixture A", "Fixture B"):
+                        control("variant-named-list").select_option(name)
+                        control("variant-named-delete").click()
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                    print("Live Chromium parts ZIP, portable project and CLI-equivalent correction template verified:", fixture_name, flush=True)
 
                 assert not errors, errors
                 context.close()

@@ -11,6 +11,11 @@ from .inner_copper_audit import NUM, edge, parse_inner
 LINE = re.compile(rf'^\(gr_line \(start ({NUM}) ({NUM})\) \(end ({NUM}) ({NUM})\) \(stroke \(width ({NUM})\) \(type default\)\) \(layer "(F\.SilkS|B\.SilkS)"\) \(uuid "[0-9a-f-]+"\)\)$')
 HIDDEN = re.compile(r'^\(fp_text (?:reference|value) "(?:[^"\\]|\\.)*" \(at 0 0\) \(layer "F\.SilkS"\) hide \(effects \(font \(size 1 1\) \(thickness 0\.15\)\)\) \(uuid "[0-9a-f-]+"\)\)$')
 HIDDEN_BOTTOM = re.compile(r'^\(fp_text (?:reference|value) "(?:[^"\\]|\\.)*" \(at 0 0\) \(layer "B\.SilkS"\) hide \(effects \(font \(size 1 1\) \(thickness 0\.15\)\) \(justify mirror\)\) \(uuid "[0-9a-f-]+"\)\)$')
+# The reference serializer explicitly supplies KiCad's mandatory empty
+# metadata fields with stable UUIDs. Only this exact hidden, non-plotting
+# form is supported; visible, nonempty or arbitrary properties still fail.
+HIDDEN_METADATA = re.compile(r'^\(property "(?:Datasheet|Description)" "" \(at 0 0\) \(layer "F\.SilkS"\) hide \(effects \(font \(size 1 1\) \(thickness 0\.15\)\)\) \(uuid "[0-9a-f-]+"\)\)$')
+HIDDEN_METADATA_BOTTOM = re.compile(r'^\(property "(?:Datasheet|Description)" "" \(at 0 0\) \(layer "B\.SilkS"\) hide \(effects \(font \(size 1 1\) \(thickness 0\.15\)\) \(justify mirror\)\) \(uuid "[0-9a-f-]+"\)\)$')
 SIDES = {"Top": "F.SilkS", "Bot": "B.SilkS"}
 
 
@@ -21,7 +26,10 @@ def expected_silk(board, *, detached_outer=False):
     for line in map(str.strip, board.splitlines()):
         if not any('"' + layer + '"' in line for layer in result):
             continue
-        if line.startswith('(layers (0 "F.Cu" ') or HIDDEN.fullmatch(line) or (detached_outer and HIDDEN_BOTTOM.fullmatch(line)):
+        if (line.startswith('(layers (0 "F.Cu" ') or HIDDEN.fullmatch(line)
+                or HIDDEN_METADATA.fullmatch(line)
+                or (detached_outer and (HIDDEN_BOTTOM.fullmatch(line)
+                                        or HIDDEN_METADATA_BOTTOM.fullmatch(line)))):
             continue
         match = LINE.fullmatch(line)
         if not match:

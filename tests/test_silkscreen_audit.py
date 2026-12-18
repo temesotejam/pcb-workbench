@@ -66,6 +66,39 @@ class SilkscreenAuditTests(unittest.TestCase):
             with self.subTest(board=board), self.assertRaises(ValueError):
                 audit_silkscreen(board, TOP, side="Top")
 
+    def test_hidden_mandatory_metadata(self):
+        fields = [
+            '(property "' + name + '" "" (at 0 0) (layer "F.SilkS") hide '
+            '(effects (font (size 1 1) (thickness 0.15))) (uuid "00000000-0000-4002-8000-00000000000' + str(i) + '"))'
+            for i, name in enumerate(("Datasheet", "Description"), 1)
+        ]
+        def with_fields(*values):
+            return BOARD.replace('\n(gr_line ', '\n' + '\n'.join(values) + '\n(gr_line ', 1)
+        front = with_fields(*fields)
+        self.assertEqual(audit_silkscreen(front, TOP, side="Top")["strokes"], 1)
+        self.assertEqual(audit_silkscreen(front, BOTTOM, side="Bot")["strokes"], 1)
+        back = fields[0].replace("F.SilkS", "B.SilkS").replace(
+            "(thickness 0.15)))", "(thickness 0.15)) (justify mirror))")
+        self.assertEqual(audit_silkscreen(with_fields(back), BOTTOM, side="Bot",
+                                          detached_outer=True)["strokes"], 1)
+        with self.assertRaises(ValueError):
+            audit_silkscreen(with_fields(back), BOTTOM, side="Bot")
+        for bad in (
+            fields[0].replace(" hide ", " "),
+            fields[0].replace('""', '"nonempty"'),
+            fields[0].replace("Datasheet", "Custom"),
+            fields[0].replace("(at 0 0)", "(at 1 0)"),
+            fields[0].replace("0.15", "0.2"),
+            fields[0].replace("F.SilkS", "B.SilkS"),
+            back.replace(" (justify mirror)", ""),
+            fields[0].replace(" (uuid ", " (unexpected yes) (uuid "),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                audit_silkscreen(with_fields(bad), TOP, side="Top", detached_outer=True)
+        # Hidden metadata must not permit any actual plot addition/removal.
+        with self.assertRaises(ValueError):
+            audit_silkscreen(front, TOP.replace("D01*", "D02*"), side="Top")
+
     def test_wrong_side(self):
         with self.assertRaises(ValueError):
             audit_silkscreen(BOARD, TOP, side="Bot")

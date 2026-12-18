@@ -3,6 +3,7 @@
 KiCad performs the actual fill, thermal relief and DRC; this module never
 invents filled copper. The pinned converter uses (100+x, 100-y) in mm.
 """
+import hashlib
 import math
 import re
 import uuid
@@ -101,19 +102,31 @@ def net_table(root):
     return table
 
 
-def inject_zones(source, zones, *, native_four_layer=False):
+def inject_zones(source, zones, *, native_four_layer=False, deterministic_ids=False):
     root = parse_board(source)
     if children(root,"zone"):
         raise ValueError("Unexpected existing PCB zones")
     nets = net_table(root)
+    if type(deterministic_ids) is not bool:
+        raise ValueError("Invalid deterministic zone ID option")
+    # The common review path rebuilds the exact board to restore saved intent.
+    # Seed UUIDs from the original board bytes and validated unique zone names.
+    # Keep other callers' existing random-ID behavior; never normalize hashes.
+    source_digest = hashlib.sha256(source.encode("utf-8")).hexdigest() if deterministic_ids else None
+    occupied = set(re.findall(r'\((?:uuid|tstamp)\s+"?([0-9a-fA-F-]{36})"?\s*\)', source))
+    occupied = {v.lower() for v in occupied}
     out = []
     for name,(net,layer,c,corners) in zone_specs(zones, native_four_layer=native_four_layer).items():
         ids = [k for k,v in nets.items() if v == net and k.isdecimal() and int(k)>0]
         if len(ids) != 1:
             raise ValueError("Missing or ambiguous zone net: "+net)
         xy = " ".join(f"(xy {x:.6f} {y:.6f})" for x,y in corners)
+        zone_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"pcbwb/common-zone/v1/{source_digest}/{name}")) if deterministic_ids else str(uuid.uuid4())
+        if zone_id in occupied:
+            raise ValueError("Duplicate zone UUID")
+        occupied.add(zone_id)
         out.append(f'''(zone (net {ids[0]}) (net_name "{net}") (layer "{layer}")
-          (uuid "{uuid.uuid4()}") (name "{name}") (hatch edge 0.5)
+          (uuid "{zone_id}") (name "{name}") (hatch edge 0.5)
           (connect_pads (clearance {c:.6f})) (min_thickness 0.2)
           (fill yes (thermal_gap 0.25) (thermal_bridge_width 0.25) (island_removal_mode 0))
           (polygon (pts {xy})))''')

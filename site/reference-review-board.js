@@ -93,6 +93,11 @@ function serializeBoard(project,parts,report,settings,copperLayerCount,allowBott
   const boardXY=p=>xy(100+p.x,100-p.y);
   let seq=0;
   const uuid=()=>'(uuid "00000000-0000-4000-8000-'+(++seq).toString(16).padStart(12,"0")+'")';
+  // KiCad creates mandatory Datasheet and Description fields on load even
+  // when absent from the source, and serializes their newly allocated UUIDs.
+  // Use a disjoint namespace to preserve existing pad/track/silk identifiers.
+  let fieldSeq=0;
+  const fieldUuid=()=>'(uuid "00000000-0000-4002-8000-'+(++fieldSeq).toString(16).padStart(12,"0")+'")';
   const ids=new Map(project.nets.map((n,i)=>[n.name,i+1]));
   const owners=new Map(project.nets.flatMap(n=>n.pins.map(p=>[p.ref+":"+p.pin,n.name])));
   const out=['(kicad_pcb (version 20240108) (generator pcbwb_reference_review)',
@@ -109,6 +114,8 @@ function serializeBoard(project,parts,report,settings,copperLayerCount,allowBott
     out.push('(footprint '+q(reviewLibraryIds?.get(c.lcsc)??"PCBWB:ReferenceOnly")+' (layer "'+prefix+'.Cu") (at '+boardXY(c.pcb)+(c.pcb.rotation?' '+f(c.pcb.rotation):'')+') '+uuid()+' (attr '+(plated?'through_hole':'smd')+')',
       '(fp_text reference '+q(c.ref)+' (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+uuid()+')',
       '(fp_text value "REFERENCE ONLY" (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+uuid()+')');
+    for(const name of ["Datasheet","Description"])
+      out.push('(property '+q(name)+' "" (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+fieldUuid()+')');
     for(const p of parts[c.lcsc].pads){
       const a=side==="top"?padPoint({x:0,y:0,rotation:0},p):{x:-p.x,y:-p.y};
       const angle=side==="top"?((c.pcb.rotation+p.rotation)%360+360)%360:placedPadGeometry(c.pcb,p).rotation;
