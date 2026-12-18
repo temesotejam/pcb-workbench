@@ -2,7 +2,7 @@
 // sends an artwork-bearing design to an exporter which would omit it.
 import {openCommonZonedSilkEditorDocument,editCommonZonedSilkEditorDocument,batchCommonZonedSilkEditorDocument} from "./common-silk-review.js";
 
-import {collectCommonCorrections} from "./assembly-evidence-model.js";
+import {collectCommonCorrections,restoreCommonCorrections} from "./assembly-evidence-model.js";
 import {appendRouteWaypoint} from "./route-geometry.js";
 import {inspectCommonPreviewClearance,formatSideClearance,inspectCommonViaHoles,formatViaHoles} from "./copper-clearance.js";
 
@@ -131,6 +131,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <legend>実装補正入力（参考・発注不可）</legend>
   <p>部品の0°時のローカル座標で中心補正を入力（右・上が正）、角度は反時計回り。根拠がある場合のみ明示的に0を入力してください。保存したJSONは未検証です。同一オリジンのサービスに補正値と根拠を送信して参考BOM/CPLを取得できます。</p>
   <div id="common-silk-correction-rows"></div>
+  <label>保存した補正JSONを読込（現在の製造参考ZIPと完全一致する場合のみ・入力欄を置換）<input type="file" id="common-silk-correction-load" accept=".json,application/json"></label>
   <button id="common-silk-correction-draft" type="button">補正途中JSON保存</button>
   <button id="common-silk-correction-complete" type="button">補正入力済みJSON保存（未検証）</button>
   <button id="common-silk-correction-review" type="button">補正再検証・JLCPCB参考BOM/CPL ZIP取得（発注不可）</button>
@@ -281,10 +282,10 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   const plotStatus=s=>{$("plots-status").textContent=s;};
   const correctionFields=[["offsetXmm","ΔX mm"],["offsetYmm","ΔY mm"],["angleOffsetDeg","Δθ °"],
     ["datumSource","実装中心の根拠"],["orientationSource","角度の根拠"]];
-  let renderedCorrection=null;
+  let renderedCorrection=null,correctionLoadToken=0;
   function syncCorrectionEditor(current){
     const editor=$("correction-editor"), rows=$("correction-rows");
-    if(!current){editor.hidden=true;editor.disabled=true;rows.replaceChildren();renderedCorrection=null;
+    if(!current){correctionLoadToken++;$("correction-load").value="";editor.hidden=true;editor.disabled=true;rows.replaceChildren();renderedCorrection=null;
       $("correction-status").textContent="";return;}
     if(renderedCorrection===correctionTemplate)return;
     rows.replaceChildren();editor.hidden=false;editor.disabled=false;
@@ -326,6 +327,33 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       $("correction-status").textContent="補正入力JSON保存。独立再検証が必要です。発注不可。";
     }catch(e){$("correction-status").textContent="保存不可: "+e.message;}
   }
+  $("correction-load").onchange=async event=>{
+    const file=event.target.files?.[0];
+    event.target.value="";
+    if(!file)return;
+    plotButtons();
+    const saved=correctionTemplate,token=++correctionLoadToken;
+    const fields=()=>Array.from($("correction-rows").querySelectorAll("[data-correction-field]"));
+    const initial=JSON.stringify(fields().map(el=>el.value));
+    const current=()=>token===correctionLoadToken&&saved&&saved===correctionTemplate&&
+      saved===renderedCorrection&&saved.active===active&&saved.base===catalog()&&saved.epoch===epoch&&!plotController&&
+      initial===JSON.stringify(fields().map(el=>el.value));
+    try{
+      if(!current())return;
+      if(file.size<1||file.size>2000000)throw Error("補正JSONは2 MB以下にしてください");
+      const raw=await file.text();
+      if(!current())return;
+      const next=restoreCommonCorrections(saved.value,JSON.parse(raw));
+      const byRef=new Map(next.placements.map(p=>[p.ref,p]));
+      const assignments=fields().map(el=>{
+        const row=byRef.get(el.closest("[data-correction-ref]").dataset.correctionRef);
+        return [el,row[el.dataset.correctionField]??""];
+      });
+      if(!current())return;
+      for(const [el,value] of assignments)el.value=value;
+      $("correction-status").textContent="補正JSON読込済み · 独立再検証が必要です。発注不可。";
+    }catch(e){if(current())$("correction-status").textContent="読込不可: "+e.message;}
+  };
   function plotButtons(){
     const p=active?.document.project;
     $("plots").disabled=!!plotController||!p?.zones?.length||!p?.silkscreen?.length;
@@ -335,6 +363,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     $("correction-template").disabled=!!plotController||!valid;
     syncCorrectionEditor(valid);
     $("correction-editor").disabled=!!plotController||!valid;
+    if(plotController)correctionLoadToken++;
   }
   function invalidatePlots(message="製造参考ZIP未取得"){
     const controller=plotController;plotController=null;correctionTemplate=null;controller?.abort();
