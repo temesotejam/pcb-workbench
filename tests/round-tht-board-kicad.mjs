@@ -1282,6 +1282,31 @@ import {partReviewRequest,searchResults} from "../site/live-part-search.js";
         assert.equal(readFileSync(file,"utf8"),snapshot);
         assert.equal(JSON.stringify(full),snapshot);
         await assert.rejects(()=>hostedCommonZonedSilkPlotSummary(new Uint8Array(readFileSync(assemblyZip)),request,{fourLayer}));
+        const {hostedCommonArtworkPartsSummary}=await import("../library/browser-independent-review-project.js");
+        const partsBytes=new Uint8Array(readFileSync(assemblyZip));
+        const browserParts=await hostedCommonArtworkPartsSummary(partsBytes,request,{fourLayer});
+        assert.equal(browserParts.partCount,ar.count);
+        assert.equal(browserParts.zoneCount,full.project.zones.length);
+        await assert.rejects(()=>hostedCommonArtworkPartsSummary(bytes,request,{fourLayer}));
+        await assert.rejects(()=>hostedCommonArtworkPartsSummary(partsBytes,request,{fourLayer:!fourLayer}));
+        await assert.rejects(()=>hostedCommonArtworkPartsSummary(partsBytes,encode({document:full,localEvidence:false}),{fourLayer}));
+        for(const mode of ["missing","promoted","rehashed-ref","rehashed-board"]){
+          const changed=unzipSync(partsBytes);
+          const manifest=JSON.parse(new TextDecoder().decode(changed["review-manifest.json"]));
+          const auditName="REVIEW_ONLY-anchor-audit.json";
+          if(mode==="missing")delete changed[auditName];
+          if(mode==="promoted")manifest.assemblyReview.centroidVerified=true;
+          if(mode.startsWith("rehashed")){
+            const a=JSON.parse(new TextDecoder().decode(changed[auditName]));
+            if(mode==="rehashed-ref")a.placements[0].ref="UNEXPECTED";
+            else a.boardSha256="0".repeat(64);
+            changed[auditName]=encode(a);
+            manifest.files[auditName]={bytes:changed[auditName].length,sha256:createHash("sha256").update(changed[auditName]).digest("hex")};
+          }
+          changed["review-manifest.json"]=encode(manifest);
+          await assert.rejects(()=>hostedCommonArtworkPartsSummary(zipSync(changed),request,{fourLayer}),mode);
+        }
+        console.log("Combined browser parts review archive passed:",mixed?"mixed":"SMD only",suffix);
         // Separate authenticated parts ZIP: fresh server generation and delivery.
         const partsHost=JSON.parse(execFileSync("python3",["-c",`
 import base64, hashlib, io, json, pathlib, sys, threading, urllib.request, urllib.error, zipfile

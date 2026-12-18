@@ -124,6 +124,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <button id="common-silk-save" type="button">シルク付き設計JSON保存</button>
   <button id="common-silk-board" type="button">参考KiCad基板保存（未検証）</button>
   <button id="common-silk-plots" type="button" disabled>統合製造参考ZIP取得（発注不可）</button>
+  <button id="common-silk-parts" type="button" disabled>部品表・配置原点付き統合参考ZIP取得（発注不可）</button>
   <button id="common-silk-plots-cancel" type="button" disabled>取得取消</button>
   <p role="status" id="common-silk-plots-status">製造参考ZIP未取得</p>
   </fieldset>`;
@@ -270,6 +271,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   function plotButtons(){
     const p=active?.document.project;
     $("plots").disabled=!!plotController||!p?.zones?.length||!p?.silkscreen?.length;
+    $("parts").disabled=$("plots").disabled;
     $("plots-cancel").disabled=!plotController;
   }
   function invalidatePlots(message="製造参考ZIP未取得"){
@@ -627,8 +629,8 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     accept(editCommonZonedSilkEditorDocument(catalog(),active.document,{type:"remove-route",id:$("route").value},artworkOptions()));
   });
   $("plots-cancel").onclick=()=>invalidatePlots("取得を取り消しました");
-  $("plots").onclick=async()=>{
-    if($("plots").disabled||plotController)return;
+  const getPlots=async(includeParts)=>{
+    if($(includeParts?"parts":"plots").disabled||plotController)return;
     const before=active,token=epoch,base=catalog(),controller=new AbortController();
     plotController=controller;plotButtons();
     const current=()=>plotController===controller&&active===before&&epoch===token&&catalog()===base;
@@ -648,14 +650,14 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
       const hash=await sha(source);
       if(!current())return;
-      const endpoint=new URL("/api/common-zoned-silk-plots",location.origin);
+      const endpoint=new URL(includeParts?"/api/common-artwork-parts-review":"/api/common-zoned-silk-plots",location.origin);
       const opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
       plotStatus("統合製造参考サービスを確認中…");
       const info=await readServiceJson(await fetch(endpoint,opts),8192,current);
       if(!current())return;
-      if(info?.service!=="pcbwb-common-zoned-silk-plots-v1"||info.orderReady!==false||
+      if(info?.service!==(includeParts?"pcbwb-common-artwork-parts-review-v1":"pcbwb-common-zoned-silk-plots-v1")||info.orderReady!==false||
         JSON.stringify(info.copperLayers)!=="[2,4]"||info.localEvidenceOptIn!==true||
-        info.assemblyVerified!==false||info.silkQualified!==false)throw Error("未対応の統合製造参考サービス");
+        info.assemblyVerified!==false||(includeParts?(info.partsReview!==true||info.correctionsRequired!==true):info.silkQualified!==false))throw Error("未対応の統合製造参考サービス");
       plotStatus("KiCad銅箔充填・独立DRC・Gerber/ドリル・シルク照合中…");
       const response=await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:source});
       if(!current()){await response.body?.cancel();return;}
@@ -684,18 +686,20 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       if(size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||
         response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("統合参考ZIPのハッシュ照合に失敗しました");
       if(!current())return;
-      const {hostedCommonZonedSilkPlotSummary}=await import("./browser-independent-review-project.js");
-      const result=await hostedCommonZonedSilkPlotSummary(bytes,source,{fourLayer});
+      const {hostedCommonZonedSilkPlotSummary,hostedCommonArtworkPartsSummary}=await import("./browser-independent-review-project.js");
+      const result=await (includeParts?hostedCommonArtworkPartsSummary:hostedCommonZonedSilkPlotSummary)(bytes,source,{fourLayer});
       if(!current())return;
       if(controller.signal.aborted)throw Error("取得時間上限");
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=document.createElement("a");
-      a.href=url;a.download="PCBWB-COMMON-"+(fourLayer?"FOUR":"TWO")+"-LAYER-ZONED-SILK-DO-NOT-ORDER.zip";
+      a.href=url;a.download="PCBWB-COMMON-"+(fourLayer?"FOUR":"TWO")+"-LAYER-ZONED-SILK-"+(includeParts?"PARTS-":"")+"DO-NOT-ORDER.zip";
       document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
       plotStatus("統合製造参考ZIP取得（発注不可） · ゾーン "+result.zoneCount+" 件 · シルク表 "+result.silkStrokes.top+" / 裏 "+result.silkStrokes.bottom+
-        " 線分 · 警告 "+result.findings+" 件 · エラー 0 / 未接続 0 · BOM/CPL未対応");
+        " 線分 · 警告 "+result.findings+" 件 · エラー 0 / 未接続 0 · "+(includeParts?"部品 "+result.partCount+" 件・実装中心/回転補正未検証・発注不可":"BOM/CPL未対応"));
     }catch(e){if(current())plotStatus("取得不可: "+(controller.signal.aborted?"取得時間上限":e.message));}
     finally{clearTimeout(timer);if(plotController===controller){plotController=null;plotButtons();}}
   };
+  $("plots").onclick=()=>getPlots(false);
+  $("parts").onclick=()=>getPlots(true);
   $("save").onclick=()=>guard(()=>download("DO_NOT_ORDER-common-silk.json",JSON.stringify(active.document)));
   $("board").onclick=()=>guard(()=>{
     if(typeof active.report.board!=="string")throw Error("参考基板を生成できません");
