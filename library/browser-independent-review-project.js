@@ -520,7 +520,7 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
     if(byRef.size)reject();
     placements.sort((a,b)=>a.ref<b.ref?-1:a.ref>b.ref?1:0);
     summary.partCount=count;
-    summary.correctionSnapshot={anchor:p,bomRows:rows,outline:evidence.gerber.outlineIdentity};
+    summary.correctionSnapshot={anchor:p,bomRows:rows,outline:evidence.gerber.outlineIdentity,reviewManifestSha256:await sha(files[manifestName])};
     summary.correctionTemplate={format:"pcbwb-common-artwork-assembly-correction-input",version:1,
       revisionSha256:rev,boardSha256:board,placements,reviewManifestSha256:await sha(files[manifestName])};
   }
@@ -573,7 +573,7 @@ export async function hostedCommonCorrectionSummary(bytes,input,snapshot){
      p.coordinateFrame!=="KiCad POS absolute X right Y up; archived Gerber outline matches model frame"||
      [...flags,"freshIndependentDrc","freshGerberAudit"].some(k=>p[k]!==false)||
      p.freshIndependentPosAudit!==true||p.freshGerberOutlineAudit!==true||p.sideSpecificAngleOffset!==true||
-     binding.some(k=>m[k]!==input[k]||p[k]!==input[k])||
+     binding.some(k=>m[k]!==input[k]||p[k]!==input[k])||snapshot.reviewManifestSha256!==input.reviewManifestSha256||
      a.revisionSha256!==input.revisionSha256||a.boardSha256!==input.boardSha256||
      !isHash(a.reviewPartsSha256)||!isHash(a.placementSha256)||m.sourceBomSha256!==a.reviewPartsSha256||
      m.sourcePlacementSha256!==a.placementSha256||p.bomSha256!==a.reviewPartsSha256||p.placementSha256!==a.placementSha256||
