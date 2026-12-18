@@ -57,5 +57,51 @@ class HostedCorrectionSessionTest(unittest.TestCase):
         self.assertIsNone(self.slot.snapshot)
 
 
+    def variant_request(self):
+        from scripts.assembly_variant import BINDINGS, FORMAT
+        evidence = dict(zip(BINDINGS, ["a"*64, "b"*64, "c"*64]))
+        selection = {**evidence, "format": FORMAT, "version": 1,
+                     "excludedRefs": ["R2"]}
+        return {"bundleSha256": self.sha, "corrections": evidence,
+                "selection": selection}
+
+    def test_variant_exact_archive_and_separate_contract(self):
+        req = self.variant_request()
+        raw = json.dumps(req).encode()
+        self.assertEqual(self.slot.admit(raw, variant=True),
+                         (self.archive, req["corrections"], req["selection"]))
+        with self.assertRaises(ValueError):
+            self.slot.admit(raw)
+        with self.assertRaises(ValueError):
+            self.slot.admit(self.request(), variant=True)
+
+    def test_variant_rejects_bad_selection(self):
+        for change in ({"excludedRefs": []}, {"excludedRefs": ["R2","R2"]},
+                       {"excludedRefs": [1]}, {"version": True},
+                       {"boardSha256": "f"*64}, {"orderReady": True}):
+            req = self.variant_request()
+            req["selection"].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.slot.admit(json.dumps(req).encode(), variant=True)
+
+    def test_variant_duplicate_key_and_client_archive(self):
+        raw = json.dumps(self.variant_request()).encode()
+        for invalid in (raw.replace(b'"version": 1', b'"version": 1, "version": 1'),
+                        json.dumps({**self.variant_request(), "archive": "not allowed"}).encode()):
+            with self.assertRaises(ValueError):
+                self.slot.admit(invalid, variant=True)
+
+    def test_variant_stale_and_expired(self):
+        raw = json.dumps(self.variant_request()).encode()
+        self.slot.remember(b"new")
+        with self.assertRaises(ValueError):
+            self.slot.admit(raw, variant=True)
+        self.slot.remember(self.archive)
+        self.now += TTL_SECONDS
+        with self.assertRaises(ValueError):
+            self.slot.admit(raw, variant=True)
+        self.assertIsNone(self.slot.snapshot)
+
+
 if __name__ == "__main__":
     unittest.main()
