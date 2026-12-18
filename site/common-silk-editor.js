@@ -125,12 +125,13 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <button id="common-silk-board" type="button">参考KiCad基板保存（未検証）</button>
   <button id="common-silk-plots" type="button" disabled>統合製造参考ZIP取得（発注不可）</button>
   <button id="common-silk-parts" type="button" disabled>部品表・配置原点付き統合参考ZIP取得（発注不可）</button>
+  <button id="common-silk-correction-template" type="button" disabled>実装補正入力JSON保存（未入力・発注不可）</button>
   <button id="common-silk-plots-cancel" type="button" disabled>取得取消</button>
   <p role="status" id="common-silk-plots-status">製造参考ZIP未取得</p>
   </fieldset>`;
   parent.append(panel);
   const $=id=>panel.querySelector("#common-silk-"+id);
-  let active=null,epoch=0,plotController=null;
+  let active=null,epoch=0,plotController=null,correctionTemplate=null;
   const undo=[],redo=[],historyLimit=8;
   let external=null,externalToken=0;
   function clearExternal(message="外部候補未選択"){
@@ -273,9 +274,10 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     $("plots").disabled=!!plotController||!p?.zones?.length||!p?.silkscreen?.length;
     $("parts").disabled=$("plots").disabled;
     $("plots-cancel").disabled=!plotController;
+    $("correction-template").disabled=!!plotController||!correctionTemplate||correctionTemplate.active!==active||correctionTemplate.base!==catalog()||correctionTemplate.epoch!==epoch;
   }
   function invalidatePlots(message="製造参考ZIP未取得"){
-    const controller=plotController;plotController=null;controller?.abort();
+    const controller=plotController;plotController=null;correctionTemplate=null;controller?.abort();
     plotStatus(message);plotButtons();
   }
   function renderClearance(){
@@ -632,7 +634,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   const getPlots=async(includeParts)=>{
     if($(includeParts?"parts":"plots").disabled||plotController)return;
     const before=active,token=epoch,base=catalog(),controller=new AbortController();
-    plotController=controller;plotButtons();
+    plotController=controller;correctionTemplate=null;plotButtons();
     const current=()=>plotController===controller&&active===before&&epoch===token&&catalog()===base;
     const timer=setTimeout(()=>controller.abort(),210000);
     const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
@@ -693,13 +695,19 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=document.createElement("a");
       a.href=url;a.download="PCBWB-COMMON-"+(fourLayer?"FOUR":"TWO")+"-LAYER-ZONED-SILK-"+(includeParts?"PARTS-":"")+"DO-NOT-ORDER.zip";
       document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      if(includeParts)correctionTemplate={active:before,base,epoch:token,value:result.correctionTemplate};
       plotStatus("統合製造参考ZIP取得（発注不可） · ゾーン "+result.zoneCount+" 件 · シルク表 "+result.silkStrokes.top+" / 裏 "+result.silkStrokes.bottom+
-        " 線分 · 警告 "+result.findings+" 件 · エラー 0 / 未接続 0 · "+(includeParts?"部品 "+result.partCount+" 件・実装中心/回転補正未検証・発注不可":"BOM/CPL未対応"));
+        " 線分 · 警告 "+result.findings+" 件 · エラー 0 / 未接続 0 · "+(includeParts?"部品 "+result.partCount+" 件・実装中心/回転補正未検証・入力JSON保存可能・発注不可":"BOM/CPL未対応"));
     }catch(e){if(current())plotStatus("取得不可: "+(controller.signal.aborted?"取得時間上限":e.message));}
     finally{clearTimeout(timer);if(plotController===controller){plotController=null;plotButtons();}}
   };
   $("plots").onclick=()=>getPlots(false);
   $("parts").onclick=()=>getPlots(true);
+  $("correction-template").onclick=()=>guard(()=>{
+    plotButtons();
+    if($("correction-template").disabled||!correctionTemplate?.value)throw Error("現在の設計の部品表付き参考ZIPを取得してください");
+    download("DO_NOT_ORDER-common-artwork-corrections.json",JSON.stringify(correctionTemplate.value,null,2));
+  });
   $("save").onclick=()=>guard(()=>download("DO_NOT_ORDER-common-silk.json",JSON.stringify(active.document)));
   $("board").onclick=()=>guard(()=>{
     if(typeof active.report.board!=="string")throw Error("参考基板を生成できません");
