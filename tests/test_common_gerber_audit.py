@@ -1,7 +1,9 @@
 import unittest
 from collections import Counter
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from scripts.mixed_copper_audit import (
-    expected_geometry, audit_mixed_paste, audit_mixed_copper,
+    expected_geometry, audit_mixed_paste, audit_mixed_copper, audit_explicit_side_paste,
 )
 
 
@@ -103,6 +105,99 @@ class CommonGerberAuditTests(unittest.TestCase):
             audit_mixed_copper(self.preview(self.tht), [],
                                board={"width": 30, "height": 25},
                                verify_paste=True, verify_mask=True, common_mount_review=True)
+
+    def test_explicit_bottom_smd_geometry(self):
+        bottom = dict(self.smd, layer="bottom", rotation=90)
+        for four in (False, True):
+            with self.subTest(four=four):
+                _, pads, through, _ = expected_geometry(
+                    self.preview(bottom), common_mount_review=True,
+                    four_layer=four, allow_bottom_smd=True)
+                self.assertEqual(pads["top"], Counter())
+                self.assertEqual(pads["bottom"], Counter({((100, -100), (2, 1)): 1}))
+                self.assertEqual(through, Counter())
+        for invalid in (dict(bottom, layer="inner1"), dict(self.tht, layer="bottom")):
+            with self.assertRaises(ValueError):
+                expected_geometry(self.preview(invalid), common_mount_review=True,
+                                  allow_bottom_smd=True)
+        with self.assertRaises(ValueError):
+            expected_geometry(self.preview(bottom), allow_bottom_smd=True)
+
+    def test_explicit_side_paste_identity(self):
+        header = "%TF.FileFunction,Paste,Bot*%\n%TF.FilePolarity,Positive*%\n"
+        plot = header + self.flash_paste
+        _, pads, _, _ = expected_geometry(
+            self.preview(dict(self.smd, layer="bottom")),
+            common_mount_review=True, allow_bottom_smd=True)
+        self.assertEqual(audit_explicit_side_paste(pads["bottom"], plot, side="Bot")["padFlashes"], 1)
+        for invalid in (plot.replace("Paste,Bot", "Paste,Top"),
+                        plot.replace("Positive", "Negative"),
+                        plot.replace("%TF.FilePolarity,Positive*%\n", ""),
+                        header + plot,
+                        plot.replace("X100000000", "X101000000"),
+                        plot.replace("%ADD10R,1X2", "%ADD10R,2X1")):
+            with self.assertRaises(ValueError):
+                audit_explicit_side_paste(pads["bottom"], invalid, side="Bot")
+
+    def test_dual_side_full_plot_inventory_and_geometry(self):
+        # Two different SMD centers/orientations, plus a round plated pad.
+        # Synthetic X2 plots exercise the actual independent parser, not KiCad.
+        bottom = dict(self.smd, ref="R2", layer="bottom", x=3, y=1, rotation=90)
+        tht = dict(self.tht, x=-3)
+        preview = self.preview(self.smd, bottom, tht)
+        top_flash = "%ADD10R,1X2*%\nD10*\nX100000000Y-100000000D03*\n"
+        bot_flash = "%ADD10R,2X1*%\nD10*\nX103000000Y-99000000D03*\n"
+        plated = "%ADD11C,2*%\nD11*\nX97000000Y-100000000D03*\n"
+        def with_plated(s):
+            # All aperture definitions precede the first aperture selection.
+            return s.replace("D10*\n", "%ADD11C,2*%\nD10*\n") + plated.split("\n", 1)[1]
+        outline = ("%ADD10C,0.05*%\nD10*\nX85000000Y-87500000D02*\n"
+                   "G01*\nX115000000Y-87500000D01*\nX115000000Y-112500000D01*\n"
+                   "X85000000Y-112500000D01*\nX85000000Y-87500000D01*\n")
+        def plot(tag, commands, polarity="Positive"):
+            return ("%TF.FileFunction," + tag + "*%\n%TF.FilePolarity," + polarity + "*%\n"
+                    + self.empty_paste.replace("M02*", commands + "M02*"))
+
+        for four in (False, True):
+            with self.subTest(four=four), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                files = {
+                    "top.gtl": plot("Copper,L1,Top", with_plated(top_flash)),
+                    "bottom.gbl": plot("Copper,L4,Bot" if four else "Copper,L2,Bot", with_plated(bot_flash)),
+                    "outline.gm1": plot("Profile,NP", outline),
+                    "top.gtp": plot("Paste,Top", top_flash),
+                    "bottom.gbp": plot("Paste,Bot", bot_flash),
+                    "top.gts": plot("Soldermask,Top", with_plated(top_flash), "Negative"),
+                    "bottom.gbs": plot("Soldermask,Bot", with_plated(bot_flash), "Negative"),
+                }
+                if four:
+                    files.update({"inner1.g1": plot("Copper,L2,Inr", plated),
+                                  "inner2.g2": plot("Copper,L3,Inr", plated)})
+                for name, content in files.items():
+                    (root / name).write_text(content, encoding="ascii")
+                options = dict(board={"width": 30, "height": 25}, verify_paste=True,
+                               verify_mask=True, common_mount_review=True,
+                               verify_back_paste=True, four_layer=four,
+                               filled_board="(kicad_pcb)" if four else None)
+                def audit():
+                    return audit_mixed_copper(preview, list(root.iterdir()), **options)
+                report = audit()
+                self.assertEqual(report["mountClass"], "mixed")
+                self.assertEqual(report["frontPasteGeometry"]["padFlashes"], 1)
+                self.assertEqual(report["backPasteGeometry"]["padFlashes"], 1)
+                self.assertEqual(report["maskGeometry"]["B.Mask"]["smdPadOpenings"], 1)
+                self.assertFalse(report["orderReady"])
+                self.assertFalse(report["backPasteGeometry"]["stencilQualified"])
+                # Missing, swapped and wrong-size backside paste all fail closed.
+                back = root / "bottom.gbp"
+                back.unlink()
+                with self.assertRaises(ValueError):
+                    audit()
+                for bad in (files["top.gtp"], plot("Paste,Bot", top_flash),
+                            plot("Paste,Bot", bot_flash.replace("2X1", "1X2"))):
+                    back.write_text(bad, encoding="ascii")
+                    with self.assertRaises(ValueError):
+                        audit()
 
 
 if __name__ == "__main__":
