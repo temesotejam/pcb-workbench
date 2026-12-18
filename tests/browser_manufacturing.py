@@ -1174,6 +1174,48 @@ def run():
                     assert save_artwork() == committed
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
                     print("Live Chromium graphical via to combined fabrication verified:",fixture_name,flush=True)
+                    # Separate parts ZIP and blank correction input, both bound to
+                    # this exact committed design. No guessed correction values.
+                    expect(control("correction-template")).to_be_disabled()
+                    expect(control("parts")).to_be_enabled()
+                    with page.expect_download(timeout=390000) as event:
+                        control("parts").click()
+                    parts_download = event.value
+                    assert parts_download.suggested_filename == (
+                        "PCBWB-COMMON-" + ("FOUR" if four else "TWO") +
+                        "-LAYER-ZONED-SILK-PARTS-DO-NOT-ORDER.zip")
+                    with zipfile.ZipFile(parts_download.path()) as archive:
+                        assert archive.testzip() is None
+                        assert json.loads(archive.read("design.json")) == committed
+                        raw_manifest = archive.read("review-manifest.json")
+                        parts_manifest = json.loads(raw_manifest)
+                        assert len(archive.namelist()) == (21 if four else 19)
+                        assert parts_manifest["orderReady"] is False
+                        assert parts_manifest["assemblyReview"]["count"] == len(committed["project"]["components"])
+                        assert parts_manifest["drc"]["errors"] == parts_manifest["drc"]["unconnected"] == 0
+                    expect(control("correction-template")).to_be_enabled()
+                    expect(control("plots-status")).to_contain_text("入力JSON保存可能")
+                    with page.expect_download() as event:
+                        control("correction-template").click()
+                    template_download = event.value
+                    assert template_download.suggested_filename == "DO_NOT_ORDER-common-artwork-corrections.json"
+                    template = json.loads(Path(template_download.path()).read_text(encoding="utf8"))
+                    fresh = json.loads(subprocess.check_output(
+                        ["python3", "-m", "scripts.common_artwork_assembly_candidate",
+                         str(parts_download.path())], cwd=ROOT, timeout=120))
+                    assert template == fresh
+                    assert template["reviewManifestSha256"] == hashlib.sha256(raw_manifest).hexdigest()
+                    for row in template["placements"]:
+                        assert all(row[k] is None for k in (
+                            "offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"))
+                    assert save_artwork() == committed
+                    control("undo").click()
+                    expect(control("correction-template")).to_be_disabled()
+                    control("redo").click()
+                    expect(control("correction-template")).to_be_disabled()
+                    assert save_artwork() == committed
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
+                    print("Live Chromium parts ZIP and CLI-equivalent correction template verified:", fixture_name, flush=True)
 
                 assert not errors, errors
                 context.close()
