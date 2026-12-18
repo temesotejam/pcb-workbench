@@ -1505,6 +1505,30 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",pathlib.Path(".")))
           assert.equal(record.sha256,createHash("sha256").update(jf[name]).digest("hex"));
         }
         assert.deepEqual(JSON.parse(new TextDecoder().decode(jf["correction-review.json"])),framed);
+        const {hostedCommonCorrectionSummary}=await import("../library/browser-independent-review-project.js");
+        const tableBytes=new Uint8Array(jlcBytes);
+        assert.deepEqual(await hostedCommonCorrectionSummary(tableBytes,template,browserParts.correctionSnapshot),{count:ar.count,orderReady:false});
+        const wrong=structuredClone(template);wrong.placements[0].offsetXmm+=1;
+        await assert.rejects(()=>hostedCommonCorrectionSummary(tableBytes,wrong,browserParts.correctionSnapshot));
+        for(const mode of ["missing","promoted","rehashed-cpl","rehashed-bom","rehashed-report"]){
+          const changed=unzipSync(tableBytes), manifest=JSON.parse(new TextDecoder().decode(changed["review-manifest.json"]));
+          if(mode==="missing")delete changed["DO_NOT_ORDER.txt"];
+          else if(mode==="promoted")manifest.orderReady=true;
+          else{
+            const name=mode==="rehashed-cpl"?"REVIEW_ONLY-JLCPCB-CPL.csv":mode==="rehashed-bom"?"REVIEW_ONLY-JLCPCB-BOM.csv":"correction-review.json";
+            const raw=new TextDecoder().decode(changed[name]);
+            if(mode==="rehashed-cpl")changed[name]=new TextEncoder().encode(raw.replace(/,(-?\d+\.\d{6}),/,(_,x)=>","+(Number(x)+1).toFixed(6)+","));
+            if(mode==="rehashed-bom")changed[name]=new TextEncoder().encode(raw.replace(/C[1-9][0-9]*\r?\n/,id=>id.startsWith("C999999999999")?"C999999999998\r\n":"C999999999999\r\n"));
+            if(mode==="rehashed-report"){
+              const p=JSON.parse(raw);p.placements[0].candidateXmm+=1;changed[name]=encode(p);
+            }
+            assert.notEqual(new TextDecoder().decode(changed[name]),raw,mode);
+            manifest.files[name]={bytes:changed[name].length,sha256:createHash("sha256").update(changed[name]).digest("hex")};
+          }
+          changed["review-manifest.json"]=encode(manifest);
+          await assert.rejects(()=>hostedCommonCorrectionSummary(zipSync(changed),template,browserParts.correctionSnapshot),mode);
+        }
+        console.log("Browser corrected tables admission passed:",mixed?"mixed":"SMD only",suffix);
         const [sourceParts,bomTable,cplTable]=JSON.parse(execFileSync("python3",["-c",
           "import csv,io,json,sys,zipfile; read=lambda p,n:list(csv.reader(io.StringIO(zipfile.ZipFile(p).read(n).decode('utf-8')))); print(json.dumps([read(sys.argv[1],'REVIEW_ONLY-parts.csv'),read(sys.argv[2],'REVIEW_ONLY-JLCPCB-BOM.csv'),read(sys.argv[2],'REVIEW_ONLY-JLCPCB-CPL.csv')]))",
           assemblyZip,jlcZip],{encoding:"utf8",timeout:10000}));

@@ -129,10 +129,11 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
   <button id="common-silk-correction-template" type="button" disabled>実装補正入力JSON保存（未入力・発注不可）</button>
   <fieldset id="common-silk-correction-editor" hidden disabled>
   <legend>実装補正入力（参考・発注不可）</legend>
-  <p>部品の0°時のローカル座標で中心補正を入力（右・上が正）、角度は反時計回り。根拠がある場合のみ明示的に0を入力してください。保存後もCLIで独立再検証が必要です。</p>
+  <p>部品の0°時のローカル座標で中心補正を入力（右・上が正）、角度は反時計回り。根拠がある場合のみ明示的に0を入力してください。保存したJSONは未検証です。同一オリジンのサービスに補正値と根拠を送信して参考BOM/CPLを取得できます。</p>
   <div id="common-silk-correction-rows"></div>
   <button id="common-silk-correction-draft" type="button">補正途中JSON保存</button>
   <button id="common-silk-correction-complete" type="button">補正入力済みJSON保存（未検証）</button>
+  <button id="common-silk-correction-review" type="button">補正再検証・JLCPCB参考BOM/CPL ZIP取得（発注不可）</button>
   <p id="common-silk-correction-status" role="status"></p>
   </fieldset>
   <button id="common-silk-plots-cancel" type="button" disabled>取得取消</button>
@@ -303,8 +304,7 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     renderedCorrection=correctionTemplate;
     $("correction-status").textContent="すべて未入力です。";
   }
-  function saveCorrection(complete){
-    try{
+  function readCorrection(complete){
       plotButtons();
       if($("correction-template").disabled||!correctionTemplate||renderedCorrection!==correctionTemplate)
         throw Error("現在の設計の部品表付き参考ZIPを取得してください");
@@ -317,7 +317,11 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
         }
         return row;
       });
-      const next=collectCommonCorrections(correctionTemplate.value,values,complete);
+      return collectCommonCorrections(correctionTemplate.value,values,complete);
+  }
+  function saveCorrection(complete){
+    try{
+      const next=readCorrection(complete);
       download(complete?"DO_NOT_ORDER-common-artwork-corrections-filled.json":"DO_NOT_ORDER-common-artwork-corrections-draft.json",JSON.stringify(next,null,2));
       $("correction-status").textContent="補正入力JSON保存。独立再検証が必要です。発注不可。";
     }catch(e){$("correction-status").textContent="保存不可: "+e.message;}
@@ -327,8 +331,10 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
     $("plots").disabled=!!plotController||!p?.zones?.length||!p?.silkscreen?.length;
     $("parts").disabled=$("plots").disabled;
     $("plots-cancel").disabled=!plotController;
-    $("correction-template").disabled=!!plotController||!correctionTemplate||correctionTemplate.active!==active||correctionTemplate.base!==catalog()||correctionTemplate.epoch!==epoch;
-    syncCorrectionEditor(!$("correction-template").disabled);
+    const valid=!!correctionTemplate&&correctionTemplate.active===active&&correctionTemplate.base===catalog()&&correctionTemplate.epoch===epoch;
+    $("correction-template").disabled=!!plotController||!valid;
+    syncCorrectionEditor(valid);
+    $("correction-editor").disabled=!!plotController||!valid;
   }
   function invalidatePlots(message="製造参考ZIP未取得"){
     const controller=plotController;plotController=null;correctionTemplate=null;controller?.abort();
@@ -739,8 +745,9 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       }finally{reader.releaseLock();}
       const bytes=new Uint8Array(size);let offset=0;
       for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+      const bundleSha256=await sha(bytes);
       if(size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||
-        response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("統合参考ZIPのハッシュ照合に失敗しました");
+        response.headers.get("X-PCBWB-Bundle-SHA256")!==bundleSha256)throw Error("統合参考ZIPのハッシュ照合に失敗しました");
       if(!current())return;
       const {hostedCommonZonedSilkPlotSummary,hostedCommonArtworkPartsSummary}=await import("./browser-independent-review-project.js");
       const result=await (includeParts?hostedCommonArtworkPartsSummary:hostedCommonZonedSilkPlotSummary)(bytes,source,{fourLayer});
@@ -749,12 +756,75 @@ export function mountCommonSilkEditor(parent,{catalog,options,source,download,co
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=document.createElement("a");
       a.href=url;a.download="PCBWB-COMMON-"+(fourLayer?"FOUR":"TWO")+"-LAYER-ZONED-SILK-"+(includeParts?"PARTS-":"")+"DO-NOT-ORDER.zip";
       document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      if(includeParts)correctionTemplate={active:before,base,epoch:token,value:result.correctionTemplate};
+      if(includeParts)correctionTemplate={active:before,base,epoch:token,value:result.correctionTemplate,snapshot:result.correctionSnapshot,bundleSha256};
       plotStatus("統合製造参考ZIP取得（発注不可） · ゾーン "+result.zoneCount+" 件 · シルク表 "+result.silkStrokes.top+" / 裏 "+result.silkStrokes.bottom+
         " 線分 · 警告 "+result.findings+" 件 · エラー 0 / 未接続 0 · "+(includeParts?"部品 "+result.partCount+" 件・実装中心/回転補正未検証・入力JSON保存可能・発注不可":"BOM/CPL未対応"));
     }catch(e){if(current())plotStatus("取得不可: "+(controller.signal.aborted?"取得時間上限":e.message));}
     finally{clearTimeout(timer);if(plotController===controller){plotController=null;plotButtons();}}
   };
+
+  async function getCorrectedTables(){
+    if(plotController)return;
+    let input;
+    try{input=readCorrection(true);}catch(e){$("correction-status").textContent="取得不可: "+e.message;return;}
+    const saved=correctionTemplate,controller=new AbortController();
+    plotController=controller;plotButtons();
+    const current=()=>plotController===controller&&correctionTemplate===saved&&active===saved.active&&catalog()===saved.base&&epoch===saved.epoch;
+    const status=s=>{$("correction-status").textContent=s;};
+    const timer=setTimeout(()=>controller.abort(),210000);
+    const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+    try{
+      const source=new TextEncoder().encode(JSON.stringify({bundleSha256:saved.bundleSha256,corrections:input}));
+      if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+      const requestHash=await sha(source);
+      if(!current())return;
+      const endpoint=new URL("/api/common-artwork-correction",location.origin);
+      const opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
+      status("実装補正サービスを確認中…");
+      const info=await readServiceJson(await fetch(endpoint,opts),8192,current);
+      if(!current())return;
+      if(info?.service!=="pcbwb-common-artwork-correction-v1"||info.orderReady!==false||info.assemblyVerified!==false||
+         info.requiresLatestPartsSnapshot!==true||info.snapshotTtlSeconds!==3600)throw Error("未対応の実装補正サービス");
+      status("配置原点・Gerber外形を独立再検証中…");
+      const response=await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:source});
+      if(!current()){await response.body?.cancel();return;}
+      if(!response.ok||!response.headers.get("content-type")?.startsWith("application/zip")||
+         response.headers.get("X-PCBWB-Source-SHA256")!==requestHash){
+        await response.body?.cancel();throw Error("補正ZIP応答または入力照合が不正です (HTTP "+response.status+")。期限切れの場合は部品表付きZIPから再取得してください。");
+      }
+      const max=32*1024*1024,declared=response.headers.get("Content-Length");
+      if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max)){
+        await response.body?.cancel();throw Error("レスポンスサイズが不正です");
+      }
+      if(!response.body)throw Error("レスポンスがありません");
+      const reader=response.body.getReader(),chunks=[];let size=0;
+      try{
+        for(;;){
+          const {done,value}=await reader.read();
+          if(!current()){if(!done)await reader.cancel();return;}
+          if(done)break;
+          size+=value.byteLength;
+          if(size>max){await reader.cancel();throw Error("レスポンスが大きすぎます");}
+          chunks.push(value);
+        }
+      }finally{reader.releaseLock();}
+      const bytes=new Uint8Array(size);let offset=0;
+      for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+      if(size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||
+         response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("補正ZIPのハッシュ照合に失敗しました");
+      if(!current())return;
+      const {hostedCommonCorrectionSummary}=await import("./browser-independent-review-project.js");
+      const result=await hostedCommonCorrectionSummary(bytes,input,saved.snapshot);
+      if(!current())return;
+      if(controller.signal.aborted)throw Error("取得時間上限");
+      const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=document.createElement("a");
+      a.href=url;a.download="PCBWB-COMMON-JLCPCB-TABLES-DO-NOT-ORDER.zip";
+      document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      status("補正再検証済み参考BOM/CPL ZIP取得 · 部品 "+result.count+" 件 · 発注不可");
+    }catch(e){if(current())status("取得不可: "+(controller.signal.aborted?"取得時間上限":e.message));}
+    finally{clearTimeout(timer);if(plotController===controller){plotController=null;plotButtons();}}
+  }
+  $("correction-review").onclick=getCorrectedTables;
   $("plots").onclick=()=>getPlots(false);
   $("parts").onclick=()=>getPlots(true);
   $("correction-template").onclick=()=>guard(()=>{

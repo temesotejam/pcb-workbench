@@ -35,8 +35,7 @@ export async function browserIndependentReviewZip(base,doc,footprints,importer){
 
 // Parse the exact review-only BOM schema, including CSV-quoted fields. No
 // source or manufacturing authentication is implied by these internal checks.
-function parseReviewParts(csv){
-  const header=["Status","Revision SHA-256","Reference","LCSC","Manufacturer part","Value","Package","Quantity"];
+function parseReviewParts(csv,header=["Status","Revision SHA-256","Reference","LCSC","Manufacturer part","Value","Package","Quantity"]){
   const rows=[], field=/"((?:[^"]|"")*)"|([^",\r\n]*)/y;
   let i=0;
   const invalid=()=>{throw Error("実装補正テンプレートと部品表が一致しません")};
@@ -521,6 +520,7 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
     if(byRef.size)reject();
     placements.sort((a,b)=>a.ref<b.ref?-1:a.ref>b.ref?1:0);
     summary.partCount=count;
+    summary.correctionSnapshot={anchor:p,bomRows:rows,outline:evidence.gerber.outlineIdentity,reviewManifestSha256:await sha(files[manifestName])};
     summary.correctionTemplate={format:"pcbwb-common-artwork-assembly-correction-input",version:1,
       revisionSha256:rev,boardSha256:board,placements,reviewManifestSha256:await sha(files[manifestName])};
   }
@@ -540,4 +540,81 @@ export function hostedCommonZonedSilkPlotSummary(bytes,source,{fourLayer=false}=
 // Explicit parts-only extension; ordinary plot callers remain strict.
 export function hostedCommonArtworkPartsSummary(bytes,source,{fourLayer=false}={}){
   return hostedZonePlotSummary(bytes,source,{fourLayer,includeSilk:true,includeParts:true});
+}
+
+/** Admit only the five-file corrected tables archive, bound to the previously
+ * checked parts archive and exact complete evidence. No factory qualification. */
+export async function hostedCommonCorrectionSummary(bytes,input,snapshot){
+  const reject=()=>{throw Error("補正済みBOM/CPLの内容照合に失敗しました")};
+  input=validateTemplate(input,true,"pcbwb-common-artwork-assembly-correction-input");
+  const max=32*1024*1024;
+  const bom="REVIEW_ONLY-JLCPCB-BOM.csv",cpl="REVIEW_ONLY-JLCPCB-CPL.csv",reportName="correction-review.json",manifestName="review-manifest.json";
+  const names=[bom,cpl,reportName,manifestName,"DO_NOT_ORDER.txt"];
+  if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||!snapshot?.anchor||!Array.isArray(snapshot.bomRows)||!snapshot.outline)reject();
+  const seen=new Map();let total=0;
+  const files=unzipSync(bytes,{filter:e=>{
+    if(!names.includes(e.name)||seen.has(e.name)||!Number.isSafeInteger(e.originalSize)||e.originalSize<1||e.originalSize>max)reject();
+    seen.set(e.name,e.originalSize);total+=e.originalSize;if(total>max)reject();return true;
+  }});
+  if(seen.size!==5||Object.keys(files).length!==5||names.some(n=>!seen.has(n)||files[n]?.length!==seen.get(n)))reject();
+  const decoder=new TextDecoder("utf-8",{fatal:true}),read=n=>decoder.decode(files[n]),parse=n=>JSON.parse(read(n));
+  const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
+  const m=parse(manifestName),p=parse(reportName),a=snapshot.anchor,f=p?.anchorAudit;
+  const flags=["centroidVerified","rotationVerified","assemblyVerified","orderReady","sourceAuthenticated","partIdentityVerified"];
+  const binding=["revisionSha256","boardSha256","reviewManifestSha256"];
+  const anchorKeys=["format","version","revisionSha256","boardSha256","placementSha256","reviewPartsSha256","reviewPartsCount","reviewPartsPlacementParity","anchorParity","modelAngleParity","centroidVerified","rotationVerified","assemblyVerified","orderReady"];
+  const count=input.placements.length;
+  const isHash=s=>typeof s==="string"&&/^[0-9a-f]{64}$/.test(s);
+  const exact=(o,k)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===k.length&&k.every(n=>Object.hasOwn(o,n));
+  if(m?.format!=="pcbwb-common-jlcpcb-table-review"||m.version!==1||m.scope!=="jlcpcb-headers-review-only"||
+     m.count!==count||m.coordinateUnits!=="mm"||m.rotationConvention!=="counterclockwise degrees, candidate only"||
+     [...flags,"factoryOriginVerified","stockVerified"].some(k=>m[k]!==false)||
+     p?.format!=="pcbwb-common-artwork-assembly-correction-review"||p.version!==1||
+     p.coordinateFrame!=="KiCad POS absolute X right Y up; archived Gerber outline matches model frame"||
+     [...flags,"freshIndependentDrc","freshGerberAudit"].some(k=>p[k]!==false)||
+     p.freshIndependentPosAudit!==true||p.freshGerberOutlineAudit!==true||p.sideSpecificAngleOffset!==true||
+     binding.some(k=>m[k]!==input[k]||p[k]!==input[k])||snapshot.reviewManifestSha256!==input.reviewManifestSha256||
+     a.revisionSha256!==input.revisionSha256||a.boardSha256!==input.boardSha256||
+     !isHash(a.reviewPartsSha256)||!isHash(a.placementSha256)||m.sourceBomSha256!==a.reviewPartsSha256||
+     m.sourcePlacementSha256!==a.placementSha256||p.bomSha256!==a.reviewPartsSha256||p.placementSha256!==a.placementSha256||
+     !f||anchorKeys.some(k=>f[k]!==a[k])||a.reviewPartsCount!==count||
+     [a,f].some(v=>["anchorParity","modelAngleParity","reviewPartsPlacementParity"].some(k=>v[k]!==true))||
+     !p.gerberOutlineFrame||p.gerberOutlineFrame.posAndGerberOutlineFrameVerified!==true||
+     p.gerberOutlineFrame.factoryOriginVerified!==false||p.gerberOutlineFrame.file!=="plots/"+snapshot.outline.file||
+     p.gerberOutlineFrame.sha256!==snapshot.outline.sha256||
+     JSON.stringify(p.gerberOutlineFrame.modelCenterInPosAndGerberMm)!=="[100,-100]"||
+     !exact(m.files,names.filter(n=>n!==manifestName)))reject();
+  for(const [n,v] of Object.entries(m.files)){
+    if(!exact(v,["bytes","sha256"])||v.bytes!==files[n].length||v.sha256!==await sha(files[n]))reject();
+  }
+  if(!read("DO_NOT_ORDER.txt").includes("Do not upload for ordering"))reject();
+  const maps=[a.placements,f.placements,p.placements].map(rows=>{
+    if(!Array.isArray(rows)||rows.length!==count)reject();
+    const map=new Map(rows.map(v=>[v?.ref,v]));if(map.size!==count)reject();return map;
+  });
+  const [old,fresh,corrected]=maps;
+  const source=new Map(snapshot.bomRows.map(row=>[row[2],row]));
+  const b=new Map(),c=new Map();
+  for(const row of parseReviewParts(read(bom),["Comment","Designator","Footprint","JLCPCB Part #"])){if(b.has(row[1]))reject();b.set(row[1],row);}
+  for(const row of parseReviewParts(read(cpl),["Designator","Mid X","Mid Y","Layer","Rotation"])){if(c.has(row[0]))reject();c.set(row[0],row);}
+  if([source,b,c].some(map=>map.size!==count)||snapshot.bomRows.length!==count)reject();
+  const coord=["modelXmm","modelYmm","modelRotationDeg","kiCadXmm","kiCadYmm","kiCadRotationDeg"];
+  const near=(v,w)=>Number.isFinite(v)&&Math.abs(v-w)<=0.0000011;
+  const angleNear=(v,w)=>Number.isFinite(v)&&v>=0&&v<360&&Math.abs(((v-w+180)%360+360)%360-180)<=0.0000011;
+  const decimal=v=>/^-?\d+\.\d{6}$/.test(v)&&Number.isFinite(Number(v));
+  for(const e of input.placements){
+    const o=old.get(e.ref),n=fresh.get(e.ref),q=corrected.get(e.ref),r=source.get(e.ref),br=b.get(e.ref),cr=c.get(e.ref);
+    if(!o||!n||!q||!r||!br||!cr||e.side!=="Top"||[o,n,q].some(v=>v.side!==e.side)||
+       coord.some(k=>!Number.isFinite(o[k])||o[k]!==n[k])||![0,90,180,270].includes(o.modelRotationDeg)||
+       q.lcsc!==e.lcsc||!exact(q.correction,Object.keys(e))||Object.keys(e).some(k=>q.correction[k]!==e[k])||
+       r[3]!==e.lcsc||r[4]!==e.manufacturerPart||r[6]!==e.package||
+       br[0]!==r[5]||br[2]!==e.package||br[3]!==e.lcsc||cr[3]!==e.side||
+       ![cr[1],cr[2],cr[4]].every(decimal))reject();
+    const x=e.offsetXmm,y=e.offsetYmm,[dx,dy]=[[x,y],[-y,x],[-x,-y],[y,-x]][o.modelRotationDeg/90];
+    const angle=((o.modelRotationDeg+e.angleOffsetDeg)%360+360)%360;
+    if(!near(q.candidateXmm,o.kiCadXmm+dx)||!near(q.candidateYmm,o.kiCadYmm+dy)||
+       !angleNear(q.candidateRotationDeg,angle)||!near(Number(cr[1]),q.candidateXmm)||!near(Number(cr[2]),q.candidateYmm)||
+       !angleNear(Number(cr[4]),q.candidateRotationDeg))reject();
+  }
+  return {count,orderReady:false};
 }
