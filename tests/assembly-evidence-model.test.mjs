@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {validateTemplate,editTemplate,prefillTemplate,restoreCommonCorrections,collectCommonVariant} from "../site/assembly-evidence-model.js";
+import {validateTemplate,editTemplate,prefillTemplate,restoreCommonCorrections,collectCommonVariant,restoreCommonVariant} from "../site/assembly-evidence-model.js";
 const row={"ref":"R1","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null};
 const doc={"format":"pcbwb-independent-assembly-correction-input","version":1,"revisionSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","boardSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","reviewManifestSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","placements":[{"ref":"R1","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null},{"ref":"R2","lcsc":"C123","manufacturerPart":"TEST","package":"TEST-PACKAGE","side":"Top","offsetXmm":null,"offsetYmm":null,"angleOffsetDeg":null,"datumSource":null,"orientationSource":null}]};
 const anchor={"format":"pcbwb-independent-review-anchor-audit","version":1,"scope":"model-anchor-and-angle-only-not-jlcpcb-cpl","revisionSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","boardSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","reviewManifestSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","footprintsSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","orderReady":false,"sourceAuthenticated":false,"drcRerun":false,"centroidVerified":false,"rotationVerified":false,"assemblyVerified":false,"anchorParity":true,"modelAngleParity":true,"reviewPartsPlacementParity":true};
@@ -70,4 +70,30 @@ test("common DNP: reject malformed or foreign templates",()=>{
  for(const template of [doc,{...common(),boardSha256:"bad"},
    {...common(),placements:[row,{...row,ref:"r1"}]},{...common(),orderReady:true}])
   assert.throws(()=>collectCommonVariant(template,["R1"]));
+});
+
+test("common DNP restore: exact snapshot canonicalizes selection and does not mutate",()=>{
+ const template=common();template.placements.push({...row,ref:"J1"});
+ const saved=collectCommonVariant(template,["R2","J1"]);saved.excludedRefs.reverse();
+ const before=JSON.stringify([template,saved]);
+ assert.deepEqual(restoreCommonVariant(template,saved),{
+  selection:collectCommonVariant(template,["J1","R2"]),rebound:false});
+ assert.equal(JSON.stringify([template,saved]),before);
+});
+test("common DNP restore: manifest rebinding needs explicit permission and identical PCB and revision",()=>{
+ const template=common(),saved=collectCommonVariant(template,["R1"]);
+ const fresh={...template,reviewManifestSha256:"d".repeat(64)};
+ assert.throws(()=>restoreCommonVariant(fresh,saved));
+ assert.deepEqual(restoreCommonVariant(fresh,saved,true),{
+  selection:collectCommonVariant(fresh,["R1"]),rebound:true});
+ for(const key of ["revisionSha256","boardSha256"])
+  assert.throws(()=>restoreCommonVariant({...fresh,[key]:"e".repeat(64)},saved,true));
+ assert.throws(()=>restoreCommonVariant(fresh,saved,"true"));
+});
+test("common DNP restore: malformed shape, hashes, flags and stale references rejected",()=>{
+ const template=common(),saved=collectCommonVariant(template,["R1"]);
+ for(const invalid of [null,{...saved,version:2},{...saved,format:"other"},
+  {...saved,orderReady:true},{...saved,reviewManifestSha256:"bad"},
+  ...[[],["R1","R2"],["R1","R1"],["R3"],["r1"],[1]].map(excludedRefs=>({...saved,excludedRefs}))])
+  assert.throws(()=>restoreCommonVariant(template,invalid,true));
 });

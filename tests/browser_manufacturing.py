@@ -1281,6 +1281,38 @@ def run():
                         "excludedRefs": [template["placements"][0]["ref"]]}
                     expect(control("variant-status")).to_contain_text("保存済み")
                     dnp.first.uncheck()
+                    def restore_variant(payload):
+                        control("variant-load").set_input_files(
+                            {"name": "variant.json", "mimeType": "application/json",
+                             "buffer": json.dumps(payload).encode("utf8")})
+                    restore_variant(selection)
+                    expect(control("variant-status")).to_contain_text("読込済み")
+                    expect(dnp.first).to_be_checked()
+                    dnp.first.uncheck()
+                    stale = {**selection, "reviewManifestSha256": "0"*64}
+                    if stale["reviewManifestSha256"] == selection["reviewManifestSha256"]:
+                        stale["reviewManifestSha256"] = "1"*64
+                    restore_variant(stale)
+                    expect(control("variant-status")).to_contain_text("読込不可")
+                    expect(dnp.first).not_to_be_checked()
+                    control("variant-rebind").check()
+                    restore_variant(stale)
+                    expect(control("variant-status")).to_contain_text("選択のみ引継ぎ")
+                    expect(dnp.first).to_be_checked()
+                    expect(control("variant-rebind")).not_to_be_checked()
+                    for key in ("revisionSha256", "boardSha256"):
+                        invalid = {**selection, key: "0"*64}
+                        if invalid[key] == selection[key]:
+                            invalid[key] = "1"*64
+                        control("variant-rebind").check()
+                        restore_variant(invalid)
+                        expect(control("variant-status")).to_contain_text("読込不可")
+                        expect(dnp.first).to_be_checked()
+                        control("variant-rebind").uncheck()
+                    restore_variant({**selection, "excludedRefs": ["NO_SUCH_PART"]})
+                    expect(control("variant-status")).to_contain_text("読込不可")
+                    expect(dnp.first).to_be_checked()
+                    dnp.first.uncheck()
                     control("correction-complete").click()
                     expect(control("correction-status")).to_contain_text("保存不可")
                     control("correction-review").click()
@@ -1360,7 +1392,10 @@ def run():
                     expect(control("correction-status")).to_contain_text("補正再検証済み参考BOM/CPL ZIP取得")
                     control("variant-review").click()
                     expect(control("variant-status")).to_contain_text("取得不可")
-                    dnp.first.check()
+                    control("variant-rebind").check()
+                    restore_variant(stale)
+                    expect(control("variant-status")).to_contain_text("選択のみ引継ぎ")
+                    expect(dnp.first).to_be_checked()
                     with page.expect_download(timeout=240000) as event:
                         control("variant-review").click()
                     variant = event.value
