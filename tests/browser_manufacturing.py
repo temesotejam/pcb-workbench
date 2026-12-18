@@ -1345,6 +1345,14 @@ def run():
                     expect(control("variant-status")).to_contain_text("一括追加済み")
                     expect(control("variant-named-list").locator("option")).to_have_count(2)
                     expect(dnp.nth(1)).to_be_checked()
+                    # Retain the existing stand-alone archive success case.
+                    for name in ("Fixture A", "Fixture B"):
+                        control("variant-named-list").select_option(name)
+                        control("variant-named-delete").click()
+                    load_archive(archive)
+                    expect(control("variant-status")).to_contain_text("一括追加済み")
+                    expect(control("variant-named-list").locator("option")).to_have_count(2)
+                    expect(dnp.nth(1)).to_be_checked()
                     control("variant-named-list").select_option("Fixture A")
                     control("variant-named-restore").click()
                     expect(dnp.first).to_be_checked()
@@ -1501,6 +1509,21 @@ def run():
                     expect(control("status")).to_contain_text("DNP設定は未読込")
                     expect(control("correction-template")).to_be_disabled()
                     assert save_artwork() == committed
+                    # Opening a project alone cannot restore a checked parts snapshot.
+                    with page.expect_download(timeout=390000) as regenerated:
+                        control("parts").click()
+                    with zipfile.ZipFile(regenerated.value.path()) as fresh_zip:
+                        assert json.loads(fresh_zip.read("design.json")) == committed
+                    expect(control("correction-template")).to_be_enabled()
+                    expect(control("variant-named-list").locator("option")).to_have_count(0)
+                    load_project_variants(portable_project)
+                    expect(control("variant-status")).to_contain_text("一括追加済み")
+                    expect(control("variant-named-list").locator("option")).to_have_count(2)
+                    expect(dnp.first).not_to_be_checked()
+                    expect(dnp.nth(1)).not_to_be_checked()
+                    for name in ("Fixture A", "Fixture B"):
+                        control("variant-named-list").select_option(name)
+                        control("variant-named-delete").click()
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
                     print("Live Chromium parts ZIP, portable project and CLI-equivalent correction template verified:", fixture_name, flush=True)
 
