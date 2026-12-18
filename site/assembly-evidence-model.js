@@ -206,3 +206,26 @@ export function editCommonNamedVariants(template,raw,name,excludedRefs){
   }
   return JSON.stringify({format:variantArchiveFormat,version:1,entries});
 }
+
+
+/** Transfer a collection of named DNP intents, not manufacturing evidence.
+ * Keep each original manifest binding; restore still requires explicit rebind. */
+export function exportCommonNamedVariants(template,raw){
+  const entries=readCommonNamedVariants(template,raw);
+  if(!entries.length)throw Error("保存済みDNP設定がありません");
+  return JSON.stringify({format:variantArchiveFormat,version:1,entries});
+}
+
+/** Atomic additive import. Do not silently replace even an identical name. */
+export function mergeCommonNamedVariants(template,raw,incomingRaw){
+  const existing=readCommonNamedVariants(template,raw);
+  if(typeof incomingRaw!=="string")throw Error("DNPアーカイブが不正です");
+  const incoming=readCommonNamedVariants(template,incomingRaw);
+  if(!incoming.length)throw Error("読込対象のDNP設定がありません");
+  const names=new Set(existing.map(e=>e.name));
+  if(incoming.some(e=>names.has(e.name)))throw Error("同名のDNP設定が存在します。既存の設定は変更しません");
+  if(existing.length+incoming.length>20)throw Error("DNP保存数は20件までです");
+  const next=JSON.stringify({format:variantArchiveFormat,version:1,entries:[...existing,...incoming]});
+  readCommonNamedVariants(template,next);
+  return next;
+}
