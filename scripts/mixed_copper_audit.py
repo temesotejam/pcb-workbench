@@ -2,7 +2,8 @@
 
 The expected geometry is computed from model coordinates, not parsed from the
 KiCad board that produced the plots. Round THT and rectangular/circular top
-SMD pads, straight tracks and round through vias only. No zone/net/DRC approval.
+SMD pads, straight tracks and round through vias only. Explicit dual-side paste
+mode also admits bottom SMD model pads. No zone/net/DRC approval.
 """
 from collections import Counter
 from decimal import Decimal, ROUND_HALF_UP
@@ -46,7 +47,10 @@ def point(row):
     return (Decimal(100) + mm(row["x"]), Decimal(-100) + mm(row["y"]))
 
 
-def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=frozenset(), four_layer=False):
+def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=frozenset(), four_layer=False,
+                      allow_bottom_smd=False):
+    if type(allow_bottom_smd) is not bool or (allow_bottom_smd and common_mount_review is not True):
+        raise ValueError("Explicit common bottom SMD review required")
     if type(four_layer) is not bool:
         raise ValueError("Invalid four-layer option")
     layer_map = FOUR_LAYERS if four_layer else LAYERS
@@ -69,7 +73,8 @@ def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=fr
     identities = set()
     base = {"ref", "pin", "x", "y", "rotation", "layer", "shape"}
     for p in pads:
-        if not isinstance(p, dict) or not base.issubset(p) or p["layer"] != "top":
+        if (not isinstance(p, dict) or not base.issubset(p) or
+                p["layer"] not in (("top", "bottom") if allow_bottom_smd else ("top",))):
             raise ValueError("Unsupported mixed pad")
         if not all(isinstance(p[k], str) and p[k] for k in ("ref", "pin")):
             raise ValueError("Invalid pad identity")
@@ -82,7 +87,7 @@ def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=fr
         if p["shape"] == "circle" and set(p) in (base | {"radius"}, base | {"radius", "drill"}):
             size = positive(p["radius"]) * 2
             if "drill" in p:
-                if positive(p["drill"]) >= size:
+                if p["layer"] != "top" or positive(p["drill"]) >= size:
                     raise ValueError("Invalid plated pad")
                 through[(point(p), size)] += 1
                 continue
@@ -92,10 +97,10 @@ def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=fr
                 size = size[::-1]
         else:
             raise ValueError("Unsupported mixed pad geometry")
-        flashes["top"][(point(p), size)] += 1
+        flashes[p["layer"]][(point(p), size)] += 1
     if not through and common_mount_review is not True:
         raise ValueError("Expected at least one round plated pad")
-    if common_mount_review is True and not through and not flashes["top"]:
+    if common_mount_review is True and not through and not any(flashes.values()):
         raise ValueError("Expected nonempty common pad inventory")
     centers = set()
     for v in vias:
@@ -144,6 +149,23 @@ def audit_mixed_paste(pads, gerber, *, common_mount_review=False):
             "stencilQualified": False, "orderReady": False}
 
 
+def audit_explicit_side_paste(pads, gerber, *, side):
+    """Check positive X2 side identity and nominal flash geometry, including empty sides."""
+    if side not in ("Top", "Bot"):
+        raise ValueError("Unsupported paste side")
+    lines = [line.strip() for line in gerber.splitlines()]
+    for attr, value in (("FileFunction", "Paste," + side), ("FilePolarity", "Positive")):
+        matches = [i for i, line in enumerate(lines) if "TF." + attr + "," in line]
+        accepted = {"%TF." + attr + "," + value + "*%",
+                    "G04 #@! TF." + attr + "," + value + "*"}
+        if len(matches) != 1 or lines[matches[0]] not in accepted:
+            raise ValueError("Unexpected paste " + attr)
+        if matches[0] >= next((i for i, line in enumerate(lines)
+                               if line.startswith(("%ADD", "%AM", "D", "X"))), len(lines)):
+            raise ValueError("Late paste metadata")
+    return {"side": side, **audit_mixed_paste(pads, gerber, common_mount_review=True)}
+
+
 def audit_mixed_mask(pads, through, gerber, *, side):
     """Nominal zero-margin apertures with tented through vias on both sides."""
     strokes, flashes = parse_mask_openings(gerber, side=side)
@@ -156,7 +178,11 @@ def audit_mixed_mask(pads, through, gerber, *, side):
 
 
 def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, verify_mask=False,
-                       common_mount_review=False, filled_board=None, four_layer=False):
+                       common_mount_review=False, filled_board=None, four_layer=False,
+                       verify_back_paste=False):
+    if type(verify_back_paste) is not bool or (verify_back_paste and (
+            common_mount_review is not True or verify_paste is not True or verify_mask is not True)):
+        raise ValueError("Explicit common dual-side paste and mask review required")
     if type(four_layer) is not bool or (four_layer and (common_mount_review is not True or filled_board is None)):
         raise ValueError("Explicit common four-layer filled review required")
     layer_map = FOUR_LAYERS if four_layer else LAYERS
@@ -175,7 +201,9 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
         profile = ["F.Cu", "B.Cu", "Edge.Cuts", "F.Paste"]
         if verify_mask:
             profile += ["F.Mask", "B.Mask"]
-        inventory = (audit_four_layer_review_plots(paths, front_paste=True, solder_mask=True)
+        if verify_back_paste:
+            profile += ["B.Paste"]
+        inventory = (audit_four_layer_review_plots(paths, front_paste=True, back_paste=verify_back_paste, solder_mask=True)
                      if four_layer else audit_fabrication_plot_files(paths, profile))
         layers = {side: inventory[layer] for side, layer in layer_map.items()}
         layers.update({"outline": inventory["Edge.Cuts"], "topPaste": inventory["F.Paste"]})
@@ -192,7 +220,7 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
                 filled_zone_nets.add(table.get(net, net))
     tracks, pads, through, vias = expected_geometry(
         preview, common_mount_review=common_mount_review, filled_zone_nets=filled_zone_nets,
-        four_layer=four_layer)
+        four_layer=four_layer, allow_bottom_smd=verify_back_paste)
     result = {}
     for side, layer in layer_map.items():
         regions = Counter() if filled_board is not None else None
@@ -216,12 +244,18 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
               "orderReady": False}
     if outline is not None:
         report["outlineGeometry"] = outline
-    if verify_paste:
+    if verify_paste and not verify_back_paste:
         paste = layers["topPaste"]
         report["frontPasteGeometry"] = {
             **paste, **audit_mixed_paste(pads["top"], by_name[paste["file"]].read_text(encoding="ascii"),
                                       common_mount_review=common_mount_review)}
         report["scope"] = "mixed model nominal copper, rectangular outline and zero-margin front paste geometry only"
+    if verify_back_paste:
+        for side, layer, field, tag in (("top", "F.Paste", "frontPasteGeometry", "Top"),
+                                        ("bottom", "B.Paste", "backPasteGeometry", "Bot")):
+            item = inventory[layer]
+            report[field] = {**item, **audit_explicit_side_paste(
+                pads[side], by_name[item["file"]].read_text(encoding="ascii"), side=tag)}
     if verify_mask:
         report["maskGeometry"] = {}
         for side, layer, tag in (("top", "F.Mask", "Top"), ("bottom", "B.Mask", "Bot")):
@@ -230,11 +264,14 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
                 **item, **audit_mixed_mask(pads[side], through,
                     by_name[item["file"]].read_text(encoding="ascii"), side=tag)}
         report["scope"] = "mixed model nominal copper, rectangular outline, zero-margin front paste and tented mask geometry only"
+    if verify_back_paste:
+        report["scope"] = "mixed model nominal copper, rectangular outline, zero-margin dual-side paste and tented mask geometry only"
     if filled_board is not None:
         report["scope"] += "; exact filled zone contours"
     if common_mount_review:
-        report["mountClass"] = ("mixed" if pads["top"] and through else
-                                "smd-only" if pads["top"] else "tht-only")
+        has_smd = bool(pads["top"] or pads["bottom"])
+        report["mountClass"] = ("mixed" if has_smd and through else
+                                "smd-only" if has_smd else "tht-only")
     return report
 
 
@@ -257,7 +294,9 @@ if __name__ == "__main__":
     if isinstance(request, dict) and set(request) in ({"board", "preview"}, {"board", "preview", "verifyPaste"},
                                                              {"board", "preview", "verifyPaste", "verifyMask"},
                                                              {"board", "preview", "verifyPaste", "verifyMask", "commonMountReview"},
-                                                             {"board", "preview", "verifyPaste", "verifyMask", "commonMountReview", "fourLayer"}):
+                                                             {"board", "preview", "verifyPaste", "verifyMask", "commonMountReview", "fourLayer"},
+                                                             {"board", "preview", "verifyPaste", "verifyMask", "commonMountReview", "verifyBackPaste"},
+                                                             {"board", "preview", "verifyPaste", "verifyMask", "commonMountReview", "fourLayer", "verifyBackPaste"}):
         if not isinstance(request["board"], dict):
             raise ValueError("Missing mixed board dimensions")
         if "verifyPaste" in request and request["verifyPaste"] is not True:
@@ -268,11 +307,14 @@ if __name__ == "__main__":
             raise ValueError("Explicit common mount review must be true")
         if "fourLayer" in request and request["fourLayer"] is not True:
             raise ValueError("Explicit four-layer review must be true")
+        if "verifyBackPaste" in request and request["verifyBackPaste"] is not True:
+            raise ValueError("Explicit back paste review must be true")
         report = audit_mixed_copper(request["preview"], paths, board=request["board"],
                                     verify_paste=request.get("verifyPaste", False),
                                     verify_mask=request.get("verifyMask", False),
                                     common_mount_review=request.get("commonMountReview", False), filled_board=filled_board,
-                                    four_layer=request.get("fourLayer", False))
+                                    four_layer=request.get("fourLayer", False),
+                                    verify_back_paste=request.get("verifyBackPaste", False))
     else:
         if filled_board is not None:
             raise ValueError("Explicit common model envelope required for zone audit")
