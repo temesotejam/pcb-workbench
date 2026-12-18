@@ -1238,6 +1238,43 @@ def run():
                     expect(control("correction-status")).to_contain_text("保存不可")
                     control("correction-review").click()
                     expect(control("correction-status")).to_contain_text("取得不可")
+                    # Restore only an exact-snapshot draft; rejected files must not mutate inputs.
+                    def restore_correction(payload):
+                        control("correction-load").set_input_files(
+                            {"name": "correction.json", "mimeType": "application/json",
+                             "buffer": json.dumps(payload).encode("utf8")})
+                    def correction_field(ref, key):
+                        return control("correction-rows").locator(
+                            '[data-correction-ref="'+ref+'"] [data-correction-field="'+key+'"]')
+                    first = template["placements"][0]["ref"]
+                    draft = json.loads(json.dumps(template))
+                    draft["placements"][0].update(offsetXmm=0, offsetYmm=-0.25,
+                                                   datumSource="Synthetic test datum")
+                    draft["placements"].reverse()
+                    restore_correction(draft)
+                    expect(control("correction-status")).to_contain_text("読込済み")
+                    expect(correction_field(first,"offsetXmm")).to_have_value("0")
+                    expect(correction_field(first,"offsetYmm")).to_have_value("-0.25")
+                    expect(correction_field(first,"angleOffsetDeg")).to_have_value("")
+                    with page.expect_download() as event:
+                        control("correction-draft").click()
+                    roundtrip = json.loads(Path(event.value.path()).read_text(encoding="utf8"))
+                    draft["placements"].reverse()
+                    assert roundtrip == draft
+                    for key in ("reviewManifestSha256","boardSha256","revisionSha256"):
+                        invalid = json.loads(json.dumps(template))
+                        invalid[key] = "0"*64 if invalid[key] != "0"*64 else "1"*64
+                        restore_correction(invalid)
+                        expect(control("correction-status")).to_contain_text("読込不可")
+                        expect(correction_field(first,"offsetYmm")).to_have_value("-0.25")
+                    invalid = json.loads(json.dumps(template))
+                    invalid["placements"][0]["manufacturerPart"] += " altered"
+                    restore_correction(invalid)
+                    expect(control("correction-status")).to_contain_text("部品識別情報")
+                    expect(correction_field(first,"offsetYmm")).to_have_value("-0.25")
+                    restore_correction(template)
+                    expect(control("correction-status")).to_contain_text("読込済み")
+                    expect(correction_field(first,"offsetYmm")).to_have_value("")
                     for group in control("correction-rows").locator("[data-correction-ref]").all():
                         for key,value in (("offsetXmm","0"),("offsetYmm","0"),("angleOffsetDeg","0"),
                                           ("datumSource","Synthetic test datum"),("orientationSource","Synthetic test orientation")):
@@ -1252,6 +1289,12 @@ def run():
                         row.update(offsetXmm=0, offsetYmm=0, angleOffsetDeg=0,
                                    datumSource="Synthetic test datum", orientationSource="Synthetic test orientation")
                     assert filled == expected
+                    restore_correction(template)
+                    expect(control("correction-status")).to_contain_text("読込済み")
+                    expect(correction_field(first,"offsetXmm")).to_have_value("")
+                    restore_correction(filled)
+                    expect(control("correction-status")).to_contain_text("読込済み")
+                    expect(correction_field(first,"offsetXmm")).to_have_value("0")
                     result = json.loads(subprocess.check_output(
                         ["python3", "-m", "scripts.common_artwork_assembly_candidate", str(parts_download.path()),
                          "--corrections", str(filled_download.path()), "--verify-origin"], cwd=ROOT, timeout=120))
