@@ -244,7 +244,7 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
               "orderReady": False}
     if outline is not None:
         report["outlineGeometry"] = outline
-    if verify_paste:
+    if verify_paste and not verify_back_paste:
         paste = layers["topPaste"]
         report["frontPasteGeometry"] = {
             **paste, **audit_mixed_paste(pads["top"], by_name[paste["file"]].read_text(encoding="ascii"),
