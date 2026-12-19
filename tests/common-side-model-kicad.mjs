@@ -149,6 +149,32 @@ try{
       writeFileSync(profile,Buffer.concat([profileBytes,Buffer.from("\nG04 modified profile*\n")]));
       assert.throws(()=>applyCorrections(corrections,["--verify-origin"]),/Origin audit input digest mismatch/);
     }finally{writeFileSync(profile,profileBytes)}
+    // A translated outline must still fail after every affected digest is rebound.
+    const manifestPath=join(out,"manifest.json"),gerberAuditPath=join(out,"model-gerber-audit.json"),
+      provenancePath=join(out,"model-provenance.json");
+    const saved=[manifestPath,gerberAuditPath,provenancePath].map(p=>[p,readFileSync(p)]);
+    try{
+      const original=profileBytes.toString("ascii");
+      const shifted=original.replace(/^X(-?[0-9]+)/gm,(_,x)=>"X"+(Number(x)+1000000));
+      assert.notEqual(shifted,original);
+      writeFileSync(profile,shifted);
+      const m=read(manifestPath),identity=m.layers["Edge.Cuts"];
+      identity.sha256=sha(profile);m.files[identity.file]=identity.sha256;
+      writeFileSync(manifestPath,JSON.stringify(m));
+      const a=read(gerberAuditPath);
+      a.reviewManifestSha256=sha(manifestPath);a.audit.outlineIdentity=identity;
+      writeFileSync(gerberAuditPath,JSON.stringify(a));
+      const provenance=read(provenancePath);
+      provenance.reviewManifestSha256=sha(manifestPath);
+      provenance.modelGerberAuditSha256=sha(gerberAuditPath);
+      writeFileSync(provenancePath,JSON.stringify(provenance));
+      const rebound={...corrections,reviewManifestSha256:sha(manifestPath),
+        modelGerberAuditSha256:sha(gerberAuditPath),modelProvenanceSha256:sha(provenancePath)};
+      assert.throws(()=>applyCorrections(rebound,["--verify-origin"]),/Gerber board outline geometry mismatch/);
+    }finally{
+      writeFileSync(profile,profileBytes);
+      for(const [p,bytes] of saved)writeFileSync(p,bytes);
+    }
     console.log("Frozen common "+label+" fresh POS/Gerber profile frame review passed");
     const docPath=join(out,"common-design.json"),docBytes=readFileSync(docPath);
     try{
