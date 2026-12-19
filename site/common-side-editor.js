@@ -1,6 +1,8 @@
 // Independent working copy: no storage writes; explicit hosted review only.
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "./common-side-aware-review.js";
 
+import {appendRouteWaypoint,routeDraftCopper} from "./route-geometry.js";
+
 const layers=["top","inner1","inner2","bottom"];
 const colors={top:"#e6a36c",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"};
 const limit=2000000;
@@ -22,6 +24,14 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <label>表示層<select id="common-side-view"><option value="all">全層</option><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
   <label><input type="checkbox" id="common-side-drag"> ランドをドラッグして部品移動（0.25 mmグリッド）</label>
   <p>ドラッグ中は仮表示。離した時に既存の配置検証を実行します。Escで取消。配線済み部品は移動できません。</p>
+  <label><input type="checkbox" id="common-side-sketch"> ランドをクリックして新規配線（0.25 mmグリッド）</label>
+  <label><input type="checkbox" id="common-side-sketch-via"> 次の中継点を貫通ビアにする</label>
+  <label>ビア接続先<select id="common-side-sketch-layer"><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
+  <label>ビア外径 mm<input type="number" step="any" id="common-side-sketch-diameter" value="0.7"></label>
+  <label>穴径 mm<input type="number" step="any" id="common-side-sketch-drill" value="0.3"></label>
+  <button type="button" id="common-side-sketch-back">直前の中継点を戻す</button>
+  <button type="button" id="common-side-sketch-cancel">仮配線を取消</button>
+  <p role="status" id="common-side-sketch-status">始点ランド→中継点（任意）→同一ネットの終点ランド。Escで取消。仮配線はDRC未実行です。</p>
   <svg id="common-side-preview" tabindex="0" role="img" aria-label="両面PCB参考プレビュー" style="width:100%;max-height:480px;min-height:160px"></svg>
   <label>既存配線<select id="common-side-route"></select></label>
   <label>始点<select id="common-side-from"></select></label>
@@ -39,7 +49,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   </fieldset>`;
   parent.append(panel);
   const $=id=>panel.querySelector("#common-side-"+id);
-  let current=null,epoch=0,plotBusy=false,drag=null;
+  let current=null,epoch=0,plotBusy=false,drag=null,sketch=null,sketchCursor=null;
   const plotButtons=()=>{$("plots").disabled=plotBusy||!current?.report.board||!!current?.report.preview.ratlines.length;};
   const plotStatus=s=>$("plots-status").textContent=s;
   const status=s=>$("status").textContent=s;
@@ -87,13 +97,13 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     for(const s of p.segments)if(visible(s.layer))line(s,{stroke:colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-side-segment":s.routeId,"data-layer":s.layer});
     for(const a of p.pads)if(visible(a.layer))add("rect",{x:a.x-a.width/2,y:-a.y-a.height/2,width:a.width,height:a.height,
       transform:"rotate("+(-a.rotation)+" "+a.x+" "+(-a.y)+")",fill:colors[a.layer],stroke:"#fff","stroke-width":.06,
-      "data-side-pad":a.ref+":"+a.pin,"data-side-ref":a.ref,"data-layer":a.layer},a.ref+":"+a.pin+" / "+a.layer);
+      "data-side-pad":a.ref+":"+a.pin,"data-side-ref":a.ref,"data-side-pin":a.pin,"data-layer":a.layer},a.ref+":"+a.pin+" / "+a.layer);
     for(const v of p.vias){add("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#d3a552","data-side-via":v.routeId},v.net);
       add("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#16332e"});}
   }
   function accept(next,replace=false){
     const ref=replace?"":$("ref").value,from=replace?"":$("from").value,to=replace?"":$("to").value;
-    cancelDrag();current=next;epoch++;$("controls").disabled=false;
+    cancelDrag();cancelSketch();current=next;epoch++;$("controls").disabled=false;
     fill("ref",next.document.project.components.map(c=>[c.ref,c.ref]),ref);
     const pins=next.report.preview.pads.map(p=>[pinValue(p),p.ref+":"+p.pin+" / "+p.layer]);
     fill("from",pins,from);fill("to",pins,to);
@@ -111,7 +121,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   function edit(change){accept(editCommonSideAwareReviewDocument(base(),requireCurrent().document,change,options()))}
   $("copy").onclick=()=>guard(()=>{const doc=source();if(!doc)throw Error("確定した共通4層設計が必要です");load(doc)});
   $("load").onchange=async()=>{
-    cancelDrag();const input=$("load"),file=input.files[0],token=++epoch;
+    cancelDrag();cancelSketch();const input=$("load"),file=input.files[0],token=++epoch;
     if(plotBusy)plotStatus("設計読込により取得を無効化しました");
     if(!file)return;
     try{if(file.size>limit)throw Error("JSONは2 MB以下にしてください");
@@ -137,6 +147,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   }
   $("drag").onchange=()=>{
     cancelDrag();
+    if($("drag").checked){$("sketch").checked=false;cancelSketch();}
     canvas.style.touchAction=$("drag").checked?"none":"";
     canvas.style.cursor=$("drag").checked?"grab":"";
   };
@@ -156,7 +167,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       for(const pad of canvas.querySelectorAll("[data-side-ref]")){
         if(pad.getAttribute("data-side-ref")!==ref)continue;
         const clone=pad.cloneNode(true);
-        clone.removeAttribute("data-side-ref");clone.removeAttribute("data-side-pad");
+        clone.removeAttribute("data-side-ref");clone.removeAttribute("data-side-pad");clone.removeAttribute("data-side-pin");
         ghost.append(clone);
       }
       canvas.setPointerCapture(e.pointerId);
@@ -190,17 +201,105 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   });
   canvas.addEventListener("pointercancel",e=>{if(drag?.id===e.pointerId)cancelDrag();});
   canvas.addEventListener("lostpointercapture",e=>{if(drag?.id===e.pointerId)cancelDrag();});
-  panel.addEventListener("keydown",e=>{if(e.key==="Escape"&&drag){e.preventDefault();cancelDrag();}});
-  panel.addEventListener("toggle",()=>{if(!panel.open)cancelDrag();});
-  $("ref").onchange=()=>{cancelDrag();placement()};
-  $("route").onchange=routeSelection;
-  $("view").onchange=()=>{cancelDrag();draw()};
+  const sketchStatus=s=>$("sketch-status").textContent=s;
+  function cancelSketch(){
+    sketch=null;sketchCursor=null;
+    $("preview").querySelector("[data-side-sketch-preview]")?.remove();
+    $("sketch-via").checked=false;
+    sketchStatus("始点ランド→中継点（任意）→同一ネットの終点ランド。Escで取消。仮配線はDRC未実行です。");
+  }
+  function drawSketch(){
+    canvas.querySelector("[data-side-sketch-preview]")?.remove();
+    if(!sketch)return;
+    const ghost=document.createElementNS(canvas.namespaceURI,"g");
+    ghost.setAttribute("data-side-sketch-preview","");
+    ghost.setAttribute("pointer-events","none");ghost.setAttribute("opacity",".75");
+    const add=(tag,attrs)=>{
+      const e=document.createElementNS(canvas.namespaceURI,tag);
+      for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));
+      ghost.append(e);
+    };
+    const path=routeDraftCopper(sketch,sketchCursor);
+    for(const s of path.segments)add("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,
+      stroke:colors[s.layer],"stroke-width":s.width,"stroke-dasharray":".6 .3","stroke-linecap":"round","data-sketch-layer":s.layer});
+    for(const v of path.vias)add("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"none",stroke:"#ffdc82","stroke-width":.15});
+    add("circle",{cx:sketch.start.x,cy:-sketch.start.y,r:.45,fill:"none",stroke:"white","stroke-width":.15});
+    canvas.append(ghost);
+  }
+  const activeLayer=()=>routeDraftCopper(sketch).layer;
+  function describeSketch(){
+    sketchStatus("仮配線 "+sketch.net+" / "+activeLayer()+" / 中継点 "+sketch.waypoints.length+"（未確定・DRC未実行）");
+  }
+  $("sketch").onchange=()=>{
+    cancelDrag();cancelSketch();
+    if($("sketch").checked){
+      $("drag").checked=false;$("route").value="";routeSelection();
+      $("view").value="all";draw();
+    }
+    canvas.style.touchAction=$("sketch").checked||$("drag").checked?"none":"";
+    canvas.style.cursor=$("sketch").checked?"crosshair":$("drag").checked?"grab":"";
+  };
+  $("sketch-back").onclick=()=>{
+    if(!sketch)return;
+    if(sketch.waypoints.length===0){cancelSketch();return;}
+    sketch={...sketch,waypoints:sketch.waypoints.slice(0,-1)};
+    $("sketch-via").checked=false;describeSketch();drawSketch();
+  };
+  $("sketch-cancel").onclick=cancelSketch;
+  canvas.addEventListener("pointermove",e=>{
+    if(!sketch||!$("sketch").checked||!e.isPrimary)return;
+    try{const p=point(e);sketchCursor={x:snap(p.x),y:snap(p.y)};drawSketch();}
+    catch{sketchCursor=null;drawSketch();}
+  });
+  canvas.addEventListener("pointerleave",()=>{if(sketch){sketchCursor=null;drawSketch();}});
+  canvas.addEventListener("click",e=>{
+    if(!$("sketch").checked||!current||e.button!==0)return;
+    e.preventDefault();
+    try{
+      const target=e.target.closest("[data-side-pad]");
+      const pin=target?{ref:target.getAttribute("data-side-ref"),pin:target.getAttribute("data-side-pin")}:null;
+      if(pin){
+        const p=current.report.preview.pads.find(a=>a.ref===pin.ref&&a.pin===pin.pin);
+        if(!p)throw Error("対応ランドなし");
+        const net=current.document.project.nets.find(n=>n.pins.some(a=>a.ref===pin.ref&&a.pin===pin.pin));
+        if(!net)throw Error("論理ネット未接続のランド");
+        if(!sketch){
+          const width=$("width").valueAsNumber;
+          if(!Number.isFinite(width)||width<.05||width>5||Number(width.toFixed(6))!==width)throw Error("配線幅が不正です");
+          sketch={from:pin,net:net.name,start:{x:p.x,y:p.y},startLayer:p.layer,width,fourLayer:true,waypoints:[]};
+          $("from").value=pinValue(pin);canvas.focus({preventScroll:true});
+        }else{
+          if($("sketch-via").checked)throw Error("ビア位置はランド以外の基板上を選択してください");
+          if(net.name!==sketch.net)throw Error("異なるネットへの配線はできません");
+          if(pin.ref===sketch.from.ref&&pin.pin===sketch.from.pin)throw Error("別の終点ランドを選択してください");
+          if(p.layer!==activeLayer())throw Error("終点の面へビアで切り替えてください");
+          const change={type:"add-route",from:sketch.from,to:pin,layer:sketch.startLayer,width:sketch.width,waypoints:sketch.waypoints};
+          // The same atomic model admission used by numeric edits validates all geometry.
+          edit(change);sketchStatus("配線を確定しました（独立DRC未実行）");return;
+        }
+      }else{
+        if(!sketch)return;
+        const p=point(e);
+        const via=$("sketch-via").checked?{diameter:$("sketch-diameter").valueAsNumber,drill:$("sketch-drill").valueAsNumber,toLayer:$("sketch-layer").value}:undefined;
+        sketch=appendRouteWaypoint({...current.document.project,schemaVersion:2},sketch,{x:p.x,y:-p.y},via);
+        $("sketch-via").checked=false;
+      }
+      sketchCursor=null;describeSketch();drawSketch();
+    }catch(e){sketchStatus("仮配線拒否: "+e.message);}
+  });
+  panel.addEventListener("keydown",e=>{if(e.key==="Escape"&&(drag||sketch)){e.preventDefault();cancelDrag();cancelSketch();}});
+  panel.addEventListener("toggle",()=>{if(!panel.open){cancelDrag();cancelSketch();}});
+  $("ref").onchange=()=>{cancelDrag();cancelSketch();placement()};
+  $("route").onchange=()=>{cancelSketch();if($("route").value){$("sketch").checked=false;$("sketch").onchange();}routeSelection();};
+  $("view").onchange=()=>{cancelDrag();cancelSketch();draw()};
+  for(const id of ["from","to","width","waypoints"])$(id).addEventListener("change",cancelSketch);
   $("place").onclick=()=>guard(()=>edit({type:"place",view:"pcb",ref:$("ref").value,x:$("x").valueAsNumber,y:$("y").valueAsNumber,rotation:Number($("angle").value),side:$("face").value}));
   const geometry=from=>{
     if($("waypoints").value.length>64000)throw Error("中継点JSONが長すぎます");
     return {layer:padLayer(from),width:$("width").valueAsNumber,waypoints:JSON.parse($("waypoints").value)};
   };
   $("add").onclick=()=>guard(()=>{
+    if(sketch)throw Error("先に仮配線を確定または取消してください");
     if($("route").value)throw Error("新規を選択してください");
     const from=selectedPin("from"),to=selectedPin("to");
     edit({type:"add-route",from,to,...geometry(from)});
