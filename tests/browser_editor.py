@@ -5663,6 +5663,8 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 cs("load").set_input_files({"name":"common.json","mimeType":"application/json","buffer":json.dumps(doc).encode()})
                 expect(cs("status")).to_contain_text("参考設計")
                 expect(cs("plots")).to_be_disabled()
+                expect(cs("assembly-template")).to_be_disabled()
+                expect(cs("assembly-submit")).to_be_disabled()
                 expect(cs("preview").locator('[data-side-pad][data-layer="top"]')).to_have_count(4)
                 cs("ref").select_option(ref)
                 cs("angle").select_option("90")
@@ -5771,6 +5773,45 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("plots-status")).to_contain_text("取得不可")
                 assert plot_methods == ["GET"], plot_methods
                 common_side_page.unroute("**/api/common-side-model-plots", bad_plot_service)
+                assembly_methods = []
+                def template_service(route):
+                    import hashlib
+                    import io
+                    import zipfile
+                    assembly_methods.append(route.request.method)
+                    if route.request.method == "GET":
+                        route.fulfill(json={"service":"pcbwb-common-side-assembly-preview-v1",
+                            "orderReady":False,"assemblyVerified":False,"copperLayers":4,
+                            "localEvidenceOptIn":True,"templateRequired":True})
+                        return
+                    raw = route.request.post_data_buffer
+                    req = json.loads(raw)
+                    assert req["corrections"] is None
+                    rows = [{"ref":c["ref"],"lcsc":c["lcsc"],"manufacturerPart":"Synthetic",
+                        "package":"0805","side":"Bottom" if c["pcb"].get("side")=="bottom" else "Top",
+                        **dict.fromkeys(("offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"))}
+                        for c in req["document"]["project"]["components"]]
+                    template = {"format":"pcbwb-hosted-common-side-correction-input","version":1,
+                        "orderReady":False,"localEvidence":req["localEvidence"],"inputDocumentSha256":"a"*64,
+                        "commonDocumentSha256":"b"*64,"footprintsSha256":"c"*64,"placements":rows}
+                    output = io.BytesIO()
+                    with zipfile.ZipFile(output,"w",zipfile.ZIP_DEFLATED) as z:
+                        z.writestr("source-request.json",raw)
+                        z.writestr("corrections-template.json",json.dumps(template))
+                    body = output.getvalue()
+                    route.fulfill(status=200,content_type="application/zip",body=body,headers={
+                        "X-PCBWB-Source-SHA256":hashlib.sha256(raw).hexdigest(),
+                        "X-PCBWB-Bundle-SHA256":hashlib.sha256(body).hexdigest()})
+                common_side_page.route("**/api/common-side-assembly-preview",template_service)
+                cs("assembly-template").click()
+                expect(cs("assembly-status")).to_contain_text("2 部品")
+                expect(cs("assembly-fields").locator("input")).to_have_count(10)
+                expect(cs("assembly-fields").locator("input").first).to_have_value("")
+                expect(cs("assembly-submit")).to_be_enabled()
+                cs("assembly-submit").click()
+                expect(cs("assembly-status")).to_contain_text("全て入力")
+                assert assembly_methods == ["GET","POST"], assembly_methods
+                common_side_page.unroute("**/api/common-side-assembly-preview",template_service)
                 cs("face").select_option("top")
                 cs("place").click()
                 expect(cs("status")).to_contain_text("変更拒否")
@@ -5778,6 +5819,8 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 cs("route").select_option("T1")
                 cs("width").fill("0.3")
                 cs("update").click()
+                expect(cs("assembly-fields").locator("input")).to_have_count(0)
+                expect(cs("assembly-submit")).to_be_disabled()
                 with common_side_page.expect_download() as output:
                     cs("save").click()
                 saved_side = json.loads(Path(output.value.path()).read_text())

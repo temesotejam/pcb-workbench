@@ -732,3 +732,96 @@ async function modelPlotSummary(bytes,source,common){
   if(Object.entries(bindings).some(([k,h])=>anchor[k]!==h))reject();
   return {layers:layers.length,plotFiles:plotNames.length,orderReady:false};
 }
+
+
+// Common-side stateless assembly API: exact request echo and bounded ZIP,
+// review-only identity/coordinate parity. Hashes do not authenticate suppliers.
+export async function hostedCommonSideAssemblySummary(bytes,source){
+  const reject=()=>{throw Error("両面実装参考ZIPの内容照合に失敗しました")};
+  const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
+  const exact=(o,keys)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+  const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
+  const hash=v=>typeof v==="string"&&/^[0-9a-f]{64}$/.test(v);
+  const description=v=>typeof v==="string"&&v.trim().length>0&&[...v].length<=500;
+  const number=(v,max)=>typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=max;
+  const fields=["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"];
+  const identities=["ref","lcsc","manufacturerPart","package","side"];
+  if(!(source instanceof Uint8Array)||source.length>2000000||!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max)reject();
+  const req=JSON.parse(dec.decode(source)),doc=req.document,cs=doc?.project?.components;
+  if(!exact(req,["document","localEvidence","corrections"])||typeof req.localEvidence!=="boolean"||
+     doc?.project?.schemaVersion!==4||!Array.isArray(cs)||!cs.length||cs.length>100)reject();
+  const components=new Map(cs.map(c=>[c.ref,c]));
+  if(components.size!==cs.length)reject();
+  const template=t=>{
+    if(!exact(t,["format","version","orderReady","localEvidence","inputDocumentSha256","commonDocumentSha256","footprintsSha256","placements"])||
+       t.format!=="pcbwb-hosted-common-side-correction-input"||t.version!==1||t.orderReady!==false||
+       t.localEvidence!==req.localEvidence||!["inputDocumentSha256","commonDocumentSha256","footprintsSha256"].every(k=>hash(t[k]))||
+       !Array.isArray(t.placements)||t.placements.length!==cs.length)reject();
+    const refs=new Set();
+    for(const e of t.placements){
+      const c=components.get(e?.ref);
+      if(!exact(e,[...identities,...fields])||!c||refs.has(e.ref)||e.lcsc!==c.lcsc||
+         !/^C[1-9][0-9]{0,11}$/.test(e.lcsc)||!description(e.manufacturerPart)||!description(e.package)||
+         e.side!==(c.pcb.side==="bottom"?"Bottom":"Top"))reject();
+      if(req.corrections===null?fields.some(k=>e[k]!==null):
+         !number(e.offsetXmm,100)||!number(e.offsetYmm,100)||!number(e.angleOffsetDeg,360)||
+         !description(e.datumSource)||!description(e.orientationSource))reject();
+      refs.add(e.ref);
+    }
+    return t;
+  };
+  const bom="REVIEW_ONLY-JLCPCB-BOM.csv",cpl="REVIEW_ONLY-JLCPCB-CPL.csv",report="corrections-review.json",manifest="preview-manifest.json";
+  const names=req.corrections===null?["source-request.json","corrections-template.json"]:["source-request.json",bom,cpl,report,manifest];
+  const seen=new Map();let total=0;
+  const files=unzipSync(bytes,{filter:e=>{
+    if(!names.includes(e.name)||seen.has(e.name)||!Number.isSafeInteger(e.originalSize)||e.originalSize<1||e.originalSize>max)reject();
+    seen.set(e.name,e.originalSize);total+=e.originalSize;if(total>max)reject();return true;
+  }});
+  if(seen.size!==names.length||Object.keys(files).length!==names.length||
+     names.some(n=>!seen.has(n)||files[n]?.length!==seen.get(n)))reject();
+  const echo=files["source-request.json"];
+  if(echo.length!==source.length||!echo.every((v,i)=>v===source[i]))reject();
+  const parse=n=>JSON.parse(dec.decode(files[n]));
+  if(req.corrections===null)return {template:template(parse("corrections-template.json")),count:cs.length,orderReady:false};
+  const t=template(req.corrections),m=parse(manifest),p=parse(report);
+  const flags=["orderReady","assemblyVerified","partIdentityVerified","stockVerified"];
+  const binding=["commonDocumentSha256","footprintsSha256"];
+  if(m?.format!=="pcbwb-common-side-jlcpcb-csv-preview"||m.version!==1||m.status!=="REVIEW_ONLY_DO_NOT_ORDER"||
+     m.units!=="mm"||m.referenceCount!==cs.length||[...flags,"factoryOriginVerified"].some(k=>m[k]!==false)||
+     p?.format!=="pcbwb-common-side-assembly-correction-review"||p.version!==1||
+     [...flags,"sourceAuthenticated","centroidVerified","rotationVerified"].some(k=>p[k]!==false)||
+     p.freshIndependentPosAudit!==true||p.freshGerberOutlineAudit!==true||p.sideSpecificAngleOffset!==true||
+     p.gerberOutlineFrame?.posAndGerberOutlineFrameVerified!==true||p.gerberOutlineFrame.factoryOriginVerified!==false||
+     JSON.stringify(p.gerberOutlineFrame.modelCenterInPosAndGerberMm)!=="[100,-100]"||
+     binding.some(k=>m[k]!==t[k]||p[k]!==t[k])||!exact(m.files,[bom,cpl,report]))reject();
+  for(const n of [bom,cpl,report])if(m.files[n]!==await sha(files[n]))reject();
+  const map=(rows,key)=>{
+    const result=new Map();
+    if(!Array.isArray(rows)||rows.length!==cs.length)reject();
+    for(const row of rows){const ref=key(row);if(!components.has(ref)||result.has(ref))reject();result.set(ref,row);}
+    return result;
+  };
+  const corrected=map(p.placements,v=>v?.ref),anchors=map(p.anchorAudit?.placements,v=>v?.ref);
+  const br=map(parseReviewParts(dec.decode(files[bom]),["Comment","Designator","Footprint","LCSC Part #"]),v=>v[1]);
+  const cr=map(parseReviewParts(dec.decode(files[cpl]),["Designator","Mid X","Mid Y","Layer","Rotation"]),v=>v[0]);
+  const near=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=0.0000011;
+  const decimal=v=>typeof v==="string"&&/^-?\d+(?:\.\d+)?$/.test(v)?Number(v):NaN;
+  const angle=(v,w)=>Number.isFinite(v)&&v>=0&&v<360&&Math.abs(((v-w+180)%360+360)%360-180)<=0.0000011;
+  const board=doc.project.board;
+  for(const e of t.placements){
+    const c=components.get(e.ref),q=corrected.get(e.ref),a=anchors.get(e.ref),b=br.get(e.ref),row=cr.get(e.ref);
+    const rot=((c.pcb.rotation%360)+360)%360;
+    if(![0,90,180,270].includes(rot)||a.side!==e.side||a.modelRotationDeg!==rot||
+       !near(a.modelXmm,c.pcb.x)||!near(a.modelYmm,c.pcb.y)||
+       !near(a.kiCadXmm,100+c.pcb.x)||!near(a.kiCadYmm,-100+c.pcb.y)||
+       q.side!==e.side||q.lcsc!==e.lcsc||!exact(q.correction,Object.keys(e))||Object.keys(e).some(k=>q.correction[k]!==e[k]))reject();
+    const x=e.side==="Bottom"?-e.offsetXmm:e.offsetXmm,y=e.offsetYmm;
+    const [dx,dy]=[[x,y],[-y,x],[-x,-y],[y,-x]][rot/90];
+    if(!near(q.candidateXmm,a.kiCadXmm+dx)||!near(q.candidateYmm,a.kiCadYmm+dy)||
+       !angle(q.candidateRotationDeg,rot+e.angleOffsetDeg)||
+       Math.abs(q.candidateXmm-100)>board.width/2||Math.abs(q.candidateYmm+100)>board.height/2||
+       !description(b[0])||b[2]!==e.package||b[3]!==e.lcsc||row[3]!==e.side||
+       !near(decimal(row[1]),q.candidateXmm)||!near(decimal(row[2]),q.candidateYmm)||!angle(decimal(row[4]),q.candidateRotationDeg))reject();
+  }
+  return {count:cs.length,orderReady:false};
+}
