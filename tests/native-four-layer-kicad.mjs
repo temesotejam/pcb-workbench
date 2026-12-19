@@ -5,6 +5,8 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
+import {unzipSync,zipSync,strToU8} from "fflate";
+import {hostedDetachedModelPlotSummary} from "../library/browser-independent-review-project.js";
 import {validateProject,validateDetachedSideProject,applyDetachedSideEdit,applyDetachedSideTransaction} from "../site/project-model.js";
 import {inspectNativeRouteCandidate,inspectDetachedRouteCandidate} from "../site/native-route-candidate.js";
 import {upgradeFourLayerProject,editFourLayerProject} from "../site/native-four-layer.js";
@@ -813,6 +815,7 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",ROOT/"dist")) as se
    data=response.read()
    assert response.headers["X-PCBWB-Source-SHA256"]==hashlib.sha256(source).hexdigest()
    assert response.headers["X-PCBWB-Bundle-SHA256"]==hashlib.sha256(data).hexdigest()
+  Path(sys.argv[1]+"-hosted-model.zip").write_bytes(data)
   with zipfile.ZipFile(io.BytesIO(data)) as z, TemporaryDirectory() as temp:
    assert z.testzip() is None and z.read("source-project.json")==source
    root=Path(temp)
@@ -841,6 +844,30 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",ROOT/"dist")) as se
   server.shutdown()
   thread.join()
 `,model],{timeout:400000,stdio:"pipe"});
+        const delivered=new Uint8Array(readFileSync(model+"-hosted-model.zip"));
+        const request=new Uint8Array(readFileSync(model));
+        const summary=await hostedDetachedModelPlotSummary(delivered,request);
+        assert.equal(summary.layers,11);
+        assert.equal(summary.orderReady,false);
+        await assert.rejects(()=>hostedDetachedModelPlotSummary(delivered,strToU8("{}")));
+        const changed=unzipSync(delivered),plot=Object.keys(changed).find(n=>n.startsWith("review/plots/"));
+        changed[plot][0]^=1;
+        await assert.rejects(()=>hostedDetachedModelPlotSummary(zipSync(changed),request));
+        const extra=unzipSync(delivered);extra["unexpected.txt"]=strToU8("extra");
+        await assert.rejects(()=>hostedDetachedModelPlotSummary(zipSync(extra),request));
+        const absent=unzipSync(delivered);delete absent["review/model-gerber-audit.json"];
+        await assert.rejects(()=>hostedDetachedModelPlotSummary(zipSync(absent),request));
+        const promoted=unzipSync(delivered),parse=n=>JSON.parse(new TextDecoder().decode(promoted[n]));
+        const auditName="review/model-gerber-audit.json",provName="review/model-provenance.json",anchorName="assembly-review/anchor-audit.json";
+        const report=parse(auditName);report.orderReady=true;
+        promoted[auditName]=strToU8(JSON.stringify(report));
+        const provenance=parse(provName);
+        provenance.modelGerberAuditSha256=createHash("sha256").update(promoted[auditName]).digest("hex");
+        promoted[provName]=strToU8(JSON.stringify(provenance));
+        const anchor=parse(anchorName);
+        anchor.modelProvenanceSha256=createHash("sha256").update(promoted[provName]).digest("hex");
+        promoted[anchorName]=strToU8(JSON.stringify(anchor));
+        await assert.rejects(()=>hostedDetachedModelPlotSummary(zipSync(promoted),request));
       }
       if(label==="rr"&&mode==="mixed"){
         const wrong=structuredClone(p);wrong.routes[0].layer="bottom";
