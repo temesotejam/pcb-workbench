@@ -75,3 +75,17 @@ python3 -m scripts.common_side_assembly_candidate REVIEW_DIRECTORY --corrections
 Reuses the existing detached fresh KiCad POS audit and mirrored local-axis correction engine; binds the full common document, exact frozen footprint snapshot, projected model/board, provenance, plot manifest and model Gerber audit digests. Rejects stale corrections and missing or altered common inputs. Existing review and hosted ZIP contracts unchanged. Hashes are integrity links, not signatures or supplier evidence. Fresh POS only; no fresh DRC or Gerber audit, no physical centroid/rotation/stock/part-identity or order qualification. Use new output paths; no production CPL emitted.
 
 Local Python syntax compilation and 25 isolated assertions passed on the exact new module (Git blob 4e7f287a2fac16b942fa2a1b302e4117a564037a), with synthetic files, real filesystem/hash checks and mocked imported POS/template/correction-engine boundaries. Local git DNS failed and Bun/KiCad CLI unavailable. Extended real RR/RC KiCad CI with top/bottom nonzero offsets and angles, incomplete/stale/mutated document rejection and nonmutation. New full CI not yet verified. Next: finish CI, reuse independent Gerber outline audit for common side, then JLCPCB-header review-only BOM/CPL and hosted/browser integration. No dependencies, existing user designs, order or production-gate changes.
+
+
+## Common side fresh POS / Gerber profile frame — 2026-12-19 JST
+
+PR #427 original head cc0fcce passed build/Chromium 50477313821 and manufacturing 50477313826; hosted container 50477313832 initially failed on runner host port 443 already in use during Compose startup, after standalone real KiCad smoke checks. Retrying the failed workflow succeeded (attempt 2). No security or production configuration was relaxed. Original head was not merged before extending the same PR.
+
+Optional fresh outline frame audit:
+```sh
+python3 -m scripts.common_side_assembly_candidate REVIEW_DIRECTORY --corrections corrections-input.json --verify-origin > corrections-frame-review.json
+```
+
+Reuse the existing exact model and native rectangular outline parsers; read the actual archived profile, verify its X2 identity and digests against the bound manifest and model report, compare actual four strokes with both model dimensions and native board, and compare independent KiCad POS in the shared absolute mm frame (100,-100). Preserve old behavior without the flag. No fresh full-stack Gerber, DRC, supplier centroid, rotation, factory datum, assembly or order qualification. Explicitly do not change order gates.
+
+Extended existing real KiCad RR/RC integration with a successful framed correction, unchanged placement output, altered Gerber digest rejection, and translated Gerber rejection even after rebinding all affected hashes. New head CI pending; local git DNS failed, Bun and KiCad CLI unavailable. Next: verify final head CI, fix real failures, merge only after checks pass; reuse JLCPCB-header review-only table output for both sides, then browser/hosted delivery. No new dependencies, user design modifications or orders.
