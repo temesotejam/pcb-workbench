@@ -12,6 +12,7 @@ import {serializeSideAwareReferenceBoard,serializeReferenceBoard,referenceReview
 import {inspectDetachedZonePreview} from "../site/detached-zone-preview.js";
 import {detachedAssemblyReviewTables} from "../site/assembly-review.js";
 import {detachedGerberPreview} from "../scripts/detached-model-review.mjs";
+import {routeCopper} from "../site/route-geometry.js";
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const catalog=read("dist/catalog.json"),fp="dist/footprint-preview.json";
 const fixture=read("projects/native-resistors-vias/native.json");
@@ -623,6 +624,47 @@ if vias:
 else:
     reject(files,[{"x":0,"y":0,"diameter":.6,"drill":.3,"net":"test"}])
 `,join(modelReview,"plots")],{input:JSON.stringify(expectedVias),timeout:30000});
+      assert.equal(provenance.modelNetAssignmentsVerified,true);
+      assert.equal(modelAudit.modelNetAssignmentsVerified,true);
+      const expected=detachedGerberPreview(p,parts);
+      const segmentNets=(p.routes??[]).flatMap(route=>
+        routeCopper(p,{parts},route,{allowBottom:true}).segments.map(()=>route.net));
+      const netParity=modelAudit.audit.modelNetParity;
+      assert.deepEqual(netParity,{nets:p.nets.length,pads:expected.pads.length,
+        unassignedPads:expected.pads.filter(pad=>!p.nets.some(n=>n.pins.some(pin=>pin.ref===pad.ref&&pin.pin===pad.pin))).length,
+        tracks:expected.segments.length,vias:expected.vias.length,
+        serializedNetAssignmentsVerified:true,gerberNetAttributesVerified:false,orderReady:false});
+      // Hold actual board bytes fixed while changing expected source assignments;
+      // geometry-only Gerber comparison would still pass.
+      execFileSync("python3",["-c",`import json,sys,copy
+from pathlib import Path
+from scripts.detached_net_audit import audit_detached_net_assignments as audit
+data=json.load(sys.stdin)
+source=Path(sys.argv[1]).read_text()
+model,preview,nets=data["model"],data["preview"],data["segmentNets"]
+assert audit(source,model,preview,nets)["serializedNetAssignmentsVerified"]
+def reject(m,p,n):
+    try: audit(source,m,p,n)
+    except ValueError: return
+    raise AssertionError("Accepted invalid source net inventory")
+bad=copy.deepcopy(model)
+owner=next(n for n in bad["nets"] if n["pins"])
+owner["pins"].pop()
+reject(bad,preview,nets)
+bad=copy.deepcopy(preview)
+bad["pads"][0]["x"]+=.01
+reject(model,bad,nets)
+if nets:
+    reject(model,preview,nets[:-1])
+    reject(model,preview,["not-a-net",*nets[1:]])
+if len(model["nets"])>1 and nets:
+    other=next(n["name"] for n in model["nets"] if n["name"]!=nets[0])
+    reject(model,preview,[other,*nets[1:]])
+if preview["vias"]:
+    bad=copy.deepcopy(preview)
+    bad["vias"][0]["net"]="not-a-net"
+    reject(model,bad,nets)
+`,join(modelReview,"reference-4layer.kicad_pcb")],{input:JSON.stringify({model:p,preview:expected,segmentNets}),timeout:30000});
       assert.equal(modelAudit.orderReady,false);
       assert.equal(modelAudit.assemblyVerified,false);
       assert.deepEqual(read(join(modelReview,"model.json")),p);

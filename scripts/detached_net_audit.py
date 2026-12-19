@@ -1,0 +1,145 @@
+"""Exact source net assignment audit for detached zone-free four-layer SMD boards.
+
+Compares named nets, pad identities and centers, and per-net track/via geometry.
+This is serialized-board assignment parity, not Gerber net extraction or ERC.
+"""
+from collections import Counter
+from decimal import Decimal, InvalidOperation
+from .zone_fill import parse_board, children, one, net_table
+
+LAYERS = {"top": "F.Cu", "inner1": "In1.Cu", "inner2": "In2.Cu", "bottom": "B.Cu"}
+GRID = Decimal("0.000001")
+
+
+def number(value):
+    try:
+        d = Decimal(str(value))
+        rounded = d.quantize(GRID)
+    except InvalidOperation as exc:
+        raise ValueError("Invalid net audit number") from exc
+    if not d.is_finite() or abs(d) > 10000 or abs(d-rounded) > Decimal("0.000000001"):
+        raise ValueError("Invalid net audit coordinate")
+    return rounded
+
+
+def model_point(p):
+    return (100 + number(p["x"]), 100 - number(p["y"]))
+
+
+def xy(node, field):
+    value = one(node, field)
+    if len(value) != 3:
+        raise ValueError("Invalid net audit point")
+    return tuple(map(number, value[1:]))
+
+
+def scalar(node, field):
+    value = one(node, field)
+    if len(value) != 2:
+        raise ValueError("Invalid net audit field")
+    return value[1]
+
+
+def track(net, layer, a, b, width):
+    return (net, layer, *sorted((a, b)), width)
+
+
+def audit_detached_net_assignments(source, model, preview, segment_nets):
+    if len(source) > 4*1024*1024:
+        raise ValueError("Net audit board too large")
+    root = parse_board(source)
+    if children(root, "zone") or children(root, "arc"):
+        raise ValueError("Unsupported net audit copper")
+    table = net_table(root)
+    names = {n["name"] for n in model["nets"]}
+    if (len(names) != len(model["nets"]) or len(table) != len(names)
+            or set(table.values()) != names or any(not k.isdecimal() or int(k) <= 0 for k in table)):
+        raise ValueError("Detached net table mismatch")
+    owners = {}
+    for net in model["nets"]:
+        for p in net["pins"]:
+            key = (p["ref"], p["pin"])
+            if key in owners:
+                raise ValueError("Duplicate model net endpoint")
+            owners[key] = net["name"]
+
+    def assigned(node, *, pad=False):
+        fields = children(node, "net")
+        if pad and not fields:
+            return None
+        value = one(node, "net")
+        if len(value) != (3 if pad else 2) or value[1] not in table:
+            raise ValueError("Unknown serialized net")
+        name = table[value[1]]
+        if pad and value[2] != name:
+            raise ValueError("Pad net name/number mismatch")
+        return name
+
+    expected_pads = {}
+    for p in preview["pads"]:
+        key = (p["ref"], p["pin"])
+        if key in expected_pads:
+            raise ValueError("Duplicate expected pad")
+        expected_pads[key] = (owners.get(key), LAYERS[p["layer"]], model_point(p))
+    if not set(owners) <= set(expected_pads):
+        raise ValueError("Unknown model net endpoint")
+    actual_pads = {}
+    refs = set()
+    for fp in children(root, "footprint"):
+        ref_fields = [t for t in children(fp, "fp_text") if len(t) >= 3 and t[1] == "reference"]
+        if len(ref_fields) != 1 or ref_fields[0][2] in refs:
+            raise ValueError("Missing or duplicate footprint reference")
+        ref = ref_fields[0][2]
+        refs.add(ref)
+        side = scalar(fp, "layer")
+        if side not in ("F.Cu", "B.Cu"):
+            raise ValueError("Unsupported footprint side")
+        at = one(fp, "at")
+        if len(at) not in (3, 4):
+            raise ValueError("Invalid footprint placement")
+        ax, ay = map(number, at[1:3])
+        angle = number(at[3]) if len(at) == 4 else 0
+        if angle not in (0, 90, 180, 270):
+            raise ValueError("Unsupported footprint angle")
+        for p in children(fp, "pad"):
+            if len(p) < 4 or p[2] != "smd":
+                raise ValueError("Unsupported net audit pad")
+            key = (ref, p[1])
+            if key in actual_pads:
+                raise ValueError("Duplicate serialized pad")
+            local = one(p, "at")
+            if len(local) != 4:
+                raise ValueError("Invalid local pad placement")
+            x, y = map(number, local[1:3])
+            dx, dy = {0: (x,y), 90: (y,-x), 180: (-x,-y), 270: (-y,x)}[angle]
+            if side not in one(p, "layers")[1:]:
+                raise ValueError("Pad copper side mismatch")
+            actual_pads[key] = (assigned(p, pad=True), side, (ax+dx, ay+dy))
+    if refs != {c["ref"] for c in model["components"]} or actual_pads != expected_pads:
+        raise ValueError("Detached pad net/identity/center mismatch")
+
+    if len(segment_nets) != len(preview["segments"]) or any(n not in names for n in segment_nets):
+        raise ValueError("Invalid expected track net inventory")
+    expected_tracks = Counter(track(n, LAYERS[s["layer"]], model_point(s["from"]),
+                                    model_point(s["to"]), number(s["width"]))
+                              for n, s in zip(segment_nets, preview["segments"]))
+    actual_tracks = Counter(track(assigned(s), scalar(s, "layer"), xy(s, "start"),
+                                  xy(s, "end"), number(scalar(s, "width")))
+                            for s in children(root, "segment"))
+    if actual_tracks != expected_tracks:
+        raise ValueError("Detached track net/geometry mismatch")
+    expected_vias = Counter((v["net"], model_point(v), number(v["diameter"]), number(v["drill"]))
+                            for v in preview["vias"])
+    actual_vias = Counter()
+    for v in children(root, "via"):
+        if one(v, "layers")[1:] != ["F.Cu", "B.Cu"]:
+            raise ValueError("Unsupported net audit via span")
+        actual_vias[(assigned(v), xy(v, "at"), number(scalar(v, "size")),
+                     number(scalar(v, "drill")))] += 1
+    if actual_vias != expected_vias:
+        raise ValueError("Detached via net/geometry mismatch")
+    return {"nets": len(names), "pads": len(actual_pads),
+            "unassignedPads": sum(v[0] is None for v in actual_pads.values()),
+            "tracks": sum(actual_tracks.values()), "vias": sum(actual_vias.values()),
+            "serializedNetAssignmentsVerified": True, "gerberNetAttributesVerified": False,
+            "orderReady": False}
