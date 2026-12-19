@@ -74,6 +74,7 @@ try{
     const bad=structuredClone(document);bad.evidence.pop();
     assert.throws(()=>commonSideModelReview(base,bad,blocked));
     assert.equal(existsSync(blocked),false);
+    execFileSync("python3",["-m","tests.common_side_hosted",input,out],{stdio:"inherit",timeout:300000});
     console.log("Frozen common "+label+" DRC, Gerber, drill and net audit passed");
   }
 }finally{rmSync(root,{recursive:true,force:true})}
