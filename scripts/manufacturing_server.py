@@ -1421,6 +1421,8 @@ def detached_side_bundle(source, review, catalog, pads, assembly, *, audit_model
             or provenance.get("reviewManifestSha256") != digest(review / "manifest.json")
             ):
         raise Rejected("Detached review provenance or file hash mismatch")
+    if audit_model:
+        validate_detached_model_audit(review, provenance)
     if common_document is None:
         if (read_json(review / "model.json") != json.loads(source)
                 or read_json(review / "catalog.json") != read_json(catalog)
@@ -1434,8 +1436,6 @@ def detached_side_bundle(source, review, catalog, pads, assembly, *, audit_model
                 or read_json(review / "model.json") != {**common_document["project"], "schemaVersion": 2}):
             raise Rejected("Common side review document or model identity mismatch")
         assembly_paths = []
-    if audit_model:
-        validate_detached_model_audit(review, provenance)
     if sum(p.stat().st_size for p in paths + assembly_paths) + len(source) > MAX_RESULT:
         raise Rejected("Detached review and assembly output exceeds size limit")
     output = io.BytesIO()
