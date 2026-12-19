@@ -5811,6 +5811,22 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 cs("assembly-submit").click()
                 expect(cs("assembly-status")).to_contain_text("全て入力")
                 assert assembly_methods == ["GET","POST"], assembly_methods
+                expect(cs("assembly-combined")).to_be_enabled()
+                cs("assembly-combined").click()
+                expect(cs("assembly-status")).to_contain_text("全て入力")
+                combined_methods = []
+                def bad_combined_service(route):
+                    combined_methods.append(route.request.method)
+                    route.fulfill(json={"service":"pcbwb-common-side-assembly-preview-v1",
+                        "orderReady":False,"assemblyVerified":False,"copperLayers":4,
+                        "localEvidenceOptIn":True,"templateRequired":True})
+                common_side_page.route("**/api/common-side-combined-review",bad_combined_service)
+                for i in range(10):
+                    cs("assembly-fields").locator("input").nth(i).fill("0" if i%5<3 else "Synthetic evidence")
+                cs("assembly-combined").click()
+                expect(cs("assembly-status")).to_contain_text("取得不可")
+                assert combined_methods == ["GET"], combined_methods
+                common_side_page.unroute("**/api/common-side-combined-review",bad_combined_service)
                 common_side_page.unroute("**/api/common-side-assembly-preview",template_service)
                 cs("face").select_option("top")
                 cs("place").click()
@@ -5821,6 +5837,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 cs("update").click()
                 expect(cs("assembly-fields").locator("input")).to_have_count(0)
                 expect(cs("assembly-submit")).to_be_disabled()
+                expect(cs("assembly-combined")).to_be_disabled()
                 with common_side_page.expect_download() as output:
                     cs("save").click()
                 saved_side = json.loads(Path(output.value.path()).read_text())
