@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import threading
 from socketserver import ThreadingMixIn
 from http.server import HTTPServer, SimpleHTTPRequestHandler
@@ -123,6 +124,10 @@ MAX_REPORT = 4 * 1024 * 1024
 MAX_INPUT = 2_000_000
 MAX_RESULT = 32 * 1024 * 1024
 MAX_CONNECTIONS = 8
+# deploy/Caddyfile allows 400s until response headers. Reserve time for
+# bounded ZIP processing, cleanup and response transport; this is not a hard
+# wall-clock guarantee for in-process filesystem or compression operations.
+COMMON_SIDE_ASSEMBLY_BUDGET = 330.0
 FILES = ("Gerber.zip", "BOM.csv", "CPL.csv", "DO_NOT_ORDER.txt",
          "validation.json", "erc.json", "drc.json")
 
@@ -162,15 +167,32 @@ class Rejected(Exception):
     pass
 
 
-def run_stage(command, cwd, env, stdout=subprocess.DEVNULL):
+def remaining_budget(deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise Rejected("Manufacturing review deadline exceeded")
+    return remaining
+
+
+def run_stage(command, cwd, env, stdout=subprocess.DEVNULL, *, deadline=None):
+    if deadline is not None:
+        remaining_budget(deadline)  # Do not start work after expiry.
     with subprocess.Popen(command, cwd=cwd, env=env, stdout=stdout,
                           stderr=subprocess.DEVNULL, start_new_session=True) as proc:
         try:
-            return proc.wait(timeout=180)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
+            # Recalculate after spawn so process startup consumes the budget.
+            timeout = 180 if deadline is None else min(180, remaining_budget(deadline))
+            result = proc.wait(timeout=timeout)
+        except (subprocess.TimeoutExpired, Rejected) as exc:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             proc.wait()
-            raise Rejected("Manufacturing stage timed out")
+            raise Rejected("Manufacturing stage timed out") from exc
+        if deadline is not None:
+            remaining_budget(deadline)
+        return result
 
 
 def read_json(path):
@@ -1307,6 +1329,7 @@ def common_side_model_plots(source):
 
 def common_side_assembly_preview(source, *, combined=False):
     """Stateless two-phase template/CSV preview; rebuild and audit on each call."""
+    deadline = time.monotonic() + COMMON_SIDE_ASSEMBLY_BUDGET
     from .common_side_jlcpcb_preview import BOM_NAME, CPL_NAME
     from .workspace_assembly_position import read_bounded
 
@@ -1335,14 +1358,14 @@ def common_side_assembly_preview(source, *, combined=False):
                        str(input_path), str(review_dir), "--parts-review"]
             if request["localEvidence"]:
                 command.append("--local-evidence")
-            if run_stage(command, ROOT, env):
+            if run_stage(command, ROOT, env, deadline=deadline):
                 raise Rejected("Common side model or independent manufacturing/parts audit rejected")
             if json.loads(read_bounded(review_dir / "common-design.json")) != doc:
                 raise ValueError("Common document changed during review")
             correction_command = ["python3", "-m", "scripts.common_side_assembly_candidate", str(review_dir)]
             template_path = work / "template.json"
             with template_path.open("xb") as stream:
-                if run_stage(correction_command, ROOT, env, stdout=stream):
+                if run_stage(correction_command, ROOT, env, stdout=stream, deadline=deadline):
                     raise Rejected("Fresh independent placement template audit rejected")
             bound = json.loads(read_bounded(template_path))
             # Bind stable design/evidence identities, not transient plot or board digests.
@@ -1367,7 +1390,7 @@ def common_side_assembly_preview(source, *, combined=False):
                 corrections_path = work / "corrections.json"
                 corrections_path.write_text(json.dumps(bound, allow_nan=False), encoding="utf8")
                 if run_stage(correction_command + ["--corrections", str(corrections_path),
-                        "--verify-origin", "--jlcpcb-preview-dir", str(preview)], ROOT, env):
+                        "--verify-origin", "--jlcpcb-preview-dir", str(preview)], ROOT, env, deadline=deadline):
                     raise Rejected("Fresh independent origin or CSV correction audit rejected")
                 files = {name: read_bounded(preview / name) for name in
                          (BOM_NAME, CPL_NAME, "corrections-review.json", "preview-manifest.json")}
@@ -1375,7 +1398,10 @@ def common_side_assembly_preview(source, *, combined=False):
                     plots = detached_side_bundle(source, review_dir, None, None,
                         review_dir / "assembly-review", audit_model=True, common_document=doc,
                         common_parts=True)
-                    return combine_common_side_review(source, plots, files)
+                    remaining_budget(deadline)
+                    result = combine_common_side_review(source, plots, files)
+                    remaining_budget(deadline)
+                    return result
             files["source-request.json"] = source
             if sum(map(len, files.values())) > MAX_RESULT:
                 raise ValueError("Assembly preview exceeds limit")
@@ -1385,7 +1411,9 @@ def common_side_assembly_preview(source, *, combined=False):
                     archive.writestr(name, data)
             if output.tell() > MAX_RESULT:
                 raise ValueError("Assembly ZIP exceeds limit")
-            return output.getvalue()
+            result = output.getvalue()
+            remaining_budget(deadline)
+            return result
     except (ValueError, TypeError, KeyError, AttributeError, OSError, ArithmeticError,
             RecursionError, IndexError, csv.Error, subprocess.SubprocessError) as exc:
         raise Rejected("Common side assembly correction evidence or snapshot rejected") from exc
