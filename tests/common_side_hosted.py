@@ -3,6 +3,11 @@ import base64
 import hashlib
 import io
 import json
+import os
+import signal
+import subprocess
+import time
+import unittest
 from pathlib import Path
 import sys
 import tempfile
@@ -14,8 +19,53 @@ import zipfile
 
 from scripts.manufacturing_server import (
     BoundedHTTPServer, make_handler, COMMON_SIDE_MODEL_PLOT_API, COMMON_SIDE_ASSEMBLY_API,
-    detached_side_bundle, combine_common_side_review, COMMON_SIDE_COMBINED_API, Rejected,
+    detached_side_bundle, combine_common_side_review, COMMON_SIDE_COMBINED_API, Rejected, run_stage,
 )
+
+
+class StageBudgetTests(unittest.TestCase):
+    def test_expired(self):
+        with patch("subprocess.Popen") as p:
+            with self.assertRaises(Rejected):
+                run_stage(["never"], ".", {}, deadline=time.monotonic()-1)
+            p.assert_not_called()
+
+    def test_real_ok(self):
+        self.assertEqual(run_stage([sys.executable, "-c", "pass"], ".", os.environ,
+                                   deadline=time.monotonic()+5), 0)
+
+    def test_real_nonzero(self):
+        self.assertEqual(run_stage([sys.executable, "-c", "raise SystemExit(7)"],
+                                   ".", os.environ), 7)
+
+    def test_real_timeout(self):
+        t = time.monotonic()
+        with self.assertRaisesRegex(Rejected, "timed out"):
+            run_stage([sys.executable, "-c", "import time; time.sleep(30)"],
+                      ".", os.environ, deadline=t+.15)
+        self.assertLess(time.monotonic()-t, 5)
+
+    def test_cap_and_shared_budget(self):
+        with patch("subprocess.Popen") as p, patch("time.monotonic", side_effect=[0,1,2,160,161,162]):
+            proc = p.return_value.__enter__.return_value
+            proc.wait.return_value = 0
+            run_stage(["x"], ".", {}, deadline=200)
+            proc.wait.assert_called_with(timeout=180)
+            run_stage(["y"], ".", {}, deadline=200)
+            proc.wait.assert_called_with(timeout=39)
+
+    def test_expired_during_spawn(self):
+        with patch("subprocess.Popen") as p, patch("time.monotonic", side_effect=[0,2]), patch("os.killpg") as kill:
+            proc = p.return_value.__enter__.return_value
+            with self.assertRaises(Rejected):
+                run_stage(["x"], ".", {}, deadline=1)
+            kill.assert_called_once_with(proc.pid, signal.SIGKILL)
+            proc.wait.assert_called_once_with()
+
+    def test_expired_after_wait(self):
+        with patch("subprocess.Popen"), patch("time.monotonic", side_effect=[0,.1,2]):
+            with self.assertRaisesRegex(Rejected, "deadline exceeded"):
+                run_stage(["x"], ".", {}, deadline=1)
 
 
 def main(input_path, review):
@@ -250,4 +300,7 @@ def main(input_path, review):
 
 
 if __name__ == "__main__":
+    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(StageBudgetTests))
+    if not result.wasSuccessful():
+        raise SystemExit(1)
     main(Path(sys.argv[1]), Path(sys.argv[2]))
