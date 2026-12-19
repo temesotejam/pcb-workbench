@@ -59,3 +59,19 @@ Candidate: explicit mutually exclusive routing/drag mode in common side editor. 
 PR #425 head e4aa0c7 passed build/Chromium 50466071615, manufacturing 50466071593 and container 50466071600; squash merged 6060d1fc65105c7fc7b86457b9f08b4ad5ae712b.
 
 Explicit CLI: `node scripts/common-side-model-review.mjs INPUT.json NEW_DIRECTORY --parts-review [--local-evidence]`. Reuse detached independent KiCad POS anchor/angle audit and review tables, against the exact re-admitted common model and serialized board already independently checked for plots, drills, nets and DRC. Stage the two review CSVs and anchor report inside the private output; publish only after successful audit. Preserve ordinary CLI and hosted/browser plot-only inventory; no new dependencies or production gate changes. Reject nonboolean option, case-insensitive duplicate references and existing output. Added both RR/RC real KiCad fixtures checking front/back anchors, angles, hashes and false qualification flags. Syntax parsed in V8 with imports adapted; real KiCad CI pending. Model datum is not supplier centroid, model angle is not JLCPCB placement rotation. No stock, part authentication, schematic ERC, assembly or order qualification. Next: check CI, evidence-bound centroid/rotation correction and explicit hosted/browser assembly-review delivery. No existing user design edits or orders.
+
+
+## Common side bound assembly corrections — 2026-12-19 JST
+
+PR #426 head 98550bb passed build/Chromium 50471924343, manufacturing 50471924310 and hosted container 50471924280; squash merged e98819d9f4e5ddf38933238e109dd9899e77682e. Manufacturing job 155734743002 explicitly logged successful independent assembly anchor and DRC/Gerber/drill/net audits for RR and RC.
+
+New explicit offline correction review:
+```sh
+python3 -m scripts.common_side_assembly_candidate REVIEW_DIRECTORY > corrections-input.json
+# Fill all per-reference offsets (local X right, Y up), side-specific angle delta,
+# datumSource and orientationSource from actual evidence; no default values.
+python3 -m scripts.common_side_assembly_candidate REVIEW_DIRECTORY --corrections corrections-input.json > corrections-review.json
+```
+Reuses the existing detached fresh KiCad POS audit and mirrored local-axis correction engine; binds the full common document, exact frozen footprint snapshot, projected model/board, provenance, plot manifest and model Gerber audit digests. Rejects stale corrections and missing or altered common inputs. Existing review and hosted ZIP contracts unchanged. Hashes are integrity links, not signatures or supplier evidence. Fresh POS only; no fresh DRC or Gerber audit, no physical centroid/rotation/stock/part-identity or order qualification. Use new output paths; no production CPL emitted.
+
+Local Python syntax compilation and 25 isolated assertions passed on the exact new module (Git blob 4e7f287a2fac16b942fa2a1b302e4117a564037a), with synthetic files, real filesystem/hash checks and mocked imported POS/template/correction-engine boundaries. Local git DNS failed and Bun/KiCad CLI unavailable. Extended real RR/RC KiCad CI with top/bottom nonzero offsets and angles, incomplete/stale/mutated document rejection and nonmutation. New full CI not yet verified. Next: finish CI, reuse independent Gerber outline audit for common side, then JLCPCB-header review-only BOM/CPL and hosted/browser integration. No dependencies, existing user designs, order or production-gate changes.
