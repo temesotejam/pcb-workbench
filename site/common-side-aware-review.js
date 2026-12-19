@@ -74,7 +74,11 @@ function admit(base,source,{localImporter=null}={}){
         from:placedPadGeometry(p.components.find(c=>c.ref===l.from.ref).pcb,l.from.pad),
         to:placedPadGeometry(p.components.find(c=>c.ref===l.to.ref).pcb,l.to.pad)}))},
     independentDrcExecuted:false,assemblyVerified:false,orderReady:false};
-  return {document,report,catalog:active.catalog,project};
+  return {document,report,catalog:active.catalog,project,parts};
+}
+// Trusted server-side consumers must re-admit the original frozen document.
+export function resolveCommonSideAwareReviewGeometry(base,source,options={}){
+  return admit(base,source,options);
 }
 export function openCommonSideAwareReviewDocument(base,source,options={}){
   const {document,report}=admit(base,source,options);
