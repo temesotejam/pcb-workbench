@@ -4,6 +4,7 @@ import csv
 import json
 import pathlib
 import re
+from decimal import Decimal
 import subprocess
 
 from .workspace_assembly_position import digest, read_bounded
@@ -98,7 +99,8 @@ def audit_origin(bundle, anchor, bound):
     geometry = audit_mixed_outline({k: model['board'][k] for k in ('width', 'height')}, gerber)
     native = audit_rectangular_outline(board, gerber)
     if (geometry != audit['outlineGeometry'] or native != manifest['outlineParity']
-            or geometry != native):
+            or any(Decimal(geometry[k]) != Decimal(native[k]) for k in ('widthMm', 'heightMm'))
+            or geometry['segments'] != native['segments']):
         raise ValueError('Archived and fresh Gerber profile geometry disagree')
     return {'file': 'plots/' + name, 'sha256': digest(raw), 'outlineGeometry': geometry,
             'modelCenterInPosAndGerberMm': [100, -100],
