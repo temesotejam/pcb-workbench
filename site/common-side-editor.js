@@ -34,7 +34,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <p>同一オリジンのKiCadサービスへ作業コピーと固定資料を送信して独立検証します。静的Pages単体では利用不可。BOM/CPL・発注承認なし。</p>
   <button type="button" id="common-side-plots" disabled>両面独立製造検証・参考ZIP取得</button>
   <p role="status" id="common-side-plots-status">製造参考ZIP未取得</p>
-  </fieldset>
+  </fieldset>`;
   parent.append(panel);
   const $=id=>panel.querySelector("#common-side-"+id);
   let current=null,epoch=0,plotBusy=false;
@@ -110,6 +110,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("copy").onclick=()=>guard(()=>{const doc=source();if(!doc)throw Error("確定した共通4層設計が必要です");load(doc)});
   $("load").onchange=async()=>{
     const input=$("load"),file=input.files[0],token=++epoch;
+    if(plotBusy)plotStatus("設計読込により取得を無効化しました");
     if(!file)return;
     try{if(file.size>limit)throw Error("JSONは2 MB以下にしてください");
       const raw=await file.text();if(token!==epoch||input.files[0]!==file)return;
