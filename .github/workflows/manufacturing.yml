@@ -137,7 +137,9 @@ jobs:
       - name: Independently check native schema-v2 four-layer routes
         env:
           QT_QPA_PLATFORM: offscreen
-        run: node tests/native-four-layer-kicad.mjs
+        run: |
+          node tests/native-four-layer-kicad.mjs
+          node tests/common-side-model-kicad.mjs
       - name: Independently verify and generate draft JLCPCB files
         env:
           QT_QPA_PLATFORM: offscreen
