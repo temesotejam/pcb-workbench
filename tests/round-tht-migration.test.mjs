@@ -1021,3 +1021,55 @@ test("external artwork CLI writes a reloadable copy, never overwrites or publish
     assert.equal(readFileSync(input,"utf8"),before);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+
+import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
+test("common side-aware review retains frozen evidence and logical drawing for RR and RC",()=>{
+  for(const codes of [["C17414","C17414"],["C17414","C14663"]]){
+    const refs=codes.map((code,i)=>(code==="C14663"?"C":"R")+(i===0||code==="C14663"?1:2));
+    const project={schemaVersion:1,name:"Synthetic side-aware coupon",board:{width:40,height:30},
+      components:codes.map((code,i)=>c(refs[i],code,i===0?-7:7,0)),
+      nets:[{name:"SIGNAL",pins:[pin(refs[0],"1"),pin(refs[1],"2")]}],routes:[]};
+    const references=[...new Set(codes)].map(code=>{
+      const part=realCatalog.parts.find(a=>a.lcsc===code);
+      return {...clone(smd),lcsc:code,manufacturerPart:part.manufacturerPart,package:part.package,
+        pads:[{...pad("1",-1),y:.25},{...pad("2",1),y:-.5}]};
+    });
+    const evidence=enableIndependentRegisteredDraftBatch(realCatalog,project,[],references);
+    const source={format:"pcbwb-persistent-mixed-review",version:1,evidence,
+      project:{...project,schemaVersion:4,board:{...project.board,copperLayerCount:4}}};
+    const snapshot=JSON.stringify(source);
+    const top=openCommonSideAwareReviewDocument(realCatalog,source);
+    assert.equal(top.report.preview.pads.length,4);
+    const flipped=editCommonSideAwareReviewDocument(realCatalog,source,{type:"place",view:"pcb",ref:refs[1],x:7,y:0,rotation:90,side:"bottom"});
+    const target=flipped.report.preview.pads.find(a=>a.ref===refs[1]&&a.pin==="2");
+    assert.equal(target.layer,"bottom");assert.ok(Math.abs(target.x-7.5)<1e-9);assert.ok(Math.abs(target.y+1)<1e-9);
+    assert.deepEqual(flipped.document.evidence,evidence);
+    assert.deepEqual(flipped.document.project.nets,project.nets);
+    assert.deepEqual(flipped.document.project.components[1].schematic,project.components[1].schematic);
+    assert.throws(()=>openCommonFourLayerReviewDocument(realCatalog,flipped.document));
+    const edit={type:"add-route",from:pin(refs[0],"1"),to:pin(refs[1],"2"),layer:"top",width:.25,
+      waypoints:[{x:0,y:3,via:{diameter:.7,drill:.3,toLayer:"bottom"}}]};
+    const routed=editCommonSideAwareReviewDocument(realCatalog,flipped.document,edit);
+    assert.deepEqual(routed.report.preview.segments.map(a=>a.layer),["top","bottom"]);
+    assert.equal(routed.report.preview.vias.length,1);assert.equal(routed.report.preview.ratlines.length,0);
+    assert.match(routed.report.board,/\(layer "B.Cu"\)/);
+    assert.match(routed.report.board,/\(layers "B.Cu" "B.Paste" "B.Mask"\)/);
+    assert.equal(routed.report.orderReady,false);assert.equal(routed.report.independentDrcExecuted,false);
+    assert.throws(()=>editCommonSideAwareReviewDocument(realCatalog,routed.document,{type:"place",view:"pcb",ref:refs[1],x:7,y:0,rotation:90,side:"top"}));
+    assert.throws(()=>editCommonSideAwareReviewDocument(realCatalog,flipped.document,{...edit,waypoints:[]}));
+    assert.throws(()=>editCommonSideAwareReviewDocument(realCatalog,flipped.document,{...edit,layer:"bottom"}));
+    for(const mutate of [
+      d=>d.project.routes[0].waypoints[0].via.extra=true,
+      d=>d.project.zones=[{}],d=>d.project.silkscreen=[{}],
+      d=>d.evidence.pop(),d=>d.project.components[1].pcb.side="unknown",
+      d=>d.project.components[1].pcb.x=100
+    ]){
+      const bad=clone(routed.document);mutate(bad);const raw=JSON.stringify(bad);
+      assert.throws(()=>openCommonSideAwareReviewDocument(realCatalog,bad));assert.equal(JSON.stringify(bad),raw);
+    }
+    const removed=editCommonSideAwareReviewDocument(realCatalog,routed.document,{type:"remove-route",id:"T1"});
+    assert.equal(removed.report.preview.segments.length,0);assert.equal(removed.report.preview.ratlines.length,1);
+    assert.equal(JSON.stringify(source),snapshot);
+  }
+});
