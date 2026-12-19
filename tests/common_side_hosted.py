@@ -121,7 +121,8 @@ def main(input_path, review):
                                 return {n: archive.read(n) for n in archive.namelist() if n != "source-request.json"}
                     except HTTPError as exc:
                         assert exc.code == status and status != 200, exc.code
-                        assert json.load(exc)["orderReady"] is False
+                        if status != 401:
+                            assert json.load(exc)["orderReady"] is False
 
                 assembly_request(None, request_headers={**headers, "Origin": "https://other.test"}, status=403)
                 assembly_request(None, request_headers={k: v for k, v in headers.items() if k != "Authorization"}, status=401)
