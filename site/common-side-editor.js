@@ -162,7 +162,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       canvas.setPointerCapture(e.pointerId);
       canvas.append(ghost);
       drag={id:e.pointerId,epoch,ref,pcb:{...c.pcb},start,startClientX:e.clientX,startClientY:e.clientY,ghost};
-      canvas.focus();
+      canvas.focus({preventScroll:true});
     });
   });
   function destination(d,e){
