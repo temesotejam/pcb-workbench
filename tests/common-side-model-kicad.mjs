@@ -116,9 +116,9 @@ try{
       assert.equal(p.offsetXmm,null);assert.equal(p.angleOffsetDeg,null);
       assert.equal(p.datumSource,null);
     }
-    const applyCorrections=e=>{
+    const applyCorrections=(e,extra=[])=>{
       writeFileSync(correctionPath,JSON.stringify(e));
-      return JSON.parse(execFileSync("python3",[...correctionCommand,"--corrections",correctionPath],
+      return JSON.parse(execFileSync("python3",[...correctionCommand,"--corrections",correctionPath,...extra],
         {encoding:"utf8",timeout:120000,stdio:["ignore","pipe","pipe"]}));
     };
     assert.throws(()=>applyCorrections(corrections),/Missing evidence description/);
@@ -136,6 +136,20 @@ try{
       assert.equal(corrected[key],false);
     assert.throws(()=>applyCorrections({...corrections,commonDocumentSha256:"0".repeat(64)}),/snapshot/);
     assert.throws(()=>applyCorrections({...corrections,footprintsSha256:"0".repeat(64)}),/snapshot/);
+    const framed=applyCorrections(corrections,["--verify-origin"]);
+    assert.equal(framed.freshGerberOutlineAudit,true);
+    assert.equal(framed.freshGerberAudit,false);
+    assert.equal(framed.gerberOutlineFrame.posAndGerberOutlineFrameVerified,true);
+    assert.equal(framed.gerberOutlineFrame.factoryOriginVerified,false);
+    assert.deepEqual(framed.gerberOutlineFrame.modelCenterInPosAndGerberMm,[100,-100]);
+    assert.deepEqual(framed.placements,corrected.placements);
+    const profile=join(out,"plots",manifest.layers["Edge.Cuts"].file),profileBytes=readFileSync(profile);
+    assert.equal(framed.gerberOutlineFrame.sha256,sha(profile));
+    try{
+      writeFileSync(profile,Buffer.concat([profileBytes,Buffer.from("\nG04 modified profile*\n")]));
+      assert.throws(()=>applyCorrections(corrections,["--verify-origin"]),/Origin audit input digest mismatch/);
+    }finally{writeFileSync(profile,profileBytes)}
+    console.log("Frozen common "+label+" fresh POS/Gerber profile frame review passed");
     const docPath=join(out,"common-design.json"),docBytes=readFileSync(docPath);
     try{
       writeFileSync(docPath,JSON.stringify({...document,project:{...document.project,name:"changed"}}));
