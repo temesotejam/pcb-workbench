@@ -1,0 +1,134 @@
+// Independent working copy: no storage writes, no network, no production claim.
+import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "./common-side-aware-review.js";
+
+const layers=["top","inner1","inner2","bottom"];
+const colors={top:"#e6a36c",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"};
+const limit=2000000;
+export function mountCommonSideEditor(parent,{catalog,options,source,download,confirmReplace}){
+  const panel=document.createElement("details");
+  panel.id="common-side-panel";
+  panel.innerHTML=`<summary>共通4層・両面SMD配置と配線（参考）</summary>
+  <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。ゾーン・シルク・THT非対応。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
+  <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
+  <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
+  <p role="status" id="common-side-status">未読込</p>
+  <fieldset id="common-side-controls" disabled>
+  <label>部品<select id="common-side-ref"></select></label>
+  <label>X mm<input type="number" step="any" id="common-side-x"></label>
+  <label>Y mm<input type="number" step="any" id="common-side-y"></label>
+  <label>角度<select id="common-side-angle"><option>0</option><option>90</option><option>180</option><option>270</option></select></label>
+  <label>面<select id="common-side-face"><option value="top">表面</option><option value="bottom">裏面</option></select></label>
+  <button type="button" id="common-side-place">配置を反映</button>
+  <label>表示層<select id="common-side-view"><option value="all">全層</option><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
+  <svg id="common-side-preview" role="img" aria-label="両面PCB参考プレビュー" style="width:100%;max-height:480px;min-height:160px"></svg>
+  <label>既存配線<select id="common-side-route"></select></label>
+  <label>始点<select id="common-side-from"></select></label>
+  <label>終点<select id="common-side-to"></select></label>
+  <label>幅 mm<input id="common-side-width" type="number" step="any" value="0.25"></label>
+  <label>中継点JSON（例: [{"x":0,"y":3,"via":{"diameter":0.7,"drill":0.3,"toLayer":"bottom"}}]）<textarea id="common-side-waypoints" rows="3" maxlength="64000">[]</textarea></label>
+  <button type="button" id="common-side-add">配線を追加</button>
+  <button type="button" id="common-side-update">選択配線を更新</button>
+  <button type="button" id="common-side-remove">選択配線を削除</button>
+  <button type="button" id="common-side-save">共通JSON保存</button>
+  <button type="button" id="common-side-board">参考KiCad PCB保存</button>
+  </fieldset>`;
+  parent.append(panel);
+  const $=id=>panel.querySelector("#common-side-"+id);
+  let current=null,epoch=0;
+  const status=s=>$("status").textContent=s;
+  const guard=fn=>{try{fn()}catch(e){status("変更拒否: "+e.message)}};
+  const base=()=>{const b=catalog();if(!b)throw Error("カタログ未読込");return b};
+  const requireCurrent=()=>{if(!current)throw Error("先に共通JSONを読込してください");return current};
+  const fill=(id,rows,preferred="")=>{
+    const s=$(id);s.replaceChildren();
+    for(const [value,label] of rows){const o=document.createElement("option");o.value=value;o.textContent=label;s.append(o)}
+    if(rows.some(r=>r[0]===preferred))s.value=preferred;
+  };
+  const pinValue=p=>JSON.stringify({ref:p.ref,pin:p.pin});
+  const selectedPin=id=>JSON.parse($(id).value);
+  const padLayer=pin=>{
+    const p=requireCurrent().report.preview.pads.find(q=>q.ref===pin.ref&&q.pin===pin.pin);
+    if(!p)throw Error("対応ランドなし");return p.layer;
+  };
+  function placement(){
+    const c=current?.document.project.components.find(c=>c.ref===$("ref").value);
+    if(!c)return;
+    $("x").value=c.pcb.x;$("y").value=c.pcb.y;$("angle").value=((c.pcb.rotation%360)+360)%360;
+    $("face").value=c.pcb.side??"top";
+  }
+  function routeSelection(){
+    const r=current?.document.project.routes.find(r=>r.id===$("route").value);
+    $("update").disabled=$("remove").disabled=!r;
+    $("from").disabled=$("to").disabled=Boolean(r);
+    if(r){$("from").value=pinValue(r.from);$("to").value=pinValue(r.to);$("width").value=r.width;$("waypoints").value=JSON.stringify(r.waypoints)}
+    else{$("width").value=.25;$("waypoints").value="[]"}
+  }
+  function draw(){
+    const svg=$("preview");svg.replaceChildren();if(!current)return;
+    const {width,height}=current.document.project.board,p=current.report.preview,view=$("view").value;
+    svg.setAttribute("viewBox",[-width/2-1,-height/2-1,width+2,height+2].join(" "));
+    const add=(tag,attrs,label)=>{
+      const e=document.createElementNS("http://www.w3.org/2000/svg",tag);
+      for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));
+      if(label){const t=document.createElementNS(e.namespaceURI,"title");t.textContent=label;e.append(t)}
+      svg.append(e);
+    };
+    const visible=l=>view==="all"||view===l;
+    const line=(s,attrs)=>add("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,...attrs},s.net);
+    add("rect",{x:-width/2,y:-height/2,width,height,fill:"#16332e",stroke:"#61d1b3","stroke-width":.15});
+    if(view==="all")for(const s of p.ratlines)line(s,{stroke:"#d4d4d4","stroke-width":.12,"stroke-dasharray":".5 .4","data-side-ratline":s.net});
+    for(const s of p.segments)if(visible(s.layer))line(s,{stroke:colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-side-segment":s.routeId,"data-layer":s.layer});
+    for(const a of p.pads)if(visible(a.layer))add("rect",{x:a.x-a.width/2,y:-a.y-a.height/2,width:a.width,height:a.height,
+      transform:"rotate("+(-a.rotation)+" "+a.x+" "+(-a.y)+")",fill:colors[a.layer],stroke:"#fff","stroke-width":.06,
+      "data-side-pad":a.ref+":"+a.pin,"data-layer":a.layer},a.ref+":"+a.pin+" / "+a.layer);
+    for(const v of p.vias){add("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#d3a552","data-side-via":v.routeId},v.net);
+      add("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#16332e"});}
+  }
+  function accept(next,replace=false){
+    const ref=replace?"":$("ref").value,from=replace?"":$("from").value,to=replace?"":$("to").value;
+    current=next;epoch++;$("controls").disabled=false;
+    fill("ref",next.document.project.components.map(c=>[c.ref,c.ref]),ref);
+    const pins=next.report.preview.pads.map(p=>[pinValue(p),p.ref+":"+p.pin+" / "+p.layer]);
+    fill("from",pins,from);fill("to",pins,to);
+    fill("route",[["","新規"],...next.document.project.routes.map(r=>[r.id,r.id+" / "+r.net])]);
+    $("place").disabled=!next.document.project.components.length;
+    $("add").disabled=pins.length<2;$("board").disabled=!next.report.board;
+    placement();routeSelection();draw();
+    status("参考設計: "+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可");
+  }
+  function load(doc){
+    const next=openCommonSideAwareReviewDocument(base(),doc,options());
+    if(current&&!confirmReplace()){status("置換を取消しました");return}
+    accept(next,true);
+  }
+  function edit(change){accept(editCommonSideAwareReviewDocument(base(),requireCurrent().document,change,options()))}
+  $("copy").onclick=()=>guard(()=>{const doc=source();if(!doc)throw Error("確定した共通4層設計が必要です");load(doc)});
+  $("load").onchange=async()=>{
+    const input=$("load"),file=input.files[0],token=++epoch;
+    if(!file)return;
+    try{if(file.size>limit)throw Error("JSONは2 MB以下にしてください");
+      const raw=await file.text();if(token!==epoch||input.files[0]!==file)return;
+      load(JSON.parse(raw));
+    }catch(e){if(token===epoch)status("読込拒否: "+e.message)}
+    finally{if(input.files[0]===file)input.value=""}
+  };
+  $("ref").onchange=placement;$("route").onchange=routeSelection;$("view").onchange=draw;
+  $("place").onclick=()=>guard(()=>edit({type:"place",view:"pcb",ref:$("ref").value,x:$("x").valueAsNumber,y:$("y").valueAsNumber,rotation:Number($("angle").value),side:$("face").value}));
+  const geometry=from=>{
+    if($("waypoints").value.length>64000)throw Error("中継点JSONが長すぎます");
+    return {layer:padLayer(from),width:$("width").valueAsNumber,waypoints:JSON.parse($("waypoints").value)};
+  };
+  $("add").onclick=()=>guard(()=>{
+    if($("route").value)throw Error("新規を選択してください");
+    const from=selectedPin("from"),to=selectedPin("to");
+    edit({type:"add-route",from,to,...geometry(from)});
+  });
+  $("update").onclick=()=>guard(()=>{
+    const r=requireCurrent().document.project.routes.find(r=>r.id===$("route").value);
+    if(!r)throw Error("配線を選択してください");
+    edit({type:"update-route",id:r.id,...geometry(r.from)});
+  });
+  $("remove").onclick=()=>guard(()=>edit({type:"remove-route",id:$("route").value}));
+  $("save").onclick=()=>guard(()=>download("DO_NOT_ORDER-common-side-aware.json",JSON.stringify(requireCurrent().document,null,2)));
+  $("board").onclick=()=>guard(()=>{const b=requireCurrent().report.board;if(!b)throw Error("対応部品なし");download("DO_NOT_ORDER-common-side-aware.kicad_pcb",b)});
+}
