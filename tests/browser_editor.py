@@ -5672,6 +5672,41 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 cs("view").select_option("bottom")
                 expect(cs("preview").locator('[data-side-pad]')).to_have_count(2)
                 cs("view").select_option("all")
+                cs("drag").check()
+                def drag_side(dx, dy, cancel=False):
+                    pad = cs("preview").locator('[data-side-ref="'+ref+'"][data-side-pad]').first
+                    pad.scroll_into_view_if_needed()
+                    box = pad.bounding_box()
+                    assert box is not None
+                    start_x, start_y = box["x"]+box["width"]/2, box["y"]+box["height"]/2
+                    delta = cs("preview").evaluate("""(svg,[dx,dy])=>{
+                      const m=svg.getScreenCTM();
+                      return [m.a*dx-m.c*dy,m.b*dx-m.d*dy];
+                    }""", [dx,dy])
+                    mouse = common_side_page.mouse
+                    mouse.move(start_x,start_y)
+                    mouse.down()
+                    mouse.move(start_x+delta[0],start_y+delta[1],steps=5)
+                    if cancel:
+                        expect(cs("preview").locator("[data-side-drag-preview]")).to_have_count(1)
+                        common_side_page.keyboard.press("Escape")
+                    mouse.up()
+                    expect(cs("preview").locator("[data-side-drag-preview]")).to_have_count(0)
+                drag_side(2,-1)
+                expect(cs("x")).to_have_value("9")
+                expect(cs("y")).to_have_value("-1")
+                expect(cs("face")).to_have_value("bottom")
+                expect(cs("angle")).to_have_value("90")
+                drag_side(2,1,cancel=True)
+                expect(cs("x")).to_have_value("9")
+                expect(cs("y")).to_have_value("-1")
+                drag_side(12,0)
+                expect(cs("status")).to_contain_text("変更拒否")
+                expect(cs("x")).to_have_value("9")
+                drag_side(-2,1)
+                expect(cs("x")).to_have_value("7")
+                expect(cs("y")).to_have_value("0")
+                cs("drag").uncheck()
                 cs("from").select_option(json.dumps({"ref":"R1","pin":"1"},separators=(",",":")))
                 cs("to").select_option(json.dumps({"ref":ref,"pin":"2"},separators=(",",":")))
                 cs("add").click()
@@ -5682,6 +5717,13 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("preview").locator('[data-side-segment][data-layer="bottom"]')).to_have_count(1)
                 expect(cs("preview").locator('[data-side-via]')).to_have_count(1)
                 expect(cs("plots")).to_be_enabled()
+                cs("drag").check()
+                drag_side(2,1)
+                expect(cs("status")).to_contain_text("変更拒否")
+                expect(cs("x")).to_have_value("7")
+                expect(cs("y")).to_have_value("0")
+                expect(cs("preview").locator('[data-side-via]')).to_have_count(1)
+                cs("drag").uncheck()
                 plot_methods = []
                 def bad_plot_service(route):
                     plot_methods.append(route.request.method)
