@@ -118,6 +118,9 @@ def main(input_path, review):
                             assert "DO-NOT-ORDER" in r.headers["Content-Disposition"]
                             with zipfile.ZipFile(io.BytesIO(body)) as archive:
                                 assert archive.read("source-request.json") == raw
+                                phase = "template" if corrections is None else "assembly"
+                                (input_path.parent / (input_path.stem + "-" + phase + "-hosted.zip")).write_bytes(body)
+                                (input_path.parent / (input_path.stem + "-" + phase + "-request.json")).write_bytes(raw)
                                 return {n: archive.read(n) for n in archive.namelist() if n != "source-request.json"}
                     except HTTPError as exc:
                         assert exc.code == status and status != 200, exc.code
