@@ -13,7 +13,7 @@ import zipfile
 
 from scripts.manufacturing_server import (
     BoundedHTTPServer, make_handler, COMMON_SIDE_MODEL_PLOT_API, COMMON_SIDE_ASSEMBLY_API,
-    detached_side_bundle, Rejected,
+    detached_side_bundle, combine_common_side_review, COMMON_SIDE_COMBINED_API, Rejected,
 )
 
 
@@ -159,6 +159,75 @@ def main(input_path, review):
                 assert b",100.3,-106.2,Top,15" in result["REVIEW_ONLY-JLCPCB-CPL.csv"]
                 assert b",100.3,-93.8,Bottom,195" in result["REVIEW_ONLY-JLCPCB-CPL.csv"]
                 print("Authenticated common side assembly template and JLCPCB CSV delivery passed")
+                combined_url = origin + COMMON_SIDE_COMBINED_API
+                for method in ("GET", "HEAD"):
+                    with urlopen(Request(combined_url, headers={"Authorization": auth}, method=method), timeout=10) as r:
+                        assert r.status == 200
+                        if method == "GET":
+                            assert json.load(r)["service"] == "pcbwb-common-side-combined-review-v1"
+                raw = json.dumps({"document": doc, "localEvidence": False, "corrections": template}).encode()
+                for payload, h, status in (
+                    (raw, {k:v for k,v in headers.items() if k != "Authorization"}, 401),
+                    (raw, {**headers, "Origin":"https://other.test"}, 403),
+                    (json.dumps({"document":doc,"localEvidence":False,"corrections":None}).encode(), headers, 422),
+                    (json.dumps({"document":changed,"localEvidence":False,"corrections":template}).encode(), headers, 422),
+                ):
+                    try:
+                        urlopen(Request(combined_url, payload, h), timeout=10)
+                    except HTTPError as exc:
+                        assert exc.code == status, exc.code
+                    else:
+                        raise AssertionError("Invalid combined request accepted")
+                with urlopen(Request(combined_url, raw, headers), timeout=540) as r:
+                    body = r.read()
+                    assert r.headers.get_content_type() == "application/zip"
+                    assert r.headers["X-PCBWB-Source-SHA256"] == digest(raw)
+                    assert r.headers["X-PCBWB-Bundle-SHA256"] == digest(body)
+                    assert "COMBINED-DO-NOT-ORDER" in r.headers["Content-Disposition"]
+                with zipfile.ZipFile(io.BytesIO(body)) as archive:
+                    assert archive.testzip() is None
+                    assert len(archive.namelist()) == len(set(archive.namelist()))
+                    files = {n: archive.read(n) for n in archive.namelist()}
+                summary = json.loads(files.pop("combined-manifest.json"))
+                assert summary["format"] == "pcbwb-common-side-combined-review"
+                assert all(summary[k] is False for k in ("orderReady", "assemblyVerified",
+                           "factoryOriginVerified", "partIdentityVerified", "stockVerified"))
+                assert summary["files"] == {n:digest(data) for n,data in files.items()}
+                assert files["source-request.json"] == raw
+                assert json.loads(files["review/common-design.json"]) == doc
+                pm = json.loads(files["review/manifest.json"])
+                assert len(pm["layers"]) == 11
+                assert all(digest(files["review/plots/" + n]) == h for n,h in pm["files"].items())
+                assert any(n.endswith(".drl") for n in pm["files"])
+                assert files["assembly-preview/REVIEW_ONLY-JLCPCB-BOM.csv"] == result["REVIEW_ONLY-JLCPCB-BOM.csv"]
+                assert files["assembly-preview/REVIEW_ONLY-JLCPCB-CPL.csv"] == result["REVIEW_ONLY-JLCPCB-CPL.csv"]
+                preview = {n.removeprefix("assembly-preview/"):v for n,v in files.items()
+                           if n.startswith("assembly-preview/")}
+                assert set(preview) == set(result)
+                correction = json.loads(preview["corrections-review.json"])
+                assert correction["boardSha256"] == digest(files["review/reference-4layer.kicad_pcb"])
+                assert correction["bomSha256"] == digest(files["assembly-review/review-parts.csv"])
+                assert correction["placementSha256"] == digest(files["assembly-review/review-placement.csv"])
+                # Rehash a swapped board identity in the assembly manifest: the
+                # independently audited plot snapshot must still reject it.
+                correction["boardSha256"] = "0" * 64
+                preview["corrections-review.json"] = json.dumps(correction).encode()
+                manifest = json.loads(preview["preview-manifest.json"])
+                manifest["files"]["corrections-review.json"] = digest(preview["corrections-review.json"])
+                preview["preview-manifest.json"] = json.dumps(manifest).encode()
+                buffer = io.BytesIO()
+                with zipfile.ZipFile(buffer, "w") as archive:
+                    for n,v in files.items():
+                        if not n.startswith("assembly-preview/"):
+                            archive.writestr(n,v)
+                try:
+                    combine_common_side_review(raw, buffer.getvalue(), preview)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("Rehashed different board accepted in combined review")
+                print("Authenticated combined common side plot/assembly delivery and cross-snapshot rejection passed")
+
             finally:
                 server.shutdown()
                 thread.join()
