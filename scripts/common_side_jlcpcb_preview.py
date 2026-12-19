@@ -6,8 +6,9 @@ import csv
 import io
 import json
 import math
+from decimal import Decimal
 
-from .workspace_assembly_position import audit_review_parts, digest, rows, BOM_HEADER
+from .workspace_assembly_position import audit_review_parts, digest, rows, BOM_HEADER, HEADER
 
 BOM_NAME = 'REVIEW_ONLY-JLCPCB-BOM.csv'
 CPL_NAME = 'REVIEW_ONLY-JLCPCB-CPL.csv'
@@ -50,6 +51,7 @@ def preview_files(report, bom, placement):
     positions = report['placements']
     audit_review_parts(bom, placement, report['revisionSha256'], len(positions))
     parts = rows(bom, BOM_HEADER)
+    anchors = rows(placement, HEADER)
     by_ref = {p['ref']: p for p in positions}
     if len(by_ref) != len(positions) or set(by_ref) != set(parts):
         raise ValueError('BOM/CPL reference mismatch')
@@ -62,7 +64,8 @@ def preview_files(report, bom, placement):
                 or correction['manufacturerPart'] != part['Manufacturer part']
                 or correction['package'] != part['Package']
                 or pos['side'] not in ('Top', 'Bottom')
-                or correction['side'] != pos['side']):
+                or correction['side'] != pos['side']
+                or anchors[ref]['Model side'] != pos['side']):
             raise ValueError('BOM/CPL part identity mismatch: ' + ref)
         x, y, angle = (pos[k] for k in
                        ('candidateXmm', 'candidateYmm', 'candidateRotationDeg'))
@@ -72,7 +75,8 @@ def preview_files(report, bom, placement):
                 or not 0 <= angle < 360):
             raise ValueError('Corrected center or angle outside preview scope: ' + ref)
         bom_rows.append([part['Value'], ref, part['Package'], part['LCSC']])
-        cpl_rows.append([ref, str(x), str(y), pos['side'], str(angle)])
+        cpl_rows.append([ref, format(Decimal(str(x)), 'f'), format(Decimal(str(y)), 'f'),
+                         pos['side'], format(Decimal(str(angle)), 'f')])
     files = {BOM_NAME: csv_bytes(BOM_COLUMNS, bom_rows),
              CPL_NAME: csv_bytes(CPL_COLUMNS, cpl_rows),
              'corrections-review.json': (json.dumps(report, indent=2, allow_nan=False) + '\n').encode('utf-8')}
