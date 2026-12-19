@@ -20,7 +20,9 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <label>面<select id="common-side-face"><option value="top">表面</option><option value="bottom">裏面</option></select></label>
   <button type="button" id="common-side-place">配置を反映</button>
   <label>表示層<select id="common-side-view"><option value="all">全層</option><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
-  <svg id="common-side-preview" role="img" aria-label="両面PCB参考プレビュー" style="width:100%;max-height:480px;min-height:160px"></svg>
+  <label><input type="checkbox" id="common-side-drag"> ランドをドラッグして部品移動（0.25 mmグリッド）</label>
+  <p>ドラッグ中は仮表示。離した時に既存の配置検証を実行します。Escで取消。配線済み部品は移動できません。</p>
+  <svg id="common-side-preview" tabindex="0" role="img" aria-label="両面PCB参考プレビュー" style="width:100%;max-height:480px;min-height:160px"></svg>
   <label>既存配線<select id="common-side-route"></select></label>
   <label>始点<select id="common-side-from"></select></label>
   <label>終点<select id="common-side-to"></select></label>
@@ -37,7 +39,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   </fieldset>`;
   parent.append(panel);
   const $=id=>panel.querySelector("#common-side-"+id);
-  let current=null,epoch=0,plotBusy=false;
+  let current=null,epoch=0,plotBusy=false,drag=null;
   const plotButtons=()=>{$("plots").disabled=plotBusy||!current?.report.board||!!current?.report.preview.ratlines.length;};
   const plotStatus=s=>$("plots-status").textContent=s;
   const status=s=>$("status").textContent=s;
@@ -85,13 +87,13 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     for(const s of p.segments)if(visible(s.layer))line(s,{stroke:colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-side-segment":s.routeId,"data-layer":s.layer});
     for(const a of p.pads)if(visible(a.layer))add("rect",{x:a.x-a.width/2,y:-a.y-a.height/2,width:a.width,height:a.height,
       transform:"rotate("+(-a.rotation)+" "+a.x+" "+(-a.y)+")",fill:colors[a.layer],stroke:"#fff","stroke-width":.06,
-      "data-side-pad":a.ref+":"+a.pin,"data-layer":a.layer},a.ref+":"+a.pin+" / "+a.layer);
+      "data-side-pad":a.ref+":"+a.pin,"data-side-ref":a.ref,"data-layer":a.layer},a.ref+":"+a.pin+" / "+a.layer);
     for(const v of p.vias){add("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#d3a552","data-side-via":v.routeId},v.net);
       add("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#16332e"});}
   }
   function accept(next,replace=false){
     const ref=replace?"":$("ref").value,from=replace?"":$("from").value,to=replace?"":$("to").value;
-    current=next;epoch++;$("controls").disabled=false;
+    cancelDrag();current=next;epoch++;$("controls").disabled=false;
     fill("ref",next.document.project.components.map(c=>[c.ref,c.ref]),ref);
     const pins=next.report.preview.pads.map(p=>[pinValue(p),p.ref+":"+p.pin+" / "+p.layer]);
     fill("from",pins,from);fill("to",pins,to);
@@ -109,7 +111,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   function edit(change){accept(editCommonSideAwareReviewDocument(base(),requireCurrent().document,change,options()))}
   $("copy").onclick=()=>guard(()=>{const doc=source();if(!doc)throw Error("確定した共通4層設計が必要です");load(doc)});
   $("load").onchange=async()=>{
-    const input=$("load"),file=input.files[0],token=++epoch;
+    cancelDrag();const input=$("load"),file=input.files[0],token=++epoch;
     if(plotBusy)plotStatus("設計読込により取得を無効化しました");
     if(!file)return;
     try{if(file.size>limit)throw Error("JSONは2 MB以下にしてください");
@@ -118,7 +120,81 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     }catch(e){if(token===epoch)status("読込拒否: "+e.message)}
     finally{if(input.files[0]===file)input.value=""}
   };
-  $("ref").onchange=placement;$("route").onchange=routeSelection;$("view").onchange=draw;
+  const canvas=$("preview");
+  const point=e=>{
+    const matrix=canvas.getScreenCTM();
+    if(!matrix)throw Error("座標変換不可");
+    const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
+    if(!Number.isFinite(p.x)||!Number.isFinite(p.y))throw Error("座標変換不可");
+    return {x:p.x,y:-p.y};
+  };
+  const snap=v=>Math.round(v*4)/4;
+  function cancelDrag(){
+    if(!drag)return;
+    const d=drag;drag=null;
+    d.ghost.remove();
+    if(canvas.hasPointerCapture(d.id))canvas.releasePointerCapture(d.id);
+  }
+  $("drag").onchange=()=>{
+    cancelDrag();
+    canvas.style.touchAction=$("drag").checked?"none":"";
+    canvas.style.cursor=$("drag").checked?"grab":"";
+  };
+  canvas.addEventListener("pointerdown",e=>{
+    if(!$("drag").checked||!current||drag||!e.isPrimary||e.button!==0)return;
+    const ref=e.target.closest("[data-side-ref]")?.getAttribute("data-side-ref");
+    const c=current.document.project.components.find(c=>c.ref===ref);
+    if(!c)return;
+    e.preventDefault();
+    guard(()=>{
+      $("ref").value=ref;placement();
+      if(current.document.project.routes.some(r=>r.from.ref===ref||r.to.ref===ref))
+        throw Error("配線済み部品は移動前に配線を削除してください");
+      const start=point(e),ghost=document.createElementNS(canvas.namespaceURI,"g");
+      ghost.setAttribute("pointer-events","none");ghost.setAttribute("opacity",".65");
+      ghost.setAttribute("data-side-drag-preview","");
+      for(const pad of canvas.querySelectorAll("[data-side-ref]")){
+        if(pad.getAttribute("data-side-ref")!==ref)continue;
+        const clone=pad.cloneNode(true);
+        clone.removeAttribute("data-side-ref");clone.removeAttribute("data-side-pad");
+        ghost.append(clone);
+      }
+      canvas.setPointerCapture(e.pointerId);
+      canvas.append(ghost);
+      drag={id:e.pointerId,epoch,ref,pcb:{...c.pcb},start,startClientX:e.clientX,startClientY:e.clientY,ghost};
+      canvas.focus();
+    });
+  });
+  function destination(d,e){
+    const p=point(e);
+    return {x:snap(d.pcb.x+p.x-d.start.x),y:snap(d.pcb.y+p.y-d.start.y)};
+  }
+  canvas.addEventListener("pointermove",e=>{
+    if(!drag||drag.id!==e.pointerId)return;
+    if(drag.epoch!==epoch){cancelDrag();return;}
+    try{
+      const p=destination(drag,e);
+      drag.ghost.setAttribute("transform","translate("+(p.x-drag.pcb.x)+" "+(drag.pcb.y-p.y)+")");
+    }catch{cancelDrag();}
+  });
+  canvas.addEventListener("pointerup",e=>{
+    if(!drag||drag.id!==e.pointerId)return;
+    const d=drag;cancelDrag();
+    if(d.epoch!==epoch)return;
+    guard(()=>{
+      const p=destination(d,e);
+      if(Math.hypot(e.clientX-d.startClientX,e.clientY-d.startClientY)<3)return;
+      if(p.x===d.pcb.x&&p.y===d.pcb.y)return;
+      edit({type:"place",view:"pcb",ref:d.ref,...p,rotation:d.pcb.rotation,side:d.pcb.side??"top"});
+    });
+  });
+  canvas.addEventListener("pointercancel",e=>{if(drag?.id===e.pointerId)cancelDrag();});
+  canvas.addEventListener("lostpointercapture",e=>{if(drag?.id===e.pointerId)cancelDrag();});
+  panel.addEventListener("keydown",e=>{if(e.key==="Escape"&&drag){e.preventDefault();cancelDrag();}});
+  panel.addEventListener("toggle",()=>{if(!panel.open)cancelDrag();});
+  $("ref").onchange=()=>{cancelDrag();placement()};
+  $("route").onchange=routeSelection;
+  $("view").onchange=()=>{cancelDrag();draw()};
   $("place").onclick=()=>guard(()=>edit({type:"place",view:"pcb",ref:$("ref").value,x:$("x").valueAsNumber,y:$("y").valueAsNumber,rotation:Number($("angle").value),side:$("face").value}));
   const geometry=from=>{
     if($("waypoints").value.length>64000)throw Error("中継点JSONが長すぎます");
