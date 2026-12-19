@@ -7,3 +7,18 @@ Candidate: mount the existing schema-4 side-aware model as a separate working-co
 Local isolated V8 run: 30/30 assertions using 16 fetched actual source modules, real catalog and the new panel with a minimal synthetic DOM, ESM adapter, JSON-clone and UTF-8-length adapter. RR and RC asymmetric synthetic pads, copy, bottom placement, filter, invalid cross-layer route, via route, attached flip rejection, route update, evidence/net preservation, nominal board save and removal. This is not real Chromium or KiCad. Local git DNS failed; Node and Chromium exist but full repository cannot be cloned; Bun and KiCad CLI absent. Added real Chromium regressions for both fixture designs (file load, editing, JSON and board download, reload and unchanged ordinary storage); CI pending. No new dependencies, user-design edits or orders.
 
 Scope remains rectangular cardinal SMD, four layers, through vias, no zones/artwork/THT. Manual numeric placement and JSON waypoints only, not a fully integrated graphical routing canvas. Next: final-head CI, fix genuine failures, real KiCad DRC and independent Gerber/drill/net parity on exact common evidence, then connect hosted manufacturing and broaden common model support without relaxing gates.
+
+
+## Frozen common model independent manufacture review — 2026-12-19 JST
+
+PR #420 final head 449f720 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/50439172823), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/50439172840), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/50439172811); squash merged 4e22f0a3084e2de5a4505d065026f858ab79cd2e.
+
+New explicit command:
+
+```sh
+node scripts/common-side-model-review.mjs INPUT.json NEW_DIRECTORY [--local-evidence]
+```
+
+Re-admit exact common schema-4 document and frozen evidence, never substitute a supplier footprint map, require a bounded nonempty fully routed model, and reuse existing independent KiCad DRC, serialized board, eleven Gerber plot, model copper/paste/mask/outline, via drill and net assignment checks. Verify admitted board matches fresh serialization. Retain complete common document (common-design.json), exact pad snapshot, model and catalog in private review output; bind common document and existing model audit to provenance via SHA-256. Publish only after all checks succeed; refuse existing destination. Legacy detached CLI and approval flags unchanged. Review-only, no schematic ERC, assembly qualification, browser delivery or order approval. Scope: rectangular cardinal SMD, four-layer, through vias, no artwork/zones/THT.
+
+26/26 isolated V8 assertions passed using 17 actual source modules and both frozen RR/RC fixtures, with ESM adaptation, JSON clone/UTF-8 adapters and file I/O stub (intentional stop at temporary-directory creation). Real admission, pad projection, routing, serialization, incomplete-route/evidence rejection and original document preservation tested; actual KiCad/plot generation not run locally. Added real KiCad regression to manufacturing CI, including two distinct pad sizes, exact common document/board and hash binding, 11 layers, both-side paste, via drill and net audit, and refusal of existing output/incomplete or damaged evidence. Local git DNS failed; Node/Chromium available, Bun/KiCad absent. No new dependencies, existing user-design edits, orders or payments. Next: verify final-head CI and repair failures; then authenticated hosted delivery and browser snapshot-bound download using exact frozen evidence, and broaden supported design classes.
