@@ -5662,6 +5662,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 }""", [code,ref])
                 cs("load").set_input_files({"name":"common.json","mimeType":"application/json","buffer":json.dumps(doc).encode()})
                 expect(cs("status")).to_contain_text("参考設計")
+                expect(cs("plots")).to_be_disabled()
                 expect(cs("preview").locator('[data-side-pad][data-layer="top"]')).to_have_count(4)
                 cs("ref").select_option(ref)
                 cs("angle").select_option("90")
@@ -5680,6 +5681,16 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("preview").locator('[data-side-segment][data-layer="top"]')).to_have_count(1)
                 expect(cs("preview").locator('[data-side-segment][data-layer="bottom"]')).to_have_count(1)
                 expect(cs("preview").locator('[data-side-via]')).to_have_count(1)
+                expect(cs("plots")).to_be_enabled()
+                plot_methods = []
+                def bad_plot_service(route):
+                    plot_methods.append(route.request.method)
+                    route.fulfill(status=200, content_type="application/json", body='{"service":"wrong"}')
+                common_side_page.route("**/api/common-side-model-plots", bad_plot_service)
+                cs("plots").click()
+                expect(cs("plots-status")).to_contain_text("取得不可")
+                assert plot_methods == ["GET"], plot_methods
+                common_side_page.unroute("**/api/common-side-model-plots", bad_plot_service)
                 cs("face").select_option("top")
                 cs("place").click()
                 expect(cs("status")).to_contain_text("変更拒否")
