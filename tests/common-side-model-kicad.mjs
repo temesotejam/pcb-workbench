@@ -1,6 +1,6 @@
 // CI: independent KiCad review using the exact frozen common document.
 import assert from "node:assert/strict";
-import {readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync} from "node:fs";
+import {readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync,renameSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {execFileSync} from "node:child_process";
@@ -44,7 +44,7 @@ try{
     assert.equal(admitted.report.preview.vias.length,2);
     const raw=JSON.stringify(document),input=join(root,label+".json"),out=join(root,label);
     writeFileSync(input,raw);
-    const result=JSON.parse(execFileSync("node",["scripts/common-side-model-review.mjs",input,out],{encoding:"utf8",timeout:240000}));
+    const result=JSON.parse(execFileSync("node",["scripts/common-side-model-review.mjs",input,out,"--parts-review"],{encoding:"utf8",timeout:240000}));
     const manifest=read(join(out,"manifest.json")),audit=read(join(out,"model-gerber-audit.json"));
     assert.equal(manifest.independentDrcExecuted,true);
     assert.equal(Object.keys(manifest.layers).length,11);
@@ -76,6 +76,37 @@ try{
     const bad=structuredClone(document);bad.evidence.pop();
     assert.throws(()=>commonSideModelReview(base,bad,blocked));
     assert.equal(existsSync(blocked),false);
+    // The CLI opt-in shares exact board/provenance with the independent plots.
+    const assembly=join(out,"assembly-review"),anchor=read(join(assembly,"anchor-audit.json"));
+    assert.equal(anchor.boardSha256,sha(join(out,"reference-4layer.kicad_pcb")));
+    assert.equal(anchor.modelProvenanceSha256,sha(join(out,"model-provenance.json")));
+    assert.equal(anchor.reviewManifestSha256,sha(join(out,"manifest.json")));
+    assert.equal(anchor.revisionSha256,sha(join(out,"model.json")));
+    assert.equal(anchor.footprintsSha256,sha(join(out,"footprints.json")));
+    assert.equal(anchor.catalogSha256,sha(join(out,"catalog.json")));
+    assert.equal(anchor.reviewPartsSha256,sha(join(assembly,"review-parts.csv")));
+    assert.equal(anchor.placementSha256,sha(join(assembly,"review-placement.csv")));
+    assert.equal(anchor.reviewPartsCount,2);
+    assert.equal(anchor.reviewPartsPlacementParity,true);
+    assert.equal(anchor.anchorParity,true);
+    assert.equal(anchor.modelAngleParity,true);
+    for(const key of ["centroidVerified","rotationVerified","assemblyVerified","orderReady"])
+      assert.equal(anchor[key],false);
+    for(const [name,side,angle,y] of [["R1","Top",0,-6],[ref,"Bottom",180,6]]){
+      const p=anchor.placements.find(p=>p.ref===name);
+      assert.equal(p.side,side);
+      assert.equal(p.modelRotationDeg,angle);
+      assert.equal(p.kiCadXmm,100);
+      assert.equal(p.kiCadYmm,y-100);
+      assert.equal((p.kiCadRotationDeg+360)%360,angle);
+    }
+    assert.throws(()=>commonSideModelReview(base,document,blocked,{partsReview:"yes"}),/Invalid common parts review/);
+    assert.equal(existsSync(blocked),false);
+    assert.throws(()=>commonSideModelReview(base,flipped,blocked,{partsReview:true}),/fully routed/);
+    assert.equal(existsSync(blocked),false);
+    // Keep the older plot-only transport fixture inventory exactly as before.
+    renameSync(assembly,join(root,label+"-assembly-review"));
+    console.log("Frozen common "+label+" independent assembly anchor review passed");
     execFileSync("python3",["-m","tests.common_side_hosted",input,out],{stdio:"inherit",timeout:300000});
     const hosted=new Uint8Array(readFileSync(join(root,label+"-hosted.zip")));
     const request=new Uint8Array(readFileSync(join(root,label+"-request.json")));
