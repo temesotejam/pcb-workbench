@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import zipfile
@@ -178,7 +179,19 @@ def main(input_path, review):
                         assert exc.code == status, exc.code
                     else:
                         raise AssertionError("Invalid combined request accepted")
-                with urlopen(Request(combined_url, raw, headers), timeout=540) as r:
+                # A deadline failure must not deliver a partial archive or hold the job slot.
+                # Valid input, but no budget: reject before the first engine starts.
+                with patch("scripts.manufacturing_server.COMMON_SIDE_ASSEMBLY_BUDGET", 0):
+                    try:
+                        urlopen(Request(combined_url, raw, headers), timeout=10)
+                    except HTTPError as exc:
+                        assert exc.code == 422
+                        assert exc.headers.get_content_type() == "application/json"
+                        assert json.load(exc)["orderReady"] is False
+                    else:
+                        raise AssertionError("Expired review budget returned a result")
+                # The same request must work once the normal budget is restored.
+                with urlopen(Request(combined_url, raw, headers), timeout=390) as r:
                     body = r.read()
                     assert r.headers.get_content_type() == "application/zip"
                     assert r.headers["X-PCBWB-Source-SHA256"] == digest(raw)
