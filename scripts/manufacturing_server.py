@@ -2559,12 +2559,12 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  common_zone_plot_runner=common_zone_plots,
                  common_side_model_plot_runner=common_side_model_plots,
                  common_side_assembly_runner=common_side_assembly_preview,
-                 common_side_combined_runner=common_side_combined_review,
                  common_four_zone_runner=common_four_zone_preview,
                  common_four_zone_plot_runner=common_four_zone_plots,
                  common_four_route_runner=common_four_layer_route,
                  common_zoned_silk_runner=common_zoned_silk_plots, common_artwork_edit_runner=common_artwork_edit,
-                 common_artwork_parts_runner=common_artwork_parts_review):
+                 common_artwork_parts_runner=common_artwork_parts_review,
+                 common_side_combined_runner=common_side_combined_review):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     correction_session = CorrectionSession()
