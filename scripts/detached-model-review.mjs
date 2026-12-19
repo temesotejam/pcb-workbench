@@ -9,6 +9,7 @@ import {validateDetachedSideProject} from "../site/project-model.js";
 import {referenceRouteFootprints} from "../site/draft-workspace.js";
 import {serializeSideAwareReferenceBoard,referenceReviewRules} from "../site/reference-review-board.js";
 import {routeCopper} from "../site/route-geometry.js";
+import {resolveCommonSideAwareReviewGeometry} from "../site/common-side-aware-review.js";
 const sha=v=>createHash("sha256").update(v).digest("hex");
 const absent=p=>{try{lstatSync(p);return false}catch(e){if(e.code==="ENOENT")return true;throw e}};
 // Independent cardinal model pad projection; do not parse the serialized PCB
@@ -67,9 +68,31 @@ export function detachedModelReview(catalog,project,footprints,out,{auditModelGe
   if((project.routes??[]).reduce((n,r)=>n+r.waypoints.length+1+r.waypoints.filter(p=>p.via).length,0)>10000)
     throw Error("Detached model copper limit exceeded");
   const {parts}=referenceRouteFootprints(catalog,project,[],footprints);
+  return reviewResolved(catalog,project,footprints,parts,out,{auditModelGerbers});
+}
+
+// The common document's frozen evidence (including explicit local evidence)
+// is re-admitted; the caller cannot substitute a supplier footprint map or
+// pass precomputed board/preview geometry. The source is bound to the output.
+export function commonSideModelReview(base,source,out,options={}){
+  out=resolve(out);
+  if(!absent(out))throw Error("Refusing existing common side model output");
+  const {document,report,catalog,project,parts}=resolveCommonSideAwareReviewGeometry(base,source,options);
+  if(!project.components.length||project.components.length>100||project.nets.length>200||
+     !project.nets.length||report.preview.ratlines.length||
+     (project.routes??[]).reduce((n,r)=>n+r.waypoints.length+1+r.waypoints.filter(p=>p.via).length,0)>10000)
+    throw Error("Common side model review requires bounded nonempty fully routed design");
+  const footprints={parts};
+  if(serializeSideAwareReferenceBoard(project,parts)!==report.board)
+    throw Error("Common side admitted board mismatch");
+  return reviewResolved(catalog,project,footprints,parts,out,{auditModelGerbers:true,commonDocument:document});
+}
+
+function reviewResolved(catalog,project,footprints,parts,out,{auditModelGerbers,commonDocument}){
   const preview=auditModelGerbers?detachedGerberPreview(project,parts):null;
   const board=serializeSideAwareReferenceBoard(project,parts);
   const inputs={"model.json":JSON.stringify(project,null,2)+"\n","catalog.json":JSON.stringify(catalog,null,2)+"\n","footprints.json":JSON.stringify(footprints,null,2)+"\n","reference-4layer.kicad_pcb":board,"reference-4layer.kicad_dru":referenceReviewRules};
+  if(commonDocument)inputs["common-design.json"]=JSON.stringify(commonDocument,null,2)+"\n";
   if(Object.values(inputs).some(v=>Buffer.byteLength(v)>LIMIT))throw Error("Detached review input exceeds 4 MiB");
   const temp=mkdtempSync(join(dirname(out),".detached-model-"));
   try{
@@ -158,7 +181,8 @@ print(json.dumps(result))
     }
     for(const [name,data] of Object.entries(inputs))writeFileSync(join(review,name),data,{flag:"wx"});
     const provenance={format:"pcbwb-detached-model-review",version:1,
-      scope:"validated native model and registered footprint snapshot; serialized geometry review only",
+      scope:commonDocument?"re-admitted common document and frozen pad snapshot; serialized geometry review only":"validated native model and registered footprint snapshot; serialized geometry review only",
+      ...(commonDocument?{commonDocumentSha256:sha(inputs["common-design.json"])}:{}),
       inputs:Object.fromEntries(Object.entries(inputs).map(([name,data])=>[name,sha(data)])),
       reviewManifestSha256:sha(readFileSync(join(review,"manifest.json"))),
       ...(modelGerberAuditSha256?{modelGerberGeometryVerified:true,modelDrillInventoryVerified:true,modelNetAssignmentsVerified:true,modelGerberAuditSha256}:{}),
