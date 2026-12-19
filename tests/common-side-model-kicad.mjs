@@ -5,6 +5,8 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
+import {zipSync,unzipSync} from "fflate";
+import {hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -75,6 +77,34 @@ try{
     assert.throws(()=>commonSideModelReview(base,bad,blocked));
     assert.equal(existsSync(blocked),false);
     execFileSync("python3",["-m","tests.common_side_hosted",input,out],{stdio:"inherit",timeout:300000});
+    const hosted=new Uint8Array(readFileSync(join(root,label+"-hosted.zip")));
+    const request=new Uint8Array(readFileSync(join(root,label+"-request.json")));
+    const summary=await hostedCommonSideModelPlotSummary(hosted,request);
+    assert.equal(summary.layers,11);
+    assert.equal(summary.orderReady,false);
+    await assert.rejects(()=>hostedDetachedModelPlotSummary(hosted,request));
+    await assert.rejects(()=>hostedCommonSideModelPlotSummary(hosted,new TextEncoder().encode("{}")));
+    const alter=async change=>{
+      const entries=unzipSync(hosted);change(entries);
+      await assert.rejects(()=>hostedCommonSideModelPlotSummary(zipSync(entries),request));
+    };
+    const enc=new TextEncoder(),dec=new TextDecoder();
+    const json=(entries,n)=>JSON.parse(dec.decode(entries[n]));
+    const put=(entries,n,v)=>{entries[n]=enc.encode(JSON.stringify(v));};
+    const hash=b=>createHash("sha256").update(b).digest("hex");
+    await alter(e=>{delete e["review/common-design.json"];});
+    await alter(e=>{e["assembly-review/review-parts.csv"]=enc.encode("unexpected");});
+    await alter(e=>{const n=Object.keys(e).find(n=>n.startsWith("review/plots/"));e[n][0]^=1;});
+    await alter(e=>{
+      const n="review/common-design.json",p="review/model-provenance.json";
+      const d=json(e,n);d.project.name+=" altered";put(e,n,d);
+      const prov=json(e,p);prov.commonDocumentSha256=prov.inputs["common-design.json"]=hash(e[n]);put(e,p,prov);
+    });
+    await alter(e=>{
+      const p="review/model-provenance.json",prov=json(e,p);
+      prov.orderReady=true;put(e,p,prov);
+    });
+    console.log("Actual hosted common "+label+" ZIP browser verifier and negative cases passed");
     console.log("Frozen common "+label+" DRC, Gerber, drill and net audit passed");
   }
 }finally{rmSync(root,{recursive:true,force:true})}

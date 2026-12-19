@@ -96,6 +96,9 @@ def main(input_path, review):
                     assert r.headers["X-PCBWB-Bundle-SHA256"] == digest(body)
                     assert "DO-NOT-ORDER" in r.headers["Content-Disposition"]
                     check(body)
+                    # Hand exact HTTP bytes to the browser ZIP verifier regression.
+                    (input_path.parent / (input_path.stem + "-hosted.zip")).write_bytes(body)
+                    (input_path.parent / (input_path.stem + "-request.json")).write_bytes(source)
             finally:
                 server.shutdown()
                 thread.join()

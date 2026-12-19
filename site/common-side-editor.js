@@ -1,10 +1,10 @@
-// Independent working copy: no storage writes, no network, no production claim.
+// Independent working copy: no storage writes; explicit hosted review only.
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "./common-side-aware-review.js";
 
 const layers=["top","inner1","inner2","bottom"];
 const colors={top:"#e6a36c",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"};
 const limit=2000000;
-export function mountCommonSideEditor(parent,{catalog,options,source,download,confirmReplace}){
+export function mountCommonSideEditor(parent,{catalog,options,source,download,confirmReplace,readServiceJson,hasLocalEvidence}){
   const panel=document.createElement("details");
   panel.id="common-side-panel";
   panel.innerHTML=`<summary>共通4層・両面SMD配置と配線（参考）</summary>
@@ -31,10 +31,15 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-remove">選択配線を削除</button>
   <button type="button" id="common-side-save">共通JSON保存</button>
   <button type="button" id="common-side-board">参考KiCad PCB保存</button>
+  <p>同一オリジンのKiCadサービスへ作業コピーと固定資料を送信して独立検証します。静的Pages単体では利用不可。BOM/CPL・発注承認なし。</p>
+  <button type="button" id="common-side-plots" disabled>両面独立製造検証・参考ZIP取得</button>
+  <p role="status" id="common-side-plots-status">製造参考ZIP未取得</p>
   </fieldset>`;
   parent.append(panel);
   const $=id=>panel.querySelector("#common-side-"+id);
-  let current=null,epoch=0;
+  let current=null,epoch=0,plotBusy=false;
+  const plotButtons=()=>{$("plots").disabled=plotBusy||!current?.report.board||!!current?.report.preview.ratlines.length;};
+  const plotStatus=s=>$("plots-status").textContent=s;
   const status=s=>$("status").textContent=s;
   const guard=fn=>{try{fn()}catch(e){status("変更拒否: "+e.message)}};
   const base=()=>{const b=catalog();if(!b)throw Error("カタログ未読込");return b};
@@ -93,7 +98,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     fill("route",[["","新規"],...next.document.project.routes.map(r=>[r.id,r.id+" / "+r.net])]);
     $("place").disabled=!next.document.project.components.length;
     $("add").disabled=pins.length<2;$("board").disabled=!next.report.board;
-    placement();routeSelection();draw();
+    placement();routeSelection();draw();plotButtons();plotStatus("製造参考ZIP未取得");
     status("参考設計: "+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可");
   }
   function load(doc){
@@ -105,6 +110,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("copy").onclick=()=>guard(()=>{const doc=source();if(!doc)throw Error("確定した共通4層設計が必要です");load(doc)});
   $("load").onchange=async()=>{
     const input=$("load"),file=input.files[0],token=++epoch;
+    if(plotBusy)plotStatus("設計読込により取得を無効化しました");
     if(!file)return;
     try{if(file.size>limit)throw Error("JSONは2 MB以下にしてください");
       const raw=await file.text();if(token!==epoch||input.files[0]!==file)return;
@@ -131,4 +137,67 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("remove").onclick=()=>guard(()=>edit({type:"remove-route",id:$("route").value}));
   $("save").onclick=()=>guard(()=>download("DO_NOT_ORDER-common-side-aware.json",JSON.stringify(requireCurrent().document,null,2)));
   $("board").onclick=()=>guard(()=>{const b=requireCurrent().report.board;if(!b)throw Error("対応部品なし");download("DO_NOT_ORDER-common-side-aware.kicad_pcb",b)});
+  $("plots").onclick=async()=>{
+    if(plotBusy)return;
+    const before=current,token=epoch,baseSnapshot=catalog();
+    const valid=()=>token===epoch&&current===before&&catalog()===baseSnapshot;
+    plotBusy=true;plotButtons();
+    try{
+      if(!before?.report.board||before.report.preview.ratlines.length||!globalThis.crypto?.subtle)
+        throw Error("配線済みの設計とHTTPSまたはlocalhostが必要です");
+      const document=before.document,localEvidence=hasLocalEvidence(document);
+      if(!window.confirm("同一オリジンの製造サービスへ現在の設計と固定資料を送信します。発注不可。"+(localEvidence?" 独自部品の資料・型番・実装適合性は未検証です。":"")+" 続行しますか？")){
+        plotStatus("送信を取り消しました");return;
+      }
+      const source=new TextEncoder().encode(JSON.stringify({document,localEvidence}));
+      if(source.length>limit)throw Error("送信JSONは2 MB以下にしてください");
+      const sha=async v=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
+      const hash=await sha(source);
+      if(!valid())return;
+      const endpoint=new URL("/api/common-side-model-plots",location.origin);
+      const opts={cache:"no-store",redirect:"error",credentials:"same-origin"};
+      plotStatus("両面製造参考サービスを確認中…");
+      const info=await readServiceJson(await fetch(endpoint,opts),8192,valid);
+      if(!valid())return;
+      if(info?.service!=="pcbwb-common-side-model-plots-v1"||info.orderReady!==false||
+         info.copperLayers!==4||info.assemblyVerified!==false||info.modelGerberAudit!==true||info.localEvidenceOptIn!==true)
+        throw Error("未対応の両面製造参考サービス");
+      plotStatus("独立DRC・Gerber・ドリル・ネット照合中…");
+      const response=await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:source});
+      if(!valid()){await response.body?.cancel();return;}
+      if(!response.ok||!response.headers.get("content-type")?.startsWith("application/zip")||
+         response.headers.get("X-PCBWB-Source-SHA256")!==hash){
+        await response.body?.cancel();throw Error("両面参考ZIP応答または入力照合が不正です (HTTP "+response.status+")");
+      }
+      const max=32*1024*1024,declared=response.headers.get("Content-Length");
+      if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max)){
+        await response.body?.cancel();throw Error("レスポンスサイズが不正です");
+      }
+      if(!response.body)throw Error("レスポンスがありません");
+      const reader=response.body.getReader(),chunks=[];let size=0;
+      try{
+        for(;;){
+          const {done,value}=await reader.read();
+          if(!valid()){if(!done)await reader.cancel();return;}
+          if(done)break;
+          size+=value.byteLength;
+          if(size>max){await reader.cancel();throw Error("レスポンスが大きすぎます");}
+          chunks.push(value);
+        }
+      }finally{reader.releaseLock();}
+      const bytes=new Uint8Array(size);let offset=0;
+      for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+      if(size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||
+         response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("参考ZIPのハッシュ照合に失敗しました");
+      if(!valid())return;
+      const {hostedCommonSideModelPlotSummary}=await import("./browser-independent-review-project.js");
+      const summary=await hostedCommonSideModelPlotSummary(bytes,source);
+      if(!valid())return;
+      const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=window.document.createElement("a");
+      a.href=url;a.download="PCBWB-COMMON-SIDE-MODEL-DO-NOT-ORDER.zip";
+      window.document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      plotStatus("両面参考ZIP取得（発注不可）・Gerber "+summary.layers+" 層・警告 "+summary.findings+" 件・BOM/CPL未対応");
+    }catch(e){if(valid())plotStatus("取得不可: "+e.message)}
+    finally{plotBusy=false;plotButtons();}
+  };
 }
