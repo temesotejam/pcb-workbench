@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -244,6 +244,34 @@ try{
       const p="review/model-provenance.json",prov=json(e,p);
       prov.orderReady=true;put(e,p,prov);
     });
+    for(const phase of ["template","assembly"]){
+      const zip=new Uint8Array(readFileSync(join(root,label+"-"+phase+"-hosted.zip")));
+      const raw=new Uint8Array(readFileSync(join(root,label+"-"+phase+"-request.json")));
+      const result=await hostedCommonSideAssemblySummary(zip,raw);
+      assert.equal(result.count,2);assert.equal(result.orderReady,false);
+      if(phase==="template")assert.ok(result.template.placements.every(p=>p.offsetXmm===null));
+      await assert.rejects(()=>hostedCommonSideAssemblySummary(zip,enc.encode("{}")));
+      const corrupt=async fn=>{
+        const entries=unzipSync(zip);fn(entries);
+        await assert.rejects(()=>hostedCommonSideAssemblySummary(zipSync(entries),raw));
+      };
+      await corrupt(e=>{e["extra.json"]=enc.encode("{}");});
+      await corrupt(e=>{e["source-request.json"]=enc.encode("{}");});
+      if(phase==="template"){
+        await corrupt(e=>{const n="corrections-template.json",t=json(e,n);t.placements[0].offsetXmm=0;put(e,n,t);});
+        await corrupt(e=>{const n="corrections-template.json",t=json(e,n);t.placements[0].side=t.placements[0].side==="Top"?"Bottom":"Top";put(e,n,t);});
+      }else{
+        await corrupt(e=>{const n="REVIEW_ONLY-JLCPCB-CPL.csv";e[n][0]^=1;});
+        await corrupt(e=>{const n="preview-manifest.json",m=json(e,n);m.orderReady=true;put(e,n,m);});
+        // Even rehashing a translated CPL must not pass coordinate parity.
+        await corrupt(e=>{
+          const n="REVIEW_ONLY-JLCPCB-CPL.csv",m="preview-manifest.json",manifest=json(e,m);
+          e[n]=enc.encode(dec.decode(e[n]).replace(",100.3,",",101.3,"));
+          manifest.files[n]=hash(e[n]);put(e,m,manifest);
+        });
+      }
+    }
+    console.log("Actual hosted common "+label+" assembly ZIP verifier and negative cases passed");
     console.log("Actual hosted common "+label+" ZIP browser verifier and negative cases passed");
     console.log("Frozen common "+label+" DRC, Gerber, drill and net audit passed");
   }
