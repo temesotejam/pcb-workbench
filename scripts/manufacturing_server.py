@@ -1304,7 +1304,6 @@ def common_side_model_plots(source):
 
 def common_side_assembly_preview(source):
     """Stateless two-phase template/CSV preview; rebuild and audit on each call."""
-    from .common_side_assembly_candidate import review as correction_review
     from .common_side_jlcpcb_preview import BOM_NAME, CPL_NAME
     from .workspace_assembly_position import read_bounded
 
@@ -1316,8 +1315,11 @@ def common_side_assembly_preview(source):
         request, doc, snapshot = common_side_model_request(json.dumps(
             {k: envelope[k] for k in ("document", "localEvidence")},
             ensure_ascii=False, allow_nan=False).encode("utf8"))
-        if supplied is not None and not isinstance(supplied, dict):
-            raise ValueError("Invalid correction template")
+        input_digest = hashlib.sha256(snapshot).hexdigest()
+        if supplied is not None and (not isinstance(supplied, dict)
+                or supplied.get("inputDocumentSha256") != input_digest
+                or supplied.get("localEvidence") is not request["localEvidence"]):
+            raise ValueError("Stale or invalid correction template")
         with tempfile.TemporaryDirectory(prefix="pcbwb-common-side-assembly-") as directory:
             work = Path(directory)
             input_path, review_dir = work / "source.json", work / "review"
@@ -1332,12 +1334,17 @@ def common_side_assembly_preview(source):
                 raise Rejected("Common side model or independent manufacturing/parts audit rejected")
             if json.loads(read_bounded(review_dir / "common-design.json")) != doc:
                 raise ValueError("Common document changed during review")
-            bound = correction_review(review_dir)
+            correction_command = ["python3", "-m", "scripts.common_side_assembly_candidate", str(review_dir)]
+            template_path = work / "template.json"
+            with template_path.open("xb") as stream:
+                if run_stage(correction_command, ROOT, env, stdout=stream):
+                    raise Rejected("Fresh independent placement template audit rejected")
+            bound = json.loads(read_bounded(template_path))
             # Bind stable design/evidence identities, not transient plot or board digests.
             # Transient digests are regenerated and checked inside correction_review.
             template = {"format": "pcbwb-hosted-common-side-correction-input", "version": 1,
                         "orderReady": False, "localEvidence": request["localEvidence"],
-                        "inputDocumentSha256": hashlib.sha256(snapshot).hexdigest(),
+                        "inputDocumentSha256": input_digest,
                         "commonDocumentSha256": bound["commonDocumentSha256"],
                         "footprintsSha256": bound["footprintsSha256"],
                         "placements": bound["placements"]}
@@ -1352,7 +1359,11 @@ def common_side_assembly_preview(source):
                     raise ValueError("Stale or invalid correction template")
                 bound["placements"] = supplied["placements"]
                 preview = work / "preview"
-                correction_review(review_dir, bound, verify_origin=True, preview_dir=preview)
+                corrections_path = work / "corrections.json"
+                corrections_path.write_text(json.dumps(bound, allow_nan=False), encoding="utf8")
+                if run_stage(correction_command + ["--corrections", str(corrections_path),
+                        "--verify-origin", "--jlcpcb-preview-dir", str(preview)], ROOT, env):
+                    raise Rejected("Fresh independent origin or CSV correction audit rejected")
                 files = {name: read_bounded(preview / name) for name in
                          (BOM_NAME, CPL_NAME, "corrections-review.json", "preview-manifest.json")}
             files["source-request.json"] = source
