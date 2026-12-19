@@ -1,0 +1,79 @@
+// CI: independent KiCad review using the exact frozen common document.
+import assert from "node:assert/strict";
+import {readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {execFileSync} from "node:child_process";
+import {createHash} from "node:crypto";
+import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
+import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
+import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
+const read=p=>JSON.parse(readFileSync(p,"utf8"));
+const sha=p=>createHash("sha256").update(readFileSync(p)).digest("hex");
+const base=read("library/catalog.json"),root=mkdtempSync(join(tmpdir(),"pcbwb-common-side-"));
+const pin=(ref,pin)=>({ref,pin});
+try{
+  for(const [label,code,ref] of [["rr","C17414","R2"],["rc","C14663","C1"]]){
+    const project={schemaVersion:1,name:"Synthetic common "+label,board:{width:40,height:30},
+      components:[["R1","C17414",-6],[ref,code,6]].map(([ref,lcsc,y])=>({ref,lcsc,
+        schematic:{x:0,y,rotation:0},pcb:{x:0,y,rotation:0}})),
+      nets:[{name:"SIGNAL",pins:[pin("R1","1"),pin(ref,"1")]},
+        {name:"RETURN",pins:[pin("R1","2"),pin(ref,"2")]}],routes:[]};
+    const refs=[...new Set(["C17414",code])].map(lcsc=>{
+      const part=base.parts.find(p=>p.lcsc===lcsc);
+      return {format:"pcbwb-exact-footprint-reference",version:1,units:"mm",lcsc,
+        manufacturerPart:part.manufacturerPart,package:part.package,
+        source:"https://example.invalid/smd",drawing:"Synthetic fixture",datum:"Top view",
+        pads:[{pin:"1",x:-1,y:.25,width:.8,height:1.1,shape:"rect",rotation:0},
+          {pin:"2",x:1,y:-.5,width:1,height:.9,shape:"rect",rotation:0}]};
+    });
+    const source={format:"pcbwb-persistent-mixed-review",version:1,
+      evidence:enableIndependentRegisteredDraftBatch(base,project,[],refs),
+      project:{...project,schemaVersion:4,board:{...project.board,copperLayerCount:4}}};
+    const snapshot=JSON.stringify(source);
+    const flipped=editCommonSideAwareReviewDocument(base,source,{type:"place",view:"pcb",ref,x:0,y:6,rotation:180,side:"bottom"}).document;
+    let document=flipped;
+    for(const [p,x] of [["1",-1],["2",1]]){
+      document=editCommonSideAwareReviewDocument(base,document,{type:"add-route",from:pin("R1",p),to:pin(ref,p),layer:"top",width:.25,
+        waypoints:[{x,y:0,via:{diameter:.7,drill:.3,toLayer:"bottom"}}]}).document;
+    }
+    const admitted=openCommonSideAwareReviewDocument(base,document);
+    assert.equal(admitted.report.preview.ratlines.length,0);
+    assert.equal(admitted.report.preview.vias.length,2);
+    const raw=JSON.stringify(document),input=join(root,label+".json"),out=join(root,label);
+    writeFileSync(input,raw);
+    const result=JSON.parse(execFileSync("node",["scripts/common-side-model-review.mjs",input,out],{encoding:"utf8",timeout:240000}));
+    const manifest=read(join(out,"manifest.json")),audit=read(join(out,"model-gerber-audit.json"));
+    assert.equal(manifest.independentDrcExecuted,true);
+    assert.equal(Object.keys(manifest.layers).length,11);
+    assert.deepEqual(read(join(out,"common-design.json")),document);
+    assert.equal(readFileSync(join(out,"reference-4layer.kicad_pcb"),"utf8"),admitted.report.board);
+    const actualFootprints=read(join(out,"footprints.json")).parts;
+    for(const reference of refs){
+      const pads=actualFootprints[reference.lcsc].pads;
+      assert.equal(pads.find(p=>p.pin==="1").width,.8);
+      assert.equal(pads.find(p=>p.pin==="2").height,.9);
+    }
+    assert.equal(result.commonDocumentSha256,sha(join(out,"common-design.json")));
+    assert.equal(result.inputs["common-design.json"],result.commonDocumentSha256);
+    assert.equal(result.modelGerberAuditSha256,sha(join(out,"model-gerber-audit.json")));
+    assert.equal(audit.audit.modelDrillParity.platedViaHoles,2);
+    assert.equal(audit.audit.modelNetParity.nets,2);
+    assert.equal(audit.audit.modelNetParity.pads,4);
+    assert.equal(audit.audit.frontPasteGeometry.padFlashes,2);
+    assert.equal(audit.audit.backPasteGeometry.padFlashes,2);
+    for(const report of [result,manifest,audit])assert.equal(report.orderReady,false);
+    assert.equal(result.assemblyVerified,false);
+    assert.equal(result.sourceModelParityVerified,false);
+    assert.equal(readFileSync(input,"utf8"),raw);
+    assert.equal(JSON.stringify(source),snapshot);
+    assert.throws(()=>commonSideModelReview(base,document,out),/existing/);
+    const blocked=join(root,label+"-blocked");
+    assert.throws(()=>commonSideModelReview(base,flipped,blocked),/fully routed/);
+    assert.equal(existsSync(blocked),false);
+    const bad=structuredClone(document);bad.evidence.pop();
+    assert.throws(()=>commonSideModelReview(base,bad,blocked));
+    assert.equal(existsSync(blocked),false);
+    console.log("Frozen common "+label+" DRC, Gerber, drill and net audit passed");
+  }
+}finally{rmSync(root,{recursive:true,force:true})}
