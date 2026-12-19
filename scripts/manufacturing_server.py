@@ -104,6 +104,9 @@ DETACHED_ZONED_PLOT_FILENAME = "PCBWB-DETACHED-ZONED-DO-NOT-ORDER.zip"
 DETACHED_ZONED_PLOT_INFO = b'{"service":"pcbwb-detached-zoned-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true,"assemblyVerified":false,"assemblyAnchorAudit":true}'
 DETACHED_PLOT_API = "/api/detached-side-plots"
 DETACHED_PLOT_FILENAME = "PCBWB-DETACHED-SIDE-DO-NOT-ORDER.zip"
+COMMON_SIDE_ASSEMBLY_API = "/api/common-side-assembly-preview"
+COMMON_SIDE_ASSEMBLY_FILENAME = "PCBWB-COMMON-SIDE-ASSEMBLY-DO-NOT-ORDER.zip"
+COMMON_SIDE_ASSEMBLY_INFO = b'{"service":"pcbwb-common-side-assembly-preview-v1","orderReady":false,"assemblyVerified":false,"copperLayers":4,"localEvidenceOptIn":true,"templateRequired":true}'
 COMMON_SIDE_MODEL_PLOT_API = "/api/common-side-model-plots"
 COMMON_SIDE_MODEL_PLOT_FILENAME = "PCBWB-COMMON-SIDE-MODEL-DO-NOT-ORDER.zip"
 COMMON_SIDE_MODEL_PLOT_INFO = b'{"service":"pcbwb-common-side-model-plots-v1","orderReady":false,"copperLayers":4,"assemblyVerified":false,"modelGerberAudit":true,"localEvidenceOptIn":true}'
@@ -1299,6 +1302,85 @@ def common_side_model_plots(source):
                                     audit_model=True, common_document=doc)
 
 
+def common_side_assembly_preview(source):
+    """Stateless two-phase template/CSV preview; rebuild and audit on each call."""
+    from .common_side_jlcpcb_preview import BOM_NAME, CPL_NAME
+    from .workspace_assembly_position import read_bounded
+
+    try:
+        envelope = json.loads(source)
+        if not isinstance(envelope, dict) or set(envelope) != {"document", "localEvidence", "corrections"}:
+            raise ValueError("Invalid assembly preview envelope")
+        supplied = envelope["corrections"]
+        request, doc, snapshot = common_side_model_request(json.dumps(
+            {k: envelope[k] for k in ("document", "localEvidence")},
+            ensure_ascii=False, allow_nan=False).encode("utf8"))
+        input_digest = hashlib.sha256(snapshot).hexdigest()
+        if supplied is not None and (not isinstance(supplied, dict)
+                or supplied.get("inputDocumentSha256") != input_digest
+                or supplied.get("localEvidence") is not request["localEvidence"]):
+            raise ValueError("Stale or invalid correction template")
+        with tempfile.TemporaryDirectory(prefix="pcbwb-common-side-assembly-") as directory:
+            work = Path(directory)
+            input_path, review_dir = work / "source.json", work / "review"
+            input_path.write_bytes(snapshot)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+            env["QT_QPA_PLATFORM"] = "offscreen"
+            command = ["node", str(ROOT / "scripts/common-side-model-review.mjs"),
+                       str(input_path), str(review_dir), "--parts-review"]
+            if request["localEvidence"]:
+                command.append("--local-evidence")
+            if run_stage(command, ROOT, env):
+                raise Rejected("Common side model or independent manufacturing/parts audit rejected")
+            if json.loads(read_bounded(review_dir / "common-design.json")) != doc:
+                raise ValueError("Common document changed during review")
+            correction_command = ["python3", "-m", "scripts.common_side_assembly_candidate", str(review_dir)]
+            template_path = work / "template.json"
+            with template_path.open("xb") as stream:
+                if run_stage(correction_command, ROOT, env, stdout=stream):
+                    raise Rejected("Fresh independent placement template audit rejected")
+            bound = json.loads(read_bounded(template_path))
+            # Bind stable design/evidence identities, not transient plot or board digests.
+            # Transient digests are regenerated and checked inside correction_review.
+            template = {"format": "pcbwb-hosted-common-side-correction-input", "version": 1,
+                        "orderReady": False, "localEvidence": request["localEvidence"],
+                        "inputDocumentSha256": input_digest,
+                        "commonDocumentSha256": bound["commonDocumentSha256"],
+                        "footprintsSha256": bound["footprintsSha256"],
+                        "placements": bound["placements"]}
+            if supplied is None:
+                files = {"corrections-template.json": json.dumps(
+                    template, allow_nan=False, ensure_ascii=False).encode("utf8")}
+            else:
+                if (set(supplied) != set(template) or type(supplied["version"]) is not int
+                        or supplied["orderReady"] is not False
+                        or type(supplied["localEvidence"]) is not bool
+                        or any(supplied[k] != v for k, v in template.items() if k != "placements")):
+                    raise ValueError("Stale or invalid correction template")
+                bound["placements"] = supplied["placements"]
+                preview = work / "preview"
+                corrections_path = work / "corrections.json"
+                corrections_path.write_text(json.dumps(bound, allow_nan=False), encoding="utf8")
+                if run_stage(correction_command + ["--corrections", str(corrections_path),
+                        "--verify-origin", "--jlcpcb-preview-dir", str(preview)], ROOT, env):
+                    raise Rejected("Fresh independent origin or CSV correction audit rejected")
+                files = {name: read_bounded(preview / name) for name in
+                         (BOM_NAME, CPL_NAME, "corrections-review.json", "preview-manifest.json")}
+            files["source-request.json"] = source
+            if sum(map(len, files.values())) > MAX_RESULT:
+                raise ValueError("Assembly preview exceeds limit")
+            output = io.BytesIO()
+            with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for name, data in files.items():
+                    archive.writestr(name, data)
+            if output.tell() > MAX_RESULT:
+                raise ValueError("Assembly ZIP exceeds limit")
+            return output.getvalue()
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, ArithmeticError,
+            RecursionError, IndexError, csv.Error, subprocess.SubprocessError) as exc:
+        raise Rejected("Common side assembly correction evidence or snapshot rejected") from exc
+
+
 def detached_assembly_files(review, assembly, *, zoned=None):
     """Only deliver the exact model-datum tables independently audited by KiCad."""
     names = {"review-parts.csv", "review-placement.csv", "anchor-audit.json"}
@@ -2386,6 +2468,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  common_local_runner=common_local_review_fabrication, common_zone_runner=common_zone_preview,
                  common_zone_plot_runner=common_zone_plots,
                  common_side_model_plot_runner=common_side_model_plots,
+                 common_side_assembly_runner=common_side_assembly_preview,
                  common_four_zone_runner=common_four_zone_preview,
                  common_four_zone_plot_runner=common_four_zone_plots,
                  common_four_route_runner=common_four_layer_route,
@@ -2522,6 +2605,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, DETACHED_ROUTE_INFO)
             if self.path == DETACHED_ZONE_API:
                 return self.reply(200, DETACHED_ZONE_INFO)
+            if self.path == COMMON_SIDE_ASSEMBLY_API:
+                return self.reply(200, COMMON_SIDE_ASSEMBLY_INFO)
             if self.path == COMMON_SIDE_MODEL_PLOT_API:
                 return self.reply(200, COMMON_SIDE_MODEL_PLOT_INFO)
             if self.path == DETACHED_MODEL_PLOT_API:
@@ -2597,6 +2682,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, DETACHED_ROUTE_INFO)
             if self.path == DETACHED_ZONE_API:
                 return self.reply(200, DETACHED_ZONE_INFO)
+            if self.path == COMMON_SIDE_ASSEMBLY_API:
+                return self.reply(200, COMMON_SIDE_ASSEMBLY_INFO)
             if self.path == COMMON_SIDE_MODEL_PLOT_API:
                 return self.reply(200, COMMON_SIDE_MODEL_PLOT_INFO)
             if self.path == DETACHED_MODEL_PLOT_API:
@@ -2610,7 +2697,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_FOUR_ZONE_PLOT_API, COMMON_ZONED_SILK_API, COMMON_ARTWORK_EDIT_API, COMMON_ARTWORK_PARTS_API, COMMON_ARTWORK_CORRECTION_API, COMMON_ARTWORK_VARIANT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_MODEL_PLOT_API, COMMON_SIDE_MODEL_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
+            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_FOUR_ZONE_PLOT_API, COMMON_ZONED_SILK_API, COMMON_ARTWORK_EDIT_API, COMMON_ARTWORK_PARTS_API, COMMON_ARTWORK_CORRECTION_API, COMMON_ARTWORK_VARIANT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_MODEL_PLOT_API, COMMON_SIDE_MODEL_PLOT_API, COMMON_SIDE_ASSEMBLY_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -2631,7 +2718,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 try:
                     if self.path == COMMON_ARTWORK_PARTS_API:
                         correction_session.clear()
-                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, COMMON_ZONED_SILK_API: common_zoned_silk_runner, COMMON_ARTWORK_EDIT_API: common_artwork_edit_runner, COMMON_ARTWORK_PARTS_API: common_artwork_parts_runner, COMMON_ARTWORK_CORRECTION_API: submit_common_correction, COMMON_ARTWORK_VARIANT_API: submit_common_variant, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, COMMON_FOUR_ROUTE_API: common_four_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_MODEL_PLOT_API: detached_model_plots, COMMON_SIDE_MODEL_PLOT_API: common_side_model_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
+                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, COMMON_ZONED_SILK_API: common_zoned_silk_runner, COMMON_ARTWORK_EDIT_API: common_artwork_edit_runner, COMMON_ARTWORK_PARTS_API: common_artwork_parts_runner, COMMON_ARTWORK_CORRECTION_API: submit_common_correction, COMMON_ARTWORK_VARIANT_API: submit_common_variant, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, COMMON_FOUR_ROUTE_API: common_four_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_MODEL_PLOT_API: detached_model_plots, COMMON_SIDE_MODEL_PLOT_API: common_side_model_plot_runner, COMMON_SIDE_ASSEMBLY_API: common_side_assembly_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
                     if self.path == COMMON_ARTWORK_PARTS_API:
                         correction_session.remember(result)
                 finally:
@@ -2664,6 +2751,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=MIXED_PARTS_FILENAME)
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=NATIVE_PLOT_FILENAME)
+            if self.path == COMMON_SIDE_ASSEMBLY_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_SIDE_ASSEMBLY_FILENAME)
             if self.path == COMMON_SIDE_MODEL_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_SIDE_MODEL_PLOT_FILENAME)
             if self.path == DETACHED_MODEL_PLOT_API:

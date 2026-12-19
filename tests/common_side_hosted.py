@@ -12,7 +12,7 @@ from urllib.request import Request, urlopen
 import zipfile
 
 from scripts.manufacturing_server import (
-    BoundedHTTPServer, make_handler, COMMON_SIDE_MODEL_PLOT_API,
+    BoundedHTTPServer, make_handler, COMMON_SIDE_MODEL_PLOT_API, COMMON_SIDE_ASSEMBLY_API,
     detached_side_bundle, Rejected,
 )
 
@@ -99,6 +99,63 @@ def main(input_path, review):
                     # Hand exact HTTP bytes to the browser ZIP verifier regression.
                     (input_path.parent / (input_path.stem + "-hosted.zip")).write_bytes(body)
                     (input_path.parent / (input_path.stem + "-request.json")).write_bytes(source)
+                assembly_url = origin + COMMON_SIDE_ASSEMBLY_API
+                for method in ("GET", "HEAD"):
+                    with urlopen(Request(assembly_url, headers={"Authorization": auth}, method=method), timeout=10) as r:
+                        assert r.status == 200
+                        if method == "GET":
+                            assert json.load(r)["service"] == "pcbwb-common-side-assembly-preview-v1"
+
+                def assembly_request(corrections, document=doc, local=False, request_headers=headers, status=200):
+                    raw = json.dumps({"document": document, "localEvidence": local, "corrections": corrections}).encode()
+                    try:
+                        with urlopen(Request(assembly_url, raw, request_headers), timeout=540) as r:
+                            assert status == 200
+                            body = r.read()
+                            assert r.headers.get_content_type() == "application/zip"
+                            assert r.headers["X-PCBWB-Source-SHA256"] == digest(raw)
+                            assert r.headers["X-PCBWB-Bundle-SHA256"] == digest(body)
+                            assert "DO-NOT-ORDER" in r.headers["Content-Disposition"]
+                            with zipfile.ZipFile(io.BytesIO(body)) as archive:
+                                assert archive.read("source-request.json") == raw
+                                return {n: archive.read(n) for n in archive.namelist() if n != "source-request.json"}
+                    except HTTPError as exc:
+                        assert exc.code == status and status != 200, exc.code
+                        if status != 401:
+                            assert json.load(exc)["orderReady"] is False
+
+                assembly_request(None, request_headers={**headers, "Origin": "https://other.test"}, status=403)
+                assembly_request(None, request_headers={k: v for k, v in headers.items() if k != "Authorization"}, status=401)
+                template_files = assembly_request(None)
+                assert set(template_files) == {"corrections-template.json"}
+                template = json.loads(template_files["corrections-template.json"])
+                assert template["orderReady"] is False and template["localEvidence"] is False
+                assert len(template["placements"]) == 2
+                for p in template["placements"]:
+                    assert all(p[k] is None for k in ("offsetXmm", "offsetYmm", "angleOffsetDeg", "datumSource", "orientationSource"))
+                    p.update(offsetXmm=.3, offsetYmm=-.2, angleOffsetDeg=15,
+                             datumSource="Synthetic test datum", orientationSource="Synthetic test angle")
+                changed = json.loads(json.dumps(doc))
+                changed["project"]["name"] += " changed"
+                assembly_request(template, document=changed, status=422)
+                assembly_request(template, local=True, status=422)
+                result = assembly_request(template)
+                assert set(result) == {"REVIEW_ONLY-JLCPCB-BOM.csv", "REVIEW_ONLY-JLCPCB-CPL.csv",
+                                       "corrections-review.json", "preview-manifest.json"}
+                manifest = json.loads(result["preview-manifest.json"])
+                assert manifest["referenceCount"] == 2
+                assert manifest["commonDocumentSha256"] == template["commonDocumentSha256"]
+                assert manifest["footprintsSha256"] == template["footprintsSha256"]
+                assert all(manifest[k] is False for k in ("orderReady", "assemblyVerified", "factoryOriginVerified",
+                                                           "partIdentityVerified", "stockVerified"))
+                assert manifest["files"] == {n: digest(data) for n, data in result.items() if n != "preview-manifest.json"}
+                report = json.loads(result["corrections-review.json"])
+                assert report["freshIndependentPosAudit"] is True
+                assert report["freshGerberOutlineAudit"] is True
+                assert {p["side"] for p in report["placements"]} == {"Top", "Bottom"}
+                assert b",100.3,-106.2,Top,15" in result["REVIEW_ONLY-JLCPCB-CPL.csv"]
+                assert b",100.3,-93.8,Bottom,195" in result["REVIEW_ONLY-JLCPCB-CPL.csv"]
+                print("Authenticated common side assembly template and JLCPCB CSV delivery passed")
             finally:
                 server.shutdown()
                 thread.join()

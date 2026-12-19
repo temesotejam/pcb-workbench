@@ -216,7 +216,7 @@ try{
     // Keep the older plot-only transport fixture inventory exactly as before.
     renameSync(assembly,join(root,label+"-assembly-review"));
     console.log("Frozen common "+label+" independent assembly anchor review passed");
-    execFileSync("python3",["-m","tests.common_side_hosted",input,out],{stdio:"inherit",timeout:300000});
+    execFileSync("python3",["-m","tests.common_side_hosted",input,out],{stdio:"inherit",timeout:1200000});
     const hosted=new Uint8Array(readFileSync(join(root,label+"-hosted.zip")));
     const request=new Uint8Array(readFileSync(join(root,label+"-request.json")));
     const summary=await hostedCommonSideModelPlotSummary(hosted,request);
