@@ -108,7 +108,9 @@ def audit_origin(bundle, anchor, bound):
             'posAndGerberOutlineFrameVerified': True, 'factoryOriginVerified': False}
 
 
-def review(bundle, evidence=None, *, verify_origin=False):
+def review(bundle, evidence=None, *, verify_origin=False, preview_dir=None):
+    if preview_dir is not None and (evidence is None or not verify_origin):
+        raise ValueError('CSV preview requires explicit corrections and --verify-origin')
     # Reuse the actual independent KiCad POS audit and existing side-aware
     # correction engine, rather than interpreting archived placement rows alone.
     inputs = detached_audited_inputs(bundle)
@@ -127,10 +129,14 @@ def review(bundle, evidence=None, *, verify_origin=False):
         origin = audit_origin(bundle, inputs[0], bound)
         result.update({'freshGerberOutlineAudit': True, 'gerberOutlineFrame': origin,
                        'coordinateFrame': 'KiCad POS absolute X right Y up; Gerber outline frame checked'})
-    return {**result, **bound, 'format': OUTPUT, 'freshIndependentPosAudit': True,
+    report = {**result, **bound, 'format': OUTPUT, 'freshIndependentPosAudit': True,
             'freshIndependentDrc': False, 'freshGerberAudit': False,
             'partIdentityVerified': False, 'stockVerified': False,
             'anchorAudit': inputs[0]}
+    if preview_dir is not None:
+        from .common_side_jlcpcb_preview import write_preview
+        return write_preview(preview_dir, report, inputs[2], inputs[3])
+    return report
 
 
 def main():
@@ -138,13 +144,14 @@ def main():
     parser.add_argument('bundle', type=pathlib.Path)
     parser.add_argument('--corrections', type=pathlib.Path)
     parser.add_argument('--verify-origin', action='store_true', help='Reaudit the actual Gerber profile against model and POS frame')
+    parser.add_argument('--jlcpcb-preview-dir', type=pathlib.Path, help='Write review-only BOM/CPL into a new directory; requires --verify-origin and --corrections')
     args = parser.parse_args()
     evidence = None
     if args.corrections is not None:
         evidence = json.loads(read_bounded(args.corrections))
         if not isinstance(evidence, dict):
             raise ValueError('Expected correction object')
-    print(json.dumps(review(args.bundle, evidence, verify_origin=args.verify_origin), indent=2, allow_nan=False))
+    print(json.dumps(review(args.bundle, evidence, verify_origin=args.verify_origin, preview_dir=args.jlcpcb_preview_dir), indent=2, allow_nan=False))
 
 
 if __name__ == '__main__':
