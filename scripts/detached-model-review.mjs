@@ -1,5 +1,5 @@
 // Detached native JSON -> verified four-layer review bundle. Not workspace admission.
-import {lstatSync,mkdtempSync,readFileSync,writeFileSync,renameSync,rmSync} from "node:fs";
+import {lstatSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,renameSync,rmSync} from "node:fs";
 import {dirname,join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createHash} from "node:crypto";
@@ -10,6 +10,7 @@ import {referenceRouteFootprints} from "../site/draft-workspace.js";
 import {serializeSideAwareReferenceBoard,referenceReviewRules} from "../site/reference-review-board.js";
 import {routeCopper} from "../site/route-geometry.js";
 import {resolveCommonSideAwareReviewGeometry} from "../site/common-side-aware-review.js";
+import {detachedAssemblyAudit} from "./detached-assembly-audit.mjs";
 const sha=v=>createHash("sha256").update(v).digest("hex");
 const absent=p=>{try{lstatSync(p);return false}catch(e){if(e.code==="ENOENT")return true;throw e}};
 // Independent cardinal model pad projection; do not parse the serialized PCB
@@ -75,6 +76,8 @@ export function detachedModelReview(catalog,project,footprints,out,{auditModelGe
 // is re-admitted; the caller cannot substitute a supplier footprint map or
 // pass precomputed board/preview geometry. The source is bound to the output.
 export function commonSideModelReview(base,source,out,options={}){
+  const {partsReview=false}=options;
+  if(typeof partsReview!=="boolean")throw Error("Invalid common parts review option");
   out=resolve(out);
   if(!absent(out))throw Error("Refusing existing common side model output");
   const {document,report,catalog,project,parts}=resolveCommonSideAwareReviewGeometry(base,source,options);
@@ -82,13 +85,15 @@ export function commonSideModelReview(base,source,out,options={}){
      !project.nets.length||report.preview.ratlines.length||
      (project.routes??[]).reduce((n,r)=>n+r.waypoints.length+1+r.waypoints.filter(p=>p.via).length,0)>10000)
     throw Error("Common side model review requires bounded nonempty fully routed design");
+  if(partsReview&&new Set(project.components.map(c=>c.ref.toUpperCase())).size!==project.components.length)
+    throw Error("Case-insensitive duplicate assembly reference");
   const footprints={parts};
   if(serializeSideAwareReferenceBoard(project,parts)!==report.board)
     throw Error("Common side admitted board mismatch");
-  return reviewResolved(catalog,project,footprints,parts,out,{auditModelGerbers:true,commonDocument:document});
+  return reviewResolved(catalog,project,footprints,parts,out,{auditModelGerbers:true,commonDocument:document,partsReview});
 }
 
-function reviewResolved(catalog,project,footprints,parts,out,{auditModelGerbers,commonDocument}){
+function reviewResolved(catalog,project,footprints,parts,out,{auditModelGerbers,commonDocument,partsReview=false}){
   const preview=auditModelGerbers?detachedGerberPreview(project,parts):null;
   const board=serializeSideAwareReferenceBoard(project,parts);
   const inputs={"model.json":JSON.stringify(project,null,2)+"\n","catalog.json":JSON.stringify(catalog,null,2)+"\n","footprints.json":JSON.stringify(footprints,null,2)+"\n","reference-4layer.kicad_pcb":board,"reference-4layer.kicad_dru":referenceReviewRules};
@@ -188,6 +193,13 @@ print(json.dumps(result))
       ...(modelGerberAuditSha256?{modelGerberGeometryVerified:true,modelDrillInventoryVerified:true,modelNetAssignmentsVerified:true,modelGerberAuditSha256}:{}),
       sourceModelParityVerified:false,assemblyVerified:false,orderReady:false};
     writeFileSync(join(review,"model-provenance.json"),JSON.stringify(provenance,null,2)+"\n",{flag:"wx"});
+    // Explicit common CLI opt-in only: audit the exact same board and model
+    // bytes before publishing. Existing hosted plot-only inventory is unchanged.
+    if(partsReview){
+      const assembly=join(review,"assembly-review");
+      mkdirSync(assembly);
+      detachedAssemblyAudit(review,assembly);
+    }
     if(!absent(out))throw Error("Refusing existing detached model output");
     renameSync(review,out);
     return provenance;
