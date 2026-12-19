@@ -530,9 +530,14 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
       const digest=response.headers.get("X-PCBWB-Bundle-SHA256");
       if(!digest||!/^[0-9a-f]{64}$/.test(digest)||size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||await hash(bytes)!==digest)throw Error("参考ZIPの内容が一致しません");
       if(!current())return;
+      if(modelAudit){
+        const {hostedDetachedModelPlotSummary}=await import("./browser-independent-review-project.js");
+        await hostedDetachedModelPlotSummary(bytes,source);
+        if(!current())return;
+      }
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=doc.createElement("a");
       a.href=url;a.download=filename;doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      status.textContent="検証付き参考ZIP取得（"+(zoned?"銅箔充填・":"")+(modelAudit?"元設計形状・穴・ネット割当照合・":"")+"PCB DRC・11種Gerber・ドリル・参考部品表と配置基準点照合、ERC・実装適合性未確認、発注不可）";
+      status.textContent="検証付き参考ZIP取得（"+(zoned?"銅箔充填・":"")+(modelAudit?"元設計形状・穴・ネット割当照合・ZIP内部整合性確認・":"")+"PCB DRC・11種Gerber・ドリル・参考部品表と配置基準点照合、ERC・実装適合性未確認、発注不可）";
     }catch(e){if(current())status.textContent="取得不可: "+e.message}
     finally{if(!current())status.textContent="設計が変更されたため、以前の結果を破棄しました";button.disabled=false}
   };
