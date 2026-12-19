@@ -184,6 +184,8 @@ def main(input_path, review):
                     assert r.headers["X-PCBWB-Source-SHA256"] == digest(raw)
                     assert r.headers["X-PCBWB-Bundle-SHA256"] == digest(body)
                     assert "COMBINED-DO-NOT-ORDER" in r.headers["Content-Disposition"]
+                (input_path.parent / (input_path.stem + "-combined-hosted.zip")).write_bytes(body)
+                (input_path.parent / (input_path.stem + "-combined-request.json")).write_bytes(raw)
                 with zipfile.ZipFile(io.BytesIO(body)) as archive:
                     assert archive.testzip() is None
                     assert len(archive.namelist()) == len(set(archive.namelist()))
