@@ -761,7 +761,8 @@ from pathlib import Path
 from http.server import HTTPServer
 from urllib.request import Request,urlopen
 from urllib.error import HTTPError
-from scripts.manufacturing_server import ROOT,DETACHED_PLOT_API,make_handler
+from scripts.manufacturing_server import ROOT,DETACHED_PLOT_API,DETACHED_MODEL_PLOT_API,make_handler,validate_detached_model_audit,Rejected
+from tempfile import TemporaryDirectory
 source=Path(sys.argv[1]).read_bytes()
 with HTTPServer(("127.0.0.1",0),make_handler("http://unused",ROOT/"dist")) as server:
  origin="http://127.0.0.1:"+str(server.server_port)
@@ -804,6 +805,32 @@ with HTTPServer(("127.0.0.1",0),make_handler("http://unused",ROOT/"dist")) as se
    assert {p["side"] for p in audit["placements"]}=={"Top","Bottom"}
    for name,digest in report["files"].items():
     assert hashlib.sha256(z.read("review/plots/"+name)).hexdigest()==digest
+  endpoint=origin+DETACHED_MODEL_PLOT_API
+  with urlopen(endpoint,timeout=5) as response:
+   info=json.load(response)
+   assert info["service"]=="pcbwb-detached-model-plots-v1" and info["modelGerberAudit"] is True
+  with submit(source) as response:
+   data=response.read()
+   assert response.headers["X-PCBWB-Source-SHA256"]==hashlib.sha256(source).hexdigest()
+   assert response.headers["X-PCBWB-Bundle-SHA256"]==hashlib.sha256(data).hexdigest()
+  with zipfile.ZipFile(io.BytesIO(data)) as z, TemporaryDirectory() as temp:
+   assert z.testzip() is None and z.read("source-project.json")==source
+   root=Path(temp)
+   for name in ("model.json","footprints.json","reference-4layer.kicad_pcb","manifest.json","model-gerber-audit.json","model-provenance.json"):
+    (root/name).write_bytes(z.read("review/"+name))
+   provenance=json.loads((root/"model-provenance.json").read_bytes())
+   validate_detached_model_audit(root,provenance)
+   report=json.loads((root/"model-gerber-audit.json").read_bytes())
+   assert report["modelNetAssignmentsVerified"] is True and report["modelDrillInventoryVerified"] is True
+   assert report["modelGerberGeometryVerified"] is True and report["orderReady"] is False
+   report["orderReady"]=True
+   (root/"model-gerber-audit.json").write_text(json.dumps(report))
+   provenance["modelGerberAuditSha256"]=hashlib.sha256((root/"model-gerber-audit.json").read_bytes()).hexdigest()
+   try:
+    validate_detached_model_audit(root,provenance)
+    raise AssertionError("Promoted audit accepted")
+   except Rejected:
+    pass
   for body,request_origin,status in [(source,"https://foreign.invalid",403),(b"{}",origin,422),(json.dumps(dict(json.loads(source),routes=[])).encode(),origin,422)]:
    try:
     submit(body,request_origin).close()

@@ -479,15 +479,17 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
     const base=project,token=epoch,current=()=>token===epoch&&base===project;
     const status=$("review-status"),button=$("review");
     const zoned=Boolean(base.zones?.length);
-    const service=zoned?"pcbwb-detached-zoned-plots-v1":"pcbwb-detached-side-plots-v1";
-    const filename=zoned?"PCBWB-DETACHED-ZONED-DO-NOT-ORDER.zip":"PCBWB-DETACHED-SIDE-DO-NOT-ORDER.zip";
+    const modelAudit=$("review-model-audit")?.checked===true;
+    const service=zoned?"pcbwb-detached-zoned-plots-v1":modelAudit?"pcbwb-detached-model-plots-v1":"pcbwb-detached-side-plots-v1";
+    const filename=zoned?"PCBWB-DETACHED-ZONED-DO-NOT-ORDER.zip":modelAudit?"PCBWB-DETACHED-MODEL-DO-NOT-ORDER.zip":"PCBWB-DETACHED-SIDE-DO-NOT-ORDER.zip";
     button.disabled=true;status.textContent="参考ZIPサービスを確認中…";
     try{
+      if(zoned&&modelAudit)throw Error("元設計との追加照合は銅箔ゾーンなしに限定されます");
       if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
       const source=new TextEncoder().encode(JSON.stringify(base));
       if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
       const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
-      const sourceHash=await hash(source),endpoint=new URL(zoned?"/api/detached-zoned-plots":"/api/detached-side-plots",doc.defaultView.location.origin);
+      const sourceHash=await hash(source),endpoint=new URL(zoned?"/api/detached-zoned-plots":modelAudit?"/api/detached-model-plots":"/api/detached-side-plots",doc.defaultView.location.origin);
       if(!current())return;
       const probe=await fetch(endpoint,{cache:"no-store",redirect:"error",credentials:"same-origin"});
       if(!probe.ok||!probe.headers.get("content-type")?.includes("application/json"))throw Error("参考ZIPサービス未接続（GitHub Pages単体では利用不可）");
@@ -507,6 +509,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
       const info=JSON.parse(capabilityText);
       if(info?.service!==service||info.orderReady!==false||info.copperLayers!==4||info.assemblyVerified!==false||(zoned&&info.zoneFill!==true))throw Error("未対応の両面4層サービス");
       if(info.assemblyAnchorAudit!==true)throw Error("実装基準点監査に対応した新しい参考ZIPサービスが必要です");
+      if(modelAudit&&info.modelGerberAudit!==true)throw Error("元設計の追加照合サービスが必要です");
       if(!current())return;
       status.textContent=(zoned?"銅箔充填・":"")+"独立DRC・Gerber・ドリル・実装基準点照合中…";
       const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error",credentials:"same-origin"});
@@ -529,7 +532,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
       if(!current())return;
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=doc.createElement("a");
       a.href=url;a.download=filename;doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      status.textContent="検証付き参考ZIP取得（"+(zoned?"銅箔充填・":"")+"PCB DRC・11種Gerber・ドリル・参考部品表と配置基準点照合、ERC・実装適合性未確認、発注不可）";
+      status.textContent="検証付き参考ZIP取得（"+(zoned?"銅箔充填・":"")+(modelAudit?"元設計形状・穴・ネット割当照合・":"")+"PCB DRC・11種Gerber・ドリル・参考部品表と配置基準点照合、ERC・実装適合性未確認、発注不可）";
     }catch(e){if(current())status.textContent="取得不可: "+e.message}
     finally{if(!current())status.textContent="設計が変更されたため、以前の結果を破棄しました";button.disabled=false}
   };

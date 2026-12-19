@@ -104,6 +104,9 @@ DETACHED_ZONED_PLOT_FILENAME = "PCBWB-DETACHED-ZONED-DO-NOT-ORDER.zip"
 DETACHED_ZONED_PLOT_INFO = b'{"service":"pcbwb-detached-zoned-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true,"assemblyVerified":false,"assemblyAnchorAudit":true}'
 DETACHED_PLOT_API = "/api/detached-side-plots"
 DETACHED_PLOT_FILENAME = "PCBWB-DETACHED-SIDE-DO-NOT-ORDER.zip"
+DETACHED_MODEL_PLOT_API = "/api/detached-model-plots"
+DETACHED_MODEL_PLOT_FILENAME = "PCBWB-DETACHED-MODEL-DO-NOT-ORDER.zip"
+DETACHED_MODEL_PLOT_INFO = b'{"service":"pcbwb-detached-model-plots-v1","orderReady":false,"copperLayers":4,"assemblyVerified":false,"assemblyAnchorAudit":true,"modelGerberAudit":true}'
 DETACHED_PLOT_INFO = b'{"service":"pcbwb-detached-side-plots-v1","orderReady":false,"copperLayers":4,"assemblyVerified":false,"assemblyAnchorAudit":true}'
 NATIVE_PLOT_FILENAME = "PCBWB-FOUR-LAYER-DO-NOT-ORDER.zip"
 PLOT_FILENAME = "PCBWB-REFERENCE-PLOTS-DO-NOT-ORDER.zip"
@@ -1210,7 +1213,7 @@ def detached_zone_preview(source):
         return result
 
 
-def detached_side_plots(source):
+def detached_side_plots(source, *, audit_model=False):
     """Separate review-only endpoint; never admit detached models to ordinary manufacture."""
     try:
         doc = json.loads(source)
@@ -1230,6 +1233,8 @@ def detached_side_plots(source):
         env["QT_QPA_PLATFORM"] = "offscreen"
         command = ["node", str(ROOT / "scripts/detached-model-review.mjs"),
                    str(catalog), str(snapshot), str(pads), str(review)]
+        if audit_model:
+            command.append("--audit-model-gerbers")
         if run_stage(command, ROOT, env):
             raise Rejected("Detached design conversion, independent DRC or plot audit rejected")
         assembly = work / "assembly"
@@ -1238,7 +1243,11 @@ def detached_side_plots(source):
                  str(review), str(assembly)]
         if run_stage(audit, ROOT, env):
             raise Rejected("Independent detached assembly anchor audit rejected")
-        return detached_side_bundle(source, review, catalog, pads, assembly)
+        return detached_side_bundle(source, review, catalog, pads, assembly, audit_model=audit_model)
+
+
+def detached_model_plots(source):
+    return detached_side_plots(source, audit_model=True)
 
 
 def detached_assembly_files(review, assembly, *, zoned=None):
@@ -1285,11 +1294,42 @@ def detached_assembly_files(review, assembly, *, zoned=None):
     return paths
 
 
-def detached_side_bundle(source, review, catalog, pads, assembly):
+def validate_detached_model_audit(review, provenance):
+    """Require the explicit model audit and bind it to the delivered input bytes."""
+    path = review / "model-gerber-audit.json"
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_REPORT:
+        raise Rejected("Missing or oversized detached model audit")
+    report = read_json(path)
+    digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+    positive = ("modelGerberGeometryVerified", "modelDrillInventoryVerified", "modelNetAssignmentsVerified")
+    negative = ("sourceModelParityVerified", "assemblyVerified", "orderReady")
+    if (not isinstance(report, dict)
+            or report.get("format") != "pcbwb-detached-model-gerber-audit"
+            or type(report.get("version")) is not int or report["version"] != 1
+            or any(report.get(k) is not True or provenance.get(k) is not True for k in positive)
+            or any(report.get(k) is not False for k in negative)
+            or provenance.get("modelGerberAuditSha256") != digest(path)
+            or any(report.get(k) != digest(review / name) for k, name in
+                   (("modelSha256", "model.json"), ("footprintsSha256", "footprints.json"),
+                    ("boardSha256", "reference-4layer.kicad_pcb"), ("reviewManifestSha256", "manifest.json")))):
+        raise Rejected("Detached model audit provenance or approval mismatch")
+    audit = report.get("audit")
+    if not isinstance(audit, dict) or audit.get("orderReady") is not False:
+        raise Rejected("Invalid detached model audit result")
+    net, drill = audit.get("modelNetParity"), audit.get("modelDrillParity")
+    if (not isinstance(net, dict) or net.get("serializedNetAssignmentsVerified") is not True
+            or net.get("gerberNetAttributesVerified") is not False or net.get("orderReady") is not False
+            or not isinstance(drill, dict) or drill.get("orderReady") is not False):
+        raise Rejected("Invalid detached model net or drill audit result")
+
+
+def detached_side_bundle(source, review, catalog, pads, assembly, *, audit_model=False):
     """Recheck private CLI output inventory, provenance and hashes before delivery."""
     inputs = {"model.json", "catalog.json", "footprints.json",
               "reference-4layer.kicad_pcb", "reference-4layer.kicad_dru"}
     fixed = inputs | {"manifest.json", "model-provenance.json", "drc.json", "DO_NOT_ORDER.txt"}
+    if audit_model:
+        fixed.add("model-gerber-audit.json")
     plots = review / "plots"
     if (review.is_symlink() or plots.is_symlink()
             or {p.name for p in review.iterdir()} != fixed | {"plots"}):
@@ -1330,6 +1370,8 @@ def detached_side_bundle(source, review, catalog, pads, assembly):
             or read_json(review / "catalog.json") != read_json(catalog)
             or read_json(review / "footprints.json") != read_json(pads)):
         raise Rejected("Detached review provenance or file hash mismatch")
+    if audit_model:
+        validate_detached_model_audit(review, provenance)
     assembly_paths = detached_assembly_files(review, assembly)
     if sum(p.stat().st_size for p in paths + assembly_paths) + len(source) > MAX_RESULT:
         raise Rejected("Detached review and assembly output exceeds size limit")
@@ -2416,6 +2458,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, DETACHED_ROUTE_INFO)
             if self.path == DETACHED_ZONE_API:
                 return self.reply(200, DETACHED_ZONE_INFO)
+            if self.path == DETACHED_MODEL_PLOT_API:
+                return self.reply(200, DETACHED_MODEL_PLOT_INFO)
             if self.path == DETACHED_PLOT_API:
                 return self.reply(200, DETACHED_PLOT_INFO)
             if self.path == DETACHED_ZONED_PLOT_API:
@@ -2487,6 +2531,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, DETACHED_ROUTE_INFO)
             if self.path == DETACHED_ZONE_API:
                 return self.reply(200, DETACHED_ZONE_INFO)
+            if self.path == DETACHED_MODEL_PLOT_API:
+                return self.reply(200, DETACHED_MODEL_PLOT_INFO)
             if self.path == DETACHED_PLOT_API:
                 return self.reply(200, DETACHED_PLOT_INFO)
             if self.path == DETACHED_ZONED_PLOT_API:
@@ -2496,7 +2542,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_FOUR_ZONE_PLOT_API, COMMON_ZONED_SILK_API, COMMON_ARTWORK_EDIT_API, COMMON_ARTWORK_PARTS_API, COMMON_ARTWORK_CORRECTION_API, COMMON_ARTWORK_VARIANT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
+            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_FOUR_ZONE_PLOT_API, COMMON_ZONED_SILK_API, COMMON_ARTWORK_EDIT_API, COMMON_ARTWORK_PARTS_API, COMMON_ARTWORK_CORRECTION_API, COMMON_ARTWORK_VARIANT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_MODEL_PLOT_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -2517,7 +2563,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 try:
                     if self.path == COMMON_ARTWORK_PARTS_API:
                         correction_session.clear()
-                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, COMMON_ZONED_SILK_API: common_zoned_silk_runner, COMMON_ARTWORK_EDIT_API: common_artwork_edit_runner, COMMON_ARTWORK_PARTS_API: common_artwork_parts_runner, COMMON_ARTWORK_CORRECTION_API: submit_common_correction, COMMON_ARTWORK_VARIANT_API: submit_common_variant, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, COMMON_FOUR_ROUTE_API: common_four_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
+                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, COMMON_ZONED_SILK_API: common_zoned_silk_runner, COMMON_ARTWORK_EDIT_API: common_artwork_edit_runner, COMMON_ARTWORK_PARTS_API: common_artwork_parts_runner, COMMON_ARTWORK_CORRECTION_API: submit_common_correction, COMMON_ARTWORK_VARIANT_API: submit_common_variant, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, COMMON_FOUR_ROUTE_API: common_four_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_MODEL_PLOT_API: detached_model_plots, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
                     if self.path == COMMON_ARTWORK_PARTS_API:
                         correction_session.remember(result)
                 finally:
@@ -2550,6 +2596,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=MIXED_PARTS_FILENAME)
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=NATIVE_PLOT_FILENAME)
+            if self.path == DETACHED_MODEL_PLOT_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_MODEL_PLOT_FILENAME)
             if self.path == DETACHED_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_PLOT_FILENAME)
             if self.path == DETACHED_ZONED_PLOT_API:
