@@ -428,7 +428,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       if(row.ref!==a.rows[j].ref)throw Error("部品識別が一致しません");
       for(let i=0;i<inputs.length;i++){
         const input=inputs[i],value=i<3?input.valueAsNumber:input.value.trim();
-        if(!input.checkValidity()||(i<3?!Number.isFinite(value):!value))throw Error(row.ref+" の補正値・根拠を全て入力してください");
+        if(i<3?(!Number.isFinite(value)||Math.abs(value)>(i===2?360:100)):(!value||[...value].length>500))throw Error(row.ref+" の補正値・根拠を全て入力してください");
         row[assemblyKeys[i]]=value;
       }
     }
