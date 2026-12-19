@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -271,6 +271,40 @@ try{
         });
       }
     }
+    const combined=new Uint8Array(readFileSync(join(root,label+"-combined-hosted.zip")));
+    const combinedRequest=new Uint8Array(readFileSync(join(root,label+"-combined-request.json")));
+    const combinedSummary=await hostedCommonSideCombinedSummary(combined,combinedRequest);
+    assert.equal(combinedSummary.count,2);
+    assert.equal(combinedSummary.layers,11);
+    assert.equal(combinedSummary.orderReady,false);
+    await assert.rejects(()=>hostedCommonSideCombinedSummary(combined,request));
+    await assert.rejects(()=>hostedCommonSideModelPlotSummary(combined,combinedRequest));
+    await assert.rejects(()=>hostedCommonSideAssemblySummary(combined,combinedRequest));
+    const corruptCombined=async (fn,rehash=true)=>{
+      const e=unzipSync(combined);fn(e);
+      if(rehash){
+        const m=json(e,"combined-manifest.json");
+        m.files=Object.fromEntries(Object.keys(e).filter(n=>n!=="combined-manifest.json").map(n=>[n,hash(e[n])]));
+        put(e,"combined-manifest.json",m);
+      }
+      await assert.rejects(()=>hostedCommonSideCombinedSummary(zipSync(e),combinedRequest));
+    };
+    await corruptCombined(e=>{e["extra.txt"]=enc.encode("unexpected");});
+    await corruptCombined(e=>{delete e["assembly-review/anchor-audit.json"];});
+    await corruptCombined(e=>{const n="combined-manifest.json",m=json(e,n);m.orderReady=true;put(e,n,m);});
+    await corruptCombined(e=>{const n="review/reference-4layer.kicad_pcb";e[n][0]^=1;});
+    await corruptCombined(e=>{
+      const n="assembly-preview/corrections-review.json",p="assembly-preview/preview-manifest.json",v=json(e,n),m=json(e,p);
+      v.boardSha256="0".repeat(64);put(e,n,v);
+      m.files["corrections-review.json"]=hash(e[n]);put(e,p,m);
+    });
+    await corruptCombined(e=>{
+      const n="assembly-preview/REVIEW_ONLY-JLCPCB-CPL.csv",p="assembly-preview/preview-manifest.json",m=json(e,p);
+      const old=dec.decode(e[n]),changed=old.replace(",100.3,",",101.3,");
+      assert.notEqual(old,changed);e[n]=enc.encode(changed);
+      m.files["REVIEW_ONLY-JLCPCB-CPL.csv"]=hash(e[n]);put(e,p,m);
+    });
+    console.log("Actual hosted common "+label+" combined browser ZIP verification and cross-snapshot rejection passed");
     console.log("Actual hosted common "+label+" assembly ZIP verifier and negative cases passed");
     console.log("Actual hosted common "+label+" ZIP browser verifier and negative cases passed");
     console.log("Frozen common "+label+" DRC, Gerber, drill and net audit passed");

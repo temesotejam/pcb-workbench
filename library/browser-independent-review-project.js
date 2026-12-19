@@ -650,7 +650,10 @@ export async function hostedDetachedModelPlotSummary(bytes,source){
 export async function hostedCommonSideModelPlotSummary(bytes,source){
   return modelPlotSummary(bytes,source,true);
 }
-async function modelPlotSummary(bytes,source,common){
+export async function hostedCommonSideCombinedSummary(bytes,source){
+  return modelPlotSummary(bytes,source,true,true);
+}
+async function modelPlotSummary(bytes,source,common,combined=false){
   const reject=()=>{throw Error("両面設計の参考ZIP内部照合に失敗しました")};
   const max=32*1024*1024;
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
@@ -658,9 +661,11 @@ async function modelPlotSummary(bytes,source,common){
   const inputs=["model.json","catalog.json","footprints.json","reference-4layer.kicad_pcb","reference-4layer.kicad_dru"];
   if(common)inputs.push("common-design.json");
   const sourceName=common?"source-request.json":"source-project.json";
+  const previewNames=["REVIEW_ONLY-JLCPCB-BOM.csv","REVIEW_ONLY-JLCPCB-CPL.csv","corrections-review.json","preview-manifest.json"];
   const fixed=[sourceName,...inputs.map(n=>"review/"+n),
     ...["manifest.json","model-provenance.json","drc.json","DO_NOT_ORDER.txt","model-gerber-audit.json"].map(n=>"review/"+n),
-    ...(common?[]:["anchor-audit.json","review-parts.csv","review-placement.csv"].map(n=>"assembly-review/"+n))];
+    ...(common&&!combined?[]:["anchor-audit.json","review-parts.csv","review-placement.csv"].map(n=>"assembly-review/"+n)),
+    ...(combined?["combined-manifest.json",...previewNames.map(n=>"assembly-preview/"+n)]:[])];
   const seen=new Map();let total=0;
   const files=unzipSync(bytes,{filter:entry=>{
     const n=entry.name,s=entry.originalSize;
@@ -685,7 +690,8 @@ async function modelPlotSummary(bytes,source,common){
   if(digests[sourceName]!==await sha(source))reject();
   const submitted=JSON.parse(decoder.decode(source));
   if(common){
-    if(!record(submitted)||Object.keys(submitted).length!==2||!Object.hasOwn(submitted,"document")||typeof submitted.localEvidence!=="boolean"||
+    if(!record(submitted)||Object.keys(submitted).length!==(combined?3:2)||!Object.hasOwn(submitted,"document")||
+       (combined&&(!Object.hasOwn(submitted,"corrections")||!record(submitted.corrections)))||typeof submitted.localEvidence!=="boolean"||
        submitted.document?.format!=="pcbwb-persistent-mixed-review"||submitted.document.version!==1||
        submitted.document.project?.schemaVersion!==4||submitted.document.project.board?.copperLayerCount!==4||
        stable(submitted.document)!==stable(parse("review/common-design.json"))||
@@ -720,7 +726,7 @@ async function modelPlotSummary(bytes,source,common){
      !flags(a.audit.modelDrillParity,[],["orderReady"]))reject();
   if(common){
     if(p.commonDocumentSha256!==review("common-design.json"))reject();
-    return {layers:layers.length,plotFiles:plotNames.length,findings:drc.violations.length,orderReady:false};
+    if(!combined)return {layers:layers.length,plotFiles:plotNames.length,findings:drc.violations.length,orderReady:false};
   }
   const anchor=parse("assembly-review/anchor-audit.json");
   if(!flags(anchor,["anchorParity","modelAngleParity","reviewPartsPlacementParity"],[...no,"centroidVerified","rotationVerified"])||
@@ -730,6 +736,24 @@ async function modelPlotSummary(bytes,source,common){
     modelProvenanceSha256:review("model-provenance.json"),reviewManifestSha256:review("manifest.json"),
     reviewPartsSha256:digests["assembly-review/review-parts.csv"],placementSha256:digests["assembly-review/review-placement.csv"]};
   if(Object.entries(bindings).some(([k,h])=>anchor[k]!==h))reject();
+  if(combined){
+    const summary=parse("combined-manifest.json"),correction=parse("assembly-preview/corrections-review.json");
+    const all=Object.fromEntries(Object.entries(digests).filter(([n])=>n!=="combined-manifest.json"));
+    if(summary?.format!=="pcbwb-common-side-combined-review"||summary.version!==1||
+       summary.status!=="REVIEW_ONLY_DO_NOT_ORDER"||
+       !flags(summary,[],["orderReady","assemblyVerified","factoryOriginVerified","partIdentityVerified","stockVerified"])||
+       !exact(summary.files,all))reject();
+    const cross={...bindings,commonDocumentSha256:review("common-design.json"),
+      modelGerberAuditSha256:review("model-gerber-audit.json"),bomSha256:bindings.reviewPartsSha256};
+    delete cross.catalogSha256;delete cross.reviewPartsSha256;
+    if(!record(correction)||Object.entries(cross).some(([k,h])=>correction[k]!==h)||
+       correction.gerberOutlineFrame?.file!=="plots/"+m.layers["Edge.Cuts"].file||
+       correction.gerberOutlineFrame?.sha256!==plots[m.layers["Edge.Cuts"].file])reject();
+    const subset=Object.fromEntries(previewNames.map(n=>[n,files["assembly-preview/"+n]]));
+    subset[sourceName]=files[sourceName];
+    const assembly=await assemblySummary(null,source,subset);
+    return {layers:layers.length,plotFiles:plotNames.length,findings:drc.violations.length,count:assembly.count,orderReady:false};
+  }
   return {layers:layers.length,plotFiles:plotNames.length,orderReady:false};
 }
 
@@ -737,6 +761,9 @@ async function modelPlotSummary(bytes,source,common){
 // Common-side stateless assembly API: exact request echo and bounded ZIP,
 // review-only identity/coordinate parity. Hashes do not authenticate suppliers.
 export async function hostedCommonSideAssemblySummary(bytes,source){
+  return assemblySummary(bytes,source);
+}
+async function assemblySummary(bytes,source,providedFiles=null){
   const reject=()=>{throw Error("両面実装参考ZIPの内容照合に失敗しました")};
   const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
   const exact=(o,keys)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
@@ -746,7 +773,7 @@ export async function hostedCommonSideAssemblySummary(bytes,source){
   const number=(v,max)=>typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=max;
   const fields=["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"];
   const identities=["ref","lcsc","manufacturerPart","package","side"];
-  if(!(source instanceof Uint8Array)||source.length>2000000||!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max)reject();
+  if(!(source instanceof Uint8Array)||source.length>2000000||(!providedFiles&&(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max)))reject();
   const req=JSON.parse(dec.decode(source)),doc=req.document,cs=doc?.project?.components;
   if(!exact(req,["document","localEvidence","corrections"])||typeof req.localEvidence!=="boolean"||
      doc?.project?.schemaVersion!==4||!Array.isArray(cs)||!cs.length||cs.length>100)reject();
@@ -773,12 +800,13 @@ export async function hostedCommonSideAssemblySummary(bytes,source){
   const bom="REVIEW_ONLY-JLCPCB-BOM.csv",cpl="REVIEW_ONLY-JLCPCB-CPL.csv",report="corrections-review.json",manifest="preview-manifest.json";
   const names=req.corrections===null?["source-request.json","corrections-template.json"]:["source-request.json",bom,cpl,report,manifest];
   const seen=new Map();let total=0;
-  const files=unzipSync(bytes,{filter:e=>{
+  const files=providedFiles??unzipSync(bytes,{filter:e=>{
     if(!names.includes(e.name)||seen.has(e.name)||!Number.isSafeInteger(e.originalSize)||e.originalSize<1||e.originalSize>max)reject();
     seen.set(e.name,e.originalSize);total+=e.originalSize;if(total>max)reject();return true;
   }});
-  if(seen.size!==names.length||Object.keys(files).length!==names.length||
-     names.some(n=>!seen.has(n)||files[n]?.length!==seen.get(n)))reject();
+  if(Object.keys(files).length!==names.length||
+     (providedFiles?names.some(n=>!(files[n] instanceof Uint8Array)||!files[n].length):
+       seen.size!==names.length||names.some(n=>!seen.has(n)||files[n]?.length!==seen.get(n))))reject();
   const echo=files["source-request.json"];
   if(echo.length!==source.length||!echo.every((v,i)=>v===source[i]))reject();
   const parse=n=>JSON.parse(dec.decode(files[n]));
