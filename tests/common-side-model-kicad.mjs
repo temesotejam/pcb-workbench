@@ -104,6 +104,46 @@ try{
     assert.equal(existsSync(blocked),false);
     assert.throws(()=>commonSideModelReview(base,flipped,blocked,{partsReview:true}),/fully routed/);
     assert.equal(existsSync(blocked),false);
+    // Corrections bind the entire common document and frozen footprint snapshot.
+    const correctionPath=join(root,label+"-corrections.json");
+    const correctionCommand=["-m","scripts.common_side_assembly_candidate",out];
+    const corrections=JSON.parse(execFileSync("python3",correctionCommand,{encoding:"utf8",timeout:120000}));
+    assert.equal(corrections.commonDocumentSha256,result.commonDocumentSha256);
+    assert.equal(corrections.modelGerberAuditSha256,result.modelGerberAuditSha256);
+    assert.equal(corrections.footprintsSha256,anchor.footprintsSha256);
+    assert.equal(corrections.placements.length,2);
+    for(const p of corrections.placements){
+      assert.equal(p.offsetXmm,null);assert.equal(p.angleOffsetDeg,null);
+      assert.equal(p.datumSource,null);
+    }
+    const applyCorrections=e=>{
+      writeFileSync(correctionPath,JSON.stringify(e));
+      return JSON.parse(execFileSync("python3",[...correctionCommand,"--corrections",correctionPath],
+        {encoding:"utf8",timeout:120000,stdio:["ignore","pipe","pipe"]}));
+    };
+    assert.throws(()=>applyCorrections(corrections),/Missing evidence description/);
+    for(const p of corrections.placements)Object.assign(p,{offsetXmm:.3,offsetYmm:-.2,
+      angleOffsetDeg:15,datumSource:"Synthetic asymmetric offset",orientationSource:"Synthetic side-specific angle"});
+    const corrected=applyCorrections(corrections);
+    for(const [name,side,y,angle] of [["R1","Top",-106.2,15],[ref,"Bottom",-93.8,195]]){
+      const p=corrected.placements.find(p=>p.ref===name);
+      assert.equal(p.side,side);assert.equal(p.candidateXmm,100.3);
+      assert.equal(p.candidateYmm,y);assert.equal(p.candidateRotationDeg,angle);
+    }
+    assert.equal(corrected.freshIndependentPosAudit,true);
+    for(const key of ["centroidVerified","rotationVerified","assemblyVerified","orderReady",
+      "partIdentityVerified","stockVerified","freshIndependentDrc","freshGerberAudit"])
+      assert.equal(corrected[key],false);
+    assert.throws(()=>applyCorrections({...corrections,commonDocumentSha256:"0".repeat(64)}),/snapshot/);
+    assert.throws(()=>applyCorrections({...corrections,footprintsSha256:"0".repeat(64)}),/snapshot/);
+    const docPath=join(out,"common-design.json"),docBytes=readFileSync(docPath);
+    try{
+      writeFileSync(docPath,JSON.stringify({...document,project:{...document.project,name:"changed"}}));
+      assert.throws(()=>applyCorrections(corrections),/provenance mismatch/);
+    }finally{writeFileSync(docPath,docBytes)}
+    assert.equal(sha(docPath),result.commonDocumentSha256);
+    assert.equal(sha(join(assembly,"review-placement.csv")),anchor.placementSha256);
+    console.log("Frozen common "+label+" bound side-aware correction review passed");
     // Keep the older plot-only transport fixture inventory exactly as before.
     renameSync(assembly,join(root,label+"-assembly-review"));
     console.log("Frozen common "+label+" independent assembly anchor review passed");
