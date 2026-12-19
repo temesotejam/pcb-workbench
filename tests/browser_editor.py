@@ -5629,6 +5629,83 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             fresh_tab.close()
             copy_context.close()
             assert not errors, errors
+            # Common schema-4 working copy: frozen asymmetric RR/RC evidence.
+            common_side_context = browser.new_context(accept_downloads=True)
+            common_side_page = common_side_context.new_page()
+            common_side_page.on("pageerror", lambda error: errors.append(str(error)))
+            common_side_page.on("dialog", handle_dialog)
+            common_side_page.goto(f"http://127.0.0.1:{server.server_port}/editor.html")
+            expect(common_side_page.locator("#controls")).to_be_visible()
+            common_side_page.locator("#common-side-panel > summary").click()
+            cs = lambda name: common_side_page.locator("#common-side-" + name)
+            original_storage = common_side_page.evaluate("(k)=>localStorage.getItem(k)", KEY)
+            for code, ref in [("C17414","R2"),("C14663","C1")]:
+                doc = common_side_page.evaluate("""async ([code,ref])=>{
+                  const {enableIndependentRegisteredDraftBatch}=await import('./draft-workspace.js');
+                  const catalog=await (await fetch('catalog.json')).json();
+                  const pin=(ref,pin)=>({ref,pin});
+                  const p={schemaVersion:1,name:'Synthetic common '+ref,board:{width:40,height:30},
+                    components:[['R1','C17414',-7],[ref,code,7]].map(([ref,lcsc,x])=>({ref,lcsc,
+                      schematic:{x,y:0,rotation:0},pcb:{x,y:0,rotation:0}})),
+                    nets:[{name:'SIGNAL',pins:[pin('R1','1'),pin(ref,'2')]}],routes:[]};
+                  const refs=[...new Set(['C17414',code])].map(lcsc=>{
+                    const part=catalog.parts.find(p=>p.lcsc===lcsc);
+                    return {format:'pcbwb-exact-footprint-reference',version:1,units:'mm',lcsc,
+                      manufacturerPart:part.manufacturerPart,package:part.package,
+                      source:'https://example.invalid/smd',drawing:'Synthetic fixture',datum:'Top view',
+                      pads:[{pin:'1',x:-1,y:.25,width:1,height:1,shape:'rect',rotation:0},
+                            {pin:'2',x:1,y:-.5,width:1,height:1,shape:'rect',rotation:0}]};
+                  });
+                  return {format:'pcbwb-persistent-mixed-review',version:1,
+                    evidence:enableIndependentRegisteredDraftBatch(catalog,p,[],refs),
+                    project:{...p,schemaVersion:4,board:{...p.board,copperLayerCount:4}}};
+                }""", [code,ref])
+                cs("load").set_input_files({"name":"common.json","mimeType":"application/json","buffer":json.dumps(doc).encode()})
+                expect(cs("status")).to_contain_text("参考設計")
+                expect(cs("preview").locator('[data-side-pad][data-layer="top"]')).to_have_count(4)
+                cs("ref").select_option(ref)
+                cs("angle").select_option("90")
+                cs("face").select_option("bottom")
+                cs("place").click()
+                expect(cs("preview").locator('[data-side-pad][data-layer="bottom"]')).to_have_count(2)
+                cs("view").select_option("bottom")
+                expect(cs("preview").locator('[data-side-pad]')).to_have_count(2)
+                cs("view").select_option("all")
+                cs("from").select_option(json.dumps({"ref":"R1","pin":"1"},separators=(",",":")))
+                cs("to").select_option(json.dumps({"ref":ref,"pin":"2"},separators=(",",":")))
+                cs("add").click()
+                expect(cs("status")).to_contain_text("変更拒否")
+                cs("waypoints").fill('[{"x":0,"y":3,"via":{"diameter":0.7,"drill":0.3,"toLayer":"bottom"}}]')
+                cs("add").click()
+                expect(cs("preview").locator('[data-side-segment][data-layer="top"]')).to_have_count(1)
+                expect(cs("preview").locator('[data-side-segment][data-layer="bottom"]')).to_have_count(1)
+                expect(cs("preview").locator('[data-side-via]')).to_have_count(1)
+                cs("face").select_option("top")
+                cs("place").click()
+                expect(cs("status")).to_contain_text("変更拒否")
+                expect(cs("preview").locator('[data-side-pad][data-layer="bottom"]')).to_have_count(2)
+                cs("route").select_option("T1")
+                cs("width").fill("0.3")
+                cs("update").click()
+                with common_side_page.expect_download() as output:
+                    cs("save").click()
+                saved_side = json.loads(Path(output.value.path()).read_text())
+                assert saved_side["evidence"] == doc["evidence"]
+                assert saved_side["project"]["nets"] == doc["project"]["nets"]
+                assert saved_side["project"]["components"][1]["schematic"] == doc["project"]["components"][1]["schematic"]
+                assert saved_side["project"]["components"][1]["pcb"]["side"] == "bottom"
+                assert saved_side["project"]["routes"][0]["width"] == .3
+                with common_side_page.expect_download() as output:
+                    cs("board").click()
+                assert '(layer "B.Cu")' in Path(output.value.path()).read_text()
+                cs("load").set_input_files({"name":"reload.json","mimeType":"application/json","buffer":json.dumps(saved_side).encode()})
+                expect(cs("preview").locator('[data-side-via]')).to_have_count(1)
+                cs("route").select_option("T1")
+                cs("remove").click()
+                expect(cs("preview").locator('[data-side-via]')).to_have_count(0)
+                assert common_side_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == original_storage
+            common_side_context.close()
+            assert not errors, errors
             browser.close()
             print("Chromium editor smoke: placement, pin connection, via routing, rejection, undo, persistence and JSON roundtrip passed")
     finally:

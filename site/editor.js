@@ -1,3 +1,4 @@
+import {mountCommonSideEditor} from "./common-side-editor.js";
 import {mountCommonSilkEditor} from "./common-silk-editor.js";
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {prepareReviewedCatalogFiles} from "./review-import-files.js";
@@ -3013,4 +3014,12 @@ mountCommonSilkEditor($("controls"),{
   download:downloadSavedReviewText,
   readServiceJson:readMixedFillJson,checkConnectivity:checkCommonZoneConnectivityCandidate,hasLocalEvidence:mixedHasLocal,
   confirmReplace:()=>window.confirm("シルク作業コピーを置換します。未保存の変更は失われます。続行しますか？")
+});
+
+ // The side-aware copy uses only an accepted, clean common four-layer source.
+mountCommonSideEditor($("controls"),{
+  catalog:()=>baseCatalog,options:()=>mixedEditorOptions,
+  source:()=>commonFour&&$("common-four-json").value===commonFourText&&!commonFourPoints.length&&commonFourEditId===null&&!commonFourAutoBusy&&!commonFourAuto?commonFour.document:null,
+  download:downloadSavedReviewText,
+  confirmReplace:()=>window.confirm("両面作業コピーを置換します。未保存の変更は失われます。続行しますか？")
 });
