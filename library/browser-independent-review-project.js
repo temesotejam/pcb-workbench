@@ -640,3 +640,76 @@ async function commonTableSummary(bytes,input,snapshot,selection){
   }
   return {count:retained,orderReady:false};
 }
+
+
+// Verify the exact hosted detached-model review archive before offering it as a download.
+// These are consistency checks, not a signature or a new independent DRC run.
+export async function hostedDetachedModelPlotSummary(bytes,source){
+  const reject=()=>{throw Error("両面設計の参考ZIP内部照合に失敗しました")};
+  const max=32*1024*1024;
+  if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
+     !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
+  const inputs=["model.json","catalog.json","footprints.json","reference-4layer.kicad_pcb","reference-4layer.kicad_dru"];
+  const fixed=["source-project.json",...inputs.map(n=>"review/"+n),
+    ...["manifest.json","model-provenance.json","drc.json","DO_NOT_ORDER.txt","model-gerber-audit.json"].map(n=>"review/"+n),
+    ...["anchor-audit.json","review-parts.csv","review-placement.csv"].map(n=>"assembly-review/"+n)];
+  const seen=new Map();let total=0;
+  const files=unzipSync(bytes,{filter:entry=>{
+    const n=entry.name,s=entry.originalSize;
+    if(seen.has(n)||(!fixed.includes(n)&&!/^review\/plots\/[A-Za-z0-9][A-Za-z0-9_.-]{0,179}$/.test(n))||
+       !Number.isSafeInteger(s)||s<1||s>max)reject();
+    seen.set(n,s);total+=s;
+    if(total>max||seen.size>fixed.length+16)reject();
+    return true;
+  }});
+  if(seen.size<fixed.length+11||Object.keys(files).length!==seen.size||
+     [...seen].some(([n,s])=>files[n]?.length!==s)||fixed.some(n=>!seen.has(n)))reject();
+  const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
+  const digests=Object.fromEntries(await Promise.all([...seen.keys()].map(async n=>[n,await sha(files[n])])));
+  const decoder=new TextDecoder("utf-8",{fatal:true}),parse=n=>JSON.parse(decoder.decode(files[n]));
+  const stable=v=>v===null||typeof v!=="object"?JSON.stringify(v):
+    Array.isArray(v)?"["+v.map(stable).join(",")+"]":
+    "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+stable(v[k])).join(",")+"}";
+  const record=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+  const exact=(v,expected)=>record(v)&&Object.keys(v).length===Object.keys(expected).length&&
+    Object.entries(expected).every(([k,h])=>Object.hasOwn(v,k)&&v[k]===h);
+  const flags=(v,positive,negative)=>record(v)&&positive.every(k=>v[k]===true)&&negative.every(k=>v[k]===false);
+  if(digests["source-project.json"]!==await sha(source)||
+     stable(JSON.parse(decoder.decode(source)))!==stable(parse("review/model.json")))reject();
+  const m=parse("review/manifest.json"),p=parse("review/model-provenance.json"),a=parse("review/model-gerber-audit.json");
+  const no=["orderReady","sourceModelParityVerified","assemblyVerified"];
+  const yes=["modelGerberGeometryVerified","modelDrillInventoryVerified","modelNetAssignmentsVerified"];
+  const review=n=>digests["review/"+n];
+  const plotNames=[...seen.keys()].filter(n=>n.startsWith("review/plots/"));
+  const plots=Object.fromEntries(plotNames.map(n=>[n.slice("review/plots/".length),digests[n]]));
+  const layers=["F.Cu","In1.Cu","In2.Cu","B.Cu","F.Mask","B.Mask","F.Paste","B.Paste","F.SilkS","B.SilkS","Edge.Cuts"];
+  if(!flags(m,["independentDrcExecuted"],[...no,"stackupQualified"])||m.format!=="pcbwb-detached-four-layer-review"||m.version!==1||
+     !exact(m.files,plots)||!record(m.layers)||Object.keys(m.layers).length!==layers.length||
+     layers.some(k=>!Object.hasOwn(m.layers,k)||!record(m.layers[k])||
+       !Object.hasOwn(plots,m.layers[k].file)||m.layers[k].sha256!==plots[m.layers[k].file])||
+     new Set(layers.map(k=>m.layers[k].file)).size!==layers.length||
+     !exact(m.inputSha256,{board:review("reference-4layer.kicad_pcb"),rules:review("reference-4layer.kicad_dru")})||
+     m.drcSha256!==review("drc.json"))reject();
+  const drc=parse("review/drc.json");
+  if(!Array.isArray(drc?.violations)||drc.violations.some(v=>v?.severity!=="warning")||
+     !Array.isArray(drc.unconnected_items)||drc.unconnected_items.length||
+     (drc.schematic_parity!=null&&(!Array.isArray(drc.schematic_parity)||drc.schematic_parity.length)))reject();
+  if(!flags(p,yes,no)||p.format!=="pcbwb-detached-model-review"||p.version!==1||
+     !exact(p.inputs,Object.fromEntries(inputs.map(n=>[n,review(n)])))||
+     p.reviewManifestSha256!==review("manifest.json")||p.modelGerberAuditSha256!==review("model-gerber-audit.json")||
+     !flags(a,yes,no)||a.format!=="pcbwb-detached-model-gerber-audit"||a.version!==1||
+     a.modelSha256!==review("model.json")||a.footprintsSha256!==review("footprints.json")||
+     a.boardSha256!==review("reference-4layer.kicad_pcb")||a.reviewManifestSha256!==review("manifest.json")||
+     !flags(a.audit,[],["orderReady"])||
+     !flags(a.audit.modelNetParity,["serializedNetAssignmentsVerified"],["gerberNetAttributesVerified","orderReady"])||
+     !flags(a.audit.modelDrillParity,[],["orderReady"]))reject();
+  const anchor=parse("assembly-review/anchor-audit.json");
+  if(!flags(anchor,["anchorParity","modelAngleParity","reviewPartsPlacementParity"],[...no,"centroidVerified","rotationVerified"])||
+     anchor.format!=="pcbwb-detached-review-anchor-audit"||anchor.version!==1)reject();
+  const bindings={revisionSha256:review("model.json"),boardSha256:review("reference-4layer.kicad_pcb"),
+    catalogSha256:review("catalog.json"),footprintsSha256:review("footprints.json"),
+    modelProvenanceSha256:review("model-provenance.json"),reviewManifestSha256:review("manifest.json"),
+    reviewPartsSha256:digests["assembly-review/review-parts.csv"],placementSha256:digests["assembly-review/review-placement.csv"]};
+  if(Object.entries(bindings).some(([k,h])=>anchor[k]!==h))reject();
+  return {layers:layers.length,plotFiles:plotNames.length,orderReady:false};
+}
