@@ -104,6 +104,9 @@ DETACHED_ZONED_PLOT_FILENAME = "PCBWB-DETACHED-ZONED-DO-NOT-ORDER.zip"
 DETACHED_ZONED_PLOT_INFO = b'{"service":"pcbwb-detached-zoned-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true,"assemblyVerified":false,"assemblyAnchorAudit":true}'
 DETACHED_PLOT_API = "/api/detached-side-plots"
 DETACHED_PLOT_FILENAME = "PCBWB-DETACHED-SIDE-DO-NOT-ORDER.zip"
+COMMON_SIDE_COMBINED_API = "/api/common-side-combined-review"
+COMMON_SIDE_COMBINED_FILENAME = "PCBWB-COMMON-SIDE-COMBINED-DO-NOT-ORDER.zip"
+COMMON_SIDE_COMBINED_INFO = b'{"service":"pcbwb-common-side-combined-review-v1","orderReady":false,"assemblyVerified":false,"copperLayers":4,"localEvidenceOptIn":true,"templateRequired":true}'
 COMMON_SIDE_ASSEMBLY_API = "/api/common-side-assembly-preview"
 COMMON_SIDE_ASSEMBLY_FILENAME = "PCBWB-COMMON-SIDE-ASSEMBLY-DO-NOT-ORDER.zip"
 COMMON_SIDE_ASSEMBLY_INFO = b'{"service":"pcbwb-common-side-assembly-preview-v1","orderReady":false,"assemblyVerified":false,"copperLayers":4,"localEvidenceOptIn":true,"templateRequired":true}'
@@ -1302,7 +1305,7 @@ def common_side_model_plots(source):
                                     audit_model=True, common_document=doc)
 
 
-def common_side_assembly_preview(source):
+def common_side_assembly_preview(source, *, combined=False):
     """Stateless two-phase template/CSV preview; rebuild and audit on each call."""
     from .common_side_jlcpcb_preview import BOM_NAME, CPL_NAME
     from .workspace_assembly_position import read_bounded
@@ -1312,6 +1315,8 @@ def common_side_assembly_preview(source):
         if not isinstance(envelope, dict) or set(envelope) != {"document", "localEvidence", "corrections"}:
             raise ValueError("Invalid assembly preview envelope")
         supplied = envelope["corrections"]
+        if combined and supplied is None:
+            raise ValueError("Combined review requires completed corrections")
         request, doc, snapshot = common_side_model_request(json.dumps(
             {k: envelope[k] for k in ("document", "localEvidence")},
             ensure_ascii=False, allow_nan=False).encode("utf8"))
@@ -1366,6 +1371,11 @@ def common_side_assembly_preview(source):
                     raise Rejected("Fresh independent origin or CSV correction audit rejected")
                 files = {name: read_bounded(preview / name) for name in
                          (BOM_NAME, CPL_NAME, "corrections-review.json", "preview-manifest.json")}
+                if combined:
+                    plots = detached_side_bundle(source, review_dir, None, None,
+                        review_dir / "assembly-review", audit_model=True, common_document=doc,
+                        common_parts=True)
+                    return combine_common_side_review(source, plots, files)
             files["source-request.json"] = source
             if sum(map(len, files.values())) > MAX_RESULT:
                 raise ValueError("Assembly preview exceeds limit")
@@ -1379,6 +1389,83 @@ def common_side_assembly_preview(source):
     except (ValueError, TypeError, KeyError, AttributeError, OSError, ArithmeticError,
             RecursionError, IndexError, csv.Error, subprocess.SubprocessError) as exc:
         raise Rejected("Common side assembly correction evidence or snapshot rejected") from exc
+
+
+def common_side_combined_review(source):
+    """One fresh build, one immutable review ZIP; never an order-ready export."""
+    return common_side_assembly_preview(source, combined=True)
+
+
+def combine_common_side_review(source, plots, preview):
+    """Join already audited private outputs, checking the actual cross-bindings."""
+    from .common_side_jlcpcb_preview import BOM_NAME, CPL_NAME
+
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+
+    expected = {BOM_NAME, CPL_NAME, "corrections-review.json", "preview-manifest.json"}
+    if set(preview) != expected:
+        raise ValueError("Unexpected assembly preview inventory")
+    with zipfile.ZipFile(io.BytesIO(plots)) as archive:
+        entries = archive.infolist()
+        if (len(entries) > 40 or len({e.filename for e in entries}) != len(entries)
+                or any(e.is_dir() or not 0 < e.file_size <= MAX_RESULT for e in entries)
+                or sum(e.file_size for e in entries) + sum(map(len, preview.values())) > MAX_RESULT):
+            raise ValueError("Combined review exceeds inventory or size limits")
+        files = {e.filename: archive.read(e) for e in entries}
+    if files.get("source-request.json") != source:
+        raise ValueError("Combined request identity mismatch")
+    if any(n != "source-request.json" and not n.startswith(("review/", "assembly-review/"))
+           for n in files):
+        raise ValueError("Unexpected audited plot inventory")
+
+    report = json.loads(preview["corrections-review.json"])
+    manifest = json.loads(preview["preview-manifest.json"])
+    bindings = {
+        "commonDocumentSha256": "review/common-design.json",
+        "footprintsSha256": "review/footprints.json",
+        "modelProvenanceSha256": "review/model-provenance.json",
+        "reviewManifestSha256": "review/manifest.json",
+        "modelGerberAuditSha256": "review/model-gerber-audit.json",
+        "boardSha256": "review/reference-4layer.kicad_pcb",
+        "revisionSha256": "review/model.json",
+        "bomSha256": "assembly-review/review-parts.csv",
+        "placementSha256": "assembly-review/review-placement.csv",
+    }
+    if (report.get("format") != "pcbwb-common-side-assembly-correction-review"
+            or manifest.get("format") != "pcbwb-common-side-jlcpcb-csv-preview"
+            or manifest.get("status") != "REVIEW_ONLY_DO_NOT_ORDER"
+            or any(x.get(k) is not False for x in (manifest, report)
+                   for k in ("orderReady", "assemblyVerified", "partIdentityVerified", "stockVerified"))
+            or report.get("freshIndependentPosAudit") is not True
+            or report.get("freshGerberOutlineAudit") is not True
+            or any(report.get(k) != sha(files[n]) for k, n in bindings.items())
+            or any(manifest.get(k) != report[k] for k in ("commonDocumentSha256", "footprintsSha256"))
+            or manifest.get("files") != {n: sha(v) for n, v in preview.items()
+                                         if n != "preview-manifest.json"}):
+        raise ValueError("Combined plot and assembly review provenance mismatch")
+    frame = report["gerberOutlineFrame"]
+    profile = "review/" + frame["file"]
+    if (not profile.startswith("review/plots/") or frame.get("sha256") != sha(files[profile])
+            or frame.get("posAndGerberOutlineFrameVerified") is not True
+            or frame.get("factoryOriginVerified") is not False):
+        raise ValueError("Combined review Gerber frame mismatch")
+    files.update({"assembly-preview/" + n: v for n, v in preview.items()})
+    summary = {"format": "pcbwb-common-side-combined-review", "version": 1,
+               "status": "REVIEW_ONLY_DO_NOT_ORDER", "orderReady": False,
+               "assemblyVerified": False, "factoryOriginVerified": False,
+               "partIdentityVerified": False, "stockVerified": False,
+               "files": {n: sha(v) for n, v in sorted(files.items())}}
+    files["combined-manifest.json"] = json.dumps(summary, indent=2).encode("utf8")
+    if sum(map(len, files.values())) > MAX_RESULT:
+        raise ValueError("Combined review exceeds size limit")
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    if output.tell() > MAX_RESULT:
+        raise ValueError("Combined ZIP exceeds limit")
+    return output.getvalue()
 
 
 def detached_assembly_files(review, assembly, *, zoned=None):
@@ -1454,12 +1541,15 @@ def validate_detached_model_audit(review, provenance):
         raise Rejected("Invalid detached model net or drill audit result")
 
 
-def detached_side_bundle(source, review, catalog, pads, assembly, *, audit_model=False, common_document=None):
+def detached_side_bundle(source, review, catalog, pads, assembly, *, audit_model=False, common_document=None,
+                         common_parts=False):
     """Recheck private CLI output inventory, provenance and hashes before delivery."""
     inputs = {"model.json", "catalog.json", "footprints.json",
               "reference-4layer.kicad_pcb", "reference-4layer.kicad_dru"}
+    if common_parts and (common_document is None or assembly != review / "assembly-review"):
+        raise Rejected("Common parts delivery requires the same private review directory")
     if common_document is not None:
-        if not audit_model or assembly is not None:
+        if not audit_model or (assembly is not None and not common_parts):
             raise Rejected("Common side delivery requires model audit and no assembly promotion")
         inputs.add("common-design.json")
     fixed = inputs | {"manifest.json", "model-provenance.json", "drc.json", "DO_NOT_ORDER.txt"}
@@ -1467,7 +1557,7 @@ def detached_side_bundle(source, review, catalog, pads, assembly, *, audit_model
         fixed.add("model-gerber-audit.json")
     plots = review / "plots"
     if (review.is_symlink() or plots.is_symlink()
-            or {p.name for p in review.iterdir()} != fixed | {"plots"}):
+            or {p.name for p in review.iterdir()} != fixed | {"plots"} | ({"assembly-review"} if common_parts else set())):
         raise Rejected("Unexpected detached review output")
     paths = [review / n for n in sorted(fixed)] + sorted(plots.iterdir())
     if (not 11 <= len(paths) - len(fixed) <= 16
@@ -1517,7 +1607,7 @@ def detached_side_bundle(source, review, catalog, pads, assembly, *, audit_model
                 or provenance.get("commonDocumentSha256") != digest(review / "common-design.json")
                 or read_json(review / "model.json") != {**common_document["project"], "schemaVersion": 2}):
             raise Rejected("Common side review document or model identity mismatch")
-        assembly_paths = []
+        assembly_paths = detached_assembly_files(review, assembly) if common_parts else []
     if sum(p.stat().st_size for p in paths + assembly_paths) + len(source) > MAX_RESULT:
         raise Rejected("Detached review and assembly output exceeds size limit")
     output = io.BytesIO()
@@ -2469,6 +2559,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  common_zone_plot_runner=common_zone_plots,
                  common_side_model_plot_runner=common_side_model_plots,
                  common_side_assembly_runner=common_side_assembly_preview,
+                 common_side_combined_runner=common_side_combined_review,
                  common_four_zone_runner=common_four_zone_preview,
                  common_four_zone_plot_runner=common_four_zone_plots,
                  common_four_route_runner=common_four_layer_route,
@@ -2605,6 +2696,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, DETACHED_ROUTE_INFO)
             if self.path == DETACHED_ZONE_API:
                 return self.reply(200, DETACHED_ZONE_INFO)
+            if self.path == COMMON_SIDE_COMBINED_API:
+                return self.reply(200, COMMON_SIDE_COMBINED_INFO)
             if self.path == COMMON_SIDE_ASSEMBLY_API:
                 return self.reply(200, COMMON_SIDE_ASSEMBLY_INFO)
             if self.path == COMMON_SIDE_MODEL_PLOT_API:
@@ -2682,6 +2775,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, DETACHED_ROUTE_INFO)
             if self.path == DETACHED_ZONE_API:
                 return self.reply(200, DETACHED_ZONE_INFO)
+            if self.path == COMMON_SIDE_COMBINED_API:
+                return self.reply(200, COMMON_SIDE_COMBINED_INFO)
             if self.path == COMMON_SIDE_ASSEMBLY_API:
                 return self.reply(200, COMMON_SIDE_ASSEMBLY_INFO)
             if self.path == COMMON_SIDE_MODEL_PLOT_API:
@@ -2697,7 +2792,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_FOUR_ZONE_PLOT_API, COMMON_ZONED_SILK_API, COMMON_ARTWORK_EDIT_API, COMMON_ARTWORK_PARTS_API, COMMON_ARTWORK_CORRECTION_API, COMMON_ARTWORK_VARIANT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_MODEL_PLOT_API, COMMON_SIDE_MODEL_PLOT_API, COMMON_SIDE_ASSEMBLY_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
+            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_FOUR_ZONE_PLOT_API, COMMON_ZONED_SILK_API, COMMON_ARTWORK_EDIT_API, COMMON_ARTWORK_PARTS_API, COMMON_ARTWORK_CORRECTION_API, COMMON_ARTWORK_VARIANT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_MODEL_PLOT_API, COMMON_SIDE_MODEL_PLOT_API, COMMON_SIDE_ASSEMBLY_API, COMMON_SIDE_COMBINED_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -2718,7 +2813,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 try:
                     if self.path == COMMON_ARTWORK_PARTS_API:
                         correction_session.clear()
-                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, COMMON_ZONED_SILK_API: common_zoned_silk_runner, COMMON_ARTWORK_EDIT_API: common_artwork_edit_runner, COMMON_ARTWORK_PARTS_API: common_artwork_parts_runner, COMMON_ARTWORK_CORRECTION_API: submit_common_correction, COMMON_ARTWORK_VARIANT_API: submit_common_variant, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, COMMON_FOUR_ROUTE_API: common_four_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_MODEL_PLOT_API: detached_model_plots, COMMON_SIDE_MODEL_PLOT_API: common_side_model_plot_runner, COMMON_SIDE_ASSEMBLY_API: common_side_assembly_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
+                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, COMMON_ZONED_SILK_API: common_zoned_silk_runner, COMMON_ARTWORK_EDIT_API: common_artwork_edit_runner, COMMON_ARTWORK_PARTS_API: common_artwork_parts_runner, COMMON_ARTWORK_CORRECTION_API: submit_common_correction, COMMON_ARTWORK_VARIANT_API: submit_common_variant, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, COMMON_FOUR_ROUTE_API: common_four_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_MODEL_PLOT_API: detached_model_plots, COMMON_SIDE_MODEL_PLOT_API: common_side_model_plot_runner, COMMON_SIDE_ASSEMBLY_API: common_side_assembly_runner, COMMON_SIDE_COMBINED_API: common_side_combined_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
                     if self.path == COMMON_ARTWORK_PARTS_API:
                         correction_session.remember(result)
                 finally:
@@ -2751,6 +2846,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=MIXED_PARTS_FILENAME)
             if self.path == NATIVE_PLOT_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=NATIVE_PLOT_FILENAME)
+            if self.path == COMMON_SIDE_COMBINED_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_SIDE_COMBINED_FILENAME)
             if self.path == COMMON_SIDE_ASSEMBLY_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_SIDE_ASSEMBLY_FILENAME)
             if self.path == COMMON_SIDE_MODEL_PLOT_API:
