@@ -143,6 +143,35 @@ try{
     assert.equal(framed.gerberOutlineFrame.factoryOriginVerified,false);
     assert.deepEqual(framed.gerberOutlineFrame.modelCenterInPosAndGerberMm,[100,-100]);
     assert.deepEqual(framed.placements,corrected.placements);
+    // Export explicit standard-header previews only after the fresh origin audit.
+    const previewDir=join(root,label+"-jlcpcb-preview");
+    assert.throws(()=>applyCorrections(corrections,["--jlcpcb-preview-dir",previewDir]),/requires explicit corrections and --verify-origin/);
+    assert.equal(existsSync(previewDir),false);
+    const preview=applyCorrections(corrections,["--verify-origin","--jlcpcb-preview-dir",previewDir]);
+    assert.equal(preview.status,"REVIEW_ONLY_DO_NOT_ORDER");
+    assert.equal(preview.referenceCount,2);
+    assert.equal(preview.commonDocumentSha256,result.commonDocumentSha256);
+    for(const key of ["orderReady","assemblyVerified","factoryOriginVerified","partIdentityVerified","stockVerified"])
+      assert.equal(preview[key],false);
+    assert.deepEqual(read(join(previewDir,"preview-manifest.json")),preview);
+    for(const [name,digest] of Object.entries(preview.files))assert.equal(sha(join(previewDir,name)),digest);
+    const bomCsv=readFileSync(join(previewDir,"REVIEW_ONLY-JLCPCB-BOM.csv"),"utf8");
+    const cplCsv=readFileSync(join(previewDir,"REVIEW_ONLY-JLCPCB-CPL.csv"),"utf8");
+    assert.ok(bomCsv.startsWith("Comment,Designator,Footprint,LCSC Part #\r\n"));
+    assert.ok(bomCsv.includes(",R1,")&&bomCsv.includes(","+ref+","));
+    assert.ok(bomCsv.includes("C17414")&&bomCsv.includes(code));
+    assert.ok(cplCsv.startsWith("Designator,Mid X,Mid Y,Layer,Rotation\r\n"));
+    assert.ok(cplCsv.includes("R1,100.3,-106.2,Top,15"));
+    assert.ok(cplCsv.includes(ref+",100.3,-93.8,Bottom,195"));
+    assert.deepEqual(read(join(previewDir,"corrections-review.json")),framed);
+    assert.throws(()=>applyCorrections(corrections,["--verify-origin","--jlcpcb-preview-dir",previewDir]));
+    assert.equal(readFileSync(join(previewDir,"REVIEW_ONLY-JLCPCB-CPL.csv"),"utf8"),cplCsv);
+    const outside=structuredClone(corrections);
+    outside.placements[0].offsetXmm=90;
+    const outsideDir=join(root,label+"-outside");
+    assert.throws(()=>applyCorrections(outside,["--verify-origin","--jlcpcb-preview-dir",outsideDir]),/outside preview scope/);
+    assert.equal(existsSync(outsideDir),false);
+    console.log("Frozen common "+label+" JLCPCB-header review-only BOM/CPL preview passed");
     const profile=join(out,"plots",manifest.layers["Edge.Cuts"].file),profileBytes=readFileSync(profile);
     assert.equal(framed.gerberOutlineFrame.sha256,sha(profile));
     try{
