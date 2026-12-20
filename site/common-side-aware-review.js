@@ -87,7 +87,7 @@ export function openCommonSideAwareReviewDocument(base,source,options={}){
 // Explicit copy edit: preserve frozen evidence, logical and drawing data.
 export function editCommonSideAwareReviewDocument(base,source,edit,options={}){
   const {document,catalog,project}=admit(base,source,options);
-  const keys={"add-component":"lcsc,rotation,side,type,x,y","remove-component":"ref,type","connect-pins":Object.hasOwn(edit??{},"waypoints")?"from,to,type,waypoints":"from,to,type","disconnect-schematic-pin":"pin,ref,type",
+  const keys={"board-settings":"height,name,type,width","add-component":"lcsc,rotation,side,type,x,y","remove-component":"ref,type","connect-pins":Object.hasOwn(edit??{},"waypoints")?"from,to,type,waypoints":"from,to,type","disconnect-schematic-pin":"pin,ref,type",
     "rename-net":"name,newName,type","merge-net":"name,target,type","remove-net":"name,type",
     "set-schematic-label":"name,pin,ref,type","remove-schematic-label":"pin,ref,type",
     "update-schematic-wire":"id,type,waypoints","remove-schematic-wire":"id,type",
@@ -121,7 +121,10 @@ export function editCommonSideAwareReviewDocument(base,source,edit,options={}){
       fail("remove routes and schematic layouts before deleting this net");
   }
   let next;
-  if(edit.type==="add-component"){
+  if(edit.type==="board-settings"){
+    next=applyDetachedSideEdit(project,{type:"rename",name:edit.name},catalog);
+    next=applyDetachedSideEdit(next,{type:"board",width:edit.width,height:edit.height},catalog);
+  }else if(edit.type==="add-component"){
     next=applyDetachedSideEdit(project,{type:"add-component",lcsc:edit.lcsc},catalog);
     const ref=next.components.at(-1).ref;
     next=applyDetachedSideEdit(next,{type:"place",view:"pcb",ref,x:edit.x,y:edit.y,rotation:edit.rotation,side:edit.side},catalog);

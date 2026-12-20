@@ -16,6 +16,13 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
   <p role="status" id="common-side-status">未読込</p>
   <fieldset id="common-side-controls" disabled>
+  <fieldset><legend>プロジェクト名・基板寸法</legend>
+  <label>名称<input id="common-side-project-name" maxlength="100"></label>
+  <label>基板幅 mm<input id="common-side-board-width" type="number" min="1" max="1000" step="any"></label>
+  <label>基板高さ mm<input id="common-side-board-height" type="number" min="1" max="1000" step="any"></label>
+  <button type="button" id="common-side-board-settings">名称・寸法を反映</button>
+  <p>中心原点を固定し、部品・配線・ビアは移動しません。収まらない縮小は拒否されます。製造検証は再取得してください。</p>
+  </fieldset>
   <label>追加部品（固定資料）<select id="common-side-new-part"></select></label>
   <label>新規 X mm<input type="number" step="any" value="0" id="common-side-new-x"></label>
   <label>新規 Y mm<input type="number" step="any" value="0" id="common-side-new-y"></label>
@@ -153,6 +160,9 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   function accept(next,replace=false){
     const ref=replace?"":$("ref").value,from=replace?"":$("from").value,to=replace?"":$("to").value;
     cancelDrag();cancelSketch();current=next;epoch++;$("controls").disabled=false;
+    $("project-name").value=next.document.project.name;
+    $("board-width").value=next.document.project.board.width;
+    $("board-height").value=next.document.project.board.height;
     fill("ref",next.document.project.components.map(c=>[c.ref,c.ref]),ref);
     const partChoices=next.document.evidence.filter(e=>e.editableDraft===true&&e.preview?.previewPads?.length&&
       e.preview.previewPads.every(p=>p.shape==="rect"&&p.rotation%90===0&&p.drill===undefined))
@@ -362,6 +372,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("route").onchange=()=>{cancelSketch();if($("route").value){$("sketch").checked=false;$("sketch").onchange();}routeSelection();};
   $("view").onchange=()=>{cancelDrag();cancelSketch();draw()};
   for(const id of ["from","to","width","waypoints"])$(id).addEventListener("change",cancelSketch);
+  $("board-settings").onclick=()=>guard(()=>edit({type:"board-settings",name:$("project-name").value,
+    width:$("board-width").valueAsNumber,height:$("board-height").valueAsNumber}));
   $("add-part").onclick=()=>guard(()=>edit({type:"add-component",lcsc:$("new-part").value,
     x:$("new-x").valueAsNumber,y:$("new-y").valueAsNumber,rotation:0,side:$("new-face").value}));
   $("remove-part").onclick=()=>guard(()=>edit({type:"remove-component",ref:$("ref").value}));

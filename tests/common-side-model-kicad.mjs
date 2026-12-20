@@ -39,6 +39,28 @@ try{
       document=editCommonSideAwareReviewDocument(base,document,{type:"add-route",from:pin("R1",p),to:pin(ref,p),layer:"top",width:.25,
         waypoints:[{x,y:0,via:{diameter:.7,drill:.3,toLayer:"bottom"}}]}).document;
     }
+    // Atomic board settings preserve center, all copper and frozen evidence.
+    const beforeResize=JSON.stringify(document),oldPreview=openCommonSideAwareReviewDocument(base,document).report.preview;
+    const settings={type:"board-settings",name:"Resized "+label,width:48,height:36};
+    const resized=editCommonSideAwareReviewDocument(base,document,settings);
+    assert.equal(resized.document.project.name,settings.name);
+    assert.deepEqual(resized.document.project.board,{width:48,height:36,copperLayerCount:4});
+    for(const key of ["components","nets","routes"])assert.deepEqual(resized.document.project[key],document.project[key]);
+    assert.deepEqual(resized.document.evidence,document.evidence);
+    assert.deepEqual(resized.report.preview,oldPreview);
+    assert.match(resized.report.board,/\(gr_rect \(start 76 82\) \(end 124 118\)/);
+    assert.equal(resized.report.orderReady,false);
+    assert.throws(()=>editCommonSideAwareReviewDocument(base,document,{...settings,height:4}));
+    assert.throws(()=>editCommonSideAwareReviewDocument(base,document,{...settings,width:0}));
+    assert.throws(()=>editCommonSideAwareReviewDocument(base,document,{...settings,name:" "}));
+    assert.throws(()=>editCommonSideAwareReviewDocument(base,document,{...settings,copperLayerCount:2}));
+    const wideRoute=editCommonSideAwareReviewDocument(base,document,{type:"update-route",id:document.project.routes[0].id,layer:"top",width:.25,
+      waypoints:[{x:17,y:0,via:{diameter:.7,drill:.3,toLayer:"bottom"}}]}).document;
+    assert.throws(()=>editCommonSideAwareReviewDocument(base,wideRoute,{...settings,width:34.3}));
+    assert.equal(JSON.stringify(document),beforeResize);
+    assert.deepEqual(editCommonSideAwareReviewDocument(base,resized.document,{type:"board-settings",name:document.project.name,width:40,height:30}).document,document);
+    // Use the resized board for the existing complete independent manufacturing flow below.
+    document=resized.document;
     // Schematic-only drawing/placement on both routed faces must preserve the exact PCB.
     const drawing=editCommonSideAwareReviewDocument(base,document,{type:"connect-pins",from:pin("R1","1"),to:pin(ref,"1"),waypoints:[{x:-5,y:0}]},{includeCatalog:true});
     assert.ok(drawing.catalog.parts.some(p=>p.lcsc===code));
