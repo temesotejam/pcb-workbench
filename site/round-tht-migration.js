@@ -554,14 +554,58 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
   const {document,catalog}=openCommonMixedSideFourLayerReviewDocument(base,source,{...options,includeCatalog:true});
   const p=document.project;
   const fields={"board-settings":"height,name,type,width",place:"ref,rotation,side,type,view,x,y",
+    "add-component":"lcsc,rotation,side,type,x,y","remove-component":"ref,type",
+    "connect-pins":"from,to,type","disconnect-schematic-pin":"pin,ref,type",
+    "rename-net":"name,newName,type","merge-net":"name,target,type","remove-net":"name,type",
     "add-route":"from,layer,to,type,waypoints,width","update-route":"id,layer,type,waypoints,width","remove-route":"id,type"};
-  if(!Object.hasOwn(fields,edit?.type)||!exact(edit,fields[edit.type]))fail("explicit mixed physical edit required");
+  if(!Object.hasOwn(fields,edit?.type)||!exact(edit,fields[edit.type]))fail("explicit mixed physical or logical edit required");
   if(edit.type==="board-settings"){
     const logical={...copy(p),schemaVersion:1,board:{width:p.board.width,height:p.board.height},routes:[]};
     for(const c of logical.components)delete c.pcb.side;
     const named=applyEdit(logical,{type:"rename",name:edit.name},catalog);
     const resized=applyEdit(named,{type:"board",width:edit.width,height:edit.height},catalog);
     p.name=resized.name;p.board={...resized.board,copperLayerCount:4};
+  }else if(["add-component","remove-component","connect-pins","disconnect-schematic-pin","rename-net","merge-net","remove-net"].includes(edit.type)){
+    // The logical editor cannot represent mixed copper. Edit a route-free
+    // copy and restore exact existing placements and route geometry afterwards.
+    const logical={...copy(p),schemaVersion:1,board:{width:p.board.width,height:p.board.height},routes:[]};
+    const placements=new Map(p.components.map(c=>[c.ref,c.pcb]));
+    for(const c of logical.components)delete c.pcb.side;
+    const pin=q=>exact(q,"pin,ref")&&typeof q.pin==="string"&&typeof q.ref==="string";
+    const endpoint=(q,ref,pin)=>q.ref===ref&&(pin===undefined||q.pin===pin);
+    if(edit.type==="add-component"){
+      const part=catalog.parts.find(a=>a.lcsc===edit.lcsc);
+      if(part?.assembly!=="smd"||!["top","bottom"].includes(edit.side)||
+         !document.evidence.some(e=>e.candidate.lcsc===edit.lcsc&&e.editableDraft===true))
+        fail("frozen SMD evidence and explicit placement required");
+    }
+    if(edit.type==="remove-component"&&(p.nets.some(n=>n.pins.some(q=>endpoint(q,edit.ref)))||
+       p.routes.some(r=>[r.from,r.to].some(q=>endpoint(q,edit.ref)))))
+      fail("disconnect component and remove attached routes before removal");
+    if(edit.type==="connect-pins"&&(!pin(edit.from)||!pin(edit.to)))fail("explicit logical pin endpoints required");
+    if(edit.type==="disconnect-schematic-pin"&&(typeof edit.ref!=="string"||typeof edit.pin!=="string"||
+       p.routes.some(r=>[r.from,r.to].some(q=>endpoint(q,edit.ref,edit.pin)))))
+      fail("remove attached routes before disconnecting this pin");
+    if(edit.type==="remove-net"){
+      const n=p.nets.find(n=>n.name===edit.name);
+      if(!n||p.routes.some(r=>r.net===edit.name)||n.schematicWires?.length||n.schematicLabels?.length||n.schematicJunctions?.length)
+        fail("remove routes and schematic layouts before deleting this net");
+    }
+    let next=applyEdit(logical,edit,catalog);
+    if(edit.type==="add-component"){
+      const ref=next.components.at(-1).ref;
+      next=applyEdit(next,{type:"place",view:"pcb",ref,x:edit.x,y:edit.y,rotation:edit.rotation},catalog);
+      placements.set(ref,{...next.components.at(-1).pcb,side:edit.side});
+    }
+    if(edit.type==="disconnect-schematic-pin"){
+      const owner=p.nets.find(n=>n.pins.some(q=>endpoint(q,edit.ref,edit.pin)));
+      next.nets=next.nets.filter(n=>n.name!==owner?.name||n.pins.length);
+    }
+    for(const c of next.components)c.pcb=copy(placements.get(c.ref));
+    p.components=next.components;p.nets=next.nets;
+    // Only explicit rename/merge may change the owner name of existing copper.
+    if(edit.type==="rename-net"||edit.type==="merge-net")
+      for(const r of p.routes)if(r.net===edit.name)r.net=edit.type==="rename-net"?edit.newName:edit.target;
   }else if(edit.type==="place"){
     const c=p.components.find(c=>c.ref===edit.ref);
     if(!c||edit.view!=="pcb"||!["top","bottom"].includes(edit.side))fail("explicit PCB placement required");
