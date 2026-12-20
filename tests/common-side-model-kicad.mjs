@@ -450,6 +450,26 @@ try{
    assert.deepEqual(read(join(output,"design.json")),source);
    assert.deepEqual(read(join(output,"catalog.json")),base);
    assert.equal(readFileSync(join(output,"reference.kicad_pcb"),"utf8"),admitted.board);
+   assert.deepEqual(manifest.netAudit,{nets:1,pads:4,unassignedPads:2,tracks:2,vias:1,
+     serializedNetAssignmentsVerified:true,gerberNetAttributesVerified:false,orderReady:false});
+   const identity=prepareCommonMixedReview(base,source,{includeRouteIdentity:true});
+   const audit=(board,allowMixed=true)=>JSON.parse(execFileSync("python3",["-c",`import json,sys
+from scripts.detached_net_audit import audit_detached_net_assignments
+r=json.load(sys.stdin)
+print(json.dumps(audit_detached_net_assignments(r["board"],r["model"],r["preview"],r["segmentNets"],allow_mixed=r["allowMixed"])))
+`],{encoding:"utf8",stdio:["pipe","pipe","pipe"],timeout:60000,input:JSON.stringify({
+     board,model:source.project,preview:identity.preview,segmentNets:identity.clearanceSegments.map(s=>s.net),allowMixed})}));
+   assert.deepEqual(audit(admitted.board),manifest.netAudit);
+   assert.throws(()=>audit(admitted.board,false));
+   for(const changed of [
+     admitted.board.replace(/(\(pad "1" thru_hole[^\n]*) \(net 1 "SIGNAL"\)/,"$1"),
+     admitted.board.replace('(layers "*.Cu" "*.Mask")','(layers "F.Cu" "*.Mask")'),
+     admitted.board.replace(/(\(segment [^\n]*?)\(net 1\)/,"$1(net 999)"),
+     admitted.board.replace(/(\(via [^\n]*?)\(net 1\)/,"$1(net 999)")
+   ]){
+     assert.notEqual(changed,admitted.board);
+     assert.throws(()=>audit(changed));
+   }
    assert.equal(manifest.commonDocumentSha256,sha(join(output,"design.json")));
    assert.equal(manifest.catalogSha256,sha(join(output,"catalog.json")));
    assert.equal(manifest.orderReady,false);assert.equal(manifest.manufacturingQualified,false);
