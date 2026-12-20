@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {prepareDetachedMixedReview} from "../scripts/detached-mixed-four-layer-review.mjs";
 import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync,existsSync,readdirSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {checkMixedReviewDrc,exportMixedReview} from "../scripts/mixed-review-export.mjs";
@@ -166,6 +167,10 @@ console.log("Detached round THT board geometry regressions passed");
        routes:[route("T1","N1",pin("J1","1"),pin("R1","1"),"bottom"),
          {...route("T2","N2",pin("R1","2"),pin("J1","2"),"bottom"),waypoints:[{x:0,y:rotation===0?1.27:-1.27,via:{diameter:.7,drill:.3,toLayer:inner}}]}]};
      const snapshot=JSON.stringify(input),report=buildRoundThtReviewBoard(input,options);
+     assert.deepEqual(prepareDetachedMixedReview(input),report);
+     const unrouted=JSON.parse(snapshot);unrouted.routes.pop();
+     assert.throws(()=>prepareDetachedMixedReview(unrouted),/no unrouted links/);
+     assert.throws(()=>prepareDetachedMixedReview(doc));
      assert.equal(JSON.stringify(input),snapshot);
      assert.equal(report.orderReady,false);
      assert.equal(report.independentDrcExecuted,false);
@@ -216,6 +221,34 @@ console.log("Detached round THT board geometry regressions passed");
          const checked=JSON.parse(execFileSync("python3",[script,plot],{input:JSON.stringify({components:report.expectedDrills,vias:report.expectedVias,holeClass:"mixed",copperLayers:4}),encoding:"utf8",timeout:15000}));
          assert.equal(checked.holeClass,"mixed");assert.equal(checked.platedComponentHoles,2);assert.equal(checked.platedViaHoles,1);
          console.log(JSON.stringify({mixedSideFourLayer:rotation,inner,unconnected:0,drill:checked,orderReady:false}));
+         const reviewScript=fileURLToPath(new URL("../scripts/detached-mixed-four-layer-review.mjs",import.meta.url));
+         const inputPath=join(dir,"input.json"),output=join(dir,"review");
+         writeFileSync(inputPath,snapshot);
+         const review=(dest)=>execFileSync(process.execPath,[reviewScript,inputPath,dest],{encoding:"utf8",timeout:120000,stdio:["ignore","pipe","pipe"]});
+         const manifest=JSON.parse(review(output));
+         assert.deepEqual(manifest,JSON.parse(readFileSync(join(output,"review-manifest.json"),"utf8")));
+         assert.equal(manifest.orderReady,false);assert.equal(manifest.drc.unconnected,0);
+         assert.equal(manifest.gerber.mountClass,"mixed");
+         assert.equal(manifest.gerber.frontPasteGeometry.padFlashes,0);
+         assert.equal(manifest.gerber.backPasteGeometry.padFlashes,2);
+         assert.deepEqual(Object.keys(manifest.gerber.layers).sort(),["B.Cu","F.Cu","In1.Cu","In2.Cu"]);
+         for(const layer of Object.values(manifest.gerber.layers))assert.equal(layer.regions,0);
+         // The four-layer auditor must still fail closed without the exact board evidence.
+         const auditRequest=JSON.stringify({board:{width:input.board.width,height:input.board.height},preview:report.preview,
+           verifyPaste:true,verifyMask:true,commonMountReview:true,fourLayer:true,verifyBackPaste:true});
+         assert.throws(()=>execFileSync("python3",["-m","scripts.mixed_copper_audit",join(output,"plots")],
+           {cwd:fileURLToPath(new URL("../",import.meta.url)),input:auditRequest,encoding:"utf8",timeout:15000,stdio:["pipe","pipe","pipe"]}),
+           /Explicit common four-layer filled review required/);
+         assert.equal(Object.keys(manifest.files).filter(p=>p.startsWith("plots/")).length,10);
+         for(const [file,info] of Object.entries(manifest.files)){
+           const bytes=readFileSync(join(output,file));assert.equal(bytes.length,info.bytes);
+           assert.equal(createHash("sha256").update(bytes).digest("hex"),info.sha256);
+         }
+         assert.throws(()=>review(output));
+         assert.deepEqual(manifest,JSON.parse(readFileSync(join(output,"review-manifest.json"),"utf8")));
+         writeFileSync(inputPath,JSON.stringify(unrouted));
+         const rejected=join(dir,"rejected");assert.throws(()=>review(rejected));assert.equal(existsSync(rejected),false);
+         console.log(JSON.stringify({detachedMixedFabrication:rotation,plots:10,orderReady:false}));
        }finally{rmSync(dir,{recursive:true,force:true});}
      }
 

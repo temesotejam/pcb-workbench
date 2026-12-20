@@ -1,0 +1,86 @@
+// Explicit detached four-layer mixed mounting fabrication review. No production approval.
+import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync,readdirSync,lstatSync,copyFileSync,constants,existsSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join,resolve} from "node:path";
+import {fileURLToPath,pathToFileURL} from "node:url";
+import {execFileSync} from "node:child_process";
+import {createHash} from "node:crypto";
+import {readJson} from "./workspace-json.mjs";
+import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
+import {referenceReviewRules} from "../site/reference-review-board.js";
+import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
+import {commonDrillExpectations,checkCommonDrillAudit} from "./common-drill-review.mjs";
+
+const root=fileURLToPath(new URL("../",import.meta.url));
+const sha=b=>createHash("sha256").update(b).digest("hex");
+const json=v=>JSON.stringify(v,null,2)+"\n";
+const layers=["F.Cu","In1.Cu","In2.Cu","B.Cu","Edge.Cuts","F.Paste","B.Paste","F.Mask","B.Mask"];
+export function prepareDetachedMixedReview(doc){
+  const report=buildRoundThtReviewBoard(doc,{allowFourLayer:true,allowMixedSides:true,allowVias:true,includePreview:true});
+  if(!report.board||!report.expectedDrills.length||!report.preview.pads.some(p=>p.drill===undefined)||report.preview.ratlines.length)
+    throw Error("Complete mixed mounting review with no unrouted links required");
+  return report;
+}
+export function reviewDetachedMixedFourLayer(doc,outputPath){
+  if(typeof outputPath!=="string"||!outputPath.trim())throw Error("Explicit new review output directory required");
+  const output=resolve(outputPath);
+  if(existsSync(output))throw Error("Refusing existing review output");
+  const report=prepareDetachedMixedReview(doc);
+  const expected=commonDrillExpectations(report);
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-detached-mixed-four-"));
+  let created=false;
+  try{
+    const plot=join(dir,"plots");mkdirSync(plot);
+    writeFileSync(join(dir,"design.json"),json(doc));
+    writeFileSync(join(dir,"reference.kicad_pcb"),report.board);
+    writeFileSync(join(dir,"reference.kicad_dru"),referenceReviewRules);
+    const run=(cmd,args,options={})=>execFileSync(cmd,args,{cwd:dir,timeout:60000,maxBuffer:16*1024*1024,
+      encoding:"utf8",env:{...process.env,QT_QPA_PLATFORM:"offscreen"},...options});
+    run("kicad-cli",["pcb","drc","--severity-all","--format","json","-o","drc.json","reference.kicad_pcb"]);
+    const drc=checkMixedReviewDrc(readJson(join(dir,"drc.json")));
+    run("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute","--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"]);
+    const drill=JSON.parse(run("python3",[join(root,"scripts/verify_round_tht_drills.py"),plot],
+      {input:json({...expected,copperLayers:4})}));
+    checkCommonDrillAudit(drill,expected);
+    drill.sha256=sha(readFileSync(join(plot,drill.file)));
+    run("kicad-cli",["pcb","export","gerbers","--layers",layers.join(","),"-o",plot+"/","reference.kicad_pcb"]);
+    const gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot,join(dir,"reference.kicad_pcb")],{cwd:root,
+      input:json({board:{width:doc.board.width,height:doc.board.height},preview:report.preview,
+        verifyPaste:true,verifyMask:true,commonMountReview:true,fourLayer:true,verifyBackPaste:true})}));
+    // The four-layer auditor requires exact board evidence for region parity.
+    // This detached schema does not admit zones; every layer must report zero regions.
+    if(gerber.mountClass!=="mixed"||gerber.orderReady!==false||gerber.outlineGeometryVerified!==true||
+       Object.keys(gerber.layers??{}).sort().join(",")!=="B.Cu,F.Cu,In1.Cu,In2.Cu"||
+       Object.values(gerber.layers).some(layer=>layer.regions!==0))
+      throw Error("Unexpected mixed Gerber audit scope");
+    const plots=[drill,gerber.outlineIdentity,gerber.frontPasteGeometry,gerber.backPasteGeometry,
+      ...Object.values(gerber.layers),...Object.values(gerber.maskGeometry)];
+    const names=plots.map(p=>p?.file);
+    if(plots.length!==10||new Set(names).size!==10||
+       plots.some(p=>typeof p?.file!=="string"||!/^reference[A-Za-z0-9_.-]*$/.test(p.file)||!(/^[0-9a-f]{64}$/).test(p.sha256))||
+       readdirSync(plot).some(n=>!names.includes(n)&&n!=="reference-job.gbrjob"))
+      throw Error("Unexpected detached mixed plot inventory");
+    const paths=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json",...names.map(n=>"plots/"+n)];
+    const files=Object.fromEntries(paths.map(p=>{
+      const file=join(dir,p),stat=lstatSync(file);
+      if(!stat.isFile()||!stat.size||stat.size>32*1024*1024)throw Error("Invalid review output: "+p);
+      return [p,{bytes:stat.size,sha256:sha(readFileSync(file))}];
+    }));
+    if(plots.some(p=>files["plots/"+p.file].sha256!==p.sha256))throw Error("Audited plot changed");
+    const manifest={format:"pcbwb-detached-mixed-four-layer-fabrication-review",version:1,status:"review-only",
+      orderReady:false,manufacturingQualified:false,drc,drill,gerber,files,
+      limitations:["Detached model only; no authenticated part evidence","No silkscreen, zones, BOM/CPL or assembly qualification","No production or order approval"]};
+    writeFileSync(join(dir,"review-manifest.json"),json(manifest));
+    mkdirSync(output);created=true;mkdirSync(join(output,"plots"));
+    for(const p of [...paths,"review-manifest.json"])copyFileSync(join(dir,p),join(output,p),constants.COPYFILE_EXCL);
+    return manifest;
+  }catch(error){
+    if(created)rmSync(output,{recursive:true,force:true});
+    throw error;
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
+  const [input,output,...extra]=process.argv.slice(2);
+  if(!input||!output||extra.length)throw Error("Usage: node scripts/detached-mixed-four-layer-review.mjs INPUT.json NEW_OUTPUT_DIR");
+  console.log(json(reviewDetachedMixedFourLayer(readJson(input),output)));
+}catch(e){console.error(e.message);process.exitCode=1;}
