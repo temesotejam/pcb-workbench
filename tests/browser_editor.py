@@ -6118,6 +6118,31 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("preview").locator('[data-side-ref="'+new_ref+'"]')).to_have_count(0)
                 expect(cs("preview").locator("[data-side-via]")).to_have_count(1)
                 expect(cs("plots")).to_be_disabled()
+                # Load a complete drawn net with an exact waypoint, then branch
+                # from an unused plated pin via the shared keyboard interaction.
+                mixed["project"]["nets"][0]["schematicWires"] = [
+                    {"id":"W1","from":{"ref":"J1","pin":"1"},"to":{"ref":ref,"pin":"1"},
+                     "waypoints":[{"x":0,"y":7}]}
+                ]
+                cs("load").set_input_files({"name":"mixed-junction.json","mimeType":"application/json","buffer":json.dumps(mixed).encode()})
+                expect(cs("status")).to_contain_text("混在編集")
+                schematic.locator('[data-ref="J1"] [data-pin="2"]').click()
+                schematic.locator('[data-schematic-waypoint="W1:0"]').press("Enter")
+                junction = schematic.locator('[data-schematic-junction="J1"]')
+                expect(junction).to_have_count(1)
+                expect(schematic.locator("[data-schematic-wire]")).to_have_count(3)
+                junction.press("ArrowUp")
+                junction.press("l")
+                expect(schematic.locator('[data-schematic-junction-label="J1"]')).to_have_count(1)
+                with common_side_page.expect_download() as output:
+                    cs("save").click()
+                branched = json.loads(Path(output.value.path()).read_text())
+                assert branched["project"]["routes"] == mixed["project"]["routes"]
+                assert branched["project"]["components"] == mixed["project"]["components"]
+                assert branched["evidence"] == mixed["evidence"]
+                assert len(branched["project"]["nets"][0]["pins"]) == 3
+                assert branched["project"]["nets"][0]["schematicJunctions"][0]["y"] != 7
+                expect(cs("preview").locator("[data-side-ratline]")).to_have_count(1)
                 assert common_side_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == original_storage
             common_side_context.close()
             assert not errors, errors
