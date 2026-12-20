@@ -14,7 +14,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   panel.id="common-side-panel";
   panel.innerHTML=`<summary>共通4層・両面配置と配線（参考）</summary>
   <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。ゾーン・シルク非対応。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
-  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・登録済み円形THT（表面基準）・固定資料SMDの追加/未接続部品削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・接合点・線分ラベル編集に対応。電気的な線分分割は対象ネットのPCB配線削除後のみ。PCBドラッグ移動は未対応。製造ZIPはCLIで別途検証してください。</p>
+  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・登録済み円形THT（表面基準）・固定資料SMDの追加/未接続部品削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・接合点・線分ラベル編集に対応。電気的な線分分割は対象ネットのPCB配線削除後のみ。PCBドラッグ移動は未対応。混在4層の独立製造参考ZIPは認証付きホストサービス接続時のみ取得できます。BOM/CPL・シルク・ゾーンは未対応、発注不可。</p>
   <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
   <p role="status" id="common-side-status">未読込</p>
@@ -96,9 +96,10 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   const $=id=>panel.querySelector("#common-side-"+id);
   let current=null,epoch=0,plotBusy=false,drag=null,sketch=null,sketchCursor=null;
   let assembly=null,assemblyBusy=false;
-  const ready=()=>!current?.mixed&&!!current?.report.board&&!current.report.preview.ratlines.length;
+  const plotReady=()=>!!current?.report.board&&!current.report.preview.ratlines.length;
+  const ready=()=>!current?.mixed&&plotReady();
   const plotButtons=()=>{
-    $("plots").disabled=plotBusy||assemblyBusy||!ready();
+    $("plots").disabled=plotBusy||assemblyBusy||!plotReady();
     $("assembly-template").disabled=plotBusy||assemblyBusy||!ready();
     $("assembly-submit").disabled=plotBusy||assemblyBusy||!ready()||!assembly;
     $("assembly-combined").disabled=$("assembly-submit").disabled;
@@ -209,7 +210,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("sketch").disabled=false;$("drag").disabled=Boolean(next.mixed);
     if(next.mixed&&$("drag").checked){$("drag").checked=false;$("drag").onchange();}
     placement();routeSelection();draw();renderSchematic(next.document.project,next.catalog);clearAssembly();
-    plotStatus(next.mixed?"混在基板の製造ZIPはCLIで独立検証してください":"製造参考ZIP未取得");
+    plotStatus("製造参考ZIP未取得");
     status((next.mixed?"混在編集: ":"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可");
   }
   function load(doc){
@@ -467,14 +468,15 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       return bytes;
   }
   $("plots").onclick=async()=>{
-    if(plotBusy||assemblyBusy||current?.mixed)return;
+    if(plotBusy||assemblyBusy)return;
     const before=current,token=epoch,baseSnapshot=catalog();
     const valid=()=>token===epoch&&current===before&&catalog()===baseSnapshot;
     plotBusy=true;plotButtons();
     try{
       if(!before?.report.board||before.report.preview.ratlines.length||!globalThis.crypto?.subtle)
         throw Error("配線済みの設計とHTTPSまたはlocalhostが必要です");
-      const document=before.document,localEvidence=hasLocalEvidence(document);
+      const document=before.document,mixed=Boolean(before.mixed),localEvidence=hasLocalEvidence(document);
+      if(mixed&&localEvidence)throw Error("混在4層の製造サービスは登録済み固定資料に限定しています");
       if(!window.confirm("同一オリジンの製造サービスへ現在の設計と固定資料を送信します。発注不可。"+(localEvidence?" 独自部品の資料・型番・実装適合性は未検証です。":"")+" 続行しますか？")){
         plotStatus("送信を取り消しました");return;
       }
@@ -483,25 +485,26 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       const sha=async v=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
       const hash=await sha(source);
       if(!valid())return;
-      const endpoint=new URL("/api/common-side-model-plots",location.origin);
+      const endpoint=new URL(mixed?"/api/common-mixed-four-layer-plots":"/api/common-side-model-plots",location.origin);
       const opts={cache:"no-store",redirect:"error",credentials:"same-origin"};
       plotStatus("両面製造参考サービスを確認中…");
       const info=await readServiceJson(await fetch(endpoint,opts),8192,valid);
       if(!valid())return;
-      if(info?.service!=="pcbwb-common-side-model-plots-v1"||info.orderReady!==false||
-         info.copperLayers!==4||info.assemblyVerified!==false||info.modelGerberAudit!==true||info.localEvidenceOptIn!==true)
+      if(info?.service!==(mixed?"pcbwb-common-mixed-four-layer-plots-v1":"pcbwb-common-side-model-plots-v1")||info.orderReady!==false||
+         info.copperLayers!==4||info.assemblyVerified!==false||
+         (mixed?(info.gerberLayers!==9||info.localEvidenceOptIn!==false):(info.modelGerberAudit!==true||info.localEvidenceOptIn!==true)))
         throw Error("未対応の両面製造参考サービス");
       plotStatus("独立DRC・Gerber・ドリル・ネット照合中…");
       const response=await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:source});
       const bytes=await readSideZip(response,hash,sha,valid);
       if(!bytes||!valid())return;
-      const {hostedCommonSideModelPlotSummary}=await import("./browser-independent-review-project.js");
-      const summary=await hostedCommonSideModelPlotSummary(bytes,source);
+      const {hostedCommonSideModelPlotSummary,hostedCommonMixedFourPlotSummary}=await import("./browser-independent-review-project.js");
+      const summary=await (mixed?hostedCommonMixedFourPlotSummary(bytes,source,baseSnapshot):hostedCommonSideModelPlotSummary(bytes,source));
       if(!valid())return;
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=window.document.createElement("a");
-      a.href=url;a.download="PCBWB-COMMON-SIDE-MODEL-DO-NOT-ORDER.zip";
+      a.href=url;a.download=mixed?"PCBWB-COMMON-MIXED-FOUR-LAYER-DO-NOT-ORDER.zip":"PCBWB-COMMON-SIDE-MODEL-DO-NOT-ORDER.zip";
       window.document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      plotStatus("両面参考ZIP取得（発注不可）・Gerber "+summary.layers+" 層・警告 "+summary.findings+" 件・BOM/CPL未対応");
+      plotStatus((mixed?"混在4層":"両面")+"参考ZIP取得（発注不可）・Gerber "+summary.layers+" 層・警告 "+summary.findings+" 件・BOM/CPL未対応");
     }catch(e){if(valid())plotStatus("取得不可: "+e.message)}
     finally{plotBusy=false;plotButtons();}
   };
