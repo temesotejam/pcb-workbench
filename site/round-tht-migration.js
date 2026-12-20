@@ -553,9 +553,11 @@ export function upgradeCommonFourLayerReviewDocument(base,source,{localImporter=
 export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,options={}){
   const {document,catalog}=openCommonMixedSideFourLayerReviewDocument(base,source,{...options,includeCatalog:true});
   const p=document.project;
-  const fields={"board-settings":"height,name,type,width",place:"ref,rotation,side,type,view,x,y",
+  const fields={"board-settings":"height,name,type,width",place:edit?.view==="schematic"?"ref,rotation,type,view,x,y":"ref,rotation,side,type,view,x,y",
     "add-component":"lcsc,rotation,side,type,x,y","remove-component":"ref,type",
-    "connect-pins":"from,to,type","disconnect-schematic-pin":"pin,ref,type",
+    "connect-pins":Object.hasOwn(edit??{},"waypoints")?"from,to,type,waypoints":"from,to,type","disconnect-schematic-pin":"pin,ref,type",
+    "set-schematic-label":"name,pin,ref,type","remove-schematic-label":"pin,ref,type",
+    "update-schematic-wire":"id,type,waypoints","remove-schematic-wire":"id,type",
     "rename-net":"name,newName,type","merge-net":"name,target,type","remove-net":"name,type",
     "add-route":"from,layer,to,type,waypoints,width","update-route":"id,layer,type,waypoints,width","remove-route":"id,type"};
   if(!Object.hasOwn(fields,edit?.type)||!exact(edit,fields[edit.type]))fail("explicit mixed physical or logical edit required");
@@ -565,7 +567,7 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
     const named=applyEdit(logical,{type:"rename",name:edit.name},catalog);
     const resized=applyEdit(named,{type:"board",width:edit.width,height:edit.height},catalog);
     p.name=resized.name;p.board={...resized.board,copperLayerCount:4};
-  }else if(["add-component","remove-component","connect-pins","disconnect-schematic-pin","rename-net","merge-net","remove-net"].includes(edit.type)){
+  }else if((edit.type==="place"&&edit.view==="schematic")||["add-component","remove-component","connect-pins","disconnect-schematic-pin","rename-net","merge-net","remove-net","set-schematic-label","remove-schematic-label","update-schematic-wire","remove-schematic-wire"].includes(edit.type)){
     // The logical editor cannot represent mixed copper. Edit a route-free
     // copy and restore exact existing placements and route geometry afterwards.
     const logical={...copy(p),schemaVersion:1,board:{width:p.board.width,height:p.board.height},routes:[]};
@@ -583,6 +585,9 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
        p.routes.some(r=>[r.from,r.to].some(q=>endpoint(q,edit.ref)))))
       fail("disconnect component and remove attached routes before removal");
     if(edit.type==="connect-pins"&&(!pin(edit.from)||!pin(edit.to)))fail("explicit logical pin endpoints required");
+    if(Object.hasOwn(edit,"waypoints")&&(!Array.isArray(edit.waypoints)||edit.waypoints.length>100||
+       edit.waypoints.some(q=>!exact(q,"x,y")||!Number.isFinite(q.x)||!Number.isFinite(q.y))))
+      fail("explicit schematic waypoints required");
     if(edit.type==="disconnect-schematic-pin"&&(typeof edit.ref!=="string"||typeof edit.pin!=="string"||
        p.routes.some(r=>[r.from,r.to].some(q=>endpoint(q,edit.ref,edit.pin)))))
       fail("remove attached routes before disconnecting this pin");
