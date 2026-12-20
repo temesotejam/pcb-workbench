@@ -44,10 +44,14 @@ export function reviewDetachedMixedFourLayer(doc,outputPath){
     checkCommonDrillAudit(drill,expected);
     drill.sha256=sha(readFileSync(join(plot,drill.file)));
     run("kicad-cli",["pcb","export","gerbers","--layers",layers.join(","),"-o",plot+"/","reference.kicad_pcb"]);
-    const gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot],{cwd:root,
+    const gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot,join(dir,"reference.kicad_pcb")],{cwd:root,
       input:json({board:{width:doc.board.width,height:doc.board.height},preview:report.preview,
         verifyPaste:true,verifyMask:true,commonMountReview:true,fourLayer:true,verifyBackPaste:true})}));
-    if(gerber.mountClass!=="mixed"||gerber.orderReady!==false||gerber.outlineGeometryVerified!==true)
+    // The four-layer auditor requires exact board evidence for region parity.
+    // This detached schema does not admit zones; every layer must report zero regions.
+    if(gerber.mountClass!=="mixed"||gerber.orderReady!==false||gerber.outlineGeometryVerified!==true||
+       Object.keys(gerber.layers??{}).sort().join(",")!=="B.Cu,F.Cu,In1.Cu,In2.Cu"||
+       Object.values(gerber.layers).some(layer=>layer.regions!==0))
       throw Error("Unexpected mixed Gerber audit scope");
     const plots=[drill,gerber.outlineIdentity,gerber.frontPasteGeometry,gerber.backPasteGeometry,
       ...Object.values(gerber.layers),...Object.values(gerber.maskGeometry)];
