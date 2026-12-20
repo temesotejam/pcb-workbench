@@ -88,6 +88,7 @@ export function openCommonSideAwareReviewDocument(base,source,options={}){
 export function editCommonSideAwareReviewDocument(base,source,edit,options={}){
   const {document,catalog,project}=admit(base,source,options);
   const keys={"add-component":"lcsc,rotation,side,type,x,y","remove-component":"ref,type","connect-pins":Object.hasOwn(edit??{},"waypoints")?"from,to,type,waypoints":"from,to,type","disconnect-schematic-pin":"pin,ref,type",
+    "rename-net":"name,newName,type","merge-net":"name,target,type","remove-net":"name,type",
     "set-schematic-label":"name,pin,ref,type","remove-schematic-label":"pin,ref,type",
     "update-schematic-wire":"id,type,waypoints","remove-schematic-wire":"id,type",
     "split-schematic-wire":"id,newName,type","move-schematic-junction":"id,type,x,y",
@@ -114,6 +115,11 @@ export function editCommonSideAwareReviewDocument(base,source,edit,options={}){
   if(edit.type==="remove-component"&&(project.nets.some(n=>n.pins.some(p=>p.ref===edit.ref))||
      project.routes.some(r=>r.from.ref===edit.ref||r.to.ref===edit.ref)))
     fail("disconnect component and remove attached routes before removal");
+  if(edit.type==="remove-net"){
+    const net=project.nets.find(n=>n.name===edit.name);
+    if(!net||project.routes.some(r=>r.net===edit.name)||net.schematicWires?.length||net.schematicLabels?.length||net.schematicJunctions?.length)
+      fail("remove routes and schematic layouts before deleting this net");
+  }
   let next;
   if(edit.type==="add-component"){
     next=applyDetachedSideEdit(project,{type:"add-component",lcsc:edit.lcsc},catalog);

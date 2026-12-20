@@ -62,6 +62,32 @@ try{
     assert.throws(()=>editCommonSideAwareReviewDocument(base,revised.document,{type:"place",view:"schematic",ref,x:12,y:7,rotation:90,side:"bottom"}));
     assert.throws(()=>editCommonSideAwareReviewDocument(base,revised.document,{type:"set-schematic-label",...pin(ref,"1"),name:"RETURN"}),/different net/);
     assert.equal(revised.report.orderReady,false);
+    // Explicit net lifecycle on the routed copy; geometry and frozen evidence stay intact.
+    const change=(doc,edit)=>editCommonSideAwareReviewDocument(base,doc,edit);
+    const beforeNetEdit=JSON.stringify(revised.document);
+    const renamed=change(revised.document,{type:"rename-net",name:"SIGNAL",newName:"INPUT"});
+    assert.equal(renamed.document.project.nets[0].name,"INPUT");
+    assert.deepEqual(renamed.document.project.nets[0].schematicWires,revised.document.project.nets[0].schematicWires);
+    assert.deepEqual(renamed.document.project.nets[0].schematicLabels,revised.document.project.nets[0].schematicLabels);
+    assert.deepEqual(renamed.document.project.routes,revised.document.project.routes.map(r=>({...r,net:r.net==="SIGNAL"?"INPUT":r.net})));
+    assert.deepEqual(renamed.document.evidence,revised.document.evidence);
+    assert.throws(()=>change(revised.document,{type:"rename-net",name:"SIGNAL",newName:"RETURN"}),/already exists/);
+    assert.throws(()=>change(revised.document,{type:"rename-net",name:"SIGNAL",newName:"bad name"}),/Invalid net name/);
+    assert.throws(()=>change(revised.document,{type:"remove-net",name:"SIGNAL"}),/remove routes/);
+    assert.throws(()=>change(revised.document,{type:"merge-net",name:"SIGNAL",target:"SIGNAL"}),/different existing/);
+    const merged=change(renamed.document,{type:"merge-net",name:"INPUT",target:"RETURN"});
+    assert.equal(merged.document.project.nets.length,1);
+    assert.equal(merged.document.project.nets[0].pins.length,4);
+    assert.deepEqual(merged.document.project.nets[0].schematicWires,renamed.document.project.nets[0].schematicWires);
+    assert.deepEqual(merged.document.project.routes,renamed.document.project.routes.map(r=>({...r,net:"RETURN"})));
+    assert.equal(merged.report.preview.ratlines.length,1);
+    assert.equal(merged.report.orderReady,false);
+    assert.equal(JSON.stringify(revised.document),beforeNetEdit);
+    const removed=change(flipped,{type:"remove-net",name:"SIGNAL"});
+    assert.deepEqual(removed.document.project.nets,flipped.project.nets.slice(1));
+    assert.equal(removed.report.preview.ratlines.length,1);
+    assert.equal(removed.report.orderReady,false);
+    assert.throws(()=>change(flipped,{type:"remove-net",name:"MISSING"}));
     // A new disconnected object joins the shared schematic/PCB model on either
     // face using the already frozen evidence, without touching existing copper.
     for(const side of ["top","bottom"]){
