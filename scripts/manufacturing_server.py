@@ -3,6 +3,7 @@ import argparse
 import base64
 import hmac
 import csv
+from contextlib import contextmanager
 import hashlib
 import io
 import json
@@ -1327,9 +1328,58 @@ def common_side_model_plots(source):
                                     audit_model=True, common_document=doc)
 
 
+class CommonSideTiming:
+    """Per-request monotonic timings; never store document, paths or credentials."""
+
+    def __init__(self, combined):
+        self.started = time.monotonic()
+        self.mode = "combined" if combined else "assembly-preview"
+        self.phases = {}
+
+    @contextmanager
+    def phase(self, name):
+        started = time.monotonic()
+        try:
+            yield
+        finally:
+            self.phases[name] = round((time.monotonic() - started) * 1000)
+
+    def report(self, outcome):
+        return {"event": "common-side-review-timing", "mode": self.mode,
+                "outcome": outcome, "totalMs": round((time.monotonic() - self.started) * 1000),
+                "phaseMs": dict(self.phases)}
+
+
+def emit_common_side_timing(report):
+    # Operational diagnostics only. Do not include request contents, command
+    # arguments, exception text, file names, hashes or client identity.
+    try:
+        sys.stderr.write(json.dumps(report, separators=(",", ":")) + "\n")
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        # Unavailable log sink must not change the manufacturing result.
+        pass
+
+
 def common_side_assembly_preview(source, *, combined=False):
     """Stateless two-phase template/CSV preview; rebuild and audit on each call."""
-    deadline = time.monotonic() + COMMON_SIDE_ASSEMBLY_BUDGET
+    timing = CommonSideTiming(combined)
+    deadline = timing.started + COMMON_SIDE_ASSEMBLY_BUDGET
+    outcome = "error"
+    try:
+        result = _common_side_assembly_preview(source, combined, deadline, timing)
+        # Include temporary-directory cleanup in the final completion check.
+        remaining_budget(deadline)
+        outcome = "ok"
+        return result
+    except Rejected:
+        outcome = "rejected"
+        raise
+    finally:
+        emit_common_side_timing(timing.report(outcome))
+
+
+def _common_side_assembly_preview(source, combined, deadline, timing):
     from .common_side_jlcpcb_preview import BOM_NAME, CPL_NAME
     from .workspace_assembly_position import read_bounded
 
@@ -1358,13 +1408,14 @@ def common_side_assembly_preview(source, *, combined=False):
                        str(input_path), str(review_dir), "--parts-review"]
             if request["localEvidence"]:
                 command.append("--local-evidence")
-            if run_stage(command, ROOT, env, deadline=deadline):
-                raise Rejected("Common side model or independent manufacturing/parts audit rejected")
+            with timing.phase("model"):
+                if run_stage(command, ROOT, env, deadline=deadline):
+                    raise Rejected("Common side model or independent manufacturing/parts audit rejected")
             if json.loads(read_bounded(review_dir / "common-design.json")) != doc:
                 raise ValueError("Common document changed during review")
             correction_command = ["python3", "-m", "scripts.common_side_assembly_candidate", str(review_dir)]
             template_path = work / "template.json"
-            with template_path.open("xb") as stream:
+            with timing.phase("template"), template_path.open("xb") as stream:
                 if run_stage(correction_command, ROOT, env, stdout=stream, deadline=deadline):
                     raise Rejected("Fresh independent placement template audit rejected")
             bound = json.loads(read_bounded(template_path))
@@ -1389,31 +1440,34 @@ def common_side_assembly_preview(source, *, combined=False):
                 preview = work / "preview"
                 corrections_path = work / "corrections.json"
                 corrections_path.write_text(json.dumps(bound, allow_nan=False), encoding="utf8")
-                if run_stage(correction_command + ["--corrections", str(corrections_path),
-                        "--verify-origin", "--jlcpcb-preview-dir", str(preview)], ROOT, env, deadline=deadline):
-                    raise Rejected("Fresh independent origin or CSV correction audit rejected")
+                with timing.phase("correction"):
+                    if run_stage(correction_command + ["--corrections", str(corrections_path),
+                            "--verify-origin", "--jlcpcb-preview-dir", str(preview)], ROOT, env, deadline=deadline):
+                        raise Rejected("Fresh independent origin or CSV correction audit rejected")
                 files = {name: read_bounded(preview / name) for name in
                          (BOM_NAME, CPL_NAME, "corrections-review.json", "preview-manifest.json")}
                 if combined:
-                    plots = detached_side_bundle(source, review_dir, None, None,
-                        review_dir / "assembly-review", audit_model=True, common_document=doc,
-                        common_parts=True)
-                    remaining_budget(deadline)
-                    result = combine_common_side_review(source, plots, files)
-                    remaining_budget(deadline)
-                    return result
-            files["source-request.json"] = source
-            if sum(map(len, files.values())) > MAX_RESULT:
-                raise ValueError("Assembly preview exceeds limit")
-            output = io.BytesIO()
-            with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-                for name, data in files.items():
-                    archive.writestr(name, data)
-            if output.tell() > MAX_RESULT:
-                raise ValueError("Assembly ZIP exceeds limit")
-            result = output.getvalue()
-            remaining_budget(deadline)
-            return result
+                    with timing.phase("package"):
+                        plots = detached_side_bundle(source, review_dir, None, None,
+                            review_dir / "assembly-review", audit_model=True, common_document=doc,
+                            common_parts=True)
+                        remaining_budget(deadline)
+                        result = combine_common_side_review(source, plots, files)
+                        remaining_budget(deadline)
+                        return result
+            with timing.phase("package"):
+                files["source-request.json"] = source
+                if sum(map(len, files.values())) > MAX_RESULT:
+                    raise ValueError("Assembly preview exceeds limit")
+                output = io.BytesIO()
+                with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                    for name, data in files.items():
+                        archive.writestr(name, data)
+                if output.tell() > MAX_RESULT:
+                    raise ValueError("Assembly ZIP exceeds limit")
+                result = output.getvalue()
+                remaining_budget(deadline)
+                return result
     except (ValueError, TypeError, KeyError, AttributeError, OSError, ArithmeticError,
             RecursionError, IndexError, csv.Error, subprocess.SubprocessError) as exc:
         raise Rejected("Common side assembly correction evidence or snapshot rejected") from exc

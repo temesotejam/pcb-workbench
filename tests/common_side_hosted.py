@@ -20,6 +20,7 @@ import zipfile
 from scripts.manufacturing_server import (
     BoundedHTTPServer, make_handler, COMMON_SIDE_MODEL_PLOT_API, COMMON_SIDE_ASSEMBLY_API,
     detached_side_bundle, combine_common_side_review, COMMON_SIDE_COMBINED_API, Rejected, run_stage,
+    CommonSideTiming, emit_common_side_timing, common_side_assembly_preview,
 )
 
 
@@ -66,6 +67,64 @@ class StageBudgetTests(unittest.TestCase):
         with patch("subprocess.Popen"), patch("time.monotonic", side_effect=[0,.1,2]):
             with self.assertRaisesRegex(Rejected, "deadline exceeded"):
                 run_stage(["x"], ".", {}, deadline=1)
+
+
+    def test_timing_success_and_privacy(self):
+        with patch("time.monotonic", side_effect=[10, 11, 12.5, 13, 14, 15]):
+            timing = CommonSideTiming(True)
+            with timing.phase("model"):
+                pass
+            with timing.phase("package"):
+                pass
+            report = timing.report("ok")
+        self.assertEqual(report, {"event": "common-side-review-timing", "mode": "combined",
+                                  "outcome": "ok", "totalMs": 5000,
+                                  "phaseMs": {"model": 1500, "package": 1000}})
+        with patch("sys.stderr", io.StringIO()) as sink:
+            emit_common_side_timing(report)
+            self.assertEqual(json.loads(sink.getvalue()), report)
+
+    def test_timing_rejection_and_isolation(self):
+        first = CommonSideTiming(False)
+        second = CommonSideTiming(False)
+        with self.assertRaises(Rejected):
+            with first.phase("model"):
+                raise Rejected("private request text")
+        report = first.report("rejected")
+        self.assertEqual(set(report["phaseMs"]), {"model"})
+        self.assertGreaterEqual(report["phaseMs"]["model"], 0)
+        self.assertEqual(second.report("ok")["phaseMs"], {})
+        self.assertNotIn("private request text", json.dumps(report))
+
+    def test_timing_log_sink_failure(self):
+        with patch("sys.stderr") as sink:
+            sink.write.side_effect = OSError("closed sink")
+            emit_common_side_timing(CommonSideTiming(False).report("ok"))
+
+    def test_cleanup_deadline_and_rejected_timing(self):
+        with patch("scripts.manufacturing_server._common_side_assembly_preview", return_value=b"zip"), \
+                patch("time.monotonic", side_effect=[0, 331, 331]), \
+                patch("scripts.manufacturing_server.emit_common_side_timing") as emit:
+            with self.assertRaisesRegex(Rejected, "deadline exceeded"):
+                common_side_assembly_preview(b"private", combined=True)
+            emit.assert_called_once()
+            report = emit.call_args.args[0]
+            self.assertEqual(report["outcome"], "rejected")
+            self.assertEqual(report["totalMs"], 331000)
+            self.assertNotIn("private", json.dumps(report))
+
+
+def assert_timing(emit, mode, phases, outcome="ok"):
+    emit.assert_called_once()
+    report = emit.call_args.args[0]
+    assert set(report) == {"event", "mode", "outcome", "totalMs", "phaseMs"}
+    assert report["event"] == "common-side-review-timing"
+    assert report["mode"] == mode and report["outcome"] == outcome
+    assert list(report["phaseMs"]) == phases, report
+    assert all(type(v) is int and v >= 0 for v in report["phaseMs"].values())
+    assert type(report["totalMs"]) is int and report["totalMs"] >= 0
+    # Rounding independent intervals can add at most one ms per phase.
+    assert sum(report["phaseMs"].values()) <= report["totalMs"] + len(phases)
 
 
 def main(input_path, review):
@@ -180,7 +239,9 @@ def main(input_path, review):
 
                 assembly_request(None, request_headers={**headers, "Origin": "https://other.test"}, status=403)
                 assembly_request(None, request_headers={k: v for k, v in headers.items() if k != "Authorization"}, status=401)
-                template_files = assembly_request(None)
+                with patch("scripts.manufacturing_server.emit_common_side_timing", wraps=emit_common_side_timing) as timing:
+                    template_files = assembly_request(None)
+                assert_timing(timing, "assembly-preview", ["model", "template", "package"])
                 assert set(template_files) == {"corrections-template.json"}
                 template = json.loads(template_files["corrections-template.json"])
                 assert template["orderReady"] is False and template["localEvidence"] is False
@@ -193,7 +254,9 @@ def main(input_path, review):
                 changed["project"]["name"] += " changed"
                 assembly_request(template, document=changed, status=422)
                 assembly_request(template, local=True, status=422)
-                result = assembly_request(template)
+                with patch("scripts.manufacturing_server.emit_common_side_timing", wraps=emit_common_side_timing) as timing:
+                    result = assembly_request(template)
+                assert_timing(timing, "assembly-preview", ["model", "template", "correction", "package"])
                 assert set(result) == {"REVIEW_ONLY-JLCPCB-BOM.csv", "REVIEW_ONLY-JLCPCB-CPL.csv",
                                        "corrections-review.json", "preview-manifest.json"}
                 manifest = json.loads(result["preview-manifest.json"])
@@ -231,7 +294,8 @@ def main(input_path, review):
                         raise AssertionError("Invalid combined request accepted")
                 # A deadline failure must not deliver a partial archive or hold the job slot.
                 # Valid input, but no budget: reject before the first engine starts.
-                with patch("scripts.manufacturing_server.COMMON_SIDE_ASSEMBLY_BUDGET", 0):
+                with patch("scripts.manufacturing_server.COMMON_SIDE_ASSEMBLY_BUDGET", 0), \
+                        patch("scripts.manufacturing_server.emit_common_side_timing", wraps=emit_common_side_timing) as timing:
                     try:
                         urlopen(Request(combined_url, raw, headers), timeout=10)
                     except HTTPError as exc:
@@ -240,13 +304,16 @@ def main(input_path, review):
                         assert json.load(exc)["orderReady"] is False
                     else:
                         raise AssertionError("Expired review budget returned a result")
+                assert_timing(timing, "combined", ["model"], outcome="rejected")
                 # The same request must work once the normal budget is restored.
-                with urlopen(Request(combined_url, raw, headers), timeout=390) as r:
+                with patch("scripts.manufacturing_server.emit_common_side_timing", wraps=emit_common_side_timing) as timing, \
+                        urlopen(Request(combined_url, raw, headers), timeout=390) as r:
                     body = r.read()
                     assert r.headers.get_content_type() == "application/zip"
                     assert r.headers["X-PCBWB-Source-SHA256"] == digest(raw)
                     assert r.headers["X-PCBWB-Bundle-SHA256"] == digest(body)
                     assert "COMBINED-DO-NOT-ORDER" in r.headers["Content-Disposition"]
+                assert_timing(timing, "combined", ["model", "template", "correction", "package"])
                 (input_path.parent / (input_path.stem + "-combined-hosted.zip")).write_bytes(body)
                 (input_path.parent / (input_path.stem + "-combined-request.json")).write_bytes(raw)
                 with zipfile.ZipFile(io.BytesIO(body)) as archive:
