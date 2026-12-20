@@ -450,6 +450,11 @@ try{
    const removed=editCommonMixedSideFourLayerReviewDocument(base,disconnected.document,{type:"remove-component",ref:newRef});
    source=editCommonMixedSideFourLayerReviewDocument(base,removed.document,{type:"rename-net",name:"SIGNAL",newName:"INPUT"}).document;
    assert.equal(source.project.routes[0].net,"INPUT");
+   const copper=JSON.stringify(source.project.routes);
+   source=editCommonMixedSideFourLayerReviewDocument(base,source,{type:"place",view:"schematic",ref,x:9,y:6,rotation:90}).document;
+   source=editCommonMixedSideFourLayerReviewDocument(base,source,{type:"connect-pins",from:pin("J1","1"),to:pin(ref,"1"),waypoints:[{x:0,y:6}]}).document;
+   assert.equal(source.project.nets[0].schematicWires.length,1);
+   assert.equal(JSON.stringify(source.project.routes),copper);
    const snapshot=JSON.stringify(source);
    const admitted=openCommonMixedSideFourLayerReviewDocument(base,source).report;
    assert.deepEqual(prepareCommonMixedReview(base,source),admitted);
