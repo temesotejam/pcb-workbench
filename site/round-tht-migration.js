@@ -489,7 +489,7 @@ export function openCommonFourLayerReviewDocument(base,document,options={}){
 export function openCommonMixedSideFourLayerReviewDocument(base,document,options={}){
   return openCommonFourLayerInternal(base,document,options,true);
 }
-function openCommonFourLayerInternal(base,document,{localImporter=null,includeRouteIdentity=false}={},mixedSides){
+function openCommonFourLayerInternal(base,document,{localImporter=null,includeRouteIdentity=false,includeCatalog=false}={},mixedSides){
   if(!exact(document,"evidence,format,project,version")||
      document.format!=="pcbwb-persistent-mixed-review"||document.version!==1||
      document.project?.schemaVersion!==4||
@@ -528,7 +528,7 @@ function openCommonFourLayerInternal(base,document,{localImporter=null,includeRo
     fail("explicit mixed THT and SMD components required");
   // No caller can mistake the stripped board for a filled zoned output.
   if(p.zones?.length)report.board=null;
-  return {document:candidate,report};
+  return {document:candidate,report,...(mixedSides&&includeCatalog===true?{catalog:active.catalog}:{})};
 }
 
 // Preserve all outer-layer geometry and each via's original destination;
@@ -545,4 +545,47 @@ export function upgradeCommonFourLayerReviewDocument(base,source,{localImporter=
     }
   }
   return openCommonFourLayerReviewDocument(base,next,{localImporter});
+}
+
+// Explicit mixed-side physical edits. The existing logical editor is reused
+// on a route-free top-datum copy for board settings; mixed routes themselves
+// are re-admitted by the exact plated/SMD geometry kernel, never flattened.
+export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,options={}){
+  const {document,catalog}=openCommonMixedSideFourLayerReviewDocument(base,source,{...options,includeCatalog:true});
+  const p=document.project;
+  const fields={"board-settings":"height,name,type,width",place:"ref,rotation,side,type,view,x,y",
+    "add-route":"from,layer,to,type,waypoints,width","update-route":"id,layer,type,waypoints,width","remove-route":"id,type"};
+  if(!Object.hasOwn(fields,edit?.type)||!exact(edit,fields[edit.type]))fail("explicit mixed physical edit required");
+  if(edit.type==="board-settings"){
+    const logical={...copy(p),schemaVersion:1,board:{width:p.board.width,height:p.board.height},routes:[]};
+    for(const c of logical.components)delete c.pcb.side;
+    const named=applyEdit(logical,{type:"rename",name:edit.name},catalog);
+    const resized=applyEdit(named,{type:"board",width:edit.width,height:edit.height},catalog);
+    p.name=resized.name;p.board={...resized.board,copperLayerCount:4};
+  }else if(edit.type==="place"){
+    const c=p.components.find(c=>c.ref===edit.ref);
+    if(!c||edit.view!=="pcb"||!["top","bottom"].includes(edit.side))fail("explicit PCB placement required");
+    if(p.routes.some(r=>r.from.ref===c.ref||r.to.ref===c.ref))fail("remove attached routes before moving a PCB component");
+    c.pcb={x:edit.x,y:edit.y,rotation:edit.rotation,side:edit.side};
+  }else if(edit.type==="remove-route"){
+    if(!p.routes.some(r=>r.id===edit.id))fail("unknown route");
+    p.routes=p.routes.filter(r=>r.id!==edit.id);
+  }else{
+    if(!Array.isArray(edit.waypoints)||edit.waypoints.length>100||
+       edit.waypoints.some(q=>!mixedReviewWaypoint(q,true,true)))fail("invalid mixed waypoints");
+    const geometry={layer:edit.layer,width:edit.width,waypoints:copy(edit.waypoints)};
+    if(edit.type==="update-route"){
+      const r=p.routes.find(r=>r.id===edit.id);
+      if(!r)fail("unknown route");
+      Object.assign(r,geometry);
+    }else{
+      const pin=q=>exact(q,"pin,ref")&&typeof q.ref==="string"&&typeof q.pin==="string";
+      if(!pin(edit.from)||!pin(edit.to))fail("explicit route endpoints required");
+      const net=p.nets.find(n=>[edit.from,edit.to].every(q=>n.pins.some(a=>a.ref===q.ref&&a.pin===q.pin)));
+      if(!net)fail("route endpoints must share a logical net");
+      let i=1;while(p.routes.some(r=>r.id==="T"+i))i++;
+      p.routes.push({id:"T"+i,net:net.name,from:copy(edit.from),to:copy(edit.to),...geometry});
+    }
+  }
+  return openCommonMixedSideFourLayerReviewDocument(base,document,options);
 }
