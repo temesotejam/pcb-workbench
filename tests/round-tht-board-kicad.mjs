@@ -197,8 +197,8 @@ console.log("Detached round THT board geometry regressions passed");
          const plot=join(dir,"plots");mkdirSync(plot);
          execFileSync("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute","--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"],{cwd:dir,timeout:60000,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
          const script=fileURLToPath(new URL("../scripts/verify_round_tht_drills.py",import.meta.url));
-         const checked=JSON.parse(execFileSync("python3",[script,plot],{input:JSON.stringify({components:report.expectedDrills,vias:report.expectedVias}),encoding:"utf8",timeout:15000}));
-         assert.equal(checked.platedComponentHoles,2);assert.equal(checked.platedViaHoles,1);
+         const checked=JSON.parse(execFileSync("python3",[script,plot],{input:JSON.stringify({components:report.expectedDrills,vias:report.expectedVias,holeClass:"mixed",copperLayers:4}),encoding:"utf8",timeout:15000}));
+         assert.equal(checked.holeClass,"mixed");assert.equal(checked.platedComponentHoles,2);assert.equal(checked.platedViaHoles,1);
          console.log(JSON.stringify({mixedSideFourLayer:rotation,inner,unconnected:0,drill:checked,orderReady:false}));
        }finally{rmSync(dir,{recursive:true,force:true});}
      }
