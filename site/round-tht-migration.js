@@ -577,7 +577,10 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
     const endpoint=(q,ref,pin)=>q.ref===ref&&(pin===undefined||q.pin===pin);
     if(edit.type==="add-component"){
       const part=catalog.parts.find(a=>a.lcsc===edit.lcsc);
-      if(part?.assembly!=="smd"||!["top","bottom"].includes(edit.side)||
+      if(part?.assembly==="tht"){
+        if(edit.side!=="top"||!ordinaryDisplayFootprint(part,undefined)?.roundThtReview)
+          fail("registered round THT identity and top mounting datum required");
+      }else if(part?.assembly!=="smd"||!["top","bottom"].includes(edit.side)||
          !document.evidence.some(e=>e.candidate.lcsc===edit.lcsc&&e.editableDraft===true))
         fail("frozen SMD evidence and explicit placement required");
     }

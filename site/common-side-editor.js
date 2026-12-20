@@ -2,6 +2,7 @@
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "./common-side-aware-review.js";
 
 import {openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument} from "./round-tht-migration.js";
+import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {appendRouteWaypoint,routeDraftCopper} from "./route-geometry.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 
@@ -13,7 +14,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   panel.id="common-side-panel";
   panel.innerHTML=`<summary>共通4層・両面配置と配線（参考）</summary>
   <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。ゾーン・シルク非対応。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
-  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・未接続SMD追加/削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・電気的な線分分割・PCBドラッグ移動は未対応。製造ZIPはCLIで別途検証してください。</p>
+  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・登録済み円形THT（表面基準）・固定資料SMDの追加/未接続部品削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・電気的な線分分割・PCBドラッグ移動は未対応。製造ZIPはCLIで別途検証してください。</p>
   <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
   <p role="status" id="common-side-status">未読込</p>
@@ -178,6 +179,10 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     const partChoices=next.document.evidence.filter(e=>e.editableDraft===true&&e.preview?.previewPads?.length&&
       e.preview.previewPads.every(p=>p.shape==="rect"&&p.rotation%90===0&&p.drill===undefined))
       .map(e=>[e.candidate.lcsc,e.candidate.lcsc+" / "+e.candidate.manufacturerPart]);
+    if(next.mixed)for(const part of next.catalog.parts){
+      if(part.assembly==="tht"&&ordinaryDisplayFootprint(part,undefined)?.roundThtReview)
+        partChoices.push([part.lcsc,part.lcsc+" / "+part.manufacturerPart+" / THT（表面基準・参考）"]);
+    }
     fill("new-part",partChoices,$("new-part").value);
     $("add-part").disabled=!partChoices.length;
     $("remove-part").disabled=!next.document.project.components.length;
