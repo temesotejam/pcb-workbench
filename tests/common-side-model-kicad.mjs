@@ -441,6 +441,15 @@ try{
    assert.equal(JSON.stringify(source),beforeEdit);
    source=editCommonMixedSideFourLayerReviewDocument(base,edited.document,{type:"board-settings",name:"Edited "+label,width:44,height:34}).document;
    assert.equal(source.project.routes[0].width,.3);
+   // Manufacture the logically edited copy, not merely the original fixture.
+   const changed=editCommonMixedSideFourLayerReviewDocument(base,source,{type:"add-component",lcsc:code,x:12,y:6,rotation:90,side:"top"});
+   const newRef=changed.document.project.components.at(-1).ref;
+   const connected=editCommonMixedSideFourLayerReviewDocument(base,changed.document,{type:"connect-pins",from:pin(newRef,"1"),to:pin("J1","1")});
+   assert.equal(connected.report.preview.ratlines.length,1);
+   const disconnected=editCommonMixedSideFourLayerReviewDocument(base,connected.document,{type:"disconnect-schematic-pin",ref:newRef,pin:"1"});
+   const removed=editCommonMixedSideFourLayerReviewDocument(base,disconnected.document,{type:"remove-component",ref:newRef});
+   source=editCommonMixedSideFourLayerReviewDocument(base,removed.document,{type:"rename-net",name:"SIGNAL",newName:"INPUT"}).document;
+   assert.equal(source.project.routes[0].net,"INPUT");
    const snapshot=JSON.stringify(source);
    const admitted=openCommonMixedSideFourLayerReviewDocument(base,source).report;
    assert.deepEqual(prepareCommonMixedReview(base,source),admitted);
@@ -467,7 +476,7 @@ print(json.dumps(audit_detached_net_assignments(r["board"],r["model"],r["preview
    assert.deepEqual(audit(admitted.board),manifest.netAudit);
    assert.throws(()=>audit(admitted.board,false));
    for(const changed of [
-     admitted.board.replace(/(\(pad "1" thru_hole[^\n]*) \(net 1 "SIGNAL"\)/,"$1"),
+     admitted.board.replace(/(\(pad "1" thru_hole[^\n]*) \(net 1 "INPUT"\)/,"$1"),
      admitted.board.replace('(layers "*.Cu" "*.Mask")','(layers "F.Cu" "*.Mask")'),
      admitted.board.replace(/(\(segment [^\n]*?)\(net 1\)/,"$1(net 999)"),
      admitted.board.replace(/(\(via [^\n]*?)\(net 1\)/,"$1(net 999)")
