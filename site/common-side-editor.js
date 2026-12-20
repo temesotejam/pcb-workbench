@@ -1,6 +1,7 @@
 // Independent working copy: no storage writes; explicit hosted review only.
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "./common-side-aware-review.js";
 
+import {openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument} from "./round-tht-migration.js";
 import {appendRouteWaypoint,routeDraftCopper} from "./route-geometry.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 
@@ -10,8 +11,9 @@ const limit=2000000;
 export function mountCommonSideEditor(parent,{catalog,options,source,download,confirmReplace,readServiceJson,hasLocalEvidence}){
   const panel=document.createElement("details");
   panel.id="common-side-panel";
-  panel.innerHTML=`<summary>共通4層・両面SMD配置と配線（参考）</summary>
-  <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。ゾーン・シルク・THT非対応。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
+  panel.innerHTML=`<summary>共通4層・両面配置と配線（参考）</summary>
+  <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。ゾーン・シルク非対応。THT混在は明示選択した物理編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
+  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の物理編集モードにする</label><p>混在モードでは基板寸法・未配線部品配置・数値配線・JSON/PCB保存のみ。回路図と部品構成は読込時のまま保持し、製造ZIPはCLIで別途検証してください。</p>
   <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
   <p role="status" id="common-side-status">未読込</p>
@@ -29,11 +31,11 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <label>新規面<select id="common-side-new-face"><option value="top">表面</option><option value="bottom">裏面</option></select></label>
   <button type="button" id="common-side-add-part">未接続部品を追加</button>
   <p>固定資料のあるSMDのみ。追加時の回路図座標は原点、角度は0°です。接続済み部品の削除は拒否します。</p>
-  <fieldset><legend>グラフィカル回路図（回路図・PCB共通）</legend>
+  <fieldset id="common-side-schematic-group"><legend>グラフィカル回路図（回路図・PCB共通）</legend>
   <p>部品をドラッグまたは矢印キーで移動、Rで回転。ピン→任意の経由点→別ピンで配線を描画します。破線は論理接続のみ、交差は自動接続しません。Lでネットラベル、Shift+Deleteで明示的な電気切断（銅箔付きは拒否）。独立ERC未実行。</p>
   <svg id="common-side-schematic" role="img" aria-label="両面設計の回路図編集" style="width:100%;max-height:480px;min-height:200px;touch-action:none"></svg>
   </fieldset>
-  <fieldset><legend>論理ネット編集（回路図・PCB共通）</legend>
+  <fieldset id="common-side-net-group"><legend>論理ネット編集（回路図・PCB共通）</legend>
   <label>接続元ピン<select id="common-side-net-from"></select></label>
   <label>接続先ピン<select id="common-side-net-to"></select></label>
   <button type="button" id="common-side-net-connect">2ピンを接続</button>
@@ -69,6 +71,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <label>既存配線<select id="common-side-route"></select></label>
   <label>始点<select id="common-side-from"></select></label>
   <label>終点<select id="common-side-to"></select></label>
+  <label>混在配線の開始層<select id="common-side-start-layer" disabled><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
   <label>幅 mm<input id="common-side-width" type="number" step="any" value="0.25"></label>
   <label>中継点JSON（例: [{"x":0,"y":3,"via":{"diameter":0.7,"drill":0.3,"toLayer":"bottom"}}]）<textarea id="common-side-waypoints" rows="3" maxlength="64000">[]</textarea></label>
   <button type="button" id="common-side-add">配線を追加</button>
@@ -91,7 +94,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   const $=id=>panel.querySelector("#common-side-"+id);
   let current=null,epoch=0,plotBusy=false,drag=null,sketch=null,sketchCursor=null;
   let assembly=null,assemblyBusy=false;
-  const ready=()=>!!current?.report.board&&!current.report.preview.ratlines.length;
+  const ready=()=>!current?.mixed&&!!current?.report.board&&!current.report.preview.ratlines.length;
   const plotButtons=()=>{
     $("plots").disabled=plotBusy||assemblyBusy||!ready();
     $("assembly-template").disabled=plotBusy||assemblyBusy||!ready();
@@ -133,8 +136,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     const r=current?.document.project.routes.find(r=>r.id===$("route").value);
     $("update").disabled=$("remove").disabled=!r;
     $("from").disabled=$("to").disabled=Boolean(r);
-    if(r){$("from").value=pinValue(r.from);$("to").value=pinValue(r.to);$("width").value=r.width;$("waypoints").value=JSON.stringify(r.waypoints)}
-    else{$("width").value=.25;$("waypoints").value="[]"}
+    if(r){$("start-layer").value=r.layer;$("from").value=pinValue(r.from);$("to").value=pinValue(r.to);$("width").value=r.width;$("waypoints").value=JSON.stringify(r.waypoints)}
+    else{$("width").value=.25;$("waypoints").value="[]";if($("from").value)$("start-layer").value=padLayer(selectedPin("from"));}
   }
   function draw(){
     const svg=$("preview");svg.replaceChildren();if(!current)return;
@@ -151,9 +154,16 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     add("rect",{x:-width/2,y:-height/2,width,height,fill:"#16332e",stroke:"#61d1b3","stroke-width":.15});
     if(view==="all")for(const s of p.ratlines)line(s,{stroke:"#d4d4d4","stroke-width":.12,"stroke-dasharray":".5 .4","data-side-ratline":s.net});
     for(const s of p.segments)if(visible(s.layer))line(s,{stroke:colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-side-segment":s.routeId,"data-layer":s.layer});
-    for(const a of p.pads)if(visible(a.layer))add("rect",{x:a.x-a.width/2,y:-a.y-a.height/2,width:a.width,height:a.height,
-      transform:"rotate("+(-a.rotation)+" "+a.x+" "+(-a.y)+")",fill:colors[a.layer],stroke:"#fff","stroke-width":.06,
-      "data-side-pad":a.ref+":"+a.pin,"data-side-ref":a.ref,"data-side-pin":a.pin,"data-layer":a.layer},a.ref+":"+a.pin+" / "+a.layer);
+    for(const a of p.pads)if(a.drill!==undefined||visible(a.layer)){
+      const plated=a.drill!==undefined,attrs={fill:plated?"#d3a552":colors[a.layer],stroke:"#fff","stroke-width":.06,
+        "data-side-pad":a.ref+":"+a.pin,"data-side-ref":a.ref,"data-side-pin":a.pin,"data-layer":plated?"all":a.layer};
+      const label=a.ref+":"+a.pin+" / "+(plated?"THT / 全銅箔層":a.layer);
+      if(a.shape==="circle")add("circle",{cx:a.x,cy:-a.y,r:a.radius,...attrs},label);
+      else add("rect",{x:a.x-a.width/2,y:-a.y-a.height/2,width:a.width,height:a.height,
+        ...(a.shape==="pill"?{rx:Math.min(a.width,a.height)/2}:{}),
+        transform:"rotate("+(-a.rotation)+" "+a.x+" "+(-a.y)+")",...attrs},label);
+      if(plated)add("circle",{cx:a.x,cy:-a.y,r:a.drill/2,fill:"#16332e","pointer-events":"none","data-side-plated-hole":a.ref+":"+a.pin});
+    }
     for(const v of p.vias){add("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#d3a552","data-side-via":v.routeId},v.net);
       add("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#16332e"});}
   }
@@ -170,7 +180,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     fill("new-part",partChoices,$("new-part").value);
     $("add-part").disabled=!partChoices.length;
     $("remove-part").disabled=!next.document.project.components.length;
-    const pins=next.report.preview.pads.map(p=>[pinValue(p),p.ref+":"+p.pin+" / "+p.layer]);
+    const pins=next.report.preview.pads.map(p=>[pinValue(p),p.ref+":"+p.pin+" / "+(p.drill!==undefined?"THT 全層":p.layer)]);
     fill("from",pins,from);fill("to",pins,to);
     const membership=new Map(next.document.project.nets.flatMap(n=>n.pins.map(p=>[pinValue(p),n.name])));
     const netPins=pins.map(([value,label])=>[value,label+" / "+(membership.get(value)??"未接続")]);
@@ -188,15 +198,33 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     fill("route",[["","新規"],...next.document.project.routes.map(r=>[r.id,r.id+" / "+r.net])]);
     $("place").disabled=!next.document.project.components.length;
     $("add").disabled=pins.length<2;$("board").disabled=!next.report.board;
-    placement();routeSelection();draw();renderSchematic(next.document.project,next.catalog);clearAssembly();plotStatus("製造参考ZIP未取得");
-    status("参考設計: "+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可");
+    $("start-layer").disabled=!next.mixed;
+    $("schematic-group").disabled=$("net-group").disabled=Boolean(next.mixed);
+    $("schematic").style.pointerEvents=next.mixed?"none":"";
+    $("add-part").disabled=Boolean(next.mixed)||!partChoices.length;
+    $("remove-part").disabled=Boolean(next.mixed)||!next.document.project.components.length;
+    $("sketch").disabled=Boolean(next.mixed);
+    if(next.mixed){$("sketch").checked=false;$("sketch").onchange();}
+    placement();routeSelection();draw();renderSchematic(next.document.project,next.catalog);clearAssembly();
+    plotStatus(next.mixed?"混在基板の製造ZIPはCLIで独立検証してください":"製造参考ZIP未取得");
+    status((next.mixed?"混在物理編集: ":"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可");
   }
   function load(doc){
-    const next=openCommonSideAwareReviewDocument(base(),doc,editorOptions());
+    const mixed=$("mixed-load").checked;
+    const next=mixed?mixedView(openCommonMixedSideFourLayerReviewDocument(base(),doc,{...editorOptions(),includeRouteIdentity:true})):
+      openCommonSideAwareReviewDocument(base(),doc,editorOptions());
     if(current&&!confirmReplace()){status("置換を取消しました");return}
     accept(next,true);
   }
-  function edit(change){accept(editCommonSideAwareReviewDocument(base(),requireCurrent().document,change,editorOptions()))}
+  function mixedView(next){
+    return {...next,mixed:true,report:{...next.report,preview:{...next.report.preview,
+      segments:next.report.clearanceSegments,vias:next.report.preview.vias??[]}}};
+  }
+  function edit(change){
+    const before=requireCurrent();
+    accept(before.mixed?mixedView(editCommonMixedSideFourLayerReviewDocument(base(),before.document,change,{...editorOptions(),includeRouteIdentity:true})):
+      editCommonSideAwareReviewDocument(base(),before.document,change,editorOptions()));
+  }
   $("copy").onclick=()=>guard(()=>{const doc=source();if(!doc)throw Error("確定した共通4層設計が必要です");load(doc)});
   $("load").onchange=async()=>{
     cancelDrag();cancelSketch();const input=$("load"),file=input.files[0],token=++epoch;
@@ -371,6 +399,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("ref").onchange=()=>{cancelDrag();cancelSketch();placement()};
   $("route").onchange=()=>{cancelSketch();if($("route").value){$("sketch").checked=false;$("sketch").onchange();}routeSelection();};
   $("view").onchange=()=>{cancelDrag();cancelSketch();draw()};
+  $("from").addEventListener("change",()=>{if($("from").value)$("start-layer").value=padLayer(selectedPin("from"));});
   for(const id of ["from","to","width","waypoints"])$(id).addEventListener("change",cancelSketch);
   $("board-settings").onclick=()=>guard(()=>edit({type:"board-settings",name:$("project-name").value,
     width:$("board-width").valueAsNumber,height:$("board-height").valueAsNumber}));
@@ -386,7 +415,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("place").onclick=()=>guard(()=>edit({type:"place",view:"pcb",ref:$("ref").value,x:$("x").valueAsNumber,y:$("y").valueAsNumber,rotation:Number($("angle").value),side:$("face").value}));
   const geometry=from=>{
     if($("waypoints").value.length>64000)throw Error("中継点JSONが長すぎます");
-    return {layer:padLayer(from),width:$("width").valueAsNumber,waypoints:JSON.parse($("waypoints").value)};
+    return {layer:requireCurrent().mixed?$("start-layer").value:padLayer(from),width:$("width").valueAsNumber,waypoints:JSON.parse($("waypoints").value)};
   };
   $("add").onclick=()=>guard(()=>{
     if(sketch)throw Error("先に仮配線を確定または取消してください");
@@ -432,7 +461,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       return bytes;
   }
   $("plots").onclick=async()=>{
-    if(plotBusy||assemblyBusy)return;
+    if(plotBusy||assemblyBusy||current?.mixed)return;
     const before=current,token=epoch,baseSnapshot=catalog();
     const valid=()=>token===epoch&&current===before&&catalog()===baseSnapshot;
     plotBusy=true;plotButtons();
