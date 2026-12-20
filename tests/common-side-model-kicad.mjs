@@ -10,6 +10,8 @@ import {hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCo
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
+import {openCommonMixedSideFourLayerReviewDocument} from "../site/round-tht-migration.js";
+import {prepareCommonMixedReview} from "../scripts/detached-mixed-four-layer-review.mjs";
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const sha=p=>createHash("sha256").update(readFileSync(p)).digest("hex");
 const base=read("library/catalog.json"),root=mkdtempSync(join(tmpdir(),"pcbwb-common-side-"));
@@ -413,4 +415,67 @@ try{
     console.log("Actual hosted common "+label+" ZIP browser verifier and negative cases passed");
     console.log("Frozen common "+label+" DRC, Gerber, drill and net audit passed");
   }
+
+ // Frozen mixed THT + bottom SMD uses the same physical audit as the detached CLI,
+ // with exact common source and catalog snapshots retained. Synthetic references only.
+ for(const [label,code,ref,rotation,inner] of [["mixed-rr","C17414","R1",0,"inner1"],["mixed-rc","C14663","C1",180,"inner2"]]){
+   const part=base.parts.find(p=>p.lcsc===code);
+   const project={schemaVersion:1,name:"Synthetic "+label,board:{width:40,height:30},
+     components:[["J1","C158012",-7],[ref,code,7]].map(([ref,lcsc,x])=>({ref,lcsc,
+       schematic:{x,y:0,rotation:0},pcb:{x,y:0,rotation:0}})),
+     nets:[{name:"SIGNAL",pins:[pin("J1","1"),pin(ref,"1")]}],routes:[]};
+   const reference={format:"pcbwb-exact-footprint-reference",version:1,units:"mm",lcsc:code,
+     manufacturerPart:part.manufacturerPart,package:part.package,source:"https://example.invalid/smd",
+     drawing:"Synthetic fixture",datum:"Top view",pads:[
+       {pin:"1",x:0,y:-1.27,width:1,height:.8,shape:"rect",rotation:0},
+       {pin:"2",x:0,y:1.27,width:1,height:.8,shape:"rect",rotation:0}]};
+   const source={format:"pcbwb-persistent-mixed-review",version:1,
+     evidence:enableIndependentRegisteredDraftBatch(base,project,[],[reference]),
+     project:{...project,schemaVersion:4,board:{...project.board,copperLayerCount:4}}};
+   source.project.components[1].pcb={x:7,y:0,rotation,side:"bottom"};
+   source.project.routes=[{id:"T1",net:"SIGNAL",from:pin("J1","1"),to:pin(ref,"1"),
+     layer:inner,width:.25,waypoints:[{x:0,y:rotation===0?-1.27:1.27,
+       via:{diameter:.7,drill:.3,toLayer:"bottom"}}]}];
+   const snapshot=JSON.stringify(source);
+   const admitted=openCommonMixedSideFourLayerReviewDocument(base,source).report;
+   assert.deepEqual(prepareCommonMixedReview(base,source),admitted);
+   assert.equal(admitted.preview.ratlines.length,0);
+   const input=join(root,label+".json"),output=join(root,label),rejected=join(root,label+"-rejected");
+   writeFileSync(input,snapshot);
+   const run=(dest,...flags)=>execFileSync(process.execPath,["scripts/detached-mixed-four-layer-review.mjs",input,dest,...flags],
+     {encoding:"utf8",timeout:120000,stdio:["ignore","pipe","pipe"]});
+   const manifest=JSON.parse(run(output,"--common-frozen"));
+   assert.equal(manifest.format,"pcbwb-common-mixed-four-layer-fabrication-review");
+   assert.deepEqual(manifest,read(join(output,"review-manifest.json")));
+   assert.deepEqual(read(join(output,"design.json")),source);
+   assert.deepEqual(read(join(output,"catalog.json")),base);
+   assert.equal(readFileSync(join(output,"reference.kicad_pcb"),"utf8"),admitted.board);
+   assert.equal(manifest.commonDocumentSha256,sha(join(output,"design.json")));
+   assert.equal(manifest.catalogSha256,sha(join(output,"catalog.json")));
+   assert.equal(manifest.orderReady,false);assert.equal(manifest.manufacturingQualified,false);
+   assert.equal(manifest.drc.unconnected,0);
+   assert.equal(manifest.drill.platedComponentHoles,2);assert.equal(manifest.drill.platedViaHoles,1);
+   assert.equal(manifest.gerber.frontPasteGeometry.padFlashes,0);
+   assert.equal(manifest.gerber.backPasteGeometry.padFlashes,2);
+   assert.deepEqual(Object.keys(manifest.gerber.layers).sort(),["B.Cu","F.Cu","In1.Cu","In2.Cu"]);
+   assert.equal(Object.keys(manifest.files).filter(p=>p.startsWith("plots/")).length,10);
+   for(const [file,info] of Object.entries(manifest.files)){
+     assert.equal(readFileSync(join(output,file)).length,info.bytes);
+     assert.equal(sha(join(output,file)),info.sha256);
+   }
+   assert.throws(()=>run(output,"--common-frozen"));
+   assert.throws(()=>run(rejected));
+   assert.throws(()=>run(rejected,"--common-frozen","--common-frozen"));
+   assert.equal(readFileSync(input,"utf8"),snapshot);
+   for(const mutate of [d=>d.evidence=[],d=>d.project.routes=[],d=>d.project.components[0].pcb.side="bottom"]){
+     const bad=structuredClone(source);mutate(bad);
+     assert.throws(()=>prepareCommonMixedReview(base,bad));
+     writeFileSync(input,JSON.stringify(bad));
+     assert.throws(()=>run(rejected,"--common-frozen"));
+     assert.equal(existsSync(rejected),false);
+   }
+   assert.deepEqual(manifest,read(join(output,"review-manifest.json")));
+   assert.equal(JSON.stringify(source),snapshot);
+   console.log("Frozen common "+label+" DRC, Gerber, drill and snapshot hash review passed");
+ }
 }finally{rmSync(root,{recursive:true,force:true})}

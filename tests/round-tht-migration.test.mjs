@@ -1073,3 +1073,50 @@ test("common side-aware review retains frozen evidence and logical drawing for R
     assert.equal(JSON.stringify(source),snapshot);
   }
 });
+
+
+import {openCommonMixedSideFourLayerReviewDocument} from "../site/round-tht-migration.js";
+test("explicit frozen mixed four-layer side-aware admission preserves evidence and plated identities",()=>{
+  for(const [code,rotation,inner] of [["C17414",0,"inner1"],["C14663",180,"inner2"]]){
+    const part=realCatalog.parts.find(p=>p.lcsc===code),ref=code==="C14663"?"C1":"R1";
+    const project={schemaVersion:1,name:"Mixed side common coupon",board:{width:40,height:30},
+      components:[c("J1","C158012",-7,0),c(ref,code,7,0)],
+      nets:[{name:"SIGNAL",pins:[pin("J1","1"),pin(ref,"1")]}],routes:[]};
+    const reference={...clone(smd),lcsc:code,manufacturerPart:part.manufacturerPart,package:part.package};
+    const evidence=enableIndependentRegisteredDraftBatch(realCatalog,project,[],[reference]);
+    const source={format:"pcbwb-persistent-mixed-review",version:1,evidence,
+      project:{...project,schemaVersion:4,board:{...project.board,copperLayerCount:4}}};
+    source.project.components[1].pcb={...source.project.components[1].pcb,rotation,side:"bottom"};
+    source.project.routes=[{id:"T1",net:"SIGNAL",from:pin("J1","1"),to:pin(ref,"1"),layer:inner,width:.25,
+      waypoints:[{x:0,y:3,via:{diameter:.7,drill:.3,toLayer:"bottom"}}]}];
+    const before=JSON.stringify(source);
+    const opened=openCommonMixedSideFourLayerReviewDocument(realCatalog,source,{includeRouteIdentity:true});
+    assert.deepEqual(opened.document,source);
+    assert.equal(opened.report.expectedDrills.length,2);
+    assert.equal(opened.report.expectedVias.length,1);
+    assert.equal(opened.report.preview.ratlines.length,0);
+    assert.deepEqual(opened.report.preview.segments.map(s=>s.layer),[inner,"bottom"]);
+    assert.equal(opened.report.preview.pads.find(p=>p.ref===ref&&p.pin==="1").layer,"bottom");
+    assert.match(opened.report.board,/\(layers "B.Cu" "B.Paste" "B.Mask"\)/);
+    assert.equal(opened.report.orderReady,false);
+    assert.equal(opened.report.independentDrcExecuted,false);
+    assert.throws(()=>openCommonFourLayerReviewDocument(realCatalog,source));
+    assert.throws(()=>openCommonSideAwareReviewDocument(realCatalog,source));
+    for(const mutate of [
+      d=>d.project.components[0].pcb.side="bottom",
+      d=>d.project.components[1].pcb.side="unknown",
+      d=>d.project.components[1].pcb.extra=true,
+      d=>d.project.components[1].pcb.x=100,
+      d=>d.project.routes[0].waypoints=[],
+      d=>d.project.routes[0].waypoints[0].via.toLayer="top",
+      d=>d.evidence=[],
+      d=>d.project.zones=[{}],
+      d=>d.project.routes.push({...d.project.routes[0],id:"T2"})
+    ]){
+      const bad=clone(source);mutate(bad);const raw=JSON.stringify(bad);
+      assert.throws(()=>openCommonMixedSideFourLayerReviewDocument(realCatalog,bad));
+      assert.equal(JSON.stringify(bad),raw);
+    }
+    assert.equal(JSON.stringify(source),before);
+  }
+});

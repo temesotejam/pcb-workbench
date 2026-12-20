@@ -146,12 +146,22 @@ export function buildOrdinaryRoundThtReview(project,catalog,footprints,evidence=
 
 // Schema 3 preserves ordinary schematic, placement and mixed planar routes
 // in one document. Legacy workspace and native validators reject this schema.
-function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false,includeSingleMountBoard=false,allowLocal=false,fourLayer=false,includeRouteIdentity=false){
+function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false,includeSingleMountBoard=false,allowLocal=false,fourLayer=false,includeRouteIdentity=false,mixedSides=false){
   if(project?.schemaVersion!==(fourLayer?4:3)||!Array.isArray(project.routes))
     fail("explicit schema 3 mixed review project required");
   const logical={...project,schemaVersion:1,routes:[]};
   if(fourLayer){logical.board={width:project.board.width,height:project.board.height};delete logical.zones;}
+  if(mixedSides){
+    logical.components=copy(project.components);
+    for(const c of logical.components)delete c.pcb.side;
+  }
   const doc=copyOrdinaryRoundThtReviewInternal(logical,catalog,footprints,evidence,editingOnly,allowLocal);
+  if(mixedSides){
+    for(const c of doc.components){
+      const source=project.components.find(p=>p.ref===c.ref);
+      c.pcb=copy(source.pcb);
+    }
+  }
   if(fourLayer){doc.version=2;doc.board=copy(project.board);}
   const pairs=new Set();
   for(const r of project.routes){
@@ -164,7 +174,7 @@ function persistentMixedProjection(project,catalog,footprints,evidence,editingOn
     pairs.add(pair);
   }
   doc.routes=copy(project.routes);
-  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true,editingOnly,includeSingleMountBoard,allowFourLayer:fourLayer,includeRouteIdentity});
+  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true,editingOnly,includeSingleMountBoard,allowFourLayer:fourLayer,includeRouteIdentity,allowMixedSides:mixedSides});
   return {doc,report};
 }
 
@@ -472,7 +482,14 @@ export function mixedRouteForest(project){
 // Explicit schema-4 common document. The same frozen evidence, schematic,
 // per-instance pads and exact route checks remain authoritative. Existing
 // two-layer editing/manufacturing paths intentionally reject this schema.
-export function openCommonFourLayerReviewDocument(base,document,{localImporter=null,includeRouteIdentity=false}={}){
+export function openCommonFourLayerReviewDocument(base,document,options={}){
+  return openCommonFourLayerInternal(base,document,options,false);
+}
+// Explicit mixed mounting copy, not admitted by existing manufacturing callers.
+export function openCommonMixedSideFourLayerReviewDocument(base,document,options={}){
+  return openCommonFourLayerInternal(base,document,options,true);
+}
+function openCommonFourLayerInternal(base,document,{localImporter=null,includeRouteIdentity=false}={},mixedSides){
   if(!exact(document,"evidence,format,project,version")||
      document.format!=="pcbwb-persistent-mixed-review"||document.version!==1||
      document.project?.schemaVersion!==4||
@@ -487,6 +504,15 @@ export function openCommonFourLayerReviewDocument(base,document,{localImporter=n
   const bare=copy(candidate);
   bare.project.schemaVersion=3;bare.project.board={width:p.board.width,height:p.board.height};
   bare.project.routes=[];delete bare.project.zones;
+  if(mixedSides){
+    if(p.zones!==undefined&&(!Array.isArray(p.zones)||p.zones.length))fail("mixed side-aware review does not admit zones");
+    if(!Array.isArray(bare.project.components))fail("invalid components");
+    for(const c of bare.project.components){
+      if(!exact(c,"lcsc,pcb,ref,schematic")||!(exact(c.pcb,"rotation,x,y")||
+        (exact(c.pcb,"rotation,side,x,y")&&["top","bottom"].includes(c.pcb.side))))fail("invalid mixed placement fields");
+      delete c.pcb.side;
+    }
+  }
   const admitted=openPersistentMixedReviewDocument(base,bare,{localImporter});
   const logical={...admitted.document.project,schemaVersion:1,routes:[]};
   const allowLocal=typeof localImporter==="function";
@@ -497,7 +523,9 @@ export function openCommonFourLayerReviewDocument(base,document,{localImporter=n
     validateProject({...logical,schemaVersion:2,board:p.board,zones:p.zones},active.catalog,true);
   }
   const footprints=workspaceEditingFootprints(null,active.evidence);
-  const {report}=persistentMixedProjection(p,active.catalog,footprints,active.evidence,true,true,allowLocal,true,includeRouteIdentity);
+  const {report}=persistentMixedProjection(p,active.catalog,footprints,active.evidence,true,true,allowLocal,true,includeRouteIdentity,mixedSides);
+  if(mixedSides&&(!report.expectedDrills.length||!report.preview.pads.some(pad=>pad.drill===undefined)))
+    fail("explicit mixed THT and SMD components required");
   // No caller can mistake the stripped board for a filled zoned output.
   if(p.zones?.length)report.board=null;
   return {document:candidate,report};
