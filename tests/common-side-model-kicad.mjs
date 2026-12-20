@@ -39,6 +39,29 @@ try{
       document=editCommonSideAwareReviewDocument(base,document,{type:"add-route",from:pin("R1",p),to:pin(ref,p),layer:"top",width:.25,
         waypoints:[{x,y:0,via:{diameter:.7,drill:.3,toLayer:"bottom"}}]}).document;
     }
+    // Schematic-only drawing/placement on both routed faces must preserve the exact PCB.
+    const drawing=editCommonSideAwareReviewDocument(base,document,{type:"connect-pins",from:pin("R1","1"),to:pin(ref,"1"),waypoints:[{x:-5,y:0}]},{includeCatalog:true});
+    assert.ok(drawing.catalog.parts.some(p=>p.lcsc===code));
+    assert.equal(drawing.document.project.nets[0].schematicWires.length,1);
+    assert.deepEqual(drawing.document.project.routes,document.project.routes);
+    assert.equal(drawing.report.board,openCommonSideAwareReviewDocument(base,document).report.board);
+    const moved=editCommonSideAwareReviewDocument(base,drawing.document,{type:"place",view:"schematic",ref,x:12,y:7,rotation:90});
+    assert.deepEqual(moved.document.project.components.find(c=>c.ref===ref).schematic,{x:12,y:7,rotation:90});
+    assert.deepEqual(moved.document.project.components.find(c=>c.ref===ref).pcb,document.project.components.find(c=>c.ref===ref).pcb);
+    assert.equal(moved.report.board,drawing.report.board);
+    const labelled=editCommonSideAwareReviewDocument(base,moved.document,{type:"set-schematic-label",...pin(ref,"1"),name:"SIGNAL"});
+    assert.deepEqual(labelled.document.project.nets[0].schematicLabels,[pin(ref,"1")]);
+    const wire=labelled.document.project.nets[0].schematicWires[0].id;
+    const revised=editCommonSideAwareReviewDocument(base,labelled.document,{type:"update-schematic-wire",id:wire,waypoints:[{x:-7,y:1}]});
+    assert.deepEqual(revised.document.project.nets[0].schematicWires[0].waypoints,[{x:-7,y:1}]);
+    assert.equal(revised.report.board,drawing.report.board);
+    const erased=editCommonSideAwareReviewDocument(base,revised.document,{type:"remove-schematic-wire",id:wire});
+    assert.equal(erased.document.project.nets[0].schematicWires,undefined);
+    assert.deepEqual(erased.document.project.nets[0].pins,document.project.nets[0].pins);
+    assert.throws(()=>editCommonSideAwareReviewDocument(base,revised.document,{type:"split-schematic-wire",id:wire,newName:"OTHER"}),/Remove PCB routes/);
+    assert.throws(()=>editCommonSideAwareReviewDocument(base,revised.document,{type:"place",view:"schematic",ref,x:12,y:7,rotation:90,side:"bottom"}));
+    assert.throws(()=>editCommonSideAwareReviewDocument(base,revised.document,{type:"set-schematic-label",...pin(ref,"1"),name:"RETURN"}),/different net/);
+    assert.equal(revised.report.orderReady,false);
     // A new disconnected object joins the shared schematic/PCB model on either
     // face using the already frozen evidence, without touching existing copper.
     for(const side of ["top","bottom"]){
