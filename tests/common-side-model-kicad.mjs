@@ -527,6 +527,39 @@ print(json.dumps(audit_detached_net_assignments(r["board"],r["model"],r["preview
      assert.equal(readFileSync(join(output,file)).length,info.bytes);
      assert.equal(sha(join(output,file)),info.sha256);
    }
+   // Explicit CLI parts review must audit the exact same board, not a second projection.
+   const partsOutput=join(root,label+"-parts");
+   const partsManifest=JSON.parse(run(partsOutput,"--common-frozen","--parts-review"));
+   assert.equal(partsManifest.orderReady,false);
+   assert.equal(partsManifest.manufacturingQualified,false);
+   assert.deepEqual(partsManifest.netAudit,manifest.netAudit);
+   assert.equal(partsManifest.files["reference.kicad_pcb"].sha256,manifest.files["reference.kicad_pcb"].sha256);
+   assert.equal(partsManifest.files["design.json"].sha256,manifest.files["design.json"].sha256);
+   assert.equal(Object.keys(partsManifest.files).length,Object.keys(manifest.files).length+3);
+   const anchor=read(join(partsOutput,"REVIEW_ONLY-anchor-audit.json"));
+   assert.equal(anchor.boardSha256,sha(join(partsOutput,"reference.kicad_pcb")));
+   assert.equal(anchor.revisionSha256,sha(join(partsOutput,"design.json")));
+   assert.equal(anchor.reviewPartsSha256,sha(join(partsOutput,"REVIEW_ONLY-parts.csv")));
+   assert.equal(anchor.placementSha256,sha(join(partsOutput,"REVIEW_ONLY-placement.csv")));
+   assert.equal(anchor.reviewPartsCount,source.project.components.length);
+   assert.equal(anchor.anchorParity,true);assert.equal(anchor.modelAngleParity,true);
+   for(const k of ["centroidVerified","rotationVerified","assemblyVerified","orderReady"])assert.equal(anchor[k],false);
+   for(const c of source.project.components){
+     const p=anchor.placements.find(p=>p.ref===c.ref);
+     assert.ok(p);
+     assert.equal(p.side,c.pcb.side==="bottom"?"Bottom":"Top");
+     assert.equal(p.modelRotationDeg,c.pcb.rotation);
+     assert.equal(p.modelXmm,c.pcb.x);assert.equal(p.modelYmm,c.pcb.y);
+   }
+   for(const [file,info] of Object.entries(partsManifest.files)){
+     assert.equal(readFileSync(join(partsOutput,file)).length,info.bytes);
+     assert.equal(sha(join(partsOutput,file)),info.sha256);
+   }
+   assert.equal(manifest.assemblyReview,undefined);
+   assert.throws(()=>run(partsOutput,"--common-frozen","--parts-review"));
+   assert.throws(()=>run(rejected,"--parts-review"));
+   assert.equal(existsSync(rejected),false);
+   console.log("Frozen common "+label+" mixed four-layer parts and anchor review passed");
    // Exercise the real hosted service runner on both edited mixed coupons.
    const hosted=execFileSync("python3",["-c",`import sys
 from scripts.manufacturing_server import common_mixed_four_plots
