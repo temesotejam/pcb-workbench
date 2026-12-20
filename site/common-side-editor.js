@@ -164,7 +164,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
         transform:"rotate("+(-a.rotation)+" "+a.x+" "+(-a.y)+")",...attrs},label);
       if(plated)add("circle",{cx:a.x,cy:-a.y,r:a.drill/2,fill:"#16332e","pointer-events":"none","data-side-plated-hole":a.ref+":"+a.pin});
     }
-    for(const v of p.vias){add("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#d3a552","data-side-via":v.routeId},v.net);
+    for(const v of p.vias){add("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#d3a552","data-side-via":v.routeId??v.net},v.net);
       add("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#16332e"});}
   }
   function accept(next,replace=false){
@@ -203,8 +203,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("schematic").style.pointerEvents=next.mixed?"none":"";
     $("add-part").disabled=Boolean(next.mixed)||!partChoices.length;
     $("remove-part").disabled=Boolean(next.mixed)||!next.document.project.components.length;
-    $("sketch").disabled=Boolean(next.mixed);
-    if(next.mixed){$("sketch").checked=false;$("sketch").onchange();}
+    $("sketch").disabled=$("drag").disabled=Boolean(next.mixed);
+    if(next.mixed){$("sketch").checked=$("drag").checked=false;$("sketch").onchange();}
     placement();routeSelection();draw();renderSchematic(next.document.project,next.catalog);clearAssembly();
     plotStatus(next.mixed?"混在基板の製造ZIPはCLIで独立検証してください":"製造参考ZIP未取得");
     status((next.mixed?"混在物理編集: ":"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可");
@@ -259,7 +259,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     canvas.style.cursor=$("drag").checked?"grab":"";
   };
   canvas.addEventListener("pointerdown",e=>{
-    if(!$("drag").checked||!current||drag||!e.isPrimary||e.button!==0)return;
+    if(!$("drag").checked||!current||current.mixed||drag||!e.isPrimary||e.button!==0)return;
     const ref=e.target.closest("[data-side-ref]")?.getAttribute("data-side-ref");
     const c=current.document.project.components.find(c=>c.ref===ref);
     if(!c)return;
@@ -360,7 +360,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   });
   canvas.addEventListener("pointerleave",()=>{if(sketch){sketchCursor=null;drawSketch();}});
   canvas.addEventListener("click",e=>{
-    if(!$("sketch").checked||!current||e.button!==0)return;
+    if(!$("sketch").checked||!current||current.mixed||e.button!==0)return;
     e.preventDefault();
     try{
       const target=e.target.closest("[data-side-pad]");
@@ -535,7 +535,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     return t;
   }
   async function requestAssembly(submit,combined=false){
-    if(plotBusy||assemblyBusy)return;
+    if(plotBusy||assemblyBusy||current?.mixed)return;
     const before=current,token=epoch,baseSnapshot=catalog(),previous=assembly;
     const valid=()=>token===epoch&&current===before&&catalog()===baseSnapshot;
     assemblyBusy=true;plotButtons();
