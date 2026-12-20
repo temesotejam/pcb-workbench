@@ -59,6 +59,8 @@ try{
     assert.throws(()=>editCommonSideAwareReviewDocument(base,wideRoute,{...settings,width:34.3}));
     assert.equal(JSON.stringify(document),beforeResize);
     assert.deepEqual(editCommonSideAwareReviewDocument(base,resized.document,{type:"board-settings",name:document.project.name,width:40,height:30}).document,document);
+    // Use the resized board for the existing complete independent manufacturing flow below.
+    document=resized.document;
     // Schematic-only drawing/placement on both routed faces must preserve the exact PCB.
     const drawing=editCommonSideAwareReviewDocument(base,document,{type:"connect-pins",from:pin("R1","1"),to:pin(ref,"1"),waypoints:[{x:-5,y:0}]},{includeCatalog:true});
     assert.ok(drawing.catalog.parts.some(p=>p.lcsc===code));
