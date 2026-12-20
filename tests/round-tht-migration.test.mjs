@@ -1151,6 +1151,24 @@ test("explicit frozen mixed four-layer side-aware admission preserves evidence a
     assert.throws(()=>edit(connected.document,{type:"remove-component",ref:newRef}));
     assert.throws(()=>edit(connected.document,{type:"disconnect-schematic-pin",...pin("J1","1")}));
     assert.throws(()=>edit(connected.document,{type:"remove-net",name:"SIGNAL"}));
+    // Graphical schematic edits must never change the plated or SMD copper.
+    const movedSymbol=edit(added.document,{type:"place",view:"schematic",ref:newRef,x:12,y:6,rotation:90});
+    assert.deepEqual(movedSymbol.document.project.components.at(-1).schematic,{x:12,y:6,rotation:90});
+    const drawn=edit(movedSymbol.document,{type:"connect-pins",from:pin(newRef,"1"),to:pin("J1","1"),waypoints:[{x:4,y:6}]});
+    const wire=drawn.document.project.nets.find(n=>n.name==="SIGNAL").schematicWires[0];
+    assert.deepEqual(wire.waypoints,[{x:4,y:6}]);
+    const adjusted=edit(drawn.document,{type:"update-schematic-wire",id:wire.id,waypoints:[{x:5,y:7}]});
+    const labelled=edit(adjusted.document,{type:"set-schematic-label",...pin(newRef,"1"),name:"SIGNAL"});
+    assert.deepEqual(labelled.document.project.nets.find(n=>n.name==="SIGNAL").schematicLabels,[pin(newRef,"1")]);
+    const unlabelled=edit(labelled.document,{type:"remove-schematic-label",...pin(newRef,"1")});
+    const erased=edit(unlabelled.document,{type:"remove-schematic-wire",id:wire.id});
+    assert.equal(erased.report.preview.ratlines.length,1);
+    assert.deepEqual(erased.document.project.routes,added.document.project.routes);
+    assert.deepEqual(erased.document.project.components.map(c=>c.pcb),added.document.project.components.map(c=>c.pcb));
+    assert.deepEqual(erased.document.evidence,evidence);
+    assert.throws(()=>edit(drawn.document,{type:"disconnect-schematic-pin",...pin("J1","1")}));
+    assert.throws(()=>edit(drawn.document,{type:"split-schematic-wire",id:wire.id,newName:"OTHER"}));
+    assert.throws(()=>edit(drawn.document,{type:"update-schematic-wire",id:wire.id,waypoints:[{x:5,y:7,via:{}}]}));
     const fresh=edit(connected.document,{type:"connect-pins",from:pin(newRef,"2"),to:pin(ref,"2")});
     const other=fresh.document.project.nets.find(n=>n.name!=="SIGNAL").name;
     assert.throws(()=>edit(fresh.document,{type:"connect-pins",from:pin(newRef,"2"),to:pin("J1","1")}));

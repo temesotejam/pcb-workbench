@@ -13,7 +13,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   panel.id="common-side-panel";
   panel.innerHTML=`<summary>共通4層・両面配置と配線（参考）</summary>
   <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。ゾーン・シルク非対応。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
-  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の物理編集モードにする</label><p>混在モードでは基板寸法・未接続SMD追加/削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図描画とマウス配線は未対応。製造ZIPはCLIで別途検証してください。</p>
+  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・未接続SMD追加/削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時の回路図分岐・電気的な線分分割・PCBマウス配線は未対応。製造ZIPはCLIで別途検証してください。</p>
   <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
   <p role="status" id="common-side-status">未読込</p>
@@ -199,13 +199,12 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("place").disabled=!next.document.project.components.length;
     $("add").disabled=pins.length<2;$("board").disabled=!next.report.board;
     $("start-layer").disabled=!next.mixed;
-    $("schematic-group").disabled=Boolean(next.mixed);$("net-group").disabled=false;
-    $("schematic").style.pointerEvents=next.mixed?"none":"";
+    $("schematic-group").disabled=false;$("net-group").disabled=false;
     $("sketch").disabled=$("drag").disabled=Boolean(next.mixed);
     if(next.mixed){$("sketch").checked=$("drag").checked=false;$("sketch").onchange();}
     placement();routeSelection();draw();renderSchematic(next.document.project,next.catalog);clearAssembly();
     plotStatus(next.mixed?"混在基板の製造ZIPはCLIで独立検証してください":"製造参考ZIP未取得");
-    status((next.mixed?"混在物理編集: ":"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可");
+    status((next.mixed?"混在編集: ":"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可");
   }
   function load(doc){
     const mixed=$("mixed-load").checked;
