@@ -185,6 +185,22 @@ console.log("Detached round THT board geometry regressions passed");
      const wrongEnd=JSON.parse(snapshot);wrongEnd.routes[0].layer=inner;
      assert.throws(()=>buildRoundThtReviewBoard(wrongEnd,options));
      
+     // The same explicit opt-in is available to external CLI/AI callers.
+     const cliDir=mkdtempSync(join(tmpdir(),"pcbwb-mixed-cli-"));
+     try{
+       const script=fileURLToPath(new URL("../scripts/round-tht-review-board.mjs",import.meta.url));
+       const file=join(cliDir,"input.json");
+       writeFileSync(file,snapshot);
+       const run=(...flags)=>execFileSync(process.execPath,[script,file,...flags],{encoding:"utf8",timeout:15000,stdio:["ignore","pipe","pipe"]});
+       assert.deepEqual(JSON.parse(run("--four-layer-mixed-sides")),report);
+       assert.throws(()=>run());
+       assert.throws(()=>run("--four-layer-mixed-sides","--four-layer-mixed-sides"));
+       assert.throws(()=>run("--unknown"));
+       writeFileSync(file,JSON.stringify(doc));
+       assert.equal(JSON.parse(run()).board,buildRoundThtReviewBoard(doc).board);
+       assert.throws(()=>run("--four-layer-mixed-sides"));
+     }finally{rmSync(cliDir,{recursive:true,force:true});}
+
      if(!process.argv.includes("--geometry-only")){
        const dir=mkdtempSync(join(tmpdir(),"pcbwb-mixed-sides-"));
        try{
