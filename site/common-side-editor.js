@@ -13,7 +13,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   panel.id="common-side-panel";
   panel.innerHTML=`<summary>共通4層・両面配置と配線（参考）</summary>
   <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。ゾーン・シルク非対応。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
-  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・未接続SMD追加/削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時の回路図分岐・電気的な線分分割・PCBマウス配線は未対応。製造ZIPはCLIで別途検証してください。</p>
+  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・未接続SMD追加/削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・電気的な線分分割・PCBドラッグ移動は未対応。製造ZIPはCLIで別途検証してください。</p>
   <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
   <p role="status" id="common-side-status">未読込</p>
@@ -60,6 +60,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <label><input type="checkbox" id="common-side-drag"> ランドをドラッグして部品移動（0.25 mmグリッド）</label>
   <p>ドラッグ中は仮表示。離した時に既存の配置検証を実行します。Escで取消。配線済み部品は移動できません。</p>
   <label><input type="checkbox" id="common-side-sketch"> ランドをクリックして新規配線（0.25 mmグリッド）</label>
+  <p>混在基板のTHT始点は、マウス配線を有効にしてから下の開始層を指定してください。SMD始点は実装面に固定、THT終点は全銅箔層に接続可能です。</p>
   <label><input type="checkbox" id="common-side-sketch-via"> 次の中継点を貫通ビアにする</label>
   <label>ビア接続先<select id="common-side-sketch-layer"><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
   <label>ビア外径 mm<input type="number" step="any" id="common-side-sketch-diameter" value="0.7"></label>
@@ -200,8 +201,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("add").disabled=pins.length<2;$("board").disabled=!next.report.board;
     $("start-layer").disabled=!next.mixed;
     $("schematic-group").disabled=false;$("net-group").disabled=false;
-    $("sketch").disabled=$("drag").disabled=Boolean(next.mixed);
-    if(next.mixed){$("sketch").checked=$("drag").checked=false;$("sketch").onchange();}
+    $("sketch").disabled=false;$("drag").disabled=Boolean(next.mixed);
+    if(next.mixed&&$("drag").checked){$("drag").checked=false;$("drag").onchange();}
     placement();routeSelection();draw();renderSchematic(next.document.project,next.catalog);clearAssembly();
     plotStatus(next.mixed?"混在基板の製造ZIPはCLIで独立検証してください":"製造参考ZIP未取得");
     status((next.mixed?"混在編集: ":"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可");
@@ -357,7 +358,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   });
   canvas.addEventListener("pointerleave",()=>{if(sketch){sketchCursor=null;drawSketch();}});
   canvas.addEventListener("click",e=>{
-    if(!$("sketch").checked||!current||current.mixed||e.button!==0)return;
+    if(!$("sketch").checked||!current||e.button!==0)return;
     e.preventDefault();
     try{
       const target=e.target.closest("[data-side-pad]");
@@ -370,13 +371,16 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
         if(!sketch){
           const width=$("width").valueAsNumber;
           if(!Number.isFinite(width)||width<.05||width>5||Number(width.toFixed(6))!==width)throw Error("配線幅が不正です");
-          sketch={from:pin,net:net.name,start:{x:p.x,y:p.y},startLayer:p.layer,width,fourLayer:true,waypoints:[]};
+          const startLayer=p.drill!==undefined?$("start-layer").value:p.layer;
+          if(!layers.includes(startLayer))throw Error("開始銅箔層が不正です");
+          sketch={from:pin,net:net.name,start:{x:p.x,y:p.y},startLayer,width,fourLayer:true,waypoints:[]};
+          $("start-layer").value=startLayer;
           $("from").value=pinValue(pin);canvas.focus({preventScroll:true});
         }else{
           if($("sketch-via").checked)throw Error("ビア位置はランド以外の基板上を選択してください");
           if(net.name!==sketch.net)throw Error("異なるネットへの配線はできません");
           if(pin.ref===sketch.from.ref&&pin.pin===sketch.from.pin)throw Error("別の終点ランドを選択してください");
-          if(p.layer!==activeLayer())throw Error("終点の面へビアで切り替えてください");
+          if(p.drill===undefined&&p.layer!==activeLayer())throw Error("終点の面へビアで切り替えてください");
           const change={type:"add-route",from:sketch.from,to:pin,layer:sketch.startLayer,width:sketch.width,waypoints:sketch.waypoints};
           // The same atomic model admission used by numeric edits validates all geometry.
           edit(change);sketchStatus("配線を確定しました（独立DRC未実行）");return;
@@ -397,7 +401,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("route").onchange=()=>{cancelSketch();if($("route").value){$("sketch").checked=false;$("sketch").onchange();}routeSelection();};
   $("view").onchange=()=>{cancelDrag();cancelSketch();draw()};
   $("from").addEventListener("change",()=>{if($("from").value)$("start-layer").value=padLayer(selectedPin("from"));});
-  for(const id of ["from","to","width","waypoints"])$(id).addEventListener("change",cancelSketch);
+  for(const id of ["from","to","width","waypoints","start-layer"])$(id).addEventListener("change",cancelSketch);
   $("board-settings").onclick=()=>guard(()=>edit({type:"board-settings",name:$("project-name").value,
     width:$("board-width").valueAsNumber,height:$("board-height").valueAsNumber}));
   $("add-part").onclick=()=>guard(()=>edit({type:"add-component",lcsc:$("new-part").value,

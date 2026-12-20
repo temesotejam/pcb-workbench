@@ -12,6 +12,7 @@ import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} fro
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
 import {openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument} from "../site/round-tht-migration.js";
 import {prepareCommonMixedReview} from "../scripts/detached-mixed-four-layer-review.mjs";
+import {appendRouteWaypoint,routeDraftCopper} from "../site/route-geometry.js";
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const sha=p=>createHash("sha256").update(readFileSync(p)).digest("hex");
 const base=read("library/catalog.json"),root=mkdtempSync(join(tmpdir(),"pcbwb-common-side-"));
@@ -455,6 +456,18 @@ try{
    source=editCommonMixedSideFourLayerReviewDocument(base,source,{type:"connect-pins",from:pin("J1","1"),to:pin(ref,"1"),waypoints:[{x:0,y:6}]}).document;
    assert.equal(source.project.nets[0].schematicWires.length,1);
    assert.equal(JSON.stringify(source.project.routes),copper);
+   // Exercise the actual graphical waypoint helper and the same atomic route
+   // commit used by the browser, then manufacture the resulting snapshot.
+   const removedRoute=editCommonMixedSideFourLayerReviewDocument(base,source,{type:"remove-route",id:"T1"});
+   const start=removedRoute.report.preview.pads.find(p=>p.ref==="J1"&&p.pin==="1");
+   const y=rotation===0?-1.25:1.25;
+   const draft=appendRouteWaypoint({...removedRoute.document.project,schemaVersion:2},
+     {from:pin("J1","1"),net:"INPUT",start:{x:start.x,y:start.y},startLayer:inner,width:.3,fourLayer:true,waypoints:[]},
+     {x:0,y:-y},{diameter:.7,drill:.3,toLayer:"bottom"});
+   assert.equal(routeDraftCopper(draft).layer,"bottom");
+   source=editCommonMixedSideFourLayerReviewDocument(base,removedRoute.document,{type:"add-route",from:draft.from,
+     to:pin(ref,"1"),layer:draft.startLayer,width:draft.width,waypoints:draft.waypoints}).document;
+   assert.deepEqual(source.project.routes[0].waypoints,[{x:0,y,via:{diameter:.7,drill:.3,toLayer:"bottom"}}]);
    const snapshot=JSON.stringify(source);
    const admitted=openCommonMixedSideFourLayerReviewDocument(base,source).report;
    assert.deepEqual(prepareCommonMixedReview(base,source),admitted);

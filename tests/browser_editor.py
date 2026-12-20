@@ -5987,7 +5987,8 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("preview").locator('[data-side-pad][data-layer="bottom"]')).to_have_count(2)
                 expect(cs("plots")).to_be_disabled()
                 expect(cs("assembly-template")).to_be_disabled()
-                expect(cs("sketch")).to_be_disabled()
+                expect(cs("sketch")).to_be_enabled()
+                expect(cs("drag")).to_be_disabled()
                 cs("view").select_option(inner)
                 expect(cs("preview").locator('[data-side-plated-hole]')).to_have_count(2)
                 expect(cs("preview").locator('[data-side-pad][data-layer="bottom"]')).to_have_count(0)
@@ -6013,6 +6014,51 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 cs("waypoints").fill(json.dumps(mixed["project"]["routes"][0]["waypoints"]))
                 cs("add").click()
                 expect(cs("preview").locator("[data-side-via]")).to_have_count(1)
+                # Graphical route in both directions, including explicit plated start
+                # and a plated finish on an inner copper layer.
+                cs("route").select_option("T1")
+                cs("remove").click()
+                cs("sketch").check()
+                cs("start-layer").select_option(inner)
+                click_pad(ref,"1")
+                expect(cs("sketch-status")).to_contain_text("/ bottom /")
+                cs("sketch-via").check()
+                cs("sketch-layer").select_option(inner)
+                click_xy(0,-1.25)
+                click_pad("J1","1")
+                expect(cs("sketch-status")).to_contain_text("配線を確定")
+                with common_side_page.expect_download() as output:
+                    cs("save").click()
+                reverse = json.loads(Path(output.value.path()).read_text())
+                assert reverse["project"]["routes"][0]["layer"] == "bottom"
+                assert reverse["project"]["routes"][0]["waypoints"][0]["via"]["toLayer"] == inner
+                assert reverse["evidence"] == mixed["evidence"]
+                cs("route").select_option("T1")
+                cs("remove").click()
+                cs("sketch").check()
+                cs("start-layer").select_option(inner)
+                click_pad("J1","1")
+                expect(cs("sketch-status")).to_contain_text("/ "+inner+" /")
+                click_pad(ref,"1")
+                expect(cs("sketch-status")).to_contain_text("終点の面")
+                expect(cs("preview").locator("[data-side-segment]")).to_have_count(0)
+                expect(cs("preview").locator("[data-side-via]")).to_have_count(0)
+                cs("sketch-via").check()
+                cs("sketch-layer").select_option("bottom")
+                click_xy(0,-1.25)
+                click_pad(ref,"1")
+                expect(cs("sketch-status")).to_contain_text("配線を確定")
+                for layer in [inner,"bottom"]:
+                    expect(cs("preview").locator('[data-side-segment][data-layer="'+layer+'"]')).to_have_count(1)
+                expect(cs("preview").locator("[data-side-via]")).to_have_count(1)
+                with common_side_page.expect_download() as output:
+                    cs("save").click()
+                graphical = json.loads(Path(output.value.path()).read_text())
+                assert graphical["project"]["routes"][0]["layer"] == inner
+                assert graphical["project"]["routes"][0]["waypoints"] == [{"x":0,"y":-1.25,"via":{"diameter":.7,"drill":.3,"toLayer":"bottom"}}]
+                assert graphical["project"]["nets"] == mixed["project"]["nets"]
+                assert graphical["evidence"] == mixed["evidence"]
+                cs("sketch").uncheck()
                 cs("new-part").select_option(code)
                 cs("new-x").fill("12")
                 cs("new-y").fill("6")
