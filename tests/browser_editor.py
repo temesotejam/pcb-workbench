@@ -6059,6 +6059,29 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert graphical["project"]["nets"] == mixed["project"]["nets"]
                 assert graphical["evidence"] == mixed["evidence"]
                 cs("sketch").uncheck()
+                tht_code = "C158012" if code == "C17414" else "C144395"
+                tht_count = 2 if tht_code == "C158012" else 4
+                cs("new-part").select_option(tht_code)
+                cs("new-x").fill("-7")
+                cs("new-y").fill("-8")
+                cs("new-face").select_option("bottom")
+                cs("add-part").click()
+                expect(cs("status")).to_contain_text("変更拒否")
+                expect(cs("preview").locator('[data-side-ref="J2"]')).to_have_count(0)
+                cs("new-face").select_option("top")
+                cs("add-part").click()
+                expect(cs("preview").locator('[data-side-ref="J2"]')).to_have_count(tht_count)
+                expect(cs("preview").locator('[data-side-plated-hole^="J2:"]')).to_have_count(tht_count)
+                with common_side_page.expect_download() as output:
+                    cs("save").click()
+                plated = json.loads(Path(output.value.path()).read_text())
+                assert plated["project"]["components"][-1]["lcsc"] == tht_code
+                assert plated["project"]["routes"] == graphical["project"]["routes"]
+                assert plated["evidence"] == mixed["evidence"]
+                cs("ref").select_option("J2")
+                cs("remove-part").click()
+                expect(cs("preview").locator('[data-side-ref="J2"]')).to_have_count(0)
+                expect(cs("preview").locator("[data-side-via]")).to_have_count(1)
                 cs("new-part").select_option(code)
                 cs("new-x").fill("12")
                 cs("new-y").fill("6")
