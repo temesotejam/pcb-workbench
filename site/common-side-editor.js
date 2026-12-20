@@ -21,6 +21,13 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <label>新規面<select id="common-side-new-face"><option value="top">表面</option><option value="bottom">裏面</option></select></label>
   <button type="button" id="common-side-add-part">未接続部品を追加</button>
   <p>固定資料のあるSMDのみ。追加時の回路図座標は原点、角度は0°です。接続済み部品の削除は拒否します。</p>
+  <fieldset><legend>論理ネット編集（回路図・PCB共通）</legend>
+  <label>接続元ピン<select id="common-side-net-from"></select></label>
+  <label>接続先ピン<select id="common-side-net-to"></select></label>
+  <button type="button" id="common-side-net-connect">2ピンを接続</button>
+  <button type="button" id="common-side-net-disconnect">接続元ピンを切断</button>
+  <p>未接続ピンは既存ネットへの追加または新規ネット作成が可能です。異なる既存ネットの結合、配線付きピンの切断は拒否します。</p>
+  </fieldset>
   <label>部品<select id="common-side-ref"></select></label>
   <button type="button" id="common-side-remove-part">選択した未接続部品を削除</button>
   <label>X mm<input type="number" step="any" id="common-side-x"></label>
@@ -140,6 +147,12 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("remove-part").disabled=!next.document.project.components.length;
     const pins=next.report.preview.pads.map(p=>[pinValue(p),p.ref+":"+p.pin+" / "+p.layer]);
     fill("from",pins,from);fill("to",pins,to);
+    const membership=new Map(next.document.project.nets.flatMap(n=>n.pins.map(p=>[pinValue(p),n.name])));
+    const netPins=pins.map(([value,label])=>[value,label+" / "+(membership.get(value)??"未接続")]);
+    fill("net-from",netPins,$("net-from").value);
+    fill("net-to",netPins,$("net-to").value);
+    $("net-connect").disabled=netPins.length<2;
+    $("net-disconnect").disabled=!netPins.length;
     fill("route",[["","新規"],...next.document.project.routes.map(r=>[r.id,r.id+" / "+r.net])]);
     $("place").disabled=!next.document.project.components.length;
     $("add").disabled=pins.length<2;$("board").disabled=!next.report.board;
@@ -330,6 +343,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("add-part").onclick=()=>guard(()=>edit({type:"add-component",lcsc:$("new-part").value,
     x:$("new-x").valueAsNumber,y:$("new-y").valueAsNumber,rotation:0,side:$("new-face").value}));
   $("remove-part").onclick=()=>guard(()=>edit({type:"remove-component",ref:$("ref").value}));
+  $("net-connect").onclick=()=>guard(()=>edit({type:"connect-pins",from:selectedPin("net-from"),to:selectedPin("net-to")}));
+  $("net-disconnect").onclick=()=>guard(()=>edit({type:"disconnect-schematic-pin",...selectedPin("net-from")}));
   $("place").onclick=()=>guard(()=>edit({type:"place",view:"pcb",ref:$("ref").value,x:$("x").valueAsNumber,y:$("y").valueAsNumber,rotation:Number($("angle").value),side:$("face").value}));
   const geometry=from=>{
     if($("waypoints").value.length>64000)throw Error("中継点JSONが長すぎます");
