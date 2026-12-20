@@ -5666,6 +5666,29 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("assembly-template")).to_be_disabled()
                 expect(cs("assembly-submit")).to_be_disabled()
                 expect(cs("preview").locator('[data-side-pad][data-layer="top"]')).to_have_count(4)
+                # Atomic board settings: resize, reject out-of-board pads, restore.
+                cs("project-name").fill("Resized " + ref)
+                cs("board-width").fill("48")
+                cs("board-height").fill("36")
+                cs("board-settings").click()
+                expect(cs("preview")).to_have_attribute("viewBox", "-25 -19 50 38")
+                expect(cs("preview").locator('[data-side-pad]')).to_have_count(4)
+                cs("board-width").fill("4")
+                cs("board-settings").click()
+                expect(cs("status")).to_contain_text("変更拒否")
+                expect(cs("preview")).to_have_attribute("viewBox", "-25 -19 50 38")
+                with common_side_page.expect_download() as resized_download:
+                    cs("save").click()
+                resized_doc = json.loads(Path(resized_download.value.path()).read_text())
+                assert resized_doc["project"]["name"] == "Resized " + ref
+                assert resized_doc["project"]["board"] == {"width":48,"height":36,"copperLayerCount":4}
+                assert resized_doc["project"]["components"] == doc["project"]["components"]
+                assert resized_doc["evidence"] == doc["evidence"]
+                cs("project-name").fill(doc["project"]["name"])
+                cs("board-width").fill("40")
+                cs("board-height").fill("30")
+                cs("board-settings").click()
+                expect(cs("preview")).to_have_attribute("viewBox", "-21 -16 42 32")
                 # Rename, explicitly merge, and delete through real browser controls.
                 cs("net-name").select_option("SIGNAL")
                 cs("net-new-name").fill("INPUT")
