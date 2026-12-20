@@ -6006,6 +6006,48 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert mixed_methods == ["GET","POST"], mixed_methods
                 common_side_page.unroute("**/api/common-mixed-four-layer-plots", mixed_service)
 
+                # Hold the actual browser fetch pending until its AbortSignal fires.
+                # No server or ZIP is simulated as a successful result.
+                common_side_page.evaluate("""()=>{
+                  const original=window.fetch;
+                  window.mixedAbortEvents=[];
+                  window.restoreMixedFetch=()=>{window.fetch=original;};
+                  window.fetch=(url,opts)=>{
+                    if(!String(url).endsWith('/api/common-mixed-four-layer-plots'))
+                      return original(url,opts);
+                    const method=opts?.method??'GET';
+                    window.mixedAbortEvents.push(method);
+                    if(method==='GET')return Promise.resolve(new Response(JSON.stringify({
+                      service:'pcbwb-common-mixed-four-layer-plots-v1',orderReady:false,
+                      assemblyVerified:false,copperLayers:4,gerberLayers:9,localEvidenceOptIn:false
+                    }),{headers:{'Content-Type':'application/json'}}));
+                    return new Promise((resolve,reject)=>{
+                      const abort=()=>{window.mixedAbortEvents.push('aborted');reject(opts.signal.reason);};
+                      if(opts.signal.aborted)abort();
+                      else opts.signal.addEventListener('abort',abort,{once:true});
+                    });
+                  };
+                }""")
+                cs("plots").click()
+                common_side_page.wait_for_function("window.mixedAbortEvents.includes('POST')")
+                expect(cs("plots-cancel")).to_be_enabled()
+                expect(cs("plots")).to_be_disabled()
+                cs("plots-cancel").click()
+                expect(cs("plots-status")).to_contain_text("取得を中止")
+                expect(cs("plots")).to_be_enabled()
+                expect(cs("plots-cancel")).to_be_disabled()
+                assert common_side_page.evaluate("window.mixedAbortEvents") == ["GET","POST","aborted"]
+                common_side_page.evaluate("window.mixedAbortEvents=[]")
+                cs("plots").click()
+                common_side_page.wait_for_function("window.mixedAbortEvents.includes('POST')")
+                cs("route").select_option("T1")
+                cs("width").fill("0.3")
+                cs("update").click()
+                expect(cs("plots-status")).to_contain_text("設計変更により取得を無効化")
+                expect(cs("plots")).to_be_enabled()
+                assert common_side_page.evaluate("window.mixedAbortEvents") == ["GET","POST","aborted"]
+                common_side_page.evaluate("window.restoreMixedFetch()")
+
                 expect(cs("assembly-template")).to_be_disabled()
                 expect(cs("sketch")).to_be_enabled()
                 expect(cs("drag")).to_be_disabled()
