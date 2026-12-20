@@ -5986,6 +5986,9 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("preview").locator('[data-side-plated-hole]')).to_have_count(2)
                 expect(cs("preview").locator('[data-side-pad][data-layer="bottom"]')).to_have_count(2)
                 expect(cs("plots")).to_be_enabled()
+                with common_side_page.expect_download() as output:
+                    cs("save").click()
+                mixed_snapshot = json.loads(Path(output.value.path()).read_text())
                 mixed_methods = []
                 def mixed_service(route):
                     mixed_methods.append(route.request.method)
@@ -5995,7 +5998,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                             "gerberLayers":9,"localEvidenceOptIn":False})
                     else:
                         payload = route.request.post_data_json
-                        assert payload == {"document":mixed,"localEvidence":False}
+                        assert payload == {"document":mixed_snapshot,"localEvidence":False}
                         route.fulfill(status=400, body="test rejection")
                 common_side_page.route("**/api/common-mixed-four-layer-plots", mixed_service)
                 cs("plots").click()
