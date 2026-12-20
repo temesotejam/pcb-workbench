@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -538,6 +538,26 @@ sys.stdout.buffer.write(common_mixed_four_plots(sys.stdin.buffer.read()))
    assert.deepEqual(hostManifest.netAudit,manifest.netAudit);
    assert.equal(hostManifest.orderReady,false);
    assert.equal(hostManifest.manufacturingQualified,false);
+   const browserRequest=new TextEncoder().encode(JSON.stringify({document:source,localEvidence:false}));
+   const browserSummary=await hostedCommonMixedFourPlotSummary(new Uint8Array(hosted),browserRequest,base);
+   assert.equal(browserSummary.layers,9);
+   assert.equal(browserSummary.plotFiles,10);
+   assert.equal(browserSummary.platedComponentHoles,2+thtCount);
+   assert.equal(browserSummary.platedViaHoles,1);
+   assert.equal(browserSummary.orderReady,false);
+   const staleBrowser=structuredClone(source);staleBrowser.project.name+=" stale";
+   await assert.rejects(()=>hostedCommonMixedFourPlotSummary(new Uint8Array(hosted),
+     new TextEncoder().encode(JSON.stringify({document:staleBrowser,localEvidence:false})),base));
+   await assert.rejects(()=>hostedCommonMixedFourPlotSummary(new Uint8Array(hosted),browserRequest,{}));
+   await assert.rejects(()=>hostedCommonMixedFourPlotSummary(zipSync({...entries,"extra.txt":new Uint8Array([1])}),browserRequest,base));
+   const tamperedName=Object.keys(entries).find(n=>n.startsWith("plots/"));
+   const tampered=entries[tamperedName].slice();tampered[0]^=1;
+   await assert.rejects(()=>hostedCommonMixedFourPlotSummary(zipSync({...entries,[tamperedName]:tampered}),browserRequest,base));
+   const promoted=new TextEncoder().encode(JSON.stringify({...hostManifest,orderReady:true}));
+   await assert.rejects(()=>hostedCommonMixedFourPlotSummary(zipSync({...entries,"review-manifest.json":promoted}),browserRequest,base));
+   const badAudit=new TextEncoder().encode(JSON.stringify({...hostManifest,netAudit:{...hostManifest.netAudit,serializedNetAssignmentsVerified:false}}));
+   await assert.rejects(()=>hostedCommonMixedFourPlotSummary(zipSync({...entries,"review-manifest.json":badAudit}),browserRequest,base));
+
    for(const [name,record] of Object.entries(hostManifest.files)){
      assert.equal(entries[name].length,record.bytes);
      assert.equal(createHash("sha256").update(entries[name]).digest("hex"),record.sha256);

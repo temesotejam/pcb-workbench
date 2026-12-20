@@ -853,3 +853,67 @@ async function assemblySummary(bytes,source,providedFiles=null){
   }
   return {count:cs.length,orderReady:false};
 }
+
+
+// Mixed plated/SMD service uses the frozen common CLI archive, not the SMD
+// model archive. Check every entry before offering it to the user.
+export async function hostedCommonMixedFourPlotSummary(bytes,source,baseCatalog){
+  const reject=()=>{throw Error("混在4層参考ZIP内部照合に失敗しました")};
+  const max=32*1024*1024;
+  if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
+     !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
+  const fixed=["design.json","catalog.json","reference.kicad_pcb","reference.kicad_dru","drc.json"];
+  const manifestName="review-manifest.json",seen=new Map();let total=0;
+  const files=unzipSync(bytes,{filter:e=>{
+    if(seen.has(e.name)||(!fixed.includes(e.name)&&e.name!==manifestName&&
+       !/^plots\/reference[A-Za-z0-9_.-]*$/.test(e.name))||
+       !Number.isSafeInteger(e.originalSize)||e.originalSize<1||e.originalSize>max)reject();
+    seen.set(e.name,e.originalSize);total+=e.originalSize;
+    if(total>max||seen.size>16)reject();
+    return true;
+  }});
+  if(seen.size!==16||Object.keys(files).length!==16||
+     [...seen].some(([n,s])=>files[n]?.length!==s)||
+     [...fixed,manifestName].some(n=>!seen.has(n)))reject();
+  const record=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+  const keys=(v,k)=>record(v)&&Object.keys(v).length===k.length&&k.every(n=>Object.hasOwn(v,n));
+  const stable=v=>v===null||typeof v!=="object"?JSON.stringify(v):
+    Array.isArray(v)?"["+v.map(stable).join(",")+"]":
+    "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+stable(v[k])).join(",")+"}";
+  const decoder=new TextDecoder("utf-8",{fatal:true}),parse=n=>JSON.parse(decoder.decode(files[n]));
+  const submitted=JSON.parse(decoder.decode(source)),doc=submitted?.document;
+  if(!keys(submitted,["document","localEvidence"])||submitted.localEvidence!==false||
+     !record(doc)||!Array.isArray(doc.project?.nets)||!record(baseCatalog)||
+     stable(doc)!==stable(parse("design.json"))||stable(baseCatalog)!==stable(parse("catalog.json")))reject();
+  const m=parse(manifestName),names=[...seen.keys()].filter(n=>n!==manifestName);
+  if(m?.format!=="pcbwb-common-mixed-four-layer-fabrication-review"||m.version!==1||
+     m.status!=="review-only"||m.orderReady!==false||m.manufacturingQualified!==false||
+     !keys(m.files,names))reject();
+  const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
+  for(const n of names){
+    if(m.files[n]?.bytes!==files[n].length||m.files[n]?.sha256!==await sha(files[n]))reject();
+  }
+  if(m.commonDocumentSha256!==m.files["design.json"].sha256||
+     m.catalogSha256!==m.files["catalog.json"].sha256)reject();
+  const report=parse("drc.json"),d=m.drc,g=m.gerber,dr=m.drill,net=m.netAudit;
+  if(d?.errors!==0||d.unconnected!==0||!Array.isArray(report?.violations)||
+     report.violations.some(v=>v?.severity!=="warning")||d.findings!==report.violations.length||
+     !Array.isArray(report.unconnected_items)||report.unconnected_items.length)reject();
+  const tht=dr?.platedComponentHoles,vias=dr?.platedViaHoles;
+  const count=n=>Number.isSafeInteger(n)&&n>=0;
+  if(!count(tht)||tht===0||!count(vias)||dr.holeClass!==(vias?"mixed":"component-only")||
+     dr.file!=="reference.drl"||dr.orderReady!==false||dr.platingQualified!==false||
+     g?.mountClass!=="mixed"||g.orderReady!==false||g.outlineGeometryVerified!==true||
+     !keys(g.layers,["F.Cu","In1.Cu","In2.Cu","B.Cu"])||!keys(g.maskGeometry,["F.Mask","B.Mask"])||
+     Object.values(g.layers).some(v=>v?.regions!==0)||
+     net?.serializedNetAssignmentsVerified!==true||net.gerberNetAttributesVerified!==false||
+     net.orderReady!==false||net.nets!==doc.project.nets.length||net.vias!==vias)reject();
+  const front=g.frontPasteGeometry,back=g.backPasteGeometry;
+  if([front,back].some(p=>!count(p?.padFlashes)||p.stencilQualified!==false||p.orderReady!==false)||
+     front.padFlashes+back.padFlashes<=0||net.pads!==tht+front.padFlashes+back.padFlashes)reject();
+  const audits=[dr,g.outlineIdentity,front,back,...Object.values(g.layers),...Object.values(g.maskGeometry)];
+  const plots=names.filter(n=>n.startsWith("plots/")),identities=audits.map(a=>"plots/"+a?.file);
+  if(plots.length!==10||new Set(identities).size!==10||
+     audits.some((a,i)=>!plots.includes(identities[i])||a.sha256!==m.files[identities[i]].sha256))reject();
+  return {layers:9,plotFiles:10,findings:d.findings,platedComponentHoles:tht,platedViaHoles:vias,orderReady:false};
+}

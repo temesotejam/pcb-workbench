@@ -5985,7 +5985,27 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("preview").locator('[data-side-pad][data-layer="all"]')).to_have_count(2)
                 expect(cs("preview").locator('[data-side-plated-hole]')).to_have_count(2)
                 expect(cs("preview").locator('[data-side-pad][data-layer="bottom"]')).to_have_count(2)
-                expect(cs("plots")).to_be_disabled()
+                expect(cs("plots")).to_be_enabled()
+                with common_side_page.expect_download() as output:
+                    cs("save").click()
+                mixed_snapshot = json.loads(Path(output.value.path()).read_text())
+                mixed_methods = []
+                def mixed_service(route):
+                    mixed_methods.append(route.request.method)
+                    if route.request.method == "GET":
+                        route.fulfill(json={"service":"pcbwb-common-mixed-four-layer-plots-v1",
+                            "orderReady":False,"assemblyVerified":False,"copperLayers":4,
+                            "gerberLayers":9,"localEvidenceOptIn":False})
+                    else:
+                        payload = route.request.post_data_json
+                        assert payload == {"document":mixed_snapshot,"localEvidence":False}
+                        route.fulfill(status=400, body="test rejection")
+                common_side_page.route("**/api/common-mixed-four-layer-plots", mixed_service)
+                cs("plots").click()
+                expect(cs("plots-status")).to_contain_text("取得不可")
+                assert mixed_methods == ["GET","POST"], mixed_methods
+                common_side_page.unroute("**/api/common-mixed-four-layer-plots", mixed_service)
+
                 expect(cs("assembly-template")).to_be_disabled()
                 expect(cs("sketch")).to_be_enabled()
                 expect(cs("drag")).to_be_disabled()
@@ -6117,7 +6137,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 cs("remove-part").click()
                 expect(cs("preview").locator('[data-side-ref="'+new_ref+'"]')).to_have_count(0)
                 expect(cs("preview").locator("[data-side-via]")).to_have_count(1)
-                expect(cs("plots")).to_be_disabled()
+                expect(cs("plots")).to_be_enabled()
                 # Load a complete drawn net with an exact waypoint, then branch
                 # from an unused plated pin via the shared keyboard interaction.
                 mixed["project"]["nets"][0]["schematicWires"] = [
@@ -6143,6 +6163,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert len(branched["project"]["nets"][0]["pins"]) == 3
                 assert branched["project"]["nets"][0]["schematicJunctions"][0]["y"] != 7
                 expect(cs("preview").locator("[data-side-ratline]")).to_have_count(1)
+                expect(cs("plots")).to_be_disabled()
                 assert common_side_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == original_storage
             common_side_context.close()
             assert not errors, errors
