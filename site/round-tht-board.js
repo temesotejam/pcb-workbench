@@ -17,8 +17,10 @@ export function mixedReviewWaypoint(p,allowVias=false,fourLayer=false){
   return allowVias===true&&exact(p,"via,x,y")&&exact(p.via,fourLayer?"diameter,drill,toLayer":"diameter,drill")&&
     (!fourLayer||["top","inner1","inner2","bottom"].includes(p.via.toLayer))&&mm(p.via.diameter)&&mm(p.via.drill);
 }
-export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false,includeSingleMountBoard=false,allowFourLayer=false,includeRouteIdentity=false}={}){
+export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false,includeSingleMountBoard=false,allowFourLayer=false,includeRouteIdentity=false,allowMixedSides=false}={}){
   const four=allowFourLayer===true&&doc?.version===2;
+  const sideAware=allowMixedSides===true;
+  if(sideAware&&!four)fail("explicit four-layer mixed side-aware review required");
   if(!exact(doc,"board,components,format,nets,routes,version")||
      doc.format!=="pcbwb-detached-round-tht-board"||(!four&&doc.version!==1)||
      !exact(doc.board,four?"copperLayerCount,height,width":"height,width")||(four&&doc.board.copperLayerCount!==4)||![doc.board.width,doc.board.height].every(v=>mm(v)&&v>=5)||
@@ -28,10 +30,11 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
   const parts=Object.create(null),thtIds=new Set(),refs=new Set(),expectedDrills=[];
   const components=doc.components.map(c=>{
     if(!exact(c,"pcb,ref,reference")||!name(c.ref)||refs.has(c.ref)||
-       !exact(c.pcb,"rotation,x,y")||!mm(c.pcb.x)||!mm(c.pcb.y)||![0,90,180,270].includes(c.pcb.rotation))
+       !(exact(c.pcb,"rotation,x,y")||(sideAware&&exact(c.pcb,"rotation,side,x,y")&&["top","bottom"].includes(c.pcb.side)))||!mm(c.pcb.x)||!mm(c.pcb.y)||![0,90,180,270].includes(c.pcb.rotation))
       fail("invalid or duplicate component placement");
     refs.add(c.ref);
     const plated=c.reference?.format==="pcbwb-round-tht-reference";
+    if(plated&&c.pcb.side==="bottom")fail("plated footprint requires top datum");
     const candidate=plated?createRoundThtCandidate(c.reference):createIndependentFootprintCandidate(c.reference);
     const pads=plated?candidate.pads.map(p=>({pin:p.pin,x:p.x,y:p.y,rotation:0,shape:"circle",radius:p.diameter/2,drill:p.drill})):candidate.pads;
     if(plated)thtIds.add(c.ref);
@@ -46,7 +49,7 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
     // Internal per-instance key, not an LCSC catalog identity.
     return {ref:c.ref,lcsc:c.ref,pcb:{...c.pcb}};
   });
-  if(!thtIds.size&&editingOnly!==true)fail("at least one explicit plated component required");
+  if(!thtIds.size&&(editingOnly!==true||sideAware))fail("at least one explicit plated component required");
   const owners=new Map(),netNames=new Set();
   const nets=doc.nets.map(n=>{
     if(!exact(n,"name,pins")||!name(n.name)||netNames.has(n.name)||
@@ -72,7 +75,7 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
     // An empty plated identity set is not an opt-in to plated endpoint geometry.
     // SMD-only routes use the ordinary two-layer path and must start on top.
     if(!thtIds.size&&r.layer!=="top")fail("SMD-only routing requires top start layer");
-    const path=routeCopper(project,{parts},r,thtIds.size?{platedRefs:thtIds,allowFourLayerPlated:four}:{});
+    const path=routeCopper(project,{parts},r,thtIds.size?{platedRefs:thtIds,allowFourLayerPlated:four,allowBottom:sideAware}:{});
     for(const v of path.vias){
       const k=JSON.stringify([v.x,v.y]);
       if(viaCenters.has(k))fail("duplicate via center");
@@ -82,7 +85,7 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
   });
   // The default editing projection still has no SMD-only exportable board.
   // Explicit opt-in is for independent common drill review, not fabrication admission.
-  const board=thtIds.size?serializeDetachedRoundThtBoard(project,parts,{paths},thtIds,{fourLayer:four}):
+  const board=thtIds.size?serializeDetachedRoundThtBoard(project,parts,{paths},thtIds,{fourLayer:four,sideAware}):
     includeSingleMountBoard===true&&components.length?serializeReferenceBoard(project,parts,{paths},undefined,four?4:2):null;
   const expectedVias=paths.flatMap(p=>p.vias.map(v=>({...v,net:p.net})));
   return {format:"pcbwb-detached-round-tht-review",version:1,scope:four?"four-layer-detached-review-only":"two-layer-detached-review-only",

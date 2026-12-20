@@ -65,14 +65,15 @@ export function serializeSideAwareReferenceBoard(project,parts){
 }
 
 // Detached review only; workspace/native serializers never opt in.
-export function serializeDetachedRoundThtBoard(project,parts,report,thtIds,{fourLayer=false}={}){
+export function serializeDetachedRoundThtBoard(project,parts,report,thtIds,{fourLayer=false,sideAware=false}={}){
   if(!(thtIds instanceof Set)||!thtIds.size||[...thtIds].some(id=>!project.components.some(c=>c.lcsc===id)))
     throw Error("Missing explicit plated pad identities");
   if(fourLayer===true&&(project.schemaVersion!==2||project.board.copperLayerCount!==4))
     throw Error("Explicit four-layer plated review stack required");
   if(fourLayer!==true&&(project.schemaVersion!==1||project.board.copperLayerCount!==undefined))
     throw Error("Explicit two-layer plated review stack required");
-  return serializeBoard(project,parts,report,undefined,fourLayer===true?4:2,false,undefined,thtIds);
+  if(sideAware===true&&fourLayer!==true)throw Error("Explicit four-layer mixed side-aware review required");
+  return serializeBoard(project,parts,report,undefined,fourLayer===true?4:2,sideAware===true,undefined,thtIds);
 }
 function serializeBoard(project,parts,report,settings,copperLayerCount,allowBottom,reviewLibraryIds,thtIds){
   if(reviewLibraryIds!==undefined&&(!(reviewLibraryIds instanceof Map)||[...reviewLibraryIds].some(([id,name])=>!/^C[1-9]\d{0,11}$/.test(id)||name!=="PCBWB_Review:PCBWB_REVIEW_"+id||!project.components.some(c=>c.lcsc===id))))

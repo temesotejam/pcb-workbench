@@ -6,7 +6,7 @@ import {placedPadGeometry,pcbPlacementSide} from "./footprint-preview.js";
 export function routeEndpointGeometry(project,footprints,pin,{allowBottom=false,platedRefs,allowFourLayerPlated=false}={}){
   const four=allowFourLayerPlated===true&&project.schemaVersion===2&&project.board.copperLayerCount===4;
   if(platedRefs!==undefined&&(!(platedRefs instanceof Set)||!platedRefs.size||
-     (!four&&(project.schemaVersion!==1||project.board.copperLayerCount!==undefined))||allowBottom))
+     (!four&&(project.schemaVersion!==1||project.board.copperLayerCount!==undefined))||(allowBottom&&!four)))
     throw Error("Explicit plated endpoints require two-layer review geometry or explicit four-layer opt-in");
   const c=project.components.find(c=>c.ref===pin.ref);
   const pad=footprints?.parts?.[c?.lcsc]?.pads?.find(p=>p.pin===pin.pin);

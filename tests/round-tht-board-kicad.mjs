@@ -151,6 +151,62 @@ const bad=clone(mixed);bad.routes[0].layer="bottom";
 assert.throws(()=>buildRoundThtReviewBoard(bad),/bottom routing/);
 console.log("Detached round THT board geometry regressions passed");
 
+ // Explicit four-layer mixed top-datum THT + bottom SMD geometry.
+ {
+   const options={allowFourLayer:true,allowMixedSides:true,allowVias:true,includePreview:true};
+   for(const [rotation,inner,width] of [[0,"inner1",30],[180,"inner2",34]]){
+     const smd={format:"pcbwb-exact-footprint-reference",version:1,units:"mm",lcsc:"C17414",
+       manufacturerPart:"SYNTHETIC",package:"2pin",source:"https://example.invalid/drawing",
+       drawing:"Synthetic only",datum:"top view +Y up",
+       pads:[{pin:"1",x:0,y:-1.27,width:1,height:.8,shape:"rect",rotation:0},
+         {pin:"2",x:0,y:1.27,width:1,height:.8,shape:"rect",rotation:0}]};
+     const input={format:"pcbwb-detached-round-tht-board",version:2,board:{width,height:25,copperLayerCount:4},
+       components:[c("J1",ref,-6,0,rotation),{...c("R1",smd,6,0,rotation),pcb:{x:6,y:0,rotation,side:"bottom"}}],
+       nets:[{name:"N1",pins:[pin("J1","1"),pin("R1","1")]},{name:"N2",pins:[pin("R1","2"),pin("J1","2")]}],
+       routes:[route("T1","N1",pin("J1","1"),pin("R1","1"),"bottom"),
+         {...route("T2","N2",pin("R1","2"),pin("J1","2"),"bottom"),waypoints:[{x:0,y:rotation===0?1.27:-1.27,via:{diameter:.7,drill:.3,toLayer:inner}}]}]};
+     const snapshot=JSON.stringify(input),report=buildRoundThtReviewBoard(input,options);
+     assert.equal(JSON.stringify(input),snapshot);
+     assert.equal(report.orderReady,false);
+     assert.equal(report.independentDrcExecuted,false);
+     assert.equal(report.expectedDrills.length,2);
+     assert.equal(report.expectedVias.length,1);
+     assert.equal(report.preview.ratlines.length,0);
+     assert.deepEqual(report.preview.segments.map(s=>s.layer),["bottom","bottom",inner]);
+     assert.equal(report.preview.pads.filter(p=>p.ref==="R1"&&p.layer==="bottom").length,2);
+     assert.equal(report.board.split('(layers "*.Cu" "*.Mask")').length-1,2);
+     assert.equal(report.board.split('(layers "B.Cu" "B.Paste" "B.Mask")').length-1,2);
+     assert.throws(()=>buildRoundThtReviewBoard(input,{...options,allowMixedSides:false}));
+     assert.throws(()=>buildRoundThtReviewBoard(input,{...options,allowFourLayer:false}));
+     const bad=JSON.parse(snapshot);bad.components[0].pcb.side="bottom";
+     assert.throws(()=>buildRoundThtReviewBoard(bad,options));
+     const wrongStart=JSON.parse(snapshot);wrongStart.routes[1].layer="top";
+     assert.throws(()=>buildRoundThtReviewBoard(wrongStart,options));
+     const wrongEnd=JSON.parse(snapshot);wrongEnd.routes[0].layer=inner;
+     assert.throws(()=>buildRoundThtReviewBoard(wrongEnd,options));
+     
+     if(!process.argv.includes("--geometry-only")){
+       const dir=mkdtempSync(join(tmpdir(),"pcbwb-mixed-sides-"));
+       try{
+         writeFileSync(join(dir,"reference.kicad_pcb"),report.board);
+         writeFileSync(join(dir,"reference.kicad_dru"),referenceReviewRules);
+         execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o","drc.json","reference.kicad_pcb"],{cwd:dir,timeout:60000,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
+         const drc=JSON.parse(readFileSync(join(dir,"drc.json"),"utf8"));
+         assert.equal(drc.unconnected_items.length,0);
+         assert.deepEqual(drc.violations.filter(v=>v.severity==="error"||physical.has(v.type)),[]);
+         const plot=join(dir,"plots");mkdirSync(plot);
+         execFileSync("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute","--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"],{cwd:dir,timeout:60000,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
+         const script=fileURLToPath(new URL("../scripts/verify_round_tht_drills.py",import.meta.url));
+         const checked=JSON.parse(execFileSync("python3",[script,plot],{input:JSON.stringify({components:report.expectedDrills,vias:report.expectedVias}),encoding:"utf8",timeout:15000}));
+         assert.equal(checked.platedComponentHoles,2);assert.equal(checked.platedViaHoles,1);
+         console.log(JSON.stringify({mixedSideFourLayer:rotation,inner,unconnected:0,drill:checked,orderReady:false}));
+       }finally{rmSync(dir,{recursive:true,force:true});}
+     }
+
+   }
+ }
+
+
 
 // Schema-3 browser-document path, not a detached geometry-only fixture.
 import {createBlankMixedReviewDocument,editPersistentMixedReviewDocument,openPersistentMixedReviewDocument} from "../site/round-tht-migration.js";
