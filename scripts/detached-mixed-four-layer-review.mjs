@@ -16,13 +16,13 @@ const root=fileURLToPath(new URL("../",import.meta.url));
 const sha=b=>createHash("sha256").update(b).digest("hex");
 const json=v=>JSON.stringify(v,null,2)+"\n";
 const layers=["F.Cu","In1.Cu","In2.Cu","B.Cu","Edge.Cuts","F.Paste","B.Paste","F.Mask","B.Mask"];
-export function prepareDetachedMixedReview(doc){
-  const report=buildRoundThtReviewBoard(doc,{allowFourLayer:true,allowMixedSides:true,allowVias:true,includePreview:true});
+export function prepareDetachedMixedReview(doc,{includeRouteIdentity=false}={}){
+  const report=buildRoundThtReviewBoard(doc,{allowFourLayer:true,allowMixedSides:true,allowVias:true,includePreview:true,includeRouteIdentity});
   return requireCompleteMixedReview(report);
 }
-export function prepareCommonMixedReview(base,doc){
+export function prepareCommonMixedReview(base,doc,{includeRouteIdentity=false}={}){
   // Re-admit the entire frozen document, never bypass the common evidence gate.
-  const opened=openCommonMixedSideFourLayerReviewDocument(base,doc);
+  const opened=openCommonMixedSideFourLayerReviewDocument(base,doc,{includeRouteIdentity});
   return requireCompleteMixedReview(opened.report);
 }
 function requireCompleteMixedReview(report){
@@ -31,11 +31,11 @@ function requireCompleteMixedReview(report){
   return report;
 }
 export function reviewDetachedMixedFourLayer(doc,outputPath){
-  const report=prepareDetachedMixedReview(doc);
+  const report=prepareDetachedMixedReview(doc,{includeRouteIdentity:true});
   return writeMixedReview(doc,doc.board,report,outputPath);
 }
 export function reviewCommonMixedFourLayer(base,doc,outputPath){
-  const report=prepareCommonMixedReview(base,doc);
+  const report=prepareCommonMixedReview(base,doc,{includeRouteIdentity:true});
   return writeMixedReview(doc,doc.project.board,report,outputPath,base);
 }
 function writeMixedReview(doc,board,report,outputPath,base=null){
@@ -55,6 +55,21 @@ function writeMixedReview(doc,board,report,outputPath,base=null){
       encoding:"utf8",env:{...process.env,QT_QPA_PLATFORM:"offscreen"},...options});
     run("kicad-cli",["pcb","drc","--severity-all","--format","json","-o","drc.json","reference.kicad_pcb"]);
     const drc=checkMixedReviewDrc(readJson(join(dir,"drc.json")));
+    const model=base===null?doc:doc.project;
+    const preview={...report.preview,vias:report.preview.vias??[]};
+    const segmentNets=report.clearanceSegments.map(s=>s.net);
+    const netAudit=JSON.parse(run("python3",["-c",`import json,sys
+from pathlib import Path
+from scripts.detached_net_audit import audit_detached_net_assignments
+request=json.load(sys.stdin)
+print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),
+    request["model"],request["preview"],request["segmentNets"],allow_mixed=True)))
+`,join(dir,"reference.kicad_pcb")],{cwd:root,input:json({model,preview,segmentNets})}));
+    if(netAudit.serializedNetAssignmentsVerified!==true||netAudit.gerberNetAttributesVerified!==false||
+       netAudit.orderReady!==false||netAudit.nets!==model.nets.length||
+       netAudit.pads!==preview.pads.length||netAudit.tracks!==preview.segments.length||
+       netAudit.vias!==preview.vias.length)
+      throw Error("Incomplete mixed net assignment audit");
     run("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute","--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"]);
     const drill=JSON.parse(run("python3",[join(root,"scripts/verify_round_tht_drills.py"),plot],
       {input:json({...expected,copperLayers:4})}));
@@ -85,9 +100,9 @@ function writeMixedReview(doc,board,report,outputPath,base=null){
     }));
     if(plots.some(p=>files["plots/"+p.file].sha256!==p.sha256))throw Error("Audited plot changed");
     const manifest={format:base!==null?"pcbwb-common-mixed-four-layer-fabrication-review":"pcbwb-detached-mixed-four-layer-fabrication-review",version:1,status:"review-only",
-      orderReady:false,manufacturingQualified:false,drc,drill,gerber,files,
+      orderReady:false,manufacturingQualified:false,drc,drill,gerber,netAudit,files,
       ...(base!==null?{commonDocumentSha256:files["design.json"].sha256,catalogSha256:files["catalog.json"].sha256}:{}),
-      limitations:[base!==null?"Frozen common evidence re-admitted; source authenticity, inventory and part suitability not independently verified":"Detached model only; no authenticated part evidence","No silkscreen, zones, BOM/CPL or assembly qualification","No production or order approval"]};
+      limitations:[base!==null?"Frozen common evidence re-admitted; source authenticity, inventory and part suitability not independently verified":"Detached model only; no authenticated part evidence","Serialized board net parity only; no Gerber net attribute verification","No silkscreen, zones, BOM/CPL or assembly qualification","No production or order approval"]};
     writeFileSync(join(dir,"review-manifest.json"),json(manifest));
     mkdirSync(output);created=true;mkdirSync(join(output,"plots"));
     for(const p of [...paths,"review-manifest.json"])copyFileSync(join(dir,p),join(output,p),constants.COPYFILE_EXCL);
