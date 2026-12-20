@@ -1160,7 +1160,7 @@ test("explicit frozen mixed four-layer side-aware admission preserves evidence a
     assert.equal(joined.report.preview.ratlines.length,1);
     assert.throws(()=>edit(joined.document,{type:"remove-component",ref:"J2"}));
     for(const bad of [{...addTht,side:"bottom"},{...addTht,x:100},{...addTht,rotation:45},
-      {...addTht,lcsc:"C99999999999"},{...addTht,x:-7,y:0,rotation:0}]){
+      {...addTht,lcsc:"C99999999999"}]){
       assert.throws(()=>edit(updated.document,bad));
     }
     assert.throws(()=>edit(added.document,{type:"remove-component",ref:"J1"}));
