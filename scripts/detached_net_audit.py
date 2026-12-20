@@ -1,4 +1,6 @@
-"""Exact source net assignment audit for detached zone-free four-layer SMD boards.
+"""Exact source net assignment audit for detached zone-free four-layer boards.
+
+Mixed round plated pads require explicit opt-in; the default remains SMD-only.
 
 Compares named nets, pad identities and centers, and per-net track/via geometry.
 This is serialized-board assignment parity, not Gerber net extraction or ERC.
@@ -44,7 +46,7 @@ def track(net, layer, a, b, width):
     return (net, layer, *sorted((a, b)), width)
 
 
-def audit_detached_net_assignments(source, model, preview, segment_nets):
+def audit_detached_net_assignments(source, model, preview, segment_nets, *, allow_mixed=False):
     if len(source) > 4*1024*1024:
         raise ValueError("Net audit board too large")
     root = parse_board(source)
@@ -80,7 +82,10 @@ def audit_detached_net_assignments(source, model, preview, segment_nets):
         key = (p["ref"], p["pin"])
         if key in expected_pads:
             raise ValueError("Duplicate expected pad")
-        expected_pads[key] = (owners.get(key), LAYERS[p["layer"]], model_point(p))
+        plated = allow_mixed and "drill" in p
+        if plated and p["layer"] != "top":
+            raise ValueError("Plated pad requires top datum")
+        expected_pads[key] = (owners.get(key), "*.Cu" if plated else LAYERS[p["layer"]], model_point(p))
     if not set(owners) <= set(expected_pads):
         raise ValueError("Unknown model net endpoint")
     actual_pads = {}
@@ -102,19 +107,26 @@ def audit_detached_net_assignments(source, model, preview, segment_nets):
         if angle not in (0, 90, 180, 270):
             raise ValueError("Unsupported footprint angle")
         for p in children(fp, "pad"):
-            if len(p) < 4 or p[2] != "smd":
+            if len(p) < 4 or p[2] not in (("smd", "thru_hole") if allow_mixed else ("smd",)):
                 raise ValueError("Unsupported net audit pad")
             key = (ref, p[1])
             if key in actual_pads:
                 raise ValueError("Duplicate serialized pad")
             local = one(p, "at")
-            if len(local) != 4:
+            plated = p[2] == "thru_hole"
+            if len(local) != (3 if plated else 4):
                 raise ValueError("Invalid local pad placement")
             x, y = map(number, local[1:3])
             dx, dy = {0: (x,y), 90: (y,-x), 180: (-x,-y), 270: (-y,x)}[angle]
-            if side not in one(p, "layers")[1:]:
+            layers = one(p, "layers")[1:]
+            if plated:
+                if side != "F.Cu" or p[3] != "circle" or layers != ["*.Cu", "*.Mask"]:
+                    raise ValueError("Plated pad copper scope mismatch")
+                scalar(p, "drill")
+            elif side not in layers or (allow_mixed and set(layers) !=
+                    {side, side[0]+".Paste", side[0]+".Mask"}):
                 raise ValueError("Pad copper side mismatch")
-            actual_pads[key] = (assigned(p, pad=True), side, (ax+dx, ay+dy))
+            actual_pads[key] = (assigned(p, pad=True), "*.Cu" if plated else side, (ax+dx, ay+dy))
     if refs != {c["ref"] for c in model["components"]} or actual_pads != expected_pads:
         raise ValueError("Detached pad net/identity/center mismatch")
 
