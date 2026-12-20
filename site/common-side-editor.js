@@ -31,6 +31,13 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <label>接続先ピン<select id="common-side-net-to"></select></label>
   <button type="button" id="common-side-net-connect">2ピンを接続</button>
   <button type="button" id="common-side-net-disconnect">接続元ピンを切断</button>
+  <label>対象ネット<select id="common-side-net-name"></select></label>
+  <label>新名称<input id="common-side-net-new-name" maxlength="64" pattern="[A-Za-z][A-Za-z0-9_]*"></label>
+  <button type="button" id="common-side-net-rename">ネット名称変更</button>
+  <label>結合先<select id="common-side-net-target"></select></label>
+  <button type="button" id="common-side-net-merge">明示的にネット結合</button>
+  <button type="button" id="common-side-net-remove">ネット削除（銅箔・描画なし）</button>
+  <p>名称変更・結合は銅箔形状を保持します。結合後の物理接続や電気的妥当性は未検証です。削除は所属ピンを未接続にします。</p>
   <p>未接続ピンは既存ネットへの追加または新規ネット作成が可能です。異なる既存ネットの結合、配線付きピンの切断は拒否します。</p>
   </fieldset>
   <label>部品<select id="common-side-ref"></select></label>
@@ -161,6 +168,13 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     fill("net-to",netPins,$("net-to").value);
     $("net-connect").disabled=netPins.length<2;
     $("net-disconnect").disabled=!netPins.length;
+    const nets=next.document.project.nets.map(n=>[n.name,n.name]);
+    fill("net-name",nets,replace?"":$("net-name").value);
+    fill("net-target",nets,replace?"":$("net-target").value);
+    if($("net-target").value===$("net-name").value&&nets.length>1)$("net-target").value=nets.find(n=>n[0]!==$("net-name").value)[0];
+    $("net-new-name").value=$("net-name").value;
+    $("net-rename").disabled=$("net-remove").disabled=!nets.length;
+    $("net-merge").disabled=nets.length<2;
     fill("route",[["","新規"],...next.document.project.routes.map(r=>[r.id,r.id+" / "+r.net])]);
     $("place").disabled=!next.document.project.components.length;
     $("add").disabled=pins.length<2;$("board").disabled=!next.report.board;
@@ -353,6 +367,10 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("remove-part").onclick=()=>guard(()=>edit({type:"remove-component",ref:$("ref").value}));
   $("net-connect").onclick=()=>guard(()=>edit({type:"connect-pins",from:selectedPin("net-from"),to:selectedPin("net-to")}));
   $("net-disconnect").onclick=()=>guard(()=>edit({type:"disconnect-schematic-pin",...selectedPin("net-from")}));
+  $("net-name").onchange=()=>{$("net-new-name").value=$("net-name").value};
+  $("net-rename").onclick=()=>guard(()=>edit({type:"rename-net",name:$("net-name").value,newName:$("net-new-name").value}));
+  $("net-merge").onclick=()=>guard(()=>edit({type:"merge-net",name:$("net-name").value,target:$("net-target").value}));
+  $("net-remove").onclick=()=>guard(()=>edit({type:"remove-net",name:$("net-name").value}));
   $("place").onclick=()=>guard(()=>edit({type:"place",view:"pcb",ref:$("ref").value,x:$("x").valueAsNumber,y:$("y").valueAsNumber,rotation:Number($("angle").value),side:$("face").value}));
   const geometry=from=>{
     if($("waypoints").value.length>64000)throw Error("中継点JSONが長すぎます");
