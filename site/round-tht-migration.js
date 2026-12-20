@@ -558,6 +558,11 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
     "connect-pins":Object.hasOwn(edit??{},"waypoints")?"from,to,type,waypoints":"from,to,type","disconnect-schematic-pin":"pin,ref,type",
     "set-schematic-label":"name,pin,ref,type","remove-schematic-label":"pin,ref,type",
     "update-schematic-wire":"id,type,waypoints","remove-schematic-wire":"id,type",
+    "split-schematic-wire":"id,newName,type","move-schematic-junction":"id,type,x,y",
+    "set-schematic-junction-label":"id,name,type","remove-schematic-junction-label":"id,type",
+    "connect-schematic-junction":"id,pin,ref,type,waypoints",
+    "branch-schematic-wire":Object.hasOwn(edit??{},"cursor")?"cursor,id,pin,ref,type,waypoints":"id,pin,ref,type,waypointIndex,waypoints",
+    "set-schematic-wire-label":Object.hasOwn(edit??{},"cursor")?"cursor,id,name,type":"id,name,type,waypointIndex",
     "rename-net":"name,newName,type","merge-net":"name,target,type","remove-net":"name,type",
     "add-route":"from,layer,to,type,waypoints,width","update-route":"id,layer,type,waypoints,width","remove-route":"id,type"};
   if(!Object.hasOwn(fields,edit?.type)||!exact(edit,fields[edit.type]))fail("explicit mixed physical or logical edit required");
@@ -567,7 +572,7 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
     const named=applyEdit(logical,{type:"rename",name:edit.name},catalog);
     const resized=applyEdit(named,{type:"board",width:edit.width,height:edit.height},catalog);
     p.name=resized.name;p.board={...resized.board,copperLayerCount:4};
-  }else if((edit.type==="place"&&edit.view==="schematic")||["add-component","remove-component","connect-pins","disconnect-schematic-pin","rename-net","merge-net","remove-net","set-schematic-label","remove-schematic-label","update-schematic-wire","remove-schematic-wire"].includes(edit.type)){
+  }else if((edit.type==="place"&&edit.view==="schematic")||["add-component","remove-component","connect-pins","disconnect-schematic-pin","rename-net","merge-net","remove-net","set-schematic-label","remove-schematic-label","update-schematic-wire","remove-schematic-wire","split-schematic-wire","move-schematic-junction","set-schematic-junction-label","remove-schematic-junction-label","connect-schematic-junction","branch-schematic-wire","set-schematic-wire-label"].includes(edit.type)){
     // The logical editor cannot represent mixed copper. Edit a route-free
     // copy and restore exact existing placements and route geometry afterwards.
     const logical={...copy(p),schemaVersion:1,board:{width:p.board.width,height:p.board.height},routes:[]};
@@ -594,6 +599,14 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
     if(edit.type==="disconnect-schematic-pin"&&(typeof edit.ref!=="string"||typeof edit.pin!=="string"||
        p.routes.some(r=>[r.from,r.to].some(q=>endpoint(q,edit.ref,edit.pin)))))
       fail("remove attached routes before disconnecting this pin");
+    // The route-free logical copy must not bypass the shared electrical split guard.
+    if(edit.type==="split-schematic-wire"){
+      const owner=p.nets.find(n=>n.schematicWires?.some(w=>w.id===edit.id));
+      if(!owner||p.routes.some(r=>r.net===owner.name)||p.zones?.some(z=>z.net===owner.name))
+        fail("remove PCB routes and zones on this net before splitting");
+    }
+    if(Object.hasOwn(edit,"cursor")&&(!exact(edit.cursor,"x,y")||!Number.isFinite(edit.cursor.x)||!Number.isFinite(edit.cursor.y)))
+      fail("explicit schematic branch cursor required");
     if(edit.type==="remove-net"){
       const n=p.nets.find(n=>n.name===edit.name);
       if(!n||p.routes.some(r=>r.net===edit.name)||n.schematicWires?.length||n.schematicLabels?.length||n.schematicJunctions?.length)

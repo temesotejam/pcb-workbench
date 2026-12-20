@@ -456,6 +456,14 @@ try{
    source=editCommonMixedSideFourLayerReviewDocument(base,source,{type:"connect-pins",from:pin("J1","1"),to:pin(ref,"1"),waypoints:[{x:0,y:6}]}).document;
    assert.equal(source.project.nets[0].schematicWires.length,1);
    assert.equal(JSON.stringify(source.project.routes),copper);
+   // Promote a schematic waypoint to a labelled junction without changing
+   // electrical membership or physical copper, then manufacture this document.
+   source=editCommonMixedSideFourLayerReviewDocument(base,source,{type:"set-schematic-wire-label",id:source.project.nets[0].schematicWires[0].id,waypointIndex:0,name:"INPUT"}).document;
+   const junction=source.project.nets[0].schematicJunctions[0].id;
+   source=editCommonMixedSideFourLayerReviewDocument(base,source,{type:"move-schematic-junction",id:junction,x:1,y:7}).document;
+   assert.equal(source.project.nets[0].schematicWires.length,2);
+   assert.deepEqual(source.project.nets[0].schematicLabels,[{junction}]);
+   assert.equal(JSON.stringify(source.project.routes),copper);
    // Exercise the actual graphical waypoint helper and the same atomic route
    // commit used by the browser, then manufacture the resulting snapshot.
    const removedRoute=editCommonMixedSideFourLayerReviewDocument(base,source,{type:"remove-route",id:"T1"});
