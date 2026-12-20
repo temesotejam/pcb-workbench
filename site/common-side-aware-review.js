@@ -87,7 +87,7 @@ export function openCommonSideAwareReviewDocument(base,source,options={}){
 // Explicit copy edit: preserve frozen evidence, logical and drawing data.
 export function editCommonSideAwareReviewDocument(base,source,edit,options={}){
   const {document,catalog,project}=admit(base,source,options);
-  const keys={"add-component":"lcsc,rotation,side,type,x,y","remove-component":"ref,type",place:"ref,rotation,side,type,view,x,y","add-route":"from,layer,to,type,waypoints,width",
+  const keys={"add-component":"lcsc,rotation,side,type,x,y","remove-component":"ref,type","connect-pins":"from,to,type","disconnect-schematic-pin":"pin,ref,type",place:"ref,rotation,side,type,view,x,y","add-route":"from,layer,to,type,waypoints,width",
     "update-route":"id,layer,type,waypoints,width","remove-route":"id,type"};
   if(!Object.hasOwn(keys,edit?.type)||!exact(edit,keys[edit.type])||
      (edit.type==="add-component"&&(!["top","bottom"].includes(edit.side)||![edit.x,edit.y].every(mm)||
@@ -95,8 +95,8 @@ export function editCommonSideAwareReviewDocument(base,source,edit,options={}){
      (edit.type==="place"&&(edit.view!=="pcb"||!["top","bottom"].includes(edit.side)||![edit.x,edit.y].every(mm)))||
      (edit.type.endsWith("-route")&&edit.type!=="remove-route"&&
       (!mm(edit.width)||!Array.isArray(edit.waypoints)||edit.waypoints.some(q=>!mixedReviewWaypoint(q,true,true))))||
-     (edit.type==="add-route"&&(!exact(edit.from,"pin,ref")||!exact(edit.to,"pin,ref"))))
-    fail("explicit component, PCB placement or route edit required");
+     (["add-route","connect-pins"].includes(edit.type)&&(!exact(edit.from,"pin,ref")||!exact(edit.to,"pin,ref"))))
+    fail("explicit component, logical pin, PCB placement or route edit required");
   // Reuse the shared logical lifecycle. No silent net/route deletion and no
   // substitution from the supplier footprint map. Re-admit the entire copy.
   if(edit.type==="remove-component"&&(project.nets.some(n=>n.pins.some(p=>p.ref===edit.ref))||
