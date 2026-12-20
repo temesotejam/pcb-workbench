@@ -1,5 +1,5 @@
 import test from "node:test";
-import {assemblyReviewTables,detachedAssemblyReviewTables} from "../site/assembly-review.js";
+import {assemblyReviewTables,detachedAssemblyReviewTables,commonMixedFourLayerAssemblyReviewTables} from "../site/assembly-review.js";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {importLogicalNetlist,exportLogicalNetlist,exportDetachedLogicalNetlist,createProject,validateProject,applyEdit,inspectProject,applyTransaction,searchDesignParts,canDraftRoute,applyDetachedSideEdit,applyDetachedSideTransaction,validateDetachedSideProject,projectHistory,inspectSchematicConnectivity,inspectSchematicElectrical} from "../site/project-model.js";
@@ -1655,4 +1655,33 @@ test("common fill preview binds exact request, scope and bounded contours",()=>{
   for(const patch of [{requestSha256:"b".repeat(64)},{orderReady:true},{localEvidence:true},{filledBoardSha256:"invalid"},{zones:[data.zones[0],data.zones[0]]},{zones:[{...data.zones[0],layer:"bottom"},data.zones[1]]},{zones:[{...data.zones[0],contours:[[[0,0],[5,0],[0,1]]]},data.zones[1]]},{zones:[{...data.zones[0],contours:[[[0,0],[1,0],[2,0]]]},data.zones[1]]},{zones:[{...data.zones[0],contours:[Array(100001).fill([0,0])]},data.zones[1]]}])
     assert.throws(()=>inspectCommonZonePreview({...data,...patch},doc,h,false));
   assert.equal(JSON.stringify([data,doc]),before);
+});
+
+test("mixed four-layer parts tables are explicitly review-only and preserve both sides",()=>{
+  const catalog={parts:[
+    {lcsc:"C1",assembly:"tht",manufacturerPart:"A",value:"Connector",package:"2P"},
+    {lcsc:"C2",assembly:"smd",manufacturerPart:"B",value:"10k",package:"0603"}
+  ]};
+  const project={schemaVersion:4,board:{copperLayerCount:4},components:[
+    {ref:"J1",lcsc:"C1",pcb:{x:-2,y:1,rotation:0}},
+    {ref:"R1",lcsc:"C2",pcb:{x:2,y:-1,rotation:180,side:"bottom"}}
+  ]};
+  const revision="a".repeat(64);
+  const snapshot=JSON.stringify(project);
+  const table=commonMixedFourLayerAssemblyReviewTables(project,catalog,revision);
+  assert.equal(table.count,2);
+  assert.ok(table.placement.includes('"180","Bottom"'));
+  assert.ok(table.bom.includes('"J1","C1"'));
+  assert.ok(table.placement.includes('"0","Top"'));
+  assert.ok(table.bom.includes("REVIEW_ONLY_DO_NOT_ORDER"));
+  for(const mutate of [
+    p=>p.schemaVersion=3,p=>p.board.copperLayerCount=2,
+    p=>p.components[0].pcb.side="bottom",p=>p.components.pop(),
+    p=>p.components[1].ref="j1",p=>p.zones=[{}],
+    p=>p.components[1].lcsc="C3",p=>p.silkscreen=[{}]
+  ]){
+    const bad=structuredClone(project);mutate(bad);
+    assert.throws(()=>commonMixedFourLayerAssemblyReviewTables(bad,catalog,revision));
+  }
+  assert.equal(JSON.stringify(project),snapshot);
 });
