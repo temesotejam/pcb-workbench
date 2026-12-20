@@ -53,6 +53,18 @@ try{
       assert.deepEqual(added.document.evidence,document.evidence);
       assert.equal(added.report.preview.pads.filter(p=>p.ref===c.ref&&p.layer===side).length,2);
       assert.equal(added.report.orderReady,false);
+      const endpoint=pin(c.ref,"1"),beforeConnect=JSON.stringify(added.document);
+      const joined=editCommonSideAwareReviewDocument(base,added.document,{type:"connect-pins",from:endpoint,to:pin("R1","1")});
+      assert.ok(joined.document.project.nets.find(n=>n.name==="SIGNAL").pins.some(p=>p.ref===c.ref&&p.pin==="1"));
+      assert.equal(joined.report.preview.ratlines.length,1);
+      assert.deepEqual(joined.document.project.routes,document.project.routes);
+      assert.deepEqual(joined.document.evidence,document.evidence);
+      assert.equal(joined.report.orderReady,false);
+      assert.throws(()=>editCommonSideAwareReviewDocument(base,joined.document,{type:"connect-pins",from:endpoint,to:pin("R1","2")}),/different nets/);
+      assert.throws(()=>editCommonSideAwareReviewDocument(base,joined.document,{type:"disconnect-schematic-pin",...pin("R1","1")}),/attached PCB routes/);
+      assert.throws(()=>editCommonSideAwareReviewDocument(base,joined.document,{type:"remove-component",ref:c.ref}),/disconnect/);
+      assert.deepEqual(editCommonSideAwareReviewDocument(base,joined.document,{type:"disconnect-schematic-pin",...endpoint}).document,added.document);
+      assert.equal(JSON.stringify(added.document),beforeConnect);
       assert.deepEqual(editCommonSideAwareReviewDocument(base,added.document,{type:"remove-component",ref:c.ref}).document,document);
       assert.throws(()=>editCommonSideAwareReviewDocument(base,document,{...edit,x:100}));
       assert.throws(()=>editCommonSideAwareReviewDocument(base,document,{...edit,lcsc:"C000000000"}));
