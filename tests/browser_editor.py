@@ -5956,6 +5956,65 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 cs("remove").click()
                 expect(cs("preview").locator("[data-side-via]")).to_have_count(0)
                 assert common_side_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == original_storage
+            # Explicit mixed physical editing; SMD-only hosted approval paths stay closed.
+            for code, ref, inner in [("C17414","R1","inner1"),("C14663","C1","inner2")]:
+                mixed = common_side_page.evaluate("""async ([code,ref,inner])=>{
+                  const {enableIndependentRegisteredDraftBatch}=await import('./draft-workspace.js');
+                  const catalog=await (await fetch('catalog.json')).json();
+                  const pin=(ref,pin)=>({ref,pin});
+                  const part=catalog.parts.find(p=>p.lcsc===code);
+                  const p={schemaVersion:1,name:'Mixed physical '+ref,board:{width:40,height:30},
+                    components:[['J1','C158012',-7],[ref,code,7]].map(([ref,lcsc,x])=>({ref,lcsc,
+                      schematic:{x,y:0,rotation:0},pcb:{x,y:0,rotation:0}})),
+                    nets:[{name:'SIGNAL',pins:[pin('J1','1'),pin(ref,'1')]}],routes:[]};
+                  const reference={format:'pcbwb-exact-footprint-reference',version:1,units:'mm',lcsc:code,
+                    manufacturerPart:part.manufacturerPart,package:part.package,
+                    source:'https://example.invalid/smd',drawing:'Synthetic fixture',datum:'Top view',
+                    pads:[{pin:'1',x:0,y:-1.27,width:1,height:.8,shape:'rect',rotation:0},
+                          {pin:'2',x:0,y:1.27,width:1,height:.8,shape:'rect',rotation:0}]};
+                  const evidence=enableIndependentRegisteredDraftBatch(catalog,p,[],[reference]);
+                  p.components[1].pcb.side='bottom';
+                  p.routes=[{id:'T1',net:'SIGNAL',from:pin('J1','1'),to:pin(ref,'1'),layer:inner,width:.25,
+                    waypoints:[{x:0,y:-1.27,via:{diameter:.7,drill:.3,toLayer:'bottom'}}]}];
+                  return {format:'pcbwb-persistent-mixed-review',version:1,evidence,
+                    project:{...p,schemaVersion:4,board:{...p.board,copperLayerCount:4}}};
+                }""",[code,ref,inner])
+                cs("mixed-load").check()
+                cs("load").set_input_files({"name":"mixed.json","mimeType":"application/json","buffer":json.dumps(mixed).encode()})
+                expect(cs("status")).to_contain_text("混在物理編集")
+                expect(cs("preview").locator('[data-side-pad][data-layer="all"]')).to_have_count(2)
+                expect(cs("preview").locator('[data-side-plated-hole]')).to_have_count(2)
+                expect(cs("preview").locator('[data-side-pad][data-layer="bottom"]')).to_have_count(2)
+                expect(cs("plots")).to_be_disabled()
+                expect(cs("assembly-template")).to_be_disabled()
+                expect(cs("sketch")).to_be_disabled()
+                cs("view").select_option(inner)
+                expect(cs("preview").locator('[data-side-plated-hole]')).to_have_count(2)
+                expect(cs("preview").locator('[data-side-pad][data-layer="bottom"]')).to_have_count(0)
+                cs("view").select_option("all")
+                cs("route").select_option("T1")
+                expect(cs("start-layer")).to_have_value(inner)
+                cs("width").fill("0.3")
+                cs("update").click()
+                expect(cs("status")).to_contain_text("混在物理編集")
+                with common_side_page.expect_download() as output:
+                    cs("save").click()
+                saved = json.loads(Path(output.value.path()).read_text())
+                assert saved["project"]["routes"][0]["width"] == .3
+                assert saved["project"]["routes"][0]["layer"] == inner
+                assert saved["project"]["nets"] == mixed["project"]["nets"]
+                assert saved["evidence"] == mixed["evidence"]
+                cs("route").select_option("T1")
+                cs("remove").click()
+                expect(cs("preview").locator("[data-side-via]")).to_have_count(0)
+                cs("from").select_option(json.dumps({"ref":"J1","pin":"1"},separators=(",",":")))
+                cs("to").select_option(json.dumps({"ref":ref,"pin":"1"},separators=(",",":")))
+                cs("start-layer").select_option(inner)
+                cs("waypoints").fill(json.dumps(mixed["project"]["routes"][0]["waypoints"]))
+                cs("add").click()
+                expect(cs("preview").locator("[data-side-via]")).to_have_count(1)
+                expect(cs("plots")).to_be_disabled()
+                assert common_side_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == original_storage
             common_side_context.close()
             assert not errors, errors
             browser.close()
