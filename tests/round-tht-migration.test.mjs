@@ -1075,7 +1075,7 @@ test("common side-aware review retains frozen evidence and logical drawing for R
 });
 
 
-import {openCommonMixedSideFourLayerReviewDocument} from "../site/round-tht-migration.js";
+import {openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument} from "../site/round-tht-migration.js";
 test("explicit frozen mixed four-layer side-aware admission preserves evidence and plated identities",()=>{
   for(const [code,rotation,inner] of [["C17414",0,"inner1"],["C14663",180,"inner2"]]){
     const part=realCatalog.parts.find(p=>p.lcsc===code),ref=code==="C14663"?"C1":"R1";
@@ -1117,6 +1117,28 @@ test("explicit frozen mixed four-layer side-aware admission preserves evidence a
       assert.throws(()=>openCommonMixedSideFourLayerReviewDocument(realCatalog,bad));
       assert.equal(JSON.stringify(bad),raw);
     }
+    const edit=(d,e)=>editCommonMixedSideFourLayerReviewDocument(realCatalog,d,e,{includeRouteIdentity:true});
+    const resized=edit(source,{type:"board-settings",name:"Resized mixed",width:48,height:36});
+    assert.deepEqual(resized.document.project.routes,source.project.routes);
+    assert.deepEqual(resized.document.evidence,evidence);
+    assert.throws(()=>edit(source,{type:"board-settings",name:"Invalid",width:5,height:5}));
+    assert.throws(()=>edit(source,{type:"place",view:"pcb",ref,x:8,y:0,rotation,side:"bottom"}));
+    const removed=edit(source,{type:"remove-route",id:"T1"});
+    assert.equal(removed.report.preview.ratlines.length,1);
+    assert.throws(()=>edit(removed.document,{type:"place",view:"pcb",ref:"J1",x:-7,y:0,rotation:0,side:"bottom"}));
+    const moved=edit(removed.document,{type:"place",view:"pcb",ref,x:8,y:0,rotation,side:"bottom"});
+    assert.deepEqual(moved.document.project.nets,source.project.nets);
+    assert.deepEqual(moved.document.project.components[1].schematic,source.project.components[1].schematic);
+    const {id,net,...geometry}=source.project.routes[0];
+    const reconnected=edit(moved.document,{type:"add-route",...geometry});
+    assert.equal(reconnected.report.preview.ratlines.length,0);
+    const updated=edit(reconnected.document,{type:"update-route",id:"T1",layer:inner,width:.3,waypoints:geometry.waypoints});
+    assert.equal(updated.report.clearanceSegments[0].width,.3);
+    assert.throws(()=>edit(updated.document,{type:"update-route",id:"T1",layer:inner,width:.3,waypoints:[]}));
+    assert.throws(()=>edit(moved.document,{type:"add-route",...geometry,layer:"unknown"}));
+    assert.throws(()=>edit(moved.document,{type:"add-route",...geometry,to:pin(ref,"2")}));
+    assert.equal(updated.report.orderReady,false);
+    assert.equal(JSON.stringify(removed.document.project.routes),"[]");
     assert.equal(JSON.stringify(source),before);
   }
 });
