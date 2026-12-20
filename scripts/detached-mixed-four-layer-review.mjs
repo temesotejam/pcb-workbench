@@ -10,6 +10,7 @@ import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {openCommonMixedSideFourLayerReviewDocument} from "../site/round-tht-migration.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
+import {commonMixedFourLayerAssemblyReviewTables} from "../site/assembly-review.js";
 import {commonDrillExpectations,checkCommonDrillAudit} from "./common-drill-review.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
@@ -34,11 +35,13 @@ export function reviewDetachedMixedFourLayer(doc,outputPath){
   const report=prepareDetachedMixedReview(doc,{includeRouteIdentity:true});
   return writeMixedReview(doc,doc.board,report,outputPath);
 }
-export function reviewCommonMixedFourLayer(base,doc,outputPath){
-  const report=prepareCommonMixedReview(base,doc,{includeRouteIdentity:true});
-  return writeMixedReview(doc,doc.project.board,report,outputPath,base);
+export function reviewCommonMixedFourLayer(base,doc,outputPath,{partsReview=false}={}){
+  if(typeof partsReview!=="boolean")throw Error("Invalid parts review option");
+  const opened=openCommonMixedSideFourLayerReviewDocument(base,doc,{includeRouteIdentity:true,includeCatalog:partsReview});
+  const report=requireCompleteMixedReview(opened.report);
+  return writeMixedReview(doc,doc.project.board,report,outputPath,base,partsReview?opened.catalog:null);
 }
-function writeMixedReview(doc,board,report,outputPath,base=null){
+function writeMixedReview(doc,board,report,outputPath,base=null,assemblyCatalog=null){
   if(typeof outputPath!=="string"||!outputPath.trim())throw Error("Explicit new review output directory required");
   const output=resolve(outputPath);
   if(existsSync(output))throw Error("Refusing existing review output");
@@ -93,6 +96,29 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),
        readdirSync(plot).some(n=>!names.includes(n)&&n!=="reference-job.gbrjob"))
       throw Error("Unexpected detached mixed plot inventory");
     const paths=["design.json",...(base!==null?["catalog.json"]:[]),"reference.kicad_pcb","reference.kicad_dru","drc.json",...names.map(n=>"plots/"+n)];
+    let assemblyReview;
+    if(assemblyCatalog!==null){
+      const revision=sha(readFileSync(join(dir,"design.json")));
+      const tables=commonMixedFourLayerAssemblyReviewTables(model,assemblyCatalog,revision);
+      const bom="REVIEW_ONLY-parts.csv",placement="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
+      writeFileSync(join(dir,bom),tables.bom);
+      writeFileSync(join(dir,placement),tables.placement);
+      const anchor=JSON.parse(run("python3",["-m","scripts.workspace_assembly_position","--detached",
+        join(dir,"reference.kicad_pcb"),join(dir,bom),join(dir,placement),revision,String(tables.count)],{cwd:root}));
+      if(anchor.format!=="pcbwb-detached-review-anchor-audit"||anchor.version!==1||
+         anchor.revisionSha256!==revision||anchor.boardSha256!==sha(readFileSync(join(dir,"reference.kicad_pcb")))||
+         anchor.reviewPartsSha256!==sha(tables.bom)||anchor.placementSha256!==sha(tables.placement)||
+         anchor.reviewPartsCount!==tables.count||anchor.reviewPartsPlacementParity!==true||
+         !Array.isArray(anchor.placements)||anchor.placements.length!==tables.count||
+         anchor.anchorParity!==true||anchor.modelAngleParity!==true||
+         ["centroidVerified","rotationVerified","assemblyVerified","orderReady"].some(k=>anchor[k]!==false))
+        throw Error("Mixed four-layer review anchor audit mismatch");
+      writeFileSync(join(dir,audit),json(anchor));
+      paths.push(bom,placement,audit);
+      assemblyReview={scope:"model-datum-only-not-jlcpcb-cpl",revisionSha256:revision,count:tables.count,
+        anchorParity:true,modelAngleParity:true,centroidVerified:false,rotationVerified:false,assemblyVerified:false,orderReady:false,
+        files:[bom,placement,audit]};
+    }
     const files=Object.fromEntries(paths.map(p=>{
       const file=join(dir,p),stat=lstatSync(file);
       if(!stat.isFile()||!stat.size||stat.size>32*1024*1024)throw Error("Invalid review output: "+p);
@@ -100,9 +126,9 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),
     }));
     if(plots.some(p=>files["plots/"+p.file].sha256!==p.sha256))throw Error("Audited plot changed");
     const manifest={format:base!==null?"pcbwb-common-mixed-four-layer-fabrication-review":"pcbwb-detached-mixed-four-layer-fabrication-review",version:1,status:"review-only",
-      orderReady:false,manufacturingQualified:false,drc,drill,gerber,netAudit,files,
+      orderReady:false,manufacturingQualified:false,drc,drill,gerber,netAudit,files,...(assemblyReview?{assemblyReview}:{}),
       ...(base!==null?{commonDocumentSha256:files["design.json"].sha256,catalogSha256:files["catalog.json"].sha256}:{}),
-      limitations:[base!==null?"Frozen common evidence re-admitted; source authenticity, inventory and part suitability not independently verified":"Detached model only; no authenticated part evidence","Serialized board net parity only; no Gerber net attribute verification","No silkscreen, zones, BOM/CPL or assembly qualification","No production or order approval"]};
+      limitations:[base!==null?"Frozen common evidence re-admitted; source authenticity, inventory and part suitability not independently verified":"Detached model only; no authenticated part evidence","Serialized board net parity only; no Gerber net attribute verification",assemblyReview?"Review parts/model anchors only; no silkscreen, zones, production BOM/CPL or assembly qualification":"No silkscreen, zones, BOM/CPL or assembly qualification","No production or order approval"]};
     writeFileSync(join(dir,"review-manifest.json"),json(manifest));
     mkdirSync(output);created=true;mkdirSync(join(output,"plots"));
     for(const p of [...paths,"review-manifest.json"])copyFileSync(join(dir,p),join(output,p),constants.COPYFILE_EXCL);
@@ -114,7 +140,7 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
   const [input,output,...extra]=process.argv.slice(2);
-  if(!input||!output||!(extra.length===0||(extra.length===1&&extra[0]==="--common-frozen")))throw Error("Usage: node scripts/detached-mixed-four-layer-review.mjs INPUT.json NEW_OUTPUT_DIR [--common-frozen]");
+  if(!input||!output||!(extra.length===0||(extra[0]==="--common-frozen"&&(extra.length===1||(extra.length===2&&extra[1]==="--parts-review")))))throw Error("Usage: node scripts/detached-mixed-four-layer-review.mjs INPUT.json NEW_OUTPUT_DIR [--common-frozen [--parts-review]]");
   const doc=readJson(input);
-  console.log(json(extra.length?reviewCommonMixedFourLayer(readJson(join(root,"library/catalog.json")),doc,output):reviewDetachedMixedFourLayer(doc,output)));
+  console.log(json(extra.length?reviewCommonMixedFourLayer(readJson(join(root,"library/catalog.json")),doc,output,{partsReview:extra.length===2}):reviewDetachedMixedFourLayer(doc,output)));
 }catch(e){console.error(e.message);process.exitCode=1;}
