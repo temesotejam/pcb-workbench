@@ -5981,7 +5981,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 }""",[code,ref,inner])
                 cs("mixed-load").check()
                 cs("load").set_input_files({"name":"mixed.json","mimeType":"application/json","buffer":json.dumps(mixed).encode()})
-                expect(cs("status")).to_contain_text("混在物理編集")
+                expect(cs("status")).to_contain_text("混在編集")
                 expect(cs("preview").locator('[data-side-pad][data-layer="all"]')).to_have_count(2)
                 expect(cs("preview").locator('[data-side-plated-hole]')).to_have_count(2)
                 expect(cs("preview").locator('[data-side-pad][data-layer="bottom"]')).to_have_count(2)
@@ -5996,7 +5996,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("start-layer")).to_have_value(inner)
                 cs("width").fill("0.3")
                 cs("update").click()
-                expect(cs("status")).to_contain_text("混在物理編集")
+                expect(cs("status")).to_contain_text("混在編集")
                 with common_side_page.expect_download() as output:
                     cs("save").click()
                 saved = json.loads(Path(output.value.path()).read_text())
@@ -6020,9 +6020,14 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 cs("add-part").click()
                 new_ref = ref[0] + "2"
                 expect(cs("preview").locator('[data-side-ref="'+new_ref+'"]')).to_have_count(2)
-                cs("net-from").select_option(json.dumps({"ref":new_ref,"pin":"1"},separators=(",",":")))
-                cs("net-to").select_option(json.dumps({"ref":"J1","pin":"1"},separators=(",",":")))
-                cs("net-connect").click()
+                schematic = cs("schematic")
+                symbol = schematic.locator('[data-ref="'+new_ref+'"]')
+                for _ in range(16):
+                    symbol.press("ArrowUp")
+                symbol.press("r")
+                schematic.locator('[data-ref="'+new_ref+'"] [data-pin="1"]').click()
+                schematic.locator('[data-ref="J1"] [data-pin="1"]').click()
+                expect(schematic.locator("[data-schematic-wire]")).to_have_count(1)
                 expect(cs("preview").locator("[data-side-ratline]")).to_have_count(1)
                 cs("net-name").select_option("SIGNAL")
                 cs("net-new-name").fill("INPUT")
@@ -6032,6 +6037,9 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 logical = json.loads(Path(output.value.path()).read_text())
                 assert logical["project"]["routes"][0]["net"] == "INPUT"
                 assert logical["project"]["routes"][0]["layer"] == inner
+                assert logical["project"]["components"][-1]["schematic"]["rotation"] == 90
+                assert logical["project"]["components"][-1]["schematic"]["y"] != 0
+                assert len(logical["project"]["nets"][0]["schematicWires"]) == 1
                 assert logical["evidence"] == mixed["evidence"]
                 cs("net-from").select_option(json.dumps({"ref":new_ref,"pin":"1"},separators=(",",":")))
                 cs("net-disconnect").click()
