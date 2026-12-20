@@ -468,6 +468,10 @@ try{
    source=editCommonMixedSideFourLayerReviewDocument(base,removedRoute.document,{type:"add-route",from:draft.from,
      to:pin(ref,"1"),layer:draft.startLayer,width:draft.width,waypoints:draft.waypoints}).document;
    assert.deepEqual(source.project.routes[0].waypoints,[{x:0,y,via:{diameter:.7,drill:.3,toLayer:"bottom"}}]);
+   // Manufacture a newly added registered THT component as well, not only
+   // the original connector. Unassigned pads are intentionally left open.
+   const thtCode=code==="C17414"?"C158012":"C144395",thtCount=thtCode==="C158012"?2:4;
+   source=editCommonMixedSideFourLayerReviewDocument(base,source,{type:"add-component",lcsc:thtCode,x:-7,y:-8,rotation:0,side:"top"}).document;
    const snapshot=JSON.stringify(source);
    const admitted=openCommonMixedSideFourLayerReviewDocument(base,source).report;
    assert.deepEqual(prepareCommonMixedReview(base,source),admitted);
@@ -482,7 +486,7 @@ try{
    assert.deepEqual(read(join(output,"design.json")),source);
    assert.deepEqual(read(join(output,"catalog.json")),base);
    assert.equal(readFileSync(join(output,"reference.kicad_pcb"),"utf8"),admitted.board);
-   assert.deepEqual(manifest.netAudit,{nets:1,pads:4,unassignedPads:2,tracks:2,vias:1,
+   assert.deepEqual(manifest.netAudit,{nets:1,pads:4+thtCount,unassignedPads:2+thtCount,tracks:2,vias:1,
      serializedNetAssignmentsVerified:true,gerberNetAttributesVerified:false,orderReady:false});
    const identity=prepareCommonMixedReview(base,source,{includeRouteIdentity:true});
    const audit=(board,allowMixed=true)=>JSON.parse(execFileSync("python3",["-c",`import json,sys
@@ -506,7 +510,7 @@ print(json.dumps(audit_detached_net_assignments(r["board"],r["model"],r["preview
    assert.equal(manifest.catalogSha256,sha(join(output,"catalog.json")));
    assert.equal(manifest.orderReady,false);assert.equal(manifest.manufacturingQualified,false);
    assert.equal(manifest.drc.unconnected,0);
-   assert.equal(manifest.drill.platedComponentHoles,2);assert.equal(manifest.drill.platedViaHoles,1);
+   assert.equal(manifest.drill.platedComponentHoles,2+thtCount);assert.equal(manifest.drill.platedViaHoles,1);
    assert.equal(manifest.gerber.frontPasteGeometry.padFlashes,0);
    assert.equal(manifest.gerber.backPasteGeometry.padFlashes,2);
    assert.deepEqual(Object.keys(manifest.gerber.layers).sort(),["B.Cu","F.Cu","In1.Cu","In2.Cu"]);
