@@ -10,7 +10,7 @@ import {hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCo
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
-import {openCommonMixedSideFourLayerReviewDocument} from "../site/round-tht-migration.js";
+import {openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument} from "../site/round-tht-migration.js";
 import {prepareCommonMixedReview} from "../scripts/detached-mixed-four-layer-review.mjs";
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const sha=p=>createHash("sha256").update(readFileSync(p)).digest("hex");
@@ -429,13 +429,18 @@ try{
      drawing:"Synthetic fixture",datum:"Top view",pads:[
        {pin:"1",x:0,y:-1.27,width:1,height:.8,shape:"rect",rotation:0},
        {pin:"2",x:0,y:1.27,width:1,height:.8,shape:"rect",rotation:0}]};
-   const source={format:"pcbwb-persistent-mixed-review",version:1,
+   let source={format:"pcbwb-persistent-mixed-review",version:1,
      evidence:enableIndependentRegisteredDraftBatch(base,project,[],[reference]),
      project:{...project,schemaVersion:4,board:{...project.board,copperLayerCount:4}}};
    source.project.components[1].pcb={x:7,y:0,rotation,side:"bottom"};
    source.project.routes=[{id:"T1",net:"SIGNAL",from:pin("J1","1"),to:pin(ref,"1"),
      layer:inner,width:.25,waypoints:[{x:0,y:rotation===0?-1.27:1.27,
        via:{diameter:.7,drill:.3,toLayer:"bottom"}}]}];
+   const beforeEdit=JSON.stringify(source);
+   const edited=editCommonMixedSideFourLayerReviewDocument(base,source,{type:"update-route",id:"T1",layer:inner,width:.3,waypoints:source.project.routes[0].waypoints});
+   assert.equal(JSON.stringify(source),beforeEdit);
+   source=editCommonMixedSideFourLayerReviewDocument(base,edited.document,{type:"board-settings",name:"Edited "+label,width:44,height:34}).document;
+   assert.equal(source.project.routes[0].width,.3);
    const snapshot=JSON.stringify(source);
    const admitted=openCommonMixedSideFourLayerReviewDocument(base,source).report;
    assert.deepEqual(prepareCommonMixedReview(base,source),admitted);
