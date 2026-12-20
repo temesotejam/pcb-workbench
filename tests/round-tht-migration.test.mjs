@@ -1144,6 +1144,25 @@ test("explicit frozen mixed four-layer side-aware admission preserves evidence a
     assert.deepEqual(added.document.project.routes,updated.document.project.routes);
     assert.deepEqual(added.document.evidence,evidence);
     assert.deepEqual(edit(added.document,{type:"remove-component",ref:newRef}).document,updated.document);
+    // New registered plated component: exact reference identity, no guessed
+    // footprint/evidence, and all existing SMD/copper data preserved.
+    const thtCode=code==="C17414"?"C158012":"C144395",count=thtCode==="C158012"?2:4;
+    const addTht={type:"add-component",lcsc:thtCode,x:-7,y:-8,rotation:90,side:"top"};
+    const plated=edit(updated.document,addTht);
+    assert.equal(plated.document.project.components.at(-1).ref,"J2");
+    assert.deepEqual(plated.document.project.components.at(-1).pcb,{x:-7,y:-8,rotation:90,side:"top"});
+    assert.equal(plated.report.expectedDrills.length,2+count);
+    assert.equal(plated.report.preview.pads.filter(p=>p.ref==="J2"&&p.drill!==undefined).length,count);
+    assert.deepEqual(plated.document.project.routes,updated.document.project.routes);
+    assert.deepEqual(plated.document.evidence,evidence);
+    assert.deepEqual(edit(plated.document,{type:"remove-component",ref:"J2"}).document,updated.document);
+    const joined=edit(plated.document,{type:"connect-pins",from:pin("J2","1"),to:pin("J1","1")});
+    assert.equal(joined.report.preview.ratlines.length,1);
+    assert.throws(()=>edit(joined.document,{type:"remove-component",ref:"J2"}));
+    for(const bad of [{...addTht,side:"bottom"},{...addTht,x:100},{...addTht,rotation:45},
+      {...addTht,lcsc:"C99999999999"},{...addTht,x:-7,y:0,rotation:0}]){
+      assert.throws(()=>edit(updated.document,bad));
+    }
     assert.throws(()=>edit(added.document,{type:"remove-component",ref:"J1"}));
     assert.throws(()=>edit(added.document,{...add,lcsc:"C99999999999"}));
     const connected=edit(added.document,{type:"connect-pins",from:pin(newRef,"1"),to:pin("J1","1")});
