@@ -527,6 +527,41 @@ print(json.dumps(audit_detached_net_assignments(r["board"],r["model"],r["preview
      assert.equal(readFileSync(join(output,file)).length,info.bytes);
      assert.equal(sha(join(output,file)),info.sha256);
    }
+   // Exercise the real hosted service runner on both edited mixed coupons.
+   const hosted=execFileSync("python3",["-c",`import sys
+from scripts.manufacturing_server import common_mixed_four_plots
+sys.stdout.buffer.write(common_mixed_four_plots(sys.stdin.buffer.read()))
+`],{input:JSON.stringify({document:source,localEvidence:false}),timeout:240000,maxBuffer:32*1024*1024});
+   const entries=unzipSync(hosted),hostManifest=JSON.parse(Buffer.from(entries["review-manifest.json"]));
+   assert.equal(Object.keys(entries).length,16);
+   assert.deepEqual(JSON.parse(Buffer.from(entries["design.json"])),source);
+   assert.deepEqual(hostManifest.netAudit,manifest.netAudit);
+   assert.equal(hostManifest.orderReady,false);
+   assert.equal(hostManifest.manufacturingQualified,false);
+   for(const [name,record] of Object.entries(hostManifest.files)){
+     assert.equal(entries[name].length,record.bytes);
+     assert.equal(createHash("sha256").update(entries[name]).digest("hex"),record.sha256);
+   }
+   // Reuse the previous real review directory to test rejection of stale and corrupted output.
+   const delivery=(doc)=>execFileSync("python3",["-c",`import sys,json
+from pathlib import Path
+from scripts.manufacturing_server import common_mixed_four_delivery
+sys.stdout.buffer.write(common_mixed_four_delivery(Path(sys.argv[1]),json.load(sys.stdin)))
+`,output],{input:JSON.stringify(doc),timeout:60000,maxBuffer:32*1024*1024,stdio:["pipe","pipe","pipe"]});
+   assert.equal(Object.keys(unzipSync(delivery(source))).length,16);
+   const stale=structuredClone(source);stale.project.name+=" stale";
+   assert.throws(()=>delivery(stale));
+   const manifestPath=join(output,"review-manifest.json"),originalManifest=readFileSync(manifestPath);
+   try{
+     writeFileSync(manifestPath,JSON.stringify({...manifest,orderReady:true}));
+     assert.throws(()=>delivery(source));
+   }finally{writeFileSync(manifestPath,originalManifest);}
+   const plotName=Object.keys(manifest.files).find(n=>n.startsWith("plots/")),plotPath=join(output,plotName);
+   const originalPlot=readFileSync(plotPath);
+   try{
+     writeFileSync(plotPath,Buffer.concat([originalPlot,Buffer.from("corruption")]));
+     assert.throws(()=>delivery(source));
+   }finally{writeFileSync(plotPath,originalPlot);}
    assert.throws(()=>run(output,"--common-frozen"));
    assert.throws(()=>run(rejected));
    assert.throws(()=>run(rejected,"--common-frozen","--common-frozen"));
