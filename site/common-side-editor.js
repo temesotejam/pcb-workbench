@@ -12,8 +12,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   const panel=document.createElement("details");
   panel.id="common-side-panel";
   panel.innerHTML=`<summary>共通4層・両面配置と配線（参考）</summary>
-  <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。ゾーン・シルク非対応。THT混在は明示選択した物理編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
-  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の物理編集モードにする</label><p>混在モードでは基板寸法・未配線部品配置・数値配線・JSON/PCB保存のみ。回路図と部品構成は読込時のまま保持し、製造ZIPはCLIで別途検証してください。</p>
+  <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。ゾーン・シルク非対応。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
+  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の物理編集モードにする</label><p>混在モードでは基板寸法・未接続SMD追加/削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図描画とマウス配線は未対応。製造ZIPはCLIで別途検証してください。</p>
   <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
   <p role="status" id="common-side-status">未読込</p>
@@ -199,10 +199,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("place").disabled=!next.document.project.components.length;
     $("add").disabled=pins.length<2;$("board").disabled=!next.report.board;
     $("start-layer").disabled=!next.mixed;
-    $("schematic-group").disabled=$("net-group").disabled=Boolean(next.mixed);
+    $("schematic-group").disabled=Boolean(next.mixed);$("net-group").disabled=false;
     $("schematic").style.pointerEvents=next.mixed?"none":"";
-    $("add-part").disabled=Boolean(next.mixed)||!partChoices.length;
-    $("remove-part").disabled=Boolean(next.mixed)||!next.document.project.components.length;
     $("sketch").disabled=$("drag").disabled=Boolean(next.mixed);
     if(next.mixed){$("sketch").checked=$("drag").checked=false;$("sketch").onchange();}
     placement();routeSelection();draw();renderSchematic(next.document.project,next.catalog);clearAssembly();
