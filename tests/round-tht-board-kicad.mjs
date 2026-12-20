@@ -232,6 +232,13 @@ console.log("Detached round THT board geometry regressions passed");
          assert.equal(manifest.gerber.frontPasteGeometry.padFlashes,0);
          assert.equal(manifest.gerber.backPasteGeometry.padFlashes,2);
          assert.deepEqual(Object.keys(manifest.gerber.layers).sort(),["B.Cu","F.Cu","In1.Cu","In2.Cu"]);
+         for(const layer of Object.values(manifest.gerber.layers))assert.equal(layer.regions,0);
+         // The four-layer auditor must still fail closed without the exact board evidence.
+         const auditRequest=JSON.stringify({board:{width:input.board.width,height:input.board.height},preview:report.preview,
+           verifyPaste:true,verifyMask:true,commonMountReview:true,fourLayer:true,verifyBackPaste:true});
+         assert.throws(()=>execFileSync("python3",["-m","scripts.mixed_copper_audit",join(output,"plots")],
+           {cwd:fileURLToPath(new URL("../",import.meta.url)),input:auditRequest,encoding:"utf8",timeout:15000,stdio:["pipe","pipe","pipe"]}),
+           /Explicit common four-layer filled review required/);
          assert.equal(Object.keys(manifest.files).filter(p=>p.startsWith("plots/")).length,10);
          for(const [file,info] of Object.entries(manifest.files)){
            const bytes=readFileSync(join(output,file));assert.equal(bytes.length,info.bytes);
