@@ -83,6 +83,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-board">参考KiCad PCB保存</button>
   <p>同一オリジンのKiCadサービスへ作業コピーと固定資料を送信して独立検証します。静的Pages単体では利用不可。BOM/CPL・発注承認なし。</p>
   <button type="button" id="common-side-plots" disabled>両面独立製造検証・参考ZIP取得</button>
+  <button type="button" id="common-side-plots-cancel" disabled>製造ZIP取得を中止</button>
   <p role="status" id="common-side-plots-status">製造参考ZIP未取得</p>
   <h3>両面実装情報・BOM/CPL（発注不可）</h3>
   <p>中心補正は部品の未反転ローカル軸（右・上が正）、角度補正は実装面固有のPOS角度です。資料に基づき入力してください。空欄を0とみなしません。個別BOM/CPLまたはGerber・ドリルを含む同一設計の統合参考ZIPを選べます。</p>
@@ -95,11 +96,12 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   parent.append(panel);
   const $=id=>panel.querySelector("#common-side-"+id);
   let current=null,epoch=0,plotBusy=false,drag=null,sketch=null,sketchCursor=null;
-  let assembly=null,assemblyBusy=false;
+  let assembly=null,assemblyBusy=false,plotRequest=null;
   const plotReady=()=>!!current?.report.board&&!current.report.preview.ratlines.length;
   const ready=()=>!current?.mixed&&plotReady();
   const plotButtons=()=>{
     $("plots").disabled=plotBusy||assemblyBusy||!plotReady();
+    $("plots-cancel").disabled=!plotRequest||plotRequest.signal.aborted;
     $("assembly-template").disabled=plotBusy||assemblyBusy||!ready();
     $("assembly-submit").disabled=plotBusy||assemblyBusy||!ready()||!assembly;
     $("assembly-combined").disabled=$("assembly-submit").disabled;
@@ -111,6 +113,11 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     assemblyStatus("実装参考ZIP未取得");plotButtons();
   }
   const plotStatus=s=>$("plots-status").textContent=s;
+  function cancelPlots(message){
+    if(!plotRequest||plotRequest.signal.aborted)return;
+    plotRequest.abort();plotStatus(message);plotButtons();
+  }
+  $("plots-cancel").onclick=()=>cancelPlots("製造ZIP取得を中止しました（サーバー処理は継続する場合があります）");
   const status=s=>$("status").textContent=s;
   const guard=fn=>{try{fn()}catch(e){status("変更拒否: "+e.message)}};
   const renderSchematic=attachGraphicEditor($("schematic"),"schematic",change=>guard(()=>
@@ -172,7 +179,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   }
   function accept(next,replace=false){
     const ref=replace?"":$("ref").value,from=replace?"":$("from").value,to=replace?"":$("to").value;
-    cancelDrag();cancelSketch();current=next;epoch++;$("controls").disabled=false;
+    cancelDrag();cancelSketch();cancelPlots("設計変更により取得を無効化しました");current=next;epoch++;$("controls").disabled=false;
     $("project-name").value=next.document.project.name;
     $("board-width").value=next.document.project.board.width;
     $("board-height").value=next.document.project.board.height;
@@ -210,7 +217,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("sketch").disabled=false;$("drag").disabled=Boolean(next.mixed);
     if(next.mixed&&$("drag").checked){$("drag").checked=false;$("drag").onchange();}
     placement();routeSelection();draw();renderSchematic(next.document.project,next.catalog);clearAssembly();
-    plotStatus("製造参考ZIP未取得");
+    if(!plotBusy)plotStatus("製造参考ZIP未取得");
     status((next.mixed?"混在編集: ":"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可");
   }
   function load(doc){
@@ -232,7 +239,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("copy").onclick=()=>guard(()=>{const doc=source();if(!doc)throw Error("確定した共通4層設計が必要です");load(doc)});
   $("load").onchange=async()=>{
     cancelDrag();cancelSketch();const input=$("load"),file=input.files[0],token=++epoch;
-    if(plotBusy)plotStatus("設計読込により取得を無効化しました");
+    cancelPlots("設計読込により取得を無効化しました");
     clearAssembly();
     if(!file)return;
     try{if(file.size>limit)throw Error("JSONは2 MB以下にしてください");
@@ -470,8 +477,10 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("plots").onclick=async()=>{
     if(plotBusy||assemblyBusy)return;
     const before=current,token=epoch,baseSnapshot=catalog();
-    const valid=()=>token===epoch&&current===before&&catalog()===baseSnapshot;
-    plotBusy=true;plotButtons();
+    const controller=new AbortController();
+    const valid=()=>!controller.signal.aborted&&token===epoch&&current===before&&catalog()===baseSnapshot;
+    plotRequest=controller;plotBusy=true;plotButtons();
+    const deadline=setTimeout(()=>cancelPlots("取得不可: 製造ZIP取得の制限時間を超過しました"),360000);
     try{
       if(!before?.report.board||before.report.preview.ratlines.length||!globalThis.crypto?.subtle)
         throw Error("配線済みの設計とHTTPSまたはlocalhostが必要です");
@@ -486,7 +495,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       const hash=await sha(source);
       if(!valid())return;
       const endpoint=new URL(mixed?"/api/common-mixed-four-layer-plots":"/api/common-side-model-plots",location.origin);
-      const opts={cache:"no-store",redirect:"error",credentials:"same-origin"};
+      const opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
       plotStatus("両面製造参考サービスを確認中…");
       const info=await readServiceJson(await fetch(endpoint,opts),8192,valid);
       if(!valid())return;
@@ -506,7 +515,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       window.document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
       plotStatus((mixed?"混在4層":"両面")+"参考ZIP取得（発注不可）・Gerber "+summary.layers+" 層・警告 "+summary.findings+" 件・BOM/CPL未対応");
     }catch(e){if(valid())plotStatus("取得不可: "+e.message)}
-    finally{plotBusy=false;plotButtons();}
+    finally{clearTimeout(deadline);plotRequest=null;plotBusy=false;plotButtons();}
   };
   const assemblyKeys=["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"];
   const assemblyLabels=["中心X mm","中心Y mm","角度補正 °","中心位置の根拠","角度の根拠"];

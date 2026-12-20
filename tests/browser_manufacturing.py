@@ -1020,6 +1020,80 @@ def run():
                     assert json.loads(four_json.input_value()) == adopted
                     print("Live Chromium common four-layer route and independent DRC verified:", fixture.name, flush=True)
 
+                # Mixed four-layer registered THT and frozen SMD: real browser,
+                # actual authenticated HTTP, actual KiCad, no route interception.
+                side_panel = page.locator("#common-side-panel")
+                if not side_panel.evaluate("(el)=>el.open"):
+                    side_panel.locator(":scope > summary").click()
+                def side(name):
+                    return page.locator("#common-side-" + name)
+                ordinary_before_side = page.evaluate("(key)=>localStorage.getItem(key)", KEY)
+                for code, ref, inner, rotation in (("C17414","R1","inner1",0), ("C14663","C1","inner2",180)):
+                    mixed = page.evaluate("""async ([code,ref,inner,rotation])=>{
+                      const {enableIndependentRegisteredDraftBatch}=await import('./draft-workspace.js');
+                      const catalog=await (await fetch('catalog.json')).json();
+                      const pin=(ref,pin)=>({ref,pin});
+                      const part=catalog.parts.find(p=>p.lcsc===code);
+                      const p={schemaVersion:1,name:'Live mixed '+ref,board:{width:40,height:30},
+                        components:[['J1','C158012',-7],[ref,code,7]].map(([ref,lcsc,x])=>({ref,lcsc,
+                          schematic:{x,y:0,rotation:0},pcb:{x,y:0,rotation:0}})),
+                        nets:[{name:'SIGNAL',pins:[pin('J1','1'),pin(ref,'1')]}],routes:[]};
+                      const reference={format:'pcbwb-exact-footprint-reference',version:1,units:'mm',lcsc:code,
+                        manufacturerPart:part.manufacturerPart,package:part.package,
+                        source:'https://example.invalid/smd',drawing:'Synthetic fixture',datum:'Top view',
+                        pads:[{pin:'1',x:0,y:-1.27,width:1,height:.8,shape:'rect',rotation:0},
+                              {pin:'2',x:0,y:1.27,width:1,height:.8,shape:'rect',rotation:0}]};
+                      const evidence=enableIndependentRegisteredDraftBatch(catalog,p,[],[reference]);
+                      p.components[1].pcb={x:7,y:0,rotation,side:'bottom'};
+                      p.routes=[{id:'T1',net:'SIGNAL',from:pin('J1','1'),to:pin(ref,'1'),layer:inner,width:.25,
+                        waypoints:[{x:0,y:rotation===0?-1.27:1.27,via:{diameter:.7,drill:.3,toLayer:'bottom'}}]}];
+                      return {format:'pcbwb-persistent-mixed-review',version:1,evidence,
+                        project:{...p,schemaVersion:4,board:{...p.board,copperLayerCount:4}}};
+                    }""",[code,ref,inner,rotation])
+                    side("mixed-load").check()
+                    side("load").set_input_files({"name":"mixed.json","mimeType":"application/json",
+                                                  "buffer":json.dumps(mixed).encode("utf8")})
+                    expect(side("status")).to_contain_text("混在編集")
+                    side("board-width").fill("44")
+                    side("board-height").fill("34")
+                    side("board-settings").click()
+                    side("route").select_option("T1")
+                    side("width").fill("0.3")
+                    side("update").click()
+                    with page.expect_download() as saved:
+                        side("save").click()
+                    committed = json.loads(Path(saved.value.path()).read_text(encoding="utf8"))
+                    assert committed["project"]["board"]["width"] == 44
+                    assert committed["project"]["routes"][0]["width"] == .3
+                    assert committed["evidence"] == mixed["evidence"]
+                    expect(side("assembly-template")).to_be_disabled()
+                    expect(side("plots-cancel")).to_be_disabled()
+                    with page.expect_download(timeout=390000) as downloaded:
+                        side("plots").click()
+                    result = downloaded.value
+                    assert result.suggested_filename == "PCBWB-COMMON-MIXED-FOUR-LAYER-DO-NOT-ORDER.zip"
+                    expect(side("plots-status")).to_contain_text("混在4層参考ZIP取得（発注不可）")
+                    expect(side("plots-cancel")).to_be_disabled()
+                    with zipfile.ZipFile(result.path()) as archive:
+                        assert archive.testzip() is None and len(archive.namelist()) == 16
+                        manifest = json.loads(archive.read("review-manifest.json"))
+                        assert manifest["format"] == "pcbwb-common-mixed-four-layer-fabrication-review"
+                        assert manifest["orderReady"] is False and manifest["manufacturingQualified"] is False
+                        assert json.loads(archive.read("design.json")) == committed
+                        assert set(archive.namelist()) == set(manifest["files"]) | {"review-manifest.json"}
+                        assert manifest["drc"]["errors"] == manifest["drc"]["unconnected"] == 0
+                        assert manifest["drill"]["platedComponentHoles"] == 2
+                        assert manifest["drill"]["platedViaHoles"] == 1
+                        assert manifest["netAudit"]["serializedNetAssignmentsVerified"] is True
+                        assert manifest["gerber"]["backPasteGeometry"]["padFlashes"] == 2
+                        assert set(manifest["gerber"]["layers"]) == {"F.Cu","In1.Cu","In2.Cu","B.Cu"}
+                        for name, identity in manifest["files"].items():
+                            payload = archive.read(name)
+                            assert len(payload) == identity["bytes"]
+                            assert hashlib.sha256(payload).hexdigest() == identity["sha256"]
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
+                    print("Live Chromium mixed four-layer review ZIP verified:", ref, flush=True)
+
                 # Graphical through-via commit -> authenticated combined artwork ZIP ->
                 # independent KiCad DRC, Gerber and Excellon audit. Two mount families.
                 artwork = page.locator("#common-silk-panel")
