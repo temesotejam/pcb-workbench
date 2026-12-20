@@ -2,6 +2,7 @@
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "./common-side-aware-review.js";
 
 import {appendRouteWaypoint,routeDraftCopper} from "./route-geometry.js";
+import {attachGraphicEditor} from "./editor-graphics.js";
 
 const layers=["top","inner1","inner2","bottom"];
 const colors={top:"#e6a36c",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"};
@@ -21,6 +22,10 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <label>新規面<select id="common-side-new-face"><option value="top">表面</option><option value="bottom">裏面</option></select></label>
   <button type="button" id="common-side-add-part">未接続部品を追加</button>
   <p>固定資料のあるSMDのみ。追加時の回路図座標は原点、角度は0°です。接続済み部品の削除は拒否します。</p>
+  <fieldset><legend>グラフィカル回路図（回路図・PCB共通）</legend>
+  <p>部品をドラッグまたは矢印キーで移動、Rで回転。ピン→任意の経由点→別ピンで配線を描画します。破線は論理接続のみ、交差は自動接続しません。Lでネットラベル、Shift+Deleteで明示的な電気切断（銅箔付きは拒否）。独立ERC未実行。</p>
+  <svg id="common-side-schematic" role="img" aria-label="両面設計の回路図編集" style="width:100%;max-height:480px;min-height:200px;touch-action:none"></svg>
+  </fieldset>
   <fieldset><legend>論理ネット編集（回路図・PCB共通）</legend>
   <label>接続元ピン<select id="common-side-net-from"></select></label>
   <label>接続先ピン<select id="common-side-net-to"></select></label>
@@ -88,6 +93,9 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   const plotStatus=s=>$("plots-status").textContent=s;
   const status=s=>$("status").textContent=s;
   const guard=fn=>{try{fn()}catch(e){status("変更拒否: "+e.message)}};
+  const renderSchematic=attachGraphicEditor($("schematic"),"schematic",change=>guard(()=>
+    edit(change.type==="connect-pins"?{...change,waypoints:change.waypoints??[]}:change)),status);
+  const editorOptions=()=>({...options(),includeCatalog:true});
   const base=()=>{const b=catalog();if(!b)throw Error("カタログ未読込");return b};
   const requireCurrent=()=>{if(!current)throw Error("先に共通JSONを読込してください");return current};
   const fill=(id,rows,preferred="")=>{
@@ -156,15 +164,15 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     fill("route",[["","新規"],...next.document.project.routes.map(r=>[r.id,r.id+" / "+r.net])]);
     $("place").disabled=!next.document.project.components.length;
     $("add").disabled=pins.length<2;$("board").disabled=!next.report.board;
-    placement();routeSelection();draw();clearAssembly();plotStatus("製造参考ZIP未取得");
+    placement();routeSelection();draw();renderSchematic(next.document.project,next.catalog);clearAssembly();plotStatus("製造参考ZIP未取得");
     status("参考設計: "+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可");
   }
   function load(doc){
-    const next=openCommonSideAwareReviewDocument(base(),doc,options());
+    const next=openCommonSideAwareReviewDocument(base(),doc,editorOptions());
     if(current&&!confirmReplace()){status("置換を取消しました");return}
     accept(next,true);
   }
-  function edit(change){accept(editCommonSideAwareReviewDocument(base(),requireCurrent().document,change,options()))}
+  function edit(change){accept(editCommonSideAwareReviewDocument(base(),requireCurrent().document,change,editorOptions()))}
   $("copy").onclick=()=>guard(()=>{const doc=source();if(!doc)throw Error("確定した共通4層設計が必要です");load(doc)});
   $("load").onchange=async()=>{
     cancelDrag();cancelSketch();const input=$("load"),file=input.files[0],token=++epoch;
