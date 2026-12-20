@@ -81,22 +81,34 @@ export function resolveCommonSideAwareReviewGeometry(base,source,options={}){
   return admit(base,source,options);
 }
 export function openCommonSideAwareReviewDocument(base,source,options={}){
-  const {document,report}=admit(base,source,options);
-  return {document,report};
+  const {document,report,catalog}=admit(base,source,options);
+  return {document,report,...(options.includeCatalog===true?{catalog}:{})};
 }
 // Explicit copy edit: preserve frozen evidence, logical and drawing data.
 export function editCommonSideAwareReviewDocument(base,source,edit,options={}){
   const {document,catalog,project}=admit(base,source,options);
-  const keys={"add-component":"lcsc,rotation,side,type,x,y","remove-component":"ref,type","connect-pins":"from,to,type","disconnect-schematic-pin":"pin,ref,type",place:"ref,rotation,side,type,view,x,y","add-route":"from,layer,to,type,waypoints,width",
+  const keys={"add-component":"lcsc,rotation,side,type,x,y","remove-component":"ref,type","connect-pins":Object.hasOwn(edit??{},"waypoints")?"from,to,type,waypoints":"from,to,type","disconnect-schematic-pin":"pin,ref,type",
+    "set-schematic-label":"name,pin,ref,type","remove-schematic-label":"pin,ref,type",
+    "update-schematic-wire":"id,type,waypoints","remove-schematic-wire":"id,type",
+    "split-schematic-wire":"id,newName,type","move-schematic-junction":"id,type,x,y",
+    "set-schematic-junction-label":"id,name,type","remove-schematic-junction-label":"id,type",
+    "connect-schematic-junction":"id,pin,ref,type,waypoints",
+    "branch-schematic-wire":Object.hasOwn(edit??{},"cursor")?"cursor,id,pin,ref,type,waypoints":"id,pin,ref,type,waypointIndex,waypoints",
+    "set-schematic-wire-label":Object.hasOwn(edit??{},"cursor")?"cursor,id,name,type":"id,name,type,waypointIndex",
+    place:edit?.view==="schematic"?"ref,rotation,type,view,x,y":"ref,rotation,side,type,view,x,y","add-route":"from,layer,to,type,waypoints,width",
     "update-route":"id,layer,type,waypoints,width","remove-route":"id,type"};
   if(!Object.hasOwn(keys,edit?.type)||!exact(edit,keys[edit.type])||
      (edit.type==="add-component"&&(!["top","bottom"].includes(edit.side)||![edit.x,edit.y].every(mm)||
        ![0,90,180,270].includes(edit.rotation)||!document.evidence.some(e=>e.candidate.lcsc===edit.lcsc&&e.editableDraft===true)))||
-     (edit.type==="place"&&(edit.view!=="pcb"||!["top","bottom"].includes(edit.side)||![edit.x,edit.y].every(mm)))||
+     (edit.type==="place"&&(!["schematic","pcb"].includes(edit.view)||
+       (edit.view==="pcb"&&(!["top","bottom"].includes(edit.side)||![edit.x,edit.y].every(mm)))))||
+     (Object.hasOwn(edit,"waypoints")&&!edit.type.endsWith("-route")&&
+       (!Array.isArray(edit.waypoints)||edit.waypoints.some(q=>!exact(q,"x,y"))))||
+     (Object.hasOwn(edit,"cursor")&&!exact(edit.cursor,"x,y"))||
      (edit.type.endsWith("-route")&&edit.type!=="remove-route"&&
       (!mm(edit.width)||!Array.isArray(edit.waypoints)||edit.waypoints.some(q=>!mixedReviewWaypoint(q,true,true))))||
      (["add-route","connect-pins"].includes(edit.type)&&(!exact(edit.from,"pin,ref")||!exact(edit.to,"pin,ref"))))
-    fail("explicit component, logical pin, PCB placement or route edit required");
+    fail("explicit component, schematic, PCB placement or route edit required");
   // Reuse the shared logical lifecycle. No silent net/route deletion and no
   // substitution from the supplier footprint map. Re-admit the entire copy.
   if(edit.type==="remove-component"&&(project.nets.some(n=>n.pins.some(p=>p.ref===edit.ref))||
@@ -108,6 +120,11 @@ export function editCommonSideAwareReviewDocument(base,source,edit,options={}){
     const ref=next.components.at(-1).ref;
     next=applyDetachedSideEdit(next,{type:"place",view:"pcb",ref,x:edit.x,y:edit.y,rotation:edit.rotation,side:edit.side},catalog);
   }else next=applyDetachedSideEdit(project,edit,catalog);
+  // An explicitly detached final pin must not leave an inadmissible empty net.
+  if(edit.type==="disconnect-schematic-pin"){
+    const owner=project.nets.find(n=>n.pins.some(p=>p.ref===edit.ref&&p.pin===edit.pin));
+    next.nets=next.nets.filter(n=>n.name!==owner?.name||n.pins.length);
+  }
   document.project={...next,schemaVersion:4};
   return openCommonSideAwareReviewDocument(base,document,options);
 }
