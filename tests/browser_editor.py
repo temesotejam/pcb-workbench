@@ -6013,6 +6013,33 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 cs("waypoints").fill(json.dumps(mixed["project"]["routes"][0]["waypoints"]))
                 cs("add").click()
                 expect(cs("preview").locator("[data-side-via]")).to_have_count(1)
+                cs("new-part").select_option(code)
+                cs("new-x").fill("12")
+                cs("new-y").fill("6")
+                cs("new-face").select_option("top")
+                cs("add-part").click()
+                new_ref = ref[0] + "2"
+                expect(cs("preview").locator('[data-side-ref="'+new_ref+'"]')).to_have_count(2)
+                cs("net-from").select_option(json.dumps({"ref":new_ref,"pin":"1"},separators=(",",":")))
+                cs("net-to").select_option(json.dumps({"ref":"J1","pin":"1"},separators=(",",":")))
+                cs("net-connect").click()
+                expect(cs("preview").locator("[data-side-ratline]")).to_have_count(1)
+                cs("net-name").select_option("SIGNAL")
+                cs("net-new-name").fill("INPUT")
+                cs("net-rename").click()
+                with common_side_page.expect_download() as output:
+                    cs("save").click()
+                logical = json.loads(Path(output.value.path()).read_text())
+                assert logical["project"]["routes"][0]["net"] == "INPUT"
+                assert logical["project"]["routes"][0]["layer"] == inner
+                assert logical["evidence"] == mixed["evidence"]
+                cs("net-from").select_option(json.dumps({"ref":new_ref,"pin":"1"},separators=(",",":")))
+                cs("net-disconnect").click()
+                expect(cs("preview").locator("[data-side-ratline]")).to_have_count(0)
+                cs("ref").select_option(new_ref)
+                cs("remove-part").click()
+                expect(cs("preview").locator('[data-side-ref="'+new_ref+'"]')).to_have_count(0)
+                expect(cs("preview").locator("[data-side-via]")).to_have_count(1)
                 expect(cs("plots")).to_be_disabled()
                 assert common_side_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == original_storage
             common_side_context.close()
