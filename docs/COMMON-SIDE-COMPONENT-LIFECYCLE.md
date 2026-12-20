@@ -1,0 +1,5 @@
+# Common side component lifecycle — 2026-12-20 JST
+
+PR #434 passed all three final-head workflows: build 50560370195, manufacturing 50560370202, container 50560370256; squash merged e19b8f1.
+
+Add/remove unconnected SMD components in the independent common schema-4 side-aware model and browser. Only already frozen reference evidence; explicit PCB coordinates and side, schematic position initially origin, no automatic net assignment, no silent deletion of connected pins/copper. Full re-admission and prior review invalidation remain mandatory. Existing model/serializer reused; no new dependencies or approval changes. RR/RC regression covers both faces, geometry, evidence/route/net preservation, invalid placement and removal rejection. 54 isolated assertions passed using 16 actual fetched modules with ESM/clone/UTF-8 adapters; not real browser or KiCad. New full CI pending. Local GitHub DNS failed; Node available, Bun/KiCad CLI absent. Next: CI, schematic net edits and browser regression, then THT/zone/silk parity. No user-design edits or orders.

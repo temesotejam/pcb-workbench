@@ -87,15 +87,27 @@ export function openCommonSideAwareReviewDocument(base,source,options={}){
 // Explicit copy edit: preserve frozen evidence, logical and drawing data.
 export function editCommonSideAwareReviewDocument(base,source,edit,options={}){
   const {document,catalog,project}=admit(base,source,options);
-  const keys={place:"ref,rotation,side,type,view,x,y","add-route":"from,layer,to,type,waypoints,width",
+  const keys={"add-component":"lcsc,rotation,side,type,x,y","remove-component":"ref,type",place:"ref,rotation,side,type,view,x,y","add-route":"from,layer,to,type,waypoints,width",
     "update-route":"id,layer,type,waypoints,width","remove-route":"id,type"};
   if(!Object.hasOwn(keys,edit?.type)||!exact(edit,keys[edit.type])||
+     (edit.type==="add-component"&&(!["top","bottom"].includes(edit.side)||![edit.x,edit.y].every(mm)||
+       ![0,90,180,270].includes(edit.rotation)||!document.evidence.some(e=>e.candidate.lcsc===edit.lcsc&&e.editableDraft===true)))||
      (edit.type==="place"&&(edit.view!=="pcb"||!["top","bottom"].includes(edit.side)||![edit.x,edit.y].every(mm)))||
      (edit.type.endsWith("-route")&&edit.type!=="remove-route"&&
       (!mm(edit.width)||!Array.isArray(edit.waypoints)||edit.waypoints.some(q=>!mixedReviewWaypoint(q,true,true))))||
      (edit.type==="add-route"&&(!exact(edit.from,"pin,ref")||!exact(edit.to,"pin,ref"))))
-    fail("explicit PCB placement or route edit required");
-  const next=applyDetachedSideEdit(project,edit,catalog);
+    fail("explicit component, PCB placement or route edit required");
+  // Reuse the shared logical lifecycle. No silent net/route deletion and no
+  // substitution from the supplier footprint map. Re-admit the entire copy.
+  if(edit.type==="remove-component"&&(project.nets.some(n=>n.pins.some(p=>p.ref===edit.ref))||
+     project.routes.some(r=>r.from.ref===edit.ref||r.to.ref===edit.ref)))
+    fail("disconnect component and remove attached routes before removal");
+  let next;
+  if(edit.type==="add-component"){
+    next=applyDetachedSideEdit(project,{type:"add-component",lcsc:edit.lcsc},catalog);
+    const ref=next.components.at(-1).ref;
+    next=applyDetachedSideEdit(next,{type:"place",view:"pcb",ref,x:edit.x,y:edit.y,rotation:edit.rotation,side:edit.side},catalog);
+  }else next=applyDetachedSideEdit(project,edit,catalog);
   document.project={...next,schemaVersion:4};
   return openCommonSideAwareReviewDocument(base,document,options);
 }

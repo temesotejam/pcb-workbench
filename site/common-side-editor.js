@@ -15,7 +15,14 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
   <p role="status" id="common-side-status">未読込</p>
   <fieldset id="common-side-controls" disabled>
+  <label>追加部品（固定資料）<select id="common-side-new-part"></select></label>
+  <label>新規 X mm<input type="number" step="any" value="0" id="common-side-new-x"></label>
+  <label>新規 Y mm<input type="number" step="any" value="0" id="common-side-new-y"></label>
+  <label>新規面<select id="common-side-new-face"><option value="top">表面</option><option value="bottom">裏面</option></select></label>
+  <button type="button" id="common-side-add-part">未接続部品を追加</button>
+  <p>固定資料のあるSMDのみ。追加時の回路図座標は原点、角度は0°です。接続済み部品の削除は拒否します。</p>
   <label>部品<select id="common-side-ref"></select></label>
+  <button type="button" id="common-side-remove-part">選択した未接続部品を削除</button>
   <label>X mm<input type="number" step="any" id="common-side-x"></label>
   <label>Y mm<input type="number" step="any" id="common-side-y"></label>
   <label>角度<select id="common-side-angle"><option>0</option><option>90</option><option>180</option><option>270</option></select></label>
@@ -125,6 +132,12 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     const ref=replace?"":$("ref").value,from=replace?"":$("from").value,to=replace?"":$("to").value;
     cancelDrag();cancelSketch();current=next;epoch++;$("controls").disabled=false;
     fill("ref",next.document.project.components.map(c=>[c.ref,c.ref]),ref);
+    const partChoices=next.document.evidence.filter(e=>e.editableDraft===true&&e.preview?.previewPads?.length&&
+      e.preview.previewPads.every(p=>p.shape==="rect"&&p.rotation%90===0&&p.drill===undefined))
+      .map(e=>[e.candidate.lcsc,e.candidate.lcsc+" / "+e.candidate.manufacturerPart]);
+    fill("new-part",partChoices,$("new-part").value);
+    $("add-part").disabled=!partChoices.length;
+    $("remove-part").disabled=!next.document.project.components.length;
     const pins=next.report.preview.pads.map(p=>[pinValue(p),p.ref+":"+p.pin+" / "+p.layer]);
     fill("from",pins,from);fill("to",pins,to);
     fill("route",[["","新規"],...next.document.project.routes.map(r=>[r.id,r.id+" / "+r.net])]);
@@ -314,6 +327,9 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("route").onchange=()=>{cancelSketch();if($("route").value){$("sketch").checked=false;$("sketch").onchange();}routeSelection();};
   $("view").onchange=()=>{cancelDrag();cancelSketch();draw()};
   for(const id of ["from","to","width","waypoints"])$(id).addEventListener("change",cancelSketch);
+  $("add-part").onclick=()=>guard(()=>edit({type:"add-component",lcsc:$("new-part").value,
+    x:$("new-x").valueAsNumber,y:$("new-y").valueAsNumber,rotation:0,side:$("new-face").value}));
+  $("remove-part").onclick=()=>guard(()=>edit({type:"remove-component",ref:$("ref").value}));
   $("place").onclick=()=>guard(()=>edit({type:"place",view:"pcb",ref:$("ref").value,x:$("x").valueAsNumber,y:$("y").valueAsNumber,rotation:Number($("angle").value),side:$("face").value}));
   const geometry=from=>{
     if($("waypoints").value.length>64000)throw Error("中継点JSONが長すぎます");

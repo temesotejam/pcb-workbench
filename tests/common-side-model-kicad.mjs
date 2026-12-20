@@ -39,6 +39,27 @@ try{
       document=editCommonSideAwareReviewDocument(base,document,{type:"add-route",from:pin("R1",p),to:pin(ref,p),layer:"top",width:.25,
         waypoints:[{x,y:0,via:{diameter:.7,drill:.3,toLayer:"bottom"}}]}).document;
     }
+    // A new disconnected object joins the shared schematic/PCB model on either
+    // face using the already frozen evidence, without touching existing copper.
+    for(const side of ["top","bottom"]){
+      const edit={type:"add-component",lcsc:"C17414",x:10,y:0,rotation:90,side};
+      const added=editCommonSideAwareReviewDocument(base,document,edit);
+      const c=added.document.project.components.at(-1);
+      assert.equal(c.lcsc,"C17414");
+      assert.deepEqual(c.schematic,{x:0,y:0,rotation:0});
+      assert.deepEqual(c.pcb,{x:10,y:0,rotation:90,side});
+      assert.deepEqual(added.document.project.routes,document.project.routes);
+      assert.deepEqual(added.document.project.nets,document.project.nets);
+      assert.deepEqual(added.document.evidence,document.evidence);
+      assert.equal(added.report.preview.pads.filter(p=>p.ref===c.ref&&p.layer===side).length,2);
+      assert.equal(added.report.orderReady,false);
+      assert.deepEqual(editCommonSideAwareReviewDocument(base,added.document,{type:"remove-component",ref:c.ref}).document,document);
+      assert.throws(()=>editCommonSideAwareReviewDocument(base,document,{...edit,x:100}));
+      assert.throws(()=>editCommonSideAwareReviewDocument(base,document,{...edit,lcsc:"C000000000"}));
+      assert.throws(()=>editCommonSideAwareReviewDocument(base,document,{...edit,side:"inner1"}));
+    }
+    assert.throws(()=>editCommonSideAwareReviewDocument(base,document,{type:"remove-component",ref:"R1"}),/disconnect/);
+    assert.throws(()=>editCommonSideAwareReviewDocument(base,flipped,{type:"remove-component",ref:"R1"}),/disconnect/);
     const admitted=openCommonSideAwareReviewDocument(base,document);
     assert.equal(admitted.report.preview.ratlines.length,0);
     assert.equal(admitted.report.preview.vias.length,2);
