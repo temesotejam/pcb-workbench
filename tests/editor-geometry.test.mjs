@@ -406,3 +406,32 @@ test("side-aware pad contacts: cardinal rectangles and plated outer envelopes",(
   assert.equal(capped.total,3);assert.deepEqual(capped.contacts,[{a:"A:1",b:"B:1"}]);
   assert.equal(capped.incomplete,false);
 });
+
+test("side-aware reference clearance: exact outer distance, layers and net identity",()=>{
+  const rect=(ref,x=0,y=0,layer="top",pin="1",rotation=0)=>({ref,pin,shape:"rect",width:2,height:1,x,y,layer,rotation});
+  const circle=(ref,x=0,y=0)=>({ref,pin:"1",shape:"circle",radius:1,drill:.5,x,y});
+  const scan=(pads,opts={})=>sidePadContacts(pads,{clearance:.2,...opts});
+  const same=new Map([["A:1","N"],["B:1","N"]]),different=new Map([["A:1","N"],["B:1","M"]]);
+  assert.equal(scan([rect("A"),rect("B",2.1)],{netByPin:different}).clearanceTotal,1);
+  assert.equal(scan([rect("A"),rect("B",2.1)],{netByPin:same}).clearanceTotal,0);
+  assert.equal(scan([rect("A"),rect("B",2.2)]).clearanceTotal,0);
+  assert.equal(scan([rect("A"),rect("B",2.15,1.15)]).clearanceTotal,0);
+  assert.equal(scan([rect("A"),rect("B",2.1,1.1)]).clearanceTotal,1);
+  assert.equal(scan([rect("A"),rect("B",0,0,"bottom")]).clearanceTotal,0);
+  assert.equal(scan([rect("A"),rect("A",2.1,0,"top","2")]).clearanceTotal,1);
+  assert.equal(scan([rect("A",0,0,"top","1",90),rect("B",1.6)]).clearanceTotal,1);
+  assert.equal(scan([circle("A"),rect("B",2.1,0,"bottom")]).clearanceTotal,1);
+  assert.equal(scan([circle("A"),circle("B",2.1)]).clearanceTotal,1);
+  assert.equal(scan([rect("A"),rect("B",1.9)],{netByPin:same}).total,1);
+  assert.equal(scan([rect("A"),rect("B",1.9)],{netByPin:same}).clearanceTotal,0);
+  const p=[rect("A"),rect("B",2.1)],snapshot=JSON.stringify(p),result=scan(p);
+  assert.ok(Math.abs(result.clearances[0].gap-.1)<1e-9);
+  assert.equal(JSON.stringify(p),snapshot);
+  assert.equal(scan(p,{pairLimit:0}).incomplete,true);
+  assert.equal(scan(p,{reportLimit:0}).clearanceTotal,1);
+  assert.equal(scan(p,{reportLimit:0}).clearances.length,0);
+  assert.equal(scan([rect("A"),rect("B",0,0,"top","1",45)]).incomplete,true);
+  assert.equal(scan(p,{clearance:0}).clearances,undefined);
+  assert.throws(()=>scan(p,{clearance:NaN}));
+  assert.throws(()=>scan(p,{clearance:6}));
+});

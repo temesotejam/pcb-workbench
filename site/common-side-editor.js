@@ -72,6 +72,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <p role="status" id="common-side-sketch-status">始点ランド→中継点（任意）→同一ネットの終点ランド。Escで取消。仮配線はDRC未実行です。</p>
   <svg id="common-side-preview" tabindex="0" role="img" aria-label="両面PCB参考プレビュー" style="width:100%;max-height:480px;min-height:160px"></svg>
   <p role="status" id="common-side-pad-contacts">ランド接触: 未確認</p><p>異なる部品の同一銅箔層にあるランド外形の接触候補を表示します。部品外形・穴間隔・配線・ネットのDRCではありません。接触候補がなくても製造可を意味しません。</p>
+  <label>ランド間の参考最小間隔 mm（0で無効）<input id="common-side-clearance" type="number" min="0" max="5" step="any" value="0.2"></label>
+  <p role="status" id="common-side-pad-clearances">ランド間隔: 未確認</p><p>異ネット・未割当のランド間隔候補を橙色、従来の接触候補を優先して赤色表示します。同一部品内も対象。穴・配線・ビア・ゾーン・製造ルールのDRCではありません。設定値は参考表示のみです。</p>
   <label>既存配線<select id="common-side-route"></select></label>
   <label>始点<select id="common-side-from"></select></label>
   <label>終点<select id="common-side-to"></select></label>
@@ -163,7 +165,13 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   function draw(){
     const svg=$("preview");svg.replaceChildren();if(!current)return;
     const {width,height}=current.document.project.board,p=current.report.preview,view=$("view").value;
-    const scan=sidePadContacts(p.pads),contactPins=new Set(scan.contacts.flatMap(c=>[c.a,c.b]));
+    const input=$("clearance"),value=input.valueAsNumber,valid=input.value!==""&&Number.isFinite(value)&&value>=0&&value<=5;
+    const netByPin=new Map(current.document.project.nets.flatMap(n=>n.pins.map(p=>[p.ref+":"+p.pin,n.name])));
+    const scan=sidePadContacts(p.pads,{clearance:valid?value:0,netByPin}),contactPins=new Set(scan.contacts.flatMap(c=>[c.a,c.b]));
+    const clearancePins=new Set((scan.clearances??[]).flatMap(c=>[c.a,c.b]));
+    $("pad-clearances").textContent=!valid?"ランド間隔: 0〜5 mmの数値を入力してください":value===0?"ランド間隔: 無効":
+      "ランド間隔候補: "+(scan.incomplete?"検査範囲内 ":"")+scan.clearanceTotal+" 件"+
+      (scan.incomplete?"（一部未検査）":"")+(scan.clearanceTotal>scan.clearances.length?"（先頭"+scan.clearances.length+"組を強調）":"")+" / 独立DRC未実行";
     $("pad-contacts").textContent="ランド接触候補: "+(scan.incomplete?"検査範囲内 ":"")+scan.total+" 件"+
       (scan.incomplete?"（一部未検査）":"")+(scan.total>scan.contacts.length?"（先頭"+scan.contacts.length+"組を強調）":"")+
       " / 独立DRC未実行";
@@ -180,8 +188,9 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     if(view==="all")for(const s of p.ratlines)line(s,{stroke:"#d4d4d4","stroke-width":.12,"stroke-dasharray":".5 .4","data-side-ratline":s.net});
     for(const s of p.segments)if(visible(s.layer))line(s,{stroke:colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-side-segment":s.routeId,"data-layer":s.layer});
     for(const a of p.pads)if(a.drill!==undefined||visible(a.layer)){
-      const plated=a.drill!==undefined,contact=contactPins.has(a.ref+":"+a.pin),attrs={fill:plated?"#d3a552":colors[a.layer],stroke:contact?"#ff6666":"#fff","stroke-width":contact?.20:.06,
-        ...(contact?{"data-side-pad-contact":""}:{}),
+      const plated=a.drill!==undefined,contact=contactPins.has(a.ref+":"+a.pin),near=clearancePins.has(a.ref+":"+a.pin),
+        attrs={fill:plated?"#d3a552":colors[a.layer],stroke:contact?"#ff6666":near?"#ffb347":"#fff","stroke-width":contact||near?.20:.06,
+        ...(contact?{"data-side-pad-contact":""}:{}),...(near?{"data-side-pad-clearance":""}:{}),
         "data-side-pad":a.ref+":"+a.pin,"data-side-ref":a.ref,"data-side-pin":a.pin,"data-layer":plated?"all":a.layer};
       const label=a.ref+":"+a.pin+" / "+(plated?"THT / 全銅箔層":a.layer);
       if(a.shape==="circle")add("circle",{cx:a.x,cy:-a.y,r:a.radius,...attrs},label);
@@ -305,7 +314,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       for(const pad of canvas.querySelectorAll("[data-side-ref],[data-side-hole-ref]")){
         if((pad.getAttribute("data-side-ref")??pad.getAttribute("data-side-hole-ref"))!==ref)continue;
         const clone=pad.cloneNode(true);
-        for(const key of ["data-side-ref","data-side-pad","data-side-pin","data-side-hole-ref","data-side-plated-hole","data-side-pad-contact"])
+        for(const key of ["data-side-ref","data-side-pad","data-side-pin","data-side-hole-ref","data-side-plated-hole","data-side-pad-contact","data-side-pad-clearance"])
           clone.removeAttribute(key);
         ghost.append(clone);
       }
@@ -446,6 +455,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("ref").onchange=()=>{cancelDrag();cancelSketch();placement()};
   $("route").onchange=()=>{cancelSketch();if($("route").value){$("sketch").checked=false;$("sketch").onchange();}routeSelection();};
   $("view").onchange=()=>{cancelDrag();cancelSketch();draw()};
+  $("clearance").onchange=()=>{cancelDrag();cancelSketch();draw()};
   $("from").addEventListener("change",()=>{if($("from").value)$("start-layer").value=padLayer(selectedPin("from"));});
   for(const id of ["from","to","width","waypoints","start-layer"])$(id).addEventListener("change",cancelSketch);
   $("board-settings").onclick=()=>guard(()=>edit({type:"board-settings",name:$("project-name").value,
