@@ -6,7 +6,7 @@ import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {appendRouteWaypoint,routeDraftCopper} from "./route-geometry.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {sidePadContacts,sidePadRouteClearances} from "./editor-geometry.js";
-import {inspectSideRoutedCopper,inspectCommonRouteDraftClearance} from "./copper-clearance.js";
+import {inspectSideRoutedCopper,inspectCommonRouteDraftClearance,requireCommonDraftClearance} from "./copper-clearance.js";
 
 const layers=["top","inner1","inner2","bottom"];
 const colors={top:"#e6a36c",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"};
@@ -71,7 +71,9 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-sketch-back">直前の中継点を戻す</button>
   <button type="button" id="common-side-sketch-cancel">仮配線を取消</button>
   <p role="status" id="common-side-sketch-status">始点ランド→中継点（任意）→同一ネットの終点ランド。Escで取消。仮配線はDRC未実行です。</p>
-  <p role="status" id="common-side-sketch-clearances">仮配線間隔: 未確認</p><p>仮配線と既存ランド・配線・貫通ビア・基板端の参考間隔を検査し、候補を橙色で表示します。確定の拒否や自動回避は行いません。</p>
+  <p role="status" id="common-side-sketch-clearances">仮配線間隔: 未確認</p><p>仮配線と既存ランド・配線・貫通ビア・基板端の参考間隔を検査し、候補を橙色で表示します。自動回避は行いません。</p>
+  <label><input type="checkbox" id="common-side-sketch-protect"> マウス配線の確定保護（参考間隔違反・未検査時は確定しない）</label>
+  <p>初期状態は無効。実際の終点ランド中心で再検査し、拒否時は仮配線を保持します。数値配線・穴・ゾーン・正式DRCの保護ではありません。</p>
   <svg id="common-side-preview" tabindex="0" role="img" aria-label="両面PCB参考プレビュー" style="width:100%;max-height:480px;min-height:160px"></svg>
   <p role="status" id="common-side-pad-contacts">ランド接触: 未確認</p><p>異なる部品の同一銅箔層にあるランド外形の接触候補を表示します。部品外形・穴間隔・配線・ネットのDRCではありません。接触候補がなくても製造可を意味しません。</p>
   <label>銅箔間の参考最小間隔 mm（0で無効）<input id="common-side-clearance" type="number" min="0" max="5" step="any" value="0.2"></label>
@@ -470,6 +472,12 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
           if(pin.ref===sketch.from.ref&&pin.pin===sketch.from.pin)throw Error("別の終点ランドを選択してください");
           if(p.drill===undefined&&p.layer!==activeLayer())throw Error("終点の面へビアで切り替えてください");
           const change={type:"add-route",from:sketch.from,to:pin,layer:sketch.startLayer,width:sketch.width,waypoints:sketch.waypoints};
+          // Use exact pad coordinates even if the last hover was snapped elsewhere.
+          if($("sketch-protect").checked){
+            sketchCursor={x:p.x,y:p.y};
+            drawSketch();
+            requireCommonDraftClearance(current.document.project,current.report.preview,sketch,sketchCursor,$("clearance").valueAsNumber);
+          }
           // The same atomic model admission used by numeric edits validates all geometry.
           edit(change);sketchStatus("配線を確定しました（独立DRC未実行）");return;
         }

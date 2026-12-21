@@ -6327,11 +6327,38 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("sketch-status")).to_contain_text("終点の面")
                 expect(cs("preview").locator("[data-side-segment]")).to_have_count(0)
                 expect(cs("preview").locator("[data-side-via]")).to_have_count(0)
+                # The optional final admission must reject a deliberately large
+                # reference clearance on both mixed coupons without changing the model.
+                cs("sketch-cancel").click()
+                cs("clearance").fill("5")
+                cs("clearance").press("Tab")
+                expect(cs("sketch-protect")).not_to_be_checked()
+                cs("sketch-protect").check()
+                click_pad("J1","1")
+                cs("sketch-via").check()
+                cs("sketch-layer").select_option("bottom")
+                click_xy(0,-1.25)
+                with common_side_page.expect_download() as before_block:
+                    cs("save").click()
+                click_pad(ref,"1")
+                expect(cs("sketch-status")).to_contain_text("配線確定保護")
+                expect(cs("preview").locator("[data-side-sketch-preview]")).to_have_count(1)
+                expect(cs("preview").locator("[data-side-segment]")).to_have_count(0)
+                expect(cs("preview").locator("[data-side-via]")).to_have_count(0)
+                with common_side_page.expect_download() as after_block:
+                    cs("save").click()
+                assert json.loads(Path(before_block.value.path()).read_text()) == json.loads(Path(after_block.value.path()).read_text())
+                # Return to normal reference spacing; exact same valid route
+                # can be attempted with the optional protection still enabled.
+                cs("clearance").fill("0.2")
+                cs("clearance").press("Tab")
+                click_pad("J1","1")
                 cs("sketch-via").check()
                 cs("sketch-layer").select_option("bottom")
                 click_xy(0,-1.25)
                 click_pad(ref,"1")
                 expect(cs("sketch-status")).to_contain_text("配線を確定")
+                cs("sketch-protect").uncheck()
                 for layer in [inner,"bottom"]:
                     expect(cs("preview").locator('[data-side-segment][data-layer="'+layer+'"]')).to_have_count(1)
                 expect(cs("preview").locator("[data-side-via]")).to_have_count(1)
