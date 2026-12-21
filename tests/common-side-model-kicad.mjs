@@ -572,7 +572,9 @@ print(json.dumps(audit_detached_net_assignments(r["board"],r["model"],r["preview
    }
    const correctionPath=join(root,label+"-mixed-corrections.json");
    writeFileSync(correctionPath,JSON.stringify(corrections));
-   const candidate=JSON.parse(execFileSync("python3",[...correctionCommand,"--corrections",correctionPath],
+   const csvDirectory=join(root,label+"-mixed-jlcpcb-preview");
+   const candidate=JSON.parse(execFileSync("python3",[...correctionCommand,"--corrections",correctionPath,
+     "--jlcpcb-preview-dir",csvDirectory],
      {encoding:"utf8",timeout:240000}));
    assert.equal(candidate.format,"pcbwb-common-mixed-four-layer-correction-review");
    assert.equal(candidate.freshIndependentPosAudit,true);
@@ -589,6 +591,41 @@ print(json.dumps(audit_detached_net_assignments(r["board"],r["model"],r["preview
      assert.ok(Math.abs(p.candidateYmm-a.kiCadYmm-dy)<1e-6);
      assert.equal(p.candidateRotationDeg,(a.modelRotationDeg+15)%360);
    }
+   assert.equal(candidate.freshGerberOutlineAudit,true);
+   assert.deepEqual(candidate.gerberOutlineFrame.modelCenterInPosAndGerberMm,[100,-100]);
+   assert.equal(candidate.gerberOutlineFrame.posAndGerberOutlineFrameVerified,true);
+   assert.equal(candidate.gerberOutlineFrame.sha256,partsManifest.gerber.outlineIdentity.sha256);
+   const csvManifest=JSON.parse(readFileSync(join(csvDirectory,"preview-manifest.json"),"utf8"));
+   assert.deepEqual(csvManifest,candidate.jlcpcbCsvPreview);
+   assert.equal(csvManifest.format,"pcbwb-common-mixed-four-layer-jlcpcb-csv-preview");
+   assert.equal(csvManifest.boardSha256,anchor.boardSha256);
+   assert.equal(csvManifest.catalogSha256,partsManifest.catalogSha256);
+   assert.equal(csvManifest.outlineSha256,partsManifest.gerber.outlineIdentity.sha256);
+   assert.equal(csvManifest.referenceCount,candidate.placements.length);
+   for(const flag of ["centroidVerified","rotationVerified","assemblyVerified","orderReady",
+     "sourceAuthenticated","stockVerified","factoryOriginVerified"])assert.equal(csvManifest[flag],false);
+   assert.deepEqual(Object.keys(csvManifest.files).sort(),["REVIEW_ONLY-JLCPCB-BOM.csv",
+     "REVIEW_ONLY-JLCPCB-CPL.csv","corrections-review.json"].sort());
+   for(const [name,hash] of Object.entries(csvManifest.files))assert.equal(sha(join(csvDirectory,name)),hash);
+   const tables=JSON.parse(execFileSync("python3",["-c",`import csv,json,sys,pathlib
+root=pathlib.Path(sys.argv[1])
+print(json.dumps([list(csv.DictReader((root/n).open(newline="",encoding="utf8"))) for n in ("REVIEW_ONLY-JLCPCB-BOM.csv","REVIEW_ONLY-JLCPCB-CPL.csv")]))`,csvDirectory],{encoding:"utf8"}));
+   const [bomRows,cplRows]=tables;
+   assert.equal(bomRows.length,candidate.placements.length);
+   assert.equal(cplRows.length,candidate.placements.length);
+   for(const p of candidate.placements){
+     const b=bomRows.find(q=>q.Designator===p.ref), q=cplRows.find(q=>q.Designator===p.ref);
+     assert.equal(b["LCSC Part #"],p.lcsc);assert.equal(b.Footprint,p.correction.package);
+     assert.equal(q.Layer,p.side);assert.equal(Number(q["Mid X"]),p.candidateXmm);
+     assert.equal(Number(q["Mid Y"]),p.candidateYmm);assert.equal(Number(q.Rotation),p.candidateRotationDeg);
+   }
+   const sameDirectory=()=>execFileSync("python3",["-c",`import json,sys
+from pathlib import Path
+from scripts.common_mixed_four_assembly_candidate import calculate
+calculate(Path(sys.argv[1]),json.load(sys.stdin),preview_directory=Path(sys.argv[2]))
+`,partsOutput,csvDirectory],{input:JSON.stringify(corrections),stdio:["pipe","pipe","pipe"],timeout:60000});
+   assert.throws(sameDirectory);
+   for(const [name,hash] of Object.entries(csvManifest.files))assert.equal(sha(join(csvDirectory,name)),hash);
    // Exercise rejection on the fresh private review data without repeating
    // KiCad for every intentionally invalid input.
    const rejectCorrection=e=>assert.throws(()=>execFileSync("python3",["-c",`import json,sys
