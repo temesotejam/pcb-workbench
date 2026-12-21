@@ -1,4 +1,4 @@
-import {routeCopper} from "./route-geometry.js";
+import {routeCopper,routeDraftCopper} from "./route-geometry.js";
 import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
 
 // Advisory geometry only: capsule tracks, via disks and optionally exact SMD rectangles/disks.
@@ -280,6 +280,21 @@ export function inspectCommonRouteDraftClearance(project,preview,path,net,cleara
     preview.pads.reduce((n,p)=>n+(p.drill===undefined?1:4),0)+path.segments.length+4*path.vias.length;
   if(count>5000)return {...empty,complete:false,reason:"primitive limit"};
   return inspectCommonPreviewClearance(project,preview,clearance,{draft:{path,net}});
+}
+
+// Optional interactive admission checks the exact final endpoint, not the
+// snapped cursor preview. A bounded/incomplete scan is never a clean result.
+export function requireCommonDraftClearance(project,preview,draft,endpoint,clearance){
+  if(!Number.isFinite(clearance)||clearance<=0||clearance>5)
+    throw Error("配線確定保護には 0 より大きい 5 mm 以下の参考間隔が必要です");
+  if(!Number.isFinite(endpoint?.x)||!Number.isFinite(endpoint?.y))
+    throw Error("配線終点の座標が不正です");
+  const path=routeDraftCopper(draft,endpoint);
+  if(!path.segments.length)throw Error("配線形状がありません");
+  const report=inspectCommonRouteDraftClearance(project,preview,path,draft.net,clearance);
+  if(!report.complete)throw Error("参考間隔の検査未完了（配線確定保護）");
+  if(report.totalFindings)throw Error("参考間隔の干渉候補 "+report.totalFindings+" 件（配線確定保護）");
+  return report;
 }
 
 // Common schema 3/4 route waypoints contain the exact declared through-via

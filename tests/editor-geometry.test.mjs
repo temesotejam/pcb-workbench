@@ -479,7 +479,7 @@ test("pad to routed copper advisory: capsule distance, layers, nets and bounds",
   assert.throws(()=>scan([rect],[],[],{clearance:6}));
 });
 
-import {inspectSideRoutedCopper,inspectCommonRouteDraftClearance} from "../site/copper-clearance.js";
+import {inspectSideRoutedCopper,inspectCommonRouteDraftClearance,requireCommonDraftClearance} from "../site/copper-clearance.js";
 
 
 test("side routed copper shares the clearance kernel, counts per layer and never edits input",()=>{
@@ -548,4 +548,24 @@ test("live common four-layer draft checks only ephemeral copper, layer, net and 
   assert.equal(report.orderReady,false);
   assert.ok(report.findings.some(f=>[f.a,f.b].includes("draft-segment:0")));
   assert.equal(JSON.stringify({project,path,preview}),before);
+});
+
+test("optional graphical clearance protection checks exact endpoint and fails closed without mutating draft",()=>{
+  const project={schemaVersion:4,board:{width:20,height:20},nets:[]};
+  const draft={start:{x:-2,y:0},waypoints:[],width:.2,startLayer:"top",fourLayer:true,net:"N"};
+  const obstacle={ref:"J1",pin:"1",shape:"circle",x:1.5,y:.34,radius:.1,layer:"top"};
+  const preview={pads:[obstacle],segments:[],vias:[]};
+  const check=(endpoint,clearance=.2,p=preview,d=draft)=>requireCommonDraftClearance(project,p,d,endpoint,clearance);
+  const before=JSON.stringify({project,preview,draft});
+  assert.equal(check({x:1,y:0}).totalFindings,0);
+  assert.throws(()=>check({x:1.5,y:.1}),/干渉候補/);
+  assert.throws(()=>check({x:1,y:0},0),/参考間隔/);
+  assert.throws(()=>check({x:1,y:0},NaN),/参考間隔/);
+  assert.throws(()=>check({x:1,y:0},6),/参考間隔/);
+  assert.throws(()=>check({x:NaN,y:0}),/座標/);
+  assert.throws(()=>check({x:1,y:0},.2,{...preview,pads:[{...obstacle,shape:"roundrect"}]}),/検査未完了/);
+  assert.throws(()=>check({x:1,y:0},.2,{...preview,pads:Array(5001).fill(obstacle)}),/検査未完了/);
+  assert.throws(()=>check({x:9.85,y:0},.2,{...preview,pads:[]}),/干渉候補/);
+  assert.equal(check({x:1.5,y:.1},.2,{...preview,pads:[{...obstacle,layer:"bottom"}]}).totalFindings,0);
+  assert.equal(JSON.stringify({project,preview,draft}),before);
 });
