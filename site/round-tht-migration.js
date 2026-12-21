@@ -487,9 +487,25 @@ export function openCommonFourLayerReviewDocument(base,document,options={}){
 }
 // Explicit mixed mounting copy, not admitted by existing manufacturing callers.
 export function openCommonMixedSideFourLayerReviewDocument(base,document,options={}){
-  return openCommonFourLayerInternal(base,document,options,true);
+  return openCommonFourLayerInternal(base,document,{...options,allowMixedZones:false},true);
 }
-function openCommonFourLayerInternal(base,document,{localImporter=null,includeRouteIdentity=false,includeCatalog=false}={},mixedSides){
+// Separate admission: legacy mixed manufacturing must still reject zones.
+export function openCommonMixedSideFourLayerZoneDocument(base,document,options={}){
+  return openCommonFourLayerInternal(base,document,{...options,allowMixedZones:true},true);
+}
+export function editCommonMixedSideFourLayerZoneDocument(base,source,edit){
+  const {document,catalog}=openCommonMixedSideFourLayerZoneDocument(base,source,{includeCatalog:true});
+  const keys=edit?.type==="remove-zone"?"id,type":edit?.type==="update-zone"?"bounds,clearance,id,layer,net,type":edit?.type==="add-zone"?"bounds,clearance,layer,net,type":null;
+  if(!keys||!exact(edit,keys)||(edit.type!=="remove-zone"&&!exact(edit.bounds,zoneBoundsKeys)))
+    fail("explicit mixed rectangular zone edit required");
+  const logical={...copy(document.project),schemaVersion:2,routes:[]};
+  for(const c of logical.components)delete c.pcb.side;
+  const updated=applyEdit(logical,edit,catalog,true);
+  if(updated.zones.length)document.project.zones=updated.zones;
+  else delete document.project.zones;
+  return openCommonMixedSideFourLayerZoneDocument(base,document);
+}
+function openCommonFourLayerInternal(base,document,{localImporter=null,includeRouteIdentity=false,includeCatalog=false,allowMixedZones=false}={},mixedSides){
   if(!exact(document,"evidence,format,project,version")||
      document.format!=="pcbwb-persistent-mixed-review"||document.version!==1||
      document.project?.schemaVersion!==4||
@@ -505,7 +521,7 @@ function openCommonFourLayerInternal(base,document,{localImporter=null,includeRo
   bare.project.schemaVersion=3;bare.project.board={width:p.board.width,height:p.board.height};
   bare.project.routes=[];delete bare.project.zones;
   if(mixedSides){
-    if(p.zones!==undefined&&(!Array.isArray(p.zones)||p.zones.length))fail("mixed side-aware review does not admit zones");
+    if(!allowMixedZones&&p.zones!==undefined&&(!Array.isArray(p.zones)||p.zones.length))fail("mixed side-aware review does not admit zones");
     if(!Array.isArray(bare.project.components))fail("invalid components");
     for(const c of bare.project.components){
       if(!exact(c,"lcsc,pcb,ref,schematic")||!(exact(c.pcb,"rotation,x,y")||
