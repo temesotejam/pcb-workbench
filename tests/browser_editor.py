@@ -5758,8 +5758,8 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("preview").locator('[data-side-pad]')).to_have_count(2)
                 cs("view").select_option("all")
                 cs("drag").check()
-                def drag_side(dx, dy, cancel=False):
-                    pad = cs("preview").locator('[data-side-ref="'+ref+'"][data-side-pad]').first
+                def drag_side(dx, dy, cancel=False, target_ref=None):
+                    pad = cs("preview").locator('[data-side-ref="'+(target_ref or ref)+'"][data-side-pad]').first
                     pad.scroll_into_view_if_needed()
                     box = pad.bounding_box()
                     assert box is not None
@@ -5774,6 +5774,9 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     mouse.move(start_x+delta[0],start_y+delta[1],steps=5)
                     if cancel:
                         expect(cs("preview").locator("[data-side-drag-preview]")).to_have_count(1)
+                        if target_ref == "J1":
+                            expect(cs("preview").locator("[data-side-drag-preview] circle")).to_have_count(4)
+                            expect(cs("preview").locator("[data-side-plated-hole]")).to_have_count(2)
                         common_side_page.keyboard.press("Escape")
                     mouse.up()
                     expect(cs("preview").locator("[data-side-drag-preview]")).to_have_count(0)
@@ -5985,6 +5988,48 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("preview").locator('[data-side-pad][data-layer="all"]')).to_have_count(2)
                 expect(cs("preview").locator('[data-side-plated-hole]')).to_have_count(2)
                 expect(cs("preview").locator('[data-side-pad][data-layer="bottom"]')).to_have_count(2)
+                expect(cs("plots")).to_be_enabled()
+                # The mixed editor reuses the existing atomic placement gesture.
+                # Routed endpoints must reject movement, even with drag enabled.
+                expect(cs("drag")).to_be_enabled()
+                cs("drag").check()
+                drag_side(2, 1, target_ref="J1")
+                expect(cs("status")).to_contain_text("変更拒否")
+                expect(cs("x")).to_have_value("-7")
+                drag_side(2, 1)
+                expect(cs("status")).to_contain_text("変更拒否")
+                expect(cs("x")).to_have_value("7")
+                cs("route").select_option("T1")
+                cs("remove").click()
+                cs("drag").check()
+                cs("view").select_option(inner)
+                drag_side(2, 1, cancel=True, target_ref="J1")
+                expect(cs("x")).to_have_value("-7")
+                expect(cs("y")).to_have_value("0")
+                drag_side(2, 1, target_ref="J1")
+                expect(cs("x")).to_have_value("-5")
+                expect(cs("y")).to_have_value("1")
+                expect(cs("face")).to_have_value("top")
+                cs("view").select_option("bottom")
+                drag_side(-2, -1)
+                expect(cs("x")).to_have_value("5")
+                expect(cs("y")).to_have_value("-1")
+                expect(cs("face")).to_have_value("bottom")
+                drag_side(30, 0)
+                expect(cs("status")).to_contain_text("変更拒否")
+                expect(cs("x")).to_have_value("5")
+                cs("drag").uncheck()
+                cs("view").select_option("all")
+                with common_side_page.expect_download() as moved:
+                    cs("save").click()
+                moved_doc = json.loads(Path(moved.value.path()).read_text())
+                expected = json.loads(json.dumps(mixed))
+                expected["project"]["routes"] = []
+                expected["project"]["components"][0]["pcb"].update(x=-5,y=1,side="top")
+                expected["project"]["components"][1]["pcb"].update(x=5,y=-1)
+                assert moved_doc == expected, (moved_doc, expected)
+                # Reload the original routed coupon for the existing HTTP tests.
+                cs("load").set_input_files({"name":"mixed.json","mimeType":"application/json","buffer":json.dumps(mixed).encode()})
                 expect(cs("plots")).to_be_enabled()
                 with common_side_page.expect_download() as output:
                     cs("save").click()
