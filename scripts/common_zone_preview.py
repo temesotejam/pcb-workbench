@@ -17,10 +17,11 @@ FLAGS = ("gerberVerified", "sourceModelParityVerified", "partIdentityVerified",
          "assemblyVerified", "orderReady")
 
 
-def make_preview(path, *, four_layer=False):
-    if type(four_layer) is not bool:
+def make_preview(path, *, four_layer=False, mixed_sides=False):
+    if type(four_layer) is not bool or type(mixed_sides) is not bool or (mixed_sides and not four_layer):
         raise ValueError("Explicit preview layer option required")
-    format_name = "pcbwb-common-four-layer-zone-fill-review" if four_layer else "pcbwb-common-zone-fill-review"
+    format_name = ("pcbwb-common-mixed-four-layer-zone-fill-review" if mixed_sides else
+                   "pcbwb-common-four-layer-zone-fill-review" if four_layer else "pcbwb-common-zone-fill-review")
     path = Path(path)
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 80*1024*1024:
         raise ValueError("Invalid common fill archive")
@@ -68,7 +69,8 @@ def make_preview(path, *, four_layer=False):
             contours.append([[round(x-100, 6), round(100-y, 6)] for x,y in ps])
         zones.append({"id": row["id"], "net": row["net"], "layer": LAYERS[row["layer"]],
                       "contours": contours})
-    result = {"format": "pcbwb-common-four-layer-zone-preview" if four_layer else "pcbwb-common-zone-preview", "version": 1,
+    result = {"format": ("pcbwb-common-mixed-four-layer-zone-preview" if mixed_sides else
+                         "pcbwb-common-four-layer-zone-preview" if four_layer else "pcbwb-common-zone-preview"), "version": 1,
               "designSha256": sha(data["design.json"]),
               "filledBoardSha256": sha(data["reference.kicad_pcb"]),
               "manifestSha256": sha(data["review-manifest.json"]),
@@ -79,6 +81,8 @@ def make_preview(path, *, four_layer=False):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] != "--four-layer"):
-        sys.exit("Usage: python3 -m scripts.common_zone_preview FILL_REVIEW.zip [--four-layer]")
-    print(json.dumps(make_preview(sys.argv[1], four_layer=len(sys.argv) == 3), separators=(",", ":"), allow_nan=False))
+    flags = sys.argv[2:]
+    if len(sys.argv) < 2 or flags not in ([], ["--four-layer"], ["--four-layer", "--mixed-sides"]):
+        sys.exit("Usage: python3 -m scripts.common_zone_preview FILL_REVIEW.zip [--four-layer [--mixed-sides]]")
+    print(json.dumps(make_preview(sys.argv[1], four_layer="--four-layer" in flags,
+                                  mixed_sides="--mixed-sides" in flags), separators=(",", ":"), allow_nan=False))
