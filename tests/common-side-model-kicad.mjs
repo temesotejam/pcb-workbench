@@ -668,6 +668,40 @@ calculate(Path(sys.argv[1]),json.load(sys.stdin))
    assert.throws(()=>run(rejected,"--parts-review"));
    assert.equal(existsSync(rejected),false);
    console.log("Frozen common "+label+" mixed four-layer parts and anchor review passed");
+   // The hosted assembly endpoint regenerates a fresh mixed review and packages
+   // its exact Gerbers, drills and CSVs together; no uploaded archive is trusted.
+   const assemblyRequest=(e)=>JSON.stringify({document:source,localEvidence:false,corrections:e});
+   const assemblyRunner=(request)=>execFileSync("python3",["-c",`import sys
+from scripts.manufacturing_server import common_mixed_four_assembly_preview
+sys.stdout.buffer.write(common_mixed_four_assembly_preview(sys.stdin.buffer.read()))
+`],{input:request,timeout:240000,maxBuffer:32*1024*1024});
+   const templateRequest=assemblyRequest(null);
+   const templateZip=unzipSync(assemblyRunner(templateRequest));
+   assert.deepEqual(Object.keys(templateZip).sort(),["corrections-template.json","source-request.json"]);
+   assert.equal(Buffer.from(templateZip["source-request.json"]).toString(),templateRequest);
+   assert.deepEqual(JSON.parse(Buffer.from(templateZip["corrections-template.json"])),template);
+   const correctedRequest=assemblyRequest(corrections);
+   const assemblyZip=unzipSync(assemblyRunner(correctedRequest));
+   assert.equal(Object.keys(assemblyZip).length,24);
+   assert.equal(Buffer.from(assemblyZip["source-request.json"]).toString(),correctedRequest);
+   assert.deepEqual(JSON.parse(Buffer.from(assemblyZip["design.json"])),source);
+   const mixedAssemblyManifest=JSON.parse(Buffer.from(assemblyZip["assembly-preview/preview-manifest.json"]));
+   const mixedAssemblyReport=JSON.parse(Buffer.from(assemblyZip["assembly-preview/corrections-review.json"]));
+   const mixedFabManifest=JSON.parse(Buffer.from(assemblyZip["review-manifest.json"]));
+   const shaEntry=name=>createHash("sha256").update(assemblyZip[name]).digest("hex");
+   assert.equal(mixedAssemblyManifest.boardSha256,shaEntry("reference.kicad_pcb"));
+   assert.equal(mixedAssemblyManifest.catalogSha256,shaEntry("catalog.json"));
+   assert.equal(mixedAssemblyManifest.commonDocumentSha256,shaEntry("design.json"));
+   assert.equal(mixedAssemblyManifest.outlineSha256,shaEntry("plots/"+mixedFabManifest.gerber.outlineIdentity.file));
+   assert.deepEqual(mixedAssemblyReport.placements,candidate.placements);
+   assert.deepEqual(mixedAssemblyReport.gerberOutlineFrame.outlineGeometry,candidate.gerberOutlineFrame.outlineGeometry);
+   for(const [name,hash] of Object.entries(mixedAssemblyManifest.files))assert.equal(shaEntry("assembly-preview/"+name),hash);
+   for(const [name,record] of Object.entries(mixedFabManifest.files))assert.equal(shaEntry(name),record.sha256);
+   for(const flag of ["orderReady","assemblyVerified","centroidVerified","rotationVerified","sourceAuthenticated",
+     "stockVerified","factoryOriginVerified","partIdentityVerified"])assert.equal(mixedAssemblyManifest[flag],false);
+   for(const name of ["REVIEW_ONLY-JLCPCB-BOM.csv","REVIEW_ONLY-JLCPCB-CPL.csv"])
+     assert.deepEqual(Buffer.from(assemblyZip["assembly-preview/"+name]),readFileSync(join(csvDirectory,name)));
+   console.log("Frozen common "+label+" hosted combined assembly preview passed");
    // Exercise the real hosted service runner on both edited mixed coupons.
    const hosted=execFileSync("python3",["-c",`import sys
 from scripts.manufacturing_server import common_mixed_four_plots
