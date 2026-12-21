@@ -411,13 +411,14 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
 
 /** Review-only zoned plot archive: verify bytes, scope and reported audit bindings.
  * KiCad and independent plot geometry audits run on the server, not here. */
-async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=false,includeParts=false}={}){
+async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=false,includeParts=false,mixedSides=false}={}){
   const reject=()=>{throw Error("銅箔参考ZIPの内容照合に失敗しました")};
   const max=32*1024*1024;
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
      !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
-  if(typeof fourLayer!=="boolean"||typeof includeSilk!=="boolean"||typeof includeParts!=="boolean"||(includeParts&&!includeSilk))reject();
-  const plotCount=fourLayer?9:7,legendCount=includeSilk?2:0,zipCount=plotCount+legendCount+7+(includeParts?3:0);
+  if(typeof fourLayer!=="boolean"||typeof includeSilk!=="boolean"||typeof includeParts!=="boolean"||(includeParts&&!includeSilk)||typeof mixedSides!=="boolean"||
+     (mixedSides&&(!fourLayer||includeSilk||includeParts)))reject();
+  const plotCount=mixedSides?10:fourLayer?9:7,legendCount=includeSilk?2:0,zipCount=plotCount+legendCount+7+(includeParts?3:0);
   const fixed=["design.json","bare.kicad_pcb","reference.kicad_pcb","reference.kicad_dru","drc.json","DO_NOT_ORDER.txt"];
   const bom="REVIEW_ONLY-parts.csv",pos="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
   if(includeParts)fixed.push(bom,pos,audit);
@@ -440,10 +441,10 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
     "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+stable(v[k])).join(",")+"}";
   const request=JSON.parse(decoder.decode(source)),doc=request?.document,local=request?.localEvidence;
   const zones=doc?.project?.zones;
-  if(doc?.project?.schemaVersion!==(fourLayer?4:3)||typeof local!=="boolean"||!Array.isArray(zones)||!zones.length||zones.length>16||
+  if(doc?.project?.schemaVersion!==(fourLayer?4:3)||typeof local!=="boolean"||(mixedSides&&local!==false)||!Array.isArray(zones)||!zones.length||zones.length>16||
      stable(doc)!==stable(parse("design.json")))reject();
   const m=parse(manifestName),record=m?.files;
-  if(m?.format!==(includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review")||m.version!==1||
+  if(m?.format!==(includeSilk?"pcbwb-common-zoned-silk-review":mixedSides?"pcbwb-common-mixed-four-layer-zone-fill-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review")||m.version!==1||
      m.scope!==(includeSilk?"filled-board-silk-plot-review-only":"filled-board-plot-review-only")||
      m.localEvidence!==local||m.gerberVerified!==true||Object.hasOwn(m,"assemblyReview")!==includeParts||
      ["sourceModelParityVerified","partIdentityVerified","assemblyVerified","orderReady"].some(k=>m[k]!==false)||
@@ -475,6 +476,13 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
     if(!Number.isSafeInteger(expected)||g.layers[layer]?.regions!==expected)reject();
   }
   const audits=[d,g.outlineIdentity,g.frontPasteGeometry,...Object.values(g.layers),...Object.values(g.maskGeometry)];
+  if(mixedSides){
+    for(const [key,side] of [["frontPasteGeometry","Top"],["backPasteGeometry","Bot"]]){
+      const p=g[key];
+      if(p?.side!==side||p.orderReady!==false||p.stencilQualified!==false)reject();
+    }
+    audits.push(g.backPasteGeometry);
+  }
   const names=audits.map(v=>"plots/"+v?.file);
   if(names.length!==plotCount||new Set(names).size!==plotCount||names.some((n,i)=>!n.startsWith("plots/")||!Object.hasOwn(record,n)||audits[i]?.sha256!==record[n].sha256))reject();
   const legends=[...seen.keys()].filter(n=>n.startsWith("legend/"));
@@ -535,6 +543,11 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
 
 export function hostedCommonZonePlotSummary(bytes,source,{fourLayer=false}={}){
   return hostedZonePlotSummary(bytes,source,{fourLayer});
+}
+
+// Distinct scope: mixed mounting faces, both paste plots, registered evidence only.
+export function hostedCommonMixedFourZonePlotSummary(bytes,source){
+  return hostedZonePlotSummary(bytes,source,{fourLayer:true,mixedSides:true});
 }
 
 // Deliberately separate scope; legacy zone-only callers cannot accept legend archives.
