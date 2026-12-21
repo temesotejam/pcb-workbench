@@ -1093,22 +1093,18 @@ def run():
                             assert hashlib.sha256(payload).hexdigest() == identity["sha256"]
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
                     print("Live Chromium mixed four-layer review ZIP verified:", ref, flush=True)
-                    # The distinct parts endpoint uses the same edited design and actual KiCad.
-                    # Exercise it through the authenticated origin before wiring its UI.
-                    import io
+                    # Actual browser action against the authenticated KiCad service.
                     from copy import deepcopy
                     from scripts.manufacturing_server import (
-                        COMMON_MIXED_FOUR_PARTS_API, COMMON_MIXED_FOUR_PARTS_FILENAME,
-                        validate_mixed_parts_delivery, Rejected)
-                    import base64
-                    auth = "Basic " + base64.b64encode(("pcbwb:"+password).encode()).decode()
-                    raw = json.dumps({"document":committed,"localEvidence":False}).encode()
-                    response = context.request.post(origin+COMMON_MIXED_FOUR_PARTS_API,
-                        data=raw, headers={"Origin":origin,"Content-Type":"application/json",
-                                           "Authorization":auth}, timeout=390000)
-                    assert response.status == 200, response.text() if response.status != 200 else ""
-                    assert COMMON_MIXED_FOUR_PARTS_FILENAME in response.headers["content-disposition"]
-                    with zipfile.ZipFile(io.BytesIO(response.body())) as archive:
+                        COMMON_MIXED_FOUR_PARTS_FILENAME, validate_mixed_parts_delivery, Rejected)
+                    expect(side("parts-plots")).to_be_enabled()
+                    with page.expect_download(timeout=390000) as downloaded:
+                        side("parts-plots").click()
+                    parts_result = downloaded.value
+                    assert parts_result.suggested_filename == COMMON_MIXED_FOUR_PARTS_FILENAME
+                    expect(side("plots-status")).to_contain_text("参考部品 2 件")
+                    expect(side("plots-cancel")).to_be_disabled()
+                    with zipfile.ZipFile(parts_result.path()) as archive:
                         assert archive.testzip() is None and len(archive.namelist()) == 19
                         manifest = json.loads(archive.read("review-manifest.json"))
                         assert manifest["orderReady"] is False and manifest["manufacturingQualified"] is False
@@ -1137,9 +1133,8 @@ def run():
                         changed = deepcopy(manifest)
                         changed["assemblyReview"]["centroidVerified"] = True
                         reject_parts(changed,payload,allow_mixed_sides=True)
-                    response.dispose()
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
-                    print("Hosted mixed four-layer parts and anchor review verified:", ref, flush=True)
+                    print("Live Chromium mixed four-layer parts and anchor review verified:", ref, flush=True)
 
                 # Graphical through-via commit -> authenticated combined artwork ZIP ->
                 # independent KiCad DRC, Gerber and Excellon audit. Two mount families.
