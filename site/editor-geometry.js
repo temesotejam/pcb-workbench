@@ -94,3 +94,40 @@ function insertSchematicWaypoint(a,waypoints,b,cursor){
   return {index:best.i,waypoints:next};
 }
 export {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks,insertSchematicWaypoint};
+
+// Advisory outer-copper contact only: cardinal rectangles and plated circles.
+// No body/courtyard, drill clearance, routing, net or manufacturing DRC claim.
+export function sidePadContacts(pads,{pairLimit=100000,reportLimit=40}={}){
+  const shapes=[],contacts=[];
+  let incomplete=false,checked=0,total=0;
+  const positive=n=>Number.isFinite(n)&&n>0;
+  for(const p of pads){
+    if(!Number.isFinite(p.x)||!Number.isFinite(p.y)){incomplete=true;continue;}
+    if(p.shape==="circle"&&positive(p.radius)&&positive(p.drill)){
+      shapes.push({...p,kind:"circle",all:true});continue;
+    }
+    if(p.shape==="rect"&&p.drill===undefined&&["top","bottom"].includes(p.layer)&&
+       positive(p.width)&&positive(p.height)&&Number.isFinite(p.rotation)&&p.rotation%90===0){
+      const swap=Math.abs(p.rotation%180)===90;
+      shapes.push({...p,kind:"rect",hx:(swap?p.height:p.width)/2,hy:(swap?p.width:p.height)/2});
+      continue;
+    }
+    incomplete=true;
+  }
+  const touches=(a,b)=>{
+    const dx=Math.abs(a.x-b.x),dy=Math.abs(a.y-b.y),eps=1e-9;
+    if(a.kind==="rect"&&b.kind==="rect")return dx<=a.hx+b.hx+eps&&dy<=a.hy+b.hy+eps;
+    if(a.kind==="circle"&&b.kind==="circle")return Math.hypot(dx,dy)<=a.radius+b.radius+eps;
+    const c=a.kind==="circle"?a:b,q=a.kind==="rect"?a:b;
+    return Math.hypot(Math.max(0,dx-q.hx),Math.max(0,dy-q.hy))<=c.radius+eps;
+  };
+  scan: for(let i=0;i<shapes.length;i++)for(let j=i+1;j<shapes.length;j++){
+    if(checked>=pairLimit){incomplete=true;break scan;}
+    checked++;
+    const a=shapes[i],b=shapes[j];
+    if(a.ref===b.ref||(!a.all&&!b.all&&a.layer!==b.layer)||!touches(a,b))continue;
+    total++;
+    if(contacts.length<reportLimit)contacts.push({a:a.ref+":"+a.pin,b:b.ref+":"+b.pin});
+  }
+  return {contacts,total,checked,incomplete};
+}
