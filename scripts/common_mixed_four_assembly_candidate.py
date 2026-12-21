@@ -1,5 +1,7 @@
 """Fresh mixed four-layer placement correction review (never a production CPL)."""
 import argparse
+import csv
+import re
 import json
 import pathlib
 import subprocess
@@ -7,6 +9,8 @@ import tempfile
 
 from .workspace_assembly_position import digest, read_bounded
 from .workspace_assembly_candidate import detached_template, candidate
+from .mixed_copper_audit import audit_mixed_outline
+from .common_side_jlcpcb_preview import write_preview
 
 INPUT = 'pcbwb-common-mixed-four-layer-correction-input'
 OUTPUT = 'pcbwb-common-mixed-four-layer-correction-review'
@@ -14,8 +18,10 @@ BOM = 'REVIEW_ONLY-parts.csv'
 PLACEMENT = 'REVIEW_ONLY-placement.csv'
 
 
-def calculate(bundle, evidence=None):
+def calculate(bundle, evidence=None, *, preview_directory=None):
     """Internal helper for a freshly generated, private review directory."""
+    if preview_directory is not None and evidence is None:
+        raise ValueError('JLCPCB CSV preview requires explicit corrections')
     manifest = json.loads(read_bounded(bundle / 'review-manifest.json'))
     if (manifest.get('format') != 'pcbwb-common-mixed-four-layer-fabrication-review'
             or manifest.get('version') != 1 or manifest.get('status') != 'review-only'
@@ -66,13 +72,40 @@ def calculate(bundle, evidence=None):
         if not (100 - width / 2 <= p['candidateXmm'] <= 100 + width / 2
                 and -100 - height / 2 <= p['candidateYmm'] <= -100 + height / 2):
             raise ValueError('Candidate center outside board: ' + p['ref'])
-    return {**result, **bindings, 'format': OUTPUT, 'freshIndependentPosAudit': True,
-            'freshIndependentFabricationReview': True, 'partIdentityVerified': False,
-            'stockVerified': False, 'factoryOriginVerified': False,
-            'anchorAudit': anchor}
+    report = {**result, **bindings, 'format': OUTPUT, 'freshIndependentPosAudit': True,
+              'freshIndependentFabricationReview': True, 'partIdentityVerified': False,
+              'stockVerified': False, 'factoryOriginVerified': False,
+              'anchorAudit': anchor}
+    if preview_directory is not None:
+        identity = manifest['gerber']['outlineIdentity']
+        name = identity['file']
+        if (not isinstance(name, str) or not re.fullmatch(r'reference[A-Za-z0-9_.-]*', name)
+                or pathlib.Path(name).suffix.lower() not in ('.gbr', '.gm1')):
+            raise ValueError('Invalid Gerber profile identity')
+        raw = checked('plots/' + name)
+        gerber = raw.decode('ascii')
+        tags = re.findall(r'TF\.FileFunction,([^*]+)\*', gerber)
+        if (digest(raw) != identity['sha256'] or len(tags) != 1
+                or not re.fullmatch(r'Profile,(?:NP|P)', tags[0])):
+            raise ValueError('Gerber profile identity mismatch')
+        geometry = audit_mixed_outline({'width': width, 'height': height}, gerber)
+        if geometry != manifest['gerber']['outlineGeometry']:
+            raise ValueError('Fresh Gerber profile geometry mismatch')
+        report.update(coordinateFrame='KiCad absolute POS and Gerber outline X right Y up',
+                      freshGerberOutlineAudit=True,
+                      gerberOutlineFrame={'file': name, 'sha256': digest(raw),
+                                          'outlineGeometry': geometry,
+                                          'modelCenterInPosAndGerberMm': [100, -100],
+                                          'posAndGerberOutlineFrameVerified': True,
+                                          'factoryOriginVerified': False})
+        report['jlcpcbCsvPreview'] = write_preview(preview_directory, report, bom, placement,
+                                                  mixed_four=True)
+    return report
 
 
-def review(design, evidence=None):
+def review(design, evidence=None, *, preview_directory=None):
+    if preview_directory is not None and evidence is None:
+        raise ValueError('JLCPCB CSV preview requires explicit corrections')
     # Always re-admit the design and regenerate DRC, geometry and POS in a
     # private directory; never accept an uploaded manifest as proof of checks.
     root = pathlib.Path(__file__).resolve().parent.parent
@@ -85,25 +118,28 @@ def review(design, evidence=None):
         subprocess.run(['node', str(root / 'scripts/detached-mixed-four-layer-review.mjs'),
                         str(source), str(output), '--common-frozen', '--parts-review'],
                        cwd=root, check=True, capture_output=True, timeout=180)
-        return calculate(output, evidence)
+        return calculate(output, evidence, preview_directory=preview_directory)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('design', type=pathlib.Path)
     parser.add_argument('--corrections', type=pathlib.Path)
+    parser.add_argument('--jlcpcb-preview-dir', type=pathlib.Path,
+                        help='Create a new review-only BOM/CPL directory; requires corrections')
     args = parser.parse_args()
     evidence = None
     if args.corrections is not None:
         evidence = json.loads(read_bounded(args.corrections))
         if not isinstance(evidence, dict):
             raise ValueError('Expected correction object')
-    print(json.dumps(review(args.design, evidence), indent=2, allow_nan=False))
+    print(json.dumps(review(args.design, evidence, preview_directory=args.jlcpcb_preview_dir),
+                     indent=2, allow_nan=False))
 
 
 if __name__ == '__main__':
     try:
         main()
     except (ValueError, KeyError, TypeError, OSError, ArithmeticError,
-            IndexError, subprocess.SubprocessError) as exc:
+            IndexError, csv.Error, subprocess.SubprocessError) as exc:
         raise SystemExit(str(exc))
