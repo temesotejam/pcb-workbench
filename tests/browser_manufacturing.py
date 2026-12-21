@@ -1099,6 +1099,38 @@ def run():
                         "bounds":{"xMin":-4,"yMin":-4,"xMax":4,"yMax":4}}]
                     assert {k:v for k,v in zoned["project"].items() if k!="zones"} == committed["project"]
                     assert zoned["evidence"] == committed["evidence"]
+                    # Actual authenticated HTTP + KiCad fill and browser contour rendering.
+                    endpoint = origin + "/api/common-mixed-four-layer-zone-preview"
+                    expect(side("fill-run")).to_be_enabled()
+                    with page.expect_response(lambda response: response.url == endpoint and
+                                              response.request.method == "POST", timeout=245000) as fill_event:
+                        side("fill-run").click()
+                    fill_response = fill_event.value
+                    assert fill_response.ok
+                    assert json.loads(fill_response.request.post_data_buffer) == {"document":zoned,"localEvidence":False}
+                    expect(side("fill-status")).to_contain_text("1 件の充填形状", timeout=245000)
+                    filled = side("preview").locator("[data-side-filled-zone='Z1']")
+                    expect(filled).to_have_count(1)
+                    expect(filled).to_have_attribute("data-layer",inner)
+                    assert filled.get_attribute("d").startswith("M")
+                    expect(side("plots")).to_be_disabled()
+                    expect(side("board")).to_be_disabled()
+                    side("view").select_option("top")
+                    expect(filled).to_have_count(0)
+                    side("view").select_option(inner)
+                    expect(filled).to_have_count(1)
+                    side("view").select_option("all")
+                    with page.expect_download() as fill_save:
+                        side("save").click()
+                    assert json.loads(Path(fill_save.value.path()).read_text(encoding="utf8")) == zoned
+                    side("zone-clearance").fill("0.26")
+                    side("zone-update").click()
+                    expect(filled).to_have_count(0)
+                    expect(side("fill-status")).to_contain_text("充填未実行")
+                    side("zone-clearance").fill("0.25")
+                    side("zone-update").click()
+                    expect(side("fill-clear")).to_be_disabled()
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
                     side("zone-xMax").fill("999")
                     side("zone-update").click()
                     expect(side("status")).to_contain_text("変更拒否")
