@@ -967,14 +967,16 @@ export async function hostedCommonMixedFourAssemblySummary(bytes,source,baseCata
   const parse=n=>JSON.parse(dec.decode(files[n]));
   const m=parse("review-manifest.json"),p=parse("assembly-preview/corrections-review.json"),a=parse("assembly-preview/preview-manifest.json");
   const anchor=parse("REVIEW_ONLY-anchor-audit.json"),sha=n=>m.files[n]?.sha256;
+  const stable=v=>v===null||typeof v!=="object"?JSON.stringify(v):Array.isArray(v)?
+    "["+v.map(stable).join(",")+"]":"{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+stable(v[k])).join(",")+"}";
   const outline=m.gerber.outlineIdentity;
   if(assembly.count!==summary.partsCount||p.revisionSha256!==sha("design.json")||
      p.catalogSha256!==sha("catalog.json")||p.boardSha256!==sha("reference.kicad_pcb")||
      p.bomSha256!==sha("REVIEW_ONLY-parts.csv")||p.placementSha256!==sha("REVIEW_ONLY-placement.csv")||
-     JSON.stringify(p.anchorAudit)!==JSON.stringify(anchor)||
+     stable(p.anchorAudit)!==stable(anchor)||
      p.gerberOutlineFrame.file!==outline.file||p.gerberOutlineFrame.sha256!==outline.sha256||
      a.outlineSha256!==outline.sha256||
-     JSON.stringify(p.gerberOutlineFrame.outlineGeometry)!==JSON.stringify(m.gerber.outlineGeometry))reject();
+     stable(p.gerberOutlineFrame.outlineGeometry)!==stable(m.gerber.outlineGeometry))reject();
   // Bind corrections and final BOM values to the independently reviewed parts.
   const original=new Map(parseReviewParts(dec.decode(files["REVIEW_ONLY-parts.csv"])).map(v=>[v[2],v]));
   const final=parseReviewParts(dec.decode(subset["REVIEW_ONLY-JLCPCB-BOM.csv"]),["Comment","Designator","Footprint","LCSC Part #"]);
