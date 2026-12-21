@@ -1,3 +1,9 @@
+### Mixed four-layer zoned dual-side silk CLI (2026-12-22 JST)
+
+- PR #472 final head a8d20c9 passed all three [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/50893690979), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/50893691072), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/50893691045); squash merged 8e5535b.
+- Candidate: explicit `node scripts/common-zone-review.mjs INPUT.json NEW.zip --four-layer --mixed-sides --gerbers --silk` reuses mixed frozen admission, existing artwork validator, projection equality, filled-board DRC, both copper/paste/mask/drill and both legend stroke audits. Separate manifest, 19 ZIP entries. Preserve actual mounting faces and routes; use a route-free top-datum copy only to validate logical artwork. Mixed local evidence and parts review remain refused. Existing hosted/browser contracts unchanged; no order readiness.
+- Added two real KiCad mixed RR/RC regressions including both legend faces, exact archive hashes, malformed strokes, scope refusal and unchanged source. Local git DNS failed; Node available, Bun/KiCad unavailable. Full new CI pending; require all final-head workflows before merge. Next: verify CI, connect mixed silk+zone model editing and dedicated hosted delivery/browser verification, then parts/placement integration. No dependencies, user designs or orders changed.
+
 ### Browser mixed-side four-layer zoned plot delivery (2026-12-22 JST)
 
 - PR #471 final head e8f7ec0 passed all three build/Chromium, manufacturing and hosted container workflows; squash merged 7751b7a.

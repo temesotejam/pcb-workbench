@@ -12,7 +12,7 @@ import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} fro
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
 import {openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument} from "../site/round-tht-migration.js";
 import {prepareCommonMixedReview} from "../scripts/detached-mixed-four-layer-review.mjs";
-import {commonFourLayerZoneInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
+import {commonFourLayerZoneInput,commonZoneSilkInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
 import {appendRouteWaypoint,routeDraftCopper} from "../site/route-geometry.js";
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const sha=p=>createHash("sha256").update(readFileSync(p)).digest("hex");
@@ -548,6 +548,56 @@ try{
    assert.deepEqual(JSON.parse(Buffer.from(plotFiles["design.json"]).toString()),zoned.document);
    assert.throws(()=>reviewCommonZones(zonePath,plotZip,{...fillOptions,includeGerbers:true}),/existing/);
    assert.throws(()=>execFileSync("python3",["-m","scripts.common_zone_preview",plotZip,"--four-layer","--mixed-sides"],{stdio:["ignore","pipe","pipe"]}));
+   // Combined mixed zone + dual-side silk is an explicit CLI-only review.
+   // Keep the artwork away from pads, board edges and the zone boundary.
+   const silkZone=structuredClone(zoned.document);
+   silkZone.project.silkscreen=[
+     {id:"S1",layer:"top",from:{x:-3,y:10},to:{x:3,y:10},width:.2},
+     {id:"S2",layer:"bottom",from:{x:-3,y:-10},to:{x:3,y:-10},width:.2}
+   ];
+   const silkSnapshot=JSON.stringify(silkZone);
+   const combinedInput=commonZoneSilkInput(base,silkZone,fillOptions);
+   assert.deepEqual(combinedInput.document,silkZone);
+   assert.deepEqual(combinedInput.silkStrokes,{top:1,bottom:1});
+   assert.deepEqual(combinedInput.report.preview,zoneInput.report.preview);
+   assert.equal(JSON.stringify(silkZone),silkSnapshot);
+   assert.throws(()=>commonZoneSilkInput(base,silkZone,{fourLayer:true}));
+   assert.throws(()=>commonZoneSilkInput(base,silkZone,{...fillOptions,localEvidence:true}));
+   for(const mutate of [d=>d.project.silkscreen[0].layer="inner1",
+     d=>d.project.silkscreen[0].to.x=100,d=>d.project.silkscreen[0].extra=true,
+     d=>d.project.silkscreen[1].id="S1"]){
+     const bad=structuredClone(silkZone);mutate(bad);
+     assert.throws(()=>commonZoneSilkInput(base,bad,fillOptions));
+   }
+   const silkZonePath=join(root,label+"-zoned-silk.json"),silkZoneZip=join(root,label+"-zoned-silk.zip");
+   writeFileSync(silkZonePath,silkSnapshot);
+   assert.throws(()=>reviewCommonZones(silkZonePath,silkZoneZip,{...fillOptions,includeSilk:true}));
+   assert.throws(()=>reviewCommonZones(silkZonePath,silkZoneZip,{...fillOptions,includeSilk:true,includeGerbers:true,partsReview:true}));
+   assert.equal(existsSync(silkZoneZip),false);
+   const combined=reviewCommonZones(silkZonePath,silkZoneZip,{...fillOptions,includeGerbers:true,includeSilk:true});
+   const combinedEntries=unzipSync(readFileSync(silkZoneZip));
+   assert.equal(combined.format,"pcbwb-common-mixed-four-layer-zoned-silk-review");
+   assert.equal(combined.scope,"filled-board-silk-plot-review-only");
+   assert.equal(combined.copperLayers,4);assert.equal(combined.silkQualified,false);
+   assert.equal(combined.gerberVerified,true);assert.equal(combined.orderReady,false);
+   assert.equal(combined.drc.unconnected,0);
+   assert.equal(combined.plotEvidence.gerber.backPasteGeometry.padFlashes,2);
+   assert.equal(Object.keys(combined.files).filter(p=>p.startsWith("plots/")).length,10);
+   assert.equal(Object.keys(combinedEntries).length,19);
+   for(const side of ["Top","Bot"]){
+     const audit=combined.plotEvidence.silkscreenParity[side];
+     assert.equal(audit.side,side);assert.equal(audit.strokes,1);
+     assert.equal(audit.silkQualified,false);assert.equal(audit.orderReady,false);
+     assert.equal(audit.sha256,combined.files[audit.file].sha256);
+   }
+   for(const [name,info] of Object.entries(combined.files)){
+     assert.equal(combinedEntries[name].length,info.bytes);
+     assert.equal(createHash("sha256").update(combinedEntries[name]).digest("hex"),info.sha256);
+   }
+   assert.deepEqual(JSON.parse(Buffer.from(combinedEntries["design.json"]).toString()),silkZone);
+   assert.equal(readFileSync(silkZonePath,"utf8"),silkSnapshot);
+   assert.equal(JSON.stringify(source),snapshot);
+   console.log("Mixed "+label+" combined filled copper and dual-side legend review passed");
    // The mixed preview must explicitly admit the distinct fill manifest.
    const previewArgs=["-m","scripts.common_zone_preview",zoneZip,"--four-layer"];
    assert.throws(()=>execFileSync("python3",previewArgs,{stdio:["ignore","pipe","pipe"]}));

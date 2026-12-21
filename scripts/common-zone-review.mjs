@@ -75,7 +75,9 @@ export function commonFourLayerZoneInput(catalog,source,{localEvidence=false,mix
 
 // Explicit combined admission: validate each restricted projection and require
 // identical normalized copper/evidence before restoring both feature sets.
-export function commonZoneSilkInput(catalog,source,{localEvidence=false,fourLayer=false}={}){
+export function commonZoneSilkInput(catalog,source,{localEvidence=false,fourLayer=false,mixedSides=false}={}){
+  if(typeof mixedSides!=="boolean"||(mixedSides&&(!fourLayer||localEvidence)))
+    throw Error("Mixed zoned silk requires four-layer frozen evidence");
   if(typeof localEvidence!=="boolean"||typeof fourLayer!=="boolean"||
      source?.project?.schemaVersion!==(fourLayer?4:3)||
      !Array.isArray(source.project.silkscreen)||!source.project.silkscreen.length)
@@ -83,8 +85,8 @@ export function commonZoneSilkInput(catalog,source,{localEvidence=false,fourLaye
   const zonesOnly=structuredClone(source),silkOnly=structuredClone(source);
   delete zonesOnly.project.silkscreen;delete zonesOnly.project.silkLabels;
   delete silkOnly.project.zones;
-  const zone=(fourLayer?commonFourLayerZoneInput:commonZoneInput)(catalog,zonesOnly,{localEvidence});
-  const silk=openCommonSilkReviewDocument(catalog,silkOnly,localEvidence?{localImporter:importReviewedPart}:{});
+  const zone=(fourLayer?commonFourLayerZoneInput:commonZoneInput)(catalog,zonesOnly,{localEvidence,mixedSides});
+  const silk=openCommonSilkReviewDocument(catalog,silkOnly,{mixedSides,...(localEvidence?{localImporter:importReviewedPart}:{})});
   const a=structuredClone(zone.document),b=structuredClone(silk.document);
   delete a.project.zones;delete b.project.silkscreen;delete b.project.silkLabels;
   if(!isDeepStrictEqual(a,b))throw Error("Combined review projections disagree");
@@ -108,8 +110,10 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
   const partsReview=options.partsReview===true;
   if(options.mixedSides!==undefined&&typeof options.mixedSides!=="boolean")throw Error("Invalid mixed side zone option");
   const mixedSides=options.mixedSides===true;
-  if(mixedSides&&(!fourLayer||includeSilk||partsReview))
-    throw Error("Mixed side zones require four-layer review without silk or assembly");
+  if(mixedSides&&(!fourLayer||partsReview))
+    throw Error("Mixed side zones require four-layer review without assembly");
+  if(mixedSides&&includeSilk&&options.localEvidence===true)
+    throw Error("Mixed zoned silk requires frozen evidence");
   if(partsReview&&(!includeSilk||options.includeGerbers!==true))throw Error("Combined parts review requires silk and Gerber export");
   if(includeSilk&&options.includeGerbers!==true)throw Error("Combined silk review requires Gerber export");
   const output=resolve(outputPath);
@@ -227,7 +231,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
       "REVIEW ONLY: nominal plotted geometry and DRC; no full-board model parity, process or assembly approval.\n":
       "REVIEW ONLY: no Gerber or independent full-board parity.\n");
     const files=Object.fromEntries(paths.map(p=>{const data=bounded(join(dir,p));return [p,{bytes:data.length,sha256:sha(data)}]}));
-    const manifest={format:mixedSides?"pcbwb-common-mixed-four-layer-zone-fill-review":includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:includeSilk?"filled-board-silk-plot-review-only":plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
+    const manifest={format:mixedSides?(includeSilk?"pcbwb-common-mixed-four-layer-zoned-silk-review":"pcbwb-common-mixed-four-layer-zone-fill-review"):includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:includeSilk?"filled-board-silk-plot-review-only":plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
       ...(includeSilk?{copperLayers:fourLayer?4:2,silkQualified:false}:{}),
       catalogSha256:sha(catalogBytes),localEvidence:options.localEvidence===true,drc,zoneParity:parity,files,
       ...(plotEvidence?{plotEvidence}:{}),...(assemblyReview?{assemblyReview}:{}),gerberVerified:!!plotEvidence,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};
