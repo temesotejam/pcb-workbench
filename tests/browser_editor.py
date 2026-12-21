@@ -6015,7 +6015,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("x")).to_have_value("5")
                 expect(cs("y")).to_have_value("-1")
                 expect(cs("face")).to_have_value("bottom")
-                drag_side(30, 0)
+                drag_side(16, 0)
                 expect(cs("status")).to_contain_text("変更拒否")
                 expect(cs("x")).to_have_value("5")
                 cs("drag").uncheck()
