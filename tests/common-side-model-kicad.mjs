@@ -520,6 +520,28 @@ try{
    assert.ok(filled.zoneParity[0].filledPolygons>0);
    assert.deepEqual(JSON.parse(Buffer.from(unzipSync(readFileSync(zoneZip))["design.json"]).toString()),zoned.document);
    assert.throws(()=>reviewCommonZones(zonePath,zoneZip,fillOptions),/existing/);
+   // The mixed preview must explicitly admit the distinct fill manifest.
+   const previewArgs=["-m","scripts.common_zone_preview",zoneZip,"--four-layer"];
+   assert.throws(()=>execFileSync("python3",previewArgs,{stdio:["ignore","pipe","pipe"]}));
+   const zonePreview=JSON.parse(execFileSync("python3",[...previewArgs,"--mixed-sides"],{encoding:"utf8"}));
+   assert.equal(zonePreview.format,"pcbwb-common-mixed-four-layer-zone-preview");
+   assert.equal(zonePreview.orderReady,false);
+   assert.equal(zonePreview.zones.length,1);
+   assert.equal(zonePreview.zones[0].layer,inner);
+   assert.equal(zonePreview.zones[0].net,"INPUT");
+   assert.equal(zonePreview.zones[0].contours.length,filled.zoneParity[0].filledPolygons);
+   const zoneRequest=JSON.stringify({document:zoned.document,localEvidence:false});
+   const hostedZone=JSON.parse(execFileSync("python3",["-c",`import sys
+from scripts.manufacturing_server import common_mixed_four_zone_preview
+sys.stdout.buffer.write(common_mixed_four_zone_preview(sys.stdin.buffer.read()))
+`],{input:zoneRequest,encoding:"utf8",timeout:240000,maxBuffer:8*1024*1024}));
+   assert.equal(hostedZone.format,zonePreview.format);
+   assert.equal(hostedZone.requestSha256,createHash("sha256").update(zoneRequest).digest("hex"));
+   assert.equal(hostedZone.localEvidence,false);
+   assert.equal(hostedZone.orderReady,false);
+   assert.equal(hostedZone.zones[0].contours.length,zonePreview.zones[0].contours.length);
+   assert.equal(hostedZone.zones[0].layer,inner);
+   assert.equal(readFileSync(zonePath,"utf8"),JSON.stringify(zoned.document));
    const input=join(root,label+".json"),output=join(root,label),rejected=join(root,label+"-rejected");
    writeFileSync(input,snapshot);
    const run=(dest,...flags)=>execFileSync(process.execPath,["scripts/detached-mixed-four-layer-review.mjs",input,dest,...flags],
