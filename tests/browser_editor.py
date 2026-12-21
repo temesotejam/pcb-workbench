@@ -6066,7 +6066,80 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert common_side_page.evaluate("window.mixedAbortEvents") == ["GET","POST","aborted"]
                 common_side_page.evaluate("window.restoreMixedFetch()")
 
-                expect(cs("assembly-template")).to_be_disabled()
+                expect(cs("assembly-template")).to_be_enabled()
+                expect(cs("assembly-submit")).to_be_disabled()
+                expect(cs("assembly-combined")).to_be_disabled()
+                # Mixed template discovery must use the new endpoint, not the SMD-only path.
+                mixed_assembly_methods = []
+                def mixed_assembly_service(route):
+                    mixed_assembly_methods.append(route.request.method)
+                    if route.request.method == "GET":
+                        route.fulfill(json={"service":"pcbwb-common-mixed-four-layer-assembly-preview-v1",
+                            "orderReady":False,"assemblyVerified":False,"copperLayers":4,
+                            "localEvidenceOptIn":False,"templateRequired":True,"combinedFabrication":True})
+                    else:
+                        payload = route.request.post_data_json
+                        assert payload["document"]["project"]["routes"][0]["width"] == 0.3
+                        assert payload["localEvidence"] is False
+                        assert payload["corrections"] is None
+                        route.fulfill(status=400, body="test rejection")
+                common_side_page.route("**/api/common-mixed-four-layer-assembly-preview", mixed_assembly_service)
+                cs("assembly-template").click()
+                expect(cs("assembly-status")).to_contain_text("取得不可")
+                assert mixed_assembly_methods == ["GET","POST"], mixed_assembly_methods
+                expect(cs("assembly-submit")).to_be_disabled()
+                expect(cs("assembly-combined")).to_be_disabled()
+                common_side_page.unroute("**/api/common-mixed-four-layer-assembly-preview", mixed_assembly_service)
+                # Exercise the assembly controller with a pending browser request.
+                common_side_page.evaluate("""()=>{
+                  const original=window.fetch;
+                  window.assemblyAbortEvents=[];
+                  window.restoreAssemblyFetch=()=>{window.fetch=original;};
+                  window.fetch=(url,opts)=>{
+                    if(!String(url).endsWith('/api/common-mixed-four-layer-assembly-preview'))
+                      return original(url,opts);
+                    const method=opts?.method??'GET';
+                    window.assemblyAbortEvents.push(method);
+                    if(method==='GET')return Promise.resolve(new Response(JSON.stringify({
+                      service:'pcbwb-common-mixed-four-layer-assembly-preview-v1',orderReady:false,
+                      assemblyVerified:false,copperLayers:4,localEvidenceOptIn:false,
+                      templateRequired:true,combinedFabrication:true
+                    }),{headers:{'Content-Type':'application/json'}}));
+                    return new Promise((resolve,reject)=>{
+                      const abort=()=>{window.assemblyAbortEvents.push('aborted');reject(opts.signal.reason);};
+                      if(opts.signal.aborted)abort();
+                      else opts.signal.addEventListener('abort',abort,{once:true});
+                    });
+                  };
+                }""")
+                try:
+                    expect(cs("assembly-cancel")).to_be_disabled()
+                    cs("assembly-template").click()
+                    common_side_page.wait_for_function("window.assemblyAbortEvents.includes('POST')")
+                    expect(cs("assembly-cancel")).to_be_enabled()
+                    expect(cs("plots")).to_be_disabled()
+                    cs("assembly-cancel").click()
+                    expect(cs("assembly-status")).to_contain_text("取得を中止")
+                    expect(cs("assembly-template")).to_be_enabled()
+                    expect(cs("assembly-cancel")).to_be_disabled()
+                    expect(cs("assembly-fields").locator("input")).to_have_count(0)
+                    assert common_side_page.evaluate("window.assemblyAbortEvents") == ["GET","POST","aborted"]
+                    common_side_page.evaluate("window.assemblyAbortEvents=[]")
+                    cs("assembly-template").click()
+                    common_side_page.wait_for_function("window.assemblyAbortEvents.includes('POST')")
+                    cs("route").select_option("T1")
+                    cs("width").fill("0.31")
+                    cs("update").click()
+                    expect(cs("assembly-status")).to_contain_text("設計変更により実装参考ZIP取得を無効化")
+                    expect(cs("assembly-template")).to_be_enabled()
+                    expect(cs("assembly-cancel")).to_be_disabled()
+                    expect(cs("assembly-combined")).to_be_disabled()
+                    assert common_side_page.evaluate("window.assemblyAbortEvents") == ["GET","POST","aborted"]
+                    cs("route").select_option("T1")
+                    cs("width").fill("0.3")
+                    cs("update").click()
+                finally:
+                    common_side_page.evaluate("window.restoreAssemblyFetch()")
                 expect(cs("sketch")).to_be_enabled()
                 expect(cs("drag")).to_be_disabled()
                 cs("view").select_option(inner)

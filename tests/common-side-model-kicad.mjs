@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -701,6 +701,22 @@ sys.stdout.buffer.write(common_mixed_four_assembly_preview(sys.stdin.buffer.read
      "stockVerified","factoryOriginVerified","partIdentityVerified"])assert.equal(mixedAssemblyManifest[flag],false);
    for(const name of ["REVIEW_ONLY-JLCPCB-BOM.csv","REVIEW_ONLY-JLCPCB-CPL.csv"])
      assert.deepEqual(Buffer.from(assemblyZip["assembly-preview/"+name]),readFileSync(join(csvDirectory,name)));
+   const templateBytes=new TextEncoder().encode(templateRequest),correctedBytes=new TextEncoder().encode(correctedRequest);
+   const browserTemplate=await hostedCommonMixedFourAssemblySummary(zipSync(templateZip),templateBytes,base);
+   assert.deepEqual(browserTemplate.template,template);
+   const browserCombined=await hostedCommonMixedFourAssemblySummary(zipSync(assemblyZip),correctedBytes,base);
+   assert.equal(browserCombined.count,corrections.placements.length);
+   assert.equal(browserCombined.layers,9);
+   await assert.rejects(()=>hostedCommonMixedFourAssemblySummary(zipSync(assemblyZip),templateBytes,base));
+   await assert.rejects(()=>hostedCommonMixedFourAssemblySummary(zipSync(assemblyZip),correctedBytes,{}));
+   await assert.rejects(()=>hostedCommonMixedFourAssemblySummary(zipSync({...assemblyZip,"extra.txt":new Uint8Array([1])}),correctedBytes,base));
+   const badCplName="assembly-preview/REVIEW_ONLY-JLCPCB-CPL.csv";
+   const badCpl=Buffer.from(assemblyZip[badCplName]).toString().replace(/(,Top,|,Bottom,)/,m=>m===",Top,"?",Bottom,":",Top,");
+   assert.notEqual(badCpl,Buffer.from(assemblyZip[badCplName]).toString());
+   const badCsvManifest=structuredClone(mixedAssemblyManifest);
+   badCsvManifest.files["REVIEW_ONLY-JLCPCB-CPL.csv"]=createHash("sha256").update(badCpl).digest("hex");
+   await assert.rejects(()=>hostedCommonMixedFourAssemblySummary(zipSync({...assemblyZip,[badCplName]:Buffer.from(badCpl),
+      "assembly-preview/preview-manifest.json":Buffer.from(JSON.stringify(badCsvManifest))}),correctedBytes,base));
    console.log("Frozen common "+label+" hosted combined assembly preview passed");
    // Exercise the real hosted service runner on both edited mixed coupons.
    const hosted=execFileSync("python3",["-c",`import sys

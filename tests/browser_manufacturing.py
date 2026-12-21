@@ -1066,7 +1066,9 @@ def run():
                     assert committed["project"]["board"]["width"] == 44
                     assert committed["project"]["routes"][0]["width"] == .3
                     assert committed["evidence"] == mixed["evidence"]
-                    expect(side("assembly-template")).to_be_disabled()
+                    expect(side("assembly-template")).to_be_enabled()
+                    expect(side("assembly-submit")).to_be_disabled()
+                    expect(side("assembly-combined")).to_be_disabled()
                     expect(side("plots-cancel")).to_be_disabled()
                     with page.expect_download(timeout=390000) as downloaded:
                         side("plots").click()
@@ -1174,6 +1176,79 @@ def run():
                         assert browser_check(altered_parts_zip(promoted),True) == {"accepted":False}
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
                     print("Live Chromium mixed four-layer parts and anchor review verified:", ref, flush=True)
+                    # Complete the actual new browser workflow for both mount families.
+                    # These offsets and references are synthetic, not part qualification.
+                    side("assembly-template").click()
+                    expect(side("assembly-status")).to_contain_text("2 部品の補正根拠", timeout=390000)
+                    expect(side("assembly-fields").locator("fieldset")).to_have_count(2)
+                    expect(side("assembly-fields").locator("input")).to_have_count(10)
+                    expect(side("assembly-submit")).to_be_disabled()
+                    expect(side("assembly-combined")).to_be_enabled()
+                    side("assembly-combined").click()
+                    expect(side("assembly-status")).to_contain_text("補正値・根拠を全て入力")
+                    for key, value in (("offsetXmm","0.3"),("offsetYmm","0.2"),
+                                       ("angleOffsetDeg","15"),("datumSource","synthetic fixture offset only"),
+                                       ("orientationSource","synthetic fixture angle only")):
+                        fields = side("assembly-fields").locator(f'input[data-correction="{key}"]')
+                        expect(fields).to_have_count(2)
+                        for field in fields.all():
+                            field.fill(value)
+                    with page.expect_download(timeout=390000) as downloaded:
+                        side("assembly-combined").click()
+                    expect(side("assembly-status")).to_contain_text("2 部品・Gerber 9 層の統合参考ZIP取得（発注不可）")
+                    assert downloaded.value.suggested_filename == "PCBWB-COMMON-MIXED-FOUR-LAYER-ASSEMBLY-DO-NOT-ORDER.zip"
+                    import csv
+                    with zipfile.ZipFile(downloaded.value.path()) as archive:
+                        assert archive.testzip() is None and len(archive.namelist()) == 24
+                        request = json.loads(archive.read("source-request.json"))
+                        assert request["document"] == committed and request["localEvidence"] is False
+                        assert json.loads(archive.read("design.json")) == committed
+                        for row in request["corrections"]["placements"]:
+                            assert (row["offsetXmm"],row["offsetYmm"],row["angleOffsetDeg"]) == (.3,.2,15)
+                            assert row["datumSource"] == "synthetic fixture offset only"
+                            assert row["orientationSource"] == "synthetic fixture angle only"
+                        m = json.loads(archive.read("review-manifest.json"))
+                        a = json.loads(archive.read("assembly-preview/preview-manifest.json"))
+                        assert m["drc"]["errors"] == m["drc"]["unconnected"] == 0
+                        assert m["orderReady"] is False and m["manufacturingQualified"] is False
+                        for flag in ("orderReady","assemblyVerified","centroidVerified","rotationVerified",
+                                     "sourceAuthenticated","stockVerified","factoryOriginVerified","partIdentityVerified"):
+                            assert a[flag] is False
+                        assert set(archive.namelist()) == (set(m["files"]) | {"review-manifest.json","source-request.json",
+                            "assembly-preview/preview-manifest.json"} | {"assembly-preview/"+n for n in a["files"]})
+                        for name, identity in m["files"].items():
+                            data = archive.read(name)
+                            assert len(data) == identity["bytes"]
+                            assert hashlib.sha256(data).hexdigest() == identity["sha256"]
+                        for name, digest in a["files"].items():
+                            assert hashlib.sha256(archive.read("assembly-preview/"+name)).hexdigest() == digest
+                        for field, name in (("boardSha256","reference.kicad_pcb"),("catalogSha256","catalog.json"),
+                                            ("commonDocumentSha256","design.json"),
+                                            ("outlineSha256","plots/"+m["gerber"]["outlineIdentity"]["file"])):
+                            assert a[field] == hashlib.sha256(archive.read(name)).hexdigest()
+                        rows = {}
+                        for kind in ("BOM","CPL"):
+                            rows[kind] = list(csv.DictReader(io.StringIO(archive.read(
+                                "assembly-preview/REVIEW_ONLY-JLCPCB-"+kind+".csv").decode("utf8"))))
+                            assert {row["Designator"] for row in rows[kind]} == {"J1",ref}
+                            assert len(rows[kind]) == 2
+                        assert {row["Designator"]:row["Layer"] for row in rows["CPL"]} == {"J1":"Top",ref:"Bottom"}
+                        report = json.loads(archive.read("assembly-preview/corrections-review.json"))
+                        by_ref = {row["ref"]:row for row in report["placements"]}
+                        for row in rows["CPL"]:
+                            p = by_ref[row["Designator"]]
+                            assert float(row["Mid X"]) == p["candidateXmm"]
+                            assert float(row["Mid Y"]) == p["candidateYmm"]
+                            assert float(row["Rotation"]) == p["candidateRotationDeg"]
+                    # A physical board edit must invalidate the correction snapshot.
+                    side("board-width").fill("46")
+                    side("board-settings").click()
+                    expect(side("assembly-fields").locator("input")).to_have_count(0)
+                    expect(side("assembly-combined")).to_be_disabled()
+                    expect(side("assembly-submit")).to_be_disabled()
+                    expect(side("assembly-template")).to_be_enabled()
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
+                    print("Live Chromium mixed four-layer combined assembly ZIP verified:", ref, flush=True)
 
                 # Graphical through-via commit -> authenticated combined artwork ZIP ->
                 # independent KiCad DRC, Gerber and Excellon audit. Two mount families.
