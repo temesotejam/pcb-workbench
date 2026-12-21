@@ -1133,6 +1133,45 @@ def run():
                         changed = deepcopy(manifest)
                         changed["assemblyReview"]["centroidVerified"] = True
                         reject_parts(changed,payload,allow_mixed_sides=True)
+                        # Re-hash a tampered archive so the browser must reject the
+                        # semantic side/approval mismatch, not just a stale digest.
+                        import base64
+                        import io
+                        def altered_parts_zip(change):
+                            m = deepcopy(manifest)
+                            files = dict(payload)
+                            change(m, files)
+                            for name, data in files.items():
+                                m["files"][name] = {"bytes":len(data),"sha256":hashlib.sha256(data).hexdigest()}
+                            buffer = io.BytesIO()
+                            with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as out:
+                                for name, data in files.items():
+                                    out.writestr(name, data)
+                                out.writestr("review-manifest.json", json.dumps(m).encode())
+                            return buffer.getvalue()
+                        def wrong_side(m, files):
+                            changed = deepcopy(anchor)
+                            next(p for p in changed["placements"] if p["ref"] == ref)["side"] = "Top"
+                            files["REVIEW_ONLY-anchor-audit.json"] = json.dumps(changed).encode()
+                        def promoted(m, files):
+                            m["assemblyReview"]["centroidVerified"] = True
+                        def browser_check(data, parts):
+                            return page.evaluate("""async ([encoded,doc,parts])=>{
+                              const {hostedCommonMixedFourPlotSummary}=await import('./browser-independent-review-project.js');
+                              const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+                              const source=new TextEncoder().encode(JSON.stringify({document:doc,localEvidence:false}));
+                              const catalog=await (await fetch('catalog.json')).json();
+                              try {
+                                const s=await hostedCommonMixedFourPlotSummary(bytes,source,catalog,{partsReview:parts});
+                                return {accepted:true,partsCount:s.partsCount??null};
+                              } catch { return {accepted:false}; }
+                            }""",[base64.b64encode(data).decode(),committed,parts])
+                        genuine = Path(parts_result.path()).read_bytes()
+                        assert browser_check(genuine,True) == {"accepted":True,"partsCount":2}
+                        assert browser_check(genuine,False) == {"accepted":False}
+                        assert browser_check(Path(result.path()).read_bytes(),True) == {"accepted":False}
+                        assert browser_check(altered_parts_zip(wrong_side),True) == {"accepted":False}
+                        assert browser_check(altered_parts_zip(promoted),True) == {"accepted":False}
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
                     print("Live Chromium mixed four-layer parts and anchor review verified:", ref, flush=True)
 
