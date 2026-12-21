@@ -1093,6 +1093,53 @@ def run():
                             assert hashlib.sha256(payload).hexdigest() == identity["sha256"]
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
                     print("Live Chromium mixed four-layer review ZIP verified:", ref, flush=True)
+                    # The distinct parts endpoint uses the same edited design and actual KiCad.
+                    # Exercise it through the authenticated origin before wiring its UI.
+                    import io
+                    from copy import deepcopy
+                    from scripts.manufacturing_server import (
+                        COMMON_MIXED_FOUR_PARTS_API, COMMON_MIXED_FOUR_PARTS_FILENAME,
+                        validate_mixed_parts_delivery, Rejected)
+                    import base64
+                    auth = "Basic " + base64.b64encode(("pcbwb:"+password).encode()).decode()
+                    raw = json.dumps({"document":committed,"localEvidence":False}).encode()
+                    response = context.request.post(origin+COMMON_MIXED_FOUR_PARTS_API,
+                        data=raw, headers={"Origin":origin,"Content-Type":"application/json",
+                                           "Authorization":auth}, timeout=390000)
+                    assert response.status == 200, response.text() if response.status != 200 else ""
+                    assert COMMON_MIXED_FOUR_PARTS_FILENAME in response.headers["content-disposition"]
+                    with zipfile.ZipFile(io.BytesIO(response.body())) as archive:
+                        assert archive.testzip() is None and len(archive.namelist()) == 19
+                        manifest = json.loads(archive.read("review-manifest.json"))
+                        assert manifest["orderReady"] is False and manifest["manufacturingQualified"] is False
+                        assert set(archive.namelist()) == set(manifest["files"]) | {"review-manifest.json"}
+                        payload = {name:archive.read(name) for name in manifest["files"]}
+                        assert json.loads(payload["design.json"]) == committed
+                        for name, identity in manifest["files"].items():
+                            assert len(payload[name]) == identity["bytes"]
+                            assert hashlib.sha256(payload[name]).hexdigest() == identity["sha256"]
+                        review = manifest["assemblyReview"]
+                        assert review["count"] == len(committed["project"]["components"])
+                        assert all(review[k] is False for k in ("centroidVerified","rotationVerified","assemblyVerified","orderReady"))
+                        anchor = json.loads(payload["REVIEW_ONLY-anchor-audit.json"])
+                        assert {p["ref"]:p["side"] for p in anchor["placements"]} == {"J1":"Top",ref:"Bottom"}
+                        validate_mixed_parts_delivery(manifest,payload,allow_mixed_sides=True)
+                        def reject_parts(m,p,**options):
+                            try:
+                                validate_mixed_parts_delivery(m,p,**options)
+                            except Rejected:
+                                return
+                            raise AssertionError("Invalid mixed parts identity accepted")
+                        reject_parts(manifest,payload)
+                        changed = deepcopy(anchor)
+                        next(p for p in changed["placements"] if p["ref"] == ref)["side"] = "Top"
+                        reject_parts(manifest,{**payload,"REVIEW_ONLY-anchor-audit.json":json.dumps(changed).encode()},allow_mixed_sides=True)
+                        changed = deepcopy(manifest)
+                        changed["assemblyReview"]["centroidVerified"] = True
+                        reject_parts(changed,payload,allow_mixed_sides=True)
+                    response.dispose()
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
+                    print("Hosted mixed four-layer parts and anchor review verified:", ref, flush=True)
 
                 # Graphical through-via commit -> authenticated combined artwork ZIP ->
                 # independent KiCad DRC, Gerber and Excellon audit. Two mount families.

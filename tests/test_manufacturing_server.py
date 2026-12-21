@@ -26,7 +26,7 @@ class ManufacturingServerTests(unittest.TestCase):
 
     def test_common_mixed_four_host_boundary(self):
         from unittest.mock import patch
-        from scripts.manufacturing_server import common_mixed_four_plots, COMMON_MIXED_FOUR_API, COMMON_MIXED_FOUR_FILENAME
+        from scripts.manufacturing_server import common_mixed_four_plots, COMMON_MIXED_FOUR_API, COMMON_MIXED_FOUR_FILENAME, common_mixed_four_parts_review, COMMON_MIXED_FOUR_PARTS_API, COMMON_MIXED_FOUR_PARTS_FILENAME
         doc = {"format":"pcbwb-persistent-mixed-review","version":1,"evidence":[],
                "project":{"schemaVersion":4,"board":{"copperLayerCount":4},"nets":[]}}
         envelope = {"document":doc,"localEvidence":False}
@@ -42,6 +42,13 @@ class ManufacturingServerTests(unittest.TestCase):
                 common_mixed_four_plots(source)
             self.assertEqual(run.call_args.args[0][-1],"--common-frozen")
             self.assertTrue(run.call_args.args[0][1].endswith("/scripts/detached-mixed-four-layer-review.mjs"))
+            run.reset_mock()
+            with self.assertRaises(Rejected):
+                common_mixed_four_parts_review(json.dumps({**envelope,"localEvidence":True}).encode())
+            run.assert_not_called()
+            with self.assertRaises(Rejected):
+                common_mixed_four_parts_review(source)
+            self.assertEqual(run.call_args.args[0][-2:],["--common-frozen","--parts-review"])
         password = "x"*32
         auth = "Basic " + base64.b64encode(("pcbwb:"+password).encode()).decode()
         with tempfile.TemporaryDirectory() as directory:
@@ -51,7 +58,10 @@ class ManufacturingServerTests(unittest.TestCase):
                 def runner(raw):
                     calls.append(raw)
                     return b"synthetic transport"
-                server.RequestHandlerClass = make_handler(origin,directory,password=password,common_mixed_four_runner=runner)
+                def parts_runner(raw):
+                    calls.append(raw)
+                    return b"synthetic parts transport"
+                server.RequestHandlerClass = make_handler(origin,directory,password=password,common_mixed_four_runner=runner,common_mixed_four_parts_runner=parts_runner)
                 thread = threading.Thread(target=server.serve_forever,daemon=True)
                 thread.start()
                 try:
@@ -72,6 +82,28 @@ class ManufacturingServerTests(unittest.TestCase):
                         self.assertEqual(response.headers.get_content_type(),"application/zip")
                         self.assertIn(COMMON_MIXED_FOUR_FILENAME,response.headers["Content-Disposition"])
                         self.assertEqual(response.read(),b"synthetic transport")
+                    self.assertEqual(calls,[source])
+                    calls.clear()
+                    for method in ("GET","HEAD"):
+                        with urlopen(Request(origin+COMMON_MIXED_FOUR_PARTS_API,headers={"Authorization":auth},method=method)) as response:
+                            self.assertEqual(response.status,200)
+                            if method=="GET":
+                                info=json.load(response)
+                                self.assertEqual(info["service"],"pcbwb-common-mixed-four-layer-parts-review-v1")
+                                self.assertIs(info["partsReview"],True)
+                                self.assertEqual(info["manifestFiles"],18)
+                    for credential,sender,status in ((None,origin,401),(auth,"https://other.test",403)):
+                        headers={"Origin":sender,"Content-Type":"application/json"}
+                        if credential:
+                            headers["Authorization"]=credential
+                        with self.assertRaises(HTTPError) as error:
+                            urlopen(Request(origin+COMMON_MIXED_FOUR_PARTS_API,source,headers),timeout=3)
+                        self.assertEqual(error.exception.code,status)
+                    self.assertEqual(calls,[])
+                    with urlopen(Request(origin+COMMON_MIXED_FOUR_PARTS_API,source,{"Origin":origin,"Content-Type":"application/json","Authorization":auth}),timeout=3) as response:
+                        self.assertEqual(response.headers.get_content_type(),"application/zip")
+                        self.assertIn(COMMON_MIXED_FOUR_PARTS_FILENAME,response.headers["Content-Disposition"])
+                        self.assertEqual(response.read(),b"synthetic parts transport")
                     self.assertEqual(calls,[source])
                 finally:
                     server.shutdown()
