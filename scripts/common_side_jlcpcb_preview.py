@@ -27,9 +27,13 @@ def csv_bytes(header, data):
     return raw.encode('utf-8')
 
 
-def preview_files(report, bom, placement):
+def preview_files(report, bom, placement, *, mixed_four=False):
     """Generate exact header previews, using the same freshly audited inputs."""
-    if (report.get('format') != 'pcbwb-common-side-assembly-correction-review'
+    expected_format = ('pcbwb-common-mixed-four-layer-correction-review' if mixed_four
+                       else 'pcbwb-common-side-assembly-correction-review')
+    if (report.get('format') != expected_format
+            or (mixed_four and (report.get('freshIndependentFabricationReview') is not True
+                               or report.get('factoryOriginVerified') is not False))
             or report.get('freshIndependentPosAudit') is not True
             or report.get('freshGerberOutlineAudit') is not True
             or any(report.get(k) is not False for k in
@@ -53,7 +57,8 @@ def preview_files(report, bom, placement):
     parts = rows(bom, BOM_HEADER)
     anchors = rows(placement, HEADER)
     by_ref = {p['ref']: p for p in positions}
-    if len(by_ref) != len(positions) or set(by_ref) != set(parts):
+    if (len(by_ref) != len(positions) or set(by_ref) != set(parts)
+            or len({ref.upper() for ref in parts}) != len(parts)):
         raise ValueError('BOM/CPL reference mismatch')
     bom_rows, cpl_rows = [], []
     for ref, part in sorted(parts.items()):
@@ -80,20 +85,27 @@ def preview_files(report, bom, placement):
     files = {BOM_NAME: csv_bytes(BOM_COLUMNS, bom_rows),
              CPL_NAME: csv_bytes(CPL_COLUMNS, cpl_rows),
              'corrections-review.json': (json.dumps(report, indent=2, allow_nan=False) + '\n').encode('utf-8')}
-    manifest = {'format': 'pcbwb-common-side-jlcpcb-csv-preview', 'version': 1,
+    manifest = {'format': ('pcbwb-common-mixed-four-layer-jlcpcb-csv-preview' if mixed_four
+                           else 'pcbwb-common-side-jlcpcb-csv-preview'), 'version': 1,
                 'status': 'REVIEW_ONLY_DO_NOT_ORDER', 'orderReady': False,
                 'assemblyVerified': False, 'factoryOriginVerified': False,
                 'partIdentityVerified': False, 'stockVerified': False,
                 'referenceCount': len(parts), 'units': 'mm',
-                'commonDocumentSha256': report['commonDocumentSha256'],
-                'footprintsSha256': report['footprintsSha256'],
+                **({'commonDocumentSha256': report['revisionSha256'],
+                    'catalogSha256': report['catalogSha256'],
+                    'boardSha256': report['boardSha256'],
+                    'outlineSha256': frame['sha256'],
+                    'centroidVerified': False, 'rotationVerified': False,
+                    'sourceAuthenticated': False} if mixed_four else
+                   {'commonDocumentSha256': report['commonDocumentSha256'],
+                    'footprintsSha256': report['footprintsSha256']}),
                 'files': {name: digest(raw) for name, raw in files.items()}}
     files['preview-manifest.json'] = (json.dumps(manifest, indent=2) + '\n').encode('utf-8')
     return files, manifest
 
 
-def write_preview(directory, report, bom, placement):
-    files, manifest = preview_files(report, bom, placement)
+def write_preview(directory, report, bom, placement, *, mixed_four=False):
+    files, manifest = preview_files(report, bom, placement, mixed_four=mixed_four)
     # Exclusive directory and file creation: never overwrite an existing design.
     directory.mkdir()
     created = []
