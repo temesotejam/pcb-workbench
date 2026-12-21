@@ -1685,3 +1685,18 @@ test("mixed four-layer parts tables are explicitly review-only and preserve both
   }
   assert.equal(JSON.stringify(project),snapshot);
 });
+
+
+test("mixed four-layer fill preview keeps scope, evidence and exact snapshot distinct",()=>{
+  const h="a".repeat(64),zones=["top","inner1","inner2","bottom"].map((layer,i)=>({id:"Z"+i,net:"GND",layer,bounds:{xMin:-2,yMin:-2,xMax:2,yMax:2}}));
+  const doc={project:{schemaVersion:4,zones}},options={fourLayer:true,mixedSides:true};
+  const data={format:"pcbwb-common-mixed-four-layer-zone-preview",version:1,orderReady:false,localEvidence:false,requestSha256:h,designSha256:h,filledBoardSha256:h,manifestSha256:h,zones:zones.map(({id,net,layer})=>({id,net,layer,contours:[[[0,0],[1,0],[1,1],[0,1]]]}))};
+  const before=JSON.stringify([data,doc]);
+  assert.equal(inspectCommonZonePreview(data,doc,h,false,options).length,4);
+  assert.throws(()=>inspectCommonZonePreview(data,doc,h,false,{fourLayer:true}));
+  assert.throws(()=>inspectCommonZonePreview(data,doc,h,false,{mixedSides:true}));
+  assert.throws(()=>inspectCommonZonePreview({...data,localEvidence:true},doc,h,true,options));
+  for(const patch of [{format:"pcbwb-common-four-layer-zone-preview"},{requestSha256:"b".repeat(64)},{orderReady:true},{zones:[]},{zones:[data.zones[0],...data.zones.slice(0,3)]},{zones:[{...data.zones[0],layer:"inner1"},...data.zones.slice(1)]},{zones:[{...data.zones[0],contours:[[[0,0],[9,0],[0,1]]]},...data.zones.slice(1)]}])
+    assert.throws(()=>inspectCommonZonePreview({...data,...patch},doc,h,false,options));
+  assert.equal(JSON.stringify([data,doc]),before);
+});
