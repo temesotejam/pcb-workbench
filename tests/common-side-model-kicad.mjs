@@ -12,6 +12,7 @@ import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} fro
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
 import {openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument} from "../site/round-tht-migration.js";
 import {prepareCommonMixedReview} from "../scripts/detached-mixed-four-layer-review.mjs";
+import {commonFourLayerZoneInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
 import {appendRouteWaypoint,routeDraftCopper} from "../site/route-geometry.js";
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const sha=p=>createHash("sha256").update(readFileSync(p)).digest("hex");
@@ -484,6 +485,41 @@ try{
    const admitted=openCommonMixedSideFourLayerReviewDocument(base,source).report;
    assert.deepEqual(prepareCommonMixedReview(base,source),admitted);
    assert.equal(admitted.preview.ratlines.length,0);
+   // Explicit zoned mixed-side copy: keep routes, both mounting faces and
+   // frozen evidence unchanged; do not expose an unfilled nominal board.
+   const zoneEdit={type:"add-zone",net:"INPUT",layer:inner,clearance:.2,bounds:{xMin:-4,yMin:-4,xMax:4,yMax:4}};
+   const zoneOptions={allowZones:true};
+   const zoned=editCommonMixedSideFourLayerReviewDocument(base,source,zoneEdit,zoneOptions);
+   assert.equal(zoned.report.board,null);
+   assert.deepEqual(zoned.document.project.routes,source.project.routes);
+   assert.deepEqual(zoned.document.project.components,source.project.components);
+   assert.deepEqual(zoned.document.evidence,source.evidence);
+   assert.equal(JSON.stringify(source),snapshot);
+   assert.throws(()=>openCommonMixedSideFourLayerReviewDocument(base,zoned.document));
+   assert.throws(()=>prepareCommonMixedReview(base,zoned.document));
+   assert.throws(()=>commonFourLayerZoneInput(base,zoned.document));
+   assert.throws(()=>editCommonMixedSideFourLayerReviewDocument(base,zoned.document,{type:"board-settings",name:"Bad",width:40,height:30},zoneOptions));
+   assert.throws(()=>editCommonMixedSideFourLayerReviewDocument(base,source,{...zoneEdit,net:"UNKNOWN"},zoneOptions));
+   assert.throws(()=>editCommonMixedSideFourLayerReviewDocument(base,source,{...zoneEdit,bounds:{...zoneEdit.bounds,xMax:100}},zoneOptions));
+   const updated=editCommonMixedSideFourLayerReviewDocument(base,zoned.document,{...zoneEdit,type:"update-zone",id:"Z1",clearance:.25},zoneOptions);
+   assert.equal(updated.document.project.zones[0].clearance,.25);
+   assert.deepEqual(editCommonMixedSideFourLayerReviewDocument(base,updated.document,{type:"remove-zone",id:"Z1"},zoneOptions).document,source);
+   const zoneInput=commonFourLayerZoneInput(base,zoned.document,{mixedSides:true});
+   assert.equal(zoneInput.board,admitted.board);
+   assert.deepEqual(zoneInput.document,zoned.document);
+   const zonePath=join(root,label+"-zone.json"),zoneZip=join(root,label+"-zone.zip");
+   writeFileSync(zonePath,JSON.stringify(zoned.document));
+   const fillOptions={fourLayer:true,mixedSides:true};
+   assert.throws(()=>reviewCommonZones(zonePath,zoneZip,{...fillOptions,includeGerbers:true}),/fill review only/);
+   assert.equal(existsSync(zoneZip),false);
+   const filled=reviewCommonZones(zonePath,zoneZip,fillOptions);
+   assert.equal(filled.format,"pcbwb-common-mixed-four-layer-zone-fill-review");
+   assert.equal(filled.orderReady,false);assert.equal(filled.gerberVerified,false);
+   assert.equal(filled.drc.unconnected,0);assert.equal(filled.zoneParity.length,1);
+   assert.equal(filled.zoneParity[0].layer,inner==="inner1"?"In1.Cu":"In2.Cu");
+   assert.ok(filled.zoneParity[0].filledPolygons>0);
+   assert.deepEqual(JSON.parse(Buffer.from(unzipSync(readFileSync(zoneZip))["design.json"]).toString()),zoned.document);
+   assert.throws(()=>reviewCommonZones(zonePath,zoneZip,fillOptions),/existing/);
    const input=join(root,label+".json"),output=join(root,label),rejected=join(root,label+"-rejected");
    writeFileSync(input,snapshot);
    const run=(dest,...flags)=>execFileSync(process.execPath,["scripts/detached-mixed-four-layer-review.mjs",input,dest,...flags],

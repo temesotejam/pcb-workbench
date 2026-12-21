@@ -8,7 +8,7 @@ import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import {openCommonSilkReviewDocument} from "../site/common-silk-review.js";
 import {readJson} from "./workspace-json.mjs";
-import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument,checkCommonZoneConnectivityCandidate} from "../site/round-tht-migration.js";
+import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument,openCommonMixedSideFourLayerReviewDocument,checkCommonZoneConnectivityCandidate} from "../site/round-tht-migration.js";
 import {resolveWorkspace,workspaceDocument} from "../site/draft-workspace.js";
 import {validateProject} from "../site/project-model.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
@@ -52,11 +52,12 @@ export function commonZoneInput(catalog,source,{localEvidence=false}={}){
 // Schema 4 uses the existing common four-layer admission twice: first with
 // zones (validates all bounds/net/layer fields), then without (exposes the
 // identical unfilled board only to this explicitly selected fill path).
-export function commonFourLayerZoneInput(catalog,source,{localEvidence=false}={}){
-  if(typeof localEvidence!=="boolean"||source?.project?.schemaVersion!==4)
+export function commonFourLayerZoneInput(catalog,source,{localEvidence=false,mixedSides=false}={}){
+  if(typeof localEvidence!=="boolean"||typeof mixedSides!=="boolean"||source?.project?.schemaVersion!==4)
     throw Error("Explicit common four-layer zone document required");
-  const {document}=openCommonFourLayerReviewDocument(catalog,source,
-    localEvidence?{localImporter:importReviewedPart}:{});
+  const open=mixedSides?openCommonMixedSideFourLayerReviewDocument:openCommonFourLayerReviewDocument;
+  const admission={...(localEvidence?{localImporter:importReviewedPart}:{}),...(mixedSides?{allowZones:true}:{})};
+  const {document}=open(catalog,source,admission);
   const zones=document.project.zones;
   if(!Array.isArray(zones)||!zones.length)
     throw Error("Expected nonempty four-layer rectangular zones");
@@ -65,8 +66,7 @@ export function commonFourLayerZoneInput(catalog,source,{localEvidence=false}={}
     throw Error("Local evidence requires a used design-local part");
   const bare=structuredClone(document);
   delete bare.project.zones;
-  const {report}=openCommonFourLayerReviewDocument(catalog,bare,
-    localEvidence?{localImporter:importReviewedPart}:{});
+  const {report}=open(catalog,bare,admission);
   if(!report.board||!report.components)
     throw Error("Zone review requires a nonempty common board");
   checkCommonZoneConnectivityCandidate(zones,report.preview.ratlines);
@@ -106,6 +106,10 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
   const includeSilk=options.includeSilk===true;
   if(options.partsReview!==undefined&&typeof options.partsReview!=="boolean")throw Error("Invalid parts review option");
   const partsReview=options.partsReview===true;
+  if(options.mixedSides!==undefined&&typeof options.mixedSides!=="boolean")throw Error("Invalid mixed side zone option");
+  const mixedSides=options.mixedSides===true;
+  if(mixedSides&&(!fourLayer||includeSilk||options.includeGerbers===true||partsReview))
+    throw Error("Mixed side zones currently support four-layer fill review only");
   if(partsReview&&(!includeSilk||options.includeGerbers!==true))throw Error("Combined parts review requires silk and Gerber export");
   if(includeSilk&&options.includeGerbers!==true)throw Error("Combined silk review requires Gerber export");
   const output=resolve(outputPath);
@@ -223,7 +227,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
       "REVIEW ONLY: nominal plotted geometry and DRC; no full-board model parity, process or assembly approval.\n":
       "REVIEW ONLY: no Gerber or independent full-board parity.\n");
     const files=Object.fromEntries(paths.map(p=>{const data=bounded(join(dir,p));return [p,{bytes:data.length,sha256:sha(data)}]}));
-    const manifest={format:includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:includeSilk?"filled-board-silk-plot-review-only":plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
+    const manifest={format:mixedSides?"pcbwb-common-mixed-four-layer-zone-fill-review":includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:includeSilk?"filled-board-silk-plot-review-only":plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
       ...(includeSilk?{copperLayers:fourLayer?4:2,silkQualified:false}:{}),
       catalogSha256:sha(catalogBytes),localEvidence:options.localEvidence===true,drc,zoneParity:parity,files,
       ...(plotEvidence?{plotEvidence}:{}),...(assemblyReview?{assemblyReview}:{}),gerberVerified:!!plotEvidence,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};
@@ -252,7 +256,7 @@ with zipfile.ZipFile("review.zip") as z:
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
   const [input,output,...extra]=process.argv.slice(2);
-  if(!input||!output||new Set(extra).size!==extra.length||extra.some(v=>!["--local-evidence","--gerbers","--four-layer","--silk","--parts-review"].includes(v)))
-    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--gerbers] [--four-layer] [--silk] [--parts-review]");
-  console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.includes("--local-evidence"),includeGerbers:extra.includes("--gerbers"),fourLayer:extra.includes("--four-layer"),includeSilk:extra.includes("--silk"),partsReview:extra.includes("--parts-review")}),null,2));
+  if(!input||!output||new Set(extra).size!==extra.length||extra.some(v=>!["--local-evidence","--gerbers","--four-layer","--silk","--parts-review","--mixed-sides"].includes(v)))
+    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--gerbers] [--four-layer] [--silk] [--parts-review] [--mixed-sides]");
+  console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.includes("--local-evidence"),includeGerbers:extra.includes("--gerbers"),fourLayer:extra.includes("--four-layer"),mixedSides:extra.includes("--mixed-sides"),includeSilk:extra.includes("--silk"),partsReview:extra.includes("--parts-review")}),null,2));
 }

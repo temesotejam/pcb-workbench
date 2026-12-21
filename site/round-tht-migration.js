@@ -489,7 +489,7 @@ export function openCommonFourLayerReviewDocument(base,document,options={}){
 export function openCommonMixedSideFourLayerReviewDocument(base,document,options={}){
   return openCommonFourLayerInternal(base,document,options,true);
 }
-function openCommonFourLayerInternal(base,document,{localImporter=null,includeRouteIdentity=false,includeCatalog=false}={},mixedSides){
+function openCommonFourLayerInternal(base,document,{localImporter=null,includeRouteIdentity=false,includeCatalog=false,allowZones=false}={},mixedSides){
   if(!exact(document,"evidence,format,project,version")||
      document.format!=="pcbwb-persistent-mixed-review"||document.version!==1||
      document.project?.schemaVersion!==4||
@@ -505,7 +505,7 @@ function openCommonFourLayerInternal(base,document,{localImporter=null,includeRo
   bare.project.schemaVersion=3;bare.project.board={width:p.board.width,height:p.board.height};
   bare.project.routes=[];delete bare.project.zones;
   if(mixedSides){
-    if(p.zones!==undefined&&(!Array.isArray(p.zones)||p.zones.length))fail("mixed side-aware review does not admit zones");
+    if(allowZones!==true&&p.zones!==undefined&&(!Array.isArray(p.zones)||p.zones.length))fail("mixed side-aware review does not admit zones");
     if(!Array.isArray(bare.project.components))fail("invalid components");
     for(const c of bare.project.components){
       if(!exact(c,"lcsc,pcb,ref,schematic")||!(exact(c.pcb,"rotation,x,y")||
@@ -553,6 +553,20 @@ export function upgradeCommonFourLayerReviewDocument(base,source,{localImporter=
 export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,options={}){
   const {document,catalog}=openCommonMixedSideFourLayerReviewDocument(base,source,{...options,includeCatalog:true});
   const p=document.project;
+  // Explicit zoned copy only; ordinary editors and exporters keep rejecting it.
+  // Reuse the existing four-layer rectangle editor on a route-free top-datum
+  // projection. No zone outline is ever treated as actual copper.
+  if(options.allowZones===true&&["add-zone","update-zone","remove-zone"].includes(edit?.type)){
+    const keys=edit.type==="remove-zone"?"id,type":edit.type==="update-zone"?"bounds,clearance,id,layer,net,type":"bounds,clearance,layer,net,type";
+    if(!exact(edit,keys)||(edit.type!=="remove-zone"&&!exact(edit.bounds,zoneBoundsKeys)))
+      fail("explicit rectangular zone edit required");
+    const logical={...copy(p),schemaVersion:2,routes:[]};
+    for(const c of logical.components)delete c.pcb.side;
+    const updated=applyEdit(logical,edit,catalog,true);
+    if(updated.zones.length)p.zones=updated.zones;else delete p.zones;
+    return openCommonMixedSideFourLayerReviewDocument(base,document,options);
+  }
+  if(p.zones?.length)fail("remove mixed zones before other edits");
   const fields={"board-settings":"height,name,type,width",place:edit?.view==="schematic"?"ref,rotation,type,view,x,y":"ref,rotation,side,type,view,x,y",
     "add-component":"lcsc,rotation,side,type,x,y","remove-component":"ref,type",
     "connect-pins":Object.hasOwn(edit??{},"waypoints")?"from,to,type,waypoints":"from,to,type","disconnect-schematic-pin":"pin,ref,type",
