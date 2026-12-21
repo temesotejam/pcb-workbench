@@ -1066,6 +1066,61 @@ def run():
                     assert committed["project"]["board"]["width"] == 44
                     assert committed["project"]["routes"][0]["width"] == .3
                     assert committed["evidence"] == mixed["evidence"]
+                    # Unfilled outlines are editable only in the mixed working
+                    # copy. No nominal board/hosted manufacturing can escape.
+                    expect(side("zone-group")).to_be_enabled()
+                    side("zone-net").select_option("SIGNAL")
+                    side("zone-layer").select_option(inner)
+                    for axis, value in (("xMin","-4"),("yMin","-4"),("xMax","4"),("yMax","4")):
+                        side("zone-"+axis).fill(value)
+                    side("zone-add").click()
+                    expect(side("zone-status")).to_contain_text("1 / 16")
+                    expect(side("board")).to_be_disabled()
+                    expect(side("plots")).to_be_disabled()
+                    expect(side("parts-plots")).to_be_disabled()
+                    expect(side("assembly-template")).to_be_disabled()
+                    expect(side("sketch")).to_be_disabled()
+                    expect(side("drag")).to_be_disabled()
+                    outline = side("preview").locator("[data-side-zone='Z1']")
+                    expect(outline).to_have_attribute("data-layer",inner)
+                    expect(outline).to_have_attribute("fill","none")
+                    side("view").select_option("top")
+                    expect(outline).to_have_count(0)
+                    side("view").select_option(inner)
+                    expect(outline).to_have_count(1)
+                    side("view").select_option("all")
+                    side("zone-id").select_option("Z1")
+                    side("zone-clearance").fill("0.25")
+                    side("zone-update").click()
+                    with page.expect_download() as zoned_save:
+                        side("save").click()
+                    zoned = json.loads(Path(zoned_save.value.path()).read_text(encoding="utf8"))
+                    assert zoned["project"]["zones"] == [{"id":"Z1","net":"SIGNAL","layer":inner,"clearance":.25,
+                        "bounds":{"xMin":-4,"yMin":-4,"xMax":4,"yMax":4}}]
+                    assert {k:v for k,v in zoned["project"].items() if k!="zones"} == committed["project"]
+                    assert zoned["evidence"] == committed["evidence"]
+                    side("zone-xMax").fill("999")
+                    side("zone-update").click()
+                    expect(side("status")).to_contain_text("変更拒否")
+                    side("board-width").fill("46")
+                    side("board-settings").click()
+                    expect(side("status")).to_contain_text("変更拒否")
+                    with page.expect_download() as rejected_save:
+                        side("save").click()
+                    assert json.loads(Path(rejected_save.value.path()).read_text(encoding="utf8")) == zoned
+                    side("load").set_input_files({"name":"zoned.json","mimeType":"application/json",
+                        "buffer":json.dumps(zoned).encode("utf8")})
+                    expect(side("zone-status")).to_contain_text("1 / 16")
+                    # Wait for the successful reload rather than a stale count.
+                    expect(side("board-width")).to_have_value("44")
+                    side("zone-id").select_option("Z1")
+                    side("zone-remove").click()
+                    expect(side("zone-status")).to_contain_text("0 / 16")
+                    expect(outline).to_have_count(0)
+                    expect(side("sketch")).to_be_enabled()
+                    with page.expect_download() as restored_save:
+                        side("save").click()
+                    assert json.loads(Path(restored_save.value.path()).read_text(encoding="utf8")) == committed
                     expect(side("assembly-template")).to_be_enabled()
                     expect(side("assembly-submit")).to_be_disabled()
                     expect(side("assembly-combined")).to_be_disabled()

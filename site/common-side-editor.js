@@ -15,8 +15,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   const panel=document.createElement("details");
   panel.id="common-side-panel";
   panel.innerHTML=`<summary>共通4層・両面配置と配線（参考）</summary>
-  <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。ゾーン・シルク非対応。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
-  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・登録済み円形THT（表面基準）・固定資料SMDの追加/未接続部品削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・接合点・線分ラベル編集に対応。電気的な線分分割は対象ネットのPCB配線削除後のみ。未配線部品のPCBドラッグ移動（THT・表面/裏面SMD）に対応。混在4層の独立製造参考ZIPは認証付きホストサービス接続時のみ取得できます。混在4層のBOM/CPL補正入力と統合参考ZIPに対応（固定資料のみ）。シルク・ゾーン未対応、発注不可。</p>
+  <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。銅箔ゾーンは混在モードの矩形範囲編集のみ、シルク非対応。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
+  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・登録済み円形THT（表面基準）・固定資料SMDの追加/未接続部品削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・接合点・線分ラベル編集に対応。電気的な線分分割は対象ネットのPCB配線削除後のみ。未配線部品のPCBドラッグ移動（THT・表面/裏面SMD）に対応。混在4層の独立製造参考ZIPは認証付きホストサービス接続時のみ取得できます。混在4層のBOM/CPL補正入力と統合参考ZIPに対応（固定資料のみ）。混在モードは未充填ゾーンの追加・更新・削除に対応。ゾーン付き製造ZIPは未対応、発注不可。</p>
   <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
   <p role="status" id="common-side-status">未読込</p>
@@ -89,6 +89,21 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-add">配線を追加</button>
   <button type="button" id="common-side-update">選択配線を更新</button>
   <button type="button" id="common-side-remove">選択配線を削除</button>
+  <fieldset id="common-side-zone-group" disabled><legend>混在4層の銅箔ゾーン（未充填・最大16個）</legend>
+  <p>中心原点・表面基準の矩形範囲です。破線は銅箔ではありません。ゾーンが存在する間は他の設計編集と製造出力を拒否します。JSON保存後に専用CLIで充填・独立検証してください。</p>
+  <label>対象ゾーン<select id="common-side-zone-id"></select></label>
+  <label>ネット<select id="common-side-zone-net"></select></label>
+  <label>層<select id="common-side-zone-layer"><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
+  <label>間隔 mm<input type="number" step="any" value="0.2" id="common-side-zone-clearance"></label>
+  <label>X min mm<input type="number" step="any" id="common-side-zone-xMin"></label>
+  <label>Y min mm<input type="number" step="any" id="common-side-zone-yMin"></label>
+  <label>X max mm<input type="number" step="any" id="common-side-zone-xMax"></label>
+  <label>Y max mm<input type="number" step="any" id="common-side-zone-yMax"></label>
+  <button type="button" id="common-side-zone-add">ゾーン追加</button>
+  <button type="button" id="common-side-zone-update">ゾーン更新</button>
+  <button type="button" id="common-side-zone-remove">ゾーン削除</button>
+  <p role="status" id="common-side-zone-status">未読込</p>
+  </fieldset>
   <button type="button" id="common-side-save">共通JSON保存</button>
   <button type="button" id="common-side-board">参考KiCad PCB保存</button>
   <p>同一オリジンのKiCadサービスへ作業コピーと固定資料を送信して独立検証します。静的Pages単体では利用不可。BOM/CPL・発注承認なし。</p>
@@ -141,7 +156,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   const guard=fn=>{try{fn()}catch(e){status("変更拒否: "+e.message)}};
   const renderSchematic=attachGraphicEditor($("schematic"),"schematic",change=>guard(()=>
     edit(change.type==="connect-pins"?{...change,waypoints:change.waypoints??[]}:change)),status);
-  const editorOptions=()=>({...options(),includeCatalog:true});
+  const editorOptions=()=>({...options(),allowZones:false,includeCatalog:true});
+  const mixedOptions=()=>({...editorOptions(),allowZones:true,includeRouteIdentity:true});
   const base=()=>{const b=catalog();if(!b)throw Error("カタログ未読込");return b};
   const requireCurrent=()=>{if(!current)throw Error("先に共通JSONを読込してください");return current};
   const fill=(id,rows,preferred="")=>{
@@ -205,6 +221,10 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     const visible=l=>view==="all"||view===l;
     const line=(s,attrs)=>add("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,...attrs},s.net);
     add("rect",{x:-width/2,y:-height/2,width,height,fill:"#16332e",stroke:"#61d1b3","stroke-width":.15});
+    for(const z of current.document.project.zones??[])if(visible(z.layer)){
+      const b=z.bounds;
+      add("rect",{x:b.xMin,y:-b.yMax,width:b.xMax-b.xMin,height:b.yMax-b.yMin,fill:"none",stroke:colors[z.layer],"stroke-width":.18,"stroke-dasharray":".6 .3","pointer-events":"none","data-side-zone":z.id,"data-layer":z.layer},z.id+" / "+z.net+" / 未充填");
+    }
     if(view==="all")for(const s of p.ratlines)line(s,{stroke:"#d4d4d4","stroke-width":.12,"stroke-dasharray":".5 .4","data-side-ratline":s.net});
     for(const [i,s] of p.segments.entries())if(visible(s.layer))line(s,{stroke:nearSegments.has(i)||copperSegments.has(i)?"#ffb347":colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-side-segment":s.routeId,"data-layer":s.layer,...(nearSegments.has(i)?{"data-side-route-clearance":""}:{}),...(copperSegments.has(i)?{"data-side-copper-clearance":""}:{})});
     for(const a of p.pads)if(a.drill!==undefined||visible(a.layer)){
@@ -261,14 +281,14 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("start-layer").disabled=!next.mixed;
     $("schematic-group").disabled=false;$("net-group").disabled=false;
     $("sketch").disabled=false;$("drag").disabled=false;
-    placement();routeSelection();draw();renderSchematic(next.document.project,next.catalog);
+    placement();routeSelection();refreshZones(replace);draw();renderSchematic(next.document.project,next.catalog);
     clearAssembly(interrupted?"設計変更により実装参考ZIP取得を無効化しました":undefined);
     if(!plotBusy)plotStatus("製造参考ZIP未取得");
-    status((next.mixed?"混在編集: ":"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可");
+    status((next.mixed?"混在編集: ":"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可"+(next.document.project.zones?.length?"・未充填ゾーンあり（製造出力不可）":""));
   }
   function load(doc){
     const mixed=$("mixed-load").checked;
-    const next=mixed?mixedView(openCommonMixedSideFourLayerReviewDocument(base(),doc,{...editorOptions(),includeRouteIdentity:true})):
+    const next=mixed?mixedView(openCommonMixedSideFourLayerReviewDocument(base(),doc,mixedOptions())):
       openCommonSideAwareReviewDocument(base(),doc,editorOptions());
     if(current&&!confirmReplace()){status("置換を取消しました");return}
     accept(next,true);
@@ -279,9 +299,42 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   }
   function edit(change){
     const before=requireCurrent();
-    accept(before.mixed?mixedView(editCommonMixedSideFourLayerReviewDocument(base(),before.document,change,{...editorOptions(),includeRouteIdentity:true})):
+    accept(before.mixed?mixedView(editCommonMixedSideFourLayerReviewDocument(base(),before.document,change,mixedOptions())):
       editCommonSideAwareReviewDocument(base(),before.document,change,editorOptions()));
   }
+  const zoneKeys=["xMin","yMin","xMax","yMax"];
+  function selectZone(){
+    const z=current?.document.project.zones?.find(z=>z.id===$("zone-id").value);
+    $("zone-update").disabled=$("zone-remove").disabled=!z;
+    if(!z)return;
+    $("zone-net").value=z.net;$("zone-layer").value=z.layer;$("zone-clearance").value=z.clearance;
+    for(const k of zoneKeys)$("zone-"+k).value=z.bounds[k];
+  }
+  function refreshZones(replace){
+    const p=current.document.project,zones=p.zones??[];
+    $("zone-group").disabled=!current.mixed;
+    fill("zone-net",p.nets.map(n=>[n.name,n.name]),replace?"":$("zone-net").value);
+    fill("zone-id",[["","新規"],...zones.map(z=>[z.id,z.id+" / "+z.net+" / "+z.layer])],replace?"":$("zone-id").value);
+    $("zone-add").disabled=!current.mixed||!p.nets.length||zones.length>=16;
+    if(replace){$("zone-clearance").value=.2;$("zone-layer").value="top";for(const k of zoneKeys)$("zone-"+k).value="";}
+    selectZone();
+    $("zone-status").textContent=current.mixed?zones.length+" / 16 未充填ゾーン（充填・DRC未実行）":"混在4層モードのみ";
+    if(zones.length){
+      $("sketch").checked=$("drag").checked=false;
+      $("sketch").disabled=$("drag").disabled=true;
+    }
+  }
+  function zoneEdit(type){
+    guard(()=>{
+      if(!requireCurrent().mixed)throw Error("混在4層モードが必要です");
+      if(type==="remove-zone"){edit({type,id:$("zone-id").value});return;}
+      if(sketch||drag)throw Error("先に仮操作を取消してください");
+      const bounds=Object.fromEntries(zoneKeys.map(k=>[k,$("zone-"+k).valueAsNumber]));
+      edit({type,...(type==="update-zone"?{id:$("zone-id").value}:{}),net:$("zone-net").value,layer:$("zone-layer").value,clearance:$("zone-clearance").valueAsNumber,bounds});
+    });
+  }
+  $("zone-id").onchange=selectZone;
+  for(const kind of ["add","update","remove"])$("zone-"+kind).onclick=()=>zoneEdit(kind+"-zone");
   $("copy").onclick=()=>guard(()=>{const doc=source();if(!doc)throw Error("確定した共通4層設計が必要です");load(doc)});
   $("load").onchange=async()=>{
     cancelDrag();cancelSketch();const input=$("load"),file=input.files[0],token=++epoch;
