@@ -108,8 +108,8 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
   const partsReview=options.partsReview===true;
   if(options.mixedSides!==undefined&&typeof options.mixedSides!=="boolean")throw Error("Invalid mixed side zone option");
   const mixedSides=options.mixedSides===true;
-  if(mixedSides&&(!fourLayer||includeSilk||options.includeGerbers===true||partsReview))
-    throw Error("Mixed side zones currently support four-layer fill review only");
+  if(mixedSides&&(!fourLayer||includeSilk||partsReview))
+    throw Error("Mixed side zones require four-layer review without silk or assembly");
   if(partsReview&&(!includeSilk||options.includeGerbers!==true))throw Error("Combined parts review requires silk and Gerber export");
   if(includeSilk&&options.includeGerbers!==true)throw Error("Combined silk review requires Gerber export");
   const output=resolve(outputPath);
@@ -143,7 +143,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
     if(options.includeGerbers===true){
       const before=Object.fromEntries(paths.filter(p=>p!=="DO_NOT_ORDER.txt").map(p=>[p,sha(bounded(join(dir,p)))]));
       const plot=join(dir,"plots");mkdirSync(plot);
-      run("kicad-cli",["pcb","export","gerbers","--layers",fourLayer?"F.Cu,In1.Cu,In2.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask":"F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask",
+      run("kicad-cli",["pcb","export","gerbers","--layers",mixedSides?"F.Cu,In1.Cu,In2.Cu,B.Cu,Edge.Cuts,F.Paste,B.Paste,F.Mask,B.Mask":fourLayer?"F.Cu,In1.Cu,In2.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask":"F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask",
         "-o",plot+"/","reference.kicad_pcb"]);
       run("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute",
         "--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"]);
@@ -152,14 +152,14 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
       checkCommonDrillAudit(drill,expected);
       const gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot,boardPath],{
         env:pythonEnv,input:JSON.stringify({board:{width:document.project.board.width,height:document.project.board.height},preview:report.preview,
-          verifyPaste:true,verifyMask:true,commonMountReview:true,...(fourLayer?{fourLayer:true}:{})})}));
-      checkCommonGerberAudit(gerber,report.preview,{fourLayer});
+          verifyPaste:true,verifyMask:true,commonMountReview:true,...(fourLayer?{fourLayer:true}:{}),...(mixedSides?{verifyBackPaste:true}:{})})}));
+      checkCommonGerberAudit(gerber,report.preview,{fourLayer,mixedSides});
       for(const layer of (fourLayer?["F.Cu","In1.Cu","In2.Cu","B.Cu"]:["F.Cu","B.Cu"])){
         const expectedRegions=parity.filter(z=>z.layer===layer).reduce((n,z)=>n+z.filledPolygons,0);
         if(gerber.layers[layer].regions!==expectedRegions)throw Error("Common zone region count mismatch: "+layer);
       }
       const drillWithHash={...drill,sha256:sha(bounded(join(plot,drill.file)))};
-      const hashes=commonReviewPlotInventory(drillWithHash,gerber,readdirSync(plot),{fourLayer});
+      const hashes=commonReviewPlotInventory(drillWithHash,gerber,readdirSync(plot),{fourLayer,mixedSides});
       for(const [p,h] of Object.entries({...before,...hashes}))
         if(sha(bounded(join(dir,p)))!==h)throw Error("Audited zone plot evidence changed: "+p);
       paths.push(...Object.keys(hashes));
