@@ -52,6 +52,10 @@ jobs:
           services:
             workbench:
               image: pcbwb-review:ci
+              # CI only: let Docker allocate free loopback ports; retain production 80/443 inside.
+              ports: !override
+                - "127.0.0.1::80"
+                - "127.0.0.1::443"
             tls:
               volumes:
                 - $RUNNER_TEMP/pcbwb-ci.Caddyfile:/etc/caddy/Caddyfile:ro
@@ -65,4 +69,7 @@ jobs:
             sleep 1
           done
           test -s "$RUNNER_TEMP/pcbwb-ci-root.crt"
-          python3 tests/hosted_container_smoke.py --tls-ca "$RUNNER_TEMP/pcbwb-ci-root.crt"
+          http_addr=$(compose port workbench 80)
+          https_addr=$(compose port workbench 443)
+          [[ "$http_addr" =~ ^127\.0\.0\.1:[0-9]+$ && "$https_addr" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+          python3 tests/hosted_container_smoke.py --tls-ca "$RUNNER_TEMP/pcbwb-ci-root.crt" --http-port "${http_addr##*:}" --https-port "${https_addr##*:}"
