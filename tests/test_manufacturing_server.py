@@ -24,6 +24,66 @@ def gerber_zip(entries):
 
 class ManufacturingServerTests(unittest.TestCase):
 
+    def test_common_mixed_four_assembly_host_boundary(self):
+        from unittest.mock import patch
+        from scripts.manufacturing_server import (COMMON_MIXED_FOUR_ASSEMBLY_API,
+            COMMON_MIXED_FOUR_ASSEMBLY_FILENAME, common_mixed_four_assembly_preview)
+        doc = {"format":"pcbwb-persistent-mixed-review","version":1,"evidence":[],
+               "project":{"schemaVersion":4,"board":{"copperLayerCount":4},"nets":[]}}
+        envelope = {"document":doc,"localEvidence":False,"corrections":None}
+        source = json.dumps(envelope).encode()
+        with patch("scripts.manufacturing_server.run_stage", return_value=1) as run:
+            for bad in ({}, {**envelope,"localEvidence":True},
+                        {**envelope,"corrections":[]}, {**envelope,"archive":"fake"},
+                        {**envelope,"corrections":{"offsetXmm":float("nan")}}):
+                with self.assertRaises(Rejected):
+                    common_mixed_four_assembly_preview(json.dumps(bad).encode())
+            with self.assertRaises(Rejected):
+                common_mixed_four_assembly_preview(source.replace(b'"corrections": null', b'"corrections": null, "corrections": null'))
+            run.assert_not_called()
+            with self.assertRaises(Rejected):
+                common_mixed_four_assembly_preview(source)
+            self.assertEqual(run.call_args.args[0][-2:], ["--common-frozen","--parts-review"])
+        auth = "Basic " + base64.b64encode(("pcbwb:"+"x"*32).encode()).decode()
+        with tempfile.TemporaryDirectory() as directory:
+            with BoundedHTTPServer(("127.0.0.1",0),make_handler("http://unused",directory)) as server:
+                origin = "http://127.0.0.1:"+str(server.server_port)
+                calls = []
+                def runner(raw):
+                    calls.append(raw)
+                    return b"synthetic assembly transport"
+                server.RequestHandlerClass = make_handler(origin,directory,password="x"*32,
+                    common_mixed_four_assembly_runner=runner)
+                thread = threading.Thread(target=server.serve_forever,daemon=True)
+                thread.start()
+                try:
+                    url = origin+COMMON_MIXED_FOUR_ASSEMBLY_API
+                    for method in ("GET","HEAD"):
+                        with urlopen(Request(url,headers={"Authorization":auth},method=method),timeout=3) as response:
+                            self.assertEqual(response.status,200)
+                            if method=="GET":
+                                info=json.load(response)
+                                self.assertIs(info["orderReady"],False)
+                                self.assertIs(info["combinedFabrication"],True)
+                    headers={"Origin":origin,"Content-Type":"application/json","Authorization":auth}
+                    for h,status in (({k:v for k,v in headers.items() if k!="Authorization"},401),
+                                     ({**headers,"Origin":"https://other.test"},403)):
+                        with self.assertRaises(HTTPError) as error:
+                            urlopen(Request(url,source,h),timeout=3)
+                        self.assertEqual(error.exception.code,status)
+                    self.assertEqual(calls,[])
+                    with urlopen(Request(url,source,headers),timeout=3) as response:
+                        body=response.read()
+                        self.assertEqual(body,b"synthetic assembly transport")
+                        self.assertEqual(response.headers.get_content_type(),"application/zip")
+                        self.assertIn(COMMON_MIXED_FOUR_ASSEMBLY_FILENAME,response.headers["Content-Disposition"])
+                        self.assertEqual(response.headers["X-PCBWB-Source-SHA256"],hashlib.sha256(source).hexdigest())
+                        self.assertEqual(response.headers["X-PCBWB-Bundle-SHA256"],hashlib.sha256(body).hexdigest())
+                    self.assertEqual(calls,[source])
+                finally:
+                    server.shutdown()
+                    thread.join(5)
+
     def test_common_mixed_four_host_boundary(self):
         from unittest.mock import patch
         from scripts.manufacturing_server import common_mixed_four_plots, COMMON_MIXED_FOUR_API, COMMON_MIXED_FOUR_FILENAME, common_mixed_four_parts_review, COMMON_MIXED_FOUR_PARTS_API, COMMON_MIXED_FOUR_PARTS_FILENAME
