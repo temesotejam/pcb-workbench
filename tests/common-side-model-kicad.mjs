@@ -629,6 +629,7 @@ calculate(Path(sys.argv[1]),json.load(sys.stdin),preview_directory=Path(sys.argv
 `,partsOutput,csvDirectory],{input:JSON.stringify(corrections),stdio:["pipe","pipe","pipe"],timeout:60000});
    assert.throws(sameDirectory);
    for(const [name,hash] of Object.entries(csvManifest.files))assert.equal(sha(join(csvDirectory,name)),hash);
+   {
    const badPreview=join(root,label+"-mixed-jlcpcb-rejected");
    const outlineName=partsManifest.gerber.outlineIdentity.file;
    const outlinePath=join(partsOutput,"plots",outlineName), manifestPath=join(partsOutput,"review-manifest.json");
@@ -649,6 +650,7 @@ calculate(Path(sys.argv[1]),json.load(sys.stdin),preview_directory=Path(sys.argv
 `,partsOutput,badPreview],{input:JSON.stringify(corrections),stdio:["pipe","pipe","pipe"],timeout:60000}));
      assert.equal(existsSync(badPreview),false);
    } finally {writeFileSync(outlinePath,originalPlot);writeFileSync(manifestPath,originalManifest)}
+   }
    // Exercise rejection on the fresh private review data without repeating
    // KiCad for every intentionally invalid input.
    const rejectCorrection=e=>assert.throws(()=>execFileSync("python3",["-c",`import json,sys
