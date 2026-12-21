@@ -6066,7 +6066,30 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert common_side_page.evaluate("window.mixedAbortEvents") == ["GET","POST","aborted"]
                 common_side_page.evaluate("window.restoreMixedFetch()")
 
-                expect(cs("assembly-template")).to_be_disabled()
+                expect(cs("assembly-template")).to_be_enabled()
+                expect(cs("assembly-submit")).to_be_disabled()
+                expect(cs("assembly-combined")).to_be_disabled()
+                # Mixed template discovery must use the new endpoint, not the SMD-only path.
+                mixed_assembly_methods = []
+                def mixed_assembly_service(route):
+                    mixed_assembly_methods.append(route.request.method)
+                    if route.request.method == "GET":
+                        route.fulfill(json={"service":"pcbwb-common-mixed-four-layer-assembly-preview-v1",
+                            "orderReady":False,"assemblyVerified":False,"copperLayers":4,
+                            "localEvidenceOptIn":False,"templateRequired":True,"combinedFabrication":True})
+                    else:
+                        payload = route.request.post_data_json
+                        assert payload["document"]["project"]["routes"][0]["width"] == 0.3
+                        assert payload["localEvidence"] is False
+                        assert payload["corrections"] is None
+                        route.fulfill(status=400, body="test rejection")
+                common_side_page.route("**/api/common-mixed-four-layer-assembly-preview", mixed_assembly_service)
+                cs("assembly-template").click()
+                expect(cs("assembly-status")).to_contain_text("取得不可")
+                assert mixed_assembly_methods == ["GET","POST"], mixed_assembly_methods
+                expect(cs("assembly-submit")).to_be_disabled()
+                expect(cs("assembly-combined")).to_be_disabled()
+                common_side_page.unroute("**/api/common-mixed-four-layer-assembly-preview", mixed_assembly_service)
                 expect(cs("sketch")).to_be_enabled()
                 expect(cs("drag")).to_be_disabled()
                 cs("view").select_option(inner)
