@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinPoint,schematicLinks,insertSchematicWaypoint,sidePadContacts} from "../site/editor-geometry.js";
+import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinPoint,schematicLinks,insertSchematicWaypoint,sidePadContacts,sidePadRouteClearances} from "../site/editor-geometry.js";
 import {createProject,applyEdit,applyDetachedSideEdit,validateDetachedSideProject,exportLogicalNetlist} from "../site/project-model.js";
 const catalog={parts:[{lcsc:"C1",kind:"resistor"},{lcsc:"C2",kind:"capacitor"}]};
 test("SVG y axis is reversed; drag snaps to half mm and preserves rotation",()=>{
@@ -434,4 +434,47 @@ test("side-aware reference clearance: exact outer distance, layers and net ident
   assert.equal(scan(p,{clearance:0}).clearances,undefined);
   assert.throws(()=>scan(p,{clearance:NaN}));
   assert.throws(()=>scan(p,{clearance:6}));
+});
+
+test("pad to routed copper advisory: capsule distance, layers, nets and bounds",()=>{
+  const rect={ref:"R1",pin:"1",shape:"rect",x:0,y:0,width:2,height:1,rotation:0,layer:"top"};
+  const circle={ref:"J1",pin:"1",shape:"circle",x:0,y:0,radius:1,drill:.5};
+  const track=(a,b,layer="top",net="M")=>({from:a,to:b,layer,net,width:.2});
+  const p=(x,y)=>({x,y});
+  const horizontal=y=>track(p(-3,y),p(3,y));
+  const via=(x,y,net="M")=>({x,y,net,diameter:.6,drill:.3});
+  const scan=(pads,segments=[],vias=[],opts={})=>sidePadRouteClearances(pads,segments,vias,{clearance:.2,...opts});
+  assert.equal(scan([rect],[horizontal(.7)]).total,1);
+  assert.ok(Math.abs(scan([rect],[horizontal(.7)]).findings[0].gap-.1)<1e-9);
+  assert.equal(scan([rect],[horizontal(.8)]).total,0);
+  assert.equal(scan([rect],[horizontal(0)]).findings[0].gap,0);
+  assert.equal(scan([rect],[track(p(-3,-3),p(3,3))]).findings[0].gap,0);
+  assert.equal(scan([rect],[track(p(1.2,.7),p(2,1.5))]).total,1);
+  assert.equal(scan([rect],[track(p(1.3,.8),p(2,1.5))]).total,0);
+  assert.equal(scan([rect],[track(p(-3,.7),p(3,.7),"bottom")]).total,0);
+  assert.equal(scan([rect],[track(p(-3,.7),p(3,.7),"inner1")]).total,0);
+  assert.equal(scan([circle],[track(p(-3,1.2),p(3,1.2),"inner2")]).total,1);
+  assert.equal(scan([circle],[horizontal(1.3)]).total,0);
+  assert.equal(scan([{...rect,rotation:90}],[horizontal(1.2)]).total,1);
+  assert.equal(scan([rect],[horizontal(0)],[],{netByPin:new Map([["R1:1","M"]])}).total,0);
+  assert.equal(scan([rect],[horizontal(0)],[],{netByPin:new Map([["R1:1","N"]])}).total,1);
+  assert.equal(scan([rect],[],[via(1.4,0)]).total,1);
+  assert.equal(scan([{...rect,layer:"bottom"}],[],[via(1.4,0)]).total,1);
+  assert.equal(scan([rect],[],[via(1.5,0)]).total,0);
+  assert.equal(scan([rect],[],[via(1.4,.9)]).total,0);
+  assert.equal(scan([circle],[],[via(1.4,0)]).total,1);
+  assert.equal(scan([circle],[],[via(1.4,0)],{netByPin:new Map([["J1:1","M"]])}).total,0);
+  assert.equal(scan([rect],[horizontal(0)],[],{clearance:0}).total,0);
+  assert.equal(scan([rect],[horizontal(0)],[],{pairLimit:0}).incomplete,true);
+  assert.equal(scan([{...rect,rotation:45}],[horizontal(0)]).incomplete,true);
+  assert.equal(scan([rect],[{...horizontal(0),width:NaN}]).incomplete,true);
+  assert.equal(scan([rect],[],[{...via(0,0),diameter:0}]).incomplete,true);
+  const inputs=[[rect],[horizontal(3),horizontal(0)],[via(0,0)]],before=JSON.stringify(inputs);
+  const result=scan(...inputs,{reportLimit:1});
+  assert.equal(result.total,2);assert.equal(result.checked,3);assert.equal(result.findings.length,1);
+  assert.deepEqual(result.findings[0],{pin:"R1:1",kind:"segment",index:1,gap:0});
+  assert.deepEqual(scan(...inputs).findings[1],{pin:"R1:1",kind:"via",index:0,gap:0});
+  assert.equal(JSON.stringify(inputs),before);
+  assert.throws(()=>scan([rect],[],[],{clearance:NaN}));
+  assert.throws(()=>scan([rect],[],[],{clearance:6}));
 });
