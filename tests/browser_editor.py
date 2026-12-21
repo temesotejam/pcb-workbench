@@ -6042,6 +6042,21 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expected["project"]["components"][0]["pcb"].update(x=-4.75,y=1.25,side="top")
                 expected["project"]["components"][1]["pcb"].update(x=4.75,y=-1.25)
                 assert moved_doc == expected, (moved_doc, expected)
+                # Advisory setting is independent of the saved model and includes
+                # unassigned same-component pins on the bottom side.
+                cs("clearance").fill("5")
+                cs("clearance").press("Tab")
+                expect(cs("pad-clearances")).not_to_contain_text("0 件")
+                expect(cs("preview").locator('[data-side-ref="'+ref+'"][data-side-pad-clearance]').first).to_be_visible()
+                cs("clearance").fill("0")
+                cs("clearance").press("Tab")
+                expect(cs("pad-clearances")).to_contain_text("無効")
+                expect(cs("preview").locator("[data-side-pad-clearance]")).to_have_count(0)
+                cs("clearance").fill("0.2")
+                cs("clearance").press("Tab")
+                with common_side_page.expect_download() as unchanged:
+                    cs("save").click()
+                assert json.loads(Path(unchanged.value.path()).read_text()) == expected
                 # Move the bottom SMD pad onto the plated pad using actual
                 # projected centers; advisory must not mutate or reject the draft.
                 expect(cs("pad-contacts")).to_contain_text("0 件")

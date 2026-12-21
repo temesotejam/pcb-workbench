@@ -95,11 +95,13 @@ function insertSchematicWaypoint(a,waypoints,b,cursor){
 }
 export {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinOffset,schematicPinPoint,schematicLinks,insertSchematicWaypoint};
 
-// Advisory outer-copper contact only: cardinal rectangles and plated circles.
-// No body/courtyard, drill clearance, routing, net or manufacturing DRC claim.
-export function sidePadContacts(pads,{pairLimit=100000,reportLimit=40}={}){
-  const shapes=[],contacts=[];
-  let incomplete=false,checked=0,total=0;
+// Bounded advisory: cardinal rectangles and plated outer circles, not DRC.
+// Optional reference gap: known same-net pairs are exempt; unassigned pins
+// are conservative candidates. This is not a fabrication/netclass rule.
+export function sidePadContacts(pads,{pairLimit=100000,reportLimit=40,clearance=0,netByPin=new Map()}={}){
+  if(!Number.isFinite(clearance)||clearance<0||clearance>5)throw Error("Invalid advisory clearance");
+  const shapes=[],contacts=[],clearances=[];
+  let incomplete=false,checked=0,total=0,clearanceTotal=0;
   const positive=n=>Number.isFinite(n)&&n>0;
   for(const p of pads){
     if(!Number.isFinite(p.x)||!Number.isFinite(p.y)){incomplete=true;continue;}
@@ -121,13 +123,32 @@ export function sidePadContacts(pads,{pairLimit=100000,reportLimit=40}={}){
     const c=a.kind==="circle"?a:b,q=a.kind==="rect"?a:b;
     return Math.hypot(Math.max(0,dx-q.hx),Math.max(0,dy-q.hy))<=c.radius+eps;
   };
+  const gap=(a,b)=>{
+    const dx=Math.abs(a.x-b.x),dy=Math.abs(a.y-b.y);
+    if(a.kind==="rect"&&b.kind==="rect")return Math.hypot(Math.max(0,dx-a.hx-b.hx),Math.max(0,dy-a.hy-b.hy));
+    if(a.kind==="circle"&&b.kind==="circle")return Math.max(0,Math.hypot(dx,dy)-a.radius-b.radius);
+    const c=a.kind==="circle"?a:b,q=a.kind==="rect"?a:b;
+    return Math.max(0,Math.hypot(Math.max(0,dx-q.hx),Math.max(0,dy-q.hy))-c.radius);
+  };
   scan: for(let i=0;i<shapes.length;i++)for(let j=i+1;j<shapes.length;j++){
     if(checked>=pairLimit){incomplete=true;break scan;}
     checked++;
     const a=shapes[i],b=shapes[j];
-    if(a.ref===b.ref||(!a.all&&!b.all&&a.layer!==b.layer)||!touches(a,b))continue;
-    total++;
-    if(contacts.length<reportLimit)contacts.push({a:a.ref+":"+a.pin,b:b.ref+":"+b.pin});
+    if(!a.all&&!b.all&&a.layer!==b.layer)continue;
+    const ka=a.ref+":"+a.pin,kb=b.ref+":"+b.pin;
+    if(a.ref!==b.ref&&touches(a,b)){
+      total++;
+      if(contacts.length<reportLimit)contacts.push({a:ka,b:kb});
+    }
+    if(clearance>0){
+      const na=netByPin.get(ka),nb=netByPin.get(kb);
+      if(na&&na===nb)continue;
+      const distance=gap(a,b);
+      if(distance<clearance-1e-9){
+        clearanceTotal++;
+        if(clearances.length<reportLimit)clearances.push({a:ka,b:kb,gap:distance});
+      }
+    }
   }
-  return {contacts,total,checked,incomplete};
+  return {contacts,total,checked,incomplete,...(clearance>0?{clearances,clearanceTotal}:{})};
 }
