@@ -14,11 +14,11 @@ export async function inspectDetachedZonePreview(data,project,catalog,footprints
   return inspectZoneContours(data,project);
 }
 
-export function inspectCommonZonePreview(data, document, requestHash, localEvidence, {fourLayer=false}={}) {
-  if(typeof fourLayer!=="boolean")throw Error("銅箔層指定不正");
+export function inspectCommonZonePreview(data, document, requestHash, localEvidence, {fourLayer=false,mixedSides=false}={}) {
+  if(typeof fourLayer!=="boolean"||typeof mixedSides!=="boolean"||(mixedSides&&(!fourLayer||localEvidence!==false)))throw Error("銅箔層・部品資料指定不正");
   const allowed=fourLayer?["top","inner1","inner2","bottom"]:["top","bottom"];
   const isHash = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
-  if (data?.format !== (fourLayer?"pcbwb-common-four-layer-zone-preview":"pcbwb-common-zone-preview") || data.version !== 1 ||
+  if (data?.format !== (mixedSides?"pcbwb-common-mixed-four-layer-zone-preview":fourLayer?"pcbwb-common-four-layer-zone-preview":"pcbwb-common-zone-preview") || data.version !== 1 ||
       data.orderReady !== false || typeof localEvidence !== "boolean" ||
       data.localEvidence !== localEvidence || !isHash(requestHash) ||
       data.requestSha256 !== requestHash ||
