@@ -14,7 +14,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   panel.id="common-side-panel";
   panel.innerHTML=`<summary>共通4層・両面配置と配線（参考）</summary>
   <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。ゾーン・シルク非対応。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
-  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・登録済み円形THT（表面基準）・固定資料SMDの追加/未接続部品削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・接合点・線分ラベル編集に対応。電気的な線分分割は対象ネットのPCB配線削除後のみ。PCBドラッグ移動は未対応。混在4層の独立製造参考ZIPは認証付きホストサービス接続時のみ取得できます。BOM/CPL・シルク・ゾーンは未対応、発注不可。</p>
+  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・登録済み円形THT（表面基準）・固定資料SMDの追加/未接続部品削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・接合点・線分ラベル編集に対応。電気的な線分分割は対象ネットのPCB配線削除後のみ。PCBドラッグ移動は未対応。混在4層の独立製造参考ZIPは認証付きホストサービス接続時のみ取得できます。混在4層のBOM/CPL補正入力と統合参考ZIPに対応（固定資料のみ）。シルク・ゾーン未対応、発注不可。</p>
   <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
   <p role="status" id="common-side-status">未読込</p>
@@ -99,14 +99,14 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   let current=null,epoch=0,plotBusy=false,drag=null,sketch=null,sketchCursor=null;
   let assembly=null,assemblyBusy=false,plotRequest=null;
   const plotReady=()=>!!current?.report.board&&!current.report.preview.ratlines.length;
-  const ready=()=>!current?.mixed&&plotReady();
+  const ready=()=>plotReady()&&(!current.mixed||!hasLocalEvidence(current.document));
   const plotButtons=()=>{
     $("plots").disabled=plotBusy||assemblyBusy||!plotReady();
     $("parts-plots").disabled=$("plots").disabled||!current?.mixed;
     $("plots-cancel").disabled=!plotRequest||plotRequest.signal.aborted;
     $("assembly-template").disabled=plotBusy||assemblyBusy||!ready();
-    $("assembly-submit").disabled=plotBusy||assemblyBusy||!ready()||!assembly;
-    $("assembly-combined").disabled=$("assembly-submit").disabled;
+    $("assembly-submit").disabled=plotBusy||assemblyBusy||!ready()||!assembly||!!current?.mixed;
+    $("assembly-combined").disabled=plotBusy||assemblyBusy||!ready()||!assembly;
     for(const el of $("assembly-fields").querySelectorAll("input"))el.disabled=assemblyBusy;
   };
   const assemblyStatus=s=>$("assembly-status").textContent=s;
@@ -559,13 +559,16 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     return t;
   }
   async function requestAssembly(submit,combined=false){
-    if(plotBusy||assemblyBusy||current?.mixed)return;
+    if(plotBusy||assemblyBusy)return;
     const before=current,token=epoch,baseSnapshot=catalog(),previous=assembly;
-    const valid=()=>token===epoch&&current===before&&catalog()===baseSnapshot;
+    const controller=new AbortController();
+    const valid=()=>!controller.signal.aborted&&token===epoch&&current===before&&catalog()===baseSnapshot;
     assemblyBusy=true;plotButtons();
+    const deadline=setTimeout(()=>{if(valid())assemblyStatus("取得不可: 実装参考ZIP取得の制限時間を超過しました");controller.abort()},360000);
     try{
       if(!ready()||!globalThis.crypto?.subtle)throw Error("配線済みの設計とHTTPSまたはlocalhostが必要です");
-      const document=before.document,localEvidence=hasLocalEvidence(document);
+      const document=before.document,localEvidence=hasLocalEvidence(document),mixed=Boolean(before.mixed);
+      if(mixed&&(localEvidence||(submit&&!combined)))throw Error("混在4層は固定資料・統合参考ZIPのみ対応します");
       if(submit&&(!previous||previous.before!==before||previous.token!==token||
          previous.baseSnapshot!==baseSnapshot||previous.localEvidence!==localEvidence)){
         clearAssembly();throw Error("設計または資料が変更されました。補正入力を再取得してください");
@@ -580,32 +583,33 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       const sha=async v=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
       const hash=await sha(source);
       if(!valid())return;
-      const endpoint=new URL(combined?"/api/common-side-combined-review":"/api/common-side-assembly-preview",location.origin);
-      const opts={cache:"no-store",redirect:"error",credentials:"same-origin"};
+      const endpoint=new URL(mixed?"/api/common-mixed-four-layer-assembly-preview":combined?"/api/common-side-combined-review":"/api/common-side-assembly-preview",location.origin);
+      const opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
       assemblyStatus("実装参考サービスを確認中…");
       const info=await readServiceJson(await fetch(endpoint,opts),8192,valid);
       if(!valid())return;
-      if(info?.service!==(combined?"pcbwb-common-side-combined-review-v1":"pcbwb-common-side-assembly-preview-v1")||info.orderReady!==false||
-         info.assemblyVerified!==false||info.copperLayers!==4||info.localEvidenceOptIn!==true||info.templateRequired!==true)
+      if(info?.service!==(mixed?"pcbwb-common-mixed-four-layer-assembly-preview-v1":combined?"pcbwb-common-side-combined-review-v1":"pcbwb-common-side-assembly-preview-v1")||info.orderReady!==false||
+         info.assemblyVerified!==false||info.copperLayers!==4||info.localEvidenceOptIn!==!mixed||info.templateRequired!==true||
+         (mixed&&info.combinedFabrication!==true))
         throw Error("未対応の両面実装参考サービス");
       assemblyStatus("独立DRC・部品配置・実装情報を照合中…");
       const response=await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:source});
       const bytes=await readSideZip(response,hash,sha,valid);
       if(!bytes||!valid())return;
-      const {hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary}=await import("./browser-independent-review-project.js");
-      const result=await (combined?hostedCommonSideCombinedSummary:hostedCommonSideAssemblySummary)(bytes,source);
+      const {hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary,hostedCommonMixedFourAssemblySummary}=await import("./browser-independent-review-project.js");
+      const result=await (mixed?hostedCommonMixedFourAssemblySummary(bytes,source,baseSnapshot):(combined?hostedCommonSideCombinedSummary:hostedCommonSideAssemblySummary)(bytes,source));
       if(!valid())return;
       if(!submit){
         showAssembly(result.template,before,token,baseSnapshot,localEvidence);
         assemblyStatus(result.count+" 部品の補正根拠を入力してください（未検証・発注不可）");
       }else{
         const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=window.document.createElement("a");
-        a.href=url;a.download=combined?"PCBWB-COMMON-SIDE-COMBINED-DO-NOT-ORDER.zip":"PCBWB-COMMON-SIDE-ASSEMBLY-DO-NOT-ORDER.zip";
+        a.href=url;a.download=mixed?"PCBWB-COMMON-MIXED-FOUR-LAYER-ASSEMBLY-DO-NOT-ORDER.zip":combined?"PCBWB-COMMON-SIDE-COMBINED-DO-NOT-ORDER.zip":"PCBWB-COMMON-SIDE-ASSEMBLY-DO-NOT-ORDER.zip";
         window.document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
         assemblyStatus(combined?result.count+" 部品・Gerber "+result.layers+" 層の統合参考ZIP取得（発注不可）":result.count+" 部品のBOM/CPL参考ZIP取得（発注不可）");
       }
     }catch(e){if(valid())assemblyStatus("取得不可: "+e.message)}
-    finally{assemblyBusy=false;plotButtons();}
+    finally{clearTimeout(deadline);assemblyBusy=false;plotButtons();}
   }
   $("assembly-template").onclick=()=>requestAssembly(false);
   $("assembly-submit").onclick=()=>requestAssembly(true);
