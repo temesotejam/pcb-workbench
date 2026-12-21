@@ -569,6 +569,22 @@ sys.stdout.buffer.write(common_mixed_four_zone_preview(sys.stdin.buffer.read()))
    assert.equal(hostedZone.orderReady,false);
    assert.equal(hostedZone.zones[0].contours.length,zonePreview.zones[0].contours.length);
    assert.equal(hostedZone.zones[0].layer,inner);
+   const hostedPlotBytes=execFileSync("python3",["-c",`import sys
+from scripts.manufacturing_server import common_mixed_four_zone_plots
+sys.stdout.buffer.write(common_mixed_four_zone_plots(sys.stdin.buffer.read()))
+`],{input:zoneRequest,timeout:240000,maxBuffer:32*1024*1024});
+   const hostedPlots=unzipSync(hostedPlotBytes);
+   const hostedManifest=JSON.parse(Buffer.from(hostedPlots["review-manifest.json"]).toString());
+   assert.equal(hostedManifest.format,plotted.format);
+   assert.equal(hostedManifest.scope,"filled-board-plot-review-only");
+   assert.equal(hostedManifest.orderReady,false);
+   assert.equal(hostedManifest.gerberVerified,true);
+   assert.equal(hostedManifest.plotEvidence.gerber.backPasteGeometry.padFlashes,2);
+   assert.equal(Object.keys(hostedManifest.files).filter(p=>p.startsWith("plots/")).length,10);
+   assert.deepEqual(JSON.parse(Buffer.from(hostedPlots["design.json"]).toString()),zoned.document);
+   for(const [name,info] of Object.entries(hostedManifest.files))
+     assert.equal(createHash("sha256").update(hostedPlots[name]).digest("hex"),info.sha256);
+
    assert.equal(readFileSync(zonePath,"utf8"),JSON.stringify(zoned.document));
    const input=join(root,label+".json"),output=join(root,label),rejected=join(root,label+"-rejected");
    writeFileSync(input,snapshot);

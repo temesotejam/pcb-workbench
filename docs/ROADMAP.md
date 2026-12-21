@@ -1,3 +1,9 @@
+### Hosted mixed-side four-layer zoned plot delivery (2026-12-22 JST)
+
+- PR #470 final head cea939f passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/50872233990), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/50872233996), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/50872233979); squash merged 28b9b75.
+- Candidate: authenticated GET/HEAD/POST `/api/common-mixed-four-layer-zone-plots` invokes fresh KiCad fill/DRC/plot audit with explicit mixed-side flag. Reuse bounded ZIP delivery, exact document binding, four layer/zone region parity, ten plot identities/hashes, front/back paste scope and filled-board hash. Keep local evidence, silk, assembly and order approval rejected on this route. No change to other endpoints.
+- Added synthetic stage, HTTP authentication/origin/headers, tampered back-paste and local-evidence refusal regressions; added fresh server-run physical plot regressions for both mixed resistor/RC fixtures. Local git DNS failed; Bun/KiCad unavailable; no new test execution claimed yet. Require final-head full CI before merge. Next: browser download with bounded ZIP/manifest verification, stale snapshot protection, then silk and parts integration. No new dependencies, user-design edits or orders.
+
 ### Mixed-side four-layer filled Gerber/drill review (2026-12-22 JST)
 
 - PR #469 final head 616aab5 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/50860193869), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/50860193885), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/50860193866); squash merged 24def31.
