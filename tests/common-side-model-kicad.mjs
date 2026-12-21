@@ -555,6 +555,52 @@ print(json.dumps(audit_detached_net_assignments(r["board"],r["model"],r["preview
      assert.equal(readFileSync(join(partsOutput,file)).length,info.bytes);
      assert.equal(sha(join(partsOutput,file)),info.sha256);
    }
+   // Fresh mixed correction input and side-aware candidate. Values are
+   // deliberately synthetic regression evidence, never real part qualification.
+   const correctionCommand=["-m","scripts.common_mixed_four_assembly_candidate",input];
+   const template=JSON.parse(execFileSync("python3",correctionCommand,{encoding:"utf8",timeout:240000}));
+   assert.equal(template.format,"pcbwb-common-mixed-four-layer-correction-input");
+   assert.equal(template.boardSha256,anchor.boardSha256);
+   assert.equal(template.revisionSha256,anchor.revisionSha256);
+   assert.equal(template.catalogSha256,partsManifest.catalogSha256);
+   assert.equal(template.placements.length,source.project.components.length);
+   const corrections=structuredClone(template);
+   for(const p of corrections.placements){
+     assert.equal(p.offsetXmm,null);assert.equal(p.orientationSource,null);
+     Object.assign(p,{offsetXmm:.3,offsetYmm:.2,angleOffsetDeg:15,
+       datumSource:"synthetic fixture offset only",orientationSource:"synthetic fixture angle only"});
+   }
+   const correctionPath=join(root,label+"-mixed-corrections.json");
+   writeFileSync(correctionPath,JSON.stringify(corrections));
+   const candidate=JSON.parse(execFileSync("python3",[...correctionCommand,"--corrections",correctionPath],
+     {encoding:"utf8",timeout:240000}));
+   assert.equal(candidate.format,"pcbwb-common-mixed-four-layer-correction-review");
+   assert.equal(candidate.freshIndependentPosAudit,true);
+   assert.equal(candidate.freshIndependentFabricationReview,true);
+   assert.equal(candidate.boardSha256,anchor.boardSha256);
+   for(const flag of ["centroidVerified","rotationVerified","assemblyVerified","orderReady",
+     "sourceAuthenticated","stockVerified","factoryOriginVerified"])assert.equal(candidate[flag],false);
+   for(const p of candidate.placements){
+     const a=anchor.placements.find(q=>q.ref===p.ref);
+     const x=a.side==="Bottom"?-.3:.3,y=.2;
+     const [dx,dy]=[[x,y],[-y,x],[-x,-y],[y,-x]][a.modelRotationDeg/90];
+     assert.equal(p.side,a.side);
+     assert.ok(Math.abs(p.candidateXmm-a.kiCadXmm-dx)<1e-6);
+     assert.ok(Math.abs(p.candidateYmm-a.kiCadYmm-dy)<1e-6);
+     assert.equal(p.candidateRotationDeg,(a.modelRotationDeg+15)%360);
+   }
+   // Exercise rejection on the fresh private review data without repeating
+   // KiCad for every intentionally invalid input.
+   const rejectCorrection=e=>assert.throws(()=>execFileSync("python3",["-c",`import json,sys
+from pathlib import Path
+from scripts.common_mixed_four_assembly_candidate import calculate
+calculate(Path(sys.argv[1]),json.load(sys.stdin))
+`,partsOutput],{input:JSON.stringify(e),stdio:["pipe","pipe","pipe"],timeout:60000}));
+   rejectCorrection(template);
+   const stale=structuredClone(corrections);stale.catalogSha256="0".repeat(64);rejectCorrection(stale);
+   const wrongSide=structuredClone(corrections);wrongSide.placements[0].side=wrongSide.placements[0].side==="Top"?"Bottom":"Top";rejectCorrection(wrongSide);
+   const outside=structuredClone(corrections);outside.placements[0].offsetXmm=100;rejectCorrection(outside);
+   const promoted=structuredClone(corrections);promoted.orderReady=true;rejectCorrection(promoted);
    assert.equal(manifest.assemblyReview,undefined);
    assert.throws(()=>run(partsOutput,"--common-frozen","--parts-review"));
    assert.throws(()=>run(rejected,"--parts-review"));
