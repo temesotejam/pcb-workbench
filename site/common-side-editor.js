@@ -83,6 +83,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-board">参考KiCad PCB保存</button>
   <p>同一オリジンのKiCadサービスへ作業コピーと固定資料を送信して独立検証します。静的Pages単体では利用不可。BOM/CPL・発注承認なし。</p>
   <button type="button" id="common-side-plots" disabled>両面独立製造検証・参考ZIP取得</button>
+  <button type="button" id="common-side-parts-plots" disabled>混在4層・部品表/配置基準点付き参考ZIP取得</button>
   <button type="button" id="common-side-plots-cancel" disabled>製造ZIP取得を中止</button>
   <p role="status" id="common-side-plots-status">製造参考ZIP未取得</p>
   <h3>両面実装情報・BOM/CPL（発注不可）</h3>
@@ -101,6 +102,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   const ready=()=>!current?.mixed&&plotReady();
   const plotButtons=()=>{
     $("plots").disabled=plotBusy||assemblyBusy||!plotReady();
+    $("parts-plots").disabled=$("plots").disabled||!current?.mixed;
     $("plots-cancel").disabled=!plotRequest||plotRequest.signal.aborted;
     $("assembly-template").disabled=plotBusy||assemblyBusy||!ready();
     $("assembly-submit").disabled=plotBusy||assemblyBusy||!ready()||!assembly;
@@ -474,7 +476,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       if(!valid())return;
       return bytes;
   }
-  $("plots").onclick=async()=>{
+  async function requestPlots(partsReview=false){
     if(plotBusy||assemblyBusy)return;
     const before=current,token=epoch,baseSnapshot=catalog();
     const controller=new AbortController();
@@ -485,6 +487,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       if(!before?.report.board||before.report.preview.ratlines.length||!globalThis.crypto?.subtle)
         throw Error("配線済みの設計とHTTPSまたはlocalhostが必要です");
       const document=before.document,mixed=Boolean(before.mixed),localEvidence=hasLocalEvidence(document);
+      if(partsReview&&!mixed)throw Error("混在4層の設計が必要です");
       if(mixed&&localEvidence)throw Error("混在4層の製造サービスは登録済み固定資料に限定しています");
       if(!window.confirm("同一オリジンの製造サービスへ現在の設計と固定資料を送信します。発注不可。"+(localEvidence?" 独自部品の資料・型番・実装適合性は未検証です。":"")+" 続行しますか？")){
         plotStatus("送信を取り消しました");return;
@@ -494,29 +497,32 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       const sha=async v=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
       const hash=await sha(source);
       if(!valid())return;
-      const endpoint=new URL(mixed?"/api/common-mixed-four-layer-plots":"/api/common-side-model-plots",location.origin);
+      const endpoint=new URL(partsReview?"/api/common-mixed-four-layer-parts-review":mixed?"/api/common-mixed-four-layer-plots":"/api/common-side-model-plots",location.origin);
       const opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
       plotStatus("両面製造参考サービスを確認中…");
       const info=await readServiceJson(await fetch(endpoint,opts),8192,valid);
       if(!valid())return;
-      if(info?.service!==(mixed?"pcbwb-common-mixed-four-layer-plots-v1":"pcbwb-common-side-model-plots-v1")||info.orderReady!==false||
+      if(info?.service!==(partsReview?"pcbwb-common-mixed-four-layer-parts-review-v1":mixed?"pcbwb-common-mixed-four-layer-plots-v1":"pcbwb-common-side-model-plots-v1")||info.orderReady!==false||
          info.copperLayers!==4||info.assemblyVerified!==false||
-         (mixed?(info.gerberLayers!==9||info.localEvidenceOptIn!==false):(info.modelGerberAudit!==true||info.localEvidenceOptIn!==true)))
+         (mixed?(info.gerberLayers!==9||info.localEvidenceOptIn!==false):(info.modelGerberAudit!==true||info.localEvidenceOptIn!==true))||
+         (partsReview&&(info.partsReview!==true||info.manifestFiles!==18)))
         throw Error("未対応の両面製造参考サービス");
       plotStatus("独立DRC・Gerber・ドリル・ネット照合中…");
       const response=await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:source});
       const bytes=await readSideZip(response,hash,sha,valid);
       if(!bytes||!valid())return;
       const {hostedCommonSideModelPlotSummary,hostedCommonMixedFourPlotSummary}=await import("./browser-independent-review-project.js");
-      const summary=await (mixed?hostedCommonMixedFourPlotSummary(bytes,source,baseSnapshot):hostedCommonSideModelPlotSummary(bytes,source));
+      const summary=await (mixed?hostedCommonMixedFourPlotSummary(bytes,source,baseSnapshot,{partsReview}):hostedCommonSideModelPlotSummary(bytes,source));
       if(!valid())return;
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=window.document.createElement("a");
-      a.href=url;a.download=mixed?"PCBWB-COMMON-MIXED-FOUR-LAYER-DO-NOT-ORDER.zip":"PCBWB-COMMON-SIDE-MODEL-DO-NOT-ORDER.zip";
+      a.href=url;a.download=partsReview?"PCBWB-COMMON-MIXED-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip":mixed?"PCBWB-COMMON-MIXED-FOUR-LAYER-DO-NOT-ORDER.zip":"PCBWB-COMMON-SIDE-MODEL-DO-NOT-ORDER.zip";
       window.document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      plotStatus((mixed?"混在4層":"両面")+"参考ZIP取得（発注不可）・Gerber "+summary.layers+" 層・警告 "+summary.findings+" 件・BOM/CPL未対応");
+      plotStatus((mixed?"混在4層":"両面")+"参考ZIP取得（発注不可）・Gerber "+summary.layers+" 層・警告 "+summary.findings+" 件"+(partsReview?"・参考部品 "+summary.partsCount+" 件（実装中心・角度未検証）":"")+"・正式BOM/CPL未対応");
     }catch(e){if(valid())plotStatus("取得不可: "+e.message)}
     finally{clearTimeout(deadline);plotRequest=null;plotBusy=false;plotButtons();}
-  };
+  }
+  $("plots").onclick=()=>requestPlots();
+  $("parts-plots").onclick=()=>requestPlots(true);
   const assemblyKeys=["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"];
   const assemblyLabels=["中心X mm","中心Y mm","角度補正 °","中心位置の根拠","角度の根拠"];
   function showAssembly(t,before,token,baseSnapshot,localEvidence){

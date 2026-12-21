@@ -6006,6 +6006,23 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 assert mixed_methods == ["GET","POST"], mixed_methods
                 common_side_page.unroute("**/api/common-mixed-four-layer-plots", mixed_service)
 
+                expect(cs("parts-plots")).to_be_enabled()
+                parts_methods = []
+                def mixed_parts_service(route):
+                    parts_methods.append(route.request.method)
+                    if route.request.method == "GET":
+                        route.fulfill(json={"service":"pcbwb-common-mixed-four-layer-parts-review-v1",
+                            "orderReady":False,"assemblyVerified":False,"copperLayers":4,
+                            "gerberLayers":9,"localEvidenceOptIn":False,"partsReview":True,"manifestFiles":18})
+                    else:
+                        assert route.request.post_data_json == {"document":mixed_snapshot,"localEvidence":False}
+                        route.fulfill(status=400, body="test rejection")
+                common_side_page.route("**/api/common-mixed-four-layer-parts-review", mixed_parts_service)
+                cs("parts-plots").click()
+                expect(cs("plots-status")).to_contain_text("取得不可")
+                assert parts_methods == ["GET","POST"], parts_methods
+                common_side_page.unroute("**/api/common-mixed-four-layer-parts-review", mixed_parts_service)
+
                 # Hold the actual browser fetch pending until its AbortSignal fires.
                 # No server or ZIP is simulated as a successful result.
                 common_side_page.evaluate("""()=>{
@@ -6032,6 +6049,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 common_side_page.wait_for_function("window.mixedAbortEvents.includes('POST')")
                 expect(cs("plots-cancel")).to_be_enabled()
                 expect(cs("plots")).to_be_disabled()
+                expect(cs("parts-plots")).to_be_disabled()
                 cs("plots-cancel").click()
                 expect(cs("plots-status")).to_contain_text("取得を中止")
                 expect(cs("plots")).to_be_enabled()
