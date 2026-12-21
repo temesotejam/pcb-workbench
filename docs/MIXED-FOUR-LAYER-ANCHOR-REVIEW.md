@@ -23,3 +23,18 @@ PR #453 final head 56ead3d passed [build/Chromium](https://github.com/temesoteja
 Candidate: explicit mixed-only parts button reuses bounded authenticated same-origin transport, cancellation and stale-design guard. The existing 16-file geometry path cannot accept parts archives. Explicit 19-file scope validates all manifest digests, both review CSVs, exact model reference/LCSC/side/position/angle, KiCad board and anchor bindings and all negative approval flags. Shared model-datum verifier defaults to top-only for previous callers; mixed side is opt-in. Real browser manufacturing test now downloads the 19-file ZIP for both edited mixed fixtures; existing geometry-only test retained. Chromium rejection/dispatch tests extended. Local git DNS failed; Node present, Bun/KiCad absent. Full new CI pending. No actual centroid/rotation/stock/assembly qualification, dependency changes, user-design edits or orders. Next: final-head CI, then evidence-based mixed centroid/rotation workflow and broader generic board coverage.
 
 17 isolated V8 assertions passed on the actual shared model-datum verifier with synthetic CSV/audit records (mixed/top-only admission, reference/LCSC/side, coordinates, angle, flags, hashes, formula cells and count). Both modified JS modules parsed with ESM syntax adapted. This is not real ZIP/hash execution. Added real-browser regressions using the actual downloaded archives: cross-scope rejection and rehashed wrong-side / promoted-centroid rejection. Require full final-head CI; no actual KiCad/browser regression success claimed for this candidate yet.
+
+
+## Mixed assembly correction evidence — 2026-12-21 JST
+
+PR #454 final head 005c6e4 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/50702702736), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/50702702468), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/50702702499); squash merged bbc2c63.
+
+New explicit CLI:
+```sh
+python3 -m scripts.common_mixed_four_assembly_candidate DESIGN.json > correction-template.json
+# Supply actual source-backed offsets and orientation descriptions for every reference.
+python3 -m scripts.common_mixed_four_assembly_candidate DESIGN.json --corrections corrections.json
+```
+Both calls rebuild a fresh common-frozen parts review with existing KiCad DRC, plot/drill/net and POS checks in a private temporary directory. Corrections bind canonical design, actual board and catalog hashes; all entries initially null, no automatic centroid/angle assumptions. Reuse the existing detached side-aware engine (unmirrored local X/Y up, bottom mirror X before CCW model rotation; explicit side-specific rotation correction). Reject incomplete, stale, wrong-side or out-of-board corrected centers. JSON review only, no CPL or source authentication, stock, factory orientation or production qualification. No change to existing hosted endpoints or user designs.
+
+Added real manufacturing regressions for the two edited mixed THT/bottom-SMD coupons using synthetic nonzero offsets and 0/180-degree rotations, stale catalog, missing corrections, wrong side, outside center and approval promotion rejection. Local GitHub clone DNS failed, Bun and KiCad unavailable. Modified JS syntax parsed with imports adapted; actual new integration tests not yet run. Require full final-head CI. Next: confirm CI and correct failures, then add independent same-frame JLCPCB-header review CSV using existing preview logic, followed by hosted and browser evidence inputs. Real evidence must be supplied and independently checked; no orders.
