@@ -6308,6 +6308,21 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 cs("start-layer").select_option(inner)
                 click_pad("J1","1")
                 expect(cs("sketch-status")).to_contain_text("/ "+inner+" /")
+                # Hover the adjacent unassigned plated pin: live advisory must
+                # flag only the ghost, then clear when moving to open copper.
+                cs("preview").locator('[data-side-pad="J1:2"]').hover()
+                expect(cs("sketch-clearances")).not_to_contain_text("候補: 0 件")
+                expect(cs("preview").locator("[data-sketch-clearance]").first).to_have_attribute("stroke", "#ffb347")
+                xy = cs("preview").evaluate("""svg=>{
+                  const pad=svg.querySelector('[data-side-pad="J1:1"]');
+                  const p=new DOMPoint(Number(pad.getAttribute("cx")),Number(pad.getAttribute("cy"))-4)
+                    .matrixTransform(svg.getScreenCTM());
+                  return [p.x,p.y];
+                }""")
+                common_side_page.mouse.move(*xy)
+                expect(cs("sketch-clearances")).to_contain_text("候補: 0 件")
+                expect(cs("preview").locator("[data-sketch-clearance]")).to_have_count(0)
+                expect(cs("preview").locator("[data-side-segment]")).to_have_count(0)
                 click_pad(ref,"1")
                 expect(cs("sketch-status")).to_contain_text("終点の面")
                 expect(cs("preview").locator("[data-side-segment]")).to_have_count(0)

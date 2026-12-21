@@ -6,7 +6,7 @@ import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {appendRouteWaypoint,routeDraftCopper} from "./route-geometry.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {sidePadContacts,sidePadRouteClearances} from "./editor-geometry.js";
-import {inspectSideRoutedCopper} from "./copper-clearance.js";
+import {inspectSideRoutedCopper,inspectCommonRouteDraftClearance} from "./copper-clearance.js";
 
 const layers=["top","inner1","inner2","bottom"];
 const colors={top:"#e6a36c",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"};
@@ -71,6 +71,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-sketch-back">直前の中継点を戻す</button>
   <button type="button" id="common-side-sketch-cancel">仮配線を取消</button>
   <p role="status" id="common-side-sketch-status">始点ランド→中継点（任意）→同一ネットの終点ランド。Escで取消。仮配線はDRC未実行です。</p>
+  <p role="status" id="common-side-sketch-clearances">仮配線間隔: 未確認</p><p>仮配線と既存ランド・配線・貫通ビア・基板端の参考間隔を検査し、候補を橙色で表示します。確定の拒否や自動回避は行いません。</p>
   <svg id="common-side-preview" tabindex="0" role="img" aria-label="両面PCB参考プレビュー" style="width:100%;max-height:480px;min-height:160px"></svg>
   <p role="status" id="common-side-pad-contacts">ランド接触: 未確認</p><p>異なる部品の同一銅箔層にあるランド外形の接触候補を表示します。部品外形・穴間隔・配線・ネットのDRCではありません。接触候補がなくても製造可を意味しません。</p>
   <label>銅箔間の参考最小間隔 mm（0で無効）<input id="common-side-clearance" type="number" min="0" max="5" step="any" value="0.2"></label>
@@ -383,6 +384,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     sketch=null;sketchCursor=null;
     $("preview").querySelector("[data-side-sketch-preview]")?.remove();
     $("sketch-via").checked=false;
+    $("sketch-clearances").textContent="仮配線間隔: 未確認";
     sketchStatus("始点ランド→中継点（任意）→同一ネットの終点ランド。Escで取消。仮配線はDRC未実行です。");
   }
   function drawSketch(){
@@ -396,10 +398,24 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));
       ghost.append(e);
     };
-    const path=routeDraftCopper(sketch,sketchCursor);
-    for(const s of path.segments)add("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,
-      stroke:colors[s.layer],"stroke-width":s.width,"stroke-dasharray":".6 .3","stroke-linecap":"round","data-sketch-layer":s.layer});
-    for(const v of path.vias)add("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"none",stroke:"#ffdc82","stroke-width":.15});
+    const path=routeDraftCopper(sketch,sketchCursor),warning=new Set();
+    const input=$("clearance"),value=input.valueAsNumber;
+    const note=s=>{$("sketch-clearances").textContent=s;};
+    if(input.value===""||!Number.isFinite(value)||value<0||value>5)note("仮配線間隔: 0〜5 mmの数値を入力してください");
+    else if(value===0)note("仮配線間隔: 無効");
+    else if(!path.segments.length&&!path.vias.length)note("仮配線間隔: 未確認");
+    else try{
+      const report=inspectCommonRouteDraftClearance(current.document.project,current.report.preview,path,sketch.net,value);
+      for(const f of report.findings)for(const id of [f.a,f.b])if(id.startsWith("draft-"))warning.add(id);
+      note("仮配線間隔候補: "+report.totalFindings+" 件（層別）"+
+        (!report.complete?"（一部未検査）":"")+
+        (report.totalFindings>report.findings.length?"（先頭"+report.findings.length+"組を強調）":"")+" / 独立DRC未実行");
+    }catch{note("仮配線間隔: 検査未完了 / 独立DRC未実行");}
+    const attrs=id=>warning.has(id)?{"data-sketch-clearance":""}:{};
+    for(const [i,s] of path.segments.entries())add("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,
+      stroke:warning.has("draft-segment:"+i)?"#ffb347":colors[s.layer],"stroke-width":s.width,"stroke-dasharray":".6 .3","stroke-linecap":"round","data-sketch-layer":s.layer,...attrs("draft-segment:"+i)});
+    for(const [i,v] of path.vias.entries())add("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"none",
+      stroke:warning.has("draft-via:"+i)?"#ffb347":"#ffdc82","stroke-width":.15,...attrs("draft-via:"+i)});
     add("circle",{cx:sketch.start.x,cy:-sketch.start.y,r:.45,fill:"none",stroke:"white","stroke-width":.15});
     canvas.append(ghost);
   }

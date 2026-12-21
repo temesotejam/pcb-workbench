@@ -479,7 +479,7 @@ test("pad to routed copper advisory: capsule distance, layers, nets and bounds",
   assert.throws(()=>scan([rect],[],[],{clearance:6}));
 });
 
-import {inspectSideRoutedCopper} from "../site/copper-clearance.js";
+import {inspectSideRoutedCopper,inspectCommonRouteDraftClearance} from "../site/copper-clearance.js";
 
 
 test("side routed copper shares the clearance kernel, counts per layer and never edits input",()=>{
@@ -514,4 +514,38 @@ test("side routed copper shares the clearance kernel, counts per layer and never
   assert.equal(JSON.stringify([a,b]),before);
   assert.equal(scan([a,b]).orderReady,false);
   assert.throws(()=>scan([a,b],[],NaN));
+});
+
+test("live common four-layer draft checks only ephemeral copper, layer, net and edge",()=>{
+  const project={schemaVersion:4,board:{width:20,height:20},nets:[{name:"N",pins:[{ref:"R1",pin:"1"}]}]};
+  const segment=(x1,y1,x2,y2,layer="top",net="B")=>({from:{x:x1,y:y1},to:{x:x2,y:y2},width:.2,layer,net,routeId:"T1"});
+  const draft=(segments=[],vias=[])=>({segments,vias});
+  const pad={ref:"R1",pin:"1",shape:"rect",x:0,y:0,width:1,height:1,rotation:0,layer:"top"};
+  const plated={ref:"J1",pin:"1",shape:"circle",x:0,y:0,radius:.5,drill:.3,layer:"all"};
+  const via={x:0,y:0,diameter:.7,drill:.3,net:"B"};
+  const scan=(path,preview={},clearance=.2)=>inspectCommonRouteDraftClearance(project,{pads:[],segments:[],vias:[],...preview},path,"N",clearance);
+  const horizontal=segment(-2,0,2,0),vertical=segment(0,-2,0,2);
+  assert.equal(scan(draft([horizontal]),{segments:[vertical]}).totalFindings,1);
+  assert.equal(scan(draft([horizontal]),{segments:[{...vertical,layer:"bottom"}]}).totalFindings,0);
+  assert.equal(scan(draft([horizontal]),{segments:[{...vertical,net:"N"}]}).totalFindings,0);
+  assert.equal(scan(draft([horizontal]),{pads:[pad]}).totalFindings,0);
+  assert.equal(scan(draft([horizontal]),{pads:[{...pad,pin:"2"}]}).totalFindings,1);
+  assert.equal(scan(draft([{...horizontal,layer:"inner1"}]),{pads:[plated]}).totalFindings,1);
+  assert.equal(scan(draft([{...horizontal,layer:"inner1"}]),{vias:[via]}).totalFindings,1);
+  const v=scan(draft([],[via]),{vias:[via]});
+  assert.equal(v.totalFindings,4);
+  assert.ok(v.findings.every(f=>[f.a,f.b].includes("draft-via:0")));
+  assert.equal(scan(draft([segment(5,5,6,5)]),{segments:[horizontal,vertical]}).totalFindings,0);
+  assert.equal(scan(draft([segment(9,0,9.8,0)])).totalFindings,1);
+  assert.equal(scan(draft([horizontal]),{segments:[vertical]},0).totalFindings,0);
+  assert.equal(scan(draft(),{segments:[horizontal,vertical]}).totalFindings,0);
+  assert.equal(scan(draft([horizontal]),{pads:[{...pad,shape:"roundrect"}]}).complete,false);
+  assert.equal(scan(draft([horizontal]),{segments:Array(5001).fill(vertical)}).complete,false);
+  assert.equal(scan(draft([horizontal]),{segments:Array(250).fill(vertical)}).complete,false);
+  const path=draft([horizontal]),preview={segments:[vertical],pads:[plated],vias:[via]};
+  const before=JSON.stringify({project,path,preview});
+  const report=scan(path,preview);
+  assert.equal(report.orderReady,false);
+  assert.ok(report.findings.some(f=>[f.a,f.b].includes("draft-segment:0")));
+  assert.equal(JSON.stringify({project,path,preview}),before);
 });
