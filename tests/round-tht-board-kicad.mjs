@@ -831,6 +831,43 @@ for(const options of [{outputPath:"x.zip"},{includeGerbers:true,outputPath:"x.zi
     [{...drill,sha256:"bad"},gerber,names],[drill,{...gerber,maskGeometry:{}},names]])
     assert.throws(()=>commonReviewPlotInventory(d,g,e),/Unexpected common plot inventory/);
 }
+// Synthetic side-aware plot summary binding; physical plots are checked separately.
+{
+  const p=n=>({file:"reference-"+n,sha256:"a".repeat(64)});
+  const preview={pads:[{layer:"top",drill:.6},{layer:"top"},{layer:"bottom"},{layer:"bottom"}],
+    segments:[{layer:"bottom"},{layer:"inner1"}],vias:[{}]};
+  const copper=(n,smd,tracks)=>({...p(n),smdPadFlashes:smd,platedPadFlashes:1,viaFlashes:1,tracks});
+  const paste=(n,side,padFlashes)=>({...p(n),side,padFlashes,stencilQualified:false,orderReady:false});
+  const mask=(n,side,smdPadOpenings)=>({...p(n),side,smdPadOpenings,platedPadOpenings:1,viaOpenings:0,viaPolicy:"tented",maskQualified:false,orderReady:false});
+  const result={mountClass:"mixed",orderReady:false,outlineGeometryVerified:true,outlineIdentity:p("edge"),
+    frontPasteGeometry:paste("fp","Top",1),backPasteGeometry:paste("bp","Bot",2),
+    layers:{"F.Cu":copper("f",1,0),"B.Cu":copper("b",2,1),"In1.Cu":copper("i1",0,1),"In2.Cu":copper("i2",0,0)},
+    maskGeometry:{"F.Mask":mask("fm","Top",1),"B.Mask":mask("bm","Bot",2)}};
+  const opts={fourLayer:true,mixedSides:true},drill=p("drill");
+  const names=[drill,result.outlineIdentity,result.frontPasteGeometry,result.backPasteGeometry,
+    ...Object.values(result.layers),...Object.values(result.maskGeometry)].map(v=>v.file);
+  const snapshot=JSON.stringify({result,preview});
+  assert.doesNotThrow(()=>checkCommonGerberAudit(result,preview,opts));
+  assert.equal(Object.keys(commonReviewPlotInventory(drill,result,names,opts)).length,10);
+  assert.equal(Object.keys(commonReviewPlotInventory(drill,result,[...names,"reference-job.gbrjob"],opts)).length,10);
+  for(const mutate of [g=>delete g.backPasteGeometry,g=>g.backPasteGeometry.side="Top",
+    g=>g.backPasteGeometry.padFlashes=1,g=>g.frontPasteGeometry.padFlashes=3,
+    g=>g.backPasteGeometry.stencilQualified=true,g=>g.backPasteGeometry.orderReady=true,
+    g=>g.layers["B.Cu"].smdPadFlashes=0,g=>g.layers["In2.Cu"].smdPadFlashes=1,
+    g=>g.maskGeometry["B.Mask"].smdPadOpenings=0,g=>g.maskGeometry["B.Mask"].viaOpenings=1]){
+    const bad=structuredClone(result);mutate(bad);
+    assert.throws(()=>checkCommonGerberAudit(bad,preview,opts));
+  }
+  for(const [g,entries] of [[result,names.slice(1)],[result,[...names,"extra.gbr"]],
+    [{...result,backPasteGeometry:result.frontPasteGeometry},names],
+    [{...result,backPasteGeometry:{...result.backPasteGeometry,sha256:"bad"}},names]]){
+    assert.throws(()=>commonReviewPlotInventory(drill,g,entries,opts));
+  }
+  assert.throws(()=>checkCommonGerberAudit(result,preview,{fourLayer:true}));
+  assert.throws(()=>checkCommonGerberAudit(result,preview,{mixedSides:true}));
+  assert.throws(()=>commonReviewPlotInventory(drill,result,names,{mixedSides:true}));
+  assert.equal(JSON.stringify({result,preview}),snapshot);
+}
 assert.deepEqual(checkCommonReviewDrc({violations:[{type:"review_warning",severity:"warning"}],unconnected_items:[]}),{findings:1,errors:0,unconnected:0});
 assert.throws(()=>checkCommonReviewDrc({violations:[{type:"shorting_items",severity:"error"},{type:"shorting_items",severity:"error"}],unconnected_items:[]}),/Independent DRC rejected common review.*error:shorting_items=2/);
 assert.throws(()=>checkCommonReviewDrc({violations:[],unconnected_items:[{}]}),/unconnected=1/);

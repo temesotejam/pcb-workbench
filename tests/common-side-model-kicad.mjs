@@ -510,7 +510,7 @@ try{
    const zonePath=join(root,label+"-zone.json"),zoneZip=join(root,label+"-zone.zip");
    writeFileSync(zonePath,JSON.stringify(zoned.document));
    const fillOptions={fourLayer:true,mixedSides:true};
-   assert.throws(()=>reviewCommonZones(zonePath,zoneZip,{...fillOptions,includeGerbers:true}),/fill review only/);
+   assert.throws(()=>reviewCommonZones(zonePath,zoneZip,{...fillOptions,fourLayer:false,includeGerbers:true}),/require four-layer/);
    assert.equal(existsSync(zoneZip),false);
    const filled=reviewCommonZones(zonePath,zoneZip,fillOptions);
    assert.equal(filled.format,"pcbwb-common-mixed-four-layer-zone-fill-review");
@@ -520,6 +520,34 @@ try{
    assert.ok(filled.zoneParity[0].filledPolygons>0);
    assert.deepEqual(JSON.parse(Buffer.from(unzipSync(readFileSync(zoneZip))["design.json"]).toString()),zoned.document);
    assert.throws(()=>reviewCommonZones(zonePath,zoneZip,fillOptions),/existing/);
+   const plotZip=join(root,label+"-zoned-plots.zip");
+   const plotted=reviewCommonZones(zonePath,plotZip,{...fillOptions,includeGerbers:true});
+   const plotFiles=unzipSync(readFileSync(plotZip));
+   assert.equal(plotted.format,filled.format);
+   assert.equal(plotted.scope,"filled-board-plot-review-only");
+   assert.equal(plotted.gerberVerified,true);
+   for(const flag of ["orderReady","sourceModelParityVerified","partIdentityVerified","assemblyVerified"])
+     assert.equal(plotted[flag],false);
+   assert.equal(plotted.drc.unconnected,0);
+   assert.equal(plotted.plotEvidence.drill.platedComponentHoles,2+thtCount);
+   assert.equal(plotted.plotEvidence.drill.platedViaHoles,1);
+   assert.equal(plotted.plotEvidence.gerber.frontPasteGeometry.padFlashes,0);
+   assert.equal(plotted.plotEvidence.gerber.backPasteGeometry.padFlashes,2);
+   assert.equal(plotted.plotEvidence.gerber.maskGeometry["B.Mask"].smdPadOpenings,2);
+   assert.equal(plotted.plotEvidence.gerber.layers["B.Cu"].smdPadFlashes,2);
+   for(const layer of ["F.Cu","In1.Cu","In2.Cu","B.Cu"])
+     assert.equal(plotted.plotEvidence.gerber.layers[layer].regions,
+       plotted.zoneParity.filter(z=>z.layer===layer).reduce((n,z)=>n+z.filledPolygons,0));
+   assert.equal(Object.keys(plotted.files).filter(p=>p.startsWith("plots/")).length,10);
+   assert.equal(Object.keys(plotFiles).length,Object.keys(plotted.files).length+1);
+   for(const [name,info] of Object.entries(plotted.files)){
+     assert.equal(plotFiles[name].length,info.bytes);
+     assert.equal(createHash("sha256").update(plotFiles[name]).digest("hex"),info.sha256);
+   }
+   assert.equal(plotted.plotEvidence.filledBoardSha256,plotted.files["reference.kicad_pcb"].sha256);
+   assert.deepEqual(JSON.parse(Buffer.from(plotFiles["design.json"]).toString()),zoned.document);
+   assert.throws(()=>reviewCommonZones(zonePath,plotZip,{...fillOptions,includeGerbers:true}),/existing/);
+   assert.throws(()=>execFileSync("python3",["-m","scripts.common_zone_preview",plotZip,"--four-layer","--mixed-sides"],{stdio:["ignore","pipe","pipe"]}));
    // The mixed preview must explicitly admit the distinct fill manifest.
    const previewArgs=["-m","scripts.common_zone_preview",zoneZip,"--four-layer"];
    assert.throws(()=>execFileSync("python3",previewArgs,{stdio:["ignore","pipe","pipe"]}));
