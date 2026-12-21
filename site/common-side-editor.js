@@ -59,7 +59,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-place">配置を反映</button>
   <label>表示層<select id="common-side-view"><option value="all">全層</option><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
   <label><input type="checkbox" id="common-side-drag"> ランドをドラッグして部品移動（0.25 mmグリッド）</label>
-  <p>ドラッグ中は仮表示。離した時に既存の配置検証を実行します。Escで取消。配線済み部品は移動できません。</p>
+  <p>ドラッグ中は仮表示。離した時に既存の配置検証を実行します。Escで取消。PCB画面にフォーカスして矢印キーを押すと選択部品を0.25 mm移動します。配線済み部品は移動できません。</p>
   <label><input type="checkbox" id="common-side-sketch"> ランドをクリックして新規配線（0.25 mmグリッド）</label>
   <p>混在基板のTHT始点は、マウス配線を有効にしてから下の開始層を指定してください。SMD始点は実装面に固定、THT終点は全銅箔層に接続可能です。</p>
   <label><input type="checkbox" id="common-side-sketch-via"> 次の中継点を貫通ビアにする</label>
@@ -330,6 +330,18 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       if(p.x===d.pcb.x&&p.y===d.pcb.y)return;
       edit({type:"place",view:"pcb",ref:d.ref,...p,rotation:d.pcb.rotation,side:d.pcb.side??"top"});
     });
+  });
+  // Keyboard fine placement shares the same atomic model edit and route guards.
+  canvas.addEventListener("keydown",e=>{
+    if(!$("drag").checked||!current||drag||sketch||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+    const delta={ArrowLeft:[-.25,0],ArrowRight:[.25,0],ArrowUp:[0,.25],ArrowDown:[0,-.25]};
+    if(!Object.hasOwn(delta,e.key))return;
+    const c=current.document.project.components.find(c=>c.ref===$("ref").value);
+    if(!c)return;
+    e.preventDefault();
+    const [dx,dy]=delta[e.key];
+    guard(()=>edit({type:"place",view:"pcb",ref:c.ref,x:c.pcb.x+dx,y:c.pcb.y+dy,
+      rotation:c.pcb.rotation,side:c.pcb.side??"top"}));
   });
   canvas.addEventListener("pointercancel",e=>{if(drag?.id===e.pointerId)cancelDrag();});
   canvas.addEventListener("lostpointercapture",e=>{if(drag?.id===e.pointerId)cancelDrag();});
