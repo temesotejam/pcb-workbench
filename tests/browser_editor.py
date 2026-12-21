@@ -6314,7 +6314,9 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("sketch-clearances")).not_to_contain_text("候補: 0 件")
                 expect(cs("preview").locator("[data-sketch-clearance]").first).to_have_attribute("stroke", "#ffb347")
                 xy = cs("preview").evaluate("""svg=>{
-                  const p=new DOMPoint(-12,1.25).matrixTransform(svg.getScreenCTM());
+                  const pad=svg.querySelector('[data-side-pad="J1:1"]');
+                  const p=new DOMPoint(Number(pad.getAttribute("cx")),Number(pad.getAttribute("cy"))-4)
+                    .matrixTransform(svg.getScreenCTM());
                   return [p.x,p.y];
                 }""")
                 common_side_page.mouse.move(*xy)
