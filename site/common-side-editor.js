@@ -14,7 +14,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   panel.id="common-side-panel";
   panel.innerHTML=`<summary>共通4層・両面配置と配線（参考）</summary>
   <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。ゾーン・シルク非対応。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
-  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・登録済み円形THT（表面基準）・固定資料SMDの追加/未接続部品削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・接合点・線分ラベル編集に対応。電気的な線分分割は対象ネットのPCB配線削除後のみ。PCBドラッグ移動は未対応。混在4層の独立製造参考ZIPは認証付きホストサービス接続時のみ取得できます。混在4層のBOM/CPL補正入力と統合参考ZIPに対応（固定資料のみ）。シルク・ゾーン未対応、発注不可。</p>
+  <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・登録済み円形THT（表面基準）・固定資料SMDの追加/未接続部品削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・接合点・線分ラベル編集に対応。電気的な線分分割は対象ネットのPCB配線削除後のみ。未配線部品のPCBドラッグ移動（THT・表面/裏面SMD）に対応。混在4層の独立製造参考ZIPは認証付きホストサービス接続時のみ取得できます。混在4層のBOM/CPL補正入力と統合参考ZIPに対応（固定資料のみ）。シルク・ゾーン未対応、発注不可。</p>
   <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
   <p role="status" id="common-side-status">未読込</p>
@@ -59,7 +59,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-place">配置を反映</button>
   <label>表示層<select id="common-side-view"><option value="all">全層</option><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
   <label><input type="checkbox" id="common-side-drag"> ランドをドラッグして部品移動（0.25 mmグリッド）</label>
-  <p>ドラッグ中は仮表示。離した時に既存の配置検証を実行します。Escで取消。配線済み部品は移動できません。</p>
+  <p>ドラッグ中は仮表示。離した時に既存の配置検証を実行します。Escで取消。PCB画面にフォーカスして矢印キーを押すと選択部品を0.25 mm移動します。配線済み部品は移動できません。</p>
   <label><input type="checkbox" id="common-side-sketch"> ランドをクリックして新規配線（0.25 mmグリッド）</label>
   <p>混在基板のTHT始点は、マウス配線を有効にしてから下の開始層を指定してください。SMD始点は実装面に固定、THT終点は全銅箔層に接続可能です。</p>
   <label><input type="checkbox" id="common-side-sketch-via"> 次の中継点を貫通ビアにする</label>
@@ -181,7 +181,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       else add("rect",{x:a.x-a.width/2,y:-a.y-a.height/2,width:a.width,height:a.height,
         ...(a.shape==="pill"?{rx:Math.min(a.width,a.height)/2}:{}),
         transform:"rotate("+(-a.rotation)+" "+a.x+" "+(-a.y)+")",...attrs},label);
-      if(plated)add("circle",{cx:a.x,cy:-a.y,r:a.drill/2,fill:"#16332e","pointer-events":"none","data-side-plated-hole":a.ref+":"+a.pin});
+      if(plated)add("circle",{cx:a.x,cy:-a.y,r:a.drill/2,fill:"#16332e","pointer-events":"none","data-side-plated-hole":a.ref+":"+a.pin,"data-side-hole-ref":a.ref});
     }
     for(const v of p.vias){add("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#d3a552","data-side-via":v.routeId??v.net},v.net);
       add("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#16332e"});}
@@ -224,8 +224,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("add").disabled=pins.length<2;$("board").disabled=!next.report.board;
     $("start-layer").disabled=!next.mixed;
     $("schematic-group").disabled=false;$("net-group").disabled=false;
-    $("sketch").disabled=false;$("drag").disabled=Boolean(next.mixed);
-    if(next.mixed&&$("drag").checked){$("drag").checked=false;$("drag").onchange();}
+    $("sketch").disabled=false;$("drag").disabled=false;
     placement();routeSelection();draw();renderSchematic(next.document.project,next.catalog);
     clearAssembly(interrupted?"設計変更により実装参考ZIP取得を無効化しました":undefined);
     if(!plotBusy)plotStatus("製造参考ZIP未取得");
@@ -282,7 +281,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     canvas.style.cursor=$("drag").checked?"grab":"";
   };
   canvas.addEventListener("pointerdown",e=>{
-    if(!$("drag").checked||!current||current.mixed||drag||!e.isPrimary||e.button!==0)return;
+    if(!$("drag").checked||!current||drag||!e.isPrimary||e.button!==0)return;
     const ref=e.target.closest("[data-side-ref]")?.getAttribute("data-side-ref");
     const c=current.document.project.components.find(c=>c.ref===ref);
     if(!c)return;
@@ -294,10 +293,13 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       const start=point(e),ghost=document.createElementNS(canvas.namespaceURI,"g");
       ghost.setAttribute("pointer-events","none");ghost.setAttribute("opacity",".65");
       ghost.setAttribute("data-side-drag-preview","");
-      for(const pad of canvas.querySelectorAll("[data-side-ref]")){
-        if(pad.getAttribute("data-side-ref")!==ref)continue;
+      // Preserve the plated annulus and hole as separate preview shapes.
+      // The ghost must not be selectable or count as actual board geometry.
+      for(const pad of canvas.querySelectorAll("[data-side-ref],[data-side-hole-ref]")){
+        if((pad.getAttribute("data-side-ref")??pad.getAttribute("data-side-hole-ref"))!==ref)continue;
         const clone=pad.cloneNode(true);
-        clone.removeAttribute("data-side-ref");clone.removeAttribute("data-side-pad");clone.removeAttribute("data-side-pin");
+        for(const key of ["data-side-ref","data-side-pad","data-side-pin","data-side-hole-ref","data-side-plated-hole"])
+          clone.removeAttribute(key);
         ghost.append(clone);
       }
       canvas.setPointerCapture(e.pointerId);
@@ -328,6 +330,18 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       if(p.x===d.pcb.x&&p.y===d.pcb.y)return;
       edit({type:"place",view:"pcb",ref:d.ref,...p,rotation:d.pcb.rotation,side:d.pcb.side??"top"});
     });
+  });
+  // Keyboard fine placement shares the same atomic model edit and route guards.
+  canvas.addEventListener("keydown",e=>{
+    if(!$("drag").checked||!current||drag||sketch||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+    const delta={ArrowLeft:[-.25,0],ArrowRight:[.25,0],ArrowUp:[0,.25],ArrowDown:[0,-.25]};
+    if(!Object.hasOwn(delta,e.key))return;
+    const c=current.document.project.components.find(c=>c.ref===$("ref").value);
+    if(!c)return;
+    e.preventDefault();
+    const [dx,dy]=delta[e.key];
+    guard(()=>edit({type:"place",view:"pcb",ref:c.ref,x:c.pcb.x+dx,y:c.pcb.y+dy,
+      rotation:c.pcb.rotation,side:c.pcb.side??"top"}));
   });
   canvas.addEventListener("pointercancel",e=>{if(drag?.id===e.pointerId)cancelDrag();});
   canvas.addEventListener("lostpointercapture",e=>{if(drag?.id===e.pointerId)cancelDrag();});

@@ -23,7 +23,7 @@ ORIGIN = "https://" + HOST
 class LoopbackTLS(http.client.HTTPSConnection):
     """Connect to the local published port but verify the real hostname/SNI."""
     def connect(self):
-        raw = socket.create_connection(("127.0.0.1", 443), self.timeout)
+        raw = socket.create_connection(("127.0.0.1", self.port), self.timeout)
         try:
             self.sock = self._context.wrap_socket(raw, server_hostname=HOST)
         except BaseException:
@@ -31,7 +31,7 @@ class LoopbackTLS(http.client.HTTPSConnection):
             raise
 
 
-def run(tls_ca=None):
+def run(tls_ca=None, *, http_port=80, https_port=443):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT) if tls_ca else None
     if context:
         context.load_verify_locations(cafile=tls_ca)
@@ -45,7 +45,7 @@ def run(tls_ca=None):
             headers["Authorization"] = auth
         if body is not None:
             headers.update({"Origin": origin, "Content-Type": "application/json"})
-        conn = (LoopbackTLS(HOST, timeout=400, context=context) if context
+        conn = (LoopbackTLS(HOST, port=https_port, timeout=400, context=context) if context
                 else http.client.HTTPConnection("127.0.0.1", 8765, timeout=400))
         try:
             conn.request("GET" if body is None else "POST", path, body, headers)
@@ -73,7 +73,7 @@ def run(tls_ca=None):
     if context:
         assert headers.get("strict-transport-security") == "max-age=31536000"
         # Plain HTTP must redirect without supplying any credentials.
-        conn = http.client.HTTPConnection("127.0.0.1", 80, timeout=5)
+        conn = http.client.HTTPConnection("127.0.0.1", http_port, timeout=5)
         try:
             conn.request("GET", "/editor.html", headers={"Host": HOST})
             res = conn.getresponse()
@@ -111,4 +111,9 @@ def run(tls_ca=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tls-ca", help="Local CI certificate authority PEM")
-    run(parser.parse_args().tls_ca)
+    parser.add_argument("--http-port", type=int, default=80, help="Local published HTTP port")
+    parser.add_argument("--https-port", type=int, default=443, help="Local published HTTPS port")
+    args = parser.parse_args()
+    if not all(1 <= p <= 65535 for p in (args.http_port, args.https_port)):
+        parser.error("Published ports must be in 1..65535")
+    run(args.tls_ca, http_port=args.http_port, https_port=args.https_port)
