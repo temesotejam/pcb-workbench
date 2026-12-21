@@ -6086,6 +6086,22 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 with common_side_page.expect_download() as output:
                     cs("save").click()
                 mixed_snapshot = json.loads(Path(output.value.path()).read_text())
+                # Adjacent unassigned connector pin is within 5 mm of its
+                # routed neighbor on both synthetic mixed coupon families.
+                cs("clearance").fill("5")
+                cs("clearance").press("Tab")
+                expect(cs("route-clearances")).not_to_contain_text("候補: 0 件")
+                expect(cs("preview").locator("[data-side-segment][data-side-route-clearance]").first).to_have_attribute("stroke", "#ffb347")
+                expect(cs("preview").locator('[data-side-ref="J1"][data-side-route-clearance]').first).to_be_visible()
+                cs("clearance").fill("0")
+                cs("clearance").press("Tab")
+                expect(cs("route-clearances")).to_contain_text("無効")
+                expect(cs("preview").locator("[data-side-route-clearance]")).to_have_count(0)
+                cs("clearance").fill("0.2")
+                cs("clearance").press("Tab")
+                with common_side_page.expect_download() as advisory_save:
+                    cs("save").click()
+                assert json.loads(Path(advisory_save.value.path()).read_text()) == mixed_snapshot
                 mixed_methods = []
                 def mixed_service(route):
                     mixed_methods.append(route.request.method)
