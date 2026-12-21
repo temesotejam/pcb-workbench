@@ -285,3 +285,28 @@ export function inspectCommonViaHoles(project,rules={}){
   const report=scanViaHoles(vias,rules);
   return {...report,complete:report.complete&&!unavailable.length,unavailable};
 }
+
+
+// Common side-aware four-layer preview: only committed track/via copper.
+// Reuse the shared sweep/geometry kernel. Via pairs are counted per layer.
+export function inspectSideRoutedCopper(segments,vias,clearance=.2){
+  if(!Number.isFinite(clearance)||clearance<0||clearance>5)throw Error("Invalid draft clearance");
+  const layers=["top","inner1","inner2","bottom"],items=[];
+  let unavailable=0;
+  const finite=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y);
+  const positive=n=>Number.isFinite(n)&&n>0;
+  const result=()=>({findings:[],checkedPairs:0,totalFindings:0,complete:true,clearance,orderReady:false});
+  if(clearance===0)return result();
+  if(segments.length+4*vias.length>5000)return {...result(),complete:false,reason:"primitive limit"};
+  const identity=(id,net)=>({id,net:typeof net==="string"&&net?net:"未割当",unassigned:typeof net!=="string"||!net});
+  for(const [i,s] of segments.entries()){
+    if(!s||!finite(s.from)||!finite(s.to)||!positive(s.width)||!layers.includes(s.layer)){unavailable++;continue;}
+    items.push({...identity("segment:"+i,s.net),layer:s.layer,a:s.from,b:s.to,radius:s.width/2,track:true});
+  }
+  for(const [i,v] of vias.entries()){
+    if(!finite(v)||!positive(v.diameter)||!positive(v.drill)||v.drill>=v.diameter){unavailable++;continue;}
+    for(const layer of layers)items.push({...identity("via:"+i,v.net),layer,a:v,b:v,radius:v.diameter/2});
+  }
+  const report=scanCopperClearance(items,clearance,{copperLayerCount:4,maxComparisons:100000,maxFindings:40});
+  return {...report,complete:report.complete&&!unavailable,unavailable};
+}
