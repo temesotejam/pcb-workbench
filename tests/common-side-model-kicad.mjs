@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -585,6 +585,21 @@ sys.stdout.buffer.write(common_mixed_four_zone_plots(sys.stdin.buffer.read()))
    for(const [name,info] of Object.entries(hostedManifest.files))
      assert.equal(createHash("sha256").update(hostedPlots[name]).digest("hex"),info.sha256);
 
+   const zonedRequestBytes=new TextEncoder().encode(zoneRequest);
+   const zonedSummary=await hostedCommonMixedFourZonePlotSummary(new Uint8Array(hostedPlotBytes),zonedRequestBytes);
+   assert.equal(zonedSummary.zoneCount,1);
+   assert.equal(zonedSummary.localEvidence,false);
+   await assert.rejects(()=>hostedCommonZonePlotSummary(new Uint8Array(hostedPlotBytes),zonedRequestBytes,{fourLayer:true}));
+   await assert.rejects(()=>hostedCommonMixedFourZonePlotSummary(new Uint8Array(hostedPlotBytes),
+     new TextEncoder().encode(JSON.stringify({document:updated.document,localEvidence:false}))));
+   await assert.rejects(()=>hostedCommonMixedFourZonePlotSummary(new Uint8Array(hostedPlotBytes),
+     new TextEncoder().encode(JSON.stringify({document:zoned.document,localEvidence:true}))));
+   const backName="plots/"+hostedManifest.plotEvidence.gerber.backPasteGeometry.file;
+   const corrupt=hostedPlots[backName].slice();corrupt[0]^=1;
+   await assert.rejects(()=>hostedCommonMixedFourZonePlotSummary(zipSync({...hostedPlots,[backName]:corrupt}),zonedRequestBytes));
+   const badSide=structuredClone(hostedManifest);badSide.plotEvidence.gerber.backPasteGeometry.side="Top";
+   const badManifest=new TextEncoder().encode(JSON.stringify(badSide));
+   await assert.rejects(()=>hostedCommonMixedFourZonePlotSummary(zipSync({...hostedPlots,"review-manifest.json":badManifest}),zonedRequestBytes));
    assert.equal(readFileSync(zonePath,"utf8"),JSON.stringify(zoned.document));
    const input=join(root,label+".json"),output=join(root,label),rejected=join(root,label+"-rejected");
    writeFileSync(input,snapshot);

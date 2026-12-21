@@ -1,3 +1,10 @@
+### Browser mixed-side four-layer zoned plot delivery (2026-12-22 JST)
+
+- PR #471 final head e8f7ec0 passed all three build/Chromium, manufacturing and hosted container workflows; squash merged 7751b7a.
+- Candidate: dedicated zoned review ZIP button in the mixed editor, reusing same-origin consent, bounded stream, request and bundle SHA-256, cancellation and epoch/catalog snapshot guard. Ordinary unfilled PCB/plot/assembly paths remain blocked. Extend the existing browser archive verifier with explicit mixed-side format, four layers, 17 entries/16 digests, ten plot identities, both paste-side scopes, frozen evidence only and unchanged review-only flags. Fresh server fill/DRC/plot audit, not the displayed preview, is the source of the download.
+- 12 isolated V8 checks passed against the committed verifier with synthetic ZIP and noncryptographic digest adapters (not actual ZIP, SHA or KiCad). Three changed JS files parsed after adapting ESM syntax. Added actual KiCad archive verifier regressions for both mixed RR/RC fixtures (wrong revision, local evidence, legacy scope, tampered backside paste) and authenticated Chromium downloads with source retention and ordinary export refusal. Local git DNS failed; Bun/KiCad unavailable. Full new CI pending; require all final-head workflows before merge. No dependencies, user-design changes or orders.
+- Next: confirm CI and repair genuine failures, then dual-side silkscreen and parts/placement audit integration, followed by relaxing zone edit restrictions without weakening gates. Hosted KiCad still required; no production approval.
+
 ### Hosted mixed-side four-layer zoned plot delivery (2026-12-22 JST)
 
 - PR #470 final head cea939f passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/50872233990), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/50872233996), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/50872233979); squash merged 28b9b75.
