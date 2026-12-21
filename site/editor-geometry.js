@@ -152,3 +152,68 @@ export function sidePadContacts(pads,{pairLimit=100000,reportLimit=40,clearance=
   }
   return {contacts,total,checked,incomplete,...(clearance>0?{clearances,clearanceTotal}:{})};
 }
+
+// Pad-to-track/via reference clearance. Track copper is a round-ended capsule;
+// plated pad/via holes are deliberately not subtracted. No physical DRC.
+export function sidePadRouteClearances(pads,segments,vias,{clearance=0,netByPin=new Map(),pairLimit=100000,reportLimit=40}={}){
+  if(!Number.isFinite(clearance)||clearance<0||clearance>5)throw Error("Invalid advisory clearance");
+  const findings=[],shapes=[],copper=[];let total=0,checked=0,incomplete=false;
+  if(clearance===0)return {findings,total,checked,incomplete};
+  const finite=p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y);
+  const positive=n=>Number.isFinite(n)&&n>0;
+  const layers=["top","inner1","inner2","bottom"];
+  for(const p of pads){
+    if(!finite(p)){incomplete=true;continue;}
+    if(p.shape==="circle"&&positive(p.radius)&&positive(p.drill)){
+      shapes.push({...p,all:true});continue;
+    }
+    if(p.shape==="rect"&&p.drill===undefined&&["top","bottom"].includes(p.layer)&&positive(p.width)&&positive(p.height)&&Number.isFinite(p.rotation)&&p.rotation%90===0){
+      const swap=Math.abs(p.rotation%180)===90;
+      shapes.push({...p,hx:(swap?p.height:p.width)/2,hy:(swap?p.width:p.height)/2});continue;
+    }
+    incomplete=true;
+  }
+  for(const [index,s] of segments.entries()){
+    if(!finite(s.from)||!finite(s.to)||!positive(s.width)||!layers.includes(s.layer)){incomplete=true;continue;}
+    copper.push({kind:"segment",index,from:s.from,to:s.to,r:s.width/2,layer:s.layer,net:s.net});
+  }
+  for(const [index,v] of vias.entries()){
+    if(!finite(v)||!positive(v.diameter)||!positive(v.drill)){incomplete=true;continue;}
+    copper.push({kind:"via",index,from:v,to:v,r:v.diameter/2,all:true,net:v.net});
+  }
+  const pointSegment=(p,a,b)=>{
+    const dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;
+    const t=len2?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len2)):0;
+    return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy);
+  };
+  const rectSegment=(p,a,b)=>{
+    // Slab clipping: a centerline intersecting the rectangle has zero distance.
+    let lo=0,hi=1,intersects=true;
+    for(const [axis,half] of [["x",p.hx],["y",p.hy]]){
+      const start=a[axis]-p[axis],delta=b[axis]-a[axis];
+      if(delta===0){if(Math.abs(start)>half)intersects=false;continue;}
+      const t0=(-half-start)/delta,t1=(half-start)/delta;
+      lo=Math.max(lo,Math.min(t0,t1));hi=Math.min(hi,Math.max(t0,t1));
+      if(lo>hi)intersects=false;
+    }
+    if(intersects)return 0;
+    // For disjoint convex segments/rectangle, a closest pair includes a vertex.
+    const pointRect=q=>Math.hypot(Math.max(0,Math.abs(q.x-p.x)-p.hx),Math.max(0,Math.abs(q.y-p.y)-p.hy));
+    let distance=Math.min(pointRect(a),pointRect(b));
+    for(const dx of [-p.hx,p.hx])for(const dy of [-p.hy,p.hy])
+      distance=Math.min(distance,pointSegment({x:p.x+dx,y:p.y+dy},a,b));
+    return distance;
+  };
+  scan:for(const p of shapes)for(const c of copper){
+    if(checked>=pairLimit){incomplete=true;break scan;}
+    checked++;
+    if(!p.all&&!c.all&&p.layer!==c.layer)continue;
+    const pin=p.ref+":"+p.pin,net=netByPin.get(pin);
+    if(net&&net===c.net)continue;
+    const gap=Math.max(0,(p.all?pointSegment(p,c.from,c.to)-p.radius:rectSegment(p,c.from,c.to))-c.r);
+    if(gap<clearance-1e-9){
+      total++;if(findings.length<reportLimit)findings.push({pin,kind:c.kind,index:c.index,gap});
+    }
+  }
+  return {findings,total,checked,incomplete};
+}

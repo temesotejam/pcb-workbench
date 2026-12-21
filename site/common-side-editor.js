@@ -5,7 +5,7 @@ import {openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerR
 import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {appendRouteWaypoint,routeDraftCopper} from "./route-geometry.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
-import {sidePadContacts} from "./editor-geometry.js";
+import {sidePadContacts,sidePadRouteClearances} from "./editor-geometry.js";
 
 const layers=["top","inner1","inner2","bottom"];
 const colors={top:"#e6a36c",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"};
@@ -72,8 +72,9 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <p role="status" id="common-side-sketch-status">始点ランド→中継点（任意）→同一ネットの終点ランド。Escで取消。仮配線はDRC未実行です。</p>
   <svg id="common-side-preview" tabindex="0" role="img" aria-label="両面PCB参考プレビュー" style="width:100%;max-height:480px;min-height:160px"></svg>
   <p role="status" id="common-side-pad-contacts">ランド接触: 未確認</p><p>異なる部品の同一銅箔層にあるランド外形の接触候補を表示します。部品外形・穴間隔・配線・ネットのDRCではありません。接触候補がなくても製造可を意味しません。</p>
-  <label>ランド間の参考最小間隔 mm（0で無効）<input id="common-side-clearance" type="number" min="0" max="5" step="any" value="0.2"></label>
+  <label>銅箔間の参考最小間隔 mm（0で無効）<input id="common-side-clearance" type="number" min="0" max="5" step="any" value="0.2"></label>
   <p role="status" id="common-side-pad-clearances">ランド間隔: 未確認</p><p>異ネット・未割当のランド間隔候補を橙色、従来の接触候補を優先して赤色表示します。同一部品内も対象。穴・配線・ビア・ゾーン・製造ルールのDRCではありません。設定値は参考表示のみです。</p>
+  <p role="status" id="common-side-route-clearances">ランド対配線・ビア間隔: 未確認</p><p>同じ参考値で異ネット・未割当ランド対配線/貫通ビアの外形間隔を検査します。橙色のランド・配線・ビアが候補です。配線同士・ビア同士・穴・ゾーンは対象外です。</p>
   <label>既存配線<select id="common-side-route"></select></label>
   <label>始点<select id="common-side-from"></select></label>
   <label>終点<select id="common-side-to"></select></label>
@@ -169,6 +170,12 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     const netByPin=new Map(current.document.project.nets.flatMap(n=>n.pins.map(p=>[p.ref+":"+p.pin,n.name])));
     const scan=sidePadContacts(p.pads,{clearance:valid?value:0,netByPin}),contactPins=new Set(scan.contacts.flatMap(c=>[c.a,c.b]));
     const clearancePins=new Set((scan.clearances??[]).flatMap(c=>[c.a,c.b]));
+    const routeScan=sidePadRouteClearances(p.pads,p.segments,p.vias,{clearance:valid?value:0,netByPin});
+    const routePins=new Set(routeScan.findings.map(f=>f.pin)),nearSegments=new Set(),nearVias=new Set();
+    for(const f of routeScan.findings)(f.kind==="segment"?nearSegments:nearVias).add(f.index);
+    $("route-clearances").textContent=!valid?"ランド対配線・ビア間隔: 0〜5 mmの数値を入力してください":value===0?"ランド対配線・ビア間隔: 無効":
+      "ランド対配線・ビア間隔候補: "+(routeScan.incomplete?"検査範囲内 ":"")+routeScan.total+" 件"+
+      (routeScan.incomplete?"（一部未検査）":"")+(routeScan.total>routeScan.findings.length?"（先頭"+routeScan.findings.length+"組を強調）":"")+" / 独立DRC未実行";
     $("pad-clearances").textContent=!valid?"ランド間隔: 0〜5 mmの数値を入力してください":value===0?"ランド間隔: 無効":
       "ランド間隔候補: "+(scan.incomplete?"検査範囲内 ":"")+scan.clearanceTotal+" 件"+
       (scan.incomplete?"（一部未検査）":"")+(scan.clearanceTotal>scan.clearances.length?"（先頭"+scan.clearances.length+"組を強調）":"")+" / 独立DRC未実行";
@@ -186,11 +193,11 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     const line=(s,attrs)=>add("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,...attrs},s.net);
     add("rect",{x:-width/2,y:-height/2,width,height,fill:"#16332e",stroke:"#61d1b3","stroke-width":.15});
     if(view==="all")for(const s of p.ratlines)line(s,{stroke:"#d4d4d4","stroke-width":.12,"stroke-dasharray":".5 .4","data-side-ratline":s.net});
-    for(const s of p.segments)if(visible(s.layer))line(s,{stroke:colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-side-segment":s.routeId,"data-layer":s.layer});
+    for(const [i,s] of p.segments.entries())if(visible(s.layer))line(s,{stroke:nearSegments.has(i)?"#ffb347":colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-side-segment":s.routeId,"data-layer":s.layer,...(nearSegments.has(i)?{"data-side-route-clearance":""}:{})});
     for(const a of p.pads)if(a.drill!==undefined||visible(a.layer)){
-      const plated=a.drill!==undefined,contact=contactPins.has(a.ref+":"+a.pin),near=clearancePins.has(a.ref+":"+a.pin),
+      const plated=a.drill!==undefined,contact=contactPins.has(a.ref+":"+a.pin),near=clearancePins.has(a.ref+":"+a.pin)||routePins.has(a.ref+":"+a.pin),
         attrs={fill:plated?"#d3a552":colors[a.layer],stroke:contact?"#ff6666":near?"#ffb347":"#fff","stroke-width":contact||near?.20:.06,
-        ...(contact?{"data-side-pad-contact":""}:{}),...(near?{"data-side-pad-clearance":""}:{}),
+        ...(contact?{"data-side-pad-contact":""}:{}),...(clearancePins.has(a.ref+":"+a.pin)?{"data-side-pad-clearance":""}:{}),...(routePins.has(a.ref+":"+a.pin)?{"data-side-route-clearance":""}:{}),
         "data-side-pad":a.ref+":"+a.pin,"data-side-ref":a.ref,"data-side-pin":a.pin,"data-layer":plated?"all":a.layer};
       const label=a.ref+":"+a.pin+" / "+(plated?"THT / 全銅箔層":a.layer);
       if(a.shape==="circle")add("circle",{cx:a.x,cy:-a.y,r:a.radius,...attrs},label);
@@ -199,7 +206,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
         transform:"rotate("+(-a.rotation)+" "+a.x+" "+(-a.y)+")",...attrs},label);
       if(plated)add("circle",{cx:a.x,cy:-a.y,r:a.drill/2,fill:"#16332e","pointer-events":"none","data-side-plated-hole":a.ref+":"+a.pin,"data-side-hole-ref":a.ref});
     }
-    for(const v of p.vias){add("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#d3a552","data-side-via":v.routeId??v.net},v.net);
+    for(const [i,v] of p.vias.entries()){add("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:nearVias.has(i)?"#ffb347":"#d3a552","data-side-via":v.routeId??v.net,...(nearVias.has(i)?{"data-side-route-clearance":""}:{})},v.net);
       add("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#16332e"});}
   }
   function accept(next,replace=false){
@@ -314,7 +321,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       for(const pad of canvas.querySelectorAll("[data-side-ref],[data-side-hole-ref]")){
         if((pad.getAttribute("data-side-ref")??pad.getAttribute("data-side-hole-ref"))!==ref)continue;
         const clone=pad.cloneNode(true);
-        for(const key of ["data-side-ref","data-side-pad","data-side-pin","data-side-hole-ref","data-side-plated-hole","data-side-pad-contact","data-side-pad-clearance"])
+        for(const key of ["data-side-ref","data-side-pad","data-side-pin","data-side-hole-ref","data-side-plated-hole","data-side-pad-contact","data-side-pad-clearance","data-side-route-clearance"])
           clone.removeAttribute(key);
         ghost.append(clone);
       }
