@@ -597,10 +597,10 @@ from scripts.common_mixed_four_assembly_candidate import calculate
 calculate(Path(sys.argv[1]),json.load(sys.stdin))
 `,partsOutput],{input:JSON.stringify(e),stdio:["pipe","pipe","pipe"],timeout:60000}));
    rejectCorrection(template);
-   const stale=structuredClone(corrections);stale.catalogSha256="0".repeat(64);rejectCorrection(stale);
+   const staleCorrection=structuredClone(corrections);staleCorrection.catalogSha256="0".repeat(64);rejectCorrection(staleCorrection);
    const wrongSide=structuredClone(corrections);wrongSide.placements[0].side=wrongSide.placements[0].side==="Top"?"Bottom":"Top";rejectCorrection(wrongSide);
    const outside=structuredClone(corrections);outside.placements[0].offsetXmm=100;rejectCorrection(outside);
-   const promoted=structuredClone(corrections);promoted.orderReady=true;rejectCorrection(promoted);
+   const promotedCorrection=structuredClone(corrections);promotedCorrection.orderReady=true;rejectCorrection(promotedCorrection);
    assert.equal(manifest.assemblyReview,undefined);
    assert.throws(()=>run(partsOutput,"--common-frozen","--parts-review"));
    assert.throws(()=>run(rejected,"--parts-review"));
