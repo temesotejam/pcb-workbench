@@ -478,3 +478,40 @@ test("pad to routed copper advisory: capsule distance, layers, nets and bounds",
   assert.throws(()=>scan([rect],[],[],{clearance:NaN}));
   assert.throws(()=>scan([rect],[],[],{clearance:6}));
 });
+
+import {inspectSideRoutedCopper} from "../site/copper-clearance.js";
+
+
+test("side routed copper shares the clearance kernel, counts per layer and never edits input",()=>{
+  const p=(x,y)=>({x,y});
+  const s=(a,b,layer="top",net="A",width=.2)=>({from:a,to:b,layer,net,width});
+  const v=(x,y,net="B")=>({x,y,net,diameter:.6,drill:.3});
+  const a=s(p(-2,0),p(2,0)),b=s(p(0,-2),p(0,2),"top","B");
+  const scan=(segments,vias=[],clearance=.2)=>inspectSideRoutedCopper(segments,vias,clearance);
+  assert.equal(scan([a,b]).totalFindings,1);
+  assert.equal(scan([a,b]).findings[0].kind,"overlap");
+  assert.equal(scan([a,{...b,layer:"inner1"}]).totalFindings,0);
+  assert.equal(scan([a,{...b,net:"A"}]).totalFindings,0);
+  assert.equal(scan([a,s(p(-2,.3),p(2,.3),"top","B")]).totalFindings,1);
+  assert.equal(scan([a,s(p(-2,.4),p(2,.4),"top","B")]).totalFindings,0);
+  assert.equal(scan([a,s(p(2,0),p(3,0),"top","B")]).totalFindings,1);
+  assert.equal(scan([a,s(p(3,0),p(4,0),"top","B")]).totalFindings,0);
+  assert.equal(scan([{...a,layer:"inner2"}],[v(0,0)]).totalFindings,1);
+  assert.equal(scan([a],[v(0,0,"A")]).totalFindings,0);
+  assert.equal(scan([],[v(0,0,"A"),v(.7,0)]).totalFindings,4);
+  assert.deepEqual(new Set(scan([],[v(0,0,"A"),v(.7,0)]).findings.map(f=>f.layer)),new Set(["top","inner1","inner2","bottom"]));
+  assert.equal(scan([],[v(0,0,"A"),v(.8,0)]).totalFindings,0);
+  assert.equal(scan([{...a,net:""},{...b,net:""}]).totalFindings,1);
+  assert.equal(scan([a,b],[],0).totalFindings,0);
+  assert.equal(scan([{...a,width:0},b]).complete,false);
+  assert.equal(scan([a],[{...v(0,0),drill:.7}]).complete,false);
+  assert.equal(scan(Array(5001).fill(a)).complete,false);
+  const dense=scan(Array(20).fill(a).concat(Array(20).fill(b)));
+  assert.equal(dense.totalFindings,400);
+  assert.equal(dense.findings.length,40);
+  const before=JSON.stringify([a,b]);
+  scan([a,b]);
+  assert.equal(JSON.stringify([a,b]),before);
+  assert.equal(scan([a,b]).orderReady,false);
+  assert.throws(()=>scan([a,b],[],NaN));
+});
