@@ -1123,6 +1123,20 @@ def run():
                     with page.expect_download() as fill_save:
                         side("save").click()
                     assert json.loads(Path(fill_save.value.path()).read_text(encoding="utf8")) == zoned
+                    # Explicit zoned download uses a fresh independent fill, not the preview.
+                    expect(side("zone-plots")).to_be_enabled()
+                    with page.expect_download(timeout=390000) as zone_download:
+                        side("zone-plots").click()
+                    assert zone_download.value.suggested_filename == "PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip"
+                    expect(side("plots-status")).to_contain_text("銅箔付き混在4層参考ZIP取得")
+                    with zipfile.ZipFile(zone_download.value.path()) as archive:
+                        manifest = json.loads(archive.read("review-manifest.json"))
+                        assert manifest["format"] == "pcbwb-common-mixed-four-layer-zone-fill-review"
+                        assert manifest["orderReady"] is False
+                        assert len([n for n in archive.namelist() if n.startswith("plots/")]) == 10
+                        assert json.loads(archive.read("design.json")) == zoned
+                    expect(side("plots")).to_be_disabled()
+                    expect(side("assembly-combined")).to_be_disabled()
                     side("zone-clearance").fill("0.26")
                     side("zone-update").click()
                     expect(filled).to_have_count(0)
