@@ -6042,6 +6042,29 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expected["project"]["components"][0]["pcb"].update(x=-4.75,y=1.25,side="top")
                 expected["project"]["components"][1]["pcb"].update(x=4.75,y=-1.25)
                 assert moved_doc == expected, (moved_doc, expected)
+                # Move the bottom SMD pad onto the plated pad using actual
+                # projected centers; advisory must not mutate or reject the draft.
+                expect(cs("pad-contacts")).to_contain_text("0 件")
+                jpad = cs("preview").locator('[data-side-pad][data-side-ref="J1"]').first
+                spad = cs("preview").locator('[data-side-pad][data-side-ref="'+ref+'"]').first
+                jx, jy = float(jpad.get_attribute("cx")), float(jpad.get_attribute("cy"))
+                sx = float(spad.get_attribute("x")) + float(spad.get_attribute("width"))/2
+                sy = float(spad.get_attribute("y")) + float(spad.get_attribute("height"))/2
+                cs("ref").select_option(ref)
+                cs("x").fill(str(round(4.75+jx-sx,6)))
+                cs("y").fill(str(round(-1.25-jy+sy,6)))
+                cs("place").click()
+                expect(cs("preview").locator('[data-side-ref="J1"][data-side-pad-contact]').first).to_be_visible()
+                expect(cs("preview").locator('[data-side-ref="'+ref+'"][data-side-pad-contact]').first).to_be_visible()
+                expect(cs("pad-contacts")).not_to_contain_text("0 件")
+                cs("view").select_option(inner)
+                expect(cs("preview").locator('[data-side-ref="J1"][data-side-pad-contact]').first).to_be_visible()
+                cs("view").select_option("all")
+                cs("x").fill("4.75")
+                cs("y").fill("-1.25")
+                cs("place").click()
+                expect(cs("pad-contacts")).to_contain_text("0 件")
+                expect(cs("preview").locator("[data-side-pad-contact]")).to_have_count(0)
                 # Reload the original routed coupon for the existing HTTP tests.
                 cs("load").set_input_files({"name":"mixed.json","mimeType":"application/json","buffer":json.dumps(mixed).encode()})
                 expect(cs("plots")).to_be_enabled()

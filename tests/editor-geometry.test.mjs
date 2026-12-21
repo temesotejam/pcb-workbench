@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinPoint,schematicLinks,insertSchematicWaypoint} from "../site/editor-geometry.js";
+import {modelToSvg,moveFromDrag,fitView,logicalLinks,schematicPinPoint,schematicLinks,insertSchematicWaypoint,sidePadContacts} from "../site/editor-geometry.js";
 import {createProject,applyEdit,applyDetachedSideEdit,validateDetachedSideProject,exportLogicalNetlist} from "../site/project-model.js";
 const catalog={parts:[{lcsc:"C1",kind:"resistor"},{lcsc:"C2",kind:"capacitor"}]};
 test("SVG y axis is reversed; drag snaps to half mm and preserves rotation",()=>{
@@ -379,4 +379,30 @@ for(const other of ["C1","C2"])for(const v2 of [false,true])test("explicit elect
   assert.equal(cleared.nets[0].schematicWires,undefined);
   assert.equal(cleared.nets[0].schematicLabels,undefined);
   if(!v2)assert.equal(exportLogicalNetlist(q,catalog).components.find(x=>x.ref===c.ref).pins.find(x=>x.pin===c.pin).net,null);
+});
+
+test("side-aware pad contacts: cardinal rectangles and plated outer envelopes",()=>{
+  const rect=(ref,x=0,y=0,layer="top",rotation=0)=>({ref,pin:"1",shape:"rect",width:2,height:1,x,y,layer,rotation});
+  const circle=(ref,x=0,y=0)=>({ref,pin:"1",shape:"circle",radius:1,drill:.5,x,y});
+  for(const [pads,total,incomplete] of [
+    [[rect("A"),rect("B",2)],1,false],
+    [[rect("A"),rect("B",2.001)],0,false],
+    [[rect("A"),rect("B",0,0,"bottom")],0,false],
+    [[rect("A"),rect("A")],0,false],
+    [[rect("A",0,0,"top",90),rect("B",1.6)],0,false],
+    [[rect("A",0,0,"top",90),rect("B",1.5)],1,false],
+    [[circle("A"),rect("B",1.9,0,"bottom")],1,false],
+    [[circle("A"),rect("B",1.9,1.4,"bottom")],0,false],
+    [[circle("A"),circle("B",2)],1,false],
+    [[circle("A"),circle("B",2.001)],0,false],
+    [[rect("A"),{...rect("B"),rotation:45}],0,true],
+  ]){
+    const snapshot=JSON.stringify(pads),result=sidePadContacts(pads);
+    assert.equal(result.total,total);assert.equal(result.incomplete,incomplete);
+    assert.equal(JSON.stringify(pads),snapshot);
+  }
+  assert.equal(sidePadContacts([rect("A"),rect("B")],{pairLimit:0}).incomplete,true);
+  const capped=sidePadContacts([rect("A"),rect("B"),rect("C")],{reportLimit:1});
+  assert.equal(capped.total,3);assert.deepEqual(capped.contacts,[{a:"A:1",b:"B:1"}]);
+  assert.equal(capped.incomplete,false);
 });

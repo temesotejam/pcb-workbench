@@ -5,6 +5,7 @@ import {openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerR
 import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {appendRouteWaypoint,routeDraftCopper} from "./route-geometry.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
+import {sidePadContacts} from "./editor-geometry.js";
 
 const layers=["top","inner1","inner2","bottom"];
 const colors={top:"#e6a36c",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"};
@@ -70,6 +71,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-sketch-cancel">仮配線を取消</button>
   <p role="status" id="common-side-sketch-status">始点ランド→中継点（任意）→同一ネットの終点ランド。Escで取消。仮配線はDRC未実行です。</p>
   <svg id="common-side-preview" tabindex="0" role="img" aria-label="両面PCB参考プレビュー" style="width:100%;max-height:480px;min-height:160px"></svg>
+  <p role="status" id="common-side-pad-contacts">ランド接触: 未確認</p><p>異なる部品の同一銅箔層にあるランド外形の接触候補を表示します。部品外形・穴間隔・配線・ネットのDRCではありません。接触候補がなくても製造可を意味しません。</p>
   <label>既存配線<select id="common-side-route"></select></label>
   <label>始点<select id="common-side-from"></select></label>
   <label>終点<select id="common-side-to"></select></label>
@@ -161,6 +163,10 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   function draw(){
     const svg=$("preview");svg.replaceChildren();if(!current)return;
     const {width,height}=current.document.project.board,p=current.report.preview,view=$("view").value;
+    const scan=sidePadContacts(p.pads),contactPins=new Set(scan.contacts.flatMap(c=>[c.a,c.b]));
+    $("pad-contacts").textContent="ランド接触候補: "+(scan.incomplete?"検査範囲内 ":"")+scan.total+" 件"+
+      (scan.incomplete?"（一部未検査）":"")+(scan.total>scan.contacts.length?"（先頭"+scan.contacts.length+"組を強調）":"")+
+      " / 独立DRC未実行";
     svg.setAttribute("viewBox",[-width/2-1,-height/2-1,width+2,height+2].join(" "));
     const add=(tag,attrs,label)=>{
       const e=document.createElementNS("http://www.w3.org/2000/svg",tag);
@@ -174,7 +180,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     if(view==="all")for(const s of p.ratlines)line(s,{stroke:"#d4d4d4","stroke-width":.12,"stroke-dasharray":".5 .4","data-side-ratline":s.net});
     for(const s of p.segments)if(visible(s.layer))line(s,{stroke:colors[s.layer],"stroke-width":s.width,"stroke-linecap":"round","data-side-segment":s.routeId,"data-layer":s.layer});
     for(const a of p.pads)if(a.drill!==undefined||visible(a.layer)){
-      const plated=a.drill!==undefined,attrs={fill:plated?"#d3a552":colors[a.layer],stroke:"#fff","stroke-width":.06,
+      const plated=a.drill!==undefined,contact=contactPins.has(a.ref+":"+a.pin),attrs={fill:plated?"#d3a552":colors[a.layer],stroke:contact?"#ff6666":"#fff","stroke-width":contact?.20:.06,
+        ...(contact?{"data-side-pad-contact":""}:{}),
         "data-side-pad":a.ref+":"+a.pin,"data-side-ref":a.ref,"data-side-pin":a.pin,"data-layer":plated?"all":a.layer};
       const label=a.ref+":"+a.pin+" / "+(plated?"THT / 全銅箔層":a.layer);
       if(a.shape==="circle")add("circle",{cx:a.x,cy:-a.y,r:a.radius,...attrs},label);
@@ -298,7 +305,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       for(const pad of canvas.querySelectorAll("[data-side-ref],[data-side-hole-ref]")){
         if((pad.getAttribute("data-side-ref")??pad.getAttribute("data-side-hole-ref"))!==ref)continue;
         const clone=pad.cloneNode(true);
-        for(const key of ["data-side-ref","data-side-pad","data-side-pin","data-side-hole-ref","data-side-plated-hole"])
+        for(const key of ["data-side-ref","data-side-pad","data-side-pin","data-side-hole-ref","data-side-plated-hole","data-side-pad-contact"])
           clone.removeAttribute(key);
         ghost.append(clone);
       }
