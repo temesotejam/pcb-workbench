@@ -3,7 +3,7 @@ import {completePinPads,placedPadGeometry} from "./footprint-preview.js";
 
 // Advisory geometry only: capsule tracks, via disks and optionally exact SMD rectangles/disks.
 // Never replace independent KiCad ERC/DRC or infer pad connectivity.
-export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,maxItems=5000,maxFindings=100,copperLayerCount=2,boardEdge=null,trackClearance=null,holeClearance=null}={}){
+export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,maxItems=5000,maxFindings=100,copperLayerCount=2,boardEdge=null,trackClearance=null,holeClearance=null,draftOnly=false}={}){
   if(!Number.isFinite(clearance)||clearance<0||clearance>5)throw new Error("Invalid draft clearance");
   if(trackClearance!==null&&(!Number.isFinite(trackClearance)||trackClearance<0||trackClearance>5))throw Error("Invalid reference track spacing");
   if(holeClearance!==null&&(!Number.isFinite(holeClearance)||holeClearance<0||holeClearance>5))throw Error("Invalid reference hole-to-copper spacing");
@@ -55,7 +55,7 @@ export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,ma
   // Exact extrema of disks/capsules and oriented rectangles against the
   // centered rectangular board. A through-via is reported per copper layer.
   if(boardEdge!==null)for(const a of shapes){
-    if(a.hole===true)continue;
+    if(a.hole===true||(draftOnly&&!a.draft))continue;
     const gaps=[["left",a.minX+boardEdge.width/2],["right",boardEdge.width/2-a.maxX],["bottom",a.minY+boardEdge.height/2],["top",boardEdge.height/2-a.maxY]];
     for(const [edge,gap] of gaps){
       if(gap>eps&&gap+eps>=clearance)continue;
@@ -70,6 +70,7 @@ export function scanCopperClearance(items,clearance=.2,{maxComparisons=150000,ma
       if(b.minX>a.maxX+searchGap+eps)break;
       if(result.checkedPairs>=maxComparisons)return {...result,complete:false,reason:"comparison limit"};
       result.checkedPairs++;
+      if(draftOnly&&Boolean(a.draft)===Boolean(b.draft))continue;
       const holePair=a.hole===true||b.hole===true;
       if(holePair&&(holeClearance===null||(a.hole===true&&b.hole===true)))continue;
       const minimum=holePair?holeClearance:trackClearance!==null&&a.track===true&&b.track===true?trackClearance:clearance;
@@ -240,7 +241,7 @@ export function jlcTrackReference(copperLayerCount,oz){
 
 // Committed common-model preview only. Rounded SMD pads are deliberately
 // omitted rather than approximated as exact copper. Zones are not filled here.
-export function inspectCommonPreviewClearance(project,preview,clearance=.2){
+export function inspectCommonPreviewClearance(project,preview,clearance=.2,{draft=null}={}){
   const copperLayerCount=project.schemaVersion===4?4:2;
   const layers=copperLayerCount===4?["top","inner1","inner2","bottom"]:["top","bottom"];
   const items=[],unavailable=[];
@@ -256,8 +257,29 @@ export function inspectCommonPreviewClearance(project,preview,clearance=.2){
       items.push({id,net:net??"未割当",unassigned:net===undefined,layer,a:p,b:p,
         ...(p.shape==="circle"?{radius:p.radius}:{rectangle:{width:p.width,height:p.height,rotation:p.rotation}})});
   }
-  const report=scanCopperClearance(items,clearance,{copperLayerCount,boardEdge:project.board});
+  if(draft){
+    for(const [i,s] of draft.path.segments.entries())
+      items.push({id:"draft-segment:"+i,net:draft.net,layer:s.layer,a:s.from,b:s.to,radius:s.width/2,track:true,draft:true});
+    for(const [i,v] of draft.path.vias.entries())for(const layer of layers)
+      items.push({id:"draft-via:"+i,net:draft.net,layer,a:v,b:v,radius:v.diameter/2,draft:true});
+  }
+  const report=scanCopperClearance(items,clearance,{copperLayerCount,boardEdge:project.board,
+    ...(draft?{draftOnly:true,maxComparisons:20000,maxFindings:40}:{})});
   return {...report,complete:report.complete&&!unavailable.length,unavailable};
+}
+
+
+// Ephemeral path versus committed copper and board edge. No existing/existing
+// findings consume the display budget, and no path is admitted or modified.
+export function inspectCommonRouteDraftClearance(project,preview,path,net,clearance=.2){
+  if(!Number.isFinite(clearance)||clearance<0||clearance>5)throw Error("Invalid draft clearance");
+  if(project.schemaVersion!==4||typeof net!=="string"||!net)throw Error("Invalid four-layer draft identity");
+  const empty={findings:[],checkedPairs:0,totalFindings:0,complete:true,clearance,orderReady:false,unavailable:[]};
+  if(clearance===0||(!path.segments.length&&!path.vias.length))return empty;
+  const count=preview.segments.length+4*(preview.vias??[]).length+
+    preview.pads.reduce((n,p)=>n+(p.drill===undefined?1:4),0)+path.segments.length+4*path.vias.length;
+  if(count>5000)return {...empty,complete:false,reason:"primitive limit"};
+  return inspectCommonPreviewClearance(project,preview,clearance,{draft:{path,net}});
 }
 
 // Common schema 3/4 route waypoints contain the exact declared through-via
