@@ -8,6 +8,8 @@ import {attachGraphicEditor} from "./editor-graphics.js";
 import {sidePadContacts,sidePadRouteClearances} from "./editor-geometry.js";
 import {inspectSideRoutedCopper,inspectCommonRouteDraftClearance,requireCommonDraftClearance} from "./copper-clearance.js";
 
+import {inspectCommonZonePreview,zoneContourPath,PREVIEW_LIMIT} from "./detached-zone-preview.js";
+
 const layers=["top","inner1","inner2","bottom"];
 const colors={top:"#e6a36c",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"};
 const limit=2000000;
@@ -90,7 +92,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-update">選択配線を更新</button>
   <button type="button" id="common-side-remove">選択配線を削除</button>
   <fieldset id="common-side-zone-group" disabled><legend>混在4層の銅箔ゾーン（未充填・最大16個）</legend>
-  <p>中心原点・表面基準の矩形範囲です。破線は銅箔ではありません。ゾーンが存在する間は他の設計編集と製造出力を拒否します。JSON保存後に専用CLIで充填・独立検証してください。</p>
+  <p>中心原点・表面基準の矩形範囲です。破線は銅箔ではありません。ゾーンが存在する間は他の設計編集と製造出力を拒否します。認証付き同一オリジンのKiCadサービスで充填・独立DRCを行い、表示専用の結果を取得できます（登録済み固定資料のみ）。静的Pages単体では利用できません。</p>
   <label>対象ゾーン<select id="common-side-zone-id"></select></label>
   <label>ネット<select id="common-side-zone-net"></select></label>
   <label>層<select id="common-side-zone-layer"><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
@@ -103,6 +105,9 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-zone-update">ゾーン更新</button>
   <button type="button" id="common-side-zone-remove">ゾーン削除</button>
   <p role="status" id="common-side-zone-status">未読込</p>
+  <button type="button" id="common-side-fill-run" disabled>銅箔充填・独立DRC（表示専用）</button>
+  <button type="button" id="common-side-fill-clear" disabled>充填表示を破棄／中止</button>
+  <p role="status" id="common-side-fill-status">充填未実行</p>
   </fieldset>
   <button type="button" id="common-side-save">共通JSON保存</button>
   <button type="button" id="common-side-board">参考KiCad PCB保存</button>
@@ -124,6 +129,15 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   const $=id=>panel.querySelector("#common-side-"+id);
   let current=null,epoch=0,plotBusy=false,drag=null,sketch=null,sketchCursor=null;
   let assembly=null,assemblyBusy=false,plotRequest=null,assemblyRequest=null;
+  let fillRows=[],fillSnapshot=null,fillRequest=null;
+  const fillStatus=s=>$("fill-status").textContent=s;
+  const fillButtons=()=>{
+    $("fill-run").disabled=!!fillRequest||!current?.mixed||!current.document.project.zones?.length||!!current.report.preview.ratlines.length||hasLocalEvidence(current.document);
+    $("fill-clear").disabled=!fillRequest&&!fillRows.length;
+  };
+  function clearFill(message="充填未実行"){
+    fillRequest?.abort();fillRows=[];fillSnapshot=null;fillStatus(message);fillButtons();
+  }
   const plotReady=()=>!!current?.report.board&&!current.report.preview.ratlines.length;
   const ready=()=>plotReady()&&(!current.mixed||!hasLocalEvidence(current.document));
   const plotButtons=()=>{
@@ -186,6 +200,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   }
   function draw(){
     const svg=$("preview");svg.replaceChildren();if(!current)return;
+    if(fillSnapshot&&(fillSnapshot.design!==current||fillSnapshot.catalog!==catalog()))clearFill("設計またはカタログ変更により充填未実行");
     const {width,height}=current.document.project.board,p=current.report.preview,view=$("view").value;
     const input=$("clearance"),value=input.valueAsNumber,valid=input.value!==""&&Number.isFinite(value)&&value>=0&&value<=5;
     const netByPin=new Map(current.document.project.nets.flatMap(n=>n.pins.map(p=>[p.ref+":"+p.pin,n.name])));
@@ -221,6 +236,9 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     const visible=l=>view==="all"||view===l;
     const line=(s,attrs)=>add("line",{x1:s.from.x,y1:-s.from.y,x2:s.to.x,y2:-s.to.y,...attrs},s.net);
     add("rect",{x:-width/2,y:-height/2,width,height,fill:"#16332e",stroke:"#61d1b3","stroke-width":.15});
+    for(const z of fillRows)if(visible(z.layer)){
+      add("path",{d:zoneContourPath(z.contours),fill:colors[z.layer],"fill-rule":"evenodd","fill-opacity":.32,stroke:"none","pointer-events":"none","data-side-filled-zone":z.id,"data-layer":z.layer},z.id+" / "+z.net+" / 充填表示（発注不可）");
+    }
     for(const z of current.document.project.zones??[])if(visible(z.layer)){
       const b=z.bounds;
       add("rect",{x:b.xMin,y:-b.yMax,width:b.xMax-b.xMin,height:b.yMax-b.yMin,fill:"none",stroke:colors[z.layer],"stroke-width":.18,"stroke-dasharray":".6 .3","pointer-events":"none","data-side-zone":z.id,"data-layer":z.layer},z.id+" / "+z.net+" / 未充填");
@@ -245,7 +263,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   function accept(next,replace=false){
     const ref=replace?"":$("ref").value,from=replace?"":$("from").value,to=replace?"":$("to").value;
     cancelDrag();cancelSketch();cancelPlots("設計変更により取得を無効化しました");
-    const interrupted=cancelAssembly("設計変更により実装参考ZIP取得を無効化しました");current=next;epoch++;$("controls").disabled=false;
+    const interrupted=cancelAssembly("設計変更により実装参考ZIP取得を無効化しました");current=next;epoch++;clearFill();$("controls").disabled=false;
     $("project-name").value=next.document.project.name;
     $("board-width").value=next.document.project.board.width;
     $("board-height").value=next.document.project.board.height;
@@ -333,12 +351,45 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       edit({type,...(type==="update-zone"?{id:$("zone-id").value}:{}),net:$("zone-net").value,layer:$("zone-layer").value,clearance:$("zone-clearance").valueAsNumber,bounds});
     });
   }
+  async function requestFill(){
+    if(fillRequest)return;
+    clearFill();draw();
+    const before=current,token=epoch,baseSnapshot=catalog(),controller=new AbortController();
+    const valid=()=>!controller.signal.aborted&&token===epoch&&current===before&&catalog()===baseSnapshot;
+    fillRequest=controller;fillButtons();
+    const deadline=setTimeout(()=>{if(fillRequest===controller){clearFill("充填不可: 制限時間を超過しました");draw();}},240000);
+    try{
+      if(!before?.mixed||!before.document.project.zones?.length||before.report.preview.ratlines.length||!baseSnapshot||!globalThis.crypto?.subtle)
+        throw Error("配線済み混在4層ゾーン設計とHTTPSまたはlocalhostが必要です");
+      if(hasLocalEvidence(before.document))throw Error("登録済み固定資料のみ対応しています");
+      if(!window.confirm("現在の設計と固定部品資料を同一オリジンの銅箔充填サービスへ送信します。表示専用・発注不可。続行しますか？")){fillStatus("送信を取り消しました");return;}
+      const bytes=new TextEncoder().encode(JSON.stringify({document:before.document,localEvidence:false}));
+      if(bytes.length>limit)throw Error("送信JSONは2 MB以下にしてください");
+      const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+      if(!valid())return;
+      const endpoint=new URL("/api/common-mixed-four-layer-zone-preview",location.origin),opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
+      fillStatus("銅箔充填サービス確認中…");
+      const info=await readServiceJson(await fetch(endpoint,opts),8192,valid);
+      if(!valid())return;
+      if(info?.service!=="pcbwb-common-mixed-four-layer-zone-preview-v1"||info.orderReady!==false||info.copperLayers!==4||info.previewOnly!==true||info.localEvidenceOptIn!==false)throw Error("未対応の混在4層銅箔充填サービス");
+      fillStatus("KiCad銅箔充填・独立DRC中…");
+      const data=await readServiceJson(await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:bytes}),PREVIEW_LIMIT,valid);
+      if(!valid())return;
+      fillRows=inspectCommonZonePreview(data,before.document,hash,false,{fourLayer:true,mixedSides:true});
+      fillSnapshot={design:before,catalog:baseSnapshot};draw();
+      fillStatus(fillRows.length+" 件の充填形状（サービス検証済み・表示専用・発注不可）");
+    }catch(e){if(valid()){fillRows=[];fillSnapshot=null;draw();fillStatus("充填不可: "+e.message);}}
+    finally{clearTimeout(deadline);if(!valid()&&!controller.signal.aborted)clearFill("設計変更により以前の充填結果を破棄しました");fillRequest=null;fillButtons();}
+  }
+  $("fill-run").onclick=requestFill;
+  $("fill-clear").onclick=()=>{clearFill("充填表示を破棄しました");draw();};
   $("zone-id").onchange=selectZone;
   for(const kind of ["add","update","remove"])$("zone-"+kind).onclick=()=>zoneEdit(kind+"-zone");
   $("copy").onclick=()=>guard(()=>{const doc=source();if(!doc)throw Error("確定した共通4層設計が必要です");load(doc)});
   $("load").onchange=async()=>{
     cancelDrag();cancelSketch();const input=$("load"),file=input.files[0],token=++epoch;
     cancelPlots("設計読込により取得を無効化しました");
+    clearFill();draw();
     const interrupted=cancelAssembly("設計読込により実装参考ZIP取得を無効化しました");
     clearAssembly(interrupted?"設計読込により実装参考ZIP取得を無効化しました":undefined);
     if(!file)return;
