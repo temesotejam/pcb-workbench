@@ -92,12 +92,13 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <div id="common-side-assembly-fields"></div>
   <button type="button" id="common-side-assembly-submit" disabled>BOM/CPL参考ZIP取得</button>
   <button type="button" id="common-side-assembly-combined" disabled>Gerber・ドリル・BOM/CPL統合参考ZIP取得</button>
+  <button type="button" id="common-side-assembly-cancel" disabled>実装参考ZIP取得を中止</button>
   <p role="status" id="common-side-assembly-status">実装参考ZIP未取得</p>
   </fieldset>`;
   parent.append(panel);
   const $=id=>panel.querySelector("#common-side-"+id);
   let current=null,epoch=0,plotBusy=false,drag=null,sketch=null,sketchCursor=null;
-  let assembly=null,assemblyBusy=false,plotRequest=null;
+  let assembly=null,assemblyBusy=false,plotRequest=null,assemblyRequest=null;
   const plotReady=()=>!!current?.report.board&&!current.report.preview.ratlines.length;
   const ready=()=>plotReady()&&(!current.mixed||!hasLocalEvidence(current.document));
   const plotButtons=()=>{
@@ -107,13 +108,19 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("assembly-template").disabled=plotBusy||assemblyBusy||!ready();
     $("assembly-submit").disabled=plotBusy||assemblyBusy||!ready()||!assembly||!!current?.mixed;
     $("assembly-combined").disabled=plotBusy||assemblyBusy||!ready()||!assembly;
+    $("assembly-cancel").disabled=!assemblyRequest||assemblyRequest.signal.aborted;
     for(const el of $("assembly-fields").querySelectorAll("input"))el.disabled=assemblyBusy;
   };
   const assemblyStatus=s=>$("assembly-status").textContent=s;
-  function clearAssembly(){
+  function clearAssembly(message="実装参考ZIP未取得"){
     assembly=null;$("assembly-fields").replaceChildren();
-    assemblyStatus("実装参考ZIP未取得");plotButtons();
+    assemblyStatus(message);plotButtons();
   }
+  function cancelAssembly(message){
+    if(!assemblyRequest||assemblyRequest.signal.aborted)return false;
+    assemblyRequest.abort();assemblyStatus(message);plotButtons();return true;
+  }
+  $("assembly-cancel").onclick=()=>cancelAssembly("実装参考ZIP取得を中止しました（サーバー処理は継続する場合があります）");
   const plotStatus=s=>$("plots-status").textContent=s;
   function cancelPlots(message){
     if(!plotRequest||plotRequest.signal.aborted)return;
@@ -181,7 +188,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   }
   function accept(next,replace=false){
     const ref=replace?"":$("ref").value,from=replace?"":$("from").value,to=replace?"":$("to").value;
-    cancelDrag();cancelSketch();cancelPlots("設計変更により取得を無効化しました");current=next;epoch++;$("controls").disabled=false;
+    cancelDrag();cancelSketch();cancelPlots("設計変更により取得を無効化しました");
+    const interrupted=cancelAssembly("設計変更により実装参考ZIP取得を無効化しました");current=next;epoch++;$("controls").disabled=false;
     $("project-name").value=next.document.project.name;
     $("board-width").value=next.document.project.board.width;
     $("board-height").value=next.document.project.board.height;
@@ -218,7 +226,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("schematic-group").disabled=false;$("net-group").disabled=false;
     $("sketch").disabled=false;$("drag").disabled=Boolean(next.mixed);
     if(next.mixed&&$("drag").checked){$("drag").checked=false;$("drag").onchange();}
-    placement();routeSelection();draw();renderSchematic(next.document.project,next.catalog);clearAssembly();
+    placement();routeSelection();draw();renderSchematic(next.document.project,next.catalog);
+    clearAssembly(interrupted?"設計変更により実装参考ZIP取得を無効化しました":undefined);
     if(!plotBusy)plotStatus("製造参考ZIP未取得");
     status((next.mixed?"混在編集: ":"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可");
   }
@@ -242,7 +251,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("load").onchange=async()=>{
     cancelDrag();cancelSketch();const input=$("load"),file=input.files[0],token=++epoch;
     cancelPlots("設計読込により取得を無効化しました");
-    clearAssembly();
+    const interrupted=cancelAssembly("設計読込により実装参考ZIP取得を無効化しました");
+    clearAssembly(interrupted?"設計読込により実装参考ZIP取得を無効化しました":undefined);
     if(!file)return;
     try{if(file.size>limit)throw Error("JSONは2 MB以下にしてください");
       const raw=await file.text();if(token!==epoch||input.files[0]!==file)return;
@@ -563,8 +573,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     const before=current,token=epoch,baseSnapshot=catalog(),previous=assembly;
     const controller=new AbortController();
     const valid=()=>!controller.signal.aborted&&token===epoch&&current===before&&catalog()===baseSnapshot;
-    assemblyBusy=true;plotButtons();
-    const deadline=setTimeout(()=>{if(valid())assemblyStatus("取得不可: 実装参考ZIP取得の制限時間を超過しました");controller.abort()},360000);
+    assemblyRequest=controller;assemblyBusy=true;plotButtons();
+    const deadline=setTimeout(()=>cancelAssembly("取得不可: 実装参考ZIP取得の制限時間を超過しました"),360000);
     try{
       if(!ready()||!globalThis.crypto?.subtle)throw Error("配線済みの設計とHTTPSまたはlocalhostが必要です");
       const document=before.document,localEvidence=hasLocalEvidence(document),mixed=Boolean(before.mixed);
@@ -609,7 +619,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
         assemblyStatus(combined?result.count+" 部品・Gerber "+result.layers+" 層の統合参考ZIP取得（発注不可）":result.count+" 部品のBOM/CPL参考ZIP取得（発注不可）");
       }
     }catch(e){if(valid())assemblyStatus("取得不可: "+e.message)}
-    finally{clearTimeout(deadline);assemblyBusy=false;plotButtons();}
+    finally{clearTimeout(deadline);assemblyRequest=null;assemblyBusy=false;plotButtons();}
   }
   $("assembly-template").onclick=()=>requestAssembly(false);
   $("assembly-submit").onclick=()=>requestAssembly(true);
