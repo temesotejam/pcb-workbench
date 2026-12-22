@@ -1,3 +1,9 @@
+### Mixed four-layer zoned silk fill-only preview core (2026-12-22 JST)
+
+- PR #475 final head fea5d98 passed all three [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/50974243124), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/50974243142), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/50974243097); squash merged dd8fc85.
+- Candidate: `node scripts/common-zone-review.mjs INPUT.json NEW.zip --four-layer --mixed-sides --silk-preview` preserves both artwork faces using existing strict combined projection, KiCad refill and independent DRC. Distinct seven-entry fill-only archive; `python3 -m scripts.common_zone_preview NEW.zip --four-layer --mixed-sides --silk-preview` extracts bounded audited contours with distinct scope/hash identity. Refuses plots, assembly, local evidence and old preview/plot scopes; all approval flags false. No new dependencies, user design edits or orders.
+- Actual option-validation prefix passed 12 isolated V8 assertions; adapted module syntax check passed. Added real RR/RC KiCad fixture regressions including source retention, cross-scope refusals and false silk qualification mutation. Full execution pending: direct GitHub DNS failed, Bun and KiCad CLI unavailable locally. Require all three final-head workflows before merge. Next: expose explicit authenticated hosted preview capability, wire exact request and epoch/hash guards in browser, then integrate assembly evidence and broaden editing scopes.
+
 ### Browser mixed four-layer zone + silk line editing and delivery (2026-12-22 JST)
 
 - PR #474 final head 61feaa3 passed all three [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/50955686306), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/50955686385), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/50955686596); squash merged 173500d.

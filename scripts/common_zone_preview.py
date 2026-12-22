@@ -17,10 +17,12 @@ FLAGS = ("gerberVerified", "sourceModelParityVerified", "partIdentityVerified",
          "assemblyVerified", "orderReady")
 
 
-def make_preview(path, *, four_layer=False, mixed_sides=False):
-    if type(four_layer) is not bool or type(mixed_sides) is not bool or (mixed_sides and not four_layer):
+def make_preview(path, *, four_layer=False, mixed_sides=False, silk_preview=False):
+    if (type(four_layer) is not bool or type(mixed_sides) is not bool or type(silk_preview) is not bool
+            or (mixed_sides and not four_layer) or (silk_preview and not mixed_sides)):
         raise ValueError("Explicit preview layer option required")
-    format_name = ("pcbwb-common-mixed-four-layer-zone-fill-review" if mixed_sides else
+    format_name = ("pcbwb-common-mixed-four-layer-zoned-silk-fill-review" if silk_preview else
+                   "pcbwb-common-mixed-four-layer-zone-fill-review" if mixed_sides else
                    "pcbwb-common-four-layer-zone-fill-review" if four_layer else "pcbwb-common-zone-fill-review")
     path = Path(path)
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 80*1024*1024:
@@ -37,7 +39,12 @@ def make_preview(path, *, four_layer=False, mixed_sides=False):
             data[entry.filename] = archive.read(entry)
     manifest = json.loads(data["review-manifest.json"])
     if (manifest.get("format") != format_name
-            or manifest.get("version") != 1 or manifest.get("scope") != "filled-board-review-only"
+            or manifest.get("version") != 1 or manifest.get("scope") != (
+                "filled-board-silk-preview-only" if silk_preview else "filled-board-review-only")
+            or (silk_preview and (manifest.get("silkQualified") is not False
+                                  or manifest.get("localEvidence") is not False
+                                  or manifest.get("copperLayers") != 4
+                                  or "plotEvidence" in manifest or "assemblyReview" in manifest))
             or any(manifest.get(k) is not False for k in FLAGS)
             or set(manifest.get("files", {})) != FILES):
         raise ValueError("Explicit common fill review required")
@@ -45,6 +52,10 @@ def make_preview(path, *, four_layer=False, mixed_sides=False):
         if manifest["files"][name] != {"bytes": len(data[name]), "sha256": sha(data[name])}:
             raise ValueError("Common fill evidence hash mismatch: " + name)
     model = json.loads(data["design.json"])["project"]
+    if silk_preview and (not isinstance(model.get("silkscreen"), list) or not model["silkscreen"]):
+        raise ValueError("Nonempty mixed silkscreen required for combined preview")
+    if not silk_preview and ("silkscreen" in model or "silkLabels" in model):
+        raise ValueError("Artwork requires explicit mixed silk preview scope")
     specs = model["zones"]
     allowed = ("top", "inner1", "inner2", "bottom") if four_layer else ("top", "bottom")
     if (model.get("schemaVersion") != (4 if four_layer else 3)
@@ -69,7 +80,8 @@ def make_preview(path, *, four_layer=False, mixed_sides=False):
             contours.append([[round(x-100, 6), round(100-y, 6)] for x,y in ps])
         zones.append({"id": row["id"], "net": row["net"], "layer": LAYERS[row["layer"]],
                       "contours": contours})
-    result = {"format": ("pcbwb-common-mixed-four-layer-zone-preview" if mixed_sides else
+    result = {"format": ("pcbwb-common-mixed-four-layer-zoned-silk-preview" if silk_preview else
+                         "pcbwb-common-mixed-four-layer-zone-preview" if mixed_sides else
                          "pcbwb-common-four-layer-zone-preview" if four_layer else "pcbwb-common-zone-preview"), "version": 1,
               "designSha256": sha(data["design.json"]),
               "filledBoardSha256": sha(data["reference.kicad_pcb"]),
@@ -82,7 +94,7 @@ def make_preview(path, *, four_layer=False, mixed_sides=False):
 
 if __name__ == "__main__":
     flags = sys.argv[2:]
-    if len(sys.argv) < 2 or flags not in ([], ["--four-layer"], ["--four-layer", "--mixed-sides"]):
-        sys.exit("Usage: python3 -m scripts.common_zone_preview FILL_REVIEW.zip [--four-layer [--mixed-sides]]")
+    if len(sys.argv) < 2 or flags not in ([], ["--four-layer"], ["--four-layer", "--mixed-sides"], ["--four-layer", "--mixed-sides", "--silk-preview"]):
+        sys.exit("Usage: python3 -m scripts.common_zone_preview FILL_REVIEW.zip [--four-layer [--mixed-sides [--silk-preview]]]")
     print(json.dumps(make_preview(sys.argv[1], four_layer="--four-layer" in flags,
-                                  mixed_sides="--mixed-sides" in flags), separators=(",", ":"), allow_nan=False))
+                                  mixed_sides="--mixed-sides" in flags, silk_preview="--silk-preview" in flags), separators=(",", ":"), allow_nan=False))
