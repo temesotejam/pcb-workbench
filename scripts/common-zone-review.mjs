@@ -106,6 +106,8 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
   const fourLayer=options.fourLayer===true;
   if(options.includeSilk!==undefined&&typeof options.includeSilk!=="boolean")throw Error("Invalid combined silk option");
   const includeSilk=options.includeSilk===true;
+  if(options.silkPreview!==undefined&&typeof options.silkPreview!=="boolean")throw Error("Invalid silk preview option");
+  const silkPreview=options.silkPreview===true;
   if(options.partsReview!==undefined&&typeof options.partsReview!=="boolean")throw Error("Invalid parts review option");
   const partsReview=options.partsReview===true;
   if(options.mixedSides!==undefined&&typeof options.mixedSides!=="boolean")throw Error("Invalid mixed side zone option");
@@ -115,7 +117,9 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
   if(mixedSides&&includeSilk&&options.localEvidence===true)
     throw Error("Mixed zoned silk requires frozen evidence");
   if(partsReview&&(!includeSilk||options.includeGerbers!==true))throw Error("Combined parts review requires silk and Gerber export");
-  if(includeSilk&&options.includeGerbers!==true)throw Error("Combined silk review requires Gerber export");
+  if(silkPreview&&(!mixedSides||!fourLayer||!includeSilk||options.includeGerbers===true||partsReview||options.localEvidence===true))
+    throw Error("Silk fill preview requires explicit mixed four-layer frozen artwork without plots or assembly");
+  if(includeSilk&&options.includeGerbers!==true&&!silkPreview)throw Error("Combined silk review requires Gerber export");
   const output=resolve(outputPath);
   try{lstatSync(output);throw Error("Refusing existing zone review output");}catch(e){if(e.code!=="ENOENT")throw e;}
   const catalogBytes=readFileSync(join(root,"library/catalog.json"));
@@ -233,7 +237,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
       "REVIEW ONLY: nominal plotted geometry and DRC; no full-board model parity, process or assembly approval.\n":
       "REVIEW ONLY: no Gerber or independent full-board parity.\n");
     const files=Object.fromEntries(paths.map(p=>{const data=bounded(join(dir,p));return [p,{bytes:data.length,sha256:sha(data)}]}));
-    const manifest={format:mixedSides?(includeSilk?"pcbwb-common-mixed-four-layer-zoned-silk-review":"pcbwb-common-mixed-four-layer-zone-fill-review"):includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:includeSilk?"filled-board-silk-plot-review-only":plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
+    const manifest={format:silkPreview?"pcbwb-common-mixed-four-layer-zoned-silk-fill-review":mixedSides?(includeSilk?"pcbwb-common-mixed-four-layer-zoned-silk-review":"pcbwb-common-mixed-four-layer-zone-fill-review"):includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:silkPreview?"filled-board-silk-preview-only":includeSilk?"filled-board-silk-plot-review-only":plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
       ...(includeSilk?{copperLayers:fourLayer?4:2,silkQualified:false}:{}),
       catalogSha256:sha(catalogBytes),localEvidence:options.localEvidence===true,drc,zoneParity:parity,files,
       ...(plotEvidence?{plotEvidence}:{}),...(assemblyReview?{assemblyReview}:{}),gerberVerified:!!plotEvidence,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};
@@ -262,7 +266,7 @@ with zipfile.ZipFile("review.zip") as z:
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
   const [input,output,...extra]=process.argv.slice(2);
-  if(!input||!output||new Set(extra).size!==extra.length||extra.some(v=>!["--local-evidence","--gerbers","--four-layer","--silk","--parts-review","--mixed-sides"].includes(v)))
-    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--gerbers] [--four-layer] [--silk] [--parts-review] [--mixed-sides]");
-  console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.includes("--local-evidence"),includeGerbers:extra.includes("--gerbers"),fourLayer:extra.includes("--four-layer"),mixedSides:extra.includes("--mixed-sides"),includeSilk:extra.includes("--silk"),partsReview:extra.includes("--parts-review")}),null,2));
+  if(!input||!output||new Set(extra).size!==extra.length||extra.some(v=>!["--local-evidence","--gerbers","--four-layer","--silk","--parts-review","--mixed-sides","--silk-preview"].includes(v)))
+    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--gerbers] [--four-layer] [--silk] [--parts-review] [--mixed-sides] [--silk-preview]");
+  console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.includes("--local-evidence"),includeGerbers:extra.includes("--gerbers"),fourLayer:extra.includes("--four-layer"),mixedSides:extra.includes("--mixed-sides"),includeSilk:extra.includes("--silk")||extra.includes("--silk-preview"),silkPreview:extra.includes("--silk-preview"),partsReview:extra.includes("--parts-review")}),null,2));
 }
