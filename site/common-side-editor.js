@@ -145,7 +145,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   const artwork=p=>Object.hasOwn(p??{},"silkscreen")||Object.hasOwn(p??{},"silkLabels");
   const fillStatus=s=>$("fill-status").textContent=s;
   const fillButtons=()=>{
-    $("fill-run").disabled=!!fillRequest||plotBusy||assemblyBusy||!current?.mixed||!current.document.project.zones?.length||!!current.report.preview.ratlines.length||hasLocalEvidence(current.document)||artwork(current.document.project);
+    $("fill-run").disabled=!!fillRequest||plotBusy||assemblyBusy||!current?.mixed||!current.document.project.zones?.length||!!current.report.preview.ratlines.length||hasLocalEvidence(current.document)||(artwork(current.document.project)&&!zonePlotReady(true));
     $("fill-clear").disabled=!fillRequest&&!fillRows.length;
     $("zone-plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady();
     $("zoned-silk-plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady(true);
@@ -407,7 +407,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     fillRequest=controller;fillButtons();
     const deadline=setTimeout(()=>{if(fillRequest===controller){clearFill("充填不可: 制限時間を超過しました");draw();}},240000);
     try{
-      if(!before?.mixed||!before.document.project.zones?.length||artwork(before.document.project)||before.report.preview.ratlines.length||!baseSnapshot||!globalThis.crypto?.subtle)
+      if(!before?.mixed||!before.document.project.zones?.length||(artwork(before.document.project)&&!before.document.project.silkscreen?.length)||before.report.preview.ratlines.length||!baseSnapshot||!globalThis.crypto?.subtle)
         throw Error("配線済み混在4層ゾーン設計とHTTPSまたはlocalhostが必要です");
       if(hasLocalEvidence(before.document))throw Error("登録済み固定資料のみ対応しています");
       if(!window.confirm("現在の設計と固定部品資料を同一オリジンの銅箔充填サービスへ送信します。表示専用・発注不可。続行しますか？")){fillStatus("送信を取り消しました");return;}
@@ -415,15 +415,17 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       if(bytes.length>limit)throw Error("送信JSONは2 MB以下にしてください");
       const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
       if(!valid())return;
-      const endpoint=new URL("/api/common-mixed-four-layer-zone-preview",location.origin),opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
+      const silkPreview=artwork(before.document.project);
+      const service=silkPreview?"pcbwb-common-mixed-four-layer-zoned-silk-preview":"pcbwb-common-mixed-four-layer-zone-preview";
+      const endpoint=new URL(silkPreview?"/api/common-mixed-four-layer-zoned-silk-preview":"/api/common-mixed-four-layer-zone-preview",location.origin),opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
       fillStatus("銅箔充填サービス確認中…");
       const info=await readServiceJson(await fetch(endpoint,opts),8192,valid);
       if(!valid())return;
-      if(info?.service!=="pcbwb-common-mixed-four-layer-zone-preview-v1"||info.orderReady!==false||info.copperLayers!==4||info.previewOnly!==true||info.localEvidenceOptIn!==false)throw Error("未対応の混在4層銅箔充填サービス");
+      if(info?.service!==service+"-v1"||info.orderReady!==false||info.copperLayers!==4||info.previewOnly!==true||info.localEvidenceOptIn!==false||(silkPreview&&info.silkQualified!==false))throw Error("未対応の混在4層銅箔充填サービス");
       fillStatus("KiCad銅箔充填・独立DRC中…");
       const data=await readServiceJson(await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:bytes}),PREVIEW_LIMIT,valid);
       if(!valid())return;
-      fillRows=inspectCommonZonePreview(data,before.document,hash,false,{fourLayer:true,mixedSides:true});
+      fillRows=inspectCommonZonePreview(data,before.document,hash,false,{fourLayer:true,mixedSides:true,silkPreview});
       fillSnapshot={design:before,catalog:baseSnapshot};draw();
       fillStatus(fillRows.length+" 件の充填形状（サービス検証済み・表示専用・発注不可）");
     }catch(e){if(valid()){fillRows=[];fillSnapshot=null;draw();fillStatus("充填不可: "+e.message);}}
