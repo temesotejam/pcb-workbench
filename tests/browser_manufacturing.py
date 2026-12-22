@@ -1083,6 +1083,19 @@ def run():
                         pads:[{pin:'1',x:0,y:-1.27,width:1,height:.8,shape:'rect',rotation:0},
                               {pin:'2',x:0,y:1.27,width:1,height:.8,shape:'rect',rotation:0}]};
                     }""",code)
+                    # Offline template: same identity and numbered pads, no inferred geometry.
+                    side("reference-choice").select_option(code)
+                    with page.expect_download() as template_dl:
+                        side("reference-template").click()
+                    template = json.loads(Path(template_dl.value.path()).read_text(encoding="utf8"))
+                    assert template["lcsc"] == code and template["manufacturerPart"] == reference["manufacturerPart"]
+                    assert template["source"] == "" and template["datum"] == ""
+                    assert [p["pin"] for p in template["pads"]] == ["1","2"]
+                    assert all(p["x"] is None and p["width"] is None and p["rotation"] is None for p in template["pads"])
+                    side("reference-file").set_input_files({"name":"incomplete.json","mimeType":"application/json",
+                                                          "buffer":json.dumps(template).encode("utf8")})
+                    side("reference-import").click()
+                    expect(side("status")).to_contain_text("独立資料追加拒否")
                     # Mock discovery only; existing manufacturing HTTP and KiCad remain real.
                     search_pattern = "https://jlcsearch.tscircuit.com/api/search**"
                     search_data = {"components":[
@@ -1104,6 +1117,10 @@ def run():
                     expect(side("live-results")).to_contain_text("現在配置不可")
                     expect(side("live-results")).to_contain_text("型番・パッケージ要確認")
                     expect(side("live-results").get_by_role("button",name="登録部品を選択")).to_have_count(0)
+                    matched_row = side("live-results").locator("tr").filter(has_text=code)
+                    with page.expect_download() as matched_template:
+                        matched_row.get_by_role("button",name="形状調査用JSONひな形").click()
+                    assert json.loads(Path(matched_template.value.path()).read_text(encoding="utf8")) == template
                     review_row = side("live-results").locator("tr").filter(has_text="C99")
                     with page.expect_download() as discovery_review:
                         review_row.get_by_role("button",name="確認依頼JSON").click()
@@ -1123,6 +1140,7 @@ def run():
                     with page.expect_download() as reserved:
                         side("save").click()
                     reserved_doc = json.loads(Path(reserved.value.path()).read_text(encoding="utf8"))
+                    expect(side("reference-choice").locator("option[value='"+code+"']")).to_have_count(0)
                     assert reserved_doc["evidence"] == mixed["evidence"]
                     assert reserved_doc["project"] == empty_doc["project"]
                     expect(side("live-results").locator("tr")).to_have_count(0)
