@@ -1298,6 +1298,27 @@ def run():
                     side("load").set_input_files({"name":"zoned-silk-logical-restored.json","mimeType":"application/json",
                         "buffer":json.dumps(silk_doc).encode("utf8")})
                     expect(side("fill-run")).to_be_enabled()
+                    # Board dimensions remain editable while both artwork and zones exist.
+                    side("board-width").fill("48")
+                    side("board-height").fill("36")
+                    side("board-settings").click()
+                    expect(side("board-width")).to_have_value("48")
+                    expect(side("zoned-silk-plots")).to_be_enabled()
+                    with page.expect_download() as resize_save:
+                        side("save").click()
+                    resized_doc = json.loads(Path(resize_save.value.path()).read_text(encoding="utf8"))
+                    assert resized_doc["project"]["board"] == {"width":48,"height":36,"copperLayerCount":4}
+                    assert {k:v for k,v in resized_doc["project"].items() if k!="board"} == {k:v for k,v in silk_doc["project"].items() if k!="board"}
+                    assert resized_doc["evidence"] == silk_doc["evidence"]
+                    side("board-width").fill("1")
+                    side("board-settings").click()
+                    expect(side("status")).to_contain_text("変更拒否")
+                    with page.expect_download() as invalid_resize:
+                        side("save").click()
+                    assert json.loads(Path(invalid_resize.value.path()).read_text(encoding="utf8")) == resized_doc
+                    side("load").set_input_files({"name":"zoned-silk-resize-restored.json","mimeType":"application/json",
+                        "buffer":json.dumps(silk_doc).encode("utf8")})
+                    expect(side("board-width")).to_have_value("44")
                     for silk_id in ("S1","S2"):
                         side("silk-id").select_option(silk_id)
                         side("silk-remove").click()
@@ -1339,7 +1360,7 @@ def run():
                     side("zone-xMax").fill("999")
                     side("zone-update").click()
                     expect(side("status")).to_contain_text("変更拒否")
-                    side("board-width").fill("46")
+                    side("board-width").fill("1")
                     side("board-settings").click()
                     expect(side("status")).to_contain_text("変更拒否")
                     with page.expect_download() as rejected_save:
