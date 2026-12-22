@@ -10,7 +10,7 @@ import {hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummar
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
-import {openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument} from "../site/round-tht-migration.js";
+import {createBlankMixedReviewDocument,openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument} from "../site/round-tht-migration.js";
 import {prepareCommonMixedReview} from "../scripts/detached-mixed-four-layer-review.mjs";
 import {openMixedZonedSilkEditorDocument,editMixedZonedSilkEditorDocument} from "../site/common-silk-review.js";
 import {commonFourLayerZoneInput,commonZoneSilkInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
@@ -442,8 +442,8 @@ try{
    // A fresh four-layer mixed working copy may pass through empty and
    // single-mount states; strict manufacturing admission must still refuse them.
    const draftOptions={allowIncompleteMixedDraft:true,includeCatalog:true,includeRouteIdentity:true};
-   const empty={...structuredClone(source),project:{schemaVersion:4,name:"Blank "+label,
-     board:{width:40,height:30,copperLayerCount:4},components:[],nets:[],routes:[]}};
+   const {document:empty}=createBlankMixedReviewDocument(base,"Blank "+label,40,30,source.evidence);
+   empty.project.schemaVersion=4;empty.project.board.copperLayerCount=4;
    const emptySnapshot=JSON.stringify(empty);
    const blank=openMixedZonedSilkEditorDocument(base,empty,draftOptions);
    assert.equal(blank.report.board,null);
