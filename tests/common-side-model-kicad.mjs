@@ -590,9 +590,9 @@ try{
    for(const k of ["components","routes","nets","zones","board"])assert.deepEqual(both.document.project[k],silkEdited.project[k]);
    assert.deepEqual(both.document.evidence,silkEdited.evidence);
    assert.throws(()=>resizeArtwork(both.document,{type:"remove-silk-line",id:bl.lineIds[0]}),/owning silk label/);
-   const tampered=structuredClone(both.document);
-   tampered.project.silkLabels[1].text="X";
-   assert.throws(()=>openMixedZonedSilkEditorDocument(base,tampered,silkOptions));
+   const tamperedLabelDocument=structuredClone(both.document);
+   tamperedLabelDocument.project.silkLabels[1].text="X";
+   assert.throws(()=>openMixedZonedSilkEditorDocument(base,tamperedLabelDocument,silkOptions));
    assert.throws(()=>resizeArtwork(both.document,{...backLabel,at:{x:999,y:0}}),/outside board/);
    const updatedLabel=resizeArtwork(both.document,{...backLabel,type:"update-silk-label",id:"L2",text:"GND"});
    assert.equal(updatedLabel.document.project.silkLabels[1].text,"GND");
