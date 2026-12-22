@@ -1125,8 +1125,10 @@ def run():
                     assert json.loads(Path(fill_save.value.path()).read_text(encoding="utf8")) == zoned
                     # Explicit zoned download uses a fresh independent fill, not the preview.
                     expect(side("zone-plots")).to_be_enabled()
+                    expect(side("auto-review")).to_be_enabled()
+                    expect(side("auto-review-status")).to_contain_text("部品表/配置補正は未対応")
                     with page.expect_download(timeout=390000) as zone_download:
-                        side("zone-plots").click()
+                        side("auto-review").click()
                     assert zone_download.value.suggested_filename == "PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip"
                     expect(side("plots-status")).to_contain_text("銅箔付き混在4層参考ZIP取得")
                     with zipfile.ZipFile(zone_download.value.path()) as archive:
@@ -1237,8 +1239,10 @@ def run():
                         assert len(archive.namelist()) == 19
                         assert json.loads(archive.read("design.json")) == silk_doc
                     expect(side("zoned-silk-parts")).to_be_enabled()
+                    expect(side("auto-review")).to_be_enabled()
+                    expect(side("auto-review-status")).to_contain_text("部品表/配置基準点付き")
                     with page.expect_download(timeout=390000) as silk_parts_download:
-                        side("zoned-silk-parts").click()
+                        side("auto-review").click()
                     assert silk_parts_download.value.suggested_filename == "PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-SILK-PARTS-DO-NOT-ORDER.zip"
                     expect(side("plots-status")).to_contain_text("銅箔・両面シルク・部品表付き混在4層参考ZIP取得")
                     with zipfile.ZipFile(silk_parts_download.value.path()) as archive:
@@ -1287,6 +1291,7 @@ def run():
                     expect(top_silk).to_have_count(1)
                     expect(bottom_silk).to_have_count(1)
                     expect(side("zoned-silk-correction")).to_be_disabled()
+                    expect(side("auto-review")).to_be_disabled()
                     with page.expect_download() as physical_save:
                         side("save").click()
                     physical_doc = json.loads(Path(physical_save.value.path()).read_text(encoding="utf8"))
