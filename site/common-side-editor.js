@@ -1,4 +1,5 @@
 // Independent working copy: no storage writes; explicit hosted review only.
+import {createBlankMixedReviewDocument} from "./round-tht-migration.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "./common-side-aware-review.js";
 
 import {openMixedZonedSilkEditorDocument,editMixedZonedSilkEditorDocument} from "./common-silk-review.js";
@@ -13,12 +14,14 @@ import {inspectCommonZonePreview,zoneContourPath,PREVIEW_LIMIT} from "./detached
 const layers=["top","inner1","inner2","bottom"];
 const colors={top:"#e6a36c",inner1:"#62d4ad",inner2:"#c1a1ff",bottom:"#75a7f5"};
 const limit=2000000;
-export function mountCommonSideEditor(parent,{catalog,options,source,download,confirmReplace,readServiceJson,hasLocalEvidence}){
+export function mountCommonSideEditor(parent,{catalog,options,source,download,confirmReplace,readServiceJson,hasLocalEvidence,sourceEvidence=()=>[]}){
   const panel=document.createElement("details");
   panel.id="common-side-panel";
   panel.innerHTML=`<summary>共通4層・両面配置と配線（参考）</summary>
   <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。混在モードは矩形銅箔ゾーンと両面シルク線分・文字に対応（固定資料のみ）。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
   <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・登録済み円形THT（表面基準）・固定資料SMDの追加/未接続部品削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・接合点・線分ラベル編集に対応。電気的な線分分割は対象ネットのPCB配線削除後のみ。未配線部品のPCBドラッグ移動（THT・表面/裏面SMD）に対応。混在4層の独立製造参考ZIPは認証付きホストサービス接続時のみ取得できます。混在4層のBOM/CPL補正入力と統合参考ZIPに対応（固定資料のみ）。混在モードは未充填ゾーンの追加・更新・削除に対応。ゾーン付き製造参考ZIPは専用ボタンから取得可能、発注不可。</p>
+  <button type="button" id="common-side-new">空の混在4層プロジェクトを新規作成</button>
+  <p>部品・ネット・配線・銅箔・シルクは空から開始。登録済み固定資料のみ引き継ぎます（作業コピーがあればその資料、なければ通常設計の資料）。THTとSMDを両方追加するまで配線・銅箔・製造出力は不可。</p>
   <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
   <p role="status" id="common-side-status">未読込</p>
@@ -229,7 +232,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   const renderSchematic=attachGraphicEditor($("schematic"),"schematic",change=>guard(()=>
     edit(change.type==="connect-pins"?{...change,waypoints:change.waypoints??[]}:change)),status);
   const editorOptions=()=>({...options(),allowZones:false,includeCatalog:true});
-  const mixedOptions=()=>({...editorOptions(),allowZones:true,includeRouteIdentity:true});
+  const mixedOptions=()=>({...editorOptions(),allowZones:true,includeRouteIdentity:true,allowIncompleteMixedDraft:true});
   const base=()=>{const b=catalog();if(!b)throw Error("カタログ未読込");return b};
   const requireCurrent=()=>{if(!current)throw Error("先に共通JSONを読込してください");return current};
   const fill=(id,rows,preferred="")=>{
@@ -363,12 +366,12 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     if(!plotBusy)plotStatus("製造参考ZIP未取得");
     status((next.mixed?"混在編集: ":"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可"+(next.document.project.zones?.length?"・未充填ゾーンあり（専用参考ZIPのみ）":""));
   }
-  function load(doc){
-    const mixed=$("mixed-load").checked;
+  function load(doc,mixed=$("mixed-load").checked){
     const next=mixed?mixedView(openMixedZonedSilkEditorDocument(base(),doc,mixedOptions())):
       openCommonSideAwareReviewDocument(base(),doc,editorOptions());
     if(current&&!confirmReplace()){status("置換を取消しました");return}
     accept(next,true);
+    $("mixed-load").checked=mixed;
   }
   function mixedView(next){
     return {...next,mixed:true,report:{...next.report,preview:{...next.report.preview,
@@ -503,6 +506,12 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("fill-clear").onclick=()=>{clearFill("充填表示を破棄しました");draw();};
   $("zone-id").onchange=selectZone;
   for(const kind of ["add","update","remove"])$("zone-"+kind).onclick=()=>zoneEdit(kind+"-zone");
+  $("new").onclick=()=>guard(()=>{
+    const frozen=(current?.document.evidence??sourceEvidence()).filter(e=>e.registeredDraft===true);
+    const {document:doc}=createBlankMixedReviewDocument(base(),"Untitled mixed four-layer",40,30,frozen);
+    doc.project.schemaVersion=4;doc.project.board.copperLayerCount=4;
+    load(doc,true);
+  });
   $("copy").onclick=()=>guard(()=>{const doc=source();if(!doc)throw Error("確定した共通4層設計が必要です");load(doc)});
   $("load").onchange=async()=>{
     cancelDrag();cancelSketch();const input=$("load"),file=input.files[0],token=++epoch;
