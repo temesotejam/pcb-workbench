@@ -655,6 +655,17 @@ try{
    assert.equal(readFileSync(silkZonePath,"utf8"),silkSnapshot);
    assert.equal(JSON.stringify(source),snapshot);
    const silkRequest=JSON.stringify({document:silkZone,localEvidence:false});
+   const hostedSilkPreview=JSON.parse(execFileSync("python3",["-c",`import sys
+from scripts.manufacturing_server import common_mixed_four_zoned_silk_preview
+sys.stdout.buffer.write(common_mixed_four_zoned_silk_preview(sys.stdin.buffer.read()))
+`],{input:silkRequest,encoding:"utf8",timeout:240000,maxBuffer:8*1024*1024}));
+   assert.equal(hostedSilkPreview.format,silkPreview.format);
+   assert.equal(hostedSilkPreview.requestSha256,createHash("sha256").update(silkRequest).digest("hex"));
+   assert.equal(hostedSilkPreview.localEvidence,false);
+   assert.equal(hostedSilkPreview.orderReady,false);
+   assert.equal(hostedSilkPreview.zones.length,1);
+   assert.equal(hostedSilkPreview.zones[0].layer,inner);
+   assert.equal(hostedSilkPreview.zones[0].contours.length,silkPreview.zones[0].contours.length);
    const servedSilk=execFileSync("python3",["-c",`import sys
 from scripts.manufacturing_server import common_mixed_four_zoned_silk_plots
 sys.stdout.buffer.write(common_mixed_four_zoned_silk_plots(sys.stdin.buffer.read()))
