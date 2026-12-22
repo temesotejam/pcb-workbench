@@ -2,7 +2,7 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {searchDesignParts} from "./project-model.js";
 import {createBlankMixedReviewDocument} from "./round-tht-migration.js";
-import {INDEPENDENT_PREVIEW_SOURCE,unusedIndependentReferenceChoices,unusedIndependentReferenceTemplate} from "./draft-workspace.js";
+import {INDEPENDENT_PREVIEW_SOURCE,unusedIndependentReferenceChoices,unusedIndependentReferenceTemplate,unusedRegisteredDraftIds} from "./draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "./common-side-aware-review.js";
 
 import {openMixedZonedSilkEditorDocument,editMixedZonedSilkEditorDocument} from "./common-silk-review.js";
@@ -42,6 +42,9 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <p>登録型番とピン番号だけを記入した未完成のひな形です。メーカー資料から出典・図面・座標基準と全ランド寸法・角度を確認して記入してください。未記入のままでは登録できません。</p>
   <label>参考形状JSON<input type="file" accept=".json,application/json" id="common-side-reference-file"></label>
   <button type="button" id="common-side-reference-import">未配置の参考形状をこの設計に登録</button>
+  <label>未使用の登録資料<select id="common-side-reference-unused"></select></label>
+  <button type="button" id="common-side-reference-remove">未使用資料を解除</button>
+  <p>配置済み部品の資料は解除できません。未使用資料のみをこの設計から解除し、通常カタログ・既存配線は変更しません。</p>
   <p>登録済みC番号の pcbwb-exact-footprint-reference JSON（単体または配列、128 KiB以下）。矩形直交SMDランドのみ。形状・出典・実装適合性は未認証、発注不可。通常設計のカタログや既存部品の形状は変更しません。</p>
   </fieldset>
   <details><summary>外部部品検索（非公式・参考）</summary>
@@ -424,6 +427,9 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     referenceChoices=next.mixed?unusedIndependentReferenceChoices(base(),next.document.project,next.document.evidence):[];
     fill("reference-choice",referenceChoices.map(t=>[t.lcsc,t.lcsc+" / "+t.manufacturerPart+" / "+t.package]),$("reference-choice").value);
     $("reference-template").disabled=!referenceChoices.length;
+    const unused=next.mixed?unusedRegisteredDraftIds(next.document.project,next.document.evidence):[];
+    fill("reference-unused",unused.map(id=>[id,id+" / "+next.document.evidence.find(e=>e.candidate.lcsc===id).candidate.manufacturerPart]),$("reference-unused").value);
+    $("reference-remove").disabled=!unused.length;
     resetPartSearch();
     refreshPartChoices();
     $("remove-part").disabled=!next.document.project.components.length;
@@ -598,6 +604,13 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     const {document:doc}=createBlankMixedReviewDocument(base(),"Untitled mixed four-layer",40,30,frozen);
     doc.project.schemaVersion=4;doc.project.board.copperLayerCount=4;
     load(doc,true);
+  });
+  $("reference-remove").onclick=()=>guard(()=>{
+    const before=requireCurrent(),id=$("reference-unused").value;
+    if(!before.mixed||!id||$("reference-remove").disabled)throw Error("未使用の登録資料を選択してください");
+    if(!window.confirm(id+" の未使用資料をこの設計から解除しますか？"))return;
+    edit({type:"remove-unused-independent-references",ids:[id]});
+    status("未使用資料 "+id+" を解除しました。");
   });
   $("reference-import").onclick=async()=>{
     const input=$("reference-file"),button=$("reference-import"),file=input.files[0];
