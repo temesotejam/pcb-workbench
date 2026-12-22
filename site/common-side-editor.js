@@ -92,7 +92,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-update">選択配線を更新</button>
   <button type="button" id="common-side-remove">選択配線を削除</button>
   <fieldset id="common-side-zone-group" disabled><legend>混在4層の銅箔ゾーン（未充填・最大16個）</legend>
-  <p>中心原点・表面基準の矩形範囲です。破線は銅箔ではありません。ゾーンまたはシルクが存在する間は、ゾーン・シルク以外の設計編集と通常の製造出力を拒否します。シルク付きの充填表示にも対応します。認証付き同一オリジンのKiCadサービスで充填・独立DRCを行い、表示専用の結果を取得できます（登録済み固定資料のみ）。静的Pages単体では利用できません。</p>
+  <p>中心原点・表面基準の矩形範囲です。破線は銅箔ではありません。ゾーン・シルクを保持したまま基板寸法・部品・回路図・配線を編集できます。収まらない縮小、銅箔の所属を壊す切断、通常の製造出力は拒否します。編集後は再充填・独立検証が必要です。シルク付きの充填表示にも対応します。認証付き同一オリジンのKiCadサービスで充填・独立DRCを行い、表示専用の結果を取得できます（登録済み固定資料のみ）。静的Pages単体では利用できません。</p>
   <label>対象ゾーン<select id="common-side-zone-id"></select></label>
   <label>ネット<select id="common-side-zone-net"></select></label>
   <label>層<select id="common-side-zone-layer"><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
