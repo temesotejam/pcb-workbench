@@ -1137,6 +1137,66 @@ def run():
                         assert json.loads(archive.read("design.json")) == zoned
                     expect(side("plots")).to_be_disabled()
                     expect(side("assembly-combined")).to_be_disabled()
+                    # Combined mixed artwork uses a separate authenticated route.
+                    for face, y in (("top", "10"), ("bottom", "-10")):
+                        side("silk-layer").select_option(face)
+                        for key, value in (("x1","-3"),("y1",y),("x2","3"),("y2",y),("width","0.2")):
+                            side("silk-"+key).fill(value)
+                        side("silk-add").click()
+                    expect(side("silk-status")).to_contain_text("2 / 500")
+                    expect(side("fill-run")).to_be_disabled()
+                    expect(side("zone-plots")).to_be_disabled()
+                    expect(side("zoned-silk-plots")).to_be_enabled()
+                    expect(side("board")).to_be_disabled()
+                    expect(side("assembly-combined")).to_be_disabled()
+                    expect(filled).to_have_count(0)
+                    top_silk = side("preview").locator("[data-side-silk='S1']")
+                    bottom_silk = side("preview").locator("[data-side-silk='S2']")
+                    side("view").select_option("top")
+                    expect(top_silk).to_have_count(1)
+                    expect(bottom_silk).to_have_count(0)
+                    side("view").select_option("bottom")
+                    expect(top_silk).to_have_count(0)
+                    expect(bottom_silk).to_have_count(1)
+                    side("view").select_option("all")
+                    side("silk-id").select_option("S1")
+                    side("silk-width").fill("0.25")
+                    side("silk-update").click()
+                    expect(top_silk).to_have_attribute("stroke-width","0.25")
+                    side("silk-width").fill("0.2")
+                    side("silk-update").click()
+                    with page.expect_download() as silk_save:
+                        side("save").click()
+                    silk_doc = json.loads(Path(silk_save.value.path()).read_text(encoding="utf8"))
+                    assert {k:v for k,v in silk_doc["project"].items() if k!="silkscreen"} == zoned["project"]
+                    assert silk_doc["evidence"] == zoned["evidence"]
+                    side("silk-x2").fill("999")
+                    side("silk-update").click()
+                    expect(side("status")).to_contain_text("変更拒否")
+                    side("load").set_input_files({"name":"zoned-silk.json","mimeType":"application/json",
+                        "buffer":json.dumps(silk_doc).encode("utf8")})
+                    expect(side("silk-id")).to_have_value("")
+                    expect(side("zoned-silk-plots")).to_be_enabled()
+                    with page.expect_download(timeout=390000) as silk_download:
+                        side("zoned-silk-plots").click()
+                    assert silk_download.value.suggested_filename == "PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-SILK-DO-NOT-ORDER.zip"
+                    expect(side("plots-status")).to_contain_text("銅箔・両面シルク付き混在4層参考ZIP取得")
+                    with zipfile.ZipFile(silk_download.value.path()) as archive:
+                        manifest = json.loads(archive.read("review-manifest.json"))
+                        assert manifest["format"] == "pcbwb-common-mixed-four-layer-zoned-silk-review"
+                        assert manifest["orderReady"] is False
+                        assert manifest["silkQualified"] is False
+                        assert len(archive.namelist()) == 19
+                        assert json.loads(archive.read("design.json")) == silk_doc
+                    for silk_id in ("S1","S2"):
+                        side("silk-id").select_option(silk_id)
+                        side("silk-remove").click()
+                    expect(side("silk-status")).to_contain_text("0 / 500")
+                    expect(side("zone-plots")).to_be_enabled()
+                    expect(side("zoned-silk-plots")).to_be_disabled()
+                    with page.expect_download() as silk_removed:
+                        side("save").click()
+                    assert json.loads(Path(silk_removed.value.path()).read_text(encoding="utf8")) == zoned
                     side("zone-clearance").fill("0.26")
                     side("zone-update").click()
                     expect(filled).to_have_count(0)
