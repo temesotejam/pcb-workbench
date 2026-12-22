@@ -693,6 +693,7 @@ try{
    assert.deepEqual(JSON.parse(Buffer.from(partsZoneEntries["design.json"]).toString()),silkZone);
    assert.equal(readFileSync(silkZonePath,"utf8"),silkSnapshot);
    assert.throws(()=>execFileSync("python3",["-m","scripts.common_zone_preview",partsZoneZip,"--four-layer","--mixed-sides","--silk-preview"],{stdio:["ignore","pipe","pipe"]}));
+   {
    // Explicit mixed-side correction scope; offsets below are synthetic tests only.
    const correctionArgs=["-m","scripts.common_artwork_assembly_candidate",partsZoneZip];
    const runCorrection=(args)=>JSON.parse(execFileSync("python3",[...correctionArgs,"--mixed-sides",...args],{encoding:"utf8",timeout:120000}));
@@ -737,6 +738,7 @@ try{
    writeFileSync(correctionPath,JSON.stringify(wrong));
    assert.throws(()=>execFileSync("python3",[...correctionArgs,"--mixed-sides","--corrections",correctionPath],{stdio:["ignore","pipe","pipe"]}));
    assert.equal(readFileSync(silkZonePath,"utf8"),silkSnapshot);
+   }
    const silkRequest=JSON.stringify({document:silkZone,localEvidence:false});
    const hostedSilkPreview=JSON.parse(execFileSync("python3",["-c",`import sys
 from scripts.manufacturing_server import common_mixed_four_zoned_silk_preview
