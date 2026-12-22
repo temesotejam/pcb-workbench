@@ -1,4 +1,9 @@
 import unittest
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 from scripts.silkscreen_audit import audit_silkscreen
 
 BOARD = '''(kicad_pcb (version 20240108) (generator pcbwb_reference_review)
@@ -98,6 +103,31 @@ class SilkscreenAuditTests(unittest.TestCase):
         # Hidden metadata must not permit any actual plot addition/removal.
         with self.assertRaises(ValueError):
             audit_silkscreen(front, TOP.replace("D01*", "D02*"), side="Top")
+
+    def test_cli_mixed_hidden_metadata_scope(self):
+        front = next(l for l in BOARD.splitlines() if l.startswith("(fp_text "))
+        back = front.replace("F.SilkS", "B.SilkS").replace(
+            "(thickness 0.15)))", "(thickness 0.15)) (justify mirror))")
+        mixed = BOARD.replace(front, front + "\n" + back)
+        with TemporaryDirectory() as tmp:
+            board = Path(tmp) / "bare.kicad_pcb"
+            plot = Path(tmp) / "legend.gbr"
+            board.write_text(mixed, encoding="utf8")
+            plot.write_text(TOP, encoding="ascii")
+            args = [sys.executable, "-m", "scripts.silkscreen_audit",
+                    str(board), str(plot), "--side", "Top"]
+            def run(*flags):
+                return subprocess.run(args + list(flags), capture_output=True, text=True)
+            self.assertNotEqual(run().returncode, 0)
+            ok = run("--detached-outer")
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertEqual(json.loads(ok.stdout), {
+                "side": "Top", "strokes": 1, "silkQualified": False, "orderReady": False})
+            board.write_text(mixed.replace(back, back.replace(" hide ", " ")), encoding="utf8")
+            self.assertNotEqual(run("--detached-outer").returncode, 0)
+            board.write_text(mixed, encoding="utf8")
+            plot.write_text(TOP.replace("D01*", "D02*"), encoding="ascii")
+            self.assertNotEqual(run("--detached-outer").returncode, 0)
 
     def test_wrong_side(self):
         with self.assertRaises(ValueError):
