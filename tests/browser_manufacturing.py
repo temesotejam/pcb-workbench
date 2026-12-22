@@ -1144,7 +1144,7 @@ def run():
                             side("silk-"+key).fill(value)
                         side("silk-add").click()
                     expect(side("silk-status")).to_contain_text("2 / 500")
-                    expect(side("fill-run")).to_be_disabled()
+                    expect(side("fill-run")).to_be_enabled()
                     expect(side("zone-plots")).to_be_disabled()
                     expect(side("zoned-silk-plots")).to_be_enabled()
                     expect(side("board")).to_be_disabled()
@@ -1176,6 +1176,24 @@ def run():
                     side("load").set_input_files({"name":"zoned-silk.json","mimeType":"application/json",
                         "buffer":json.dumps(silk_doc).encode("utf8")})
                     expect(side("silk-id")).to_have_value("")
+                    expect(side("fill-run")).to_be_enabled()
+                    silk_endpoint = origin + "/api/common-mixed-four-layer-zoned-silk-preview"
+                    with page.expect_response(lambda response: response.url == silk_endpoint and
+                                              response.request.method == "POST", timeout=245000) as silk_fill_event:
+                        side("fill-run").click()
+                    silk_fill_response = silk_fill_event.value
+                    assert silk_fill_response.ok
+                    assert json.loads(silk_fill_response.request.post_data_buffer) == {"document":silk_doc,"localEvidence":False}
+                    assert silk_fill_response.json()["format"] == "pcbwb-common-mixed-four-layer-zoned-silk-preview"
+                    expect(side("fill-status")).to_contain_text("1 件の充填形状", timeout=245000)
+                    expect(filled).to_have_count(1)
+                    expect(top_silk).to_have_count(1)
+                    expect(bottom_silk).to_have_count(1)
+                    side("view").select_option(inner)
+                    expect(filled).to_have_count(1)
+                    expect(top_silk).to_have_count(0)
+                    expect(bottom_silk).to_have_count(0)
+                    side("view").select_option("all")
                     expect(side("zoned-silk-plots")).to_be_enabled()
                     with page.expect_download(timeout=390000) as silk_download:
                         side("zoned-silk-plots").click()
@@ -1191,6 +1209,7 @@ def run():
                     for silk_id in ("S1","S2"):
                         side("silk-id").select_option(silk_id)
                         side("silk-remove").click()
+                        expect(filled).to_have_count(0)
                     expect(side("silk-status")).to_contain_text("0 / 500")
                     expect(side("zone-plots")).to_be_enabled()
                     expect(side("zoned-silk-plots")).to_be_disabled()
