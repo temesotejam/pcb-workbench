@@ -12,6 +12,7 @@ import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} fro
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
 import {openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument} from "../site/round-tht-migration.js";
 import {prepareCommonMixedReview} from "../scripts/detached-mixed-four-layer-review.mjs";
+import {openMixedZonedSilkEditorDocument,editMixedZonedSilkEditorDocument} from "../site/common-silk-review.js";
 import {commonFourLayerZoneInput,commonZoneSilkInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
 import {appendRouteWaypoint,routeDraftCopper} from "../site/route-geometry.js";
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
@@ -555,6 +556,29 @@ try{
      {id:"S1",layer:"top",from:{x:-3,y:10},to:{x:3,y:10},width:.2},
      {id:"S2",layer:"bottom",from:{x:-3,y:-10},to:{x:3,y:-10},width:.2}
    ];
+   const silkOptions={allowZones:true,includeCatalog:true,includeRouteIdentity:true};
+   let silkEdited=zoned.document;
+   for(const {id,...line} of silkZone.project.silkscreen)
+     silkEdited=editMixedZonedSilkEditorDocument(base,silkEdited,{type:"add-silk-line",...line},silkOptions).document;
+   assert.deepEqual(silkEdited,silkZone);
+   const openedSilk=openMixedZonedSilkEditorDocument(base,silkEdited,silkOptions);
+   assert.equal(openedSilk.report.board,null);
+   assert.deepEqual(openedSilk.report.silkStrokes,{top:1,bottom:1});
+   assert.deepEqual(openedSilk.document.evidence,source.evidence);
+   assert.deepEqual(openedSilk.document.project.routes,source.project.routes);
+   const beforeSilk=JSON.stringify(silkEdited);
+   const changedSilk=editMixedZonedSilkEditorDocument(base,silkEdited,{type:"update-silk-line",...silkZone.project.silkscreen[0],width:.25},silkOptions);
+   assert.equal(changedSilk.document.project.silkscreen[0].width,.25);
+   assert.throws(()=>editMixedZonedSilkEditorDocument(base,silkEdited,{type:"update-silk-line",...silkZone.project.silkscreen[0],layer:"inner1"},silkOptions));
+   assert.throws(()=>editMixedZonedSilkEditorDocument(base,silkEdited,{type:"board-settings",name:"Bad",width:40,height:30},silkOptions));
+   assert.equal(JSON.stringify(silkEdited),beforeSilk);
+   const zoneChanged=editMixedZonedSilkEditorDocument(base,silkEdited,{...zoneEdit,type:"update-zone",id:"Z1",clearance:.25},silkOptions);
+   assert.deepEqual(zoneChanged.document.project.silkscreen,silkZone.project.silkscreen);
+   const noZone=editMixedZonedSilkEditorDocument(base,silkEdited,{type:"remove-zone",id:"Z1"},silkOptions);
+   assert.equal(noZone.report.board,null);
+   for(const id of ["S1","S2"])
+     silkEdited=editMixedZonedSilkEditorDocument(base,silkEdited,{type:"remove-silk-line",id},silkOptions).document;
+   assert.deepEqual(silkEdited,zoned.document);
    const silkSnapshot=JSON.stringify(silkZone);
    const combinedInput=commonZoneSilkInput(base,silkZone,fillOptions);
    assert.deepEqual(combinedInput.document,silkZone);

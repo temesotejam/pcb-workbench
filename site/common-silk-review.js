@@ -1,6 +1,6 @@
 // Explicit common two/four-layer artwork review. Ordinary common exporters
 // still reject nonempty artwork; they must not silently drop legend geometry.
-import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument,openCommonMixedSideFourLayerReviewDocument} from "./round-tht-migration.js";
+import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument,openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument} from "./round-tht-migration.js";
 import {resolveWorkspace,workspaceDocument} from "./draft-workspace.js";
 import {validateProject,applyEdit} from "./project-model.js";
 import {appendReferenceSilkscreen} from "./reference-review-board.js";
@@ -158,4 +158,50 @@ export function batchCommonZonedSilkEditorDocument(base,source,edits,options={})
     catch(e){throw Error("Artwork batch edit "+(i+1)+" rejected: "+e.message);}
   }
   return next;
+}
+
+// Mixed mounting faces: keep the exact physical projection for routing and
+// the independently admitted artwork projection for legend geometry. Neither
+// a zoned nor an artwork-bearing copy exposes a nominal board to old exporters.
+const mixedArtworkPresent=p=>fields.some(k=>Object.hasOwn(p??{},k));
+export function openMixedZonedSilkEditorDocument(base,source,options={}){
+  const p=source?.project;
+  if(!mixedArtworkPresent(p))
+    return openCommonMixedSideFourLayerReviewDocument(base,source,{...options,allowZones:true});
+  if(p.silkLabels!==undefined&&(!Array.isArray(p.silkLabels)||p.silkLabels.length))
+    throw Error("Mixed editor currently supports independent silk lines only");
+  const zoneOnly=structuredClone(source),silkOnly=structuredClone(source);
+  for(const k of fields)delete zoneOnly.project[k];
+  delete silkOnly.project.zones;
+  const strict={...options,localImporter:null,allowZones:true,includeCatalog:true};
+  const zone=openCommonMixedSideFourLayerReviewDocument(base,zoneOnly,strict);
+  const silk=openCommonSilkReviewDocument(base,silkOnly,{mixedSides:true,includeRouteIdentity:options.includeRouteIdentity===true});
+  const document=structuredClone(zone.document);
+  for(const k of fields)if(Object.hasOwn(silk.document.project,k))document.project[k]=silk.document.project[k];
+  if(new TextEncoder().encode(JSON.stringify(document)).length>2000000)
+    throw Error("Combined editor document exceeds 2 MB");
+  return {...zone,document,report:{...zone.report,board:null,silkStrokes:silk.report.silkStrokes}};
+}
+
+export function editMixedZonedSilkEditorDocument(base,source,edit,options={}){
+  const {document}=openMixedZonedSilkEditorDocument(base,source,options);
+  const has=mixedArtworkPresent(document.project);
+  const silkEdit=["add-silk-line","update-silk-line","remove-silk-line"].includes(edit?.type);
+  if(!has&&!silkEdit)
+    return editCommonMixedSideFourLayerReviewDocument(base,document,edit,{...options,allowZones:true});
+  if(silkEdit){
+    const silkOnly=structuredClone(document);delete silkOnly.project.zones;
+    const next=editCommonSilkReviewDocument(base,silkOnly,edit,{mixedSides:true});
+    for(const k of fields){
+      delete document.project[k];
+      if(next.document.project[k]?.length)document.project[k]=next.document.project[k];
+    }
+  }else if(["add-zone","update-zone","remove-zone"].includes(edit?.type)){
+    const bare=structuredClone(document);
+    for(const k of fields)delete bare.project[k];
+    const next=editCommonMixedSideFourLayerReviewDocument(base,bare,edit,{...options,localImporter:null,allowZones:true});
+    delete document.project.zones;
+    if(next.document.project.zones?.length)document.project.zones=next.document.project.zones;
+  }else throw Error("Remove mixed artwork before other edits");
+  return openMixedZonedSilkEditorDocument(base,document,options);
 }
