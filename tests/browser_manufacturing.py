@@ -1206,6 +1206,27 @@ def run():
                         assert manifest["silkQualified"] is False
                         assert len(archive.namelist()) == 19
                         assert json.loads(archive.read("design.json")) == silk_doc
+                    expect(side("zoned-silk-parts")).to_be_enabled()
+                    with page.expect_download(timeout=390000) as silk_parts_download:
+                        side("zoned-silk-parts").click()
+                    assert silk_parts_download.value.suggested_filename == "PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-SILK-PARTS-DO-NOT-ORDER.zip"
+                    expect(side("plots-status")).to_contain_text("銅箔・両面シルク・部品表付き混在4層参考ZIP取得")
+                    with zipfile.ZipFile(silk_parts_download.value.path()) as archive:
+                        from hashlib import sha256
+                        manifest = json.loads(archive.read("review-manifest.json"))
+                        assert manifest["format"] == "pcbwb-common-mixed-four-layer-zoned-silk-parts-review"
+                        assert manifest["orderReady"] is False
+                        assert len(archive.namelist()) == 22
+                        assert len(manifest["files"]) == 21
+                        assert json.loads(archive.read("design.json")) == silk_doc
+                        for name, info in manifest["files"].items():
+                            raw = archive.read(name)
+                            assert len(raw) == info["bytes"]
+                            assert sha256(raw).hexdigest() == info["sha256"]
+                        audit = json.loads(archive.read("REVIEW_ONLY-anchor-audit.json"))
+                        assert {p["side"] for p in audit["placements"]} == {"Top", "Bottom"}
+                        assert audit["reviewPartsCount"] == len(silk_doc["project"]["components"])
+                        assert all(audit[k] is False for k in ("centroidVerified", "rotationVerified", "assemblyVerified", "orderReady"))
                     for silk_id in ("S1","S2"):
                         side("silk-id").select_option(silk_id)
                         side("silk-remove").click()
@@ -1213,6 +1234,7 @@ def run():
                     expect(side("silk-status")).to_contain_text("0 / 500")
                     expect(side("zone-plots")).to_be_enabled()
                     expect(side("zoned-silk-plots")).to_be_disabled()
+                    expect(side("zoned-silk-parts")).to_be_disabled()
                     with page.expect_download() as silk_removed:
                         side("save").click()
                     assert json.loads(Path(silk_removed.value.path()).read_text(encoding="utf8")) == zoned

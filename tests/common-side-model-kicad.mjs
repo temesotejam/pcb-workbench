@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -759,6 +759,37 @@ sys.stdout.buffer.write(common_mixed_four_zoned_silk_parts_review(sys.stdin.buff
    assert.equal(servedAnchor.boardSha256,servedPartsManifest.files["reference.kicad_pcb"].sha256);
    for(const flag of ["centroidVerified","rotationVerified","assemblyVerified","orderReady"])assert.equal(servedAnchor[flag],false);
    assert.equal(servedPartsManifest.orderReady,false);
+   {
+   const requestBytes=new TextEncoder().encode(silkRequest);
+   const browserParts=await hostedCommonMixedFourZonedSilkPartsSummary(servedParts,requestBytes);
+   assert.equal(browserParts.partCount,silkZone.project.components.length);
+   await assert.rejects(()=>hostedCommonMixedFourZonedSilkPlotSummary(servedParts,requestBytes));
+   await assert.rejects(()=>hostedCommonZonedSilkPlotSummary(servedParts,requestBytes,{fourLayer:true}));
+   const wrongRequest=new TextEncoder().encode(JSON.stringify({document:silkZone,localEvidence:true}));
+   await assert.rejects(()=>hostedCommonMixedFourZonedSilkPartsSummary(servedParts,wrongRequest));
+   const tamperParts=async (change)=>{
+     const entries=unzipSync(servedParts),m=structuredClone(servedPartsManifest),a=structuredClone(servedAnchor);
+     change(m,a,entries);
+     const bytes=new TextEncoder().encode(JSON.stringify(a));
+     entries["REVIEW_ONLY-anchor-audit.json"]=bytes;
+     m.files["REVIEW_ONLY-anchor-audit.json"]={bytes:bytes.length,sha256:createHash("sha256").update(bytes).digest("hex")};
+     entries["review-manifest.json"]=new TextEncoder().encode(JSON.stringify(m));
+     await assert.rejects(()=>hostedCommonMixedFourZonedSilkPartsSummary(zipSync(entries),requestBytes));
+   };
+   await tamperParts(m=>{m.assemblyReview.boardSha256="0".repeat(64)});
+   await tamperParts(m=>{m.assemblyReview.sourceAuthenticityVerified=true});
+   await tamperParts((m,a)=>{a.placements[0].side=a.placements[0].side==="Top"?"Bottom":"Top"});
+   await tamperParts((m,a)=>{a.placements[0].kiCadXmm+=1});
+   await tamperParts((m,a)=>{a.centroidVerified=true});
+   await tamperParts((m,a,entries)=>{
+     const name="REVIEW_ONLY-placement.csv",text=new TextDecoder().decode(entries[name]);
+     const altered=text.replace(/,"(?:Top|Bottom)"\r\n/,match=>match.includes("Top")?',"Bottom"\r\n':',"Top"\r\n');
+     assert.notEqual(altered,text);
+     entries[name]=new TextEncoder().encode(altered);
+     const hash=createHash("sha256").update(entries[name]).digest("hex");
+     m.files[name]={bytes:entries[name].length,sha256:hash};a.placementSha256=hash;
+   });
+   }
    assert.equal(JSON.stringify(silkZone),silkSnapshot);
 
    const hostedSilkPreview=JSON.parse(execFileSync("python3",["-c",`import sys

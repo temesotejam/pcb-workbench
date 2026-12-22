@@ -1,3 +1,9 @@
+### Browser mixed four-layer zoned silk parts review (2026-12-22 JST)
+
+- PR #481 final head 94c2d4e passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51036686696), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51036686725), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51036686763); squash merged 49452a5.
+- Candidate: dedicated browser download button for authenticated mixed four-layer zoned silk parts review. Explicit 22-entry/21-digest scope reuses existing bounded ZIP reader, revision cancellation and shared mixed-side datum CSV/anchor validator. Both review tables, side, coordinates, angle and board/revision binding checked; no supplier centroid/rotation inference, correction session or order-ready status. Previous archive modes remain separate.
+- Added real RR/RC KiCad archive regressions (including rehashed CSV/anchor tampering and legacy scope rejection), and actual Chromium hosted download/reload controls. Full JS verifier/editor and test script parsed in isolated V8 after adapting imports; local git DNS failed and Bun/KiCad CLI absent. Full tests require final-head CI. Next: verify CI, then explicit exact-revision correction delivery and broader safe editing scopes. JLCPCB official CPL requires centroid coordinates, side and angle: https://jlcpcb.com/help/article/pick-place-file-for-pcb-assembly (2026-09-09). No dependencies, user-design edits or orders.
+
 ### Hosted mixed four-layer zoned silk parts review (2026-12-22 JST)
 
 - PR #480 final head c72cca2 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51024642931), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51024643102), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51024642918); squash merged 9084f89.
