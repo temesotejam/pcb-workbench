@@ -17,7 +17,7 @@ export function mixedReviewWaypoint(p,allowVias=false,fourLayer=false){
   return allowVias===true&&exact(p,"via,x,y")&&exact(p.via,fourLayer?"diameter,drill,toLayer":"diameter,drill")&&
     (!fourLayer||["top","inner1","inner2","bottom"].includes(p.via.toLayer))&&mm(p.via.diameter)&&mm(p.via.drill);
 }
-export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false,includeSingleMountBoard=false,allowFourLayer=false,includeRouteIdentity=false,allowMixedSides=false}={}){
+export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false,includeSingleMountBoard=false,allowFourLayer=false,includeRouteIdentity=false,allowMixedSides=false,allowIncompleteMixedDraft=false}={}){
   const four=allowFourLayer===true&&doc?.version===2;
   const sideAware=allowMixedSides===true;
   if(sideAware&&!four)fail("explicit four-layer mixed side-aware review required");
@@ -49,7 +49,9 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
     // Internal per-instance key, not an LCSC catalog identity.
     return {ref:c.ref,lcsc:c.ref,pcb:{...c.pcb}};
   });
-  if(!thtIds.size&&(editingOnly!==true||sideAware))fail("at least one explicit plated component required");
+  const incompleteDraft=sideAware&&editingOnly===true&&allowIncompleteMixedDraft===true&&(!thtIds.size||thtIds.size===components.length);
+  if(incompleteDraft&&doc.routes.length)fail("add both mounting types before routing a mixed draft");
+  if(!thtIds.size&&(editingOnly!==true||(sideAware&&!incompleteDraft)))fail("at least one explicit plated component required");
   const owners=new Map(),netNames=new Set();
   const nets=doc.nets.map(n=>{
     if(!exact(n,"name,pins")||!name(n.name)||netNames.has(n.name)||
@@ -85,7 +87,7 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
   });
   // The default editing projection still has no SMD-only exportable board.
   // Explicit opt-in is for independent common drill review, not fabrication admission.
-  const board=thtIds.size?serializeDetachedRoundThtBoard(project,parts,{paths},thtIds,{fourLayer:four,sideAware}):
+  const board=incompleteDraft?null:thtIds.size?serializeDetachedRoundThtBoard(project,parts,{paths},thtIds,{fourLayer:four,sideAware}):
     includeSingleMountBoard===true&&components.length?serializeReferenceBoard(project,parts,{paths},undefined,four?4:2):null;
   const expectedVias=paths.flatMap(p=>p.vias.map(v=>({...v,net:p.net})));
   return {format:"pcbwb-detached-round-tht-review",version:1,scope:four?"four-layer-detached-review-only":"two-layer-detached-review-only",
