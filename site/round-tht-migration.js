@@ -146,7 +146,7 @@ export function buildOrdinaryRoundThtReview(project,catalog,footprints,evidence=
 
 // Schema 3 preserves ordinary schematic, placement and mixed planar routes
 // in one document. Legacy workspace and native validators reject this schema.
-function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false,includeSingleMountBoard=false,allowLocal=false,fourLayer=false,includeRouteIdentity=false,mixedSides=false){
+function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false,includeSingleMountBoard=false,allowLocal=false,fourLayer=false,includeRouteIdentity=false,mixedSides=false,allowIncompleteMixedDraft=false){
   if(project?.schemaVersion!==(fourLayer?4:3)||!Array.isArray(project.routes))
     fail("explicit schema 3 mixed review project required");
   const logical={...project,schemaVersion:1,routes:[]};
@@ -174,7 +174,7 @@ function persistentMixedProjection(project,catalog,footprints,evidence,editingOn
     pairs.add(pair);
   }
   doc.routes=copy(project.routes);
-  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true,editingOnly,includeSingleMountBoard,allowFourLayer:fourLayer,includeRouteIdentity,allowMixedSides:mixedSides});
+  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true,editingOnly,includeSingleMountBoard,allowFourLayer:fourLayer,includeRouteIdentity,allowMixedSides:mixedSides,allowIncompleteMixedDraft});
   return {doc,report};
 }
 
@@ -489,7 +489,7 @@ export function openCommonFourLayerReviewDocument(base,document,options={}){
 export function openCommonMixedSideFourLayerReviewDocument(base,document,options={}){
   return openCommonFourLayerInternal(base,document,options,true);
 }
-function openCommonFourLayerInternal(base,document,{localImporter=null,includeRouteIdentity=false,includeCatalog=false,allowZones=false}={},mixedSides){
+function openCommonFourLayerInternal(base,document,{localImporter=null,includeRouteIdentity=false,includeCatalog=false,allowZones=false,allowIncompleteMixedDraft=false}={},mixedSides){
   if(!exact(document,"evidence,format,project,version")||
      document.format!=="pcbwb-persistent-mixed-review"||document.version!==1||
      document.project?.schemaVersion!==4||
@@ -523,9 +523,13 @@ function openCommonFourLayerInternal(base,document,{localImporter=null,includeRo
     validateProject({...logical,schemaVersion:2,board:p.board,zones:p.zones},active.catalog,true);
   }
   const footprints=workspaceEditingFootprints(null,active.evidence);
-  const {report}=persistentMixedProjection(p,active.catalog,footprints,active.evidence,true,true,allowLocal,true,includeRouteIdentity,mixedSides);
-  if(mixedSides&&(!report.expectedDrills.length||!report.preview.pads.some(pad=>pad.drill===undefined)))
-    fail("explicit mixed THT and SMD components required");
+  const {report}=persistentMixedProjection(p,active.catalog,footprints,active.evidence,true,true,allowLocal,true,includeRouteIdentity,mixedSides,allowIncompleteMixedDraft===true);
+  if(mixedSides&&(!report.expectedDrills.length||!report.preview.pads.some(pad=>pad.drill===undefined))){
+    if(allowIncompleteMixedDraft!==true||p.routes.length||p.zones?.length)
+      fail("explicit mixed THT and SMD components required");
+    // Editor-only intermediate state: no nominal board or manufacturing admission.
+    report.board=null;
+  }
   // No caller can mistake the stripped board for a filled zoned output.
   if(p.zones?.length)report.board=null;
   return {document:candidate,report,...(mixedSides&&includeCatalog===true?{catalog:active.catalog}:{})};
@@ -553,6 +557,16 @@ export function upgradeCommonFourLayerReviewDocument(base,source,{localImporter=
 export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,options={}){
   const {document,catalog}=openCommonMixedSideFourLayerReviewDocument(base,source,{...options,includeCatalog:true});
   const p=document.project;
+  // Reserving unused evidence cannot change existing physical geometry.
+  if(edit?.type==="add-independent-references"){
+    if(!exact(edit,"references,type"))fail("explicit independent reference batch required");
+    const next=enableUnusedIndependentRegisteredDraftBatch(base,p,document.evidence,edit.references);
+    if(next.slice(document.evidence.length).some(e=>!e.preview?.previewPads?.length||
+       e.preview.previewPads.some(p=>p.shape!=="rect"||p.rotation%90!==0||p.drill!==undefined)))
+      fail("mixed side editor requires rectangular orthogonal SMD reference pads");
+    document.evidence=next;
+    return openCommonMixedSideFourLayerReviewDocument(base,document,options);
+  }
   // Explicit zoned copy only; ordinary editors and exporters keep rejecting it.
   // Reuse the existing four-layer rectangle editor on a route-free top-datum
   // projection. No zone outline is ever treated as actual copper.

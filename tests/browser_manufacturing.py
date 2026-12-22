@@ -1053,7 +1053,85 @@ def run():
                     side("mixed-load").check()
                     side("load").set_input_files({"name":"mixed.json","mimeType":"application/json",
                                                   "buffer":json.dumps(mixed).encode("utf8")})
+                    # Start a truly blank working copy, carrying only validated
+                    # synthetic part references. Build the board through browser
+                    # component/net/route controls before the real KiCad flow.
                     expect(side("status")).to_contain_text("混在編集")
+                    side("new").click()
+                    expect(side("status")).to_contain_text("THTとSMDを追加")
+                    expect(side("auto-review")).to_be_disabled()
+                    expect(side("board")).to_be_disabled()
+                    expect(side("zone-net")).to_be_disabled()
+                    with page.expect_download() as blank_saved:
+                        side("save").click()
+                    blank_doc = json.loads(Path(blank_saved.value.path()).read_text(encoding="utf8"))
+                    assert blank_doc["evidence"] == mixed["evidence"]
+                    assert all(not blank_doc["project"][key] for key in ("components","nets","routes"))
+                    assert not any(key in blank_doc["project"] for key in ("zones","silkscreen","silkLabels"))
+                    # Begin with an empty reference library and import a
+                    # synthetic exact document through the new file control.
+                    empty_doc = {**blank_doc, "evidence":[]}
+                    side("load").set_input_files({"name":"empty.json","mimeType":"application/json",
+                                                  "buffer":json.dumps(empty_doc).encode("utf8")})
+                    expect(side("status")).to_contain_text("THTとSMDを追加")
+                    expect(side("new-part").locator("option").filter(has_text=code)).to_have_count(0)
+                    reference = page.evaluate("""async code=>{
+                      const part=(await (await fetch('catalog.json')).json()).parts.find(p=>p.lcsc===code);
+                      return {format:'pcbwb-exact-footprint-reference',version:1,units:'mm',lcsc:code,
+                        manufacturerPart:part.manufacturerPart,package:part.package,
+                        source:'https://example.invalid/smd',drawing:'Synthetic fixture',datum:'Top view',
+                        pads:[{pin:'1',x:0,y:-1.27,width:1,height:.8,shape:'rect',rotation:0},
+                              {pin:'2',x:0,y:1.27,width:1,height:.8,shape:'rect',rotation:0}]};
+                    }""",code)
+                    for expected in ("独立参考形状 1 件","独立資料追加拒否"):
+                        side("reference-file").set_input_files({"name":"reference.json","mimeType":"application/json",
+                                                              "buffer":json.dumps(reference).encode("utf8")})
+                        side("reference-import").click()
+                        expect(side("status")).to_contain_text(expected)
+                    expect(side("auto-review")).to_be_disabled()
+                    expect(side("zone-net")).to_be_disabled()
+                    with page.expect_download() as reserved:
+                        side("save").click()
+                    reserved_doc = json.loads(Path(reserved.value.path()).read_text(encoding="utf8"))
+                    assert reserved_doc["evidence"] == mixed["evidence"]
+                    assert reserved_doc["project"] == empty_doc["project"]
+                    choices = [("C158012","-7","top"),(code,"7","bottom")]
+                    if rotation == 180:
+                        choices.reverse()
+                    for index, (lcsc, x, face) in enumerate(choices):
+                        side("new-part").select_option(lcsc)
+                        side("new-x").fill(x)
+                        side("new-y").fill("0")
+                        side("new-face").select_option(face)
+                        side("add-part").click()
+                        if index == 0:
+                            expect(side("status")).to_contain_text("THTとSMDを追加")
+                            expect(side("auto-review")).to_be_disabled()
+                            expect(side("board")).to_be_disabled()
+                            expect(side("sketch")).to_be_disabled()
+                    expect(side("zone-net")).to_be_enabled()
+                    side("ref").select_option(ref)
+                    side("angle").select_option(str(rotation))
+                    side("face").select_option("bottom")
+                    side("place").click()
+                    def pin_value(ref, pin):
+                        return json.dumps({"ref":ref,"pin":pin},separators=(",",":"))
+                    side("net-from").select_option(pin_value("J1","1"))
+                    side("net-to").select_option(pin_value(ref,"1"))
+                    side("net-connect").click()
+                    expect(side("status")).to_contain_text("1 未配線リンク")
+                    expect(side("auto-review")).to_be_disabled()
+                    side("net-new-name").fill("SIGNAL")
+                    side("net-rename").click()
+                    side("from").select_option(pin_value("J1","1"))
+                    side("to").select_option(pin_value(ref,"1"))
+                    side("start-layer").select_option(inner)
+                    side("width").fill("0.25")
+                    side("waypoints").fill(json.dumps(mixed["project"]["routes"][0]["waypoints"]))
+                    side("add").click()
+                    expect(side("status")).to_contain_text("0 未配線リンク")
+                    expect(side("auto-review")).to_be_enabled()
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
                     side("board-width").fill("44")
                     side("board-height").fill("34")
                     side("board-settings").click()
@@ -1068,7 +1146,7 @@ def run():
                     assert committed["evidence"] == mixed["evidence"]
                     # Unfilled outlines are editable only in the mixed working
                     # copy. No nominal board/hosted manufacturing can escape.
-                    expect(side("zone-group")).to_be_enabled()
+                    expect(side("zone-net")).to_be_enabled()
                     side("zone-net").select_option("SIGNAL")
                     side("zone-layer").select_option(inner)
                     for axis, value in (("xMin","-4"),("yMin","-4"),("xMax","4"),("yMax","4")):
