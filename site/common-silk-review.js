@@ -196,7 +196,8 @@ export function editMixedZonedSilkEditorDocument(base,source,edit,options={}){
       delete document.project[k];
       if(next.document.project[k]?.length)document.project[k]=next.document.project[k];
     }
-  }else if(["add-zone","update-zone","remove-zone","place","add-route","update-route","remove-route"].includes(edit?.type)){
+  }else if(["add-zone","update-zone","remove-zone","place","add-route","update-route","remove-route",
+    "add-component","remove-component","connect-pins","disconnect-schematic-pin","rename-net","merge-net","remove-net"].includes(edit?.type)){
     const bare=structuredClone(document);
     for(const k of fields)delete bare.project[k];
     const next=editCommonMixedSideFourLayerReviewDocument(base,bare,edit,{...options,localImporter:null,allowZones:true});

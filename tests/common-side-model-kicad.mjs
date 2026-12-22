@@ -599,6 +599,42 @@ try{
    assert.deepEqual(moved.document.project.silkscreen,silkEdited.project.silkscreen);
    assert.equal(moved.report.board,null);
    assert.equal(JSON.stringify(silkEdited),beforeSilk);
+   // Component and logical edits retain mixed mounting, physical copper and
+   // artwork. The shared four-layer net editor still owns zone membership.
+   const editLogical=(d,e)=>editMixedZonedSilkEditorDocument(base,d,e,silkOptions);
+   const addedZ=editLogical(silkEdited,{type:"add-component",lcsc:code,x:12,y:6,rotation:90,side:"top"});
+   const addedRef=addedZ.document.project.components.at(-1).ref;
+   assert.equal(addedZ.document.project.components.length,silkEdited.project.components.length+1);
+   assert.deepEqual(addedZ.document.project.components.at(-1).pcb,{x:12,y:6,rotation:90,side:"top"});
+   for(const k of ["routes","zones","silkscreen","nets"])
+     assert.deepEqual(addedZ.document.project[k],silkEdited.project[k]);
+   assert.deepEqual(addedZ.document.evidence,silkEdited.evidence);
+   assert.equal(addedZ.report.board,null);
+   assert.deepEqual(editLogical(addedZ.document,{type:"remove-component",ref:addedRef}).document,silkEdited);
+   const joinedZ=editLogical(addedZ.document,{type:"connect-pins",from:pin(addedRef,"1"),to:pin("J1","1")});
+   assert.ok(joinedZ.document.project.nets.find(n=>n.name==="INPUT").pins.some(p=>p.ref===addedRef));
+   assert.throws(()=>editLogical(joinedZ.document,{type:"remove-component",ref:addedRef}),/disconnect/);
+   assert.throws(()=>editLogical(joinedZ.document,{type:"disconnect-schematic-pin",ref:addedRef,pin:"1"}),/zones/);
+   assert.throws(()=>editLogical(joinedZ.document,{type:"remove-net",name:"INPUT"}),/zones/);
+   const renamedZ=editLogical(silkEdited,{type:"rename-net",name:"INPUT",newName:"POWER"});
+   assert.equal(renamedZ.document.project.zones[0].net,"POWER");
+   assert.equal(renamedZ.document.project.routes[0].net,"POWER");
+   assert.deepEqual(renamedZ.document.project.silkscreen,silkEdited.project.silkscreen);
+   assert.deepEqual(editLogical(renamedZ.document,{type:"rename-net",name:"POWER",newName:"INPUT"}).document,silkEdited);
+   // An independent unzoned net may be disconnected or deleted; merging it
+   // explicitly into a zoned net preserves the existing copper owner.
+   const separateZ=editLogical(addedZ.document,{type:"connect-pins",from:pin(addedRef,"1"),to:pin(addedRef,"2")});
+   const separateName=separateZ.document.project.nets.find(n=>n.pins.some(p=>p.ref===addedRef)).name;
+   const detachedZ=editLogical(separateZ.document,{type:"disconnect-schematic-pin",ref:addedRef,pin:"1"});
+   assert.equal(detachedZ.document.project.nets.find(n=>n.name===separateName).pins.length,1);
+   const deletedZ=editLogical(detachedZ.document,{type:"remove-net",name:separateName});
+   assert.deepEqual(editLogical(deletedZ.document,{type:"remove-component",ref:addedRef}).document,silkEdited);
+   const mergedZ=editLogical(separateZ.document,{type:"merge-net",name:"INPUT",target:separateName});
+   assert.equal(mergedZ.document.project.zones[0].net,separateName);
+   assert.equal(mergedZ.document.project.routes[0].net,separateName);
+   assert.deepEqual(mergedZ.document.project.silkscreen,silkEdited.project.silkscreen);
+   assert.equal(mergedZ.report.board,null);
+   assert.equal(JSON.stringify(silkEdited),beforeSilk);
    const zoneChanged=editMixedZonedSilkEditorDocument(base,silkEdited,{...zoneEdit,type:"update-zone",id:"Z1",clearance:.25},silkOptions);
    assert.deepEqual(zoneChanged.document.project.silkscreen,silkZone.project.silkscreen);
    const noZone=editMixedZonedSilkEditorDocument(base,silkEdited,{type:"remove-zone",id:"Z1"},silkOptions);
