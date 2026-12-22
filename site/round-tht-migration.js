@@ -588,10 +588,12 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
     "add-route":"from,layer,to,type,waypoints,width","update-route":"id,layer,type,waypoints,width","remove-route":"id,type"};
   if(!Object.hasOwn(fields,edit?.type)||!exact(edit,fields[edit.type]))fail("explicit mixed physical or logical edit required");
   if(edit.type==="board-settings"){
-    const logical={...copy(p),schemaVersion:1,board:{width:p.board.width,height:p.board.height},routes:[]};
+    const zoned=Boolean(p.zones?.length);
+    const logical={...copy(p),schemaVersion:zoned?2:1,board:zoned?copy(p.board):{width:p.board.width,height:p.board.height},routes:[]};
+    if(!zoned)delete logical.zones;
     for(const c of logical.components)delete c.pcb.side;
-    const named=applyEdit(logical,{type:"rename",name:edit.name},catalog);
-    const resized=applyEdit(named,{type:"board",width:edit.width,height:edit.height},catalog);
+    const named=applyEdit(logical,{type:"rename",name:edit.name},catalog,zoned);
+    const resized=applyEdit(named,{type:"board",width:edit.width,height:edit.height},catalog,zoned);
     p.name=resized.name;p.board={...resized.board,copperLayerCount:4};
   }else if((edit.type==="place"&&edit.view==="schematic")||["add-component","remove-component","connect-pins","disconnect-schematic-pin","rename-net","merge-net","remove-net","set-schematic-label","remove-schematic-label","update-schematic-wire","remove-schematic-wire","split-schematic-wire","move-schematic-junction","set-schematic-junction-label","remove-schematic-junction-label","connect-schematic-junction","branch-schematic-wire","set-schematic-wire-label"].includes(edit.type)){
     // Keep zone ownership in the four-layer logical projection so the shared
