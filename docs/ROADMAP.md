@@ -1,3 +1,9 @@
+### Mixed four-layer zoned silk parts and anchor review (2026-12-22 JST)
+
+- PR #478 final head a2f5fe9 passed all three [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51003085619), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51003085944), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51003085635); squash merged 4e4ab1a.
+- Candidate: explicit `node scripts/common-zone-review.mjs INPUT.json NEW.zip --four-layer --mixed-sides --gerbers --silk --parts-review`. Reuse existing frozen mixed catalog admission, side-preserving anchor tables and independent KiCad position audit on the exact filled board; bind full design revision, plots, parts and placement hashes. Distinct 22-entry scope, no centroid/rotation/part qualification or order readiness. Legacy plot/preview scopes unchanged, local evidence refused.
+- Added RR/RC real KiCad regressions including exact side/angle/datum parity, archive hashes and unchanged source. 10 isolated option assertions and two adapted JS module syntax checks passed; integration CI pending. Next: finish CI, then extend combined candidate correction/CSV pipeline and hosted/browser delivery; keep manufacturing approval separate. No user-design changes, dependencies or orders.
+
 ### Browser mixed four-layer zoned silk fill preview (2026-12-22 JST)
 
 - PR #477 final head c49f580 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/50993085671), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/50993085742), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/50993085664); squash merged e37df43.

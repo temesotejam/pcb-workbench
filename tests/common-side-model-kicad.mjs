@@ -596,7 +596,8 @@ try{
    const silkZonePath=join(root,label+"-zoned-silk.json"),silkZoneZip=join(root,label+"-zoned-silk.zip");
    writeFileSync(silkZonePath,silkSnapshot);
    assert.throws(()=>reviewCommonZones(silkZonePath,silkZoneZip,{...fillOptions,includeSilk:true}));
-   assert.throws(()=>reviewCommonZones(silkZonePath,silkZoneZip,{...fillOptions,includeSilk:true,includeGerbers:true,partsReview:true}));
+   assert.throws(()=>reviewCommonZones(silkZonePath,silkZoneZip,{...fillOptions,includeGerbers:true,partsReview:true}));
+   assert.throws(()=>reviewCommonZones(silkZonePath,silkZoneZip,{...fillOptions,includeSilk:true,includeGerbers:true,partsReview:true,localEvidence:true}));
    assert.equal(existsSync(silkZoneZip),false);
    // Explicit preview-only scope retains both artwork faces while independently refilling copper.
    const silkFillZip=join(root,label+"-zoned-silk-fill.zip");
@@ -654,6 +655,44 @@ try{
    assert.deepEqual(JSON.parse(Buffer.from(combinedEntries["design.json"]).toString()),silkZone);
    assert.equal(readFileSync(silkZonePath,"utf8"),silkSnapshot);
    assert.equal(JSON.stringify(source),snapshot);
+   // Separate scope: both-face footprint anchors, never JLCPCB centroids/rotations.
+   const partsZoneZip=join(root,label+"-zoned-silk-parts.zip");
+   const partsZone=reviewCommonZones(silkZonePath,partsZoneZip,{...fillOptions,includeGerbers:true,includeSilk:true,partsReview:true});
+   const partsZoneEntries=unzipSync(readFileSync(partsZoneZip));
+   assert.equal(partsZone.format,"pcbwb-common-mixed-four-layer-zoned-silk-parts-review");
+   assert.equal(partsZone.scope,"filled-board-silk-plot-anchor-review-only");
+   assert.equal(Object.keys(partsZoneEntries).length,22);
+   assert.equal(partsZone.drc.unconnected,0);
+   assert.equal(partsZone.gerberVerified,true);
+   assert.equal(partsZone.silkQualified,false);
+   const az=partsZone.assemblyReview;
+   assert.equal(az.scope,"model-datum-only-not-jlcpcb-cpl");
+   assert.equal(az.count,silkZone.project.components.length);
+   assert.equal(az.revisionSha256,partsZone.files["design.json"].sha256);
+   assert.equal(az.boardSha256,partsZone.files["reference.kicad_pcb"].sha256);
+   assert.equal(az.boardSha256,partsZone.plotEvidence.filledBoardSha256);
+   const anchorZone=JSON.parse(Buffer.from(partsZoneEntries["REVIEW_ONLY-anchor-audit.json"]).toString());
+   assert.equal(anchorZone.boardSha256,az.boardSha256);
+   assert.equal(anchorZone.reviewPartsSha256,partsZone.files["REVIEW_ONLY-parts.csv"].sha256);
+   assert.equal(anchorZone.placementSha256,partsZone.files["REVIEW_ONLY-placement.csv"].sha256);
+   for(const a of [az,anchorZone]){
+     assert.equal(a.anchorParity,true);assert.equal(a.modelAngleParity,true);
+     for(const flag of ["centroidVerified","rotationVerified","assemblyVerified","orderReady"])assert.equal(a[flag],false);
+   }
+   for(const c of silkZone.project.components){
+     const p=anchorZone.placements.find(p=>p.ref===c.ref);
+     assert.ok(p);
+     assert.equal(p.side,c.pcb.side==="bottom"?"Bottom":"Top");
+     assert.equal(p.modelRotationDeg,c.pcb.rotation);
+     assert.equal(p.modelXmm,c.pcb.x);assert.equal(p.modelYmm,c.pcb.y);
+   }
+   for(const [name,info] of Object.entries(partsZone.files)){
+     assert.equal(partsZoneEntries[name].length,info.bytes);
+     assert.equal(createHash("sha256").update(partsZoneEntries[name]).digest("hex"),info.sha256);
+   }
+   assert.deepEqual(JSON.parse(Buffer.from(partsZoneEntries["design.json"]).toString()),silkZone);
+   assert.equal(readFileSync(silkZonePath,"utf8"),silkSnapshot);
+   assert.throws(()=>execFileSync("python3",["-m","scripts.common_zone_preview",partsZoneZip,"--four-layer","--mixed-sides","--silk-preview"],{stdio:["ignore","pipe","pipe"]}));
    const silkRequest=JSON.stringify({document:silkZone,localEvidence:false});
    const hostedSilkPreview=JSON.parse(execFileSync("python3",["-c",`import sys
 from scripts.manufacturing_server import common_mixed_four_zoned_silk_preview
