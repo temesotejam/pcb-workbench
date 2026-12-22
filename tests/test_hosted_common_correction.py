@@ -20,6 +20,32 @@ class HostedCorrectionSessionTest(unittest.TestCase):
     def test_exact_archive(self):
         self.assertEqual(self.slot.admit(self.request()), (self.archive, {}))
 
+    def test_mixed_scope_cannot_be_reinterpreted(self):
+        with self.assertRaises(ValueError):
+            self.slot.admit(self.request(), mixed_sides=True)
+        self.slot.remember(self.archive, mixed_sides=True)
+        self.assertEqual(self.slot.admit(self.request(), mixed_sides=True),
+                         (self.archive, {}))
+        with self.assertRaises(ValueError):
+            self.slot.admit(self.request())
+        with self.assertRaises(ValueError):
+            self.slot.admit(json.dumps(self.variant_request()).encode(), variant=True)
+        with self.assertRaises(ValueError):
+            self.slot.admit(json.dumps(self.variant_request()).encode(),
+                            variant=True, mixed_sides=True)
+        self.slot.remember(self.archive)
+        with self.assertRaises(ValueError):
+            self.slot.admit(self.request(), mixed_sides=True)
+
+    def test_mixed_expiry_and_invalid_scope(self):
+        self.slot.remember(self.archive, mixed_sides=True)
+        self.now += TTL_SECONDS
+        with self.assertRaises(ValueError):
+            self.slot.admit(self.request(), mixed_sides=True)
+        self.assertIsNone(self.slot.snapshot)
+        with self.assertRaises(ValueError):
+            self.slot.remember(self.archive, mixed_sides=1)
+
     def test_wrong_digest(self):
         with self.assertRaises(ValueError):
             self.slot.admit(self.request("0" * 64))
