@@ -740,6 +740,27 @@ try{
    assert.equal(readFileSync(silkZonePath,"utf8"),silkSnapshot);
    }
    const silkRequest=JSON.stringify({document:silkZone,localEvidence:false});
+   const servedParts=execFileSync("python3",["-c",`import sys
+from scripts.manufacturing_server import common_mixed_four_zoned_silk_parts_review
+sys.stdout.buffer.write(common_mixed_four_zoned_silk_parts_review(sys.stdin.buffer.read()))
+`],{input:silkRequest,timeout:240000,maxBuffer:32*1024*1024});
+   const servedPartsEntries=unzipSync(servedParts);
+   const servedPartsManifest=JSON.parse(Buffer.from(servedPartsEntries["review-manifest.json"]).toString());
+   assert.equal(servedPartsManifest.format,partsZone.format);
+   assert.equal(servedPartsManifest.scope,partsZone.scope);
+   assert.equal(Object.keys(servedPartsEntries).length,22);
+   assert.deepEqual(JSON.parse(Buffer.from(servedPartsEntries["design.json"]).toString()),silkZone);
+   for(const [name,info] of Object.entries(servedPartsManifest.files)){
+     assert.equal(servedPartsEntries[name].length,info.bytes);
+     assert.equal(createHash("sha256").update(servedPartsEntries[name]).digest("hex"),info.sha256);
+   }
+   const servedAnchor=JSON.parse(Buffer.from(servedPartsEntries["REVIEW_ONLY-anchor-audit.json"]).toString());
+   assert.deepEqual(servedAnchor.placements,anchorZone.placements);
+   assert.equal(servedAnchor.boardSha256,servedPartsManifest.files["reference.kicad_pcb"].sha256);
+   for(const flag of ["centroidVerified","rotationVerified","assemblyVerified","orderReady"])assert.equal(servedAnchor[flag],false);
+   assert.equal(servedPartsManifest.orderReady,false);
+   assert.equal(JSON.stringify(silkZone),silkSnapshot);
+
    const hostedSilkPreview=JSON.parse(execFileSync("python3",["-c",`import sys
 from scripts.manufacturing_server import common_mixed_four_zoned_silk_preview
 sys.stdout.buffer.write(common_mixed_four_zoned_silk_preview(sys.stdin.buffer.read()))

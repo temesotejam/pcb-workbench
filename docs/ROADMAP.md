@@ -1,3 +1,9 @@
+### Hosted mixed four-layer zoned silk parts review (2026-12-22 JST)
+
+- PR #480 final head c72cca2 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51024642931), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51024643102), and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51024642918); squash merged 9084f89.
+- Candidate: explicit authenticated GET/HEAD/POST `/api/common-mixed-four-layer-zoned-silk-parts-review`, frozen evidence only. Fresh fill, DRC, plot/silk audits and 22-entry archive / 21 digests, then independent fresh POS and archived outline verification through existing explicit mixed-side admission. Old plot/parts scopes unchanged; returns datum-only parts/placement audit, not corrected CPL. No correction-session admission, production approval, or persistent user-design edits.
+- Added mocked HTTP/stage/integrity/scope regression and both real RR/RC KiCad hosted archive regressions. Local GitHub DNS failed; Bun/KiCad CLI unavailable, full candidate tests not executed locally. Require all final-head CI before merge. Next: browser archive verifier and download integration; then exact-revision correction delivery and broader safe edit scopes. JLCPCB CPL requirements: https://jlcpcb.com/help/article/pick-place-file-for-pcb-assembly . No new dependencies, actual supplier correction evidence or orders.
+
 ### Mixed four-layer zoned silk correction and JLCPCB-header review tables (2026-12-22 JST)
 
 - PR #479 final head c01f313 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51012538214), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51012538157) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51012538158); squash merged c6398c1.
