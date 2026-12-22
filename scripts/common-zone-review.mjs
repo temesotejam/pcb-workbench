@@ -181,7 +181,9 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
           const names=entries.filter(n=>bounded(join(legend,n)).includes(Buffer.from("TF.FileFunction,Legend,"+side+"*")));
           if(names.length!==1)throw Error("Missing or duplicate combined silk plot: "+side);
           const p="legend/"+names[0],digest=sha(bounded(join(dir,p)));
-          const audit=JSON.parse(run("python3",["-m","scripts.silkscreen_audit","bare.kicad_pcb",p,"--side",side],{env:pythonEnv}));
+          // Mixed admission has already checked mounting sides; permit only the
+          // auditor’s existing exact hidden mirrored metadata on the bare board.
+          const audit=JSON.parse(run("python3",["-m","scripts.silkscreen_audit","bare.kicad_pcb",p,"--side",side,...(mixedSides?["--detached-outer"]:[])],{env:pythonEnv}));
           if(audit.side!==side||audit.strokes!==silkStrokes[layer]||audit.silkQualified!==false||
              audit.orderReady!==false||sha(bounded(join(dir,p)))!==digest)
             throw Error("Combined silk plot parity mismatch: "+side);
