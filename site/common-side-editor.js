@@ -34,6 +34,11 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-board-settings">名称・寸法を反映</button>
   <p>中心原点を固定し、部品・配線・ビアは移動しません。収まらない縮小は拒否されます。製造検証は再取得してください。</p>
   </fieldset>
+  <fieldset id="common-side-reference-group" disabled><legend>登録済み部品の独立参考形状を追加（混在4層）</legend>
+  <label>参考形状JSON<input type="file" accept=".json,application/json" id="common-side-reference-file"></label>
+  <button type="button" id="common-side-reference-import">未配置の参考形状をこの設計に登録</button>
+  <p>登録済みC番号の pcbwb-exact-footprint-reference JSON（単体または配列、128 KiB以下）。矩形直交SMDランドのみ。形状・出典・実装適合性は未認証、発注不可。通常設計のカタログや既存部品の形状は変更しません。</p>
+  </fieldset>
   <label>追加部品（固定資料）<select id="common-side-new-part"></select></label>
   <label>新規 X mm<input type="number" step="any" value="0" id="common-side-new-x"></label>
   <label>新規 Y mm<input type="number" step="any" value="0" id="common-side-new-y"></label>
@@ -339,6 +344,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       if(part.assembly==="tht"&&ordinaryDisplayFootprint(part,undefined)?.roundThtReview)
         partChoices.push([part.lcsc,part.lcsc+" / "+part.manufacturerPart+" / THT（表面基準・参考）"]);
     }
+    $("reference-group").disabled=!next.mixed;
     fill("new-part",partChoices,$("new-part").value);
     $("add-part").disabled=!partChoices.length;
     $("remove-part").disabled=!next.document.project.components.length;
@@ -514,6 +520,32 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     doc.project.schemaVersion=4;doc.project.board.copperLayerCount=4;
     load(doc,true);
   });
+  $("reference-import").onclick=async()=>{
+    const input=$("reference-file"),button=$("reference-import"),file=input.files[0];
+    const before=current,token=epoch,baseSnapshot=catalog();
+    if(button.disabled||!before?.mixed)return;
+    button.disabled=true;
+    const valid=()=>current===before&&epoch===token&&catalog()===baseSnapshot&&input.files[0]===file;
+    try{
+      if(!baseSnapshot||!file||file.size<1||file.size>128*1024)throw Error("128 KiB以下の参考形状JSONが必要です");
+      const raw=await file.text();
+      if(!valid())return;
+      if(new TextEncoder().encode(raw).length>128*1024)throw Error("入力上限128 KiB");
+      const data=JSON.parse(raw),references=Array.isArray(data)?data:[data];
+      if(!references.length||references.length>16||references.some(r=>r?.format!=="pcbwb-exact-footprint-reference"||!/^C[1-9][0-9]{0,11}$/.test(r.lcsc)))
+        throw Error("独立資料は1〜16部品のC番号付きJSONを指定してください");
+      if(!window.confirm(references.map(r=>r.lcsc).join(", ")+" の未配置参考形状をこの設計に固定します。出典・実装角度未認証、発注不可。続行しますか？")){
+        if(valid())status("独立資料追加を取消しました。以前の設計を保持します。");
+        return;
+      }
+      if(!valid())return;
+      edit({type:"add-independent-references",references});
+      input.value="";
+      $("new-part").value=references[0].lcsc;
+      status("独立参考形状 "+references.length+" 件を追加しました。部品選択から配置できます。発注不可。");
+    }catch(e){if(valid())status("独立資料追加拒否（以前の設計を保持）: "+e.message);}
+    finally{button.disabled=false;}
+  };
   $("copy").onclick=()=>guard(()=>{const doc=source();if(!doc)throw Error("確定した共通4層設計が必要です");load(doc)});
   $("load").onchange=async()=>{
     cancelDrag();cancelSketch();const input=$("load"),file=input.files[0],token=++epoch;

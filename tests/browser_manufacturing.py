@@ -1061,13 +1061,40 @@ def run():
                     expect(side("status")).to_contain_text("THTとSMDを追加")
                     expect(side("auto-review")).to_be_disabled()
                     expect(side("board")).to_be_disabled()
-                    expect(side("zone-group")).to_be_disabled()
+                    expect(side("zone-net")).to_be_disabled()
                     with page.expect_download() as blank_saved:
                         side("save").click()
                     blank_doc = json.loads(Path(blank_saved.value.path()).read_text(encoding="utf8"))
                     assert blank_doc["evidence"] == mixed["evidence"]
                     assert all(not blank_doc["project"][key] for key in ("components","nets","routes"))
                     assert not any(key in blank_doc["project"] for key in ("zones","silkscreen","silkLabels"))
+                    # Begin with an empty reference library and import a
+                    # synthetic exact document through the new file control.
+                    empty_doc = {**blank_doc, "evidence":[]}
+                    side("load").set_input_files({"name":"empty.json","mimeType":"application/json",
+                                                  "buffer":json.dumps(empty_doc).encode("utf8")})
+                    expect(side("status")).to_contain_text("THTとSMDを追加")
+                    assert side("new-part").locator("option").filter(has_text=code).count() == 0
+                    reference = page.evaluate("""async code=>{
+                      const part=(await (await fetch('catalog.json')).json()).parts.find(p=>p.lcsc===code);
+                      return {format:'pcbwb-exact-footprint-reference',version:1,units:'mm',lcsc:code,
+                        manufacturerPart:part.manufacturerPart,package:part.package,
+                        source:'https://example.invalid/smd',drawing:'Synthetic fixture',datum:'Top view',
+                        pads:[{pin:'1',x:0,y:-1.27,width:1,height:.8,shape:'rect',rotation:0},
+                              {pin:'2',x:0,y:1.27,width:1,height:.8,shape:'rect',rotation:0}]};
+                    }""",code)
+                    for expected in ("独立参考形状 1 件","独立資料追加拒否"):
+                        side("reference-file").set_input_files({"name":"reference.json","mimeType":"application/json",
+                                                              "buffer":json.dumps(reference).encode("utf8")})
+                        side("reference-import").click()
+                        expect(side("status")).to_contain_text(expected)
+                    expect(side("auto-review")).to_be_disabled()
+                    expect(side("zone-net")).to_be_disabled()
+                    with page.expect_download() as reserved:
+                        side("save").click()
+                    reserved_doc = json.loads(Path(reserved.value.path()).read_text(encoding="utf8"))
+                    assert reserved_doc["evidence"] == mixed["evidence"]
+                    assert reserved_doc["project"] == empty_doc["project"]
                     choices = [("C158012","-7","top"),(code,"7","bottom")]
                     if rotation == 180:
                         choices.reverse()
@@ -1082,7 +1109,7 @@ def run():
                             expect(side("auto-review")).to_be_disabled()
                             expect(side("board")).to_be_disabled()
                             expect(side("sketch")).to_be_disabled()
-                    expect(side("zone-group")).to_be_enabled()
+                    expect(side("zone-net")).to_be_enabled()
                     side("ref").select_option(ref)
                     side("angle").select_option(str(rotation))
                     side("face").select_option("bottom")
@@ -1119,7 +1146,7 @@ def run():
                     assert committed["evidence"] == mixed["evidence"]
                     # Unfilled outlines are editable only in the mixed working
                     # copy. No nominal board/hosted manufacturing can escape.
-                    expect(side("zone-group")).to_be_enabled()
+                    expect(side("zone-net")).to_be_enabled()
                     side("zone-net").select_option("SIGNAL")
                     side("zone-layer").select_option(inner)
                     for axis, value in (("xMin","-4"),("yMin","-4"),("xMax","4"),("yMax","4")):

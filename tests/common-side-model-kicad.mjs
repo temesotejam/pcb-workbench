@@ -450,10 +450,21 @@ try{
    assert.equal(blank.report.orderReady,false);
    assert.deepEqual(blank.report.preview.pads,[]);
    assert.throws(()=>openCommonMixedSideFourLayerReviewDocument(base,empty));
+   // Reserve exact geometry without any previous frozen references.
+   const noEvidence={...empty,evidence:[]};
+   const noEvidenceSnapshot=JSON.stringify(noEvidence);
+   const reserved=editMixedZonedSilkEditorDocument(base,noEvidence,{type:"add-independent-references",references:[reference]},draftOptions);
+   assert.deepEqual(reserved.document.evidence,source.evidence);
+   assert.deepEqual(reserved.document.project,noEvidence.project);
+   assert.equal(reserved.report.board,null);
+   assert.equal(JSON.stringify(noEvidence),noEvidenceSnapshot);
+   assert.throws(()=>editMixedZonedSilkEditorDocument(base,reserved.document,{type:"add-independent-references",references:[reference]},draftOptions));
+   assert.throws(()=>editMixedZonedSilkEditorDocument(base,noEvidence,{type:"add-independent-references",references:[reference,{...reference,lcsc:"C999999999999"}]},draftOptions));
+   assert.equal(JSON.stringify(noEvidence),noEvidenceSnapshot);
    const additions=[{type:"add-component",lcsc:"C158012",x:-7,y:0,rotation:0,side:"top"},
      {type:"add-component",lcsc:code,x:7,y:0,rotation,side:"bottom"}];
    if(rotation===180)additions.reverse();
-   const one=editMixedZonedSilkEditorDocument(base,blank.document,additions[0],draftOptions);
+   const one=editMixedZonedSilkEditorDocument(base,reserved.document,additions[0],draftOptions);
    assert.equal(one.document.project.components.length,1);
    assert.equal(one.report.board,null);
    assert.throws(()=>openCommonMixedSideFourLayerReviewDocument(base,one.document));
@@ -470,6 +481,13 @@ try{
    assert.equal(routedBlank.report.orderReady,false);
    assert.deepEqual(routedBlank.document.evidence,source.evidence);
    assert.ok(openCommonMixedSideFourLayerReviewDocument(base,routedBlank.document).report.board);
+   const otherCode=code==="C17414"?"C14663":"C17414";
+   const otherPart=base.parts.find(p=>p.lcsc===otherCode);
+   const otherReference={...reference,lcsc:otherCode,manufacturerPart:otherPart.manufacturerPart,package:otherPart.package};
+   const withExtra=editMixedZonedSilkEditorDocument(base,routedBlank.document,{type:"add-independent-references",references:[otherReference]},draftOptions);
+   assert.deepEqual(withExtra.document.project,routedBlank.document.project);
+   assert.equal(withExtra.document.evidence.length,2);
+   assert.equal(withExtra.report.board,routedBlank.report.board);
    assert.equal(JSON.stringify(empty),emptySnapshot);
    const beforeEdit=JSON.stringify(source);
    const edited=editCommonMixedSideFourLayerReviewDocument(base,source,{type:"update-route",id:"T1",layer:inner,width:.3,waypoints:source.project.routes[0].waypoints});

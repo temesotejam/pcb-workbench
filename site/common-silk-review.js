@@ -196,7 +196,7 @@ export function editMixedZonedSilkEditorDocument(base,source,edit,options={}){
       if(next.document.project[k]?.length)document.project[k]=next.document.project[k];
     }
   }else if(["add-zone","update-zone","remove-zone","place","add-route","update-route","remove-route",
-    "add-component","remove-component","connect-pins","disconnect-schematic-pin","rename-net","merge-net","remove-net",
+    "add-independent-references","add-component","remove-component","connect-pins","disconnect-schematic-pin","rename-net","merge-net","remove-net",
     "board-settings","set-schematic-label","remove-schematic-label","update-schematic-wire","remove-schematic-wire",
     "split-schematic-wire","move-schematic-junction","set-schematic-junction-label","remove-schematic-junction-label",
     "connect-schematic-junction","branch-schematic-wire","set-schematic-wire-label"].includes(edit?.type)){

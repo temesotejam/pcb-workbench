@@ -1,3 +1,10 @@
+### In-place mixed four-layer reference reservation and CI repair (2026-12-23 JST)
+
+- PR #489 original head 30b94e9: build/Chromium and hosted container succeeded (runs 51152420118, 51152419932), manufacturing run 51152419871 failed in live Chromium at fieldset disabled assertion: DOM showed a disabled fieldset, but Playwright reports the fieldset itself enabled. Local actual Chromium reproduced this behavior; assert the child select's effective disabled state instead, including after both mount types are present.
+- Added atomic in-place unused registered SMD reference reservation for the mixed four-layer editor, reusing existing exact independent reference admission. Rectangular orthogonal pads only; existing copper, zones, artwork, catalog and ordinary design preserved; revision invalidation retained. Browser accepts bounded JSON and explicit confirmation; duplicate/mismatched references rejected without replacing the current design. No supplier or manufacturing qualification.
+- Actual isolated V8 model run: 32 assertions on two synthetic generic mixed boards with 15 repository modules, JSON clone and UTF-8 substitutes; tested empty reference library, placement and routing, duplicate/mismatch, and preservation of copper, zones and artwork. Four adapted JS syntax checks passed. Chromium regression starts with no reference evidence and imports it through the UI before manufacturing. Full CI pending; direct GitHub DNS failed, Bun/KiCad CLI absent. No orders or user-design mutation.
+- Next: require final-head CI, then improve catalog search and single-mount design/manufacturing, consolidate shared capabilities. Registered reference JSON is still required; no live LCSC stock claim.
+
 ### Blank mixed four-layer browser lifecycle (2026-12-23 JST)
 
 - PR #488 final head 3c14776 passed all three workflows: [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51139446621), [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51139446668), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51139446722); squash merged 16bc5d5.

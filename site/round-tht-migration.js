@@ -557,6 +557,16 @@ export function upgradeCommonFourLayerReviewDocument(base,source,{localImporter=
 export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,options={}){
   const {document,catalog}=openCommonMixedSideFourLayerReviewDocument(base,source,{...options,includeCatalog:true});
   const p=document.project;
+  // Reserving unused evidence cannot change existing physical geometry.
+  if(edit?.type==="add-independent-references"){
+    if(!exact(edit,"references,type"))fail("explicit independent reference batch required");
+    const next=enableUnusedIndependentRegisteredDraftBatch(base,p,document.evidence,edit.references);
+    if(next.slice(document.evidence.length).some(e=>!e.preview?.previewPads?.length||
+       e.preview.previewPads.some(p=>p.shape!=="rect"||p.rotation%90!==0||p.drill!==undefined)))
+      fail("mixed side editor requires rectangular orthogonal SMD reference pads");
+    document.evidence=next;
+    return openCommonMixedSideFourLayerReviewDocument(base,document,options);
+  }
   // Explicit zoned copy only; ordinary editors and exporters keep rejecting it.
   // Reuse the existing four-layer rectangle editor on a route-free top-datum
   // projection. No zone outline is ever treated as actual copper.
