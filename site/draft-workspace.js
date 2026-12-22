@@ -127,6 +127,23 @@ function selectIndependentRegisteredDraft(base,project,evidence,reference,unused
 export function enableIndependentRegisteredDraftBatch(base,project,evidence,references){
   return selectIndependentRegisteredDraftBatch(base,project,evidence,references,false);
 }
+// Offline request for exact manufacturer geometry. No invented dimensions or source.
+// Deliberately incomplete; existing independent admission rejects it until filled.
+export function unusedIndependentReferenceTemplate(base,project,evidence,id){
+  const part=base.parts.find(p=>p.lcsc===id);
+  if(!part||evidence.length>=16||evidence.some(e=>e.candidate.lcsc===id)||project.components.some(c=>c.lcsc===id))
+    throw Error("Select an unused registered reference not already enabled");
+  const identity=registeredDraftIdentity(part,true);
+  return {format:"pcbwb-exact-footprint-reference",version:1,units:"mm",lcsc:id,
+    manufacturerPart:identity.manufacturerPart,package:identity.package,source:"",drawing:"",datum:"",
+    pads:Array.from({length:identity.pinCount},(_,i)=>({pin:String(i+1),x:null,y:null,width:null,height:null,shape:"rect",rotation:null}))};
+}
+export function unusedIndependentReferenceChoices(base,project,evidence){
+  return base.parts.flatMap(part=>{
+    try{return [unusedIndependentReferenceTemplate(base,project,evidence,part.lcsc)];}
+    catch{return [];}
+  });
+}
 // Only reserve unused evidence; actual placement is a separate edit.
 export function enableUnusedIndependentRegisteredDraftBatch(base,project,evidence,references){
   return selectIndependentRegisteredDraftBatch(base,project,evidence,references,true);
