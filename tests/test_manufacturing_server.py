@@ -590,23 +590,30 @@ class ManufacturingServerTests(unittest.TestCase):
     def test_common_mixed_four_zone_preview_stages_and_snapshot(self):
         self._common_zone_preview_stages_and_snapshot(True, mixed=True)
 
-    def _common_zone_preview_stages_and_snapshot(self, four, mixed=False):
+    def test_common_mixed_four_zoned_silk_preview_stages_and_snapshot(self):
+        self._common_zone_preview_stages_and_snapshot(True, mixed=True, silk=True)
+
+    def _common_zone_preview_stages_and_snapshot(self, four, mixed=False, silk=False):
         from unittest.mock import patch
-        from scripts.manufacturing_server import common_zone_preview, common_four_zone_preview, common_mixed_four_zone_preview
-        if mixed:
+        from scripts.manufacturing_server import common_zone_preview, common_four_zone_preview, common_mixed_four_zone_preview, common_mixed_four_zoned_silk_preview
+        if silk:
+            common_zone_preview = common_mixed_four_zoned_silk_preview
+        elif mixed:
             common_zone_preview = common_mixed_four_zone_preview
         elif four:
             common_zone_preview = common_four_zone_preview
         zone = {"id":"Z1","net":"GND","layer":"inner2" if four else "top"}
         doc = {"format":"pcbwb-persistent-mixed-review","version":1,
                "project":{"schemaVersion":4 if four else 3,"zones":[zone]},"evidence":[]}
+        if silk:
+            doc["project"]["silkscreen"] = [{"id":"S1"}]
         for local in ((False,) if mixed else (False, True)):
             request = {"document":doc,"localEvidence":local}
             source = json.dumps(request).encode()
             payload = {"design.json":json.dumps(doc).encode(),
                        "reference.kicad_pcb":b"filled",
-                       "review-manifest.json":json.dumps({"localEvidence":local, **({"format":"pcbwb-common-mixed-four-layer-zone-fill-review"} if mixed else {})}).encode()}
-            preview = {"format":("pcbwb-common-mixed-four-layer-zone-preview" if mixed else "pcbwb-common-four-layer-zone-preview" if four else "pcbwb-common-zone-preview"),"version":1,"orderReady":False,
+                       "review-manifest.json":json.dumps({"localEvidence":local, **({"format":"pcbwb-common-mixed-four-layer-zoned-silk-fill-review","scope":"filled-board-silk-preview-only","silkQualified":False,"copperLayers":4} if silk else {"format":"pcbwb-common-mixed-four-layer-zone-fill-review"} if mixed else {})}).encode()}
+            preview = {"format":("pcbwb-common-mixed-four-layer-zoned-silk-preview" if silk else "pcbwb-common-mixed-four-layer-zone-preview" if mixed else "pcbwb-common-four-layer-zone-preview" if four else "pcbwb-common-zone-preview"),"version":1,"orderReady":False,
                        "zones":[dict(zone,contours=[[[0,0],[1,0],[1,1]]])],
                        **{k:hashlib.sha256(payload[n]).hexdigest() for k,n in
                           (("designSha256","design.json"),("filledBoardSha256","reference.kicad_pcb"),
@@ -617,7 +624,7 @@ class ManufacturingServerTests(unittest.TestCase):
                 if command[0]=="node":
                     self.assertTrue(command[1].endswith("/scripts/common-zone-review.mjs"))
                     self.assertEqual(json.loads(Path(command[2]).read_bytes()),doc)
-                    self.assertEqual(command[4:],(["--four-layer"] if four else [])+(["--mixed-sides"] if mixed else [])+(["--local-evidence"] if local else []))
+                    self.assertEqual(command[4:],(["--four-layer"] if four else [])+(["--mixed-sides"] if mixed else [])+(["--silk-preview"] if silk else [])+(["--local-evidence"] if local else []))
                     if state["stage1"]:
                         return 1
                     with zipfile.ZipFile(command[3],"w") as z:
@@ -625,7 +632,7 @@ class ManufacturingServerTests(unittest.TestCase):
                             z.writestr(n,data)
                 else:
                     self.assertEqual(command[1:3],["-m","scripts.common_zone_preview"])
-                    self.assertEqual(command[4:], (["--four-layer"] if four else [])+(["--mixed-sides"] if mixed else []))
+                    self.assertEqual(command[4:], (["--four-layer"] if four else [])+(["--mixed-sides"] if mixed else [])+(["--silk-preview"] if silk else []))
                     if state["stage2"]:
                         return 1
                     stdout.write(json.dumps(state["response"]).encode())
@@ -638,6 +645,14 @@ class ManufacturingServerTests(unittest.TestCase):
                     stage.reset_mock()
                     with self.assertRaises(Rejected):
                         common_zone_preview(json.dumps(dict(request,localEvidence=True)).encode())
+                    stage.assert_not_called()
+                if silk:
+                    stage.reset_mock()
+                    with self.assertRaises(Rejected):
+                        common_zone_preview(json.dumps(dict(request,document=dict(doc,project=dict(doc["project"],silkscreen=[])))).encode())
+                    stage.assert_not_called()
+                    with self.assertRaises(Rejected):
+                        common_mixed_four_zone_preview(source)
                     stage.assert_not_called()
                 for bad in ([],{},dict(request,localEvidence=1),dict(request,extra=True),
                             dict(request,document=dict(doc,project=dict(doc["project"],schemaVersion=3 if four else 4))),
@@ -671,9 +686,14 @@ class ManufacturingServerTests(unittest.TestCase):
     def test_common_mixed_four_zone_preview_http_dispatch(self):
         self._common_zone_preview_http_dispatch(True, mixed=True)
 
-    def _common_zone_preview_http_dispatch(self, four, mixed=False):
-        from scripts.manufacturing_server import COMMON_ZONE_API, COMMON_FOUR_ZONE_API, COMMON_MIXED_FOUR_ZONE_API
-        if mixed:
+    def test_common_mixed_four_zoned_silk_preview_http_dispatch(self):
+        self._common_zone_preview_http_dispatch(True, mixed=True, silk=True)
+
+    def _common_zone_preview_http_dispatch(self, four, mixed=False, silk=False):
+        from scripts.manufacturing_server import COMMON_ZONE_API, COMMON_FOUR_ZONE_API, COMMON_MIXED_FOUR_ZONE_API, COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API
+        if silk:
+            COMMON_ZONE_API = COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API
+        elif mixed:
             COMMON_ZONE_API = COMMON_MIXED_FOUR_ZONE_API
         elif four:
             COMMON_ZONE_API = COMMON_FOUR_ZONE_API
@@ -688,7 +708,7 @@ class ManufacturingServerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with HTTPServer(("127.0.0.1",0),make_handler("http://unused",directory)) as server:
                 origin="http://127.0.0.1:"+str(server.server_port)
-                server.RequestHandlerClass=make_handler(origin,directory,password=password,common_zone_runner=runner,common_four_zone_runner=runner,common_mixed_four_zone_runner=runner)
+                server.RequestHandlerClass=make_handler(origin,directory,password=password,common_zone_runner=runner,common_four_zone_runner=runner,common_mixed_four_zone_runner=runner,common_mixed_four_zoned_silk_preview_runner=runner)
                 thread=threading.Thread(target=server.serve_forever,daemon=True)
                 thread.start()
                 try:
@@ -699,7 +719,7 @@ class ManufacturingServerTests(unittest.TestCase):
                     headers={"Authorization":auth}
                     with urlopen(Request(url,headers=headers)) as response:
                         info=json.load(response)
-                        self.assertEqual(info["service"],"pcbwb-common-mixed-four-layer-zone-preview-v1" if mixed else "pcbwb-common-four-layer-zone-preview-v1" if four else "pcbwb-common-zone-preview-v1")
+                        self.assertEqual(info["service"],"pcbwb-common-mixed-four-layer-zoned-silk-preview-v1" if silk else "pcbwb-common-mixed-four-layer-zone-preview-v1" if mixed else "pcbwb-common-four-layer-zone-preview-v1" if four else "pcbwb-common-zone-preview-v1")
                         if mixed:
                             self.assertFalse(info["localEvidenceOptIn"])
                         self.assertFalse(info["orderReady"])
