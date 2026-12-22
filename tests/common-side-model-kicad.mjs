@@ -439,6 +439,38 @@ try{
    source.project.routes=[{id:"T1",net:"SIGNAL",from:pin("J1","1"),to:pin(ref,"1"),
      layer:inner,width:.25,waypoints:[{x:0,y:rotation===0?-1.27:1.27,
        via:{diameter:.7,drill:.3,toLayer:"bottom"}}]}];
+   // A fresh four-layer mixed working copy may pass through empty and
+   // single-mount states; strict manufacturing admission must still refuse them.
+   const draftOptions={allowIncompleteMixedDraft:true,includeCatalog:true,includeRouteIdentity:true};
+   const empty={...structuredClone(source),project:{schemaVersion:4,name:"Blank "+label,
+     board:{width:40,height:30,copperLayerCount:4},components:[],nets:[],routes:[]}};
+   const emptySnapshot=JSON.stringify(empty);
+   const blank=openMixedZonedSilkEditorDocument(base,empty,draftOptions);
+   assert.equal(blank.report.board,null);
+   assert.equal(blank.report.orderReady,false);
+   assert.deepEqual(blank.report.preview.pads,[]);
+   assert.throws(()=>openCommonMixedSideFourLayerReviewDocument(base,empty));
+   const additions=[{type:"add-component",lcsc:"C158012",x:-7,y:0,rotation:0,side:"top"},
+     {type:"add-component",lcsc:code,x:7,y:0,rotation,side:"bottom"}];
+   if(rotation===180)additions.reverse();
+   const one=editMixedZonedSilkEditorDocument(base,blank.document,additions[0],draftOptions);
+   assert.equal(one.document.project.components.length,1);
+   assert.equal(one.report.board,null);
+   assert.throws(()=>openCommonMixedSideFourLayerReviewDocument(base,one.document));
+   assert.deepEqual(openMixedZonedSilkEditorDocument(base,JSON.parse(JSON.stringify(one.document)),draftOptions).document,one.document);
+   const back=editMixedZonedSilkEditorDocument(base,one.document,{type:"remove-component",ref:one.document.project.components[0].ref},draftOptions);
+   assert.equal(back.document.project.components.length,0);
+   const two=editMixedZonedSilkEditorDocument(base,one.document,additions[1],draftOptions);
+   assert.ok(openCommonMixedSideFourLayerReviewDocument(base,two.document).report.board);
+   const connectedBlank=editMixedZonedSilkEditorDocument(base,two.document,{type:"connect-pins",from:pin("J1","1"),to:pin(ref,"1")},draftOptions);
+   assert.equal(connectedBlank.report.preview.ratlines.length,1);
+   const routedBlank=editMixedZonedSilkEditorDocument(base,connectedBlank.document,{type:"add-route",from:pin("J1","1"),to:pin(ref,"1"),
+     layer:inner,width:.25,waypoints:source.project.routes[0].waypoints},draftOptions);
+   assert.equal(routedBlank.report.preview.ratlines.length,0);
+   assert.equal(routedBlank.report.orderReady,false);
+   assert.deepEqual(routedBlank.document.evidence,source.evidence);
+   assert.ok(openCommonMixedSideFourLayerReviewDocument(base,routedBlank.document).report.board);
+   assert.equal(JSON.stringify(empty),emptySnapshot);
    const beforeEdit=JSON.stringify(source);
    const edited=editCommonMixedSideFourLayerReviewDocument(base,source,{type:"update-route",id:"T1",layer:inner,width:.3,waypoints:source.project.routes[0].waypoints});
    assert.equal(JSON.stringify(source),beforeEdit);
