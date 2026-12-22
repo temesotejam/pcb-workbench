@@ -1,5 +1,6 @@
 // Independent working copy: no storage writes; explicit hosted review only.
 import {createBlankMixedReviewDocument} from "./round-tht-migration.js";
+import {INDEPENDENT_PREVIEW_SOURCE} from "./draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "./common-side-aware-review.js";
 
 import {openMixedZonedSilkEditorDocument,editMixedZonedSilkEditorDocument} from "./common-silk-review.js";
@@ -157,6 +158,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   let current=null,epoch=0,plotBusy=false,drag=null,sketch=null,sketchCursor=null;
   let assembly=null,assemblyBusy=false,plotRequest=null,assemblyRequest=null;
   let fillRows=[],fillSnapshot=null,fillRequest=null;
+  const mixedMountReady=()=>!!current?.mixed&&!!current.report.expectedDrills?.length&&current.report.preview.pads.some(p=>p.drill===undefined);
   const artwork=p=>Object.hasOwn(p??{},"silkscreen")||Object.hasOwn(p??{},"silkLabels");
   const fillStatus=s=>$("fill-status").textContent=s;
   const fillButtons=()=>{
@@ -357,14 +359,14 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("net-merge").disabled=nets.length<2;
     fill("route",[["","新規"],...next.document.project.routes.map(r=>[r.id,r.id+" / "+r.net])]);
     $("place").disabled=!next.document.project.components.length;
-    $("add").disabled=pins.length<2;$("board").disabled=!next.report.board;
+    $("add").disabled=pins.length<2||(next.mixed&&!mixedMountReady());$("board").disabled=!next.report.board;
     $("start-layer").disabled=!next.mixed;
     $("schematic-group").disabled=false;$("net-group").disabled=false;
-    $("sketch").disabled=false;$("drag").disabled=false;
+    $("sketch").disabled=!!next.mixed&&!mixedMountReady();$("drag").disabled=false;
     placement();routeSelection();refreshZones(replace);refreshSilk(replace);draw();renderSchematic(next.document.project,next.catalog);
     clearAssembly(interrupted?"設計変更により実装参考ZIP取得を無効化しました":undefined);
     if(!plotBusy)plotStatus("製造参考ZIP未取得");
-    status((next.mixed?"混在編集: ":"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可"+(next.document.project.zones?.length?"・未充填ゾーンあり（専用参考ZIPのみ）":""));
+    status((next.mixed?(mixedMountReady()?"混在編集: ":"混在編集: THTとSMDを追加してください・"):"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可"+(next.document.project.zones?.length?"・未充填ゾーンあり（専用参考ZIPのみ）":""));
   }
   function load(doc,mixed=$("mixed-load").checked){
     const next=mixed?mixedView(openMixedZonedSilkEditorDocument(base(),doc,mixedOptions())):
@@ -392,7 +394,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   }
   function refreshZones(replace){
     const p=current.document.project,zones=p.zones??[];
-    $("zone-group").disabled=!current.mixed;
+    $("zone-group").disabled=!mixedMountReady();
     fill("zone-net",p.nets.map(n=>[n.name,n.name]),replace?"":$("zone-net").value);
     fill("zone-id",[["","新規"],...zones.map(z=>[z.id,z.id+" / "+z.net+" / "+z.layer])],replace?"":$("zone-id").value);
     $("zone-add").disabled=!current.mixed||!p.nets.length||zones.length>=16;
@@ -419,7 +421,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   function refreshSilk(replace){
     const lines=current.document.project.silkscreen??[],labels=current.document.project.silkLabels??[];
     const owned=new Set(labels.flatMap(l=>l.lineIds));
-    $("silk-group").disabled=!current.mixed||hasLocalEvidence(current.document);
+    $("silk-group").disabled=!mixedMountReady()||hasLocalEvidence(current.document);
     $("silk-add").disabled=lines.length>=500;
     fill("silk-id",[["","新規"],...lines.filter(s=>!owned.has(s.id)).map(s=>[s.id,s.id+" / "+s.layer])],replace?"":$("silk-id").value);
     if(replace){$("silk-layer").value="top";$("silk-width").value=.2;for(const k of ["x1","y1","x2","y2"])$("silk-"+k).value="";}
@@ -507,7 +509,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("zone-id").onchange=selectZone;
   for(const kind of ["add","update","remove"])$("zone-"+kind).onclick=()=>zoneEdit(kind+"-zone");
   $("new").onclick=()=>guard(()=>{
-    const frozen=(current?.document.evidence??sourceEvidence()).filter(e=>e.registeredDraft===true);
+    const frozen=(current?.document.evidence??sourceEvidence()).filter(e=>e.registeredDraft===true&&e.preview?.source===INDEPENDENT_PREVIEW_SOURCE);
     const {document:doc}=createBlankMixedReviewDocument(base(),"Untitled mixed four-layer",40,30,frozen);
     doc.project.schemaVersion=4;doc.project.board.copperLayerCount=4;
     load(doc,true);
