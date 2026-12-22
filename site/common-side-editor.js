@@ -133,6 +133,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-save">共通JSON保存</button>
   <button type="button" id="common-side-board">参考KiCad PCB保存</button>
   <p>同一オリジンのKiCadサービスへ作業コピーと固定資料を送信して独立検証します。静的Pages単体では利用不可。BOM/CPL・発注承認なし。</p>
+  <button type="button" id="common-side-auto-review" disabled>設計に合わせて製造参考ZIPを取得（発注不可）</button>
+  <p role="status" id="common-side-auto-review-status">未読込</p>
   <button type="button" id="common-side-plots" disabled>両面独立製造検証・参考ZIP取得</button>
   <button type="button" id="common-side-parts-plots" disabled>混在4層・部品表/配置基準点付き参考ZIP取得</button>
   <button type="button" id="common-side-plots-cancel" disabled>製造ZIP取得を中止</button>
@@ -161,6 +163,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("zoned-silk-plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady(true);
     $("zoned-silk-parts").disabled=$("zoned-silk-plots").disabled;
     $("zoned-silk-correction").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady(true)||!assembly?.zonedSnapshot;
+    autoPlotButtons();
   };
   function clearFill(message="充填未実行"){
     fillRequest?.abort();fillRows=[];fillSnapshot=null;fillStatus(message);fillButtons();
@@ -168,6 +171,28 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   const plotReady=()=>!!current?.report.board&&!current.report.preview.ratlines.length;
   const zonePlotReady=(silk=false)=>!!current?.mixed&&!!current.document.project.zones?.length&&!current.report.preview.ratlines.length&&!hasLocalEvidence(current.document)&&(silk?!!current.document.project.silkscreen?.length:!artwork(current.document.project));
   const ready=()=>plotReady()&&(!current.mixed||!hasLocalEvidence(current.document));
+  // Select the richest supported review scope without dropping physical features.
+  // Existing service-specific admission, hashes and review-only gates still apply.
+  function autoPlotMode(){
+    if(!current)return null;
+    const p=current.document.project;
+    if(current.mixed){
+      if(p.zones?.length)return zonePlotReady(true)?"zoned-silk-parts":zonePlotReady()?"zone-plots":null;
+      if(artwork(p))return null;
+      return ready()?"parts-plots":null;
+    }
+    return plotReady()?"plots":null;
+  }
+  function autoPlotButtons(){
+    const mode=autoPlotMode();
+    $("auto-review").disabled=!mode||plotBusy||assemblyBusy||!!fillRequest;
+    const descriptions={"zoned-silk-parts":"銅箔・両面シルク・部品表/配置基準点付き（補正前）",
+      "zone-plots":"銅箔付きGerber・ドリル（部品表/配置補正は未対応）",
+      "parts-plots":"Gerber・ドリル・部品表/配置基準点付き（補正前）",
+      plots:"Gerber・ドリル（BOM/CPLなし）"};
+    $("auto-review-status").textContent=mode?descriptions[mode]+" / 発注不可":current?
+      "この設計は未配線または未対応の製造参考形式です。設計の内容を省略して出力しません。":"未読込";
+  }
   const plotButtons=()=>{
     $("plots").disabled=plotBusy||assemblyBusy||!plotReady();
     $("zone-plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady();
@@ -178,6 +203,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("assembly-template").disabled=plotBusy||assemblyBusy||!ready();
     $("assembly-submit").disabled=plotBusy||assemblyBusy||!ready()||!assembly||!!current?.mixed;
     $("zoned-silk-correction").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady(true)||!assembly?.zonedSnapshot;
+    autoPlotButtons();
     $("assembly-combined").disabled=plotBusy||assemblyBusy||!ready()||!assembly;
     $("assembly-cancel").disabled=!assemblyRequest||assemblyRequest.signal.aborted;
     for(const el of $("assembly-fields").querySelectorAll("input"))el.disabled=assemblyBusy;
@@ -819,6 +845,12 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   $("zoned-silk-parts").onclick=()=>requestPlots(true,true,true);
   $("plots").onclick=()=>requestPlots();
   $("parts-plots").onclick=()=>requestPlots(true);
+  $("auto-review").onclick=()=>{
+    const mode=autoPlotMode();
+    if(!mode||plotBusy||assemblyBusy||fillRequest)return;
+    // Delegate rather than bypass the explicit scope-specific request checks.
+    $(mode).click();
+  };
   const assemblyKeys=["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"];
   const assemblyLabels=["中心X mm","中心Y mm","角度補正 °","中心位置の根拠","角度の根拠"];
   function showAssembly(t,before,token,baseSnapshot,localEvidence){
