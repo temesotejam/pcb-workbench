@@ -362,10 +362,6 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     if(replace){$("zone-clearance").value=.2;$("zone-layer").value="top";for(const k of zoneKeys)$("zone-"+k).value="";}
     selectZone();
     $("zone-status").textContent=current.mixed?zones.length+" / 16 未充填ゾーン（充填・DRC未実行）":"混在4層モードのみ";
-    if(zones.length||artwork(p)){
-      $("sketch").checked=$("drag").checked=false;
-      $("sketch").disabled=$("drag").disabled=true;
-    }
   }
   function zoneEdit(type){
     guard(()=>{
