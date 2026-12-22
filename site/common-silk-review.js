@@ -168,8 +168,6 @@ export function openMixedZonedSilkEditorDocument(base,source,options={}){
   const p=source?.project;
   if(!mixedArtworkPresent(p))
     return openCommonMixedSideFourLayerReviewDocument(base,source,{...options,allowZones:true});
-  if(p.silkLabels!==undefined&&(!Array.isArray(p.silkLabels)||p.silkLabels.length))
-    throw Error("Mixed editor currently supports independent silk lines only");
   const zoneOnly=structuredClone(source),silkOnly=structuredClone(source);
   for(const k of fields)delete zoneOnly.project[k];
   delete silkOnly.project.zones;
@@ -186,7 +184,8 @@ export function openMixedZonedSilkEditorDocument(base,source,options={}){
 export function editMixedZonedSilkEditorDocument(base,source,edit,options={}){
   const {document}=openMixedZonedSilkEditorDocument(base,source,options);
   const has=mixedArtworkPresent(document.project);
-  const silkEdit=["add-silk-line","update-silk-line","remove-silk-line"].includes(edit?.type);
+  const silkEdit=["add-silk-line","update-silk-line","remove-silk-line",
+    "add-silk-label","update-silk-label","remove-silk-label"].includes(edit?.type);
   if(!has&&!silkEdit)
     return editCommonMixedSideFourLayerReviewDocument(base,document,edit,{...options,allowZones:true});
   if(silkEdit){

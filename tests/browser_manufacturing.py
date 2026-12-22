@@ -1125,8 +1125,10 @@ def run():
                     assert json.loads(Path(fill_save.value.path()).read_text(encoding="utf8")) == zoned
                     # Explicit zoned download uses a fresh independent fill, not the preview.
                     expect(side("zone-plots")).to_be_enabled()
+                    expect(side("auto-review")).to_be_enabled()
+                    expect(side("auto-review-status")).to_contain_text("部品表/配置補正は未対応")
                     with page.expect_download(timeout=390000) as zone_download:
-                        side("zone-plots").click()
+                        side("auto-review").click()
                     assert zone_download.value.suggested_filename == "PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip"
                     expect(side("plots-status")).to_contain_text("銅箔付き混在4層参考ZIP取得")
                     with zipfile.ZipFile(zone_download.value.path()) as archive:
@@ -1170,6 +1172,36 @@ def run():
                     silk_doc = json.loads(Path(silk_save.value.path()).read_text(encoding="utf8"))
                     assert {k:v for k,v in silk_doc["project"].items() if k!="silkscreen"} == zoned["project"]
                     assert silk_doc["evidence"] == zoned["evidence"]
+                    # Text is persisted as an editable label plus exact mirrored strokes.
+                    side("label-text").fill("R1")
+                    side("label-layer").select_option("bottom")
+                    for key, value in (("x","12"),("y","-13"),("height","1.2"),("width","0.15")):
+                        side("label-"+key).fill(value)
+                    side("label-add").click()
+                    expect(side("label-status")).to_contain_text("1 文字")
+                    with page.expect_download() as label_save:
+                        side("save").click()
+                    label_doc = json.loads(Path(label_save.value.path()).read_text(encoding="utf8"))
+                    label = label_doc["project"]["silkLabels"][0]
+                    assert label["text"] == "R1" and label["layer"] == "bottom"
+                    for line in label_doc["project"]["silkscreen"]:
+                        if line["id"] in label["lineIds"]:
+                            assert line["from"]["x"] <= 12 and line["to"]["x"] <= 12
+                            expect(side("silk-id").locator("option[value='"+line["id"]+"']")).to_have_count(0)
+                    side("load").set_input_files({"name":"label.json","mimeType":"application/json",
+                        "buffer":json.dumps(label_doc).encode("utf8")})
+                    expect(side("label-id")).to_have_value("")
+                    side("label-id").select_option(label["id"])
+                    expect(side("label-text")).to_have_value("R1")
+                    side("label-text").fill("GND")
+                    side("label-update").click()
+                    expect(side("label-text")).to_have_value("GND")
+                    side("label-remove").click()
+                    expect(side("label-status")).to_contain_text("0 文字")
+                    with page.expect_download() as label_removed:
+                        side("save").click()
+                    assert json.loads(Path(label_removed.value.path()).read_text(encoding="utf8")) == silk_doc
+                    side("silk-id").select_option("S1")
                     side("silk-x2").fill("999")
                     side("silk-update").click()
                     expect(side("status")).to_contain_text("変更拒否")
@@ -1207,8 +1239,10 @@ def run():
                         assert len(archive.namelist()) == 19
                         assert json.loads(archive.read("design.json")) == silk_doc
                     expect(side("zoned-silk-parts")).to_be_enabled()
+                    expect(side("auto-review")).to_be_enabled()
+                    expect(side("auto-review-status")).to_contain_text("部品表/配置基準点付き")
                     with page.expect_download(timeout=390000) as silk_parts_download:
-                        side("zoned-silk-parts").click()
+                        side("auto-review").click()
                     assert silk_parts_download.value.suggested_filename == "PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-SILK-PARTS-DO-NOT-ORDER.zip"
                     expect(side("plots-status")).to_contain_text("銅箔・両面シルク・部品表付き混在4層参考ZIP取得")
                     with zipfile.ZipFile(silk_parts_download.value.path()) as archive:
@@ -1257,6 +1291,7 @@ def run():
                     expect(top_silk).to_have_count(1)
                     expect(bottom_silk).to_have_count(1)
                     expect(side("zoned-silk-correction")).to_be_disabled()
+                    expect(side("auto-review")).to_be_disabled()
                     with page.expect_download() as physical_save:
                         side("save").click()
                     physical_doc = json.loads(Path(physical_save.value.path()).read_text(encoding="utf8"))
@@ -1413,8 +1448,10 @@ def run():
                     from scripts.manufacturing_server import (
                         COMMON_MIXED_FOUR_PARTS_FILENAME, validate_mixed_parts_delivery, Rejected)
                     expect(side("parts-plots")).to_be_enabled()
+                    expect(side("auto-review")).to_be_enabled()
+                    expect(side("auto-review-status")).to_contain_text("部品表/配置基準点付き")
                     with page.expect_download(timeout=390000) as downloaded:
-                        side("parts-plots").click()
+                        side("auto-review").click()
                     parts_result = downloaded.value
                     assert parts_result.suggested_filename == COMMON_MIXED_FOUR_PARTS_FILENAME
                     expect(side("plots-status")).to_contain_text("参考部品 2 件")
