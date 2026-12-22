@@ -9,11 +9,12 @@ function validIdentity(v,allowBottom=false){return typeof v.lcsc==="string"&&/^C
 
 function validValue(k,v,partial){if(v===null)return partial;if(k==="datumSource"||k==="orientationSource")return description(v);return typeof v==="number"&&Number.isFinite(v)&&Math.abs(v)<=(k==="angleOffsetDeg"?360:100)}
 
-function validateTemplate(doc,complete=false,format="pcbwb-independent-assembly-correction-input"){
+function validateTemplate(doc,complete=false,format="pcbwb-independent-assembly-correction-input",allowBottom=false){
+ if(typeof allowBottom!=="boolean"||(allowBottom&&format!=="pcbwb-common-artwork-assembly-correction-input"))throw Error("Invalid correction scope");
  if(!exact(doc,top)||doc.format!==format||doc.version!==1||!["revisionSha256","boardSha256","reviewManifestSha256"].every(k=>hash(doc[k]))||!Array.isArray(doc.placements)||doc.placements.length<1||doc.placements.length>100)throw Error("独立実装補正テンプレートの形式が不正です");
  const seen=new Set();
  for(const row of doc.placements){
-  if(!exact(row,["ref",...identity,...correction])||typeof row.ref!=="string"||!/^[A-Za-z]+[0-9]+$/.test(row.ref)||row.ref.length>128||seen.has(row.ref)||!validIdentity(row)||!correction.every(k=>validValue(k,row[k],!complete)))throw Error("部品識別情報または補正値が不正・未入力です: "+String(row?.ref??"?"));
+  if(!exact(row,["ref",...identity,...correction])||typeof row.ref!=="string"||!/^[A-Za-z]+[0-9]+$/.test(row.ref)||row.ref.length>128||seen.has(row.ref)||!validIdentity(row,allowBottom)||!correction.every(k=>validValue(k,row[k],!complete)))throw Error("部品識別情報または補正値が不正・未入力です: "+String(row?.ref??"?"));
   seen.add(row.ref);
  }
  return JSON.parse(JSON.stringify(doc));

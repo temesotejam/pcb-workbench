@@ -1227,6 +1227,26 @@ def run():
                         assert {p["side"] for p in audit["placements"]} == {"Top", "Bottom"}
                         assert audit["reviewPartsCount"] == len(silk_doc["project"]["components"])
                         assert all(audit[k] is False for k in ("centroidVerified", "rotationVerified", "assemblyVerified", "orderReady"))
+                    expect(side("zoned-silk-correction")).to_be_enabled()
+                    expect(side("assembly-fields").locator("input")).to_have_count(5 * audit["reviewPartsCount"])
+                    side("zoned-silk-correction").click()
+                    expect(side("assembly-status")).to_contain_text("補正値・根拠を全て入力")
+                    for key, value in [("offsetXmm","0.25"),("offsetYmm","0.5"),
+                                       ("angleOffsetDeg","15"),("datumSource","synthetic test datum"),
+                                       ("orientationSource","synthetic test orientation")]:
+                        fields = side("assembly-fields").locator(f'input[data-correction="{key}"]')
+                        for i in range(fields.count()):
+                            fields.nth(i).fill(value)
+                    with page.expect_download(timeout=390000) as corrected:
+                        side("zoned-silk-correction").click()
+                    assert corrected.value.suggested_filename == "PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-SILK-JLCPCB-TABLES-DO-NOT-ORDER.zip"
+                    expect(side("assembly-status")).to_contain_text("補正済みBOM/CPL参考ZIP取得（発注不可）")
+                    with zipfile.ZipFile(corrected.value.path()) as archive:
+                        corrected_manifest = json.loads(archive.read("review-manifest.json"))
+                        assert len(archive.namelist()) == 5
+                        assert corrected_manifest["mixedSides"] is True
+                        assert corrected_manifest["orderReady"] is False
+                        assert corrected_manifest["boardSha256"] == manifest["files"]["reference.kicad_pcb"]["sha256"]
                     for silk_id in ("S1","S2"):
                         side("silk-id").select_option(silk_id)
                         side("silk-remove").click()
@@ -1235,6 +1255,8 @@ def run():
                     expect(side("zone-plots")).to_be_enabled()
                     expect(side("zoned-silk-plots")).to_be_disabled()
                     expect(side("zoned-silk-parts")).to_be_disabled()
+                    expect(side("zoned-silk-correction")).to_be_disabled()
+                    expect(side("assembly-fields").locator("input")).to_have_count(0)
                     with page.expect_download() as silk_removed:
                         side("save").click()
                     assert json.loads(Path(silk_removed.value.path()).read_text(encoding="utf8")) == zoned
