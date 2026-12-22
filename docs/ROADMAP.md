@@ -1,3 +1,9 @@
+### Hosted mixed four-layer zoned silk fill preview (2026-12-22 JST)
+
+- PR #476 final head 91da858 passed all three [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/50983853954), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/50983853998), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/50983854005); squash merged 2b305ba.
+- Candidate: explicit authenticated GET/HEAD/POST `/api/common-mixed-four-layer-zoned-silk-preview`. Reuse same-origin request controls, bounded fresh fill and independent DRC/contour stages, explicit separate preview/archive scope, exact design and hash binding. Frozen evidence and nonempty silk required; legacy preview rejects artwork. No plot or assembly qualification, no user-design edits or orders.
+- Added mocked stages, scope rejection, HTTP authentication/origin dispatch and fresh RR/RC KiCad service regressions. Adapted JS regression syntax parsed in V8; full tests pending. Direct git DNS failed; Bun/KiCad CLI absent. Require all three final-head CI before merge. Next: browser capability/request selection, exact revision invalidation and combined display, then assembly and general editing.
+
 ### Mixed four-layer zoned silk fill-only preview core (2026-12-22 JST)
 
 - PR #475 final head fea5d98 passed all three [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/50974243124), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/50974243142), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/50974243097); squash merged dd8fc85.
