@@ -726,7 +726,32 @@ try{
      assert.ok(Math.abs(p.candidateYmm-a.kiCadYmm-ry)<1e-6);
      assert.equal(p.candidateRotationDeg,(a.modelRotationDeg+15)%360);
    }
+   // Hosted correction uses the exact cached archive, not a regenerated board.
+   const hostedTable=execFileSync("python3",["-c",`import hashlib, json, sys
+from pathlib import Path
+from scripts.hosted_common_correction import CorrectionSession
+archive = Path(sys.argv[1]).read_bytes()
+source = json.dumps({"bundleSha256": hashlib.sha256(archive).hexdigest(),
+                     "corrections": json.loads(Path(sys.argv[2]).read_text())}).encode()
+slot = CorrectionSession()
+slot.remember(archive, mixed_sides=True)
+try:
+    slot.submit(source)
+except ValueError:
+    pass
+else:
+    raise AssertionError("Legacy correction accepted mixed scope")
+sys.stdout.buffer.write(slot.submit(source, mixed_sides=True))
+`,partsZoneZip,correctionPath],{timeout:120000,maxBuffer:8*1024*1024});
+   const hostedTableEntries=unzipSync(hostedTable);
    const tableEntries=unzipSync(readFileSync(tableZip));
+   assert.deepEqual(Object.keys(hostedTableEntries).sort(),Object.keys(tableEntries).sort());
+   for(const name of ["REVIEW_ONLY-JLCPCB-BOM.csv","REVIEW_ONLY-JLCPCB-CPL.csv"])
+     assert.deepEqual(hostedTableEntries[name],tableEntries[name]);
+   const hostedTableManifest=JSON.parse(Buffer.from(hostedTableEntries["review-manifest.json"]).toString());
+   assert.equal(hostedTableManifest.mixedSides,true);
+   assert.equal(hostedTableManifest.reviewManifestSha256,template.reviewManifestSha256);
+   assert.equal(hostedTableManifest.orderReady,false);
    assert.equal(Object.keys(tableEntries).length,5);
    const tableManifest=JSON.parse(Buffer.from(tableEntries["review-manifest.json"]).toString());
    assert.equal(tableManifest.mixedSides,true);
