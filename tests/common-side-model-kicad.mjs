@@ -575,6 +575,32 @@ try{
    assert.equal(changedSilk.document.project.silkscreen[0].width,.25);
    assert.throws(()=>editMixedZonedSilkEditorDocument(base,silkEdited,{type:"update-silk-line",...silkZone.project.silkscreen[0],layer:"inner1"},silkOptions));
    const resizeArtwork=(d,e)=>editMixedZonedSilkEditorDocument(base,d,e,silkOptions);
+   // Real label objects retain exact generated strokes, including mirrored bottom text.
+   const frontLabel={type:"add-silk-label",text:"R1",layer:"top",at:{x:-12,y:11},height:1.2,width:.15};
+   const backLabel={...frontLabel,text:"C1",layer:"bottom",at:{x:12,y:-13}};
+   const front=resizeArtwork(silkEdited,frontLabel);
+   const both=resizeArtwork(front.document,backLabel);
+   assert.equal(both.report.board,null);
+   const [fl,bl]=both.document.project.silkLabels;
+   assert.deepEqual([fl.id,bl.id],["L1","L2"]);
+   const owned=(d,l)=>d.project.silkscreen.filter(s=>l.lineIds.includes(s.id));
+   assert.ok(owned(both.document,fl).every(s=>s.layer==="top"&&s.from.x>=fl.at.x&&s.to.x>=fl.at.x));
+   assert.ok(owned(both.document,bl).every(s=>s.layer==="bottom"&&s.from.x<=bl.at.x&&s.to.x<=bl.at.x));
+   assert.deepEqual(openMixedZonedSilkEditorDocument(base,JSON.parse(JSON.stringify(both.document)),silkOptions).document,both.document);
+   for(const k of ["components","routes","nets","zones","board"])assert.deepEqual(both.document.project[k],silkEdited.project[k]);
+   assert.deepEqual(both.document.evidence,silkEdited.evidence);
+   assert.throws(()=>resizeArtwork(both.document,{type:"remove-silk-line",id:bl.lineIds[0]}),/owning silk label/);
+   const tampered=structuredClone(both.document);
+   tampered.project.silkLabels[1].text="X";
+   assert.throws(()=>openMixedZonedSilkEditorDocument(base,tampered,silkOptions));
+   assert.throws(()=>resizeArtwork(both.document,{...backLabel,at:{x:999,y:0}}),/outside board/);
+   const updatedLabel=resizeArtwork(both.document,{...backLabel,type:"update-silk-label",id:"L2",text:"GND"});
+   assert.equal(updatedLabel.document.project.silkLabels[1].text,"GND");
+   assert.deepEqual(updatedLabel.document.project.silkLabels[0],fl);
+   assert.deepEqual(resizeArtwork(updatedLabel.document,{type:"remove-silk-label",id:"L2"}).document,front.document);
+   assert.deepEqual(resizeArtwork(front.document,{type:"remove-silk-label",id:"L1"}).document,silkEdited);
+   assert.deepEqual(resizeArtwork(resizeArtwork(zoned.document,frontLabel).document,{type:"remove-silk-label",id:"L1"}).document,zoned.document);
+   assert.equal(JSON.stringify(silkEdited),beforeSilk);
    const expanded=resizeArtwork(silkEdited,{type:"board-settings",name:"Expanded "+label,width:48,height:36});
    assert.deepEqual(expanded.document.project.board,{width:48,height:36,copperLayerCount:4});
    assert.equal(expanded.report.board,null);
@@ -602,12 +628,15 @@ try{
    assert.equal(layoutWireUpdated.report.board,null);
    // Independently manufacture the actual resized and re-drawn design, not a stripped copy.
    const resizedPath=join(root,label+"-resized-artwork.json"),resizedZip=join(root,label+"-resized-artwork.zip");
-   writeFileSync(resizedPath,JSON.stringify(layoutWireUpdated.document));
+   const labelledManufacturing=resizeArtwork(resizeArtwork(layoutWireUpdated.document,frontLabel).document,backLabel).document;
+   writeFileSync(resizedPath,JSON.stringify(labelledManufacturing));
    const resizedManufacturing=reviewCommonZones(resizedPath,resizedZip,{...fillOptions,includeSilk:true,includeGerbers:true});
    assert.equal(resizedManufacturing.gerberVerified,true);
    assert.equal(resizedManufacturing.orderReady,false);
    assert.equal(resizedManufacturing.drc.unconnected,0);
-   assert.deepEqual(JSON.parse(Buffer.from(unzipSync(readFileSync(resizedZip))["design.json"]).toString()),layoutWireUpdated.document);
+   assert.deepEqual(JSON.parse(Buffer.from(unzipSync(readFileSync(resizedZip))["design.json"]).toString()),labelledManufacturing);
+   for(const [side,layer] of [["Top","top"],["Bot","bottom"]])
+     assert.equal(resizedManufacturing.plotEvidence.silkscreenParity[side].strokes,labelledManufacturing.project.silkscreen.filter(s=>s.layer===layer).length);
    assert.equal(JSON.stringify(silkEdited),beforeSilk);
    // Physical edits must not require deleting artwork or zone outlines.
    const oldRoute=silkEdited.project.routes[0];
