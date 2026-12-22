@@ -1448,8 +1448,10 @@ def run():
                     from scripts.manufacturing_server import (
                         COMMON_MIXED_FOUR_PARTS_FILENAME, validate_mixed_parts_delivery, Rejected)
                     expect(side("parts-plots")).to_be_enabled()
+                    expect(side("auto-review")).to_be_enabled()
+                    expect(side("auto-review-status")).to_contain_text("部品表/配置基準点付き")
                     with page.expect_download(timeout=390000) as downloaded:
-                        side("parts-plots").click()
+                        side("auto-review").click()
                     parts_result = downloaded.value
                     assert parts_result.suggested_filename == COMMON_MIXED_FOUR_PARTS_FILENAME
                     expect(side("plots-status")).to_contain_text("参考部品 2 件")
