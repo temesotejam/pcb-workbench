@@ -1074,7 +1074,7 @@ def run():
                     side("load").set_input_files({"name":"empty.json","mimeType":"application/json",
                                                   "buffer":json.dumps(empty_doc).encode("utf8")})
                     expect(side("status")).to_contain_text("THTとSMDを追加")
-                    assert side("new-part").locator("option").filter(has_text=code).count() == 0
+                    expect(side("new-part").locator("option").filter(has_text=code)).to_have_count(0)
                     reference = page.evaluate("""async code=>{
                       const part=(await (await fetch('catalog.json')).json()).parts.find(p=>p.lcsc===code);
                       return {format:'pcbwb-exact-footprint-reference',version:1,units:'mm',lcsc:code,
