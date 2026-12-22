@@ -1,7 +1,7 @@
 // Independent working copy: no storage writes; explicit hosted review only.
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "./common-side-aware-review.js";
 
-import {openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument} from "./round-tht-migration.js";
+import {openMixedZonedSilkEditorDocument,editMixedZonedSilkEditorDocument} from "./common-silk-review.js";
 import {ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {appendRouteWaypoint,routeDraftCopper} from "./route-geometry.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
@@ -17,7 +17,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   const panel=document.createElement("details");
   panel.id="common-side-panel";
   panel.innerHTML=`<summary>共通4層・両面配置と配線（参考）</summary>
-  <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。銅箔ゾーンは混在モードの矩形範囲編集のみ、シルク非対応。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
+  <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。混在モードは矩形銅箔ゾーンと両面シルク線分に対応（固定資料のみ）。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
   <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・登録済み円形THT（表面基準）・固定資料SMDの追加/未接続部品削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・接合点・線分ラベル編集に対応。電気的な線分分割は対象ネットのPCB配線削除後のみ。未配線部品のPCBドラッグ移動（THT・表面/裏面SMD）に対応。混在4層の独立製造参考ZIPは認証付きホストサービス接続時のみ取得できます。混在4層のBOM/CPL補正入力と統合参考ZIPに対応（固定資料のみ）。混在モードは未充填ゾーンの追加・更新・削除に対応。ゾーン付き製造参考ZIPは専用ボタンから取得可能、発注不可。</p>
   <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
@@ -92,7 +92,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-update">選択配線を更新</button>
   <button type="button" id="common-side-remove">選択配線を削除</button>
   <fieldset id="common-side-zone-group" disabled><legend>混在4層の銅箔ゾーン（未充填・最大16個）</legend>
-  <p>中心原点・表面基準の矩形範囲です。破線は銅箔ではありません。ゾーンが存在する間は他の設計編集と通常の製造出力を拒否します。認証付き同一オリジンのKiCadサービスで充填・独立DRCを行い、表示専用の結果を取得できます（登録済み固定資料のみ）。静的Pages単体では利用できません。</p>
+  <p>中心原点・表面基準の矩形範囲です。破線は銅箔ではありません。ゾーンまたはシルクが存在する間は、ゾーン・シルク以外の設計編集と通常の製造出力を拒否します。シルク付きの充填表示は未対応です。認証付き同一オリジンのKiCadサービスで充填・独立DRCを行い、表示専用の結果を取得できます（登録済み固定資料のみ）。静的Pages単体では利用できません。</p>
   <label>対象ゾーン<select id="common-side-zone-id"></select></label>
   <label>ネット<select id="common-side-zone-net"></select></label>
   <label>層<select id="common-side-zone-layer"><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
@@ -107,8 +107,19 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <p role="status" id="common-side-zone-status">未読込</p>
   <button type="button" id="common-side-fill-run" disabled>銅箔充填・独立DRC（表示専用）</button>
   <button type="button" id="common-side-zone-plots" disabled>銅箔付きGerber・ドリル参考ZIP取得（発注不可）</button>
+  <button type="button" id="common-side-zoned-silk-plots" disabled>銅箔・両面シルク付き製造参考ZIP取得（発注不可）</button>
   <button type="button" id="common-side-fill-clear" disabled>充填表示を破棄／中止</button>
   <p role="status" id="common-side-fill-status">充填未実行</p>
+  </fieldset>
+  <fieldset id="common-side-silk-group" disabled><legend>混在4層・両面シルク線分（参考）</legend>
+  <p>中心原点・表面から透視した mm 座標。裏面も同じ座標系。文字ラベルは未対応。</p>
+  <label>対象線分<select id="common-side-silk-id"></select></label>
+  <label>面<select id="common-side-silk-layer"><option value="top">F.SilkS</option><option value="bottom">B.SilkS</option></select></label>
+  ${["x1","y1","x2","y2","width"].map(k=>`<label>${k} mm<input id="common-side-silk-${k}" type="number" step="0.001"></label>`).join("")}
+  <button type="button" id="common-side-silk-add">線分追加</button>
+  <button type="button" id="common-side-silk-update">線分更新</button>
+  <button type="button" id="common-side-silk-remove">線分削除</button>
+  <p role="status" id="common-side-silk-status">未読込</p>
   </fieldset>
   <button type="button" id="common-side-save">共通JSON保存</button>
   <button type="button" id="common-side-board">参考KiCad PCB保存</button>
@@ -131,21 +142,24 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   let current=null,epoch=0,plotBusy=false,drag=null,sketch=null,sketchCursor=null;
   let assembly=null,assemblyBusy=false,plotRequest=null,assemblyRequest=null;
   let fillRows=[],fillSnapshot=null,fillRequest=null;
+  const artwork=p=>Object.hasOwn(p??{},"silkscreen")||Object.hasOwn(p??{},"silkLabels");
   const fillStatus=s=>$("fill-status").textContent=s;
   const fillButtons=()=>{
-    $("fill-run").disabled=!!fillRequest||plotBusy||assemblyBusy||!current?.mixed||!current.document.project.zones?.length||!!current.report.preview.ratlines.length||hasLocalEvidence(current.document);
+    $("fill-run").disabled=!!fillRequest||plotBusy||assemblyBusy||!current?.mixed||!current.document.project.zones?.length||!!current.report.preview.ratlines.length||hasLocalEvidence(current.document)||artwork(current.document.project);
     $("fill-clear").disabled=!fillRequest&&!fillRows.length;
     $("zone-plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady();
+    $("zoned-silk-plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady(true);
   };
   function clearFill(message="充填未実行"){
     fillRequest?.abort();fillRows=[];fillSnapshot=null;fillStatus(message);fillButtons();
   }
   const plotReady=()=>!!current?.report.board&&!current.report.preview.ratlines.length;
-  const zonePlotReady=()=>!!current?.mixed&&!!current.document.project.zones?.length&&!current.report.preview.ratlines.length&&!hasLocalEvidence(current.document);
+  const zonePlotReady=(silk=false)=>!!current?.mixed&&!!current.document.project.zones?.length&&!current.report.preview.ratlines.length&&!hasLocalEvidence(current.document)&&(silk?!!current.document.project.silkscreen?.length:!artwork(current.document.project));
   const ready=()=>plotReady()&&(!current.mixed||!hasLocalEvidence(current.document));
   const plotButtons=()=>{
     $("plots").disabled=plotBusy||assemblyBusy||!plotReady();
     $("zone-plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady();
+    $("zoned-silk-plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady(true);
     $("parts-plots").disabled=$("plots").disabled||!current?.mixed;
     $("plots-cancel").disabled=!plotRequest||plotRequest.signal.aborted;
     $("assembly-template").disabled=plotBusy||assemblyBusy||!ready();
@@ -261,6 +275,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
         transform:"rotate("+(-a.rotation)+" "+a.x+" "+(-a.y)+")",...attrs},label);
       if(plated)add("circle",{cx:a.x,cy:-a.y,r:a.drill/2,fill:"#16332e","pointer-events":"none","data-side-plated-hole":a.ref+":"+a.pin,"data-side-hole-ref":a.ref});
     }
+    for(const s of current.document.project.silkscreen??[])if(visible(s.layer))line(s,{stroke:s.layer==="top"?"#fff1b8":"#d7e6ff","stroke-width":s.width,"stroke-linecap":"round","pointer-events":"none","data-side-silk":s.id,"data-layer":s.layer});
     for(const [i,v] of p.vias.entries()){add("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:nearVias.has(i)||copperVias.has(i)?"#ffb347":"#d3a552","data-side-via":v.routeId??v.net,...(nearVias.has(i)?{"data-side-route-clearance":""}:{}),...(copperVias.has(i)?{"data-side-copper-clearance":""}:{})},v.net);
       add("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#16332e"});}
   }
@@ -303,14 +318,14 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("start-layer").disabled=!next.mixed;
     $("schematic-group").disabled=false;$("net-group").disabled=false;
     $("sketch").disabled=false;$("drag").disabled=false;
-    placement();routeSelection();refreshZones(replace);draw();renderSchematic(next.document.project,next.catalog);
+    placement();routeSelection();refreshZones(replace);refreshSilk(replace);draw();renderSchematic(next.document.project,next.catalog);
     clearAssembly(interrupted?"設計変更により実装参考ZIP取得を無効化しました":undefined);
     if(!plotBusy)plotStatus("製造参考ZIP未取得");
     status((next.mixed?"混在編集: ":"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可"+(next.document.project.zones?.length?"・未充填ゾーンあり（専用参考ZIPのみ）":""));
   }
   function load(doc){
     const mixed=$("mixed-load").checked;
-    const next=mixed?mixedView(openCommonMixedSideFourLayerReviewDocument(base(),doc,mixedOptions())):
+    const next=mixed?mixedView(openMixedZonedSilkEditorDocument(base(),doc,mixedOptions())):
       openCommonSideAwareReviewDocument(base(),doc,editorOptions());
     if(current&&!confirmReplace()){status("置換を取消しました");return}
     accept(next,true);
@@ -321,7 +336,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   }
   function edit(change){
     const before=requireCurrent();
-    accept(before.mixed?mixedView(editCommonMixedSideFourLayerReviewDocument(base(),before.document,change,mixedOptions())):
+    accept(before.mixed?mixedView(editMixedZonedSilkEditorDocument(base(),before.document,change,mixedOptions())):
       editCommonSideAwareReviewDocument(base(),before.document,change,editorOptions()));
   }
   const zoneKeys=["xMin","yMin","xMax","yMax"];
@@ -341,7 +356,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     if(replace){$("zone-clearance").value=.2;$("zone-layer").value="top";for(const k of zoneKeys)$("zone-"+k).value="";}
     selectZone();
     $("zone-status").textContent=current.mixed?zones.length+" / 16 未充填ゾーン（充填・DRC未実行）":"混在4層モードのみ";
-    if(zones.length){
+    if(zones.length||artwork(p)){
       $("sketch").checked=$("drag").checked=false;
       $("sketch").disabled=$("drag").disabled=true;
     }
@@ -355,6 +370,35 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       edit({type,...(type==="update-zone"?{id:$("zone-id").value}:{}),net:$("zone-net").value,layer:$("zone-layer").value,clearance:$("zone-clearance").valueAsNumber,bounds});
     });
   }
+  function selectSilk(){
+    const s=current?.document.project.silkscreen?.find(s=>s.id===$("silk-id").value);
+    $("silk-update").disabled=$("silk-remove").disabled=!s;
+    if(!s)return;
+    $("silk-layer").value=s.layer;
+    for(const [k,v] of Object.entries({x1:s.from.x,y1:s.from.y,x2:s.to.x,y2:s.to.y,width:s.width}))$("silk-"+k).value=v;
+  }
+  function refreshSilk(replace){
+    const lines=current.document.project.silkscreen??[];
+    $("silk-group").disabled=!current.mixed||hasLocalEvidence(current.document);
+    $("silk-add").disabled=lines.length>=500;
+    fill("silk-id",[["","新規"],...lines.map(s=>[s.id,s.id+" / "+s.layer])],replace?"":$("silk-id").value);
+    if(replace){$("silk-layer").value="top";$("silk-width").value=.2;for(const k of ["x1","y1","x2","y2"])$("silk-"+k).value="";}
+    selectSilk();
+    $("silk-status").textContent=lines.length+" / 500 シルク線分（独立検証未実行）";
+  }
+  function silkEdit(type){
+    guard(()=>{
+      if(!requireCurrent().mixed||hasLocalEvidence(current.document))throw Error("固定資料の混在4層モードが必要です");
+      if(sketch||drag)throw Error("先に仮操作を取消してください");
+      const id=$("silk-id").value;
+      if(type==="remove-silk-line"){edit({type,id});return;}
+      const n=k=>$("silk-"+k).valueAsNumber;
+      edit({type,...(type==="update-silk-line"?{id}:{}),layer:$("silk-layer").value,width:n("width"),
+        from:{x:n("x1"),y:n("y1")},to:{x:n("x2"),y:n("y2")}});
+    });
+  }
+  $("silk-id").onchange=selectSilk;
+  for(const kind of ["add","update","remove"])$("silk-"+kind).onclick=()=>silkEdit(kind+"-silk-line");
   async function requestFill(){
     if(fillRequest||plotBusy||assemblyBusy)return;
     clearFill();draw();
@@ -363,7 +407,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     fillRequest=controller;fillButtons();
     const deadline=setTimeout(()=>{if(fillRequest===controller){clearFill("充填不可: 制限時間を超過しました");draw();}},240000);
     try{
-      if(!before?.mixed||!before.document.project.zones?.length||before.report.preview.ratlines.length||!baseSnapshot||!globalThis.crypto?.subtle)
+      if(!before?.mixed||!before.document.project.zones?.length||artwork(before.document.project)||before.report.preview.ratlines.length||!baseSnapshot||!globalThis.crypto?.subtle)
         throw Error("配線済み混在4層ゾーン設計とHTTPSまたはlocalhostが必要です");
       if(hasLocalEvidence(before.document))throw Error("登録済み固定資料のみ対応しています");
       if(!window.confirm("現在の設計と固定部品資料を同一オリジンの銅箔充填サービスへ送信します。表示専用・発注不可。続行しますか？")){fillStatus("送信を取り消しました");return;}
@@ -666,7 +710,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       if(!valid())return;
       return bytes;
   }
-  async function requestPlots(partsReview=false,zoned=false){
+  async function requestPlots(partsReview=false,zoned=false,silk=false){
     if(plotBusy||assemblyBusy||fillRequest)return;
     const before=current,token=epoch,baseSnapshot=catalog();
     const controller=new AbortController();
@@ -674,7 +718,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     plotRequest=controller;plotBusy=true;plotButtons();fillButtons();
     const deadline=setTimeout(()=>cancelPlots("取得不可: 製造ZIP取得の制限時間を超過しました"),360000);
     try{
-      if(!(zoned?zonePlotReady():plotReady())||!baseSnapshot||!globalThis.crypto?.subtle)
+      if(!(zoned?zonePlotReady(silk):plotReady())||!baseSnapshot||!globalThis.crypto?.subtle)
         throw Error("配線済みの設計とHTTPSまたはlocalhostが必要です");
       const document=before.document,mixed=Boolean(before.mixed),localEvidence=hasLocalEvidence(document);
       if(partsReview&&!mixed)throw Error("混在4層の設計が必要です");
@@ -687,33 +731,35 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       const sha=async v=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
       const hash=await sha(source);
       if(!valid())return;
-      const endpoint=new URL(zoned?"/api/common-mixed-four-layer-zone-plots":partsReview?"/api/common-mixed-four-layer-parts-review":mixed?"/api/common-mixed-four-layer-plots":"/api/common-side-model-plots",location.origin);
+      const endpoint=new URL(zoned?(silk?"/api/common-mixed-four-layer-zoned-silk-plots":"/api/common-mixed-four-layer-zone-plots"):partsReview?"/api/common-mixed-four-layer-parts-review":mixed?"/api/common-mixed-four-layer-plots":"/api/common-side-model-plots",location.origin);
       const opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
       plotStatus("両面製造参考サービスを確認中…");
       const info=await readServiceJson(await fetch(endpoint,opts),8192,valid);
       if(!valid())return;
-      if(info?.service!==(zoned?"pcbwb-common-mixed-four-layer-zone-plots-v1":partsReview?"pcbwb-common-mixed-four-layer-parts-review-v1":mixed?"pcbwb-common-mixed-four-layer-plots-v1":"pcbwb-common-side-model-plots-v1")||info.orderReady!==false||
+      if(info?.service!==(zoned?(silk?"pcbwb-common-mixed-four-layer-zoned-silk-plots-v1":"pcbwb-common-mixed-four-layer-zone-plots-v1"):partsReview?"pcbwb-common-mixed-four-layer-parts-review-v1":mixed?"pcbwb-common-mixed-four-layer-plots-v1":"pcbwb-common-side-model-plots-v1")||info.orderReady!==false||
          info.copperLayers!==4||info.assemblyVerified!==false||
-         (mixed?(info.gerberLayers!==9||info.localEvidenceOptIn!==false):(info.modelGerberAudit!==true||info.localEvidenceOptIn!==true))||
+         (mixed?(info.gerberLayers!==(silk?11:9)||info.localEvidenceOptIn!==false):(info.modelGerberAudit!==true||info.localEvidenceOptIn!==true))||
          (partsReview&&(info.partsReview!==true||info.manifestFiles!==18))||
-         (zoned&&info.manifestFiles!==16))
+         (zoned&&(info.manifestFiles!==(silk?18:16)||(silk&&info.silkQualified!==false))))
         throw Error("未対応の両面製造参考サービス");
       plotStatus("独立DRC・Gerber・ドリル・ネット照合中…");
       const response=await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:source});
       const bytes=await readSideZip(response,hash,sha,valid);
       if(!bytes||!valid())return;
-      const {hostedCommonSideModelPlotSummary,hostedCommonMixedFourPlotSummary,hostedCommonMixedFourZonePlotSummary}=await import("./browser-independent-review-project.js");
-      const summary=await (zoned?hostedCommonMixedFourZonePlotSummary(bytes,source):mixed?hostedCommonMixedFourPlotSummary(bytes,source,baseSnapshot,{partsReview}):hostedCommonSideModelPlotSummary(bytes,source));
+      const {hostedCommonSideModelPlotSummary,hostedCommonMixedFourPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonMixedFourZonedSilkPlotSummary}=await import("./browser-independent-review-project.js");
+      const summary=await (zoned?(silk?hostedCommonMixedFourZonedSilkPlotSummary(bytes,source):hostedCommonMixedFourZonePlotSummary(bytes,source)):mixed?hostedCommonMixedFourPlotSummary(bytes,source,baseSnapshot,{partsReview}):hostedCommonSideModelPlotSummary(bytes,source));
       if(!valid())return;
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=window.document.createElement("a");
-      a.href=url;a.download=zoned?"PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip":partsReview?"PCBWB-COMMON-MIXED-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip":mixed?"PCBWB-COMMON-MIXED-FOUR-LAYER-DO-NOT-ORDER.zip":"PCBWB-COMMON-SIDE-MODEL-DO-NOT-ORDER.zip";
+      a.href=url;a.download=zoned?(silk?"PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-SILK-DO-NOT-ORDER.zip":"PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip"):partsReview?"PCBWB-COMMON-MIXED-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip":mixed?"PCBWB-COMMON-MIXED-FOUR-LAYER-DO-NOT-ORDER.zip":"PCBWB-COMMON-SIDE-MODEL-DO-NOT-ORDER.zip";
       window.document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      if(zoned)plotStatus("銅箔付き混在4層参考ZIP取得（発注不可）・Gerber 9 層・ゾーン "+summary.zoneCount+" 件・警告 "+summary.findings+" 件・シルク/BOM/CPL未対応");
+      if(silk)plotStatus("銅箔・両面シルク付き混在4層参考ZIP取得（発注不可）・Gerber 11 層・BOM/CPL未対応");
+      else if(zoned)plotStatus("銅箔付き混在4層参考ZIP取得（発注不可）・Gerber 9 層・ゾーン "+summary.zoneCount+" 件・警告 "+summary.findings+" 件・シルク/BOM/CPL未対応");
       else plotStatus((mixed?"混在4層":"両面")+"参考ZIP取得（発注不可）・Gerber "+summary.layers+" 層・警告 "+summary.findings+" 件"+(partsReview?"・参考部品 "+summary.partsCount+" 件（実装中心・角度未検証）":"")+"・正式BOM/CPL未対応");
     }catch(e){if(valid())plotStatus("取得不可: "+e.message)}
     finally{clearTimeout(deadline);plotRequest=null;plotBusy=false;plotButtons();fillButtons();}
   }
   $("zone-plots").onclick=()=>requestPlots(false,true);
+  $("zoned-silk-plots").onclick=()=>requestPlots(false,true,true);
   $("plots").onclick=()=>requestPlots();
   $("parts-plots").onclick=()=>requestPlots(true);
   const assemblyKeys=["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"];
