@@ -569,7 +569,10 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
   // Physical draft edits keep zone outlines; the final admission revalidates
   // all routes and pads, and no filled board is exposed until a fresh review.
   if(p.zones?.length&&!["place","add-route","update-route","remove-route",
-    "add-component","remove-component","connect-pins","disconnect-schematic-pin","rename-net","merge-net","remove-net"].includes(edit?.type))
+    "add-component","remove-component","connect-pins","disconnect-schematic-pin","rename-net","merge-net","remove-net",
+    "board-settings","set-schematic-label","remove-schematic-label","update-schematic-wire","remove-schematic-wire",
+    "split-schematic-wire","move-schematic-junction","set-schematic-junction-label","remove-schematic-junction-label",
+    "connect-schematic-junction","branch-schematic-wire","set-schematic-wire-label"].includes(edit?.type))
     fail("remove mixed zones before other edits");
   const fields={"board-settings":"height,name,type,width",place:edit?.view==="schematic"?"ref,rotation,type,view,x,y":"ref,rotation,side,type,view,x,y",
     "add-component":"lcsc,rotation,side,type,x,y","remove-component":"ref,type",
