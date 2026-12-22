@@ -417,7 +417,7 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
      !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
   if(typeof fourLayer!=="boolean"||typeof includeSilk!=="boolean"||typeof includeParts!=="boolean"||(includeParts&&!includeSilk)||typeof mixedSides!=="boolean"||
-     (mixedSides&&(!fourLayer||includeSilk||includeParts)))reject();
+     (mixedSides&&(!fourLayer||includeParts)))reject();
   const plotCount=mixedSides?10:fourLayer?9:7,legendCount=includeSilk?2:0,zipCount=plotCount+legendCount+7+(includeParts?3:0);
   const fixed=["design.json","bare.kicad_pcb","reference.kicad_pcb","reference.kicad_dru","drc.json","DO_NOT_ORDER.txt"];
   const bom="REVIEW_ONLY-parts.csv",pos="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
@@ -444,7 +444,7 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
   if(doc?.project?.schemaVersion!==(fourLayer?4:3)||typeof local!=="boolean"||(mixedSides&&local!==false)||!Array.isArray(zones)||!zones.length||zones.length>16||
      stable(doc)!==stable(parse("design.json")))reject();
   const m=parse(manifestName),record=m?.files;
-  if(m?.format!==(includeSilk?"pcbwb-common-zoned-silk-review":mixedSides?"pcbwb-common-mixed-four-layer-zone-fill-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review")||m.version!==1||
+  if(m?.format!==(includeSilk?(mixedSides?"pcbwb-common-mixed-four-layer-zoned-silk-review":"pcbwb-common-zoned-silk-review"):mixedSides?"pcbwb-common-mixed-four-layer-zone-fill-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review")||m.version!==1||
      m.scope!==(includeSilk?"filled-board-silk-plot-review-only":"filled-board-plot-review-only")||
      m.localEvidence!==local||m.gerberVerified!==true||Object.hasOwn(m,"assemblyReview")!==includeParts||
      ["sourceModelParityVerified","partIdentityVerified","assemblyVerified","orderReady"].some(k=>m[k]!==false)||
@@ -548,6 +548,11 @@ export function hostedCommonZonePlotSummary(bytes,source,{fourLayer=false}={}){
 // Distinct scope: mixed mounting faces, both paste plots, registered evidence only.
 export function hostedCommonMixedFourZonePlotSummary(bytes,source){
   return hostedZonePlotSummary(bytes,source,{fourLayer:true,mixedSides:true});
+}
+
+// Mixed mounting faces plus both legend faces, frozen evidence only.
+export function hostedCommonMixedFourZonedSilkPlotSummary(bytes,source){
+  return hostedZonePlotSummary(bytes,source,{fourLayer:true,mixedSides:true,includeSilk:true});
 }
 
 // Deliberately separate scope; legacy zone-only callers cannot accept legend archives.
