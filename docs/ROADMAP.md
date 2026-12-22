@@ -1,3 +1,10 @@
+### Mixed zoned artwork physical draft editing (2026-12-22 JST)
+
+- PR #484 final head 871acfe passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51072129755), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51072129751), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51072129752); squash merged c6df809.
+- Candidate: allow explicit route add/update/remove and component placement with mixed zone outlines retained; delegate to the existing exact mixed-side admission and restore independent artwork unchanged, then re-admit the combined document. Retain attached-route move refusal, frozen evidence, no nominal board or order readiness, and clear fill/assembly/plot state on successful edits. Enable existing sketch and drag controls. Net membership, component CRUD, board resize and text labels remain restricted while combined artwork exists.
+- Four adapted JavaScript files parsed in isolated V8; added RR/RC model regressions for route removal/reinsertion, invalid geometry, attached/free placement, source/evidence/zone/artwork preservation, and Chromium route deletion after actual fill and correction download. New integration execution pending; require final-head CI before merge. KiCad zone refill guidance: https://docs.kicad.org/master/en/pcbnew/pcbnew.html . No new dependencies, user-design mutations or orders.
+- Next: verify CI and broaden safe component/logical edits with zone ownership guards; consolidate common manufacturing capability selection.
+
 ### Browser mixed four-layer zoned silk correction delivery (2026-12-22 JST)
 
 - PR #483 final head 5171b6b passed all three workflows ([build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51060757296), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51060757219), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51060757568)); squash merged 63731a3.
