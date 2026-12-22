@@ -568,7 +568,8 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
   }
   // Physical draft edits keep zone outlines; the final admission revalidates
   // all routes and pads, and no filled board is exposed until a fresh review.
-  if(p.zones?.length&&!["place","add-route","update-route","remove-route"].includes(edit?.type))
+  if(p.zones?.length&&!["place","add-route","update-route","remove-route",
+    "add-component","remove-component","connect-pins","disconnect-schematic-pin","rename-net","merge-net","remove-net"].includes(edit?.type))
     fail("remove mixed zones before other edits");
   const fields={"board-settings":"height,name,type,width",place:edit?.view==="schematic"?"ref,rotation,type,view,x,y":"ref,rotation,side,type,view,x,y",
     "add-component":"lcsc,rotation,side,type,x,y","remove-component":"ref,type",
@@ -590,9 +591,12 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
     const resized=applyEdit(named,{type:"board",width:edit.width,height:edit.height},catalog);
     p.name=resized.name;p.board={...resized.board,copperLayerCount:4};
   }else if((edit.type==="place"&&edit.view==="schematic")||["add-component","remove-component","connect-pins","disconnect-schematic-pin","rename-net","merge-net","remove-net","set-schematic-label","remove-schematic-label","update-schematic-wire","remove-schematic-wire","split-schematic-wire","move-schematic-junction","set-schematic-junction-label","remove-schematic-junction-label","connect-schematic-junction","branch-schematic-wire","set-schematic-wire-label"].includes(edit.type)){
-    // The logical editor cannot represent mixed copper. Edit a route-free
-    // copy and restore exact existing placements and route geometry afterwards.
-    const logical={...copy(p),schemaVersion:1,board:{width:p.board.width,height:p.board.height},routes:[]};
+    // Keep zone ownership in the four-layer logical projection so the shared
+    // editor enforces its existing net/zone guards and rename/merge semantics.
+    // Mixed copper routes and physical mounting faces remain authoritative.
+    const zoned=Boolean(p.zones?.length);
+    const logical={...copy(p),schemaVersion:zoned?2:1,board:zoned?copy(p.board):{width:p.board.width,height:p.board.height},routes:[]};
+    if(!zoned)delete logical.zones;
     const placements=new Map(p.components.map(c=>[c.ref,c.pcb]));
     for(const c of logical.components)delete c.pcb.side;
     const pin=q=>exact(q,"pin,ref")&&typeof q.pin==="string"&&typeof q.ref==="string";
@@ -626,13 +630,13 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
       fail("explicit schematic branch cursor required");
     if(edit.type==="remove-net"){
       const n=p.nets.find(n=>n.name===edit.name);
-      if(!n||p.routes.some(r=>r.net===edit.name)||n.schematicWires?.length||n.schematicLabels?.length||n.schematicJunctions?.length)
-        fail("remove routes and schematic layouts before deleting this net");
+      if(!n||p.routes.some(r=>r.net===edit.name)||p.zones?.some(z=>z.net===edit.name)||n.schematicWires?.length||n.schematicLabels?.length||n.schematicJunctions?.length)
+        fail("remove routes, zones and schematic layouts before deleting this net");
     }
-    let next=applyEdit(logical,edit,catalog);
+    let next=applyEdit(logical,edit,catalog,zoned);
     if(edit.type==="add-component"){
       const ref=next.components.at(-1).ref;
-      next=applyEdit(next,{type:"place",view:"pcb",ref,x:edit.x,y:edit.y,rotation:edit.rotation},catalog);
+      next=applyEdit(next,{type:"place",view:"pcb",ref,x:edit.x,y:edit.y,rotation:edit.rotation},catalog,zoned);
       placements.set(ref,{...next.components.at(-1).pcb,side:edit.side});
     }
     if(edit.type==="disconnect-schematic-pin"){
@@ -641,6 +645,7 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
     }
     for(const c of next.components)c.pcb=copy(placements.get(c.ref));
     p.components=next.components;p.nets=next.nets;
+    if(zoned)p.zones=next.zones;
     // Only explicit rename/merge may change the owner name of existing copper.
     if(edit.type==="rename-net"||edit.type==="merge-net")
       for(const r of p.routes)if(r.net===edit.name)r.net=edit.type==="rename-net"?edit.newName:edit.target;
