@@ -598,6 +598,39 @@ try{
    assert.throws(()=>reviewCommonZones(silkZonePath,silkZoneZip,{...fillOptions,includeSilk:true}));
    assert.throws(()=>reviewCommonZones(silkZonePath,silkZoneZip,{...fillOptions,includeSilk:true,includeGerbers:true,partsReview:true}));
    assert.equal(existsSync(silkZoneZip),false);
+   // Explicit preview-only scope retains both artwork faces while independently refilling copper.
+   const silkFillZip=join(root,label+"-zoned-silk-fill.zip");
+   const silkFillOptions={...fillOptions,includeSilk:true,silkPreview:true};
+   for(const bad of [{includeSilk:false},{mixedSides:false},{fourLayer:false},
+     {includeGerbers:true},{partsReview:true},{localEvidence:true},{silkPreview:"true"}]){
+     assert.throws(()=>reviewCommonZones(silkZonePath,silkFillZip,{...silkFillOptions,...bad}));
+     assert.equal(existsSync(silkFillZip),false);
+   }
+   const silkFill=reviewCommonZones(silkZonePath,silkFillZip,silkFillOptions);
+   const silkFillEntries=unzipSync(readFileSync(silkFillZip));
+   assert.equal(silkFill.format,"pcbwb-common-mixed-four-layer-zoned-silk-fill-review");
+   assert.equal(silkFill.scope,"filled-board-silk-preview-only");
+   assert.equal(silkFill.silkQualified,false);
+   assert.equal(silkFill.gerberVerified,false);
+   assert.equal(silkFill.orderReady,false);
+   assert.equal(Object.keys(silkFillEntries).length,7);
+   assert.deepEqual(JSON.parse(Buffer.from(silkFillEntries["design.json"]).toString()),silkZone);
+   const silkPreviewArgs=["-m","scripts.common_zone_preview",silkFillZip,"--four-layer","--mixed-sides"];
+   assert.throws(()=>execFileSync("python3",silkPreviewArgs,{stdio:["ignore","pipe","pipe"]}));
+   const silkPreview=JSON.parse(execFileSync("python3",[...silkPreviewArgs,"--silk-preview"],{encoding:"utf8"}));
+   assert.equal(silkPreview.format,"pcbwb-common-mixed-four-layer-zoned-silk-preview");
+   assert.equal(silkPreview.orderReady,false);
+   assert.equal(silkPreview.designSha256,silkFill.files["design.json"].sha256);
+   assert.equal(silkPreview.filledBoardSha256,silkFill.files["reference.kicad_pcb"].sha256);
+   assert.equal(silkPreview.zones.length,1);
+   assert.equal(silkPreview.zones[0].layer,inner);
+   assert.equal(silkPreview.zones[0].contours.length,silkFill.zoneParity[0].filledPolygons);
+   assert.throws(()=>execFileSync("python3",["-m","scripts.common_zone_preview",zoneZip,"--four-layer","--mixed-sides","--silk-preview"],{stdio:["ignore","pipe","pipe"]}));
+   const badSilkFill=join(root,label+"-tampered-zoned-silk-fill.zip");
+   const badSilkManifest={...silkFill,silkQualified:true};
+   writeFileSync(badSilkFill,zipSync({...silkFillEntries,"review-manifest.json":new TextEncoder().encode(JSON.stringify(badSilkManifest))}));
+   assert.throws(()=>execFileSync("python3",["-m","scripts.common_zone_preview",badSilkFill,"--four-layer","--mixed-sides","--silk-preview"],{stdio:["ignore","pipe","pipe"]}));
+   assert.equal(readFileSync(silkZonePath,"utf8"),silkSnapshot);
    const combined=reviewCommonZones(silkZonePath,silkZoneZip,{...fillOptions,includeGerbers:true,includeSilk:true});
    const combinedEntries=unzipSync(readFileSync(silkZoneZip));
    assert.equal(combined.format,"pcbwb-common-mixed-four-layer-zoned-silk-review");
