@@ -65,6 +65,9 @@ if __name__ == "__main__":
     parser.add_argument("board", type=Path)
     parser.add_argument("gerber", type=Path)
     parser.add_argument("--side", choices=tuple(SIDES), required=True)
+    parser.add_argument("--detached-outer", action="store_true",
+                        help="Admit exact hidden mirrored bottom-side footprint metadata")
     args = parser.parse_args()
     print(json.dumps(audit_silkscreen(args.board.read_text(encoding="utf8"),
-                                     args.gerber.read_text(encoding="ascii"), side=args.side)))
+                                     args.gerber.read_text(encoding="ascii"), side=args.side,
+                                     detached_outer=args.detached_outer)))

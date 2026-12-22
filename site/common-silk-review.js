@@ -1,24 +1,30 @@
 // Explicit common two/four-layer artwork review. Ordinary common exporters
 // still reject nonempty artwork; they must not silently drop legend geometry.
-import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument} from "./round-tht-migration.js";
+import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument,openCommonMixedSideFourLayerReviewDocument} from "./round-tht-migration.js";
 import {resolveWorkspace,workspaceDocument} from "./draft-workspace.js";
 import {validateProject,applyEdit} from "./project-model.js";
 import {appendReferenceSilkscreen} from "./reference-review-board.js";
 
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
 const fields=["silkscreen","silkLabels"];
-function admit(base,source,{localImporter=null,includeRouteIdentity=false}={}){
+function admit(base,source,{localImporter=null,includeRouteIdentity=false,mixedSides=false}={}){
   const schema=source?.project?.schemaVersion;
   if(![3,4].includes(schema)||source.project.zones?.length)
     throw Error("Common silk review requires a zone-free schema 3 or 4 document");
+  if(typeof mixedSides!=="boolean"||(mixedSides&&(schema!==4||localImporter!==null)))
+    throw Error("Mixed silk review requires four-layer frozen evidence");
   const bare=structuredClone(source);
   const artwork={};
   for(const k of fields)if(Object.hasOwn(bare.project,k)){
     artwork[k]=bare.project[k];delete bare.project[k];
   }
-  const {document,report}=schema===4?openCommonFourLayerReviewDocument(base,bare,{localImporter,includeRouteIdentity}):
+  const {document,report}=schema===4?(mixedSides?openCommonMixedSideFourLayerReviewDocument:openCommonFourLayerReviewDocument)(base,bare,{localImporter,includeRouteIdentity}):
     openPersistentMixedReviewDocument(base,bare,{includeSingleMountBoard:true,localImporter,includeRouteIdentity});
   const logical={...document.project,schemaVersion:1,board:{width:document.project.board.width,height:document.project.board.height},routes:[]};
+  // The ordinary logical validator has no bottom-side datum. Validate artwork
+  // on a separate route-free top-datum projection, after exact mixed admission.
+  // Never change the admitted document or use this projection for plotting.
+  if(mixedSides)logical.components=logical.components.map(c=>{const pcb={...c.pcb};delete pcb.side;return {...c,pcb};});
   const active=resolveWorkspace(base,workspaceDocument(logical,document.evidence),localImporter,false,
     {allowIndependentLocal:typeof localImporter==="function"});
   const project={...logical,...artwork};
