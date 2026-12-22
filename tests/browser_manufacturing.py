@@ -1053,7 +1053,58 @@ def run():
                     side("mixed-load").check()
                     side("load").set_input_files({"name":"mixed.json","mimeType":"application/json",
                                                   "buffer":json.dumps(mixed).encode("utf8")})
+                    # Start a truly blank working copy, carrying only validated
+                    # synthetic part references. Build the board through browser
+                    # component/net/route controls before the real KiCad flow.
                     expect(side("status")).to_contain_text("混在編集")
+                    side("new").click()
+                    expect(side("status")).to_contain_text("THTとSMDを追加")
+                    expect(side("auto-review")).to_be_disabled()
+                    expect(side("board")).to_be_disabled()
+                    expect(side("zone-group")).to_be_disabled()
+                    with page.expect_download() as blank_saved:
+                        side("save").click()
+                    blank_doc = json.loads(Path(blank_saved.value.path()).read_text(encoding="utf8"))
+                    assert blank_doc["evidence"] == mixed["evidence"]
+                    assert all(not blank_doc["project"][key] for key in ("components","nets","routes"))
+                    assert not any(key in blank_doc["project"] for key in ("zones","silkscreen","silkLabels"))
+                    choices = [("C158012","-7","top"),(code,"7","bottom")]
+                    if rotation == 180:
+                        choices.reverse()
+                    for index, (lcsc, x, face) in enumerate(choices):
+                        side("new-part").select_option(lcsc)
+                        side("new-x").fill(x)
+                        side("new-y").fill("0")
+                        side("new-face").select_option(face)
+                        side("add-part").click()
+                        if index == 0:
+                            expect(side("status")).to_contain_text("THTとSMDを追加")
+                            expect(side("auto-review")).to_be_disabled()
+                            expect(side("board")).to_be_disabled()
+                            expect(side("sketch")).to_be_disabled()
+                    expect(side("zone-group")).to_be_enabled()
+                    side("ref").select_option(ref)
+                    side("angle").select_option(str(rotation))
+                    side("face").select_option("bottom")
+                    side("place").click()
+                    def pin_value(ref, pin):
+                        return json.dumps({"ref":ref,"pin":pin},separators=(",",":"))
+                    side("net-from").select_option(pin_value("J1","1"))
+                    side("net-to").select_option(pin_value(ref,"1"))
+                    side("net-connect").click()
+                    expect(side("status")).to_contain_text("1 未配線リンク")
+                    expect(side("auto-review")).to_be_disabled()
+                    side("net-new-name").fill("SIGNAL")
+                    side("net-rename").click()
+                    side("from").select_option(pin_value("J1","1"))
+                    side("to").select_option(pin_value(ref,"1"))
+                    side("start-layer").select_option(inner)
+                    side("width").fill("0.25")
+                    side("waypoints").fill(json.dumps(mixed["project"]["routes"][0]["waypoints"]))
+                    side("add").click()
+                    expect(side("status")).to_contain_text("0 未配線リンク")
+                    expect(side("auto-review")).to_be_enabled()
+                    assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
                     side("board-width").fill("44")
                     side("board-height").fill("34")
                     side("board-settings").click()
