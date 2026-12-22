@@ -3021,5 +3021,6 @@ mountCommonSideEditor($("controls"),{
   catalog:()=>baseCatalog,options:()=>mixedEditorOptions,
   source:()=>commonFour&&$("common-four-json").value===commonFourText&&!commonFourPoints.length&&commonFourEditId===null&&!commonFourAutoBusy&&!commonFourAuto?commonFour.document:null,
   download:downloadSavedReviewText,readServiceJson:readMixedFillJson,hasLocalEvidence:mixedHasLocal,
+  sourceEvidence:()=>evidence.filter(e=>e.registeredDraft===true&&e.preview?.source===INDEPENDENT_PREVIEW_SOURCE),
   confirmReplace:()=>window.confirm("両面作業コピーを置換します。未保存の変更は失われます。続行しますか？")
 });
