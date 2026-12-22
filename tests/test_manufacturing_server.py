@@ -24,6 +24,77 @@ def gerber_zip(entries):
 
 class ManufacturingServerTests(unittest.TestCase):
 
+    def test_mixed_zoned_silk_correction_http_snapshot(self):
+        from unittest.mock import patch
+        from scripts.common_artwork_assembly_candidate import FALSE_FLAGS
+        from scripts.manufacturing_server import (
+            COMMON_ARTWORK_PARTS_API, COMMON_ARTWORK_CORRECTION_API,
+            COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API,
+            COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API,
+            COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_FILENAME)
+        archive = b"synthetic mixed parts archive"
+        legacy_archive = b"synthetic legacy archive"
+        evidence = {k: "a"*64 for k in
+                    ("revisionSha256", "boardSha256", "reviewManifestSha256")}
+        source = json.dumps({"bundleSha256": hashlib.sha256(archive).hexdigest(),
+                             "corrections": evidence}).encode()
+        auth = "Basic " + base64.b64encode(("pcbwb:"+"x"*32).encode()).decode()
+        def review(original, supplied, *, verify_origin, jlcpcb_review_zip, mixed_sides):
+            self.assertEqual(original.read_bytes(), archive)
+            self.assertEqual(supplied, evidence)
+            self.assertIs(verify_origin, True)
+            self.assertIs(mixed_sides, True)
+            flags = {k: False for k in FALSE_FLAGS + (
+                "sourceAuthenticated", "partIdentityVerified",
+                "factoryOriginVerified", "stockVerified")}
+            jlcpcb_review_zip.write_bytes(b"synthetic corrected tables")
+            return {**flags, "mixedSides": True, "freshIndependentPosAudit": True,
+                    "freshGerberOutlineAudit": True,
+                    "jlcpcbTableReview": {**flags, **evidence, "mixedSides": True}}
+        with tempfile.TemporaryDirectory() as directory:
+            with HTTPServer(("127.0.0.1",0),make_handler("http://unused",directory)) as server:
+                origin = "http://127.0.0.1:"+str(server.server_port)
+                server.RequestHandlerClass = make_handler(origin,directory,password="x"*32,
+                    common_artwork_parts_runner=lambda _: legacy_archive,
+                    common_mixed_four_zoned_silk_parts_runner=lambda _: archive)
+                thread = threading.Thread(target=server.serve_forever,daemon=True)
+                thread.start()
+                headers = {"Authorization":auth,"Origin":origin,"Content-Type":"application/json"}
+                api = COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API
+                def post(path, raw=source, h=headers):
+                    with urlopen(Request(origin+path,raw,h),timeout=3) as response:
+                        return response.read(), response.headers
+                def reject(path, code=422, h=headers):
+                    with self.assertRaises(HTTPError) as error:
+                        post(path,h=h)
+                    self.assertEqual(error.exception.code,code)
+                try:
+                    with urlopen(Request(origin+api,headers=headers),timeout=3) as response:
+                        info=json.load(response)
+                        self.assertIs(info["mixedSides"],True)
+                        self.assertIs(info["orderReady"],False)
+                    with urlopen(Request(origin+api,headers=headers,method="HEAD"),timeout=3) as response:
+                        self.assertEqual(response.read(),b"")
+                    with patch("scripts.common_artwork_assembly_candidate.review",side_effect=review) as checked:
+                        reject(api,401,{k:v for k,v in headers.items() if k!="Authorization"})
+                        reject(api,403,{**headers,"Origin":"https://other.test"})
+                        reject(api)
+                        self.assertEqual(post(COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API,b"{}")[0],archive)
+                        reject(COMMON_ARTWORK_CORRECTION_API)
+                        checked.assert_not_called()
+                        body, result_headers = post(api)
+                        self.assertEqual(body,b"synthetic corrected tables")
+                        self.assertIn(COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_FILENAME,
+                                      result_headers["Content-Disposition"])
+                        self.assertEqual(result_headers["X-PCBWB-Source-SHA256"],hashlib.sha256(source).hexdigest())
+                        self.assertEqual(result_headers["X-PCBWB-Bundle-SHA256"],hashlib.sha256(body).hexdigest())
+                        self.assertEqual(post(COMMON_ARTWORK_PARTS_API,b"{}")[0],legacy_archive)
+                        reject(api)
+                        checked.assert_called_once()
+                finally:
+                    server.shutdown()
+                    thread.join(5)
+
     def test_common_mixed_four_assembly_host_boundary(self):
         from unittest.mock import patch
         from scripts.manufacturing_server import (COMMON_MIXED_FOUR_ASSEMBLY_API,
