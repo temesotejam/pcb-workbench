@@ -1197,8 +1197,25 @@ def run():
                     with page.expect_download() as silk_removed:
                         side("save").click()
                     assert json.loads(Path(silk_removed.value.path()).read_text(encoding="utf8")) == zoned
+                    # Loading the saved artwork deliberately clears zone selection.
+                    # Re-select before editing, as a user must after any replacement.
+                    expect(side("zone-id")).to_have_value("")
+                    expect(side("zone-update")).to_be_disabled()
+                    side("zone-id").select_option("Z1")
+                    expect(side("zone-update")).to_be_enabled()
+                    # The earlier fill was cleared by the artwork edits/reload.
+                    # Obtain a new real fill so the zone-edit invalidation test is non-vacuous.
+                    expect(side("fill-run")).to_be_enabled()
+                    with page.expect_response(lambda response: response.url == endpoint and
+                                              response.request.method == "POST", timeout=245000) as refill_event:
+                        side("fill-run").click()
+                    assert refill_event.value.ok
+                    assert json.loads(refill_event.value.request.post_data_buffer) == {"document":zoned,"localEvidence":False}
+                    expect(side("fill-status")).to_contain_text("1 件の充填形状", timeout=245000)
+                    expect(filled).to_have_count(1)
                     side("zone-clearance").fill("0.26")
                     side("zone-update").click()
+                    expect(side("zone-clearance")).to_have_value("0.26")
                     expect(filled).to_have_count(0)
                     expect(side("fill-status")).to_contain_text("充填未実行")
                     side("zone-clearance").fill("0.25")
