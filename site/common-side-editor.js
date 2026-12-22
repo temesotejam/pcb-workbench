@@ -17,7 +17,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   const panel=document.createElement("details");
   panel.id="common-side-panel";
   panel.innerHTML=`<summary>共通4層・両面配置と配線（参考）</summary>
-  <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。混在モードは矩形銅箔ゾーンと両面シルク線分に対応（固定資料のみ）。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
+  <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。混在モードは矩形銅箔ゾーンと両面シルク線分・文字に対応（固定資料のみ）。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
   <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・登録済み円形THT（表面基準）・固定資料SMDの追加/未接続部品削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・接合点・線分ラベル編集に対応。電気的な線分分割は対象ネットのPCB配線削除後のみ。未配線部品のPCBドラッグ移動（THT・表面/裏面SMD）に対応。混在4層の独立製造参考ZIPは認証付きホストサービス接続時のみ取得できます。混在4層のBOM/CPL補正入力と統合参考ZIPに対応（固定資料のみ）。混在モードは未充填ゾーンの追加・更新・削除に対応。ゾーン付き製造参考ZIPは専用ボタンから取得可能、発注不可。</p>
   <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
@@ -112,8 +112,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-fill-clear" disabled>充填表示を破棄／中止</button>
   <p role="status" id="common-side-fill-status">充填未実行</p>
   </fieldset>
-  <fieldset id="common-side-silk-group" disabled><legend>混在4層・両面シルク線分（参考）</legend>
-  <p>中心原点・表面から透視した mm 座標。裏面も同じ座標系。文字ラベルは未対応。</p>
+  <fieldset id="common-side-silk-group" disabled><legend>混在4層・両面シルク（参考）</legend>
+  <p>中心原点・表面から透視した mm 座標。裏面も同じ座標系。文字は裏面用に自動反転します。文字が所有する線分は文字単位で編集します。</p>
   <label>対象線分<select id="common-side-silk-id"></select></label>
   <label>面<select id="common-side-silk-layer"><option value="top">F.SilkS</option><option value="bottom">B.SilkS</option></select></label>
   ${["x1","y1","x2","y2","width"].map(k=>`<label>${k} mm<input id="common-side-silk-${k}" type="number" step="0.001"></label>`).join("")}
@@ -121,6 +121,14 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-silk-update">線分更新</button>
   <button type="button" id="common-side-silk-remove">線分削除</button>
   <p role="status" id="common-side-silk-status">未読込</p>
+  <label>対象文字<select id="common-side-label-id"></select></label>
+  <label>文字（部品番号など、英大文字・数字・空白・+.-/_）<input id="common-side-label-text" maxlength="24"></label>
+  <label>面<select id="common-side-label-layer"><option value="top">F.SilkS</option><option value="bottom">B.SilkS</option></select></label>
+  ${["x","y","height","width"].map(k=>`<label>${k} mm<input id="common-side-label-${k}" type="number" step="0.001"></label>`).join("")}
+  <button type="button" id="common-side-label-add">文字追加</button>
+  <button type="button" id="common-side-label-update">文字更新</button>
+  <button type="button" id="common-side-label-remove">文字削除</button>
+  <p role="status" id="common-side-label-status">未読込</p>
   </fieldset>
   <button type="button" id="common-side-save">共通JSON保存</button>
   <button type="button" id="common-side-board">参考KiCad PCB保存</button>
@@ -380,13 +388,15 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     for(const [k,v] of Object.entries({x1:s.from.x,y1:s.from.y,x2:s.to.x,y2:s.to.y,width:s.width}))$("silk-"+k).value=v;
   }
   function refreshSilk(replace){
-    const lines=current.document.project.silkscreen??[];
+    const lines=current.document.project.silkscreen??[],labels=current.document.project.silkLabels??[];
+    const owned=new Set(labels.flatMap(l=>l.lineIds));
     $("silk-group").disabled=!current.mixed||hasLocalEvidence(current.document);
     $("silk-add").disabled=lines.length>=500;
-    fill("silk-id",[["","新規"],...lines.map(s=>[s.id,s.id+" / "+s.layer])],replace?"":$("silk-id").value);
+    fill("silk-id",[["","新規"],...lines.filter(s=>!owned.has(s.id)).map(s=>[s.id,s.id+" / "+s.layer])],replace?"":$("silk-id").value);
     if(replace){$("silk-layer").value="top";$("silk-width").value=.2;for(const k of ["x1","y1","x2","y2"])$("silk-"+k).value="";}
     selectSilk();
     $("silk-status").textContent=lines.length+" / 500 シルク線分（独立検証未実行）";
+    refreshLabels(replace,labels,lines.length);
   }
   function silkEdit(type){
     guard(()=>{
@@ -401,6 +411,36 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   }
   $("silk-id").onchange=selectSilk;
   for(const kind of ["add","update","remove"])$("silk-"+kind).onclick=()=>silkEdit(kind+"-silk-line");
+  function selectLabel(){
+    const l=current?.document.project.silkLabels?.find(l=>l.id===$("label-id").value);
+    $("label-update").disabled=$("label-remove").disabled=!l;
+    if(!l)return;
+    $("label-text").value=l.text;$("label-layer").value=l.layer;
+    for(const [k,v] of Object.entries({...l.at,height:l.height,width:l.width}))$("label-"+k).value=v;
+  }
+  function refreshLabels(replace,labels,lineCount){
+    fill("label-id",[["","新規"],...labels.map(l=>[l.id,l.id+" / "+l.text+" / "+l.layer])],replace?"":$("label-id").value);
+    if(replace){
+      $("label-text").value="";$("label-layer").value="top";
+      for(const [k,v] of Object.entries({x:"",y:"",height:1.2,width:.2}))$("label-"+k).value=v;
+    }
+    $("label-add").disabled=lineCount>=500;
+    selectLabel();
+    $("label-status").textContent=labels.length+" 文字オブジェクト（独立検証未実行）";
+  }
+  function labelEdit(type){
+    guard(()=>{
+      if(!requireCurrent().mixed||hasLocalEvidence(current.document))throw Error("固定資料の混在4層モードが必要です");
+      if(sketch||drag)throw Error("先に仮操作を取消してください");
+      const id=$("label-id").value;
+      if(type==="remove-silk-label"){edit({type,id});return;}
+      const n=k=>$("label-"+k).valueAsNumber;
+      edit({type,...(type==="update-silk-label"?{id}:{}),text:$("label-text").value,layer:$("label-layer").value,
+        at:{x:n("x"),y:n("y")},height:n("height"),width:n("width")});
+    });
+  }
+  $("label-id").onchange=selectLabel;
+  for(const kind of ["add","update","remove"])$("label-"+kind).onclick=()=>labelEdit(kind+"-silk-label");
   async function requestFill(){
     if(fillRequest||plotBusy||assemblyBusy)return;
     clearFill();draw();
