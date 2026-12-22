@@ -37,7 +37,8 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def load_archive(path, *, verify_origin=False):
+def load_archive(path, *, verify_origin=False, mixed_sides=False):
+    require(type(mixed_sides) is bool, 'Explicit boolean mixed-side scope required')
     require(path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= MAX_TOTAL,
             'Invalid assembly review ZIP')
     with zipfile.ZipFile(path) as z:
@@ -55,10 +56,13 @@ def load_archive(path, *, verify_origin=False):
         m = json.loads(raw)
         files = m['files']
         a = m['assemblyReview']
-        require(m.get('format') == 'pcbwb-common-zoned-silk-review'
+        require(m.get('format') == ('pcbwb-common-mixed-four-layer-zoned-silk-parts-review'
+                                     if mixed_sides else 'pcbwb-common-zoned-silk-review')
                 and type(m.get('version')) is int and m['version'] == 1
-                and m.get('scope') == 'filled-board-silk-plot-review-only'
-                and m.get('copperLayers') in (2, 4)
+                and m.get('scope') == ('filled-board-silk-plot-anchor-review-only'
+                                       if mixed_sides else 'filled-board-silk-plot-review-only')
+                and m.get('copperLayers') in ((4,) if mixed_sides else (2, 4))
+                and (not mixed_sides or m.get('localEvidence') is False)
                 and m.get('gerberVerified') is True
                 and all(m.get(k) is False for k in
                         ('orderReady', 'assemblyVerified', 'partIdentityVerified',
@@ -69,7 +73,7 @@ def load_archive(path, *, verify_origin=False):
                         FALSE_FLAGS + ('partIdentityVerified', 'sourceAuthenticityVerified'))
                 and a.get('anchorParity') is True and a.get('modelAngleParity') is True
                 and type(a.get('count')) is int and 1 <= a['count'] <= 100
-                and sum(n.startswith('plots/') for n in names) == (9 if m['copperLayers'] == 4 else 7)
+                and sum(n.startswith('plots/') for n in names) == (10 if mixed_sides else 9 if m['copperLayers'] == 4 else 7)
                 and sum(n.startswith('legend/') for n in names) == 2
                 and set(files) == set(names) - {MANIFEST},
                 'Unsupported combined assembly review manifest')
@@ -124,8 +128,8 @@ def audit_origin(m, data):
             'factoryOriginVerified': False}
 
 
-def checked_inputs(path, *, verify_origin=False):
-    m, manifest_hash, data = load_archive(path, verify_origin=verify_origin)
+def checked_inputs(path, *, verify_origin=False, mixed_sides=False):
+    m, manifest_hash, data = load_archive(path, verify_origin=verify_origin, mixed_sides=mixed_sides)
     origin = audit_origin(m, data) if verify_origin else None
     a = m['assemblyReview']
     revision = a['revisionSha256']
@@ -140,9 +144,10 @@ def checked_inputs(path, *, verify_origin=False):
             'Design and review reference mismatch')
     for c in components:
         p, pos = parts[c['ref']], positions[c['ref']]
+        side = c['pcb'].get('side', 'top')
         require(c['lcsc'] == p['LCSC'] == pos['LCSC']
-                and c['pcb'].get('side', 'top') == 'top'
-                and pos['Model side'] == 'Top'
+                and side in (('top', 'bottom') if mixed_sides else ('top',))
+                and pos['Model side'] == {'top': 'Top', 'bottom': 'Bottom'}[side]
                 and all(float(pos[key]) == c['pcb'][k] for key, k in
                         zip(HEADER[4:7], ('x', 'y', 'rotation'))),
                 'Design and review placement mismatch: ' + c['ref'])
@@ -165,9 +170,11 @@ def checked_inputs(path, *, verify_origin=False):
     return manifest_hash, (fresh, shared, bom, placement), origin
 
 
-def jlcpcb_review_tables(report, bom):
+def jlcpcb_review_tables(report, bom, *, mixed_sides=False):
     """Format a freshly framed correction review, without qualifying it."""
-    require(report.get('freshGerberOutlineAudit') is True
+    require(type(mixed_sides) is bool
+            and report.get('mixedSides', False) is mixed_sides
+            and report.get('freshGerberOutlineAudit') is True
             and report.get('freshIndependentPosAudit') is True
             and report['gerberOutlineFrame'].get('posAndGerberOutlineFrameVerified') is True
             and report['gerberOutlineFrame'].get('factoryOriginVerified') is False
@@ -206,7 +213,7 @@ def jlcpcb_review_tables(report, bom):
                 and p['Revision SHA-256'] == report['revisionSha256']
                 and p['Quantity'] == '1' and p['LCSC'] == loc['lcsc']
                 and re.fullmatch(r'C[1-9][0-9]{0,11}', p['LCSC'])
-                and loc['side'] == 'Top'
+                and loc['side'] in (('Top', 'Bottom') if mixed_sides else ('Top',))
                 and all(p[k].strip() and len(p[k]) <= 256
                         and not re.search(r'[\x00-\x1f\x7f]', p[k])
                         and not re.match(r'^\s*[=+@-]', p[k])
@@ -224,8 +231,8 @@ def jlcpcb_review_tables(report, bom):
     }
 
 
-def write_jlcpcb_review_zip(path, report, bom):
-    files = jlcpcb_review_tables(report, bom)
+def write_jlcpcb_review_zip(path, report, bom, *, mixed_sides=False):
+    files = jlcpcb_review_tables(report, bom, mixed_sides=mixed_sides)
     files['correction-review.json'] = json.dumps(
         report, indent=2, allow_nan=False).encode('utf-8')
     files['DO_NOT_ORDER.txt'] = (
@@ -239,6 +246,7 @@ def write_jlcpcb_review_zip(path, report, bom):
         'sourceBomSha256': report['bomSha256'],
         'sourcePlacementSha256': report['placementSha256'],
         'count': len(report['placements']), 'coordinateUnits': 'mm',
+        **({'mixedSides': True} if mixed_sides else {}),
         'rotationConvention': 'counterclockwise degrees, candidate only',
         'files': {n: {'sha256': digest(b), 'bytes': len(b)} for n, b in files.items()},
         **{k: False for k in FALSE_FLAGS + ('partIdentityVerified', 'sourceAuthenticated',
@@ -256,11 +264,11 @@ def write_jlcpcb_review_zip(path, report, bom):
     return manifest
 
 
-def review(path, evidence=None, *, verify_origin=False, jlcpcb_review_zip=None):
+def review(path, evidence=None, *, verify_origin=False, jlcpcb_review_zip=None, mixed_sides=False):
     require(jlcpcb_review_zip is None or (verify_origin and evidence is not None),
             'JLCPCB review ZIP requires corrections and --verify-origin')
     require(not verify_origin or evidence is not None, 'Origin audit requires explicit corrections')
-    manifest_hash, inputs, origin = checked_inputs(path, verify_origin=verify_origin)
+    manifest_hash, inputs, origin = checked_inputs(path, verify_origin=verify_origin, mixed_sides=mixed_sides)
     if evidence is None:
         return {**detached_template(*inputs), 'format': INPUT,
                 'reviewManifestSha256': manifest_hash}
@@ -274,11 +282,12 @@ def review(path, evidence=None, *, verify_origin=False, jlcpcb_review_zip=None):
             'freshIndependentPosAudit': True, 'freshIndependentDrc': False,
             'freshGerberAudit': False, 'partIdentityVerified': False,
             'anchorAudit': inputs[0],
+            **({'mixedSides': True} if mixed_sides else {}),
             **({'coordinateFrame': 'KiCad POS absolute X right Y up; archived Gerber outline matches model frame',
                 'freshGerberOutlineAudit': True, 'gerberOutlineFrame': origin} if origin else {})}
     if jlcpcb_review_zip is not None:
         report = {**report, 'jlcpcbTableReview': write_jlcpcb_review_zip(
-            jlcpcb_review_zip, report, inputs[2])}
+            jlcpcb_review_zip, report, inputs[2], mixed_sides=mixed_sides)}
     return report
 
 
@@ -286,6 +295,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive', type=pathlib.Path)
     parser.add_argument('--corrections', type=pathlib.Path)
+    parser.add_argument('--mixed-sides', action='store_true',
+                        help='Admit only frozen mixed four-layer zoned silk parts review archives')
     parser.add_argument('--verify-origin', action='store_true',
                         help='Re-audit the archived Gerber outline in the absolute POS coordinate frame')
     parser.add_argument('--jlcpcb-review-zip', type=pathlib.Path,
@@ -293,7 +304,7 @@ def main():
     args = parser.parse_args()
     evidence = json.loads(read_bounded(args.corrections)) if args.corrections else None
     print(json.dumps(review(args.archive, evidence, verify_origin=args.verify_origin,
-                            jlcpcb_review_zip=args.jlcpcb_review_zip), indent=2, allow_nan=False))
+                            jlcpcb_review_zip=args.jlcpcb_review_zip, mixed_sides=args.mixed_sides), indent=2, allow_nan=False))
 
 
 if __name__ == '__main__':
