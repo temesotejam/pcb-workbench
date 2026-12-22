@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -700,6 +700,8 @@ try{
    assert.throws(()=>execFileSync("python3",correctionArgs,{stdio:["ignore","pipe","pipe"]}));
    assert.throws(()=>execFileSync("python3",["-m","scripts.common_artwork_assembly_candidate",silkZoneZip,"--mixed-sides"],{stdio:["ignore","pipe","pipe"]}));
    const template=runCorrection([]);
+   const browserPartsForCorrection=await hostedCommonMixedFourZonedSilkPartsSummary(readFileSync(partsZoneZip),new TextEncoder().encode(JSON.stringify({document:silkZone,localEvidence:false})));
+   assert.deepEqual(browserPartsForCorrection.correctionTemplate,template);
    assert.equal(template.reviewManifestSha256,createHash("sha256").update(partsZoneEntries["review-manifest.json"]).digest("hex"));
    assert.equal(template.placements.length,az.count);
    assert.ok(template.placements.some(p=>p.side==="Bottom"));
@@ -744,6 +746,21 @@ else:
 sys.stdout.buffer.write(slot.submit(source, mixed_sides=True))
 `,partsZoneZip,correctionPath],{timeout:120000,maxBuffer:8*1024*1024});
    const hostedTableEntries=unzipSync(hostedTable);
+   const snapshot=browserPartsForCorrection.correctionSnapshot;
+   assert.deepEqual(await hostedCommonMixedZonedSilkCorrectionSummary(hostedTable,template,snapshot),{count:template.placements.length,orderReady:false});
+   await assert.rejects(()=>hostedCommonCorrectionSummary(hostedTable,template,snapshot));
+   await assert.rejects(()=>hostedCommonMixedZonedSilkCorrectionSummary(hostedTable,template,{...snapshot,mixedSides:false}));
+   const invalid=structuredClone(template);invalid.placements[0].offsetXmm=null;
+   await assert.rejects(()=>hostedCommonMixedZonedSilkCorrectionSummary(hostedTable,invalid,snapshot));
+   const tampered=unzipSync(hostedTable),report=JSON.parse(new TextDecoder().decode(tampered["correction-review.json"]));
+   const bottom=report.placements.find(p=>p.side==="Bottom");
+   bottom.candidateXmm+=0.25;
+   const manifest=JSON.parse(new TextDecoder().decode(tampered["review-manifest.json"]));
+   const changed=new TextEncoder().encode(JSON.stringify(report));
+   tampered["correction-review.json"]=changed;
+   manifest.files["correction-review.json"]={bytes:changed.length,sha256:createHash("sha256").update(changed).digest("hex")};
+   tampered["review-manifest.json"]=new TextEncoder().encode(JSON.stringify(manifest));
+   await assert.rejects(()=>hostedCommonMixedZonedSilkCorrectionSummary(zipSync(tampered),template,snapshot));
    const tableEntries=unzipSync(readFileSync(tableZip));
    assert.deepEqual(Object.keys(hostedTableEntries).sort(),Object.keys(tableEntries).sort());
    for(const name of ["REVIEW_ONLY-JLCPCB-BOM.csv","REVIEW_ONLY-JLCPCB-CPL.csv"])
