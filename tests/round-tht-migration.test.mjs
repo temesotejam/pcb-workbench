@@ -1232,3 +1232,30 @@ test("explicit frozen mixed four-layer side-aware admission preserves evidence a
     assert.equal(JSON.stringify(source),before);
   }
 });
+
+import {unusedIndependentReferenceChoices,unusedIndependentReferenceTemplate,enableUnusedIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
+test("offline registered footprint templates require explicit completed geometry",()=>{
+  const project={components:[],routes:[],zones:[]};
+  for(const code of ["C17414","C14663"]){
+    const before=JSON.stringify([realCatalog,project]);
+    const template=unusedIndependentReferenceTemplate(realCatalog,project,[],code);
+    const part=realCatalog.parts.find(p=>p.lcsc===code);
+    assert.equal(template.manufacturerPart,part.manufacturerPart);
+    assert.equal(template.package,part.package);
+    assert.deepEqual(template.pads.map(p=>p.pin),["1","2"]);
+    assert.ok(template.pads.every(p=>p.x===null&&p.width===null&&p.rotation===null));
+    assert.throws(()=>enableUnusedIndependentRegisteredDraftBatch(realCatalog,project,[],[template]));
+    const complete={...template,source:"https://example.invalid/synthetic",drawing:"Test only",datum:"Top view",
+      pads:template.pads.map((p,i)=>({...p,x:i*2,y:0,width:1,height:1,rotation:0}))};
+    const evidence=enableUnusedIndependentRegisteredDraftBatch(realCatalog,project,[],[complete]);
+    assert.equal(evidence[0].preview.orderReady,false);
+    assert.equal(evidence[0].preview.geometryReviewed,false);
+    assert.ok(unusedIndependentReferenceChoices(realCatalog,project,[]).some(t=>t.lcsc===code));
+    assert.ok(!unusedIndependentReferenceChoices(realCatalog,project,evidence).some(t=>t.lcsc===code));
+    assert.throws(()=>unusedIndependentReferenceTemplate(realCatalog,project,evidence,code));
+    assert.throws(()=>unusedIndependentReferenceTemplate(realCatalog,{components:[{lcsc:code}]},[],code));
+    assert.throws(()=>unusedIndependentReferenceTemplate(realCatalog,project,Array(16).fill(evidence[0]),code));
+    assert.equal(JSON.stringify([realCatalog,project]),before);
+  }
+  for(const code of ["C158012","C99999999999"])assert.throws(()=>unusedIndependentReferenceTemplate(realCatalog,project,[],code));
+});
