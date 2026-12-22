@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -597,6 +597,26 @@ try{
    assert.deepEqual(JSON.parse(Buffer.from(combinedEntries["design.json"]).toString()),silkZone);
    assert.equal(readFileSync(silkZonePath,"utf8"),silkSnapshot);
    assert.equal(JSON.stringify(source),snapshot);
+   const silkRequest=JSON.stringify({document:silkZone,localEvidence:false});
+   const servedSilk=execFileSync("python3",["-c",`import sys
+from scripts.manufacturing_server import common_mixed_four_zoned_silk_plots
+sys.stdout.buffer.write(common_mixed_four_zoned_silk_plots(sys.stdin.buffer.read()))
+`],{input:silkRequest,timeout:240000,maxBuffer:32*1024*1024});
+   const requestBytes=new TextEncoder().encode(silkRequest),servedBytes=new Uint8Array(servedSilk);
+   const combinedSummary=await hostedCommonMixedFourZonedSilkPlotSummary(servedBytes,requestBytes);
+   assert.equal(combinedSummary.zoneCount,1);
+   assert.equal(combinedSummary.localEvidence,false);
+   assert.deepEqual(combinedSummary.silkStrokes,{top:1,bottom:1});
+   await assert.rejects(()=>hostedCommonMixedFourZonePlotSummary(servedBytes,requestBytes));
+   await assert.rejects(()=>hostedCommonZonedSilkPlotSummary(servedBytes,requestBytes,{fourLayer:true}));
+   await assert.rejects(()=>hostedCommonMixedFourZonedSilkPlotSummary(servedBytes,
+     new TextEncoder().encode(JSON.stringify({document:silkZone,localEvidence:true}))));
+   const servedEntries=unzipSync(servedBytes);
+   const servedManifest=JSON.parse(Buffer.from(servedEntries["review-manifest.json"]).toString());
+   const silkFile=servedManifest.plotEvidence.silkscreenParity.Bot.file;
+   await assert.rejects(()=>hostedCommonMixedFourZonedSilkPlotSummary(
+     zipSync({...servedEntries,[silkFile]:new TextEncoder().encode("tampered")}),requestBytes));
+   assert.equal(JSON.stringify(silkZone),silkSnapshot);
    console.log("Mixed "+label+" combined filled copper and dual-side legend review passed");
    // The mixed preview must explicitly admit the distinct fill manifest.
    const previewArgs=["-m","scripts.common_zone_preview",zoneZip,"--four-layer"];
