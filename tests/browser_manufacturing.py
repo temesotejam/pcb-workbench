@@ -1266,6 +1266,38 @@ def run():
                     side("load").set_input_files({"name":"zoned-silk-restored.json","mimeType":"application/json",
                         "buffer":json.dumps(silk_doc).encode("utf8")})
                     expect(side("fill-run")).to_be_enabled()
+                    # Existing component/net controls also operate on the exact
+                    # zoned/artwork working copy; no intermediate stripped save.
+                    smd_code = next(c["lcsc"] for c in silk_doc["project"]["components"]
+                                    if c["pcb"].get("side") == "bottom")
+                    side("new-part").select_option(smd_code)
+                    side("new-x").fill("12")
+                    side("new-y").fill("6")
+                    side("new-face").select_option("top")
+                    side("add-part").click()
+                    with page.expect_download() as logical_save:
+                        side("save").click()
+                    logical_doc = json.loads(Path(logical_save.value.path()).read_text(encoding="utf8"))
+                    assert len(logical_doc["project"]["components"]) == len(silk_doc["project"]["components"]) + 1
+                    assert logical_doc["evidence"] == silk_doc["evidence"]
+                    for field in ("routes", "zones", "silkscreen", "nets"):
+                        assert logical_doc["project"][field] == silk_doc["project"][field]
+                    new_ref = logical_doc["project"]["components"][-1]["ref"]
+                    side("ref").select_option(new_ref)
+                    side("remove-part").click()
+                    side("net-name").select_option(silk_doc["project"]["zones"][0]["net"])
+                    side("net-new-name").fill("ZONE_RENAMED")
+                    side("net-rename").click()
+                    with page.expect_download() as rename_save:
+                        side("save").click()
+                    renamed_doc = json.loads(Path(rename_save.value.path()).read_text(encoding="utf8"))
+                    assert renamed_doc["project"]["zones"][0]["net"] == "ZONE_RENAMED"
+                    assert renamed_doc["project"]["routes"][0]["net"] == "ZONE_RENAMED"
+                    assert renamed_doc["project"]["components"] == silk_doc["project"]["components"]
+                    assert renamed_doc["project"]["silkscreen"] == silk_doc["project"]["silkscreen"]
+                    side("load").set_input_files({"name":"zoned-silk-logical-restored.json","mimeType":"application/json",
+                        "buffer":json.dumps(silk_doc).encode("utf8")})
+                    expect(side("fill-run")).to_be_enabled()
                     for silk_id in ("S1","S2"):
                         side("silk-id").select_option(silk_id)
                         side("silk-remove").click()
