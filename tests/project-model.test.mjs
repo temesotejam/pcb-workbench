@@ -1700,3 +1700,19 @@ test("mixed four-layer fill preview keeps scope, evidence and exact snapshot dis
     assert.throws(()=>inspectCommonZonePreview({...data,...patch},doc,h,false,options));
   assert.equal(JSON.stringify([data,doc]),before);
 });
+
+test("mixed zoned silk preview is explicit, revision-bound and display only",()=>{
+  const h="a".repeat(64),zone={id:"Z1",net:"GND",layer:"inner2",bounds:{xMin:-2,yMin:-2,xMax:2,yMax:2}};
+  const doc={project:{schemaVersion:4,zones:[zone],silkscreen:[{id:"S1"}]}};
+  const options={fourLayer:true,mixedSides:true,silkPreview:true};
+  const data={format:"pcbwb-common-mixed-four-layer-zoned-silk-preview",version:1,orderReady:false,localEvidence:false,requestSha256:h,designSha256:h,filledBoardSha256:h,manifestSha256:h,zones:[{id:"Z1",net:"GND",layer:"inner2",contours:[[[0,0],[1,0],[1,1]]]}]};
+  const before=JSON.stringify([doc,data]);
+  assert.equal(inspectCommonZonePreview(data,doc,h,false,options).length,1);
+  for(const opts of [{fourLayer:true,mixedSides:true},{fourLayer:true,silkPreview:true},{mixedSides:true,silkPreview:true},{...options,silkPreview:1}])
+    assert.throws(()=>inspectCommonZonePreview(data,doc,h,false,opts));
+  assert.throws(()=>inspectCommonZonePreview(data,{project:{...doc.project,silkscreen:[]}},h,false,options));
+  assert.throws(()=>inspectCommonZonePreview({...data,localEvidence:true},doc,h,true,options));
+  for(const patch of [{format:"pcbwb-common-mixed-four-layer-zone-preview"},{requestSha256:"b".repeat(64)},{orderReady:true},{zones:[]},{zones:[{...data.zones[0],contours:[[[0,0],[3,0],[1,1]]]}]}])
+    assert.throws(()=>inspectCommonZonePreview({...data,...patch},doc,h,false,options));
+  assert.equal(JSON.stringify([doc,data]),before);
+});
