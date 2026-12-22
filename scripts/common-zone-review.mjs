@@ -13,7 +13,7 @@ import {resolveWorkspace,workspaceDocument} from "../site/draft-workspace.js";
 import {validateProject} from "../site/project-model.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {referenceReviewRules,appendReferenceSilkscreen} from "../site/reference-review-board.js";
-import {commonZonedSilkAssemblyReviewTables} from "../site/assembly-review.js";
+import {commonZonedSilkAssemblyReviewTables,commonMixedFourLayerAssemblyReviewTables} from "../site/assembly-review.js";
 import {checkCommonAssemblyAudit,checkCommonReviewDrc,commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,commonReviewPlotInventory} from "./common-drill-review.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
@@ -112,8 +112,10 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
   const partsReview=options.partsReview===true;
   if(options.mixedSides!==undefined&&typeof options.mixedSides!=="boolean")throw Error("Invalid mixed side zone option");
   const mixedSides=options.mixedSides===true;
-  if(mixedSides&&(!fourLayer||partsReview))
-    throw Error("Mixed side zones require four-layer review without assembly");
+  if(mixedSides&&!fourLayer)
+    throw Error("Mixed side zones require four-layer review");
+  if(mixedSides&&partsReview&&options.localEvidence===true)
+    throw Error("Mixed zoned assembly requires frozen evidence");
   if(mixedSides&&includeSilk&&options.localEvidence===true)
     throw Error("Mixed zoned silk requires frozen evidence");
   if(partsReview&&(!includeSilk||options.includeGerbers!==true))throw Error("Combined parts review requires silk and Gerber export");
@@ -206,15 +208,26 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
         throw Error("Combined assembly input changed");
       const catalog=JSON.parse(catalogBytes);
       const localEvidence=options.localEvidence===true;
-      // Same re-admitted evidence and catalog as the geometry path; never trust
-      // a supplied assembly table. All current common footprints are top-side.
-      const logical=structuredClone(document.project);
-      logical.schemaVersion=1;logical.routes=[];
-      delete logical.zones;delete logical.silkscreen;delete logical.silkLabels;
-      delete logical.board.copperLayerCount;
-      const {catalog:partsCatalog}=resolveWorkspace(catalog,workspaceDocument(logical,document.evidence),
-        localEvidence?importReviewedPart:null,false,{allowIndependentLocal:localEvidence});
-      const tables=commonZonedSilkAssemblyReviewTables(document.project,partsCatalog,revision);
+      // Re-admit exact evidence; preserve mounting sides, angles and routes.
+      // Only already-validated artwork is projected out for the existing
+      // mixed anchor-table generator; revision and audit bind the full design
+      // and the actual filled board.
+      let tables;
+      if(mixedSides){
+        const bare=structuredClone(document);
+        delete bare.project.zones;delete bare.project.silkscreen;delete bare.project.silkLabels;
+        const admitted=openCommonMixedSideFourLayerReviewDocument(catalog,bare,{includeCatalog:true});
+        if(!isDeepStrictEqual(admitted.document,bare))throw Error("Mixed assembly projection changed");
+        tables=commonMixedFourLayerAssemblyReviewTables(admitted.document.project,admitted.catalog,revision);
+      }else{
+        const logical=structuredClone(document.project);
+        logical.schemaVersion=1;logical.routes=[];
+        delete logical.zones;delete logical.silkscreen;delete logical.silkLabels;
+        delete logical.board.copperLayerCount;
+        const {catalog:partsCatalog}=resolveWorkspace(catalog,workspaceDocument(logical,document.evidence),
+          localEvidence?importReviewedPart:null,false,{allowIndependentLocal:localEvidence});
+        tables=commonZonedSilkAssemblyReviewTables(document.project,partsCatalog,revision);
+      }
       const bom="REVIEW_ONLY-parts.csv",placement="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
       writeFileSync(join(dir,bom),tables.bom,{flag:"wx"});
       writeFileSync(join(dir,placement),tables.placement,{flag:"wx"});
@@ -237,7 +250,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
       "REVIEW ONLY: nominal plotted geometry and DRC; no full-board model parity, process or assembly approval.\n":
       "REVIEW ONLY: no Gerber or independent full-board parity.\n");
     const files=Object.fromEntries(paths.map(p=>{const data=bounded(join(dir,p));return [p,{bytes:data.length,sha256:sha(data)}]}));
-    const manifest={format:silkPreview?"pcbwb-common-mixed-four-layer-zoned-silk-fill-review":mixedSides?(includeSilk?"pcbwb-common-mixed-four-layer-zoned-silk-review":"pcbwb-common-mixed-four-layer-zone-fill-review"):includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:silkPreview?"filled-board-silk-preview-only":includeSilk?"filled-board-silk-plot-review-only":plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
+    const manifest={format:silkPreview?"pcbwb-common-mixed-four-layer-zoned-silk-fill-review":mixedSides?(includeSilk?(partsReview?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review":"pcbwb-common-mixed-four-layer-zoned-silk-review"):"pcbwb-common-mixed-four-layer-zone-fill-review"):includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:silkPreview?"filled-board-silk-preview-only":mixedSides&&partsReview?"filled-board-silk-plot-anchor-review-only":includeSilk?"filled-board-silk-plot-review-only":plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
       ...(includeSilk?{copperLayers:fourLayer?4:2,silkQualified:false}:{}),
       catalogSha256:sha(catalogBytes),localEvidence:options.localEvidence===true,drc,zoneParity:parity,files,
       ...(plotEvidence?{plotEvidence}:{}),...(assemblyReview?{assemblyReview}:{}),gerberVerified:!!plotEvidence,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};
