@@ -1,3 +1,8 @@
+### Browser mixed four-layer zoned silk fill preview (2026-12-22 JST)
+
+- PR #477 final head c49f580 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/50993085671), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/50993085742), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/50993085664); squash merged e37df43.
+- Candidate: select dedicated authenticated preview service only for nonempty mixed artwork; require explicit service identity and false silk qualification, exact request hash and existing contour bounds; reuse revision/catalog/abort guards and layer-filtered rendering. Legacy format cannot substitute for combined preview. No production approval or design mutation. Added two real RR/RC Chromium/KiCad cases for simultaneous display, layer filtering, exact request and edit invalidation, plus parser regressions. 13 isolated actual-parser V8 assertions passed; both modified JS modules parsed after ESM adaptation. Full CI pending. Next: finish CI, then BOM/CPL/placement integration and broader editing scopes.
+
 ### Hosted mixed four-layer zoned silk fill preview (2026-12-22 JST)
 
 - PR #476 final head 91da858 passed all three [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/50983853954), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/50983853998), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/50983854005); squash merged 2b305ba.
