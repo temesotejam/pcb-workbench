@@ -693,6 +693,52 @@ try{
    assert.deepEqual(JSON.parse(Buffer.from(partsZoneEntries["design.json"]).toString()),silkZone);
    assert.equal(readFileSync(silkZonePath,"utf8"),silkSnapshot);
    assert.throws(()=>execFileSync("python3",["-m","scripts.common_zone_preview",partsZoneZip,"--four-layer","--mixed-sides","--silk-preview"],{stdio:["ignore","pipe","pipe"]}));
+   {
+   // Explicit mixed-side correction scope; offsets below are synthetic tests only.
+   const correctionArgs=["-m","scripts.common_artwork_assembly_candidate",partsZoneZip];
+   const runCorrection=(args)=>JSON.parse(execFileSync("python3",[...correctionArgs,"--mixed-sides",...args],{encoding:"utf8",timeout:120000}));
+   assert.throws(()=>execFileSync("python3",correctionArgs,{stdio:["ignore","pipe","pipe"]}));
+   assert.throws(()=>execFileSync("python3",["-m","scripts.common_artwork_assembly_candidate",silkZoneZip,"--mixed-sides"],{stdio:["ignore","pipe","pipe"]}));
+   const template=runCorrection([]);
+   assert.equal(template.reviewManifestSha256,createHash("sha256").update(partsZoneEntries["review-manifest.json"]).digest("hex"));
+   assert.equal(template.placements.length,az.count);
+   assert.ok(template.placements.some(p=>p.side==="Bottom"));
+   assert.ok(template.placements.some(p=>p.side==="Top"));
+   for(const p of template.placements){
+     for(const key of ["offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"])assert.equal(p[key],null);
+   }
+   const correctionPath=join(root,label+"-mixed-zone-corrections.json");
+   const tableZip=join(root,label+"-mixed-zone-corrected-review.zip");
+   writeFileSync(correctionPath,JSON.stringify(template));
+   assert.throws(()=>execFileSync("python3",[...correctionArgs,"--mixed-sides","--corrections",correctionPath],{stdio:["ignore","pipe","pipe"]}));
+   for(const p of template.placements)Object.assign(p,{offsetXmm:0.25,offsetYmm:0.5,angleOffsetDeg:15,datumSource:"synthetic test datum",orientationSource:"synthetic test orientation"});
+   writeFileSync(correctionPath,JSON.stringify(template));
+   const correctionReport=runCorrection(["--corrections",correctionPath,"--verify-origin","--jlcpcb-review-zip",tableZip]);
+   assert.equal(correctionReport.mixedSides,true);
+   assert.equal(correctionReport.freshIndependentPosAudit,true);
+   assert.equal(correctionReport.gerberOutlineFrame.posAndGerberOutlineFrameVerified,true);
+   for(const p of correctionReport.placements){
+     const a=anchorZone.placements.find(x=>x.ref===p.ref);
+     const dx=p.side==="Bottom"?-0.25:0.25,dy=0.5;
+     const [rx,ry]=[[dx,dy],[-dy,dx],[-dx,-dy],[dy,-dx]][a.modelRotationDeg/90];
+     assert.equal(p.side,a.side);
+     assert.ok(Math.abs(p.candidateXmm-a.kiCadXmm-rx)<1e-6);
+     assert.ok(Math.abs(p.candidateYmm-a.kiCadYmm-ry)<1e-6);
+     assert.equal(p.candidateRotationDeg,(a.modelRotationDeg+15)%360);
+   }
+   const tableEntries=unzipSync(readFileSync(tableZip));
+   assert.equal(Object.keys(tableEntries).length,5);
+   const tableManifest=JSON.parse(Buffer.from(tableEntries["review-manifest.json"]).toString());
+   assert.equal(tableManifest.mixedSides,true);
+   const cplText=Buffer.from(tableEntries["REVIEW_ONLY-JLCPCB-CPL.csv"]).toString();
+   assert.ok(cplText.startsWith("Designator,Mid X,Mid Y,Layer,Rotation"));
+   for(const p of correctionReport.placements)assert.ok(cplText.includes(p.ref+","+p.candidateXmm.toFixed(6)+","+p.candidateYmm.toFixed(6)+","+p.side+","+p.candidateRotationDeg.toFixed(6)));
+   for(const flags of [correctionReport,tableManifest])for(const k of ["centroidVerified","rotationVerified","assemblyVerified","orderReady"])assert.equal(flags[k],false);
+   const wrong=structuredClone(template);wrong.placements[0].side=wrong.placements[0].side==="Top"?"Bottom":"Top";
+   writeFileSync(correctionPath,JSON.stringify(wrong));
+   assert.throws(()=>execFileSync("python3",[...correctionArgs,"--mixed-sides","--corrections",correctionPath],{stdio:["ignore","pipe","pipe"]}));
+   assert.equal(readFileSync(silkZonePath,"utf8"),silkSnapshot);
+   }
    const silkRequest=JSON.stringify({document:silkZone,localEvidence:false});
    const hostedSilkPreview=JSON.parse(execFileSync("python3",["-c",`import sys
 from scripts.manufacturing_server import common_mixed_four_zoned_silk_preview
