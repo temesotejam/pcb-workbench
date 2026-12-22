@@ -196,12 +196,14 @@ export function editMixedZonedSilkEditorDocument(base,source,edit,options={}){
       delete document.project[k];
       if(next.document.project[k]?.length)document.project[k]=next.document.project[k];
     }
-  }else if(["add-zone","update-zone","remove-zone"].includes(edit?.type)){
+  }else if(["add-zone","update-zone","remove-zone","place","add-route","update-route","remove-route"].includes(edit?.type)){
     const bare=structuredClone(document);
     for(const k of fields)delete bare.project[k];
     const next=editCommonMixedSideFourLayerReviewDocument(base,bare,edit,{...options,localImporter:null,allowZones:true});
-    delete document.project.zones;
-    if(next.document.project.zones?.length)document.project.zones=next.document.project.zones;
+    // Restore only the exact admitted artwork onto the edited physical model.
+    // Do not copy from the route-free logical projection (it loses PCB sides).
+    for(const k of fields)if(Object.hasOwn(document.project,k))next.document.project[k]=document.project[k];
+    return openMixedZonedSilkEditorDocument(base,next.document,options);
   }else throw Error("Remove mixed artwork before other edits");
   return openMixedZonedSilkEditorDocument(base,document,options);
 }
