@@ -508,6 +508,13 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
     if(a?.boardSha256!==record['reference.kicad_pcb'].sha256||a.partIdentityVerified!==false||a.sourceAuthenticityVerified!==false||
        JSON.stringify(a.files)!==JSON.stringify([bom,pos,audit]))reject();
     summary.partCount=validateModelDatumReviewParts(m,files,doc,decoder,parse,record,reject,{allowMixedSides:true});
+    const p=parse(audit),rows=parseReviewParts(decoder.decode(files[bom])),anchors=new Map(p.placements.map(v=>[v.ref,v]));
+    const placements=rows.map(row=>({ref:row[2],lcsc:row[3],manufacturerPart:row[4],package:row[6],side:anchors.get(row[2])?.side,
+      offsetXmm:null,offsetYmm:null,angleOffsetDeg:null,datumSource:null,orientationSource:null})).sort((a,b)=>a.ref<b.ref?-1:a.ref>b.ref?1:0);
+    const manifestHash=await sha(files[manifestName]);
+    summary.correctionSnapshot={mixedSides:true,anchor:p,bomRows:rows,outline:evidence.gerber.outlineIdentity,reviewManifestSha256:manifestHash};
+    summary.correctionTemplate=validateTemplate({format:"pcbwb-common-artwork-assembly-correction-input",version:1,
+      revisionSha256:a.revisionSha256,boardSha256:a.boardSha256,placements,reviewManifestSha256:manifestHash},false,"pcbwb-common-artwork-assembly-correction-input",true);
   }else if(includeParts){
     const a=m.assemblyReview,p=parse(audit),cs=doc.project.components,rev=record['design.json'].sha256,board=record['reference.kicad_pcb'].sha256;
     const count=a?.count;
@@ -560,7 +567,7 @@ export function hostedCommonMixedFourZonedSilkPlotSummary(bytes,source){
   return hostedZonePlotSummary(bytes,source,{fourLayer:true,mixedSides:true,includeSilk:true});
 }
 
-// Explicit mixed-side anchor-only archive; no correction session or factory approval.
+// Explicit mixed-side parts archive and exact-revision blank correction template; no factory approval.
 export function hostedCommonMixedFourZonedSilkPartsSummary(bytes,source){
   return hostedZonePlotSummary(bytes,source,{fourLayer:true,mixedSides:true,includeSilk:true,includeParts:true});
 }
@@ -582,6 +589,10 @@ export function hostedCommonCorrectionSummary(bytes,input,snapshot){
   return commonTableSummary(bytes,input,snapshot,null);
 }
 
+export function hostedCommonMixedZonedSilkCorrectionSummary(bytes,input,snapshot){
+  return commonTableSummary(bytes,input,snapshot,null,true);
+}
+
 export async function hostedCommonVariantSummary(bytes,input,snapshot,selection){
   const expected=collectCommonVariant(input,selection?.excludedRefs);
   if(!selection||Object.keys(selection).length!==Object.keys(expected).length||
@@ -590,9 +601,10 @@ export async function hostedCommonVariantSummary(bytes,input,snapshot,selection)
   return commonTableSummary(bytes,input,snapshot,expected);
 }
 
-async function commonTableSummary(bytes,input,snapshot,selection){
+async function commonTableSummary(bytes,input,snapshot,selection,mixedSides=false){
   const reject=()=>{throw Error("補正済みBOM/CPLの内容照合に失敗しました")};
-  input=validateTemplate(input,true,"pcbwb-common-artwork-assembly-correction-input");
+  if((snapshot?.mixedSides??false)!==mixedSides||(mixedSides&&selection))reject();
+  input=validateTemplate(input,true,"pcbwb-common-artwork-assembly-correction-input",mixedSides);
   const max=32*1024*1024;
   const bom="REVIEW_ONLY-JLCPCB-BOM.csv",cpl="REVIEW_ONLY-JLCPCB-CPL.csv",reportName="correction-review.json",manifestName="review-manifest.json";
   const names=[bom,cpl,reportName,manifestName,"DO_NOT_ORDER.txt",...(selection?["assembly-variant.json"]:[])];
@@ -620,7 +632,8 @@ async function commonTableSummary(bytes,input,snapshot,selection){
        m.physicalDesignChanged!==false||m.pasteAdjusted!==false||
        !exact(m.fullTableSha256,[bom,cpl])||!Object.values(m.fullTableSha256).every(isHash))reject();
   }
-  if(m?.format!==(selection?"pcbwb-common-jlcpcb-variant-review":"pcbwb-common-jlcpcb-table-review")||m.version!==1||
+  if((m?.mixedSides??false)!==mixedSides||(p?.mixedSides??false)!==mixedSides||
+     m?.format!==(selection?"pcbwb-common-jlcpcb-variant-review":"pcbwb-common-jlcpcb-table-review")||m.version!==1||
      m.scope!==(selection?"jlcpcb-headers-dnp-selection-review-only":"jlcpcb-headers-review-only")||
      m.count!==retained||m.coordinateUnits!=="mm"||m.rotationConvention!=="counterclockwise degrees, candidate only"||
      [...flags,"factoryOriginVerified","stockVerified"].some(k=>m[k]!==false)||
@@ -659,11 +672,11 @@ async function commonTableSummary(bytes,input,snapshot,selection){
   const decimal=v=>/^-?\d+\.\d{6}$/.test(v)&&Number.isFinite(Number(v));
   for(const e of input.placements){
     const o=old.get(e.ref),n=fresh.get(e.ref),q=corrected.get(e.ref),r=source.get(e.ref),br=b.get(e.ref),cr=c.get(e.ref);
-    if(!o||!n||!q||!r||e.side!=="Top"||[o,n,q].some(v=>v.side!==e.side)||
+    if(!o||!n||!q||!r||!(e.side==="Top"||(mixedSides&&e.side==="Bottom"))||[o,n,q].some(v=>v.side!==e.side)||
        coord.some(k=>!Number.isFinite(o[k])||o[k]!==n[k])||![0,90,180,270].includes(o.modelRotationDeg)||
        q.lcsc!==e.lcsc||!exact(q.correction,Object.keys(e))||Object.keys(e).some(k=>q.correction[k]!==e[k])||
        r[3]!==e.lcsc||r[4]!==e.manufacturerPart||r[6]!==e.package)reject();
-    const x=e.offsetXmm,y=e.offsetYmm,[dx,dy]=[[x,y],[-y,x],[-x,-y],[y,-x]][o.modelRotationDeg/90];
+    const x=e.side==="Bottom"?-e.offsetXmm:e.offsetXmm,y=e.offsetYmm,[dx,dy]=[[x,y],[-y,x],[-x,-y],[y,-x]][o.modelRotationDeg/90];
     const angle=((o.modelRotationDeg+e.angleOffsetDeg)%360+360)%360;
     if(!near(q.candidateXmm,o.kiCadXmm+dx)||!near(q.candidateYmm,o.kiCadYmm+dy)||
        !angleNear(q.candidateRotationDeg,angle))reject();
