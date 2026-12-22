@@ -1079,8 +1079,8 @@ def run():
                     expect(side("plots")).to_be_disabled()
                     expect(side("parts-plots")).to_be_disabled()
                     expect(side("assembly-template")).to_be_disabled()
-                    expect(side("sketch")).to_be_disabled()
-                    expect(side("drag")).to_be_disabled()
+                    expect(side("sketch")).to_be_enabled()
+                    expect(side("drag")).to_be_enabled()
                     outline = side("preview").locator("[data-side-zone='Z1']")
                     expect(outline).to_have_attribute("data-layer",inner)
                     expect(outline).to_have_attribute("fill","none")
@@ -1247,6 +1247,25 @@ def run():
                         assert corrected_manifest["mixedSides"] is True
                         assert corrected_manifest["orderReady"] is False
                         assert corrected_manifest["boardSha256"] == manifest["files"]["reference.kicad_pcb"]["sha256"]
+                    # Physical edits preserve both artwork and zones but invalidate
+                    # all derived fill/assembly data. Reload the saved exact snapshot.
+                    expect(side("sketch")).to_be_enabled()
+                    expect(side("drag")).to_be_enabled()
+                    side("route").select_option(silk_doc["project"]["routes"][0]["id"])
+                    side("remove").click()
+                    expect(filled).to_have_count(0)
+                    expect(top_silk).to_have_count(1)
+                    expect(bottom_silk).to_have_count(1)
+                    expect(side("zoned-silk-correction")).to_be_disabled()
+                    with page.expect_download() as physical_save:
+                        side("save").click()
+                    physical_doc = json.loads(Path(physical_save.value.path()).read_text(encoding="utf8"))
+                    assert len(physical_doc["project"]["routes"]) == len(silk_doc["project"]["routes"]) - 1
+                    assert {k:v for k,v in physical_doc["project"].items() if k!="routes"} == {k:v for k,v in silk_doc["project"].items() if k!="routes"}
+                    assert physical_doc["evidence"] == silk_doc["evidence"]
+                    side("load").set_input_files({"name":"zoned-silk-restored.json","mimeType":"application/json",
+                        "buffer":json.dumps(silk_doc).encode("utf8")})
+                    expect(side("fill-run")).to_be_enabled()
                     for silk_id in ("S1","S2"):
                         side("silk-id").select_option(silk_id)
                         side("silk-remove").click()
