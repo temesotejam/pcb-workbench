@@ -1083,6 +1083,36 @@ def run():
                         pads:[{pin:'1',x:0,y:-1.27,width:1,height:.8,shape:'rect',rotation:0},
                               {pin:'2',x:0,y:1.27,width:1,height:.8,shape:'rect',rotation:0}]};
                     }""",code)
+                    # Mock discovery only; existing manufacturing HTTP and KiCad remain real.
+                    search_pattern = "https://jlcsearch.tscircuit.com/api/search**"
+                    search_data = {"components":[
+                        {"lcsc":code,"mfr":reference["manufacturerPart"],"package":reference["package"],"stock":0},
+                        {"lcsc":99,"mfr":"synthetic unknown","package":"SOT-23"},
+                        {"lcsc":5423,"mfr":"wrong identity","package":"SOIC-8"}]}
+                    page.route(search_pattern, lambda route: route.fulfill(json=search_data,
+                               headers={"Access-Control-Allow-Origin":"*"}))
+                    if not side("live-query").is_visible():
+                        side("live-query").locator("xpath=ancestor::details[1]").locator("summary").click()
+                    side("part-query").fill("not-a-real-part")
+                    expect(side("new-part").locator("option")).to_have_count(0)
+                    expect(side("add-part")).to_be_disabled()
+                    side("part-query").fill("C158012")
+                    expect(side("new-part")).to_have_value("C158012")
+                    side("live-query").fill("fixture discovery")
+                    side("live-submit").click()
+                    expect(side("live-status")).to_contain_text("3 件")
+                    expect(side("live-results")).to_contain_text("現在配置不可")
+                    expect(side("live-results")).to_contain_text("型番・パッケージ要確認")
+                    expect(side("live-results").get_by_role("button",name="登録部品を選択")).to_have_count(0)
+                    review_row = side("live-results").locator("tr").filter(has_text="C99")
+                    with page.expect_download() as discovery_review:
+                        review_row.get_by_role("button",name="確認依頼JSON").click()
+                    review_data = json.loads(Path(discovery_review.value.path()).read_text(encoding="utf8"))
+                    assert review_data["candidate"]["lcsc"] == "C99" and review_data["query"] == "fixture discovery"
+                    assert review_data["orderReady"] is False and "stock" not in review_data["candidate"]
+                    with page.expect_download() as searched:
+                        side("save").click()
+                    assert json.loads(Path(searched.value.path()).read_text(encoding="utf8")) == empty_doc
                     for expected in ("独立参考形状 1 件","独立資料追加拒否"):
                         side("reference-file").set_input_files({"name":"reference.json","mimeType":"application/json",
                                                               "buffer":json.dumps(reference).encode("utf8")})
@@ -1095,6 +1125,24 @@ def run():
                     reserved_doc = json.loads(Path(reserved.value.path()).read_text(encoding="utf8"))
                     assert reserved_doc["evidence"] == mixed["evidence"]
                     assert reserved_doc["project"] == empty_doc["project"]
+                    expect(side("live-results").locator("tr")).to_have_count(0)
+                    side("live-query").fill(code)
+                    side("live-submit").click()
+                    expect(side("live-status")).to_contain_text("1 件")
+                    side("live-results").get_by_role("button",name="登録部品を選択").click()
+                    expect(side("new-part")).to_have_value(code)
+                    expect(side("add-part")).to_be_enabled()
+                    with page.expect_download() as selected:
+                        side("save").click()
+                    assert json.loads(Path(selected.value.path()).read_text(encoding="utf8")) == reserved_doc
+                    page.unroute(search_pattern)
+                    page.route(search_pattern, lambda route: route.fulfill(status=503,
+                               headers={"Access-Control-Allow-Origin":"*"}))
+                    side("live-submit").click()
+                    expect(side("live-status")).to_contain_text("HTTP 503")
+                    expect(side("live-submit")).to_be_enabled()
+                    page.unroute(search_pattern)
+                    side("part-query").fill("")
                     choices = [("C158012","-7","top"),(code,"7","bottom")]
                     if rotation == 180:
                         choices.reverse()

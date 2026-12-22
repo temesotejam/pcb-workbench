@@ -1,4 +1,6 @@
 // Independent working copy: no storage writes; explicit hosted review only.
+import {requestParts,partReviewRequest} from "./live-part-search.js";
+import {searchDesignParts} from "./project-model.js";
 import {createBlankMixedReviewDocument} from "./round-tht-migration.js";
 import {INDEPENDENT_PREVIEW_SOURCE} from "./draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "./common-side-aware-review.js";
@@ -39,12 +41,20 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-reference-import">未配置の参考形状をこの設計に登録</button>
   <p>登録済みC番号の pcbwb-exact-footprint-reference JSON（単体または配列、128 KiB以下）。矩形直交SMDランドのみ。形状・出典・実装適合性は未認証、発注不可。通常設計のカタログや既存部品の形状は変更しません。</p>
   </fieldset>
+  <details><summary>外部部品検索（非公式・参考）</summary>
+  <p>明示検索時のみ tscircuit JLCPCB 検索へ検索語を送信します。在庫は観測値であり、公式ページで再確認してください。登録型番・パッケージが一致し、現在の設計で配置可能な部品だけ選択できます。検索は設計・資料を変更しません。</p>
+  <label>検索語<input id="common-side-live-query" type="search" maxlength="160"></label>
+  <button type="button" id="common-side-live-submit">外部検索</button>
+  <p id="common-side-live-status" role="status"></p><div id="common-side-live-results"></div>
+  </details>
+  <label>登録部品検索<input id="common-side-part-query" type="search" maxlength="120" placeholder="C番号・型番・値・パッケージ"></label>
+  <p id="common-side-part-search-status" role="status"></p>
   <label>追加部品（固定資料）<select id="common-side-new-part"></select></label>
   <label>新規 X mm<input type="number" step="any" value="0" id="common-side-new-x"></label>
   <label>新規 Y mm<input type="number" step="any" value="0" id="common-side-new-y"></label>
   <label>新規面<select id="common-side-new-face"><option value="top">表面</option><option value="bottom">裏面</option></select></label>
   <button type="button" id="common-side-add-part">未接続部品を追加</button>
-  <p>固定資料のあるSMDのみ。追加時の回路図座標は原点、角度は0°です。接続済み部品の削除は拒否します。</p>
+  <p>固定資料のあるSMDと、混在モードで対応する円形THTのみ。追加時の回路図座標は原点、角度は0°です。接続済み部品の削除は拒否します。</p>
   <fieldset id="common-side-schematic-group"><legend>グラフィカル回路図（回路図・PCB共通）</legend>
   <p>部品をドラッグまたは矢印キーで移動、Rで回転。ピン→任意の経由点→別ピンで配線を描画します。破線は論理接続のみ、交差は自動接続しません。Lでネットラベル、Shift+Deleteで明示的な電気切断（銅箔付きは拒否）。独立ERC未実行。</p>
   <svg id="common-side-schematic" role="img" aria-label="両面設計の回路図編集" style="width:100%;max-height:480px;min-height:200px;touch-action:none"></svg>
@@ -161,6 +171,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   parent.append(panel);
   const $=id=>panel.querySelector("#common-side-"+id);
   let current=null,epoch=0,plotBusy=false,drag=null,sketch=null,sketchCursor=null;
+  let partChoices=[],searchGeneration=0;
   let assembly=null,assemblyBusy=false,plotRequest=null,assemblyRequest=null;
   let fillRows=[],fillSnapshot=null,fillRequest=null;
   const mixedMountReady=()=>!!current?.mixed&&!!current.report.expectedDrills?.length&&current.report.preview.pads.some(p=>p.drill===undefined);
@@ -246,6 +257,59 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     const s=$(id);s.replaceChildren();
     for(const [value,label] of rows){const o=document.createElement("option");o.value=value;o.textContent=label;s.append(o)}
     if(rows.some(r=>r[0]===preferred))s.value=preferred;
+  };
+  function refreshPartChoices(preferred=$("new-part").value){
+    if(!current)return;
+    const ids=new Set(searchDesignParts(current.catalog,$("part-query").value).map(p=>p.lcsc));
+    const rows=partChoices.filter(([id])=>ids.has(id));
+    fill("new-part",rows,preferred);
+    $("add-part").disabled=!$("new-part").value;
+    $("part-search-status").textContent=rows.length+" 件（現在配置可能・在庫未確認）";
+  }
+  function resetPartSearch(){
+    searchGeneration++;
+    $("part-query").value="";$("live-query").value="";
+    $("live-results").replaceChildren();$("live-status").textContent="";
+    $("live-submit").disabled=false;
+  }
+  $("part-query").oninput=()=>refreshPartChoices();
+  $("new-part").onchange=()=>{$("add-part").disabled=!$("new-part").value;};
+  $("live-submit").onclick=async()=>{
+    const submit=$("live-submit"),target=$("live-results"),message=$("live-status"),q=$("live-query").value.trim();
+    const before=current,baseSnapshot=catalog();
+    if(!before||!baseSnapshot||submit.disabled)return;
+    const generation=++searchGeneration,token=epoch;
+    const valid=()=>generation===searchGeneration&&epoch===token&&current===before&&catalog()===baseSnapshot;
+    submit.disabled=true;target.replaceChildren();message.textContent="外部検索中…";
+    const element=(tag,text,parent)=>{const el=document.createElement(tag);el.textContent=text;parent.append(el);return el;};
+    const action=(parent,label,fn)=>{const b=element("button",label,parent);b.type="button";b.onclick=()=>{if(valid())fn();};};
+    try{
+      const hits=await requestParts(q,baseSnapshot,{signal:AbortSignal.timeout(15000)});
+      if(!valid())return;
+      const observedAt=new Date().toISOString();
+      message.textContent=q+" : "+hits.length+" 件（非公式・取得 "+new Date(observedAt).toLocaleString("ja-JP")+"）。在庫は参考値です。";
+      const table=element("table","",target),head=element("thead","",table),header=element("tr","",head),body=element("tbody","",table);
+      for(const label of ["C番号 / 公式","型番 / Package","参考在庫","操作"])element("th",label,header);
+      for(const hit of hits){
+        const row=element("tr","",body),link=element("a",hit.id,element("td","",row));
+        link.href="https://jlcpcb.com/partdetail/"+hit.id;link.target="_blank";link.rel="noopener noreferrer";
+        element("td",(hit.mfr??"未確認")+" / "+(hit.pkg??"未確認"),row);
+        element("td",String(hit.stock??"未確認"),row);
+        const cell=element("td","",row);
+        if(hit.selectable&&partChoices.some(([id])=>id===hit.id)){
+          action(cell,"登録部品を選択",()=>{
+            $("part-query").value=hit.id;refreshPartChoices(hit.id);
+            if($("new-part").value===hit.id)message.textContent=hit.id+" を選択しました。座標・面を指定して部品追加してください（発注不可）。";
+          });
+        }else if(hit.selectable){
+          cell.textContent="現在配置不可（独立資料・対応形状が必要）";
+        }else{
+          cell.textContent=hit.registered?"型番・パッケージ要確認":"未登録";
+          action(cell,"確認依頼JSON",()=>download("pcbwb-review-"+hit.id+".json",JSON.stringify(partReviewRequest(hit,q,observedAt),null,2)));
+        }
+      }
+    }catch(e){if(valid())message.textContent="外部検索失敗: "+e.message+"。登録部品検索は引き続き使用できます。";}
+    finally{if(valid())submit.disabled=false;}
   };
   const pinValue=p=>JSON.stringify({ref:p.ref,pin:p.pin});
   const selectedPin=id=>JSON.parse($(id).value);
@@ -337,7 +401,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("board-width").value=next.document.project.board.width;
     $("board-height").value=next.document.project.board.height;
     fill("ref",next.document.project.components.map(c=>[c.ref,c.ref]),ref);
-    const partChoices=next.document.evidence.filter(e=>e.editableDraft===true&&e.preview?.previewPads?.length&&
+    partChoices=next.document.evidence.filter(e=>e.editableDraft===true&&e.preview?.previewPads?.length&&
       e.preview.previewPads.every(p=>p.shape==="rect"&&p.rotation%90===0&&p.drill===undefined))
       .map(e=>[e.candidate.lcsc,e.candidate.lcsc+" / "+e.candidate.manufacturerPart]);
     if(next.mixed)for(const part of next.catalog.parts){
@@ -345,8 +409,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
         partChoices.push([part.lcsc,part.lcsc+" / "+part.manufacturerPart+" / THT（表面基準・参考）"]);
     }
     $("reference-group").disabled=!next.mixed;
-    fill("new-part",partChoices,$("new-part").value);
-    $("add-part").disabled=!partChoices.length;
+    resetPartSearch();
+    refreshPartChoices();
     $("remove-part").disabled=!next.document.project.components.length;
     const pins=next.report.preview.pads.map(p=>[pinValue(p),p.ref+":"+p.pin+" / "+(p.drill!==undefined?"THT 全層":p.layer)]);
     fill("from",pins,from);fill("to",pins,to);
