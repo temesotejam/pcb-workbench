@@ -2,7 +2,7 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {searchDesignParts} from "./project-model.js";
 import {createBlankMixedReviewDocument} from "./round-tht-migration.js";
-import {INDEPENDENT_PREVIEW_SOURCE} from "./draft-workspace.js";
+import {INDEPENDENT_PREVIEW_SOURCE,unusedIndependentReferenceChoices,unusedIndependentReferenceTemplate} from "./draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "./common-side-aware-review.js";
 
 import {openMixedZonedSilkEditorDocument,editMixedZonedSilkEditorDocument} from "./common-silk-review.js";
@@ -37,6 +37,9 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <p>中心原点を固定し、部品・配線・ビアは移動しません。収まらない縮小は拒否されます。製造検証は再取得してください。</p>
   </fieldset>
   <fieldset id="common-side-reference-group" disabled><legend>登録済み部品の独立参考形状を追加（混在4層）</legend>
+  <label>未登録形状の部品<select id="common-side-reference-choice"></select></label>
+  <button type="button" id="common-side-reference-template">形状調査用JSONひな形を保存</button>
+  <p>登録型番とピン番号だけを記入した未完成のひな形です。メーカー資料から出典・図面・座標基準と全ランド寸法・角度を確認して記入してください。未記入のままでは登録できません。</p>
   <label>参考形状JSON<input type="file" accept=".json,application/json" id="common-side-reference-file"></label>
   <button type="button" id="common-side-reference-import">未配置の参考形状をこの設計に登録</button>
   <p>登録済みC番号の pcbwb-exact-footprint-reference JSON（単体または配列、128 KiB以下）。矩形直交SMDランドのみ。形状・出典・実装適合性は未認証、発注不可。通常設計のカタログや既存部品の形状は変更しません。</p>
@@ -171,7 +174,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   parent.append(panel);
   const $=id=>panel.querySelector("#common-side-"+id);
   let current=null,epoch=0,plotBusy=false,drag=null,sketch=null,sketchCursor=null;
-  let partChoices=[],searchGeneration=0;
+  let partChoices=[],referenceChoices=[],searchGeneration=0;
   let assembly=null,assemblyBusy=false,plotRequest=null,assemblyRequest=null;
   let fillRows=[],fillSnapshot=null,fillRequest=null;
   const mixedMountReady=()=>!!current?.mixed&&!!current.report.expectedDrills?.length&&current.report.preview.pads.some(p=>p.drill===undefined);
@@ -266,6 +269,13 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("add-part").disabled=!$("new-part").value;
     $("part-search-status").textContent=rows.length+" 件（現在配置可能・在庫未確認）";
   }
+  function saveReferenceTemplate(id){
+    const before=requireCurrent();
+    if(!before.mixed)throw Error("混在4層編集モードが必要です");
+    const template=unusedIndependentReferenceTemplate(base(),before.document.project,before.document.evidence,id);
+    download("pcbwb-footprint-template-"+id+".json",JSON.stringify(template,null,2));
+  }
+  $("reference-template").onclick=()=>guard(()=>saveReferenceTemplate($("reference-choice").value));
   function resetPartSearch(){
     searchGeneration++;
     $("part-query").value="";$("live-query").value="";
@@ -303,6 +313,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
           });
         }else if(hit.selectable){
           cell.textContent="現在配置不可（独立資料・対応形状が必要）";
+          if(referenceChoices.some(t=>t.lcsc===hit.id))
+            action(cell,"形状調査用JSONひな形",()=>guard(()=>saveReferenceTemplate(hit.id)));
         }else{
           cell.textContent=hit.registered?"型番・パッケージ要確認":"未登録";
           action(cell,"確認依頼JSON",()=>download("pcbwb-review-"+hit.id+".json",JSON.stringify(partReviewRequest(hit,q,observedAt),null,2)));
@@ -409,6 +421,9 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
         partChoices.push([part.lcsc,part.lcsc+" / "+part.manufacturerPart+" / THT（表面基準・参考）"]);
     }
     $("reference-group").disabled=!next.mixed;
+    referenceChoices=next.mixed?unusedIndependentReferenceChoices(base(),next.document.project,next.document.evidence):[];
+    fill("reference-choice",referenceChoices.map(t=>[t.lcsc,t.lcsc+" / "+t.manufacturerPart+" / "+t.package]),$("reference-choice").value);
+    $("reference-template").disabled=!referenceChoices.length;
     resetPartSearch();
     refreshPartChoices();
     $("remove-part").disabled=!next.document.project.components.length;
