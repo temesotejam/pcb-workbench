@@ -223,9 +223,18 @@ class ManufacturingServerTests(unittest.TestCase):
             with self.assertRaises(Rejected):
                 common_single_four_parts_review(source)
             command = run.call_args.args[0]
-            self.assertEqual(command[3:7],["--single-mount-four-layer","--gerbers","--drc","--zip"])
-            self.assertEqual(command[-1],"--parts-review")
+            self.assertEqual(command[3:-2],["--single-mount-four-layer","--gerbers","--drc","--parts-review"])
+            self.assertEqual(command[-2],"--zip")
+            self.assertTrue(command[-1].endswith("/review.zip"))
             self.assertTrue(command[1].endswith("/scripts/common-drill-review.mjs"))
+            from scripts.manufacturing_server import common_single_four_plots
+            run.reset_mock()
+            with self.assertRaises(Rejected):
+                common_single_four_plots(source)
+            geometry = run.call_args.args[0]
+            self.assertEqual(geometry[3:-2],["--single-mount-four-layer","--gerbers","--drc"])
+            self.assertEqual(geometry[-2],"--zip")
+            self.assertTrue(geometry[-1].endswith("/review.zip"))
         password = "x"*32
         auth = "Basic " + base64.b64encode(("pcbwb:"+password).encode()).decode()
         with tempfile.TemporaryDirectory() as directory:
