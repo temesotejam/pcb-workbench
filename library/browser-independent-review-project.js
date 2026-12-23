@@ -909,14 +909,21 @@ async function assemblySummary(bytes,source,providedFiles=null,mixed=false){
 // Mixed plated/SMD service uses the frozen common CLI archive, not the SMD
 // model archive. Check every entry before offering it to the user.
 export async function hostedCommonMixedFourPlotSummary(bytes,source,baseCatalog,{partsReview=false}={}){
+  return commonFourPlotSummary(bytes,source,baseCatalog,partsReview,false);
+}
+export async function hostedCommonSingleFourPlotSummary(bytes,source){
+  return commonFourPlotSummary(bytes,source,null,false,true);
+}
+async function commonFourPlotSummary(bytes,source,baseCatalog,partsReview,single){
   if(typeof partsReview!=="boolean")throw Error("Invalid mixed parts review scope");
   const reject=()=>{throw Error("混在4層参考ZIP内部照合に失敗しました")};
   const max=32*1024*1024;
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
      !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
-  const fixed=["design.json","catalog.json","reference.kicad_pcb","reference.kicad_dru","drc.json"];
+  const fixed=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json"];
+  if(!single)fixed.push("catalog.json");
   if(partsReview)fixed.push("REVIEW_ONLY-parts.csv","REVIEW_ONLY-placement.csv","REVIEW_ONLY-anchor-audit.json");
-  const zipCount=partsReview?19:16;
+  const zipCount=single?15:partsReview?19:16;
   const manifestName="review-manifest.json",seen=new Map();let total=0;
   const files=unzipSync(bytes,{filter:e=>{
     if(seen.has(e.name)||(!fixed.includes(e.name)&&e.name!==manifestName&&
@@ -935,19 +942,26 @@ export async function hostedCommonMixedFourPlotSummary(bytes,source,baseCatalog,
     Array.isArray(v)?"["+v.map(stable).join(",")+"]":
     "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+stable(v[k])).join(",")+"}";
   const decoder=new TextDecoder("utf-8",{fatal:true}),parse=n=>JSON.parse(decoder.decode(files[n]));
-  const submitted=JSON.parse(decoder.decode(source)),doc=submitted?.document;
-  if(!keys(submitted,["document","localEvidence"])||submitted.localEvidence!==false||
-     !record(doc)||!Array.isArray(doc.project?.nets)||!record(baseCatalog)||
-     stable(doc)!==stable(parse("design.json"))||stable(baseCatalog)!==stable(parse("catalog.json")))reject();
+  const submitted=JSON.parse(decoder.decode(source)),doc=single?submitted:submitted?.document;
+  if(!record(doc)||!Array.isArray(doc.project?.nets)||stable(doc)!==stable(parse("design.json")))reject();
+  if(single){
+    if(!keys(doc,["format","version","project","evidence"])||doc.format!=="pcbwb-persistent-mixed-review"||
+       doc.version!==1||doc.project.schemaVersion!==4||doc.project.board?.copperLayerCount!==4)reject();
+  }else if(!keys(submitted,["document","localEvidence"])||submitted.localEvidence!==false||
+     !record(baseCatalog)||stable(baseCatalog)!==stable(parse("catalog.json")))reject();
   const m=parse(manifestName),names=[...seen.keys()].filter(n=>n!==manifestName);
-  if(m?.format!=="pcbwb-common-mixed-four-layer-fabrication-review"||m.version!==1||
+  if(m?.format!==(single?"pcbwb-common-single-mount-four-layer-fabrication-review":"pcbwb-common-mixed-four-layer-fabrication-review")||m.version!==1||
      m.status!=="review-only"||m.orderReady!==false||m.manufacturingQualified!==false||
      Object.hasOwn(m,"assemblyReview")!==partsReview||!keys(m.files,names))reject();
   const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
   for(const n of names){
     if(m.files[n]?.bytes!==files[n].length||m.files[n]?.sha256!==await sha(files[n]))reject();
   }
-  if(m.commonDocumentSha256!==m.files["design.json"].sha256||
+  if(single){
+    if(m.documentSha256!==m.files["design.json"].sha256||m.boardSha256!==m.files["reference.kicad_pcb"].sha256||
+       m.independentDrcExecuted!==true||Object.hasOwn(m,"localEvidenceReview")||
+       typeof m.catalogSha256!=="string"||!/^[a-f0-9]{64}$/.test(m.catalogSha256))reject();
+  }else if(m.commonDocumentSha256!==m.files["design.json"].sha256||
      m.catalogSha256!==m.files["catalog.json"].sha256)reject();
   const report=parse("drc.json"),d=m.drc,g=m.gerber,dr=m.drill,net=m.netAudit;
   if(d?.errors!==0||d.unconnected!==0||!Array.isArray(report?.violations)||
@@ -955,16 +969,31 @@ export async function hostedCommonMixedFourPlotSummary(bytes,source,baseCatalog,
      !Array.isArray(report.unconnected_items)||report.unconnected_items.length)reject();
   const tht=dr?.platedComponentHoles,vias=dr?.platedViaHoles;
   const count=n=>Number.isSafeInteger(n)&&n>=0;
-  if(!count(tht)||tht===0||!count(vias)||dr.holeClass!==(vias?"mixed":"component-only")||
+  if(!count(tht)||(!single&&tht===0)||!count(vias)||dr.holeClass!==(tht?(vias?"mixed":"component-only"):(vias?"via-only":"drill-free"))||
      dr.file!=="reference.drl"||dr.orderReady!==false||dr.platingQualified!==false||
-     g?.mountClass!=="mixed"||g.orderReady!==false||g.outlineGeometryVerified!==true||
+     g?.mountClass!==(single?(tht?"tht-only":"smd-only"):"mixed")||g.orderReady!==false||g.outlineGeometryVerified!==true||
      !keys(g.layers,["F.Cu","In1.Cu","In2.Cu","B.Cu"])||!keys(g.maskGeometry,["F.Mask","B.Mask"])||
      Object.values(g.layers).some(v=>v?.regions!==0)||
      net?.serializedNetAssignmentsVerified!==true||net.gerberNetAttributesVerified!==false||
      net.orderReady!==false||net.nets!==doc.project.nets.length||net.vias!==vias)reject();
   const front=g.frontPasteGeometry,back=g.backPasteGeometry;
   if([front,back].some(p=>!count(p?.padFlashes)||p.stencilQualified!==false||p.orderReady!==false)||
-     front.padFlashes+back.padFlashes<=0||net.pads!==tht+front.padFlashes+back.padFlashes)reject();
+     (single?Boolean(tht)===Boolean(front.padFlashes+back.padFlashes):front.padFlashes+back.padFlashes<=0)||
+     net.pads!==tht+front.padFlashes+back.padFlashes)reject();
+  if(single){
+    if(d.sha256!==m.files["drc.json"].sha256||d.rulesSha256!==m.files["reference.kicad_dru"].sha256||
+       !["nets","pads","tracks","vias","unassignedPads"].every(k=>count(net[k]))||net.unassignedPads>net.pads||
+       net.tracks!==Object.values(g.layers).reduce((n,l)=>n+l.tracks,0))reject();
+    for(const [layer,pads] of [["F.Cu",front.padFlashes],["B.Cu",back.padFlashes],["In1.Cu",0],["In2.Cu",0]]){
+      const c=g.layers[layer];
+      if(!count(c.tracks)||c.smdPadFlashes!==pads||c.platedPadFlashes!==tht||c.viaFlashes!==vias)reject();
+    }
+    for(const [layer,paste,side] of [["F.Mask",front,"Top"],["B.Mask",back,"Bot"]]){
+      const a=g.maskGeometry[layer];
+      if(paste.side!==side||a.side!==side||a.viaPolicy!=="tented"||a.smdPadOpenings!==paste.padFlashes||
+         a.platedPadOpenings!==tht||a.viaOpenings!==0||a.maskQualified!==false||a.orderReady!==false)reject();
+    }
+  }
   const audits=[dr,g.outlineIdentity,front,back,...Object.values(g.layers),...Object.values(g.maskGeometry)];
   const plots=names.filter(n=>n.startsWith("plots/")),identities=audits.map(a=>"plots/"+a?.file);
   if(plots.length!==10||new Set(identities).size!==10||
