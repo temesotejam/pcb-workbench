@@ -636,6 +636,48 @@ else:
 # A fresh public entrypoint invocation on the actual design must yield
 # the same revision-bound template (without relying on a caller ZIP).
 assert review(source_path)==template
+# Exercise the hosted packaging and admission with the actual audited fixture
+# archive. The fresh builder is separately exercised by review() above.
+from unittest.mock import patch
+from scripts.manufacturing_server import common_single_four_correction_preview
+import io
+doc=json.loads(source)
+def request(corrections,document=doc):
+    return json.dumps({"document":document,"corrections":corrections}).encode()
+with patch("scripts.manufacturing_server.common_single_four_parts_review",
+           side_effect=lambda raw: common_single_four_delivery(parts,raw,parts_review=True)) as build:
+    raw=request(None)
+    with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(raw))) as z:
+        assert set(z.namelist())=={"corrections-template.json","source-request.json"}
+        assert z.read("source-request.json")==raw
+        hosted=json.loads(z.read("corrections-template.json"))
+    assert {k:v for k,v in hosted.items() if k!="inputDocumentSha256"}==template
+    assert hosted["inputDocumentSha256"]==hashlib.sha256(build.call_args.args[0]).hexdigest()
+    finished={**evidence,"inputDocumentSha256":hosted["inputDocumentSha256"]}
+    raw=request(finished)
+    with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(raw))) as z:
+        assert set(z.namelist())=={BOM_NAME,CPL_NAME,"corrections-review.json","preview-manifest.json","source-request.json"}
+        assert z.read("source-request.json")==raw
+        preview_manifest=json.loads(z.read("preview-manifest.json"))
+        assert preview_manifest==result["jlcpcbCsvPreview"]
+        assert all(hashlib.sha256(z.read(name)).hexdigest()==sha
+                   for name,sha in preview_manifest["files"].items())
+        assert z.read(CPL_NAME)==(dest/CPL_NAME).read_bytes()
+        assert z.read(BOM_NAME)==(dest/BOM_NAME).read_bytes()
+    def reject_hosted(raw):
+        try:
+            common_single_four_correction_preview(raw)
+        except Rejected:
+            return
+        raise AssertionError("Unsafe hosted correction accepted")
+    reject_hosted(request(hosted))
+    reject_hosted(request({**finished,"boardSha256":"0"*64}))
+    stale=copy.deepcopy(doc)
+    stale["project"]["name"]+=" stale"
+    before=build.call_count
+    reject_hosted(request(finished,stale))
+    assert build.call_count==before
+    assert source_path.read_bytes()==source
 print("Independent single-mount correction and JLCPCB review table parity")
 rejected(parts,scope=False)
 rejected(geometry)
