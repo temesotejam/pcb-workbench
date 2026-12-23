@@ -1058,7 +1058,7 @@ def run():
                     # component/net/route controls before the real KiCad flow.
                     expect(side("status")).to_contain_text("混在編集")
                     side("new").click()
-                    expect(side("status")).to_contain_text("THTとSMDを追加")
+                    expect(side("status")).to_contain_text("単一実装または空の編集下書き（製造出力不可）")
                     expect(side("auto-review")).to_be_disabled()
                     expect(side("board")).to_be_disabled()
                     expect(side("zone-net")).to_be_disabled()
@@ -1073,7 +1073,7 @@ def run():
                     empty_doc = {**blank_doc, "evidence":[]}
                     side("load").set_input_files({"name":"empty.json","mimeType":"application/json",
                                                   "buffer":json.dumps(empty_doc).encode("utf8")})
-                    expect(side("status")).to_contain_text("THTとSMDを追加")
+                    expect(side("status")).to_contain_text("単一実装または空の編集下書き（製造出力不可）")
                     expect(side("new-part").locator("option").filter(has_text=code)).to_have_count(0)
                     reference = page.evaluate("""async code=>{
                       const part=(await (await fetch('catalog.json')).json()).parts.find(p=>p.lcsc===code);
@@ -1183,10 +1183,11 @@ def run():
                         side("new-face").select_option(face)
                         side("add-part").click()
                         if index == 0:
-                            expect(side("status")).to_contain_text("THTとSMDを追加")
+                            expect(side("status")).to_contain_text("単一実装または空の編集下書き（製造出力不可）")
                             expect(side("auto-review")).to_be_disabled()
                             expect(side("board")).to_be_disabled()
-                            expect(side("sketch")).to_be_disabled()
+                            expect(side("sketch")).to_be_enabled()
+                            expect(side("add")).to_be_enabled()
                     expect(side("zone-net")).to_be_enabled()
                     side("ref").select_option(ref)
                     side("angle").select_option(str(rotation))
