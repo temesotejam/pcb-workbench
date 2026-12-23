@@ -6049,7 +6049,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     project:{...p,schemaVersion:4,board:{...p.board,copperLayerCount:4}}};
                 }""",[code,ref,inner])
                 # A single mounting technology must not force a dummy component.
-                # Both single-mount variants can route and request plots, but not mixed assembly.
+                # Both single-mount variants can request geometry and parts, but not mixed assembly.
                 cs("mixed-load").check()
                 for plated in (False, True):
                     single = json.loads(json.dumps(mixed))
@@ -6077,12 +6077,13 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     cs("waypoints").fill("[]")
                     cs("add").click()
                     expect(cs("preview").locator("[data-side-segment]")).to_have_count(1)
-                    for control in ("plots","auto-review"):
+                    for control in ("plots","auto-review","parts-plots"):
                         expect(cs(control)).to_be_enabled()
-                    expect(cs("auto-review-status")).to_contain_text("BOM/CPLなし")
+                    expect(cs("auto-review-status")).to_contain_text("部品表/配置基準点付き")
+                    expect(cs("parts-plots")).to_contain_text("単一実装4層")
                     expect(cs("plots")).to_contain_text("単一実装4層")
                     expect(cs("auto-review-status")).to_contain_text("単一実装4層")
-                    for control in ("board","parts-plots","assembly-template","fill-run"):
+                    for control in ("board","assembly-template","fill-run"):
                         expect(cs(control)).to_be_disabled()
                     with common_side_page.expect_download() as single_output:
                         cs("save").click()
@@ -6092,6 +6093,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     expect(cs("preview").locator("[data-side-segment]")).to_have_count(1)
                     expect(cs("plots")).to_be_enabled()
                     expect(cs("auto-review")).to_be_enabled()
+                    expect(cs("parts-plots")).to_be_enabled()
                     if not plated:
                         # Exact SMD-only inner-layer escape without a dummy THT.
                         cs("route").select_option("T1")
@@ -6104,6 +6106,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                         expect(cs("preview").locator("[data-side-via]")).to_have_count(2)
                         expect(cs("plots")).to_be_enabled()
                         expect(cs("auto-review")).to_be_enabled()
+                        expect(cs("parts-plots")).to_be_enabled()
                         expect(cs("board")).to_be_disabled()
                         with common_side_page.expect_download() as escape_output:
                             cs("save").click()

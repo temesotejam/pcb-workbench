@@ -1075,17 +1075,34 @@ def run():
                                                       "buffer":json.dumps(single).encode("utf8")})
                         expect(side("status")).to_contain_text("単一実装4層（参考ZIP取得可能）")
                         expect(side("auto-review")).to_be_enabled()
-                        expect(side("parts-plots")).to_be_disabled()
+                        expect(side("parts-plots")).to_be_enabled()
                         expect(side("assembly-template")).to_be_disabled()
                         expect(side("zone-net")).to_be_disabled()
                         with page.expect_download(timeout=180000) as single_dl:
-                            side("auto-review").click()
+                            side("plots").click()
                         assert single_dl.value.suggested_filename == "PCBWB-COMMON-SINGLE-FOUR-LAYER-DO-NOT-ORDER.zip"
                         with zipfile.ZipFile(single_dl.value.path()) as z:
                             assert len(z.namelist()) == 15
                             m=json.loads(z.read("review-manifest.json"))
                             assert m["orderReady"] is False and m["manufacturingQualified"] is False
                             assert m["drill"]["holeClass"] == {"smd":"via-only","tht":"component-only","smd-no-via":"drill-free"}[mount]
+                            assert json.loads(z.read("design.json")) == single
+                        with page.expect_download(timeout=180000) as single_parts_dl:
+                            with page.expect_response(lambda response: response.request.method == "POST"
+                                    and response.url == origin + "/api/common-single-mount-four-layer-parts",
+                                    timeout=180000) as parts_response:
+                                side("auto-review").click()
+                            response = parts_response.value
+                            assert response.status == 200, f"Single-mount parts HTTP {response.status}: {response.text()}"
+                        assert single_parts_dl.value.suggested_filename == "PCBWB-COMMON-SINGLE-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip"
+                        with zipfile.ZipFile(single_parts_dl.value.path()) as z:
+                            assert len(z.namelist()) == 18
+                            m=json.loads(z.read("review-manifest.json"))
+                            assert m["format"] == "pcbwb-common-single-mount-four-layer-parts-review"
+                            assert m["orderReady"] is False and m["manufacturingQualified"] is False
+                            assert m["assemblyReview"]["count"] == len(single["project"]["components"])
+                            assert m["assemblyReview"]["centroidVerified"] is False
+                            assert m["assemblyReview"]["rotationVerified"] is False
                             assert json.loads(z.read("design.json")) == single
                         assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
                         print("Live Chromium single-mount four-layer ZIP verified:",ref,mount,flush=True)
