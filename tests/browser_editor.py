@@ -6048,7 +6048,41 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                   return {format:'pcbwb-persistent-mixed-review',version:1,evidence,
                     project:{...p,schemaVersion:4,board:{...p.board,copperLayerCount:4}}};
                 }""",[code,ref,inner])
+                # A single mounting technology must not force a dummy component.
+                # Both blank-copy variants can route, but cannot use mixed manufacturing.
                 cs("mixed-load").check()
+                for plated in (False, True):
+                    single = json.loads(json.dumps(mixed))
+                    first = single["project"]["components"][0 if plated else 1]
+                    second = json.loads(json.dumps(first))
+                    second["ref"] = "J2" if plated else ref[0] + "3"
+                    first["pcb"]["x"] = -7
+                    second["pcb"]["x"] = 7
+                    first["schematic"]["x"] = -7
+                    second["schematic"]["x"] = 7
+                    endpoints = [{"ref": c["ref"], "pin": "1"} for c in (first, second)]
+                    single["project"]["components"] = [first, second]
+                    single["project"]["nets"] = [{"name": "SIGNAL", "pins": endpoints}]
+                    single["project"]["routes"] = []
+                    cs("load").set_input_files({"name":"single.json","mimeType":"application/json","buffer":json.dumps(single).encode()})
+                    expect(cs("status")).to_contain_text("単一実装")
+                    expect(cs("add")).to_be_enabled()
+                    expect(cs("sketch")).to_be_enabled()
+                    cs("from").select_option(json.dumps(endpoints[0],separators=(",",":")))
+                    cs("to").select_option(json.dumps(endpoints[1],separators=(",",":")))
+                    cs("start-layer").select_option(inner if plated else "bottom")
+                    cs("waypoints").fill("[]")
+                    cs("add").click()
+                    expect(cs("preview").locator("[data-side-segment]")).to_have_count(1)
+                    for control in ("board","plots","parts-plots","auto-review","assembly-template","fill-run"):
+                        expect(cs(control)).to_be_disabled()
+                    with common_side_page.expect_download() as single_output:
+                        cs("save").click()
+                    routed = json.loads(Path(single_output.value.path()).read_text())
+                    assert len(routed["project"]["routes"]) == 1
+                    cs("load").set_input_files(single_output.value.path())
+                    expect(cs("preview").locator("[data-side-segment]")).to_have_count(1)
+                    expect(cs("plots")).to_be_disabled()
                 cs("load").set_input_files({"name":"mixed.json","mimeType":"application/json","buffer":json.dumps(mixed).encode()})
                 expect(cs("status")).to_contain_text("混在編集")
                 expect(cs("preview").locator('[data-side-pad][data-layer="all"]')).to_have_count(2)
