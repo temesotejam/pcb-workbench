@@ -1,3 +1,10 @@
+### Single-mount browser eligibility repair (2026-12-23 JST)
+
+- PR #497 head c9357e6: [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51290151942) and [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51290151775) passed; [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51290151891/job/158439012486) failed at browser_editor.py:6079 because the previous single-mount fixture still required the newly supported plot button to be disabled after successful routing.
+- 6b053e6 corrects that stale expectation and adds explicit pre-route/post-route/reload/inner-layer/removal assertions for plot and auto-review controls in both fixture families; board, parts, assembly and fill restrictions remain. e855ff3 distinguishes single-mount review-only Gerber/drill scope in editor controls/status and ff54f31 adds label assertions. Existing ZIP validators and manufacturing admission unchanged.
+- Actual isolated V8 execution of the fetched editor eligibility/button functions: 51 assertions passed with synthetic view state/mock DOM for SMD, THT, mixed, route removal, local evidence, empty/artwork, busy states, labels and assembly restrictions. No full Chromium rerun locally: direct Git DNS failed, Bun and KiCad CLI not installed. Final-head CI required before merging.
+- Next: inspect final-head checks and repair further failures, then independently audited single-mount parts/placement anchors and BOM/CPL. No order approval, stock claims, new dependencies or existing user-design changes.
+
 ### Browser single-mount four-layer plot delivery (2026-12-23 JST)
 
 - PR #496 final head a092c7b passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51278578591), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51278578810) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51278578545); squash merged 0171e2d. Hosted API retains review-only status.
