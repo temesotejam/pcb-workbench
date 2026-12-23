@@ -1278,7 +1278,7 @@ test("offline registered footprint templates require explicit completed geometry
   for(const code of ["C158012","C99999999999"])assert.throws(()=>unusedIndependentReferenceTemplate(realCatalog,project,[],code));
 });
 
-import {editMixedZonedSilkEditorDocument} from "../site/common-silk-review.js";
+import {openMixedZonedSilkEditorDocument,editMixedZonedSilkEditorDocument} from "../site/common-silk-review.js";
 
 
 test("four-layer design-local evidence lifecycle and mixed-face routing remain review only",()=>{
@@ -1321,6 +1321,7 @@ test("single-mount four-layer routing is editable but not admitted for manufactu
   for(const [code,sideA,sideB,layer,waypoints,expectedLayers] of [
     ["C17414","bottom","bottom","bottom",[],["bottom"]],
     ["C14663","top","bottom","top",[{x:0,y:0,via:{diameter:.7,drill:.3,toLayer:"bottom"}}],["top","bottom"]],
+    ["C17414","top","top","top",[{x:-2,y:0,via:{diameter:.7,drill:.3,toLayer:"inner1"}},{x:2,y:0,via:{diameter:.7,drill:.3,toLayer:"top"}}],["top","inner1","top"]],
     ["C158012","top","top","inner2",[],["inner2"]]
   ]){
     const part=realCatalog.parts.find(p=>p.lcsc===code),smdCode=code==="C158012"?"C17414":code;
