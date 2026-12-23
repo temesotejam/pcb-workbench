@@ -1,5 +1,6 @@
 // Independent working copy: no storage writes; explicit hosted review only.
 import {requestParts,partReviewRequest} from "./live-part-search.js";
+import {readManufacturingCapability} from "./manufacturing-capabilities.js";
 import {searchDesignParts} from "./project-model.js";
 import {createBlankMixedReviewDocument} from "./round-tht-migration.js";
 import {INDEPENDENT_PREVIEW_SOURCE,unusedIndependentReferenceChoices,unusedIndependentReferenceTemplate,unusedRegisteredDraftIds} from "./draft-workspace.js";
@@ -604,7 +605,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       const service=silkPreview?"pcbwb-common-mixed-four-layer-zoned-silk-preview":"pcbwb-common-mixed-four-layer-zone-preview";
       const endpoint=new URL(silkPreview?"/api/common-mixed-four-layer-zoned-silk-preview":"/api/common-mixed-four-layer-zone-preview",location.origin),opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
       fillStatus("銅箔充填サービス確認中…");
-      const info=await readServiceJson(await fetch(endpoint,opts),8192,valid);
+      const info=await readManufacturingCapability(endpoint,"json",opts,valid,readServiceJson);
       if(!valid())return;
       if(info?.service!==service+"-v1"||info.orderReady!==false||info.copperLayers!==4||info.previewOnly!==true||info.localEvidenceOptIn!==false||(silkPreview&&info.silkQualified!==false))throw Error("未対応の混在4層銅箔充填サービス");
       fillStatus("KiCad銅箔充填・独立DRC中…");
@@ -996,7 +997,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       const endpoint=new URL(single?(partsReview?"/api/common-single-mount-four-layer-parts":"/api/common-single-mount-four-layer-plots"):zonedParts?"/api/common-mixed-four-layer-zoned-silk-parts-review":zoned?(silk?"/api/common-mixed-four-layer-zoned-silk-plots":"/api/common-mixed-four-layer-zone-plots"):partsReview?"/api/common-mixed-four-layer-parts-review":mixed?"/api/common-mixed-four-layer-plots":"/api/common-side-model-plots",location.origin);
       const opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
       plotStatus((single?"単一実装4層":"両面")+"製造参考サービスを確認中…");
-      const info=await readServiceJson(await fetch(endpoint,opts),8192,valid);
+      const info=await readManufacturingCapability(endpoint,"zip",opts,valid,readServiceJson);
       if(!valid())return;
       if(info?.service!==(single?(partsReview?"pcbwb-common-single-mount-four-layer-parts-v1":"pcbwb-common-single-mount-four-layer-plots-v1"):zonedParts?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review-v1":zoned?(silk?"pcbwb-common-mixed-four-layer-zoned-silk-plots-v1":"pcbwb-common-mixed-four-layer-zone-plots-v1"):partsReview?"pcbwb-common-mixed-four-layer-parts-review-v1":mixed?"pcbwb-common-mixed-four-layer-plots-v1":"pcbwb-common-side-model-plots-v1")||info.orderReady!==false||
          info.copperLayers!==4||info.assemblyVerified!==false||
@@ -1099,7 +1100,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       if(!valid())return;
       const endpoint=new URL("/api/common-mixed-four-layer-zoned-silk-correction",location.origin);
       const opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
-      const info=await readServiceJson(await fetch(endpoint,opts),8192,valid);
+      const info=await readManufacturingCapability(endpoint,"zip",opts,valid,readServiceJson);
       if(!valid())return;
       if(info?.service!=="pcbwb-common-mixed-four-layer-zoned-silk-correction-v1"||
          info.orderReady!==false||info.assemblyVerified!==false||info.mixedSides!==true||
@@ -1150,7 +1151,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       const endpoint=new URL(single?"/api/common-single-mount-four-layer-correction":mixed?"/api/common-mixed-four-layer-assembly-preview":combined?"/api/common-side-combined-review":"/api/common-side-assembly-preview",location.origin);
       const opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
       assemblyStatus("実装参考サービスを確認中…");
-      const info=await readServiceJson(await fetch(endpoint,opts),8192,valid);
+      const info=await readManufacturingCapability(endpoint,"zip",opts,valid,readServiceJson);
       if(!valid())return;
       if(info?.service!==(single?"pcbwb-common-single-mount-four-layer-correction-v1":mixed?"pcbwb-common-mixed-four-layer-assembly-preview-v1":combined?"pcbwb-common-side-combined-review-v1":"pcbwb-common-side-assembly-preview-v1")||info.orderReady!==false||
          info.assemblyVerified!==false||info.copperLayers!==4||info.localEvidenceOptIn!==(!mixed&&!single)||
