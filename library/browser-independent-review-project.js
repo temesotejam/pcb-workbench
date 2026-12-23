@@ -914,6 +914,9 @@ export async function hostedCommonMixedFourPlotSummary(bytes,source,baseCatalog,
 export async function hostedCommonSingleFourPlotSummary(bytes,source){
   return commonFourPlotSummary(bytes,source,null,false,true);
 }
+export async function hostedCommonSingleFourPartsSummary(bytes,source){
+  return commonFourPlotSummary(bytes,source,null,true,true);
+}
 async function commonFourPlotSummary(bytes,source,baseCatalog,partsReview,single){
   if(typeof partsReview!=="boolean")throw Error("Invalid mixed parts review scope");
   const reject=()=>{throw Error("混在4層参考ZIP内部照合に失敗しました")};
@@ -923,7 +926,7 @@ async function commonFourPlotSummary(bytes,source,baseCatalog,partsReview,single
   const fixed=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json"];
   if(!single)fixed.push("catalog.json");
   if(partsReview)fixed.push("REVIEW_ONLY-parts.csv","REVIEW_ONLY-placement.csv","REVIEW_ONLY-anchor-audit.json");
-  const zipCount=single?15:partsReview?19:16;
+  const zipCount=single?(partsReview?18:15):partsReview?19:16;
   const manifestName="review-manifest.json",seen=new Map();let total=0;
   const files=unzipSync(bytes,{filter:e=>{
     if(seen.has(e.name)||(!fixed.includes(e.name)&&e.name!==manifestName&&
@@ -950,7 +953,7 @@ async function commonFourPlotSummary(bytes,source,baseCatalog,partsReview,single
   }else if(!keys(submitted,["document","localEvidence"])||submitted.localEvidence!==false||
      !record(baseCatalog)||stable(baseCatalog)!==stable(parse("catalog.json")))reject();
   const m=parse(manifestName),names=[...seen.keys()].filter(n=>n!==manifestName);
-  if(m?.format!==(single?"pcbwb-common-single-mount-four-layer-fabrication-review":"pcbwb-common-mixed-four-layer-fabrication-review")||m.version!==1||
+  if(m?.format!==(single?(partsReview?"pcbwb-common-single-mount-four-layer-parts-review":"pcbwb-common-single-mount-four-layer-fabrication-review"):"pcbwb-common-mixed-four-layer-fabrication-review")||m.version!==1||
      m.status!=="review-only"||m.orderReady!==false||m.manufacturingQualified!==false||
      Object.hasOwn(m,"assemblyReview")!==partsReview||!keys(m.files,names))reject();
   const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
