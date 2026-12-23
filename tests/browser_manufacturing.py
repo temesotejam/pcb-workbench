@@ -1088,7 +1088,12 @@ def run():
                             assert m["drill"]["holeClass"] == {"smd":"via-only","tht":"component-only","smd-no-via":"drill-free"}[mount]
                             assert json.loads(z.read("design.json")) == single
                         with page.expect_download(timeout=180000) as single_parts_dl:
-                            side("auto-review").click()
+                            with page.expect_response(lambda response: response.request.method == "POST"
+                                    and response.url == origin + "/api/common-single-mount-four-layer-parts",
+                                    timeout=180000) as parts_response:
+                                side("auto-review").click()
+                            response = parts_response.value
+                            assert response.status == 200, f"Single-mount parts HTTP {response.status}: {response.text()}"
                         assert single_parts_dl.value.suggested_filename == "PCBWB-COMMON-SINGLE-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip"
                         with zipfile.ZipFile(single_parts_dl.value.path()) as z:
                             assert len(z.namelist()) == 18
