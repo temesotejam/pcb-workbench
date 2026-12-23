@@ -1113,7 +1113,8 @@ def run():
                                     and response.url == origin + "/api/common-single-mount-four-layer-correction",
                                     timeout=390000) as template_response:
                                 side("assembly-template").click()
-                            assert template_response.value.status == 200
+                            response = template_response.value
+                            assert response.status == 200, f"Single-mount correction template HTTP {response.status}: {response.text()}"
                             expect(side("assembly-status")).to_contain_text("2 部品の補正根拠", timeout=390000)
                             expect(side("assembly-submit")).to_be_enabled()
                             expect(side("assembly-combined")).to_be_disabled()
@@ -1131,7 +1132,8 @@ def run():
                                         and response.url == origin + "/api/common-single-mount-four-layer-correction",
                                         timeout=390000) as correction_response:
                                     side("assembly-submit").click()
-                                assert correction_response.value.status == 200
+                                response = correction_response.value
+                                assert response.status == 200, f"Single-mount correction tables HTTP {response.status}: {response.text()}"
                             assert correction_dl.value.suggested_filename == "PCBWB-COMMON-SINGLE-FOUR-LAYER-JLCPCB-TABLES-DO-NOT-ORDER.zip"
                             with zipfile.ZipFile(correction_dl.value.path()) as z:
                                 assert z.testzip() is None and len(z.namelist()) == 5
