@@ -153,15 +153,35 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
     if(includeGerbers){
       run("kicad-cli",["pcb","export","gerbers","--layers",singleMountFourLayer?"F.Cu,In1.Cu,In2.Cu,B.Cu,Edge.Cuts,F.Paste,B.Paste,F.Mask,B.Mask":"F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask",
         "-o",plot+"/","reference.kicad_pcb"]);
-      gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot],{cwd:root,
+      gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot,...(singleMountFourLayer?[join(dir,"reference.kicad_pcb")]:[])],{cwd:root,
         input:JSON.stringify({board:{width:document.project.board.width,height:document.project.board.height},preview:report.preview,
           verifyPaste:true,verifyMask:true,commonMountReview:true,...(singleMountFourLayer?{fourLayer:true,verifyBackPaste:true}:{})})}));
       checkCommonGerberAudit(gerber,report.preview,layerOptions);
+      // Single-mount candidates are zone-free. The existing four-layer auditor
+      // compares regions against the exact serialized board; require zero regions.
+      if(singleMountFourLayer&&Object.values(gerber.layers).some(layer=>layer.regions!==0))
+        throw Error("Unexpected copper regions in single-mount review");
     }
     if(sha(readFileSync(join(dir,"reference.kicad_pcb")))!==sha(board))throw Error("Reviewed board bytes changed");
+    let netAudit;
+    if(singleMountFourLayer){
+      // Independently compare actual serialized pad/track/via net identities and geometry.
+      const preview={...report.preview,vias:report.preview.vias??[]};
+      netAudit=JSON.parse(run("python3",["-c",`import json,sys
+from pathlib import Path
+from scripts.detached_net_audit import audit_detached_net_assignments
+r=json.load(sys.stdin)
+print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r["model"],r["preview"],r["segmentNets"],allow_mixed=True)))
+`,join(dir,"reference.kicad_pcb")],{cwd:root,input:JSON.stringify({model:document.project,preview,
+        segmentNets:report.clearanceSegments.map(s=>s.net)})}));
+      if(netAudit?.serializedNetAssignmentsVerified!==true||netAudit.orderReady!==false||
+         netAudit.gerberNetAttributesVerified!==false||netAudit.pads!==preview.pads.length||
+         netAudit.tracks!==preview.segments.length||netAudit.vias!==preview.vias.length)
+        throw Error("Single-mount serialized net audit mismatch");
+    }
     const result={format:singleMountFourLayer?"pcbwb-common-single-mount-four-layer-drill-review":"pcbwb-common-drill-review",version:1,documentSha256:sha(JSON.stringify(document)),
       boardSha256:sha(board),...(localEvidence?{localEvidenceReview:{partIds:localPartIds,sourceAuthenticityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false}}:{}),drill:{...drill,sha256:sha(readFileSync(join(plot,drill.file)))},
-      ...(includeGerbers?{gerber}:{}),...(includeDrc?{drc}:{}),independentDrcExecuted:includeDrc,manufacturingQualified:false,orderReady:false};
+      ...(includeGerbers?{gerber}:{}),...(includeDrc?{drc}:{}),...(netAudit?{netAudit}:{}),independentDrcExecuted:includeDrc,manufacturingQualified:false,orderReady:false};
     if(output===undefined)return result;
     const plotHashes=commonReviewPlotInventory(result.drill,gerber,readdirSync(plot),layerOptions);
     writeFileSync(join(dir,"design.json"),JSON.stringify(document));
