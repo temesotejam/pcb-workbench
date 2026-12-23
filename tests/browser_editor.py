@@ -1895,6 +1895,72 @@ def run():
                                    "rotation": 0, "shape": "rect"} for i in range(8)]}
             local_edit = {"type": "add-local-independent-part", "request": local_request,
                           "candidate": candidate, "reference": local_ref}
+            # Exercise the same unqualified identity in a separate mixed four-layer working copy.
+            # The synthetic geometry is never promoted to manufacturing evidence.
+            review_page.locator("#common-side-panel > summary").click()
+            cs_local = lambda name: review_page.locator("#common-side-" + name)
+            for side in ("top", "bottom"):
+                cs_local("new").click()
+                def set_side_local(data):
+                    cs_local("local-file").set_input_files({
+                        "name": "local-four.json", "mimeType": "application/json",
+                        "buffer": json.dumps(data).encode()})
+                set_side_local(dict(local_edit, candidate=dict(candidate, stock=100)))
+                cs_local("local-import").click()
+                expect(cs_local("status")).to_contain_text("独自部品追加拒否")
+                expect(cs_local("local-unused option")).to_have_count(0)
+                set_side_local(local_edit)
+                cs_local("local-import").click()
+                expect(cs_local("status")).to_contain_text("独自部品を追加")
+                expect(cs_local("new-part")).to_have_value("C5423")
+                cs_local("local-unused").select_option("C5423")
+                cs_local("local-remove").click()
+                expect(cs_local("status")).to_contain_text("解除しました")
+                expect(cs_local("new-part option[value=C5423]")).to_have_count(0)
+                set_side_local(local_edit)
+                cs_local("local-import").click()
+                expect(cs_local("status")).to_contain_text("独自部品を追加")
+                cs_local("new-part").select_option("C5423")
+                cs_local("new-x").fill("-7")
+                cs_local("new-y").fill("0")
+                cs_local("new-face").select_option(side)
+                cs_local("add-part").click()
+                expect(cs_local("preview").locator("[data-side-pad]")).to_have_count(8)
+                expect(cs_local("local-remove")).to_be_disabled()
+                cs_local("new-part").select_option("C158012")
+                cs_local("new-x").fill("7")
+                cs_local("new-face").select_option("top")
+                cs_local("add-part").click()
+                expect(cs_local("preview").locator("[data-side-pad]")).to_have_count(10)
+                # Select pins by their exact model identity, then route the logical net.
+                pin_a = json.dumps({"ref": "U1", "pin": "5"}, separators=(",", ":"))
+                pin_b = json.dumps({"ref": "J1", "pin": "1"}, separators=(",", ":"))
+                cs_local("net-from").select_option(pin_a)
+                cs_local("net-to").select_option(pin_b)
+                cs_local("net-connect").click()
+                cs_local("from").select_option(pin_a)
+                cs_local("to").select_option(pin_b)
+                cs_local("start-layer").select_option(side)
+                cs_local("add").click()
+                expect(cs_local("preview").locator("[data-side-segment]").first).to_be_attached()
+                for control in ("plots", "parts-plots", "auto-review", "assembly-template", "fill-run"):
+                    expect(cs_local(control)).to_be_disabled()
+                expect(cs_local("silk-add")).to_be_disabled()
+                with review_page.expect_download() as side_local_download:
+                    cs_local("save").click()
+                side_doc = json.loads(Path(side_local_download.value.path()).read_text())
+                assert side_doc["project"]["schemaVersion"] == 4
+                assert side_doc["project"]["components"][0]["lcsc"] == "C5423"
+                assert len(side_doc["project"]["routes"]) == 1
+                assert any(e["candidate"]["lcsc"] == "C5423" for e in side_doc["evidence"])
+                cs_local("new").click()
+                expect(cs_local("preview").locator("[data-side-pad]")).to_have_count(0)
+                cs_local("load").set_input_files(side_local_download.value.path())
+                expect(cs_local("preview").locator("[data-side-pad]")).to_have_count(10)
+                expect(cs_local("preview").locator("[data-side-segment]").first).to_be_attached()
+                expect(cs_local("plots")).to_be_disabled()
+                assert review_page.evaluate("(key) => localStorage.getItem(key)", KEY) == ordinary_before_local
+            review_page.locator("#common-side-panel > summary").click()
             review_page.locator("#mixed-local-file").locator("xpath=ancestor::details[1]").locator("summary").click()
             def set_local_edit(data):
                 review_page.locator("#mixed-local-file").set_input_files({

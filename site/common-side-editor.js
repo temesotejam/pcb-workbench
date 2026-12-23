@@ -47,6 +47,13 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <p>配置済み部品の資料は解除できません。未使用資料のみをこの設計から解除し、通常カタログ・既存配線は変更しません。</p>
   <p>登録済みC番号の pcbwb-exact-footprint-reference JSON（単体または配列、128 KiB以下）。矩形直交SMDランドのみ。形状・出典・実装適合性は未認証、発注不可。通常設計のカタログや既存部品の形状は変更しません。</p>
   </fieldset>
+  <fieldset id="common-side-local-group" disabled><legend>カタログ未登録SMDの設計内登録（混在4層・参考）</legend>
+  <p>確認依頼・部品候補・メーカー図面に基づく参考形状を含む add-local-independent-part JSONを明示登録します。通常カタログは変更しません。独自資料がある間は混在4層のホスト製造・シルク検証は不可。出典・在庫・実装適合性は未認証、発注不可。</p>
+  <label>独自部品JSON<input type="file" accept=".json,application/json" id="common-side-local-file"></label>
+  <button type="button" id="common-side-local-import">独自部品を設計内に登録</button>
+  <label>未配置の独自部品<select id="common-side-local-unused"></select></label>
+  <button type="button" id="common-side-local-remove">未使用の独自部品を解除</button>
+  </fieldset>
   <details><summary>外部部品検索（非公式・参考）</summary>
   <p>明示検索時のみ tscircuit JLCPCB 検索へ検索語を送信します。在庫は観測値であり、公式ページで再確認してください。登録型番・パッケージが一致し、現在の設計で配置可能な部品だけ選択できます。検索は設計・資料を変更しません。</p>
   <label>検索語<input id="common-side-live-query" type="search" maxlength="160"></label>
@@ -195,7 +202,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   function clearFill(message="充填未実行"){
     fillRequest?.abort();fillRows=[];fillSnapshot=null;fillStatus(message);fillButtons();
   }
-  const plotReady=()=>!!current?.report.board&&!current.report.preview.ratlines.length;
+  const plotReady=()=>!!current?.report.board&&!current.report.preview.ratlines.length&&
+    (!current.mixed||!hasLocalEvidence(current.document));
   const zonePlotReady=(silk=false)=>!!current?.mixed&&!!current.document.project.zones?.length&&!current.report.preview.ratlines.length&&!hasLocalEvidence(current.document)&&(silk?!!current.document.project.silkscreen?.length:!artwork(current.document.project));
   const ready=()=>plotReady()&&(!current.mixed||!hasLocalEvidence(current.document));
   // Select the richest supported review scope without dropping physical features.
@@ -430,6 +438,12 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     const unused=next.mixed?unusedRegisteredDraftIds(next.document.project,next.document.evidence):[];
     fill("reference-unused",unused.map(id=>[id,id+" / "+next.document.evidence.find(e=>e.candidate.lcsc===id).candidate.manufacturerPart]),$("reference-unused").value);
     $("reference-remove").disabled=!unused.length;
+    $("local-group").disabled=!next.mixed||artwork(next.document.project);
+    $("local-import").disabled=next.document.evidence.length>=16;
+    const placed=new Set(next.document.project.components.map(c=>c.lcsc));
+    const localUnused=next.mixed?next.document.evidence.filter(e=>e.registeredDraft!==true&&!placed.has(e.candidate.lcsc)):[];
+    fill("local-unused",localUnused.map(e=>[e.candidate.lcsc,e.candidate.lcsc+" / "+e.candidate.manufacturerPart]),$("local-unused").value);
+    $("local-remove").disabled=!localUnused.length;
     resetPartSearch();
     refreshPartChoices();
     $("remove-part").disabled=!next.document.project.components.length;
@@ -612,6 +626,38 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     edit({type:"remove-unused-independent-references",ids:[id]});
     status("未使用資料 "+id+" を解除しました。");
   });
+  $("local-remove").onclick=()=>guard(()=>{
+    const before=requireCurrent(),id=$("local-unused").value;
+    if(!before.mixed||artwork(before.document.project)||!id||$("local-remove").disabled)
+      throw Error("未使用の独自部品を選択してください");
+    if(!window.confirm(id+" の未使用独自部品をこの設計から解除しますか？"))return;
+    edit({type:"remove-unused-local-independent-part",lcsc:id});
+    status("未使用独自部品 "+id+" を解除しました。");
+  });
+  $("local-import").onclick=async()=>{
+    const input=$("local-file"),button=$("local-import"),file=input.files[0];
+    const before=current,token=epoch,baseSnapshot=catalog();
+    if(button.disabled||!before?.mixed||artwork(before.document.project))return;
+    button.disabled=true;
+    const valid=()=>current===before&&epoch===token&&catalog()===baseSnapshot&&input.files[0]===file;
+    try{
+      if(!baseSnapshot||!file||file.size<1||file.size>128*1024)throw Error("128 KiB以下の独自部品JSONが必要です");
+      const raw=await file.text();if(!valid())return;
+      if(new TextEncoder().encode(raw).length>128*1024)throw Error("入力上限128 KiB");
+      const change=JSON.parse(raw);
+      if(change?.type!=="add-local-independent-part")throw Error("add-local-independent-part 形式が必要です");
+      const next=mixedView(editMixedZonedSilkEditorDocument(baseSnapshot,before.document,change,mixedOptions()));
+      if(!window.confirm(change.candidate.lcsc+" の独自部品をこの設計に固定します。出典・製造未認証、発注不可。続行しますか？")){
+        if(valid())status("独自部品追加を取消しました。以前の設計を保持します。");
+        return;
+      }
+      if(!valid())return;
+      accept(next);input.value="";
+      refreshPartChoices(change.candidate.lcsc);
+      status("独自部品を追加しました。部品選択から配置できます。発注不可。");
+    }catch(e){if(valid())status("独自部品追加拒否（以前の設計を保持）: "+e.message);}
+    finally{button.disabled=!current?.mixed||current.document.evidence.length>=16||artwork(current.document.project);}
+  };
   $("reference-import").onclick=async()=>{
     const input=$("reference-file"),button=$("reference-import"),file=input.files[0];
     const before=current,token=epoch,baseSnapshot=catalog();
