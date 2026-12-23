@@ -654,7 +654,13 @@ with patch("scripts.manufacturing_server.common_single_four_parts_review",
         assert z.read("source-request.json")==raw
         hosted=json.loads(z.read("corrections-template.json"))
     assert {k:v for k,v in hosted.items() if k!="inputDocumentSha256"}==template
-    assert hosted["inputDocumentSha256"]==hashlib.sha256(build.call_args.args[0]).hexdigest()
+    # The builder requires original nested member order, but the public
+    # correction binding is the canonical sorted JSON digest, not the raw
+    # builder byte digest. Verify both independently.
+    snapshot=json.dumps(doc,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf8")
+    canonical=json.dumps(doc,ensure_ascii=False,allow_nan=False,sort_keys=True,separators=(",",":")).encode("utf8")
+    assert build.call_args.args[0]==snapshot
+    assert hosted["inputDocumentSha256"]==hashlib.sha256(canonical).hexdigest()
     finished={**evidence,"inputDocumentSha256":hosted["inputDocumentSha256"]}
     raw=request(finished)
     hosted_bytes=common_single_four_correction_preview(raw)
