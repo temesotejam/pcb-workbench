@@ -3,7 +3,7 @@ import {createRoundThtCandidate} from "./round-tht-reference.js";
 import {createIndependentFootprintCandidate} from "./independent-footprint.js";
 import {placedPadGeometry,pcbPadLinks} from "./footprint-preview.js";
 import {routeCopper} from "./route-geometry.js";
-import {serializeDetachedRoundThtBoard,serializeReferenceBoard} from "./reference-review-board.js";
+import {serializeDetachedRoundThtBoard,serializeReferenceBoard,serializeSideAwareReferenceBoard} from "./reference-review-board.js";
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
 const mm=v=>Number.isFinite(v)&&Math.abs(v)<=100&&Number(v.toFixed(6))===v;
 const name=v=>typeof v==="string"&&/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(v);
@@ -17,7 +17,7 @@ export function mixedReviewWaypoint(p,allowVias=false,fourLayer=false){
   return allowVias===true&&exact(p,"via,x,y")&&exact(p.via,fourLayer?"diameter,drill,toLayer":"diameter,drill")&&
     (!fourLayer||["top","inner1","inner2","bottom"].includes(p.via.toLayer))&&mm(p.via.diameter)&&mm(p.via.drill);
 }
-export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false,includeSingleMountBoard=false,allowFourLayer=false,includeRouteIdentity=false,allowMixedSides=false,allowIncompleteMixedDraft=false}={}){
+export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false,includeSingleMountBoard=false,allowFourLayer=false,includeRouteIdentity=false,allowMixedSides=false,allowIncompleteMixedDraft=false,includeSingleMountReviewBoard=false}={}){
   const four=allowFourLayer===true&&doc?.version===2;
   const sideAware=allowMixedSides===true;
   if(sideAware&&!four)fail("explicit four-layer mixed side-aware review required");
@@ -88,9 +88,15 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
   // Explicit opt-in is for independent common drill review, not fabrication admission.
   const board=incompleteDraft?null:thtIds.size?serializeDetachedRoundThtBoard(project,parts,{paths},thtIds,{fourLayer:four,sideAware}):
     includeSingleMountBoard===true&&components.length?serializeReferenceBoard(project,parts,{paths},undefined,four?4:2):null;
+  // Explicit candidate only, never populate nominal board or relax legacy gates.
+  if(includeSingleMountReviewBoard===true&&(!incompleteDraft||!components.length))
+    fail("explicit nonempty single-mount four-layer draft required");
+  const singleMountReviewBoard=includeSingleMountReviewBoard===true?
+    (thtIds.size?serializeDetachedRoundThtBoard(project,parts,{paths},thtIds,{fourLayer:true,sideAware:true}):
+      serializeSideAwareReferenceBoard({...project,routes:doc.routes},parts)):undefined;
   const expectedVias=paths.flatMap(p=>p.vias.map(v=>({...v,net:p.net})));
   return {format:"pcbwb-detached-round-tht-review",version:1,scope:four?"four-layer-detached-review-only":"two-layer-detached-review-only",
-    board,expectedDrills,...(expectedVias.length?{expectedVias}:{}),components:components.length,segments:paths.reduce((n,p)=>n+p.segments.length,0),
+    board,...(singleMountReviewBoard!==undefined?{singleMountReviewBoard}:{}),expectedDrills,...(expectedVias.length?{expectedVias}:{}),components:components.length,segments:paths.reduce((n,p)=>n+p.segments.length,0),
     ...(includePreview?{preview:{pads:components.flatMap(c=>parts[c.ref].pads.map(p=>({ref:c.ref,pin:p.pin,...placedPadGeometry(c.pcb,p),shape:p.shape,...(p.shape==="circle"?{radius:p.radius,drill:p.drill}:{width:p.width,height:p.height,...(p.shape==="pill"?{radius:p.radius}:{})})}))),segments:paths.flatMap(p=>p.segments),...(expectedVias.length?{vias:expectedVias}:{}),ratlines:pcbPadLinks(project,{parts},doc.routes).map(l=>({net:l.name,from:placedPadGeometry(components.find(c=>c.ref===l.from.ref).pcb,l.from.pad),to:placedPadGeometry(components.find(c=>c.ref===l.to.ref).pcb,l.to.pad)}))}}:{}),
     ...(includePreview&&includeRouteIdentity===true?{clearanceSegments:paths.flatMap((p,i)=>p.segments.map(s=>({...s,net:p.net,routeId:doc.routes[i].id})))}:{}),
     independentDrcExecuted:false,drillParityVerified:false,sourceAuthenticated:false,platingQualified:false,orderReady:false};
