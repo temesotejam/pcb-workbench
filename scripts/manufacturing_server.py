@@ -2568,11 +2568,17 @@ def common_single_four_correction_preview(source):
         envelope = json.loads(source)
         if not isinstance(envelope, dict) or set(envelope) != {"document", "corrections"}:
             raise ValueError("Invalid correction envelope")
-        snapshot = json.dumps(envelope["document"], ensure_ascii=False,
-                              allow_nan=False, sort_keys=True, separators=(",", ":")).encode("utf8")
+        # Keep the submitted member order for the existing JS frozen-evidence
+        # validator (which compares registered identities and pads by stringify).
+        # Canonical ordering is only for the correction request digest.
+        document = envelope["document"]
+        snapshot = json.dumps(document, ensure_ascii=False,
+                              allow_nan=False, separators=(",", ":")).encode("utf8")
         mixed_review_input(snapshot, four_layer=True)
         supplied = envelope["corrections"]
-        source_sha = hashlib.sha256(snapshot).hexdigest()
+        canonical = json.dumps(document, ensure_ascii=False, allow_nan=False,
+                               sort_keys=True, separators=(",", ":")).encode("utf8")
+        source_sha = hashlib.sha256(canonical).hexdigest()
         if supplied is not None and (not isinstance(supplied, dict)
                 or supplied.get("inputDocumentSha256") != source_sha):
             raise ValueError("Stale or invalid correction template")
