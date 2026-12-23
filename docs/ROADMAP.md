@@ -1,3 +1,10 @@
+### Hosted single-mount four-layer plot delivery (2026-12-23 JST)
+
+- PR #495 final head 2ed2787 passed all three workflows: [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51268239363), [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51268239367), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51268239416); squash merged a0ad661. Six actual KiCad plot fixtures are now covered.
+- Candidate: distinct authenticated same-origin POST /api/common-single-mount-four-layer-plots (GET/HEAD capability discovery), registered-only four-layer single-mount document, reuse existing CLI with DRC and Gerber mandatory. Verify archive inventory and hashes, exact submitted document, current catalog, DRC, four-layer plot/pad/mask/paste/drill counts, zero regions, serialized net summary; no assembly or approval promotion. Existing endpoints unchanged. Host still needs KiCad, no local EasyEDA bridge.
+- Added HTTP authentication/origin/capability and CLI option regression, plus actual independently generated archives for six fixture cases with stale source and manifest tamper rejection. These new tests are not yet executed; local Git DNS still fails and Bun/KiCad CLI are unavailable. Require final-head CI before merge.
+- Next: verify final-head CI, repair failures, then browser capability selection and revision-bound ZIP download (single-mount registered evidence only), followed by BOM/model anchors. No user-design changes, orders or new dependencies.
+
 ### Four-layer single-mount independent plot audit repair (2026-12-23 JST)
 
 - PR #495 head a736c04 passed build/Chromium 51259499531 and hosted container 51259499497; [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51259499506/job/158337932668) failed after the first new SMD DRC/net audit passed: the existing four-layer common Gerber auditor requires exact serialized board evidence, but the new CLI omitted its board-path argument.
