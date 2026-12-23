@@ -10,7 +10,7 @@ import {readJson} from "./workspace-json.mjs";
 import {openPersistentMixedReviewDocument,prepareCommonSingleMountReviewBoard} from "../site/round-tht-migration.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
-import {commonAssemblyReviewTables} from "../site/assembly-review.js";
+import {commonAssemblyReviewTables,commonSingleMountFourLayerAssemblyReviewTables} from "../site/assembly-review.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {resolveWorkspace,workspaceDocument} from "../site/draft-workspace.js";
 
@@ -111,7 +111,7 @@ export function checkCommonAssemblyAudit(anchor,expected){
 }
 export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=false,outputPath,partsReview=false,localEvidence=false,singleMountFourLayer=false}={}){
   if(typeof includeGerbers!=="boolean"||typeof includeDrc!=="boolean"||typeof partsReview!=="boolean"||typeof localEvidence!=="boolean"||typeof singleMountFourLayer!=="boolean")throw Error("Invalid common review option");
-  if(singleMountFourLayer&&(!includeGerbers||!includeDrc||partsReview||localEvidence))throw Error("Single-mount four-layer review requires Gerbers and DRC, registered parts only");
+  if(singleMountFourLayer&&(!includeGerbers||!includeDrc||localEvidence))throw Error("Single-mount four-layer review requires Gerbers and DRC, registered parts only");
   if(outputPath!==undefined&&(typeof outputPath!=="string"||!outputPath.trim()||
      !outputPath.endsWith(".zip")||!includeGerbers||!includeDrc))throw Error("Common ZIP requires Gerber and DRC review");
   // Explicit offline review only. Local parts/anchors use a distinct, non-hosted scope.
@@ -194,7 +194,7 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
       // Derive the effective catalog from the already re-admitted evidence, never from caller-supplied catalog data.
       const partsCatalog=localEvidence?resolveWorkspace(catalog,workspaceDocument({...document.project,schemaVersion:1,routes:[]},document.evidence),
         importReviewedPart,false,{allowIndependentLocal:true}).catalog:catalog;
-      const tables=commonAssemblyReviewTables(document.project,partsCatalog,revision);
+      const tables=(singleMountFourLayer?commonSingleMountFourLayerAssemblyReviewTables:commonAssemblyReviewTables)(document.project,partsCatalog,revision);
       const bom="REVIEW_ONLY-parts.csv",placement="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
       writeFileSync(join(dir,bom),tables.bom);
       writeFileSync(join(dir,placement),tables.placement);
@@ -218,7 +218,7 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
       if(hash!==expectedHashes[p])throw Error("Audited common review file changed: "+p);
       return [p,{bytes:stat.size,sha256:hash}];
     }));
-    const manifest={...result,format:singleMountFourLayer?"pcbwb-common-single-mount-four-layer-fabrication-review":"pcbwb-common-fabrication-review",status:"review-only",
+    const manifest={...result,format:singleMountFourLayer?(partsReview?"pcbwb-common-single-mount-four-layer-parts-review":"pcbwb-common-single-mount-four-layer-fabrication-review"):"pcbwb-common-fabrication-review",status:"review-only",
       catalogSha256:sha(catalogBytes),files,...(assemblyReview?{assemblyReview}:{}),limitations:["No silkscreen or zone export",
         partsReview?"Review parts/model anchors only; no production BOM/CPL or assembly qualification":"No production BOM/CPL or assembly qualification","Unaudited Gerber job metadata omitted",
         "DRC warnings retained",...(localEvidence?["Design-local evidence is caller-supplied; source authenticity and part identity not independently verified"]:[]),"No production or order approval"]};
