@@ -810,7 +810,11 @@ async function modelPlotSummary(bytes,source,common,combined=false){
 export async function hostedCommonSideAssemblySummary(bytes,source){
   return assemblySummary(bytes,source);
 }
-async function assemblySummary(bytes,source,providedFiles=null,mixed=false){
+export async function hostedCommonSingleFourCorrectionSummary(bytes,source){
+  return assemblySummary(bytes,source,null,false,true);
+}
+async function assemblySummary(bytes,source,providedFiles=null,mixed=false,single=false){
+  const commonFour=mixed||single;
   const reject=()=>{throw Error("両面実装参考ZIPの内容照合に失敗しました")};
   const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
   const exact=(o,keys)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
@@ -822,15 +826,16 @@ async function assemblySummary(bytes,source,providedFiles=null,mixed=false){
   const identities=["ref","lcsc","manufacturerPart","package","side"];
   if(!(source instanceof Uint8Array)||source.length>2000000||(!providedFiles&&(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max)))reject();
   const req=JSON.parse(dec.decode(source)),doc=req.document,cs=doc?.project?.components;
-  if(!exact(req,["document","localEvidence","corrections"])||typeof req.localEvidence!=="boolean"||
+  if(!exact(req,single?["document","corrections"]:["document","localEvidence","corrections"])||(!single&&typeof req.localEvidence!=="boolean")||
+     (single&&(doc?.project?.board?.copperLayerCount!==4||doc.project.zones?.length||Object.hasOwn(doc.project,"silkscreen")||Object.hasOwn(doc.project,"silkLabels")))||
      doc?.project?.schemaVersion!==4||!Array.isArray(cs)||!cs.length||cs.length>100)reject();
   const components=new Map(cs.map(c=>[c.ref,c]));
   if(components.size!==cs.length)reject();
   const template=t=>{
-    const binding=mixed?["revisionSha256","boardSha256","catalogSha256"]:["inputDocumentSha256","commonDocumentSha256","footprintsSha256"];
-    if(!exact(t,["format","version","placements",...binding,...(mixed?[]:["orderReady","localEvidence"])])||
-       t.format!==(mixed?"pcbwb-common-mixed-four-layer-correction-input":"pcbwb-hosted-common-side-correction-input")||t.version!==1||
-       (mixed?req.localEvidence!==false:(t.orderReady!==false||t.localEvidence!==req.localEvidence))||!binding.every(k=>hash(t[k]))||
+    const binding=single?["revisionSha256","boardSha256","catalogSha256","bomSha256","placementSha256","inputDocumentSha256"]:mixed?["revisionSha256","boardSha256","catalogSha256"]:["inputDocumentSha256","commonDocumentSha256","footprintsSha256"];
+    if(!exact(t,["format","version","placements",...binding,...(commonFour?[]:["orderReady","localEvidence"])])||
+       t.format!==(single?"pcbwb-common-single-mount-four-layer-correction-input":mixed?"pcbwb-common-mixed-four-layer-correction-input":"pcbwb-hosted-common-side-correction-input")||t.version!==1||
+       (!single&&(mixed?req.localEvidence!==false:(t.orderReady!==false||t.localEvidence!==req.localEvidence)))||!binding.every(k=>hash(t[k]))||
        !Array.isArray(t.placements)||t.placements.length!==cs.length)reject();
     const refs=new Set();
     for(const e of t.placements){
@@ -861,11 +866,11 @@ async function assemblySummary(bytes,source,providedFiles=null,mixed=false){
   if(req.corrections===null)return {template:template(parse("corrections-template.json")),count:cs.length,orderReady:false};
   const t=template(req.corrections),m=parse(manifest),p=parse(report);
   const flags=["orderReady","assemblyVerified","partIdentityVerified","stockVerified"];
-  const binding=mixed?["boardSha256","catalogSha256"]:["commonDocumentSha256","footprintsSha256"];
-  if(m?.format!==(mixed?"pcbwb-common-mixed-four-layer-jlcpcb-csv-preview":"pcbwb-common-side-jlcpcb-csv-preview")||m.version!==1||m.status!=="REVIEW_ONLY_DO_NOT_ORDER"||
+  const binding=commonFour?["boardSha256","catalogSha256"]:["commonDocumentSha256","footprintsSha256"];
+  if(m?.format!==(single?"pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview":mixed?"pcbwb-common-mixed-four-layer-jlcpcb-csv-preview":"pcbwb-common-side-jlcpcb-csv-preview")||m.version!==1||m.status!=="REVIEW_ONLY_DO_NOT_ORDER"||
      m.units!=="mm"||m.referenceCount!==cs.length||[...flags,"factoryOriginVerified"].some(k=>m[k]!==false)||
-     p?.format!==(mixed?"pcbwb-common-mixed-four-layer-correction-review":"pcbwb-common-side-assembly-correction-review")||p.version!==1||
-     (mixed&&(p.freshIndependentFabricationReview!==true||p.factoryOriginVerified!==false||
+     p?.format!==(single?"pcbwb-common-single-mount-four-layer-correction-review":mixed?"pcbwb-common-mixed-four-layer-correction-review":"pcbwb-common-side-assembly-correction-review")||p.version!==1||
+     (commonFour&&(p.freshIndependentFabricationReview!==true||p.factoryOriginVerified!==false||
        ["centroidVerified","rotationVerified","sourceAuthenticated"].some(k=>m[k]!==false)||
        m.commonDocumentSha256!==t.revisionSha256||p.revisionSha256!==t.revisionSha256))||
      [...flags,"sourceAuthenticated","centroidVerified","rotationVerified"].some(k=>p[k]!==false)||
@@ -873,6 +878,16 @@ async function assemblySummary(bytes,source,providedFiles=null,mixed=false){
      p.gerberOutlineFrame?.posAndGerberOutlineFrameVerified!==true||p.gerberOutlineFrame.factoryOriginVerified!==false||
      JSON.stringify(p.gerberOutlineFrame.modelCenterInPosAndGerberMm)!=="[100,-100]"||
      binding.some(k=>m[k]!==t[k]||p[k]!==t[k])||!exact(m.files,[bom,cpl,report]))reject();
+  if(single&&(p.bomSha256!==t.bomSha256||p.placementSha256!==t.placementSha256||
+     p.anchorAudit?.boardSha256!==t.boardSha256||p.anchorAudit?.revisionSha256!==t.revisionSha256||
+     p.anchorAudit?.reviewPartsSha256!==t.bomSha256||p.anchorAudit?.placementSha256!==t.placementSha256||
+     p.anchorAudit?.anchorParity!==true||p.anchorAudit?.modelAngleParity!==true||
+     p.anchorAudit?.reviewPartsPlacementParity!==true||p.anchorAudit?.orderReady!==false||
+     !hash(m.outlineSha256)||m.outlineSha256!==p.gerberOutlineFrame.sha256||
+     Math.abs(Number(p.gerberOutlineFrame.outlineGeometry?.widthMm)-doc.project.board.width)>0.0000011||
+     Math.abs(Number(p.gerberOutlineFrame.outlineGeometry?.heightMm)-doc.project.board.height)>0.0000011||
+     !Number.isFinite(Number(p.gerberOutlineFrame.outlineGeometry?.widthMm))||
+     !Number.isFinite(Number(p.gerberOutlineFrame.outlineGeometry?.heightMm))))reject();
   for(const n of [bom,cpl,report])if(m.files[n]!==await sha(files[n]))reject();
   const map=(rows,key)=>{
     const result=new Map();
