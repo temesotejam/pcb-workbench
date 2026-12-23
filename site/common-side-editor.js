@@ -228,12 +228,14 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     const descriptions={"zoned-silk-parts":"銅箔・両面シルク・部品表/配置基準点付き（補正前）",
       "zone-plots":"銅箔付きGerber・ドリル（部品表/配置補正は未対応）",
       "parts-plots":"Gerber・ドリル・部品表/配置基準点付き（補正前）",
-      plots:"Gerber・ドリル（BOM/CPLなし）"};
+      plots:singlePlotReady()?"単一実装4層・Gerber・ドリル（BOM/CPLなし）":"Gerber・ドリル（BOM/CPLなし）"};
     $("auto-review-status").textContent=mode?descriptions[mode]+" / 発注不可":current?
       "この設計は未配線または未対応の製造参考形式です。設計の内容を省略して出力しません。":"未読込";
   }
   const plotButtons=()=>{
-    $("plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!(plotReady()||singlePlotReady());
+    const single=singlePlotReady();
+    $("plots").textContent=single?"単一実装4層・Gerber/ドリル参考ZIP取得（発注不可）":"両面独立製造検証・参考ZIP取得";
+    $("plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!(plotReady()||single);
     $("zone-plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady();
     $("zoned-silk-plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady(true);
     $("zoned-silk-parts").disabled=$("zoned-silk-plots").disabled;
@@ -992,7 +994,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       if(zonedParts||assembly?.zonedSnapshot)clearAssembly();
       const endpoint=new URL(single?"/api/common-single-mount-four-layer-plots":zonedParts?"/api/common-mixed-four-layer-zoned-silk-parts-review":zoned?(silk?"/api/common-mixed-four-layer-zoned-silk-plots":"/api/common-mixed-four-layer-zone-plots"):partsReview?"/api/common-mixed-four-layer-parts-review":mixed?"/api/common-mixed-four-layer-plots":"/api/common-side-model-plots",location.origin);
       const opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
-      plotStatus("両面製造参考サービスを確認中…");
+      plotStatus((single?"単一実装4層":"両面")+"製造参考サービスを確認中…");
       const info=await readServiceJson(await fetch(endpoint,opts),8192,valid);
       if(!valid())return;
       if(info?.service!==(single?"pcbwb-common-single-mount-four-layer-plots-v1":zonedParts?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review-v1":zoned?(silk?"pcbwb-common-mixed-four-layer-zoned-silk-plots-v1":"pcbwb-common-mixed-four-layer-zone-plots-v1"):partsReview?"pcbwb-common-mixed-four-layer-parts-review-v1":mixed?"pcbwb-common-mixed-four-layer-plots-v1":"pcbwb-common-side-model-plots-v1")||info.orderReady!==false||
