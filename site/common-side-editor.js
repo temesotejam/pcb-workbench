@@ -475,7 +475,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     placement();routeSelection();refreshZones(replace);refreshSilk(replace);draw();renderSchematic(next.document.project,next.catalog);
     clearAssembly(interrupted?"設計変更により実装参考ZIP取得を無効化しました":undefined);
     if(!plotBusy)plotStatus("製造参考ZIP未取得");
-    status((next.mixed?(mixedMountReady()?"混在編集: ":"単一実装または空の編集下書き（製造出力不可）: "):"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可"+(next.document.project.zones?.length?"・未充填ゾーンあり（専用参考ZIPのみ）":""));
+    status((next.mixed?(mixedMountReady()?"混在編集: ":singlePlotReady()?"単一実装4層（参考ZIP取得可能）: ":"単一実装または空の編集下書き（製造出力不可）: "):"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可"+(next.document.project.zones?.length?"・未充填ゾーンあり（専用参考ZIPのみ）":""));
   }
   function load(doc,mixed=$("mixed-load").checked){
     const next=mixed?mixedView(openMixedZonedSilkEditorDocument(base(),doc,mixedOptions())):
