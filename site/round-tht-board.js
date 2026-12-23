@@ -50,7 +50,6 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
     return {ref:c.ref,lcsc:c.ref,pcb:{...c.pcb}};
   });
   const incompleteDraft=sideAware&&editingOnly===true&&allowIncompleteMixedDraft===true&&(!thtIds.size||thtIds.size===components.length);
-  if(incompleteDraft&&doc.routes.length)fail("add both mounting types before routing a mixed draft");
   if(!thtIds.size&&(editingOnly!==true||(sideAware&&!incompleteDraft)))fail("at least one explicit plated component required");
   const owners=new Map(),netNames=new Set();
   const nets=doc.nets.map(n=>{
@@ -74,10 +73,10 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
        r.waypoints.some(p=>!mixedReviewWaypoint(p,allowVias,four)))fail("invalid route or endpoint");
     if(!four&&!r.waypoints.some(p=>p.via)&&r.layer==="bottom"&&(!thtIds.has(r.from.ref)||!thtIds.has(r.to.ref)))fail("bottom routing requires two plated endpoints");
     ids.add(r.id);
-    // An empty plated identity set is not an opt-in to plated endpoint geometry.
-    // SMD-only routes use the ordinary two-layer path and must start on top.
-    if(!thtIds.size&&r.layer!=="top")fail("SMD-only routing requires top start layer");
-    const path=routeCopper(project,{parts},r,thtIds.size?{platedRefs:thtIds,allowFourLayerPlated:four,allowBottom:sideAware}:{});
+    // The editor-only single-mount draft may use exact side-aware SMD copper.
+    // Do not pass an empty plated identity set; legacy SMD routes stay top-only.
+    if(!thtIds.size&&!sideAware&&r.layer!=="top")fail("SMD-only routing requires top start layer");
+    const path=routeCopper(project,{parts},r,thtIds.size?{platedRefs:thtIds,allowFourLayerPlated:four,allowBottom:sideAware}:{allowBottom:sideAware});
     for(const v of path.vias){
       const k=JSON.stringify([v.x,v.y]);
       if(viaCenters.has(k))fail("duplicate via center");

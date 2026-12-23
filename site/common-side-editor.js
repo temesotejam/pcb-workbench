@@ -24,7 +24,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。混在モードは矩形銅箔ゾーンと両面シルク線分・文字に対応（固定資料のみ）。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
   <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・登録済み円形THT（表面基準）・固定資料SMDの追加/未接続部品削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・接合点・線分ラベル編集に対応。電気的な線分分割は対象ネットのPCB配線削除後のみ。未配線部品のPCBドラッグ移動（THT・表面/裏面SMD）に対応。混在4層の独立製造参考ZIPは認証付きホストサービス接続時のみ取得できます。混在4層のBOM/CPL補正入力と統合参考ZIPに対応（固定資料のみ）。混在モードは未充填ゾーンの追加・更新・削除に対応。ゾーン付き製造参考ZIPは専用ボタンから取得可能、発注不可。</p>
   <button type="button" id="common-side-new">空の混在4層プロジェクトを新規作成</button>
-  <p>部品・ネット・配線・銅箔・シルクは空から開始。登録済み固定資料のみ引き継ぎます（作業コピーがあればその資料、なければ通常設計の資料）。THTとSMDを両方追加するまで配線・銅箔・製造出力は不可。</p>
+  <p>部品・ネット・配線・銅箔・シルクは空から開始。登録済み固定資料のみ引き継ぎます（作業コピーがあればその資料、なければ通常設計の資料）。SMDのみ・THTのみでも配線編集できます。銅箔・シルク・製造出力は両方の実装方式が必要です。</p>
   <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
   <p role="status" id="common-side-status">未読込</p>
@@ -464,14 +464,14 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("net-merge").disabled=nets.length<2;
     fill("route",[["","新規"],...next.document.project.routes.map(r=>[r.id,r.id+" / "+r.net])]);
     $("place").disabled=!next.document.project.components.length;
-    $("add").disabled=pins.length<2||(next.mixed&&!mixedMountReady());$("board").disabled=!next.report.board;
+    $("add").disabled=pins.length<2;$("board").disabled=!next.report.board;
     $("start-layer").disabled=!next.mixed;
     $("schematic-group").disabled=false;$("net-group").disabled=false;
-    $("sketch").disabled=!!next.mixed&&!mixedMountReady();$("drag").disabled=false;
+    $("sketch").disabled=pins.length<2;$("drag").disabled=false;
     placement();routeSelection();refreshZones(replace);refreshSilk(replace);draw();renderSchematic(next.document.project,next.catalog);
     clearAssembly(interrupted?"設計変更により実装参考ZIP取得を無効化しました":undefined);
     if(!plotBusy)plotStatus("製造参考ZIP未取得");
-    status((next.mixed?(mixedMountReady()?"混在編集: ":"混在編集: THTとSMDを追加してください・"):"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可"+(next.document.project.zones?.length?"・未充填ゾーンあり（専用参考ZIPのみ）":""));
+    status((next.mixed?(mixedMountReady()?"混在編集: ":"単一実装または空の編集下書き（製造出力不可）: "):"参考設計: ")+next.report.preview.ratlines.length+" 未配線リンク・独立DRC未実行・発注不可"+(next.document.project.zones?.length?"・未充填ゾーンあり（専用参考ZIPのみ）":""));
   }
   function load(doc,mixed=$("mixed-load").checked){
     const next=mixed?mixedView(openMixedZonedSilkEditorDocument(base(),doc,mixedOptions())):

@@ -525,9 +525,9 @@ function openCommonFourLayerInternal(base,document,{localImporter=null,includeRo
   const footprints=workspaceEditingFootprints(null,active.evidence);
   const {report}=persistentMixedProjection(p,active.catalog,footprints,active.evidence,true,true,allowLocal,true,includeRouteIdentity,mixedSides,allowIncompleteMixedDraft===true);
   if(mixedSides&&(!report.expectedDrills.length||!report.preview.pads.some(pad=>pad.drill===undefined))){
-    if(allowIncompleteMixedDraft!==true||p.routes.length||p.zones?.length)
+    if(allowIncompleteMixedDraft!==true||p.zones?.length)
       fail("explicit mixed THT and SMD components required");
-    // Editor-only intermediate state: no nominal board or manufacturing admission.
+    // Editor-only single-mount geometry: routes are admitted, but no nominal board or manufacturing admission.
     report.board=null;
   }
   // No caller can mistake the stripped board for a filled zoned output.
