@@ -1,3 +1,10 @@
+### Hosted single-mount four-layer correction preview (2026-12-24 JST)
+
+- PR #501 final head 4aae0c5 passed all three workflows (build/Chromium, manufacturing and hosted container), squash merged e211d930.
+- Candidate: authenticated same-origin GET/HEAD/POST `/api/common-single-mount-four-layer-correction`. POST JSON envelope `{"document": currentPersistentDesign, "corrections": null}` obtains a two-entry ZIP (incomplete template and exact source request). Resubmit the current document with the completed template to obtain five entries (review-only JLCPCB BOM/CPL, correction report, hash manifest, exact source request). Bind canonical submitted document SHA plus existing revision/board/catalog/BOM/POS digests. Regenerate audited geometry and parts on every call; reuse existing correction and CSV engine. Reject stale or incomplete evidence, no uploaded ZIP, no factory/stock qualification.
+- Added HTTP admission, capability, authentication, origin and response digest regressions; six real KiCad fixture archive packaging/negative cases use the audited archive with a substituted builder (fresh underlying builder independently exercised by existing regression). Local git DNS failed; Bun and KiCad CLI unavailable, new tests not yet executed. Require all final-head CI before merging.
+- Next: confirm final-head CI and repair failures, then browser template download/upload, revision checks and strict independent CSV ZIP verification. Consolidate manufacturing capability dispatch rather than expanding special cases indefinitely. No new dependencies, user design edits or orders.
+
 ### Single-mount four-layer correction and JLCPCB table preview (2026-12-23 JST)
 
 - PR #500 final head f303577 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51346396569), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51346396529) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51346396663); squash merged d01bfc5f.
