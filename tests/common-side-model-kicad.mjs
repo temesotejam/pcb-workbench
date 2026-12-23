@@ -515,7 +515,10 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
      assert.equal(result.gerber.frontPasteGeometry.padFlashes,isSmd?(withVia?2:4):0);
      assert.equal(result.gerber.backPasteGeometry.padFlashes,withVia?2:0);
      assert.equal(Object.keys(result.gerber.layers).length,4);
+     assert.ok(Object.values(result.gerber.layers).every(layer=>layer.regions===0));
+     assert.deepEqual(result.netAudit,audit);
      const files=unzipSync(readFileSync(zip));
+     assert.deepEqual(JSON.parse(Buffer.from(files["review-manifest.json"])).netAudit,audit);
      assert.equal(Object.keys(files).length,15);
      assert.equal(Buffer.from(files["design.json"]).toString("utf8"),JSON.stringify(single.document));
      for(const [name,info] of Object.entries(result.files)){
