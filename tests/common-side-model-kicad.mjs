@@ -639,7 +639,7 @@ assert review(source_path)==template
 # Exercise the hosted packaging and admission with the actual audited fixture
 # archive. The fresh builder is separately exercised by review() above.
 from unittest.mock import patch
-from scripts.manufacturing_server import common_single_four_correction_preview
+from scripts.manufacturing_server import common_single_four_correction_preview, common_single_four_combined_review, common_single_four_combined_files
 import io
 doc=json.loads(source)
 def request(corrections,document=doc):
@@ -674,6 +674,53 @@ with patch("scripts.manufacturing_server.common_single_four_parts_review",
                    for name,sha in preview_manifest["files"].items())
         assert z.read(CPL_NAME)==(dest/CPL_NAME).read_bytes()
         assert z.read(BOM_NAME)==(dest/BOM_NAME).read_bytes()
+    before=build.call_count
+    combined_bytes=common_single_four_combined_review(raw)
+    assert build.call_count==before+1
+    with zipfile.ZipFile(io.BytesIO(combined_bytes)) as z, zipfile.ZipFile(parts) as original:
+        combined_manifest=json.loads(z.read("combined-manifest.json"))
+        assert len(z.namelist())==24
+        assert set(z.namelist())==set(combined_manifest["files"])|{"combined-manifest.json"}
+        assert combined_manifest["orderReady"] is False
+        assert combined_manifest["manufacturingQualified"] is False
+        assert combined_manifest["independentDrcExecuted"] is True
+        assert combined_manifest["inputDocumentSha256"]==finished["inputDocumentSha256"]
+        assert combined_manifest["boardSha256"]==preview_manifest["boardSha256"]
+        for name,record in combined_manifest["files"].items():
+            assert record=={"bytes":len(z.read(name)),"sha256":hashlib.sha256(z.read(name)).hexdigest()}
+        for name in original.namelist():
+            assert z.read(name)==original.read(name)
+        assert z.read(CPL_NAME)==(dest/CPL_NAME).read_bytes()
+        assert z.read(BOM_NAME)==(dest/BOM_NAME).read_bytes()
+        assert z.read("source-request.json")==raw
+        correction_files={n:z.read(n) for n in (BOM_NAME,CPL_NAME,"corrections-review.json","preview-manifest.json","source-request.json")}
+    for field in ("boardSha256","catalogSha256","outlineSha256","commonDocumentSha256"):
+        bad_files=dict(correction_files)
+        bad_manifest=json.loads(bad_files["preview-manifest.json"])
+        bad_manifest[field]="0"*64
+        bad_files["preview-manifest.json"]=json.dumps(bad_manifest).encode()
+        try:
+            common_single_four_combined_files(body,bad_files,finished["inputDocumentSha256"])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Mismatched combined binding accepted: "+field)
+    bad_files=dict(correction_files)
+    bad_files[CPL_NAME]+=b"tamper"
+    try:
+        common_single_four_combined_files(body,bad_files,finished["inputDocumentSha256"])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Tampered CPL accepted")
+    before=build.call_count
+    try:
+        common_single_four_combined_review(request(None))
+    except Rejected:
+        pass
+    else:
+        raise AssertionError("Incomplete combined correction accepted")
+    assert build.call_count==before
     def reject_hosted(raw):
         try:
             common_single_four_correction_preview(raw)
