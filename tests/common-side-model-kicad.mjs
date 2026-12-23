@@ -525,6 +525,36 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
        assert.equal(files[name].length,info.bytes);
        assert.equal(createHash("sha256").update(files[name]).digest("hex"),info.sha256);
      }
+     // The actual independently generated ZIP must pass the hosted delivery boundary.
+     execFileSync("python3",["-c",`import io,json,sys,zipfile
+from pathlib import Path
+from scripts.manufacturing_server import common_single_four_delivery, Rejected
+zip_path, input_path = map(Path,sys.argv[1:])
+source = input_path.read_bytes()
+assert common_single_four_delivery(zip_path,source) == zip_path.read_bytes()
+def rejected(path,source):
+    try:
+        common_single_four_delivery(path,source)
+    except Rejected:
+        return
+    raise AssertionError("unsafe single-mount delivery accepted")
+changed = json.loads(source)
+changed["project"]["name"] += " stale"
+rejected(zip_path,json.dumps(changed).encode())
+with zipfile.ZipFile(zip_path) as z:
+    files = {n:z.read(n) for n in z.namelist()}
+for field in ("orderReady","netAudit","gerber","boardSha256"):
+    bad = json.loads(files["review-manifest.json"])
+    if field == "orderReady": bad[field] = True
+    elif field == "netAudit": bad[field]["tracks"] += 1
+    elif field == "gerber": bad[field]["layers"]["In1.Cu"]["regions"] = 1
+    else: bad[field] = "0"*64
+    bad_path = zip_path.with_name(zip_path.stem+"-bad-"+field+".zip")
+    with zipfile.ZipFile(bad_path,"w") as z:
+        for n,data in files.items():
+            z.writestr(n,json.dumps(bad).encode() if n=="review-manifest.json" else data)
+    rejected(bad_path,source)
+`,zip,input],{timeout:60000});
      assert.throws(()=>reviewCommonDrills(input,opts));
      console.log("Independent single-mount plot and ZIP audit: "+label+" "+mount);
    }

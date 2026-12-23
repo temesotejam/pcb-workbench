@@ -155,6 +155,60 @@ class ManufacturingServerTests(unittest.TestCase):
                     server.shutdown()
                     thread.join(5)
 
+    def test_common_single_four_host_boundary(self):
+        from unittest.mock import patch
+        from scripts.manufacturing_server import common_single_four_plots, COMMON_SINGLE_FOUR_API, COMMON_SINGLE_FOUR_FILENAME
+        doc = {"format":"pcbwb-persistent-mixed-review","version":1,"evidence":[],
+               "project":{"schemaVersion":4,"board":{"copperLayerCount":4},"nets":[]}}
+        source = json.dumps(doc).encode()
+        with patch("scripts.manufacturing_server.run_stage",return_value=1) as run:
+            for bad in ({}, {**doc,"project":{"schemaVersion":3}}, {**doc,"version":True}):
+                with self.assertRaises(Rejected):
+                    common_single_four_plots(json.dumps(bad).encode())
+                run.assert_not_called()
+            with self.assertRaises(Rejected):
+                common_single_four_plots(source)
+            command = run.call_args.args[0]
+            self.assertEqual(command[3:7],["--single-mount-four-layer","--gerbers","--drc","--zip"])
+            self.assertTrue(command[1].endswith("/scripts/common-drill-review.mjs"))
+        password = "x"*32
+        auth = "Basic " + base64.b64encode(("pcbwb:"+password).encode()).decode()
+        with tempfile.TemporaryDirectory() as directory:
+            with BoundedHTTPServer(("127.0.0.1",0),make_handler("http://unused",directory)) as server:
+                origin = "http://127.0.0.1:"+str(server.server_port)
+                calls = []
+                def runner(raw):
+                    calls.append(raw)
+                    return b"synthetic transport"
+                server.RequestHandlerClass = make_handler(origin,directory,password=password,common_single_four_runner=runner)
+                thread = threading.Thread(target=server.serve_forever,daemon=True)
+                thread.start()
+                try:
+                    for method in ("GET","HEAD"):
+                        with urlopen(Request(origin+COMMON_SINGLE_FOUR_API,headers={"Authorization":auth},method=method),timeout=3) as response:
+                            self.assertEqual(response.status,200)
+                            if method=="GET":
+                                info=json.load(response)
+                                self.assertEqual(info["service"],"pcbwb-common-single-mount-four-layer-plots-v1")
+                                self.assertIs(info["orderReady"],False)
+                                self.assertEqual(info["gerberLayers"],9)
+                    for credential,sender,status in ((None,origin,401),(auth,"https://other.test",403)):
+                        headers={"Origin":sender,"Content-Type":"application/json"}
+                        if credential:
+                            headers["Authorization"]=credential
+                        with self.assertRaises(HTTPError) as error:
+                            urlopen(Request(origin+COMMON_SINGLE_FOUR_API,source,headers),timeout=3)
+                        self.assertEqual(error.exception.code,status)
+                    self.assertEqual(calls,[])
+                    with urlopen(Request(origin+COMMON_SINGLE_FOUR_API,source,{"Origin":origin,"Content-Type":"application/json","Authorization":auth}),timeout=3) as response:
+                        self.assertEqual(response.headers.get_content_type(),"application/zip")
+                        self.assertIn(COMMON_SINGLE_FOUR_FILENAME,response.headers["Content-Disposition"])
+                        self.assertEqual(response.read(),b"synthetic transport")
+                    self.assertEqual(calls,[source])
+                finally:
+                    server.shutdown()
+                    thread.join()
+
     def test_common_mixed_four_host_boundary(self):
         from unittest.mock import patch
         from scripts.manufacturing_server import common_mixed_four_plots, COMMON_MIXED_FOUR_API, COMMON_MIXED_FOUR_FILENAME, common_mixed_four_parts_review, COMMON_MIXED_FOUR_PARTS_API, COMMON_MIXED_FOUR_PARTS_FILENAME
