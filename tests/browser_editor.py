@@ -6049,7 +6049,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     project:{...p,schemaVersion:4,board:{...p.board,copperLayerCount:4}}};
                 }""",[code,ref,inner])
                 # A single mounting technology must not force a dummy component.
-                # Both single-mount variants can request geometry and parts, but not mixed assembly.
+                # Both single-mount variants can request geometry, parts and individual corrections.
                 cs("mixed-load").check()
                 for plated in (False, True):
                     single = json.loads(json.dumps(mixed))
@@ -6083,8 +6083,9 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     expect(cs("parts-plots")).to_contain_text("単一実装4層")
                     expect(cs("plots")).to_contain_text("単一実装4層")
                     expect(cs("auto-review-status")).to_contain_text("単一実装4層")
-                    for control in ("board","assembly-template","fill-run"):
+                    for control in ("board","assembly-submit","assembly-combined","fill-run"):
                         expect(cs(control)).to_be_disabled()
+                    expect(cs("assembly-template")).to_be_enabled()
                     with common_side_page.expect_download() as single_output:
                         cs("save").click()
                     routed = json.loads(Path(single_output.value.path()).read_text())
@@ -6094,6 +6095,8 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     expect(cs("plots")).to_be_enabled()
                     expect(cs("auto-review")).to_be_enabled()
                     expect(cs("parts-plots")).to_be_enabled()
+                    expect(cs("assembly-template")).to_be_enabled()
+                    expect(cs("assembly-submit")).to_be_disabled()
                     if not plated:
                         # Exact SMD-only inner-layer escape without a dummy THT.
                         cs("route").select_option("T1")
@@ -6108,6 +6111,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                         expect(cs("auto-review")).to_be_enabled()
                         expect(cs("parts-plots")).to_be_enabled()
                         expect(cs("board")).to_be_disabled()
+                        expect(cs("assembly-template")).to_be_enabled()
                         with common_side_page.expect_download() as escape_output:
                             cs("save").click()
                         escaped = json.loads(Path(escape_output.value.path()).read_text())
