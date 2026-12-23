@@ -636,6 +636,37 @@ else:
 # A fresh public entrypoint invocation on the actual design must yield
 # the same revision-bound template (without relying on a caller ZIP).
 assert review(source_path)==template
+# Hosted transport consumes the same independently audited fixture bytes.
+# Isolate the packaging path here; the preceding review() reruns actual KiCad.
+from unittest.mock import patch
+from scripts.manufacturing_server import common_single_four_assembly_preview
+def hosted_input(corrections):
+    return json.dumps({"document":json.loads(source),"localEvidence":False,
+                       "corrections":corrections}).encode()
+with patch("scripts.common_single_four_assembly_candidate.common_single_four_parts_review",return_value=body) as fresh:
+    request=hosted_input(None)
+    with zipfile.ZipFile(io.BytesIO(common_single_four_assembly_preview(request))) as z:
+        assert set(z.namelist())=={"source-request.json","corrections-template.json"}
+        assert z.read("source-request.json")==request
+        assert json.loads(z.read("corrections-template.json"))==template
+    request=hosted_input(evidence)
+    with zipfile.ZipFile(io.BytesIO(common_single_four_assembly_preview(request))) as z, zipfile.ZipFile(io.BytesIO(body)) as original:
+        assert len(z.namelist())==23 and len(set(z.namelist()))==23
+        assert z.read("source-request.json")==request
+        for name in original.namelist():
+            assert z.read(name)==original.read(name)
+        for name in (BOM_NAME,CPL_NAME,"corrections-review.json","preview-manifest.json"):
+            assert z.read("assembly-preview/"+name)==(dest/name).read_bytes()
+    bad=copy.deepcopy(evidence)
+    bad["catalogSha256"]="0"*64
+    try:
+        common_single_four_assembly_preview(hosted_input(bad))
+    except Rejected:
+        pass
+    else:
+        raise AssertionError("Hosted stale correction accepted")
+    assert fresh.call_count==3
+    assert all(json.loads(c.args[0])==json.loads(source) for c in fresh.call_args_list)
 print("Independent single-mount correction and JLCPCB review table parity")
 rejected(parts,scope=False)
 rejected(geometry)
