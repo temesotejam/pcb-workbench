@@ -1,3 +1,10 @@
+### Browser single-mount four-layer correction preview (2026-12-24 JST)
+
+- PR #502 final head 9c2e719 passed all three workflows ([build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51372705653), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51372705671), [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51372705738)); squash merged c2c72163.
+- Candidate: reuse the existing bounded browser assembly ZIP reader and correction form with an explicit single-mount scope. Fresh authenticated same-origin template and corrected individual JLCPCB-header CSV ZIP, exact request echo and transport digest, revision/catalog/board/BOM/POS bindings, reference/side/angle/coordinate checks, outline hash and review-only flags. No combined package, local evidence, artwork or zones for this scope. Design changes invalidate the in-memory correction form. Existing mixed and common-side scopes unchanged.
+- Isolated V8 syntax checks of modified parser/request function and 19 template admission assertions using ASCII decoder and synthetic ZIP adapter passed; actual ZIP decompression, SHA-256 and complete engine are not exercised by this mock. Added six actual KiCad fixture ZIP parser cases (stale, wrong scope, unexpected entry, altered coordinates even after report rehash) and four live Chromium template/form/download cases across both generic families and SMD/THT; editor route lifecycle checks updated. New CI results pending.
+- Next: require all final-head workflows, repair failures, then consolidate common manufacturing capability dispatch and independently checked combined package rather than adding more special-case endpoints. Actual component centroid/orientation, supplier availability and factory qualification remain unverified. No dependencies, existing user design edits or orders.
+
 ### Hosted single-mount four-layer correction preview (2026-12-24 JST)
 
 - PR #501 final head 4aae0c5 passed all three workflows (build/Chromium, manufacturing and hosted container), squash merged e211d930.
