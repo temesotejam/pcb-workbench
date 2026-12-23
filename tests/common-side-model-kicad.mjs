@@ -504,7 +504,7 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
      const opts={singleMountFourLayer:true,includeGerbers:true,includeDrc:true,outputPath:zip};
      assert.throws(()=>reviewCommonDrills(input,{...opts,includeDrc:false}));
      assert.throws(()=>reviewCommonDrills(input,{...opts,localEvidence:true}));
-     assert.throws(()=>reviewCommonDrills(input,{...opts,partsReview:true}));
+     assert.throws(()=>reviewCommonDrills(input,{...opts,partsReview:true,outputPath:undefined}));
      assert.throws(()=>reviewCommonDrills(input,{includeGerbers:true,includeDrc:true}));
      const result=reviewCommonDrills(input,opts);
      assert.equal(result.format,"pcbwb-common-single-mount-four-layer-fabrication-review");
@@ -525,6 +525,44 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
        assert.equal(files[name].length,info.bytes);
        assert.equal(createHash("sha256").update(files[name]).digest("hex"),info.sha256);
      }
+     // Explicit parts scope keeps the legacy 15-file geometry ZIP unchanged.
+     const partsZip=prefix+"-parts.zip";
+     const partsResult=reviewCommonDrills(input,{...opts,outputPath:partsZip,partsReview:true});
+     const partsFiles=unzipSync(readFileSync(partsZip));
+     const decode=name=>Buffer.from(partsFiles[name]).toString("utf8");
+     assert.equal(partsResult.format,"pcbwb-common-single-mount-four-layer-parts-review");
+     assert.equal(Object.keys(partsFiles).length,18);
+     assert.equal(partsResult.documentSha256,result.documentSha256);
+     assert.equal(partsResult.boardSha256,result.boardSha256);
+     assert.equal(decode("design.json"),JSON.stringify(single.document));
+     assert.deepEqual(partsResult.netAudit,audit);
+     assert.equal(partsResult.assemblyReview.count,single.document.project.components.length);
+     assert.equal(partsResult.assemblyReview.scope,"model-datum-only-not-jlcpcb-cpl");
+     const partsAnchor=JSON.parse(decode("REVIEW_ONLY-anchor-audit.json"));
+     assert.equal(partsAnchor.boardSha256,partsResult.boardSha256);
+     assert.equal(partsAnchor.revisionSha256,partsResult.documentSha256);
+     assert.equal(partsAnchor.reviewPartsSha256,partsResult.files["REVIEW_ONLY-parts.csv"].sha256);
+     assert.equal(partsAnchor.placementSha256,partsResult.files["REVIEW_ONLY-placement.csv"].sha256);
+     assert.equal(partsAnchor.anchorParity,true);
+     assert.equal(partsAnchor.modelAngleParity,true);
+     for(const field of ["centroidVerified","rotationVerified","assemblyVerified","orderReady"]){
+       assert.equal(partsAnchor[field],false);
+       assert.equal(partsResult.assemblyReview[field],false);
+     }
+     for(const c of single.document.project.components){
+       const pos=partsAnchor.placements.find(p=>p.ref===c.ref);
+       assert.equal(pos.side,c.pcb.side==="bottom"?"Bottom":"Top");
+       assert.ok(Math.abs(pos.kiCadXmm-(100+c.pcb.x))<.000002);
+       assert.ok(Math.abs(pos.kiCadYmm-(c.pcb.y-100))<.000002);
+       assert.equal((pos.kiCadRotationDeg+360)%360,c.pcb.rotation);
+     }
+     for(const [name,info] of Object.entries(partsResult.files)){
+       assert.equal(partsFiles[name].length,info.bytes);
+       assert.equal(createHash("sha256").update(partsFiles[name]).digest("hex"),info.sha256);
+     }
+     assert.throws(()=>reviewCommonDrills(input,{...opts,outputPath:partsZip,partsReview:true}),/existing/);
+     await assert.rejects(()=>hostedCommonSingleFourPlotSummary(new Uint8Array(readFileSync(partsZip)),new TextEncoder().encode(JSON.stringify(single.document))));
+     assert.equal(readFileSync(input,"utf8"),JSON.stringify(single.document));
      // Check the browser against the same real KiCad archive and raw request.
      const raw=new TextEncoder().encode(JSON.stringify(single.document));
      const browser=await hostedCommonSingleFourPlotSummary(new Uint8Array(readFileSync(zip)),raw);

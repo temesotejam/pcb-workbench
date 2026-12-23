@@ -69,6 +69,24 @@ export function commonMixedFourLayerAssemblyReviewTables(project,catalog,revisio
   if(!kinds.has("smd")||!kinds.has("tht"))throw Error("Mixed assembly review requires SMD and THT");
   return reviewTables(project,catalog,revision,true,true);
 }
+// Explicit four-layer single-mount review. The caller must separately admit
+// the frozen design and audit the actual board; these are not factory centroids.
+export function commonSingleMountFourLayerAssemblyReviewTables(project,catalog,revision){
+  if(project?.schemaVersion!==4||project.board?.copperLayerCount!==4||
+     !Array.isArray(project.components)||!Array.isArray(catalog?.parts)||
+     project.zones?.length||project.silkscreen?.length)
+    throw Error("Single-mount four-layer assembly review requires zone-free common model");
+  const refs=project.components.map(c=>String(c.ref).toUpperCase());
+  if(new Set(refs).size!==refs.length)throw Error("Case-insensitive duplicate assembly reference");
+  const kinds=new Set(project.components.map(c=>{
+    const kind=catalog.parts.find(p=>p.lcsc===c.lcsc)?.assembly;
+    if(kind==="tht"&&c.pcb?.side==="bottom")throw Error("THT placement requires top datum");
+    return kind;
+  }));
+  if(kinds.size!==1||(!kinds.has("smd")&&!kinds.has("tht")))
+    throw Error("Single-mount assembly review requires exactly one supported mounting family");
+  return reviewTables(project,catalog,revision,true,true);
+}
 function reviewTables(project,catalog,revision,allowBottom,allowTht=false){
   if(!/^[0-9a-f]{64}$/.test(revision)||!Array.isArray(project?.components)||
      !project.components.length||project.components.length>100||!Array.isArray(catalog?.parts))
