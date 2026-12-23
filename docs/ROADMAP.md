@@ -1,3 +1,9 @@
+### Single-mount four-layer browser correction CI repair (2026-12-24 JST)
+
+- PR #503 initial head b982310: hosted container [passed](https://github.com/temesotejam/pcb-workbench/actions/runs/51384939938); [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51384939952/job/158764133480) and [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51384939936/job/158764132461) both stopped at the same JavaScript syntax error in tests/common-side-model-kicad.mjs (duplicate const alteredManifest). Manufacturing had reached earlier KiCad fixtures, not the new browser correction regressions.
+- Repair 3b3877a: rename the corrected-CSV tampering case's local binding only; preserve both distinct manifest tampering negative tests and all product/approval gates. Reproduced original syntax failure and parsed the repaired entire JavaScript test body in isolated V8 after removing the top-level module imports. This is a syntax check only, not a complete Node, KiCad or Chromium run.
+- Direct GitHub git access still fails DNS resolution; Bun and KiCad CLI absent locally. Require all final-head CI workflows before merge. Next: complete real correction download regression, then consolidate manufacturing capability dispatch and combined independently checked package rather than adding new specialized endpoints. No new dependencies, user-design changes, stock/factory qualification or orders.
+
 ### Browser single-mount four-layer correction preview (2026-12-24 JST)
 
 - PR #502 final head 9c2e719 passed all three workflows ([build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51372705653), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51372705671), [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51372705738)); squash merged c2c72163.
