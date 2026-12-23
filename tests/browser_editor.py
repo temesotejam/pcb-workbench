@@ -1945,7 +1945,7 @@ def run():
                 expect(cs_local("preview").locator("[data-side-segment]").first).to_be_attached()
                 for control in ("plots", "parts-plots", "auto-review", "assembly-template", "fill-run"):
                     expect(cs_local(control)).to_be_disabled()
-                expect(cs_local("silk-group")).to_be_disabled()
+                expect(cs_local("silk-add")).to_be_disabled()
                 with review_page.expect_download() as side_local_download:
                     cs_local("save").click()
                 side_doc = json.loads(Path(side_local_download.value.path()).read_text())
