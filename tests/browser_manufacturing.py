@@ -1076,7 +1076,9 @@ def run():
                         expect(side("status")).to_contain_text("単一実装4層（参考ZIP取得可能）")
                         expect(side("auto-review")).to_be_enabled()
                         expect(side("parts-plots")).to_be_enabled()
-                        expect(side("assembly-template")).to_be_disabled()
+                        expect(side("assembly-template")).to_be_enabled()
+                        expect(side("assembly-submit")).to_be_disabled()
+                        expect(side("assembly-combined")).to_be_disabled()
                         expect(side("zone-net")).to_be_disabled()
                         with page.expect_download(timeout=180000) as single_dl:
                             side("plots").click()
@@ -1104,6 +1106,45 @@ def run():
                             assert m["assemblyReview"]["centroidVerified"] is False
                             assert m["assemblyReview"]["rotationVerified"] is False
                             assert json.loads(z.read("design.json")) == single
+                        # Exercise both generic families and both mounting technologies
+                        # with real fresh server builds. Drill-free SMD also has parser coverage.
+                        if mount != "smd-no-via":
+                            with page.expect_response(lambda response: response.request.method == "POST"
+                                    and response.url == origin + "/api/common-single-mount-four-layer-correction",
+                                    timeout=390000) as template_response:
+                                side("assembly-template").click()
+                            assert template_response.value.status == 200
+                            expect(side("assembly-status")).to_contain_text("2 部品の補正根拠", timeout=390000)
+                            expect(side("assembly-submit")).to_be_enabled()
+                            expect(side("assembly-combined")).to_be_disabled()
+                            side("assembly-submit").click()
+                            expect(side("assembly-status")).to_contain_text("補正値・根拠を全て入力")
+                            for key,value in (("offsetXmm","0.125"),("offsetYmm","-0.125"),
+                                              ("angleOffsetDeg","15"),("datumSource","synthetic fixture only"),
+                                              ("orientationSource","synthetic fixture only")):
+                                fields=side("assembly-fields").locator(f'input[data-correction="{key}"]')
+                                expect(fields).to_have_count(2)
+                                for field in fields.all():
+                                    field.fill(value)
+                            with page.expect_download(timeout=390000) as correction_dl:
+                                with page.expect_response(lambda response: response.request.method == "POST"
+                                        and response.url == origin + "/api/common-single-mount-four-layer-correction",
+                                        timeout=390000) as correction_response:
+                                    side("assembly-submit").click()
+                                assert correction_response.value.status == 200
+                            assert correction_dl.value.suggested_filename == "PCBWB-COMMON-SINGLE-FOUR-LAYER-JLCPCB-TABLES-DO-NOT-ORDER.zip"
+                            with zipfile.ZipFile(correction_dl.value.path()) as z:
+                                assert z.testzip() is None and len(z.namelist()) == 5
+                                request=json.loads(z.read("source-request.json"))
+                                assert request["document"] == single
+                                m=json.loads(z.read("preview-manifest.json"))
+                                assert m["referenceCount"] == 2
+                                assert m["orderReady"] is False and m["assemblyVerified"] is False
+                                assert m["centroidVerified"] is False and m["rotationVerified"] is False
+                            expect(side("assembly-status")).to_contain_text("2 部品のBOM/CPL参考ZIP取得（発注不可）")
+                            side("load").set_input_files({"name":"single.json","mimeType":"application/json",
+                                                          "buffer":json.dumps(single).encode("utf8")})
+                            expect(side("assembly-submit")).to_be_disabled()
                         assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
                         print("Live Chromium single-mount four-layer ZIP verified:",ref,mount,flush=True)
                     side("load").set_input_files({"name":"mixed.json","mimeType":"application/json",
