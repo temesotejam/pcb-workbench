@@ -1,3 +1,9 @@
+### Hosted single-mount four-layer parts review (2026-12-23 JST)
+
+- PR #498 final head 28c9f3c passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51312319441), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51312319515) and [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51312319554); squash merged ca57c118.
+- Candidate: separate authenticated same-origin GET/HEAD/POST /api/common-single-mount-four-layer-parts; CLI with explicit parts-review flag, 18-entry archive only, registered frozen evidence, reuse existing geometry and independent model-anchor validator including coordinate/side/angle and file binding. Existing 15-entry geometry endpoint unchanged; no production BOM/CPL, centroid, rotation or order approval.
+- Added six actual KiCad fixture delivery cases with wrong-scope, stale input, promoted approval and tampered-anchor rejection, plus HTTP authentication/origin/capability and CLI opt-in tests. New tests not yet executed: direct GitHub DNS failed in local environment; Bun and KiCad CLI unavailable. Require all final-head CI before merging. Next: browser capability discovery and exact parts ZIP verification/download, then correction evidence. No new dependencies, user design edits, orders or stock claims.
+
 ### Single-mount four-layer parts and model-anchor review (2026-12-23 JST)
 
 - PR #497 final head abab2ff passed all three workflows: [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51299650801), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51299650791), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51299650722); squash merged 3bf8b047.
