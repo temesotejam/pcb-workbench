@@ -87,6 +87,29 @@ class MixedCsvPreviewTests(unittest.TestCase):
             self.assertEqual(snapshot,{p.name:p.read_bytes() for p in dest.iterdir()})
             self.assertFalse(manifest["orderReady"])
 
+    def test_single_four_distinct_scope(self):
+        report = copy.deepcopy(self.report)
+        report["format"] = "pcbwb-common-single-mount-four-layer-correction-review"
+        report["placements"] = report["placements"][1:]
+        bom = csv_bytes(BOM_HEADER, list(csv.reader(io.StringIO(self.bom.decode())))[2:])
+        placement = csv_bytes(HEADER, list(csv.reader(io.StringIO(self.placement.decode())))[2:])
+        report.update(bomSha256=digest(bom), placementSha256=digest(placement))
+        files, manifest = preview_files(report,bom,placement,single_four=True)
+        self.assertEqual(manifest["format"],"pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview")
+        self.assertEqual(manifest["referenceCount"],1)
+        self.assertFalse(manifest["orderReady"])
+        self.assertEqual(list(csv.reader(io.StringIO(files[CPL_NAME].decode()))),
+                         [CPL_COLUMNS,["R1","107.7","-102.2","Bottom","195"]])
+        for opts in ({}, {"mixed_four":True}, {"mixed_four":True,"single_four":True}):
+            with self.subTest(opts=opts), self.assertRaises(ValueError):
+                preview_files(report,bom,placement,**opts)
+        for field in ("freshIndependentFabricationReview","freshGerberOutlineAudit",
+                      "factoryOriginVerified","centroidVerified","rotationVerified"):
+            bad = copy.deepcopy(report)
+            bad[field] = not bad[field]
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                preview_files(bad,bom,placement,single_four=True)
+
     def test_original_scope_unchanged(self):
         report = copy.deepcopy(self.report)
         report.update(format="pcbwb-common-side-assembly-correction-review",

@@ -27,12 +27,16 @@ def csv_bytes(header, data):
     return raw.encode('utf-8')
 
 
-def preview_files(report, bom, placement, *, mixed_four=False):
+def preview_files(report, bom, placement, *, mixed_four=False, single_four=False):
     """Generate exact header previews, using the same freshly audited inputs."""
-    expected_format = ('pcbwb-common-mixed-four-layer-correction-review' if mixed_four
-                       else 'pcbwb-common-side-assembly-correction-review')
+    if type(single_four) is not bool or type(mixed_four) is not bool or (single_four and mixed_four):
+        raise ValueError('Invalid common four-layer preview scope')
+    common_four = mixed_four or single_four
+    expected_format = ('pcbwb-common-single-mount-four-layer-correction-review' if single_four else
+                       'pcbwb-common-mixed-four-layer-correction-review' if mixed_four else
+                       'pcbwb-common-side-assembly-correction-review')
     if (report.get('format') != expected_format
-            or (mixed_four and (report.get('freshIndependentFabricationReview') is not True
+            or (common_four and (report.get('freshIndependentFabricationReview') is not True
                                or report.get('factoryOriginVerified') is not False))
             or report.get('freshIndependentPosAudit') is not True
             or report.get('freshGerberOutlineAudit') is not True
@@ -85,8 +89,9 @@ def preview_files(report, bom, placement, *, mixed_four=False):
     files = {BOM_NAME: csv_bytes(BOM_COLUMNS, bom_rows),
              CPL_NAME: csv_bytes(CPL_COLUMNS, cpl_rows),
              'corrections-review.json': (json.dumps(report, indent=2, allow_nan=False) + '\n').encode('utf-8')}
-    manifest = {'format': ('pcbwb-common-mixed-four-layer-jlcpcb-csv-preview' if mixed_four
-                           else 'pcbwb-common-side-jlcpcb-csv-preview'), 'version': 1,
+    manifest = {'format': ('pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview' if single_four else
+                           'pcbwb-common-mixed-four-layer-jlcpcb-csv-preview' if mixed_four else
+                           'pcbwb-common-side-jlcpcb-csv-preview'), 'version': 1,
                 'status': 'REVIEW_ONLY_DO_NOT_ORDER', 'orderReady': False,
                 'assemblyVerified': False, 'factoryOriginVerified': False,
                 'partIdentityVerified': False, 'stockVerified': False,
@@ -96,7 +101,7 @@ def preview_files(report, bom, placement, *, mixed_four=False):
                     'boardSha256': report['boardSha256'],
                     'outlineSha256': frame['sha256'],
                     'centroidVerified': False, 'rotationVerified': False,
-                    'sourceAuthenticated': False} if mixed_four else
+                    'sourceAuthenticated': False} if common_four else
                    {'commonDocumentSha256': report['commonDocumentSha256'],
                     'footprintsSha256': report['footprintsSha256']}),
                 'files': {name: digest(raw) for name, raw in files.items()}}
@@ -104,8 +109,8 @@ def preview_files(report, bom, placement, *, mixed_four=False):
     return files, manifest
 
 
-def write_preview(directory, report, bom, placement, *, mixed_four=False):
-    files, manifest = preview_files(report, bom, placement, mixed_four=mixed_four)
+def write_preview(directory, report, bom, placement, *, mixed_four=False, single_four=False):
+    files, manifest = preview_files(report, bom, placement, mixed_four=mixed_four, single_four=single_four)
     # Exclusive directory and file creation: never overwrite an existing design.
     directory.mkdir()
     created = []

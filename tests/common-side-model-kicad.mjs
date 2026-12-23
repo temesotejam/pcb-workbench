@@ -574,6 +574,69 @@ def rejected(path,raw=source,scope=True):
     except Rejected:
         return
     raise AssertionError("wrong single-mount parts scope or evidence accepted")
+# Exercise the actual independently generated ZIP, not a fabricated anchor.
+import copy,csv
+from scripts.common_single_four_assembly_candidate import _calculate_fresh_parts, review
+from scripts.common_side_jlcpcb_preview import BOM_NAME,CPL_NAME
+body=common_single_four_delivery(parts,source,parts_review=True)
+template=_calculate_fresh_parts(body)
+assert all(p["offsetXmm"] is None and p["orientationSource"] is None for p in template["placements"])
+def correction_rejected(value):
+    try:
+        _calculate_fresh_parts(body,value)
+    except ValueError:
+        return
+    raise AssertionError("Unsafe correction accepted")
+correction_rejected(template)
+evidence=copy.deepcopy(template)
+for row in evidence["placements"]:
+    row.update(offsetXmm=0.125,offsetYmm=-0.125,angleOffsetDeg=15,
+               datumSource="synthetic regression only",orientationSource="synthetic regression only")
+for field in ("catalogSha256","revisionSha256","boardSha256","bomSha256","placementSha256"):
+    bad=copy.deepcopy(evidence)
+    bad[field]="0"*64
+    correction_rejected(bad)
+bad=copy.deepcopy(evidence)
+bad["placements"][0]["side"]="Bottom" if bad["placements"][0]["side"]=="Top" else "Top"
+correction_rejected(bad)
+bad=copy.deepcopy(evidence)
+bad["placements"].pop()
+correction_rejected(bad)
+bad=copy.deepcopy(evidence)
+bad["placements"][0]["offsetXmm"]=100
+correction_rejected(bad)
+dest=parts.with_name(parts.stem+"-jlcpcb-preview")
+result=_calculate_fresh_parts(body,evidence,preview_directory=dest)
+assert result["freshIndependentPosAudit"] and result["freshGerberOutlineAudit"]
+assert all(result[key] is False for key in ("orderReady","centroidVerified","rotationVerified","stockVerified","sourceAuthenticated"))
+assert result["jlcpcbCsvPreview"]["format"]=="pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview"
+with (dest/CPL_NAME).open(newline="") as f:
+    cpl={p["Designator"]:p for p in csv.DictReader(f)}
+for p in result["placements"]:
+    a=next(a for a in result["anchorAudit"]["placements"] if a["ref"]==p["ref"])
+    dx=-0.125 if p["side"]=="Bottom" else 0.125
+    dy=-0.125
+    x,y=[(dx,dy),(-dy,dx),(-dx,-dy),(dy,-dx)][int(a["modelRotationDeg"]//90)]
+    assert abs(float(cpl[p["ref"]]["Mid X"])-a["kiCadXmm"]-x)<0.000002
+    assert abs(float(cpl[p["ref"]]["Mid Y"])-a["kiCadYmm"]-y)<0.000002
+    assert float(cpl[p["ref"]]["Rotation"])==(a["modelRotationDeg"]+15)%360
+    assert cpl[p["ref"]]["Layer"]==p["side"]
+with (dest/BOM_NAME).open(newline="") as f:
+    bom={p["Designator"]:p["LCSC Part #"] for p in csv.DictReader(f)}
+assert bom=={p["ref"]:p["lcsc"] for p in result["placements"]}
+assert source_path.read_bytes()==source
+for name,sha in result["jlcpcbCsvPreview"]["files"].items():
+    assert hashlib.sha256((dest/name).read_bytes()).hexdigest()==sha
+try:
+    _calculate_fresh_parts(body,evidence,preview_directory=dest)
+except FileExistsError:
+    pass
+else:
+    raise AssertionError("Existing preview overwritten")
+# A fresh public entrypoint invocation on the actual design must yield
+# the same revision-bound template (without relying on a caller ZIP).
+assert review(source_path)==template
+print("Independent single-mount correction and JLCPCB review table parity")
 rejected(parts,scope=False)
 rejected(geometry)
 changed=json.loads(source)
