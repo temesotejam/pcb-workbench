@@ -2539,9 +2539,11 @@ def common_single_four_plots(source, *, parts_review=False):
         env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
         env["QT_QPA_PLATFORM"] = "offscreen"
         command = ["node", str(ROOT / "scripts/common-drill-review.mjs"), str(input_path),
-                   "--single-mount-four-layer", "--gerbers", "--drc", "--zip", str(output)]
+                   "--single-mount-four-layer", "--gerbers", "--drc"]
         if parts_review:
             command.append("--parts-review")
+        # The common CLI requires --zip and its path to be the final option.
+        command.extend(["--zip", str(output)])
         if run_stage(command, work, env):
             raise Rejected("Single-mount four-layer fabrication failed (unsupported, unrouted or invalid geometry)")
         return common_single_four_delivery(output, source, parts_review=parts_review)
