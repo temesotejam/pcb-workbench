@@ -1,3 +1,10 @@
+### Browser single-mount four-layer parts delivery (2026-12-23 JST)
+
+- PR #499 final head dc192719 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51322479724), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51322479719) and [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51322479746); squash merged a367757c.
+- Candidate: distinct single-mount parts browser parser accepts only the 18-entry parts-review format and reuses existing bounded inventory, SHA-256, net, geometry and model-datum checks. Explicit geometry action preserves 15-entry scope; parts action and richest automatic selection use new same-origin endpoint, exact capability and raw design binding, review-only filename, cancellation and revision checks. No factory centroid/rotation, local evidence or order approval.
+- Actual isolated V8 syntax checks of three adapted JS modules and 38 assertions on actual eligibility/automatic selection with synthetic view state/mock DOM passed. Added six real KiCad browser-parser cases including stale, wrong-scope and altered model-anchor rejection; six live Chromium geometry/parts download cases and editor lifecycle assertions. New real integration tests not yet run locally; Git DNS still fails, Bun and KiCad CLI absent. Require all final-head CI before merge.
+- Next: verify final-head CI and repair failures; independently evidenced centroid/rotation corrections and JLCPCB preview format, then consolidate manufacturing capabilities. No new dependencies, existing user-design changes, stock claims or orders.
+
 ### Hosted single-mount four-layer parts review (2026-12-23 JST)
 
 - PR #498 final head 28c9f3c passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51312319441), [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51312319515) and [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51312319554); squash merged ca57c118.
