@@ -562,7 +562,7 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
      }
      assert.throws(()=>reviewCommonDrills(input,{...opts,outputPath:partsZip,partsReview:true}),/existing/);
      // Real KiCad parts archive must pass only the explicit hosted parts scope.
-     execFileSync("python3",["-c",`import json,sys,zipfile,hashlib
+     execFileSync("python3",["-c",`import io,json,sys,zipfile,hashlib
 from pathlib import Path
 from scripts.manufacturing_server import common_single_four_delivery, Rejected
 parts,geometry,source_path=map(Path,sys.argv[1:])
