@@ -6080,6 +6080,8 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     for control in ("plots","auto-review"):
                         expect(cs(control)).to_be_enabled()
                     expect(cs("auto-review-status")).to_contain_text("BOM/CPLなし")
+                    expect(cs("plots")).to_contain_text("単一実装4層")
+                    expect(cs("auto-review-status")).to_contain_text("単一実装4層")
                     for control in ("board","parts-plots","assembly-template","fill-run"):
                         expect(cs(control)).to_be_disabled()
                     with common_side_page.expect_download() as single_output:
