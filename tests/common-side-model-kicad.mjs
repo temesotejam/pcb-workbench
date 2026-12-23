@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -647,7 +647,9 @@ def request(corrections,document=doc):
 with patch("scripts.manufacturing_server.common_single_four_parts_review",
            side_effect=lambda raw: common_single_four_delivery(parts,raw,parts_review=True)) as build:
     raw=request(None)
-    with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(raw))) as z:
+    hosted_bytes=common_single_four_correction_preview(raw)
+    parts.with_name(parts.stem+"-host-template.zip").write_bytes(hosted_bytes)
+    with zipfile.ZipFile(io.BytesIO(hosted_bytes)) as z:
         assert set(z.namelist())=={"corrections-template.json","source-request.json"}
         assert z.read("source-request.json")==raw
         hosted=json.loads(z.read("corrections-template.json"))
@@ -655,7 +657,9 @@ with patch("scripts.manufacturing_server.common_single_four_parts_review",
     assert hosted["inputDocumentSha256"]==hashlib.sha256(build.call_args.args[0]).hexdigest()
     finished={**evidence,"inputDocumentSha256":hosted["inputDocumentSha256"]}
     raw=request(finished)
-    with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(raw))) as z:
+    hosted_bytes=common_single_four_correction_preview(raw)
+    parts.with_name(parts.stem+"-host-correction.zip").write_bytes(hosted_bytes)
+    with zipfile.ZipFile(io.BytesIO(hosted_bytes)) as z:
         assert set(z.namelist())=={BOM_NAME,CPL_NAME,"corrections-review.json","preview-manifest.json","source-request.json"}
         assert z.read("source-request.json")==raw
         preview_manifest=json.loads(z.read("preview-manifest.json"))
@@ -712,6 +716,29 @@ for field in ("centroidVerified","revisionSha256","scope","position"):
      assert.equal(readFileSync(input,"utf8"),JSON.stringify(single.document));
      // Check the browser against the same real KiCad archive and raw request.
      const raw=new TextEncoder().encode(JSON.stringify(single.document));
+     const encoder=new TextEncoder(),decoder=new TextDecoder();
+     const templateBytes=new Uint8Array(readFileSync(partsZip.replace(/\.zip$/,"-host-template.zip")));
+     const correctedBytes=new Uint8Array(readFileSync(partsZip.replace(/\.zip$/,"-host-correction.zip")));
+     const templateFiles=unzipSync(templateBytes),correctedFiles=unzipSync(correctedBytes);
+     const templateRequest=templateFiles["source-request.json"],correctedRequest=correctedFiles["source-request.json"];
+     const browserTemplate=await hostedCommonSingleFourCorrectionSummary(templateBytes,templateRequest);
+     assert.equal(browserTemplate.count,single.document.project.components.length);
+     assert.equal(browserTemplate.orderReady,false);
+     assert.ok(browserTemplate.template.placements.every(p=>p.offsetXmm===null));
+     const browserCorrection=await hostedCommonSingleFourCorrectionSummary(correctedBytes,correctedRequest);
+     assert.equal(browserCorrection.count,browserTemplate.count);
+     assert.equal(browserCorrection.orderReady,false);
+     await assert.rejects(()=>hostedCommonSingleFourCorrectionSummary(correctedBytes,templateRequest));
+     const wrong=JSON.parse(decoder.decode(templateRequest));wrong.document.project.name+=" stale";
+     await assert.rejects(()=>hostedCommonSingleFourCorrectionSummary(templateBytes,encoder.encode(JSON.stringify(wrong))));
+     const altered=JSON.parse(decoder.decode(templateFiles["corrections-template.json"]));altered.placements[0].offsetXmm=0;
+     await assert.rejects(()=>hostedCommonSingleFourCorrectionSummary(zipSync({...templateFiles,"corrections-template.json":encoder.encode(JSON.stringify(altered))}),templateRequest));
+     const reportName="corrections-review.json",manifestName="preview-manifest.json";
+     const alteredReport=JSON.parse(decoder.decode(correctedFiles[reportName]));alteredReport.placements[0].candidateXmm+=0.25;
+     const reportBytes=encoder.encode(JSON.stringify(alteredReport));
+     const alteredManifest=JSON.parse(decoder.decode(correctedFiles[manifestName]));alteredManifest.files[reportName]=createHash("sha256").update(reportBytes).digest("hex");
+     await assert.rejects(()=>hostedCommonSingleFourCorrectionSummary(zipSync({...correctedFiles,[reportName]:reportBytes,[manifestName]:encoder.encode(JSON.stringify(alteredManifest))}),correctedRequest));
+     await assert.rejects(()=>hostedCommonSingleFourCorrectionSummary(zipSync({...correctedFiles,"unexpected.txt":encoder.encode("unexpected")}),correctedRequest));
      const browserParts=await hostedCommonSingleFourPartsSummary(new Uint8Array(readFileSync(partsZip)),raw);
      assert.equal(browserParts.partsCount,single.document.project.components.length);
      assert.equal(browserParts.orderReady,false);
