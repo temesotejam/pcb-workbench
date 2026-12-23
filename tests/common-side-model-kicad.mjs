@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -524,6 +524,18 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
      for(const [name,info] of Object.entries(result.files)){
        assert.equal(files[name].length,info.bytes);
        assert.equal(createHash("sha256").update(files[name]).digest("hex"),info.sha256);
+     }
+     // Check the browser against the same real KiCad archive and raw request.
+     const raw=new TextEncoder().encode(JSON.stringify(single.document));
+     const browser=await hostedCommonSingleFourPlotSummary(new Uint8Array(readFileSync(zip)),raw);
+     assert.equal(browser.layers,9);
+     assert.equal(browser.platedComponentHoles,result.drill.platedComponentHoles);
+     assert.equal(browser.platedViaHoles,result.drill.platedViaHoles);
+     const stale=JSON.parse(JSON.stringify(single.document));stale.project.name+=" stale";
+     await assert.rejects(()=>hostedCommonSingleFourPlotSummary(new Uint8Array(readFileSync(zip)),new TextEncoder().encode(JSON.stringify(stale))));
+     for(const mutate of [m=>m.orderReady=true,m=>m.netAudit.tracks++,m=>m.gerber.layers["In1.Cu"].regions=1,m=>m.boardSha256="0".repeat(64)]){
+       const bad=JSON.parse(Buffer.from(files["review-manifest.json"]));mutate(bad);
+       await assert.rejects(()=>hostedCommonSingleFourPlotSummary(zipSync({...files,"review-manifest.json":new TextEncoder().encode(JSON.stringify(bad))}),raw));
      }
      // The actual independently generated ZIP must pass the hosted delivery boundary.
      execFileSync("python3",["-c",`import io,json,sys,zipfile
