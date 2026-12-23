@@ -294,6 +294,26 @@ class ManufacturingServerTests(unittest.TestCase):
             with self.assertRaises(Rejected):
                 common_single_four_correction_preview(source)
             self.assertEqual(json.loads(build.call_args.args[0]), doc)
+            # Frozen registered identities and preview pads are order-sensitive
+            # in the existing JS admission path. Preserve nested key ordering.
+            ordered = {**doc, "evidence":[{"candidate":{"lcsc":"fixture","manufacturer":"fixture"},
+                "preview":{"previewPads":[{"pin":"1","x":0,"y":0,"shape":"rect"}]}}]}
+            raw = json.dumps({"document":ordered,"corrections":None}).encode()
+            with self.assertRaises(Rejected):
+                common_single_four_correction_preview(raw)
+            self.assertEqual(build.call_args.args[0],
+                json.dumps(ordered,ensure_ascii=False,allow_nan=False,separators=(",",":")).encode("utf8"))
+            build.side_effect = None
+            build.return_value = b"synthetic parts"
+            with patch("scripts.common_single_four_assembly_candidate._calculate_fresh_parts",
+                       return_value={"format":"fixture-template"}):
+                preview = common_single_four_correction_preview(raw)
+            canonical = json.dumps(ordered,ensure_ascii=False,allow_nan=False,sort_keys=True,
+                                   separators=(",",":")).encode("utf8")
+            with zipfile.ZipFile(io.BytesIO(preview)) as archive:
+                self.assertEqual(archive.read("source-request.json"),raw)
+                template = json.loads(archive.read("corrections-template.json"))
+                self.assertEqual(template["inputDocumentSha256"],hashlib.sha256(canonical).hexdigest())
         password = "x"*32
         auth = "Basic " + base64.b64encode(("pcbwb:"+password).encode()).decode()
         with tempfile.TemporaryDirectory() as directory:
