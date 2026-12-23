@@ -6025,7 +6025,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 cs("remove").click()
                 expect(cs("preview").locator("[data-side-via]")).to_have_count(0)
                 assert common_side_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == original_storage
-            # Explicit mixed physical editing; SMD-only hosted approval paths stay closed.
+            # Explicit mixed physical editing; single-mount plots are review-only.
             for code, ref, inner in [("C17414","R1","inner1"),("C14663","C1","inner2")]:
                 mixed = common_side_page.evaluate("""async ([code,ref,inner])=>{
                   const {enableIndependentRegisteredDraftBatch}=await import('./draft-workspace.js');
@@ -6049,7 +6049,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     project:{...p,schemaVersion:4,board:{...p.board,copperLayerCount:4}}};
                 }""",[code,ref,inner])
                 # A single mounting technology must not force a dummy component.
-                # Both blank-copy variants can route, but cannot use mixed manufacturing.
+                # Both single-mount variants can route and request plots, but not mixed assembly.
                 cs("mixed-load").check()
                 for plated in (False, True):
                     single = json.loads(json.dumps(mixed))
@@ -6072,10 +6072,15 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     cs("from").select_option(json.dumps(endpoints[0],separators=(",",":")))
                     cs("to").select_option(json.dumps(endpoints[1],separators=(",",":")))
                     cs("start-layer").select_option(inner if plated else "bottom")
+                    for control in ("plots","auto-review","parts-plots","assembly-template","fill-run"):
+                        expect(cs(control)).to_be_disabled()
                     cs("waypoints").fill("[]")
                     cs("add").click()
                     expect(cs("preview").locator("[data-side-segment]")).to_have_count(1)
-                    for control in ("board","plots","parts-plots","auto-review","assembly-template","fill-run"):
+                    for control in ("plots","auto-review"):
+                        expect(cs(control)).to_be_enabled()
+                    expect(cs("auto-review-status")).to_contain_text("BOM/CPLなし")
+                    for control in ("board","parts-plots","assembly-template","fill-run"):
                         expect(cs(control)).to_be_disabled()
                     with common_side_page.expect_download() as single_output:
                         cs("save").click()
@@ -6083,7 +6088,8 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     assert len(routed["project"]["routes"]) == 1
                     cs("load").set_input_files(single_output.value.path())
                     expect(cs("preview").locator("[data-side-segment]")).to_have_count(1)
-                    expect(cs("plots")).to_be_disabled()
+                    expect(cs("plots")).to_be_enabled()
+                    expect(cs("auto-review")).to_be_enabled()
                     if not plated:
                         # Exact SMD-only inner-layer escape without a dummy THT.
                         cs("route").select_option("T1")
@@ -6094,13 +6100,19 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                         expect(cs("preview").locator('[data-side-segment][data-layer="'+inner+'"]')).to_have_count(1)
                         expect(cs("preview").locator('[data-side-segment][data-layer="bottom"]')).to_have_count(2)
                         expect(cs("preview").locator("[data-side-via]")).to_have_count(2)
-                        expect(cs("plots")).to_be_disabled()
+                        expect(cs("plots")).to_be_enabled()
+                        expect(cs("auto-review")).to_be_enabled()
                         expect(cs("board")).to_be_disabled()
                         with common_side_page.expect_download() as escape_output:
                             cs("save").click()
                         escaped = json.loads(Path(escape_output.value.path()).read_text())
                         assert escaped["project"]["routes"][0]["waypoints"] == escape
                         assert escaped["project"]["components"] == routed["project"]["components"]
+                    cs("route").select_option("T1")
+                    cs("remove").click()
+                    expect(cs("preview").locator("[data-side-ratline]")).to_have_count(1)
+                    for control in ("plots","auto-review","parts-plots","assembly-template"):
+                        expect(cs(control)).to_be_disabled()
                 cs("load").set_input_files({"name":"mixed.json","mimeType":"application/json","buffer":json.dumps(mixed).encode()})
                 expect(cs("status")).to_contain_text("混在編集")
                 expect(cs("preview").locator('[data-side-pad][data-layer="all"]')).to_have_count(2)
