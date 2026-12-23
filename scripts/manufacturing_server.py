@@ -30,6 +30,9 @@ from .hosted_common_correction import CorrectionSession
 API = "/api/manufacture"
 MIXED_API = "/api/mixed-review-fabrication"
 COMMON_API = "/api/common-review-fabrication"
+COMMON_SINGLE_FOUR_API = "/api/common-single-mount-four-layer-plots"
+COMMON_SINGLE_FOUR_FILENAME = "PCBWB-COMMON-SINGLE-FOUR-LAYER-DO-NOT-ORDER.zip"
+COMMON_SINGLE_FOUR_INFO = b'{"service":"pcbwb-common-single-mount-four-layer-plots-v1","orderReady":false,"copperLayers":4,"gerberLayers":9,"assemblyVerified":false,"localEvidenceOptIn":false,"manifestFiles":14}'
 COMMON_FILENAME = "PCBWB-COMMON-REVIEW-DO-NOT-ORDER.zip"
 COMMON_ZONE_PLOT_API = "/api/common-zone-plots"
 COMMON_ZONE_PLOT_FILENAME = "PCBWB-COMMON-ZONED-DO-NOT-ORDER.zip"
@@ -2416,6 +2419,118 @@ def common_review_fabrication(source, *, local_evidence=False):
         return common_review_delivery(output, source, local_evidence=local_evidence)
 
 
+def common_single_four_delivery(output, source):
+    """Fail closed on inventory, scope, hash, DRC and net-summary inconsistencies."""
+    try:
+        if output.is_symlink() or not output.is_file() or not 0 < output.stat().st_size <= MAX_RESULT:
+            raise ValueError()
+        body = output.read_bytes()
+        with zipfile.ZipFile(io.BytesIO(body)) as archive:
+            entries = archive.infolist()
+            names = [e.filename for e in entries]
+            if (len(names) != 15 or len(set(names)) != 15
+                    or any(e.is_dir() or not 0 < e.file_size <= MAX_RESULT for e in entries)
+                    or sum(e.file_size for e in entries) > MAX_RESULT):
+                raise ValueError()
+            m = json.loads(archive.read("review-manifest.json"))
+            files = m["files"]
+            fixed = {"design.json", "reference.kicad_pcb", "reference.kicad_dru", "drc.json"}
+            plots = set(files) - fixed
+            if (m["format"] != "pcbwb-common-single-mount-four-layer-fabrication-review"
+                    or type(m["version"]) is not int or m["version"] != 1
+                    or m["status"] != "review-only" or m["independentDrcExecuted"] is not True
+                    or any(m[k] is not False for k in ("orderReady", "manufacturingQualified"))
+                    or any(k in m for k in ("assemblyReview", "localEvidenceReview"))
+                    or not fixed <= set(files) or len(plots) != 10
+                    or any(not re.fullmatch(r"plots/reference[A-Za-z0-9_.-]*", n) for n in plots)
+                    or set(names) != set(files) | {"review-manifest.json"}):
+                raise ValueError()
+            payload = {}
+            for name, record in files.items():
+                data = archive.read(name)
+                if (type(record["bytes"]) is not int or record["bytes"] != len(data)
+                        or record["sha256"] != hashlib.sha256(data).hexdigest()):
+                    raise ValueError()
+                payload[name] = data
+            if archive.testzip() is not None:
+                raise ValueError()
+        doc = json.loads(payload["design.json"])
+        if (doc != mixed_review_input(source, four_layer=True)
+                or m["documentSha256"] != files["design.json"]["sha256"]
+                or m["boardSha256"] != files["reference.kicad_pcb"]["sha256"]
+                or m["catalogSha256"] != hashlib.sha256((ROOT / "library/catalog.json").read_bytes()).hexdigest()):
+            raise ValueError()
+        validate_common_local_scope(m, doc)
+        drc, report = m["drc"], json.loads(payload["drc.json"])
+        if (drc["sha256"] != files["drc.json"]["sha256"]
+                or drc["rulesSha256"] != files["reference.kicad_dru"]["sha256"]
+                or type(drc["errors"]) is not int or drc["errors"] != 0
+                or type(drc["unconnected"]) is not int or drc["unconnected"] != 0
+                or report["unconnected_items"] != [] or not isinstance(report["violations"], list)
+                or type(drc["findings"]) is not int or drc["findings"] != len(report["violations"])
+                or any(v["severity"] != "warning" for v in report["violations"])):
+            raise ValueError()
+        drill, g, net = m["drill"], m["gerber"], m["netAudit"]
+        tht, vias = drill["platedComponentHoles"], drill["platedViaHoles"]
+        top, bottom = g["frontPasteGeometry"]["padFlashes"], g["backPasteGeometry"]["padFlashes"]
+        if (any(type(n) is not int or n < 0 for n in (tht, vias, top, bottom))
+                or bool(tht) == bool(top + bottom)
+                or drill["holeClass"] != (("mixed" if vias else "component-only") if tht else ("via-only" if vias else "drill-free"))
+                or drill["file"] != "reference.drl"
+                or drill["orderReady"] is not False or drill["platingQualified"] is not False
+                or g["mountClass"] != ("tht-only" if tht else "smd-only")
+                or g["orderReady"] is not False or g["outlineGeometryVerified"] is not True
+                or set(g["layers"]) != {"F.Cu", "In1.Cu", "In2.Cu", "B.Cu"}
+                or set(g["maskGeometry"]) != {"F.Mask", "B.Mask"}):
+            raise ValueError()
+        for layer, count in (("F.Cu", top), ("B.Cu", bottom), ("In1.Cu", 0), ("In2.Cu", 0)):
+            c = g["layers"][layer]
+            if (c["smdPadFlashes"] != count or c["platedPadFlashes"] != tht
+                    or c["viaFlashes"] != vias or c["regions"] != 0
+                    or type(c["tracks"]) is not int or c["tracks"] < 0):
+                raise ValueError()
+        for mask, paste, side, count in (("F.Mask", "frontPasteGeometry", "Top", top),
+                                         ("B.Mask", "backPasteGeometry", "Bot", bottom)):
+            p, a = g[paste], g["maskGeometry"][mask]
+            if (p["side"] != side or p["stencilQualified"] is not False or p["orderReady"] is not False
+                    or a["side"] != side or a["viaPolicy"] != "tented"
+                    or a["smdPadOpenings"] != count or a["platedPadOpenings"] != tht or a["viaOpenings"] != 0
+                    or a["maskQualified"] is not False or a["orderReady"] is not False):
+                raise ValueError()
+        if (net["serializedNetAssignmentsVerified"] is not True
+                or net["gerberNetAttributesVerified"] is not False or net["orderReady"] is not False
+                or any(type(net[k]) is not int or net[k] < 0 for k in ("nets", "pads", "tracks", "vias", "unassignedPads"))
+                or net["pads"] != tht + top + bottom or net["vias"] != vias
+                or net["tracks"] != sum(c["tracks"] for c in g["layers"].values())
+                or net["unassignedPads"] > net["pads"]):
+            raise ValueError()
+        audits = [drill, g["outlineIdentity"], g["frontPasteGeometry"], g["backPasteGeometry"],
+                  *g["layers"].values(), *g["maskGeometry"].values()]
+        identities = ["plots/" + a["file"] for a in audits]
+        if (len(set(identities)) != 10 or set(identities) != plots
+                or any(a["sha256"] != files[n]["sha256"] for a, n in zip(audits, identities))):
+            raise ValueError()
+        return body
+    except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError,
+            OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+        raise Rejected("Invalid single-mount four-layer review ZIP or snapshot binding") from exc
+
+
+def common_single_four_plots(source):
+    mixed_review_input(source, four_layer=True)
+    with tempfile.TemporaryDirectory(prefix="pcbwb-single-four-hosted-") as directory:
+        work = Path(directory)
+        input_path, output = work / "submitted.json", work / "review.zip"
+        input_path.write_bytes(source)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+        env["QT_QPA_PLATFORM"] = "offscreen"
+        command = ["node", str(ROOT / "scripts/common-drill-review.mjs"), str(input_path),
+                   "--single-mount-four-layer", "--gerbers", "--drc", "--zip", str(output)]
+        if run_stage(command, work, env):
+            raise Rejected("Single-mount four-layer fabrication failed (unsupported, unrouted or invalid geometry)")
+        return common_single_four_delivery(output, source)
+
+
 def common_local_review_fabrication(source):
     return common_review_fabrication(source, local_evidence=True)
 
@@ -2875,7 +2990,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  common_side_combined_runner=common_side_combined_review,
                  common_mixed_four_runner=common_mixed_four_plots,
                  common_mixed_four_parts_runner=common_mixed_four_parts_review,
-                 common_mixed_four_assembly_runner=common_mixed_four_assembly_preview):
+                 common_mixed_four_assembly_runner=common_mixed_four_assembly_preview,
+                 common_single_four_runner=common_single_four_plots):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     correction_session = CorrectionSession()
@@ -2977,6 +3093,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, COMMON_ZONE_PLOT_INFO)
             if self.path == COMMON_ZONE_API:
                 return self.reply(200, COMMON_ZONE_INFO)
+            if self.path == COMMON_SINGLE_FOUR_API:
+                return self.reply(200, COMMON_SINGLE_FOUR_INFO)
             if self.path == COMMON_API:
                 return self.reply(200, COMMON_INFO)
             if self.path == COMMON_LOCAL_API:
@@ -3074,6 +3192,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.reply(200, COMMON_ZONE_PLOT_INFO)
             if self.path == COMMON_ZONE_API:
                 return self.reply(200, COMMON_ZONE_INFO)
+            if self.path == COMMON_SINGLE_FOUR_API:
+                return self.reply(200, COMMON_SINGLE_FOUR_INFO)
             if self.path == COMMON_API:
                 return self.reply(200, COMMON_INFO)
             if self.path == COMMON_LOCAL_API:
@@ -3139,7 +3259,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_MIXED_FOUR_ZONE_API, COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API, COMMON_MIXED_FOUR_ZONE_PLOT_API, COMMON_MIXED_FOUR_ZONED_SILK_API, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API, COMMON_FOUR_ZONE_PLOT_API, COMMON_ZONED_SILK_API, COMMON_ARTWORK_EDIT_API, COMMON_ARTWORK_PARTS_API, COMMON_ARTWORK_CORRECTION_API, COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API, COMMON_ARTWORK_VARIANT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_MODEL_PLOT_API, COMMON_MIXED_FOUR_API, COMMON_MIXED_FOUR_PARTS_API, COMMON_MIXED_FOUR_ASSEMBLY_API, COMMON_SIDE_MODEL_PLOT_API, COMMON_SIDE_ASSEMBLY_API, COMMON_SIDE_COMBINED_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
+            if self.path not in (API, COMMON_SINGLE_FOUR_API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_MIXED_FOUR_ZONE_API, COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API, COMMON_MIXED_FOUR_ZONE_PLOT_API, COMMON_MIXED_FOUR_ZONED_SILK_API, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API, COMMON_FOUR_ZONE_PLOT_API, COMMON_ZONED_SILK_API, COMMON_ARTWORK_EDIT_API, COMMON_ARTWORK_PARTS_API, COMMON_ARTWORK_CORRECTION_API, COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API, COMMON_ARTWORK_VARIANT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_MODEL_PLOT_API, COMMON_MIXED_FOUR_API, COMMON_MIXED_FOUR_PARTS_API, COMMON_MIXED_FOUR_ASSEMBLY_API, COMMON_SIDE_MODEL_PLOT_API, COMMON_SIDE_ASSEMBLY_API, COMMON_SIDE_COMBINED_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -3160,7 +3280,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 try:
                     if self.path in (COMMON_ARTWORK_PARTS_API, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API):
                         correction_session.clear()
-                    result = {API: runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_MIXED_FOUR_ZONE_API: common_mixed_four_zone_runner, COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API: common_mixed_four_zoned_silk_preview_runner, COMMON_MIXED_FOUR_ZONE_PLOT_API: common_mixed_four_zone_plot_runner, COMMON_MIXED_FOUR_ZONED_SILK_API: common_mixed_four_zoned_silk_runner, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API: common_mixed_four_zoned_silk_parts_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, COMMON_ZONED_SILK_API: common_zoned_silk_runner, COMMON_ARTWORK_EDIT_API: common_artwork_edit_runner, COMMON_ARTWORK_PARTS_API: common_artwork_parts_runner, COMMON_ARTWORK_CORRECTION_API: submit_common_correction, COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API: lambda raw: submit_common_correction(raw, mixed_sides=True), COMMON_ARTWORK_VARIANT_API: submit_common_variant, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, COMMON_FOUR_ROUTE_API: common_four_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_MODEL_PLOT_API: detached_model_plots, COMMON_MIXED_FOUR_API: common_mixed_four_runner, COMMON_MIXED_FOUR_PARTS_API: common_mixed_four_parts_runner, COMMON_MIXED_FOUR_ASSEMBLY_API: common_mixed_four_assembly_runner, COMMON_SIDE_MODEL_PLOT_API: common_side_model_plot_runner, COMMON_SIDE_ASSEMBLY_API: common_side_assembly_runner, COMMON_SIDE_COMBINED_API: common_side_combined_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
+                    result = {API: runner, COMMON_SINGLE_FOUR_API: common_single_four_runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_MIXED_FOUR_ZONE_API: common_mixed_four_zone_runner, COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API: common_mixed_four_zoned_silk_preview_runner, COMMON_MIXED_FOUR_ZONE_PLOT_API: common_mixed_four_zone_plot_runner, COMMON_MIXED_FOUR_ZONED_SILK_API: common_mixed_four_zoned_silk_runner, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API: common_mixed_four_zoned_silk_parts_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, COMMON_ZONED_SILK_API: common_zoned_silk_runner, COMMON_ARTWORK_EDIT_API: common_artwork_edit_runner, COMMON_ARTWORK_PARTS_API: common_artwork_parts_runner, COMMON_ARTWORK_CORRECTION_API: submit_common_correction, COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API: lambda raw: submit_common_correction(raw, mixed_sides=True), COMMON_ARTWORK_VARIANT_API: submit_common_variant, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, COMMON_FOUR_ROUTE_API: common_four_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_MODEL_PLOT_API: detached_model_plots, COMMON_MIXED_FOUR_API: common_mixed_four_runner, COMMON_MIXED_FOUR_PARTS_API: common_mixed_four_parts_runner, COMMON_MIXED_FOUR_ASSEMBLY_API: common_mixed_four_assembly_runner, COMMON_SIDE_MODEL_PLOT_API: common_side_model_plot_runner, COMMON_SIDE_ASSEMBLY_API: common_side_assembly_runner, COMMON_SIDE_COMBINED_API: common_side_combined_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
                     if self.path in (COMMON_ARTWORK_PARTS_API, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API):
                         correction_session.remember(result, mixed_sides=self.path == COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API)
                 finally:
@@ -3171,6 +3291,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
             if self.path in (COMMON_ARTWORK_EDIT_API, COMMON_ZONE_API, COMMON_FOUR_ZONE_API, COMMON_MIXED_FOUR_ZONE_API, COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
                 return self.reply(200, result)
+            if self.path == COMMON_SINGLE_FOUR_API:
+                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_SINGLE_FOUR_FILENAME)
             if self.path == COMMON_API:
                 return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_FILENAME)
             if self.path == COMMON_ARTWORK_PARTS_API:
