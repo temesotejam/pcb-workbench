@@ -26,6 +26,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
         self.http.RequestHandlerClass = server.make_handler(
             self.origin, self.static.name,
             common_single_four_runner=runner("single", b"single"),
+            common_single_four_combined_runner=runner("combined", b"combined"),
             common_mixed_four_runner=runner("mixed", b"mixed"),
             reference_runner=runner("reference", b'{"orderReady":false}'))
         self.thread = threading.Thread(target=self.http.serve_forever, daemon=True)
@@ -68,6 +69,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             server.COMMON_ZONE_PLOT_API: "zip",
             server.COMMON_ZONE_API: "json",
             server.COMMON_SINGLE_FOUR_CORRECTION_API: "zip",
+            server.COMMON_SINGLE_FOUR_COMBINED_API: "zip",
             server.COMMON_SINGLE_FOUR_PARTS_API: "zip",
             server.COMMON_SINGLE_FOUR_API: "zip",
             server.COMMON_API: "zip",
@@ -121,6 +123,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
         headers = {"Origin": self.origin, "Content-Type": "application/json"}
         for path, name, filename in (
                 (server.COMMON_SINGLE_FOUR_API, "single", server.COMMON_SINGLE_FOUR_FILENAME),
+                (server.COMMON_SINGLE_FOUR_COMBINED_API, "combined", server.COMMON_SINGLE_FOUR_COMBINED_FILENAME),
                 (server.COMMON_MIXED_FOUR_API, "mixed", server.COMMON_MIXED_FOUR_FILENAME),
                 (server.REFERENCE_API, "reference", None)):
             with self.subTest(path=path):
@@ -139,7 +142,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
         self.assertEqual(self.request("POST", server.CAPABILITIES_API, source, headers)[0], 404)
         self.assertEqual(self.request("GET", server.CAPABILITIES_API, headers={"Host": "invalid"})[0], 403)
         self.assertEqual(self.request("GET", "/index.html")[2], b"static")
-        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(len(self.calls), 4)
 
 
 if __name__ == "__main__":

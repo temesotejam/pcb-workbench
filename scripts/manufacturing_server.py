@@ -34,6 +34,9 @@ COMMON_API = "/api/common-review-fabrication"
 COMMON_SINGLE_FOUR_API = "/api/common-single-mount-four-layer-plots"
 COMMON_SINGLE_FOUR_PARTS_API = "/api/common-single-mount-four-layer-parts"
 COMMON_SINGLE_FOUR_CORRECTION_API = "/api/common-single-mount-four-layer-correction"
+COMMON_SINGLE_FOUR_COMBINED_API = "/api/common-single-mount-four-layer-combined-review"
+COMMON_SINGLE_FOUR_COMBINED_FILENAME = "PCBWB-COMMON-SINGLE-FOUR-LAYER-COMBINED-DO-NOT-ORDER.zip"
+COMMON_SINGLE_FOUR_COMBINED_INFO = b'{"service":"pcbwb-common-single-mount-four-layer-combined-review-v1","orderReady":false,"copperLayers":4,"assemblyVerified":false,"localEvidenceOptIn":false,"freshReviewRequired":true,"correctionsRequired":true}'
 COMMON_SINGLE_FOUR_CORRECTION_FILENAME = "PCBWB-COMMON-SINGLE-FOUR-LAYER-JLCPCB-TABLES-DO-NOT-ORDER.zip"
 COMMON_SINGLE_FOUR_CORRECTION_INFO = b'{"service":"pcbwb-common-single-mount-four-layer-correction-v1","orderReady":false,"copperLayers":4,"assemblyVerified":false,"localEvidenceOptIn":false,"freshReviewRequired":true,"correctionsRequired":true}'
 COMMON_SINGLE_FOUR_PARTS_FILENAME = "PCBWB-COMMON-SINGLE-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip"
@@ -2553,7 +2556,62 @@ def common_single_four_plots(source, *, parts_review=False):
         return common_single_four_delivery(output, source, parts_review=parts_review)
 
 
-def common_single_four_correction_preview(source):
+def common_single_four_combined_files(body, files, source_sha):
+    """Join only outputs of the same fresh, independently audited build.
+
+    This is an internal packaging boundary, not an uploaded ZIP validator.
+    """
+    with zipfile.ZipFile(io.BytesIO(body)) as archive:
+        entries = archive.infolist()
+        names = [entry.filename for entry in entries]
+        if (len(names) != 18 or len(set(names)) != 18
+                or any(entry.is_dir() or not 0 < entry.file_size <= MAX_RESULT for entry in entries)
+                or sum(entry.file_size for entry in entries) + sum(map(len, files.values())) > MAX_RESULT):
+            raise ValueError("Combined review size or inventory mismatch")
+        fabrication = json.loads(archive.read("review-manifest.json"))
+        preview = json.loads(files["preview-manifest.json"])
+        if (fabrication["format"] != "pcbwb-common-single-mount-four-layer-parts-review"
+                or fabrication["independentDrcExecuted"] is not True
+                or fabrication["drc"]["errors"] != 0 or fabrication["drc"]["unconnected"] != 0
+                or preview["format"] != "pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview"
+                or any(m["orderReady"] is not False for m in (fabrication, preview))
+                or preview["assemblyVerified"] is not False
+                or preview["commonDocumentSha256"] != fabrication["documentSha256"]
+                or preview["boardSha256"] != fabrication["boardSha256"]
+                or preview["catalogSha256"] != fabrication["catalogSha256"]
+                or preview["outlineSha256"] != fabrication["gerber"]["outlineIdentity"]["sha256"]
+                or set(names) != set(fabrication["files"]) | {"review-manifest.json"}
+                or set(files) != set(preview["files"]) | {"preview-manifest.json", "source-request.json"}
+                or set(names) & set(files)):
+            raise ValueError("Combined review binding mismatch")
+        combined = {name: archive.read(name) for name in names}
+        for name, record in fabrication["files"].items():
+            data = combined[name]
+            if len(data) != record["bytes"] or hashlib.sha256(data).hexdigest() != record["sha256"]:
+                raise ValueError("Combined fabrication digest mismatch")
+        for name, sha in preview["files"].items():
+            if hashlib.sha256(files[name]).hexdigest() != sha:
+                raise ValueError("Combined correction digest mismatch")
+        combined.update(files)
+        manifest = {"format": "pcbwb-common-single-mount-four-layer-combined-review",
+                    "version": 1, "status": "REVIEW_ONLY_DO_NOT_ORDER",
+                    "orderReady": False, "manufacturingQualified": False,
+                    "assemblyVerified": False, "independentDrcExecuted": True,
+                    "inputDocumentSha256": source_sha,
+                    "documentSha256": fabrication["documentSha256"],
+                    "boardSha256": fabrication["boardSha256"],
+                    "catalogSha256": fabrication["catalogSha256"],
+                    "files": {name: {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                              for name, data in combined.items()}}
+        combined["combined-manifest.json"] = json.dumps(manifest, allow_nan=False, indent=2).encode("utf8")
+        return combined
+
+
+def common_single_four_combined_review(source):
+    return common_single_four_correction_preview(source, combined=True)
+
+
+def common_single_four_correction_preview(source, *, combined=False):
     """Generate a fresh audited template or corrected review-only tables.
     
     The request contains the current design and either null or a completed
@@ -2577,6 +2635,8 @@ def common_single_four_correction_preview(source):
                               allow_nan=False, separators=(",", ":")).encode("utf8")
         mixed_review_input(snapshot, four_layer=True)
         supplied = envelope["corrections"]
+        if combined and supplied is None:
+            raise ValueError("Combined review requires completed corrections")
         canonical = json.dumps(document, ensure_ascii=False, allow_nan=False,
                                sort_keys=True, separators=(",", ":")).encode("utf8")
         source_sha = hashlib.sha256(canonical).hexdigest()
@@ -2597,6 +2657,8 @@ def common_single_four_correction_preview(source):
                 files = {name: read_bounded(preview / name) for name in
                          (BOM_NAME, CPL_NAME, "corrections-review.json", "preview-manifest.json")}
         files["source-request.json"] = source
+        if combined:
+            files = common_single_four_combined_files(body, files, source_sha)
         if sum(map(len, files.values())) > MAX_RESULT:
             raise ValueError("Correction preview exceeds limit")
         output = io.BytesIO()
@@ -3073,7 +3135,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  common_mixed_four_assembly_runner=common_mixed_four_assembly_preview,
                  common_single_four_runner=common_single_four_plots,
                  common_single_four_parts_runner=common_single_four_parts_review,
-                 common_single_four_correction_runner=common_single_four_correction_preview):
+                 common_single_four_correction_runner=common_single_four_correction_preview,
+                 common_single_four_combined_runner=common_single_four_combined_review):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     correction_session = CorrectionSession()
@@ -3115,6 +3178,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         COMMON_ZONE_PLOT_API: (COMMON_ZONE_PLOT_INFO, common_zone_plot_runner, COMMON_ZONE_PLOT_FILENAME),
         COMMON_ZONE_API: (COMMON_ZONE_INFO, common_zone_runner, None),
         COMMON_SINGLE_FOUR_CORRECTION_API: (COMMON_SINGLE_FOUR_CORRECTION_INFO, common_single_four_correction_runner, COMMON_SINGLE_FOUR_CORRECTION_FILENAME),
+        COMMON_SINGLE_FOUR_COMBINED_API: (COMMON_SINGLE_FOUR_COMBINED_INFO, common_single_four_combined_runner, COMMON_SINGLE_FOUR_COMBINED_FILENAME),
         COMMON_SINGLE_FOUR_PARTS_API: (COMMON_SINGLE_FOUR_PARTS_INFO, common_single_four_parts_runner, COMMON_SINGLE_FOUR_PARTS_FILENAME),
         COMMON_SINGLE_FOUR_API: (COMMON_SINGLE_FOUR_INFO, common_single_four_runner, COMMON_SINGLE_FOUR_FILENAME),
         COMMON_API: (COMMON_INFO, common_runner, COMMON_FILENAME),
