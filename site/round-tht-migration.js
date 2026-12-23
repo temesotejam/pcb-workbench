@@ -557,6 +557,12 @@ export function upgradeCommonFourLayerReviewDocument(base,source,{localImporter=
 export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,options={}){
   const {document,catalog}=openCommonMixedSideFourLayerReviewDocument(base,source,{...options,includeCatalog:true});
   const p=document.project;
+  // Removing unused frozen evidence cannot change existing physical geometry.
+  if(edit?.type==="remove-unused-independent-references"){
+    if(!exact(edit,"ids,type"))fail("explicit unused reference IDs required");
+    document.evidence=pruneUnusedRegisteredDrafts(p,document.evidence,edit.ids);
+    return openCommonMixedSideFourLayerReviewDocument(base,document,options);
+  }
   // Reserving unused evidence cannot change existing physical geometry.
   if(edit?.type==="add-independent-references"){
     if(!exact(edit,"references,type"))fail("explicit independent reference batch required");

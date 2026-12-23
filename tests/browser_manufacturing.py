@@ -1143,6 +1143,18 @@ def run():
                     expect(side("reference-choice").locator("option[value='"+code+"']")).to_have_count(0)
                     assert reserved_doc["evidence"] == mixed["evidence"]
                     assert reserved_doc["project"] == empty_doc["project"]
+                    side("reference-unused").select_option(code)
+                    side("reference-remove").click()
+                    expect(side("status")).to_contain_text("未使用資料 "+code+" を解除")
+                    expect(side("reference-remove")).to_be_disabled()
+                    with page.expect_download() as pruned:
+                        side("save").click()
+                    assert json.loads(Path(pruned.value.path()).read_text(encoding="utf8")) == empty_doc
+                    expect(side("reference-choice").locator("option[value='"+code+"']")).to_have_count(1)
+                    side("reference-file").set_input_files({"name":"reference.json","mimeType":"application/json",
+                                                          "buffer":json.dumps(reference).encode("utf8")})
+                    side("reference-import").click()
+                    expect(side("status")).to_contain_text("独立参考形状 1 件")
                     expect(side("live-results").locator("tr")).to_have_count(0)
                     side("live-query").fill(code)
                     side("live-submit").click()

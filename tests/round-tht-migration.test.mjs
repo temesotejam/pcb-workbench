@@ -1118,6 +1118,24 @@ test("explicit frozen mixed four-layer side-aware admission preserves evidence a
       assert.equal(JSON.stringify(bad),raw);
     }
     const edit=(d,e)=>editCommonMixedSideFourLayerReviewDocument(realCatalog,d,e,{includeRouteIdentity:true});
+    const extraCode=code==="C17414"?"C14663":"C17414",extraPart=realCatalog.parts.find(p=>p.lcsc===extraCode);
+    const extra={...clone(smd),lcsc:extraCode,manufacturerPart:extraPart.manufacturerPart,package:extraPart.package};
+    const reserved=edit(source,{type:"add-independent-references",references:[extra]});
+    const remove=(...ids)=>({type:"remove-unused-independent-references",ids});
+    assert.deepEqual(reserved.document.project,source.project);
+    const frozen=JSON.stringify(reserved);
+    for(const bad of [remove(),remove(code),remove(extraCode,code),remove(extraCode,extraCode),remove("C99999999999"),{...remove(extraCode),extra:true}]){
+      assert.throws(()=>edit(reserved.document,bad));
+      assert.equal(JSON.stringify(reserved),frozen);
+    }
+    assert.deepEqual(edit(reserved.document,remove(extraCode)),opened);
+    const artworkEdit=(doc,e)=>editMixedZonedSilkEditorDocument(realCatalog,doc,e,{includeRouteIdentity:true});
+    const zone=artworkEdit(reserved.document,{type:"add-zone",net:"SIGNAL",layer:inner,clearance:.2,bounds:{xMin:-10,xMax:10,yMin:-8,yMax:8}});
+    const silk=artworkEdit(zone.document,{type:"add-silk-line",layer:"top",width:.2,from:{x:-5,y:10},to:{x:5,y:10}});
+    const cleaned=artworkEdit(silk.document,remove(extraCode));
+    assert.deepEqual(cleaned.document.project,silk.document.project);
+    assert.deepEqual(cleaned.document.evidence,evidence);
+    assert.equal(cleaned.report.orderReady,false);
     const resized=edit(source,{type:"board-settings",name:"Resized mixed",width:48,height:36});
     assert.deepEqual(resized.document.project.routes,source.project.routes);
     assert.deepEqual(resized.document.evidence,evidence);
@@ -1259,3 +1277,5 @@ test("offline registered footprint templates require explicit completed geometry
   }
   for(const code of ["C158012","C99999999999"])assert.throws(()=>unusedIndependentReferenceTemplate(realCatalog,project,[],code));
 });
+
+import {editMixedZonedSilkEditorDocument} from "../site/common-silk-review.js";
