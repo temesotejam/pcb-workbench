@@ -736,8 +736,8 @@ for field in ("centroidVerified","revisionSha256","scope","position"):
      const reportName="corrections-review.json",manifestName="preview-manifest.json";
      const alteredReport=JSON.parse(decoder.decode(correctedFiles[reportName]));alteredReport.placements[0].candidateXmm+=0.25;
      const reportBytes=encoder.encode(JSON.stringify(alteredReport));
-     const alteredManifest=JSON.parse(decoder.decode(correctedFiles[manifestName]));alteredManifest.files[reportName]=createHash("sha256").update(reportBytes).digest("hex");
-     await assert.rejects(()=>hostedCommonSingleFourCorrectionSummary(zipSync({...correctedFiles,[reportName]:reportBytes,[manifestName]:encoder.encode(JSON.stringify(alteredManifest))}),correctedRequest));
+     const alteredCorrectionManifest=JSON.parse(decoder.decode(correctedFiles[manifestName]));alteredCorrectionManifest.files[reportName]=createHash("sha256").update(reportBytes).digest("hex");
+     await assert.rejects(()=>hostedCommonSingleFourCorrectionSummary(zipSync({...correctedFiles,[reportName]:reportBytes,[manifestName]:encoder.encode(JSON.stringify(alteredCorrectionManifest))}),correctedRequest));
      await assert.rejects(()=>hostedCommonSingleFourCorrectionSummary(zipSync({...correctedFiles,"unexpected.txt":encoder.encode("unexpected")}),correctedRequest));
      const browserParts=await hostedCommonSingleFourPartsSummary(new Uint8Array(readFileSync(partsZip)),raw);
      assert.equal(browserParts.partsCount,single.document.project.components.length);
