@@ -561,6 +561,48 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
        assert.equal(createHash("sha256").update(partsFiles[name]).digest("hex"),info.sha256);
      }
      assert.throws(()=>reviewCommonDrills(input,{...opts,outputPath:partsZip,partsReview:true}),/existing/);
+     // Real KiCad parts archive must pass only the explicit hosted parts scope.
+     execFileSync("python3",["-c",`import json,sys,zipfile,hashlib
+from pathlib import Path
+from scripts.manufacturing_server import common_single_four_delivery, Rejected
+parts,geometry,source_path=map(Path,sys.argv[1:])
+source=source_path.read_bytes()
+assert common_single_four_delivery(parts,source,parts_review=True)==parts.read_bytes()
+def rejected(path,raw=source,scope=True):
+    try:
+        common_single_four_delivery(path,raw,parts_review=scope)
+    except Rejected:
+        return
+    raise AssertionError("wrong single-mount parts scope or evidence accepted")
+rejected(parts,scope=False)
+rejected(geometry)
+changed=json.loads(source)
+changed["project"]["name"]+=" stale"
+rejected(parts,json.dumps(changed).encode())
+with zipfile.ZipFile(parts) as z:
+    payload={n:z.read(n) for n in z.namelist()}
+for field in ("centroidVerified","revisionSha256","scope","position"):
+    files=dict(payload)
+    manifest=json.loads(files["review-manifest.json"])
+    if field=="centroidVerified":
+        manifest["assemblyReview"][field]=True
+    elif field=="revisionSha256":
+        manifest["assemblyReview"][field]="0"*64
+    elif field=="scope":
+        manifest["assemblyReview"][field]="production"
+    else:
+        name="REVIEW_ONLY-anchor-audit.json"
+        anchor=json.loads(files[name])
+        anchor["placements"][0]["kiCadXmm"]+=1
+        files[name]=json.dumps(anchor).encode()
+        manifest["files"][name]={"bytes":len(files[name]),"sha256":hashlib.sha256(files[name]).hexdigest()}
+    files["review-manifest.json"]=json.dumps(manifest).encode()
+    path=parts.with_name(parts.stem+"-host-bad-"+field+".zip")
+    with zipfile.ZipFile(path,"w") as z:
+        for name,data in files.items():
+            z.writestr(name,data)
+    rejected(path)
+`,partsZip,zip,input],{timeout:60000});
      await assert.rejects(()=>hostedCommonSingleFourPlotSummary(new Uint8Array(readFileSync(partsZip)),new TextEncoder().encode(JSON.stringify(single.document))));
      assert.equal(readFileSync(input,"utf8"),JSON.stringify(single.document));
      // Check the browser against the same real KiCad archive and raw request.
