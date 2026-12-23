@@ -1315,6 +1315,7 @@ test("four-layer design-local evidence lifecycle and mixed-face routing remain r
   }
 });
 
+import {prepareCommonSingleMountReviewBoard} from "../site/round-tht-migration.js";
 test("single-mount four-layer routing is editable but not admitted for manufacturing",()=>{
   const options={allowIncompleteMixedDraft:true,includeRouteIdentity:true,allowZones:true};
   const edit=(doc,change)=>editMixedZonedSilkEditorDocument(realCatalog,doc,change,options);
@@ -1337,11 +1338,28 @@ test("single-mount four-layer routing is editable but not admitted for manufactu
     state=edit(state.document,{type:"connect-pins",from:a,to:b});
     assert.equal(state.report.preview.ratlines.length,1);
     const connected=JSON.stringify(state.document);
+    assert.throws(()=>prepareCommonSingleMountReviewBoard(realCatalog,blank));
+    assert.throws(()=>prepareCommonSingleMountReviewBoard(realCatalog,state.document));
     const change={type:"add-route",from:a,to:b,layer,width:.25,waypoints};
     const routed=edit(state.document,change);
     assert.deepEqual(routed.report.clearanceSegments.map(s=>s.layer),expectedLayers);
     assert.equal(routed.report.preview.ratlines.length,0);
     assert.equal(routed.report.board,null);
+    assert.equal(routed.report.singleMountReviewBoard,undefined);
+    const saved=JSON.stringify(routed.document);
+    const review=prepareCommonSingleMountReviewBoard(realCatalog,routed.document).report;
+    assert.equal(review.board,null);
+    assert.equal(review.orderReady,false);
+    assert.equal(review.independentDrcExecuted,false);
+    assert.equal(review.drillParityVerified,false);
+    assert.match(review.singleMountReviewBoard,/\(kicad_pcb /);
+    assert.match(review.singleMountReviewBoard,/"In1.Cu" signal/);
+    assert.match(review.singleMountReviewBoard,/"In2.Cu" signal/);
+    assert.equal((review.singleMountReviewBoard.match(/\(segment /g)??[]).length,review.preview.segments.length);
+    assert.equal((review.singleMountReviewBoard.match(/\(via /g)??[]).length,(review.expectedVias??[]).length);
+    assert.equal((review.singleMountReviewBoard.match(/ thru_hole /g)??[]).length,review.expectedDrills.length);
+    if(sideB==="bottom")assert.match(review.singleMountReviewBoard,/"B.Cu" "B.Paste" "B.Mask"/);
+    assert.equal(JSON.stringify(routed.document),saved);
     assert.equal(routed.report.orderReady,false);
     assert.throws(()=>openCommonMixedSideFourLayerReviewDocument(realCatalog,routed.document));
     assert.deepEqual(openMixedZonedSilkEditorDocument(realCatalog,clone(routed.document),options).document,routed.document);
@@ -1355,6 +1373,7 @@ test("single-mount four-layer routing is editable but not admitted for manufactu
     assert.equal(removed.report.preview.ratlines.length,1);
     const mixed=edit(routed.document,{type:"add-component",lcsc:part.assembly==="smd"?"C158012":smdCode,x:0,y:8,rotation:0,side:"top"});
     assert.deepEqual(mixed.document.project.routes,routed.document.project.routes);
+    assert.throws(()=>prepareCommonSingleMountReviewBoard(realCatalog,mixed.document));
     assert.ok(openCommonMixedSideFourLayerReviewDocument(realCatalog,mixed.document).report.board);
     assert.equal(mixed.report.orderReady,false);
   }

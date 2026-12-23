@@ -10,7 +10,10 @@ import {hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummar
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
-import {createBlankMixedReviewDocument,openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument} from "../site/round-tht-migration.js";
+import {createBlankMixedReviewDocument,openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument,prepareCommonSingleMountReviewBoard} from "../site/round-tht-migration.js";
+import {referenceReviewRules} from "../site/reference-review-board.js";
+import {checkMixedReviewDrc} from "../scripts/mixed-review-export.mjs";
+import {reviewCommonDrills} from "../scripts/common-drill-review.mjs";
 import {prepareCommonMixedReview} from "../scripts/detached-mixed-four-layer-review.mjs";
 import {openMixedZonedSilkEditorDocument,editMixedZonedSilkEditorDocument} from "../site/common-silk-review.js";
 import {commonFourLayerZoneInput,commonZoneSilkInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
@@ -461,6 +464,70 @@ try{
    assert.throws(()=>editMixedZonedSilkEditorDocument(base,reserved.document,{type:"add-independent-references",references:[reference]},draftOptions));
    assert.throws(()=>editMixedZonedSilkEditorDocument(base,noEvidence,{type:"add-independent-references",references:[reference,{...reference,lcsc:"C999999999999"}]},draftOptions));
    assert.equal(JSON.stringify(noEvidence),noEvidenceSnapshot);
+   // Independent DRC and serialized net assignment parity for single-mount
+   // candidates, using no dummy components and the exact frozen source.
+   for(const mount of ["smd","tht","smd-no-via"]){
+     const isSmd=mount!=="tht",withVia=mount==="smd",singleCode=isSmd?code:"C158012";
+     let single=reserved;
+     for(const [index,d] of [-7,7].entries()){
+       single=editMixedZonedSilkEditorDocument(base,single.document,{type:"add-component",lcsc:singleCode,
+         x:isSmd?d:0,y:isSmd?0:d,rotation:0,side:withVia&&index===1?"bottom":"top"},draftOptions);
+     }
+     const [a,b]=single.document.project.components.map(c=>pin(c.ref,"1"));
+     single=editMixedZonedSilkEditorDocument(base,single.document,{type:"connect-pins",from:a,to:b},draftOptions);
+     assert.throws(()=>prepareCommonSingleMountReviewBoard(base,single.document));
+     single=editMixedZonedSilkEditorDocument(base,single.document,{type:"add-route",from:a,to:b,width:.25,
+       layer:isSmd?"top":inner,waypoints:withVia?[{x:0,y:-1.27,via:{diameter:.7,drill:.3,toLayer:"bottom"}}]:[]},draftOptions);
+     const report=prepareCommonSingleMountReviewBoard(base,single.document).report;
+     const prefix=join(root,label+"-single-"+mount),pcb=prefix+".kicad_pcb";
+     writeFileSync(pcb,report.singleMountReviewBoard);
+     writeFileSync(prefix+".kicad_dru",referenceReviewRules);
+     execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o",prefix+".json",pcb],
+       {timeout:60000,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
+     assert.equal(checkMixedReviewDrc(read(prefix+".json")).errors,0);
+     const preview={...report.preview,vias:report.preview.vias??[]};
+     const audit=JSON.parse(execFileSync("python3",["-c",`import json,sys
+from pathlib import Path
+from scripts.detached_net_audit import audit_detached_net_assignments
+r=json.load(sys.stdin)
+print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r["model"],r["preview"],r["segmentNets"],allow_mixed=True)))
+`,pcb],{encoding:"utf8",input:JSON.stringify({model:single.document.project,preview,segmentNets:report.clearanceSegments.map(s=>s.net)})}));
+     assert.equal(audit.serializedNetAssignmentsVerified,true);
+     assert.equal(audit.pads,preview.pads.length);
+     assert.equal(audit.tracks,preview.segments.length);
+     assert.equal(audit.vias,preview.vias.length);
+     assert.equal(report.orderReady,false);
+     assert.throws(()=>prepareCommonMixedReview(base,single.document));
+     console.log("Independent single-mount candidate DRC/net audit: "+label+" "+mount);
+     const input=prefix+"-design.json",zip=prefix+"-plots.zip";
+     writeFileSync(input,JSON.stringify(single.document));
+     const opts={singleMountFourLayer:true,includeGerbers:true,includeDrc:true,outputPath:zip};
+     assert.throws(()=>reviewCommonDrills(input,{...opts,includeDrc:false}));
+     assert.throws(()=>reviewCommonDrills(input,{...opts,localEvidence:true}));
+     assert.throws(()=>reviewCommonDrills(input,{...opts,partsReview:true}));
+     assert.throws(()=>reviewCommonDrills(input,{includeGerbers:true,includeDrc:true}));
+     const result=reviewCommonDrills(input,opts);
+     assert.equal(result.format,"pcbwb-common-single-mount-four-layer-fabrication-review");
+     assert.equal(result.orderReady,false);
+     assert.equal(result.manufacturingQualified,false);
+     assert.equal(result.drill.holeClass,isSmd?(withVia?"via-only":"drill-free"):"component-only");
+     assert.equal(result.gerber.mountClass,isSmd?"smd-only":"tht-only");
+     assert.equal(result.gerber.frontPasteGeometry.padFlashes,isSmd?(withVia?2:4):0);
+     assert.equal(result.gerber.backPasteGeometry.padFlashes,withVia?2:0);
+     assert.equal(Object.keys(result.gerber.layers).length,4);
+     assert.ok(Object.values(result.gerber.layers).every(layer=>layer.regions===0));
+     assert.deepEqual(result.netAudit,audit);
+     const files=unzipSync(readFileSync(zip));
+     assert.deepEqual(JSON.parse(Buffer.from(files["review-manifest.json"])).netAudit,audit);
+     assert.equal(Object.keys(files).length,15);
+     assert.equal(Buffer.from(files["design.json"]).toString("utf8"),JSON.stringify(single.document));
+     for(const [name,info] of Object.entries(result.files)){
+       assert.equal(files[name].length,info.bytes);
+       assert.equal(createHash("sha256").update(files[name]).digest("hex"),info.sha256);
+     }
+     assert.throws(()=>reviewCommonDrills(input,opts));
+     console.log("Independent single-mount plot and ZIP audit: "+label+" "+mount);
+   }
    const additions=[{type:"add-component",lcsc:"C158012",x:-7,y:0,rotation:0,side:"top"},
      {type:"add-component",lcsc:code,x:7,y:0,rotation,side:"bottom"}];
    if(rotation===180)additions.reverse();
