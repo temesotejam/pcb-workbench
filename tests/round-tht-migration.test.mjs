@@ -1279,3 +1279,38 @@ test("offline registered footprint templates require explicit completed geometry
 });
 
 import {editMixedZonedSilkEditorDocument} from "../site/common-silk-review.js";
+
+
+test("four-layer design-local evidence lifecycle and mixed-face routing remain review only",()=>{
+  const remove={type:"remove-unused-local-independent-part",lcsc:localCandidate.lcsc};
+  const options={...localOptions,allowIncompleteMixedDraft:true,allowZones:true,includeRouteIdentity:true};
+  for(const side of ["top","bottom"]){
+    const blank=createBlankMixedReviewDocument(localBase,"Local four-layer",40,30).document;
+    blank.project.schemaVersion=4;blank.project.board.copperLayerCount=4;
+    const before=JSON.stringify([blank,localBase,localAdd]);
+    const edit=(d,e)=>editCommonMixedSideFourLayerReviewDocument(localBase,d,e,options);
+    assert.throws(()=>editCommonMixedSideFourLayerReviewDocument(localBase,blank,localAdd,{allowIncompleteMixedDraft:true}));
+    const reserved=edit(blank,localAdd);
+    assert.deepEqual(reserved.document.project,blank.project);
+    assert.equal(reserved.document.evidence.length,1);
+    assert.throws(()=>edit(reserved.document,localAdd));
+    assert.deepEqual(edit(reserved.document,remove).document,blank);
+    assert.throws(()=>edit(blank,{...localAdd,reference:{...localReference,manufacturerPart:"WRONG"}}));
+    assert.throws(()=>edit(blank,{...localAdd,candidate:{...localCandidate,geometryReviewed:true}}));
+    assert.throws(()=>edit(blank,{...localAdd,reference:{...localReference,pads:localReference.pads.map(p=>({...p,rotation:45}))}}));
+    assert.throws(()=>openCommonMixedSideFourLayerReviewDocument(localBase,reserved.document,{allowIncompleteMixedDraft:true}));
+    let state=edit(reserved.document,{type:"add-component",lcsc:localCandidate.lcsc,x:-7,y:0,rotation:0,side});
+    state=edit(state.document,{type:"add-component",lcsc:"C158012",x:7,y:0,rotation:0,side:"top"});
+    const a=pin("U1","5"),b=pin("J1","1");
+    state=edit(state.document,{type:"connect-pins",from:a,to:b,waypoints:[]});
+    state=edit(state.document,{type:"add-route",from:a,to:b,layer:side,width:.25,waypoints:[]});
+    assert.equal(state.document.project.routes.length,1);
+    assert.equal(state.report.orderReady,false);
+    assert.equal(state.report.preview.pads.length,10);
+    assert.deepEqual(openCommonMixedSideFourLayerReviewDocument(localBase,clone(state.document),options),state);
+    assert.throws(()=>edit(state.document,remove));
+    const tampered=clone(state.document);tampered.evidence[0].preview.previewPads[0].x+=.1;
+    assert.throws(()=>openCommonMixedSideFourLayerReviewDocument(localBase,tampered,options));
+    assert.equal(JSON.stringify([blank,localBase,localAdd]),before);
+  }
+});
