@@ -154,10 +154,11 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
       run("kicad-cli",["pcb","export","gerbers","--layers",singleMountFourLayer?"F.Cu,In1.Cu,In2.Cu,B.Cu,Edge.Cuts,F.Paste,B.Paste,F.Mask,B.Mask":"F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask",
         "-o",plot+"/","reference.kicad_pcb"]);
       gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot],{cwd:root,
-        input:JSON.stringify({board:document.project.board,preview:report.preview,
+        input:JSON.stringify({board:{width:document.project.board.width,height:document.project.board.height},preview:report.preview,
           verifyPaste:true,verifyMask:true,commonMountReview:true,...(singleMountFourLayer?{fourLayer:true,verifyBackPaste:true}:{})})}));
       checkCommonGerberAudit(gerber,report.preview,layerOptions);
     }
+    if(sha(readFileSync(join(dir,"reference.kicad_pcb")))!==sha(board))throw Error("Reviewed board bytes changed");
     const result={format:singleMountFourLayer?"pcbwb-common-single-mount-four-layer-drill-review":"pcbwb-common-drill-review",version:1,documentSha256:sha(JSON.stringify(document)),
       boardSha256:sha(board),...(localEvidence?{localEvidenceReview:{partIds:localPartIds,sourceAuthenticityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false}}:{}),drill:{...drill,sha256:sha(readFileSync(join(plot,drill.file)))},
       ...(includeGerbers?{gerber}:{}),...(includeDrc?{drc}:{}),independentDrcExecuted:includeDrc,manufacturingQualified:false,orderReady:false};
