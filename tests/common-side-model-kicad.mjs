@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -607,6 +607,22 @@ for field in ("centroidVerified","revisionSha256","scope","position"):
      assert.equal(readFileSync(input,"utf8"),JSON.stringify(single.document));
      // Check the browser against the same real KiCad archive and raw request.
      const raw=new TextEncoder().encode(JSON.stringify(single.document));
+     const browserParts=await hostedCommonSingleFourPartsSummary(new Uint8Array(readFileSync(partsZip)),raw);
+     assert.equal(browserParts.partsCount,single.document.project.components.length);
+     assert.equal(browserParts.orderReady,false);
+     await assert.rejects(()=>hostedCommonSingleFourPartsSummary(new Uint8Array(readFileSync(zip)),raw));
+     for(const mutate of [m=>m.assemblyReview.centroidVerified=true,m=>m.assemblyReview.revisionSha256="0".repeat(64),m=>m.assemblyReview.scope="production"]){
+       const bad=JSON.parse(decode("review-manifest.json"));mutate(bad);
+       await assert.rejects(()=>hostedCommonSingleFourPartsSummary(zipSync({...partsFiles,"review-manifest.json":new TextEncoder().encode(JSON.stringify(bad))}),raw));
+     }
+     const staleParts=JSON.parse(JSON.stringify(single.document));staleParts.project.name+=" stale";
+     await assert.rejects(()=>hostedCommonSingleFourPartsSummary(new Uint8Array(readFileSync(partsZip)),new TextEncoder().encode(JSON.stringify(staleParts))));
+     const alteredAnchor=JSON.parse(decode("REVIEW_ONLY-anchor-audit.json"));
+     alteredAnchor.placements[0].kiCadXmm+=1;
+     const anchorBytes=new TextEncoder().encode(JSON.stringify(alteredAnchor));
+     const alteredManifest=JSON.parse(decode("review-manifest.json"));
+     alteredManifest.files["REVIEW_ONLY-anchor-audit.json"]={bytes:anchorBytes.length,sha256:createHash("sha256").update(anchorBytes).digest("hex")};
+     await assert.rejects(()=>hostedCommonSingleFourPartsSummary(zipSync({...partsFiles,"REVIEW_ONLY-anchor-audit.json":anchorBytes,"review-manifest.json":new TextEncoder().encode(JSON.stringify(alteredManifest))}),raw));
      const browser=await hostedCommonSingleFourPlotSummary(new Uint8Array(readFileSync(zip)),raw);
      assert.equal(browser.layers,9);
      assert.equal(browser.platedComponentHoles,result.drill.platedComponentHoles);
