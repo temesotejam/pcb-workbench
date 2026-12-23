@@ -112,6 +112,67 @@ def review(design, evidence=None, *, preview_directory=None):
     return _calculate_fresh_parts(body, evidence, preview_directory=preview_directory)
 
 
+def hosted_review(source, max_result):
+    """Package only freshly audited parts, never a caller-supplied archive."""
+    from .hosted_mixed_four_assembly import parse_request
+    from .common_side_jlcpcb_preview import BOM_NAME, CPL_NAME
+    import tempfile
+
+    envelope = parse_request(source)
+    document = json.dumps(envelope["document"], ensure_ascii=False,
+                          allow_nan=False).encode("utf8")
+    body = common_single_four_parts_review(document)
+    files = {"source-request.json": source}
+    corrections = envelope["corrections"]
+    if corrections is None:
+        template = _calculate_fresh_parts(body)
+        files["corrections-template.json"] = json.dumps(
+            template, ensure_ascii=False, allow_nan=False).encode("utf8")
+    else:
+        with tempfile.TemporaryDirectory(prefix="pcbwb-single-four-assembly-") as directory:
+            preview = pathlib.Path(directory) / "preview"
+            report = _calculate_fresh_parts(body, corrections, preview_directory=preview)
+            names = (BOM_NAME, CPL_NAME, "corrections-review.json", "preview-manifest.json")
+            for name in names:
+                files["assembly-preview/" + name] = read_bounded(preview / name)
+        manifest = json.loads(files["assembly-preview/preview-manifest.json"])
+        if (manifest != report["jlcpcbCsvPreview"]
+                or manifest["format"] != "pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview"
+                or set(manifest["files"]) != set(names) - {"preview-manifest.json"}
+                or any(digest(files["assembly-preview/" + name]) != sha
+                       for name, sha in manifest["files"].items())
+                or any(manifest.get(flag) is not False for flag in (
+                    "orderReady", "assemblyVerified", "centroidVerified", "rotationVerified",
+                    "sourceAuthenticated", "partIdentityVerified", "stockVerified",
+                    "factoryOriginVerified"))):
+            raise ValueError("Invalid single-mount assembly preview output")
+        # Include the exact reviewed Gerber/drill/board bytes, not a second run.
+        with zipfile.ZipFile(io.BytesIO(body)) as base:
+            entries = base.infolist()
+            if (len(entries) != 18 or len({e.filename for e in entries}) != 18
+                    or sum(e.file_size for e in entries) + sum(map(len, files.values())) > max_result
+                    or set(files) & set(base.namelist())):
+                raise ValueError("Invalid single-mount base review archive")
+            for entry in entries:
+                files[entry.filename] = base.read(entry)
+        original = json.loads(files["review-manifest.json"])
+        outline = report["gerberOutlineFrame"]["file"]
+        if (manifest["commonDocumentSha256"] != digest(files["design.json"])
+                or manifest["catalogSha256"] != original["catalogSha256"]
+                or manifest["boardSha256"] != digest(files["reference.kicad_pcb"])
+                or manifest["outlineSha256"] != digest(files["plots/" + outline])):
+            raise ValueError("Single-mount assembly and fabrication snapshot mismatch")
+    if sum(map(len, files.values())) > max_result:
+        raise ValueError("Single-mount assembly review exceeds limit")
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in sorted(files.items()):
+            archive.writestr(name, data)
+    if output.tell() > max_result:
+        raise ValueError("Single-mount assembly ZIP exceeds limit")
+    return output.getvalue()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('design', type=pathlib.Path)
