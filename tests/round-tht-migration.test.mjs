@@ -1314,3 +1314,47 @@ test("four-layer design-local evidence lifecycle and mixed-face routing remain r
     assert.equal(JSON.stringify([blank,localBase,localAdd]),before);
   }
 });
+
+test("single-mount four-layer routing is editable but not admitted for manufacturing",()=>{
+  const options={allowIncompleteMixedDraft:true,includeRouteIdentity:true,allowZones:true};
+  const edit=(doc,change)=>editMixedZonedSilkEditorDocument(realCatalog,doc,change,options);
+  for(const [code,sideA,sideB,layer,waypoints,expectedLayers] of [
+    ["C17414","bottom","bottom","bottom",[],["bottom"]],
+    ["C14663","top","bottom","top",[{x:0,y:0,via:{diameter:.7,drill:.3,toLayer:"bottom"}}],["top","bottom"]],
+    ["C158012","top","top","inner2",[],["inner2"]]
+  ]){
+    const part=realCatalog.parts.find(p=>p.lcsc===code),smdCode=code==="C158012"?"C17414":code;
+    const smdPart=realCatalog.parts.find(p=>p.lcsc===smdCode);
+    const reference={...clone(smd),lcsc:smdCode,manufacturerPart:smdPart.manufacturerPart,package:smdPart.package};
+    const blank=createBlankMixedReviewDocument(realCatalog,"Single mount draft",40,30).document;
+    blank.project.schemaVersion=4;blank.project.board.copperLayerCount=4;
+    const snapshot=JSON.stringify(blank);
+    let state=edit(blank,{type:"add-independent-references",references:[reference]});
+    for(const [x,side] of [[-7,sideA],[7,sideB]])
+      state=edit(state.document,{type:"add-component",lcsc:code,x,y:0,rotation:0,side});
+    const [a,b]=state.document.project.components.map(c=>pin(c.ref,"1"));
+    state=edit(state.document,{type:"connect-pins",from:a,to:b});
+    assert.equal(state.report.preview.ratlines.length,1);
+    const connected=JSON.stringify(state.document);
+    const change={type:"add-route",from:a,to:b,layer,width:.25,waypoints};
+    const routed=edit(state.document,change);
+    assert.deepEqual(routed.report.clearanceSegments.map(s=>s.layer),expectedLayers);
+    assert.equal(routed.report.preview.ratlines.length,0);
+    assert.equal(routed.report.board,null);
+    assert.equal(routed.report.orderReady,false);
+    assert.throws(()=>openCommonMixedSideFourLayerReviewDocument(realCatalog,routed.document));
+    assert.deepEqual(openMixedZonedSilkEditorDocument(realCatalog,clone(routed.document),options).document,routed.document);
+    assert.throws(()=>edit(state.document,{...change,layer:part.assembly==="smd"?"inner1":"bad"}));
+    if(sideA!==sideB)assert.throws(()=>edit(state.document,{...change,waypoints:[]}));
+    assert.equal(JSON.stringify(state.document),connected);
+    assert.equal(JSON.stringify(blank),snapshot);
+    const resized=edit(routed.document,{type:"update-route",id:"T1",layer,width:.3,waypoints});
+    assert.equal(resized.report.clearanceSegments[0].width,.3);
+    const removed=edit(resized.document,{type:"remove-route",id:"T1"});
+    assert.equal(removed.report.preview.ratlines.length,1);
+    const mixed=edit(routed.document,{type:"add-component",lcsc:part.assembly==="smd"?"C158012":smdCode,x:0,y:8,rotation:0,side:"top"});
+    assert.deepEqual(mixed.document.project.routes,routed.document.project.routes);
+    assert.ok(openCommonMixedSideFourLayerReviewDocument(realCatalog,mixed.document).report.board);
+    assert.equal(mixed.report.orderReady,false);
+  }
+});
