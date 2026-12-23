@@ -1128,7 +1128,7 @@ export async function hostedCommonSingleFourCombinedSummary(bytes,source){
      p.catalogSha256!==m.catalogSha256||p.boardSha256!==digest("reference.kicad_pcb")||
      p.bomSha256!==digest("REVIEW_ONLY-parts.csv")||p.placementSha256!==digest("REVIEW_ONLY-placement.csv")||
      stable(p.anchorAudit)!==stable(anchor)||a.commonDocumentSha256!==m.documentSha256||
-     p.gerberOutlineFrame.sha256!==outline.sha256||a.outlineSha256!==outline.sha256||
+     p.gerberOutlineFrame.file!==outline.file||p.gerberOutlineFrame.sha256!==outline.sha256||a.outlineSha256!==outline.sha256||
      stable(p.gerberOutlineFrame.outlineGeometry)!==stable(m.gerber.outlineGeometry))reject();
   const original=new Map(parseReviewParts(dec.decode(files["REVIEW_ONLY-parts.csv"])).map(v=>[v[2],v]));
   const final=parseReviewParts(dec.decode(subset["REVIEW_ONLY-JLCPCB-BOM.csv"]),["Comment","Designator","Footprint","LCSC Part #"]);
