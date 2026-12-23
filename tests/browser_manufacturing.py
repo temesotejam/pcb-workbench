@@ -1051,6 +1051,45 @@ def run():
                         project:{...p,schemaVersion:4,board:{...p.board,copperLayerCount:4}}};
                     }""",[code,ref,inner,rotation])
                     side("mixed-load").check()
+                    # Exercise the same host endpoint and ZIP parser in Chromium
+                    # with single-mount variants of each generic mixed fixture.
+                    for mount in ("smd", "tht", "smd-no-via"):
+                        single = page.evaluate("""async ([mixed,code,inner,mount])=>{
+                          const {createBlankMixedReviewDocument}=await import('./round-tht-migration.js');
+                          const {openMixedZonedSilkEditorDocument,editMixedZonedSilkEditorDocument}=await import('./common-silk-review.js');
+                          const base=await (await fetch('catalog.json')).json();
+                          const options={allowIncompleteMixedDraft:true,includeRouteIdentity:true};
+                          const empty={...mixed,project:{...mixed.project,components:[],nets:[],routes:[]}};
+                          let d=openMixedZonedSilkEditorDocument(base,empty,options);
+                          const smd=mount!=='tht',via=mount==='smd';
+                          for(const [i,v] of [-7,7].entries()){
+                            d=editMixedZonedSilkEditorDocument(base,d.document,{type:'add-component',lcsc:smd?code:'C158012',
+                              x:smd?v:0,y:smd?0:v,rotation:0,side:via&&i===1?'bottom':'top'},options);
+                          }
+                          const [a,b]=d.document.project.components.map(c=>({ref:c.ref,pin:'1'}));
+                          d=editMixedZonedSilkEditorDocument(base,d.document,{type:'connect-pins',from:a,to:b},options);
+                          d=editMixedZonedSilkEditorDocument(base,d.document,{type:'add-route',from:a,to:b,width:.25,
+                            layer:smd?'top':inner,waypoints:via?[{x:0,y:-1.27,via:{diameter:.7,drill:.3,toLayer:'bottom'}}]:[]},options);
+                          return d.document;
+                        }""",[mixed,code,inner,mount])
+                        side("load").set_input_files({"name":"single.json","mimeType":"application/json",
+                                                      "buffer":json.dumps(single).encode("utf8")})
+                        expect(side("status")).to_contain_text("単一実装4層（参考ZIP取得可能）")
+                        expect(side("auto-review")).to_be_enabled()
+                        expect(side("parts-plots")).to_be_disabled()
+                        expect(side("assembly-template")).to_be_disabled()
+                        expect(side("zone-net")).to_be_disabled()
+                        with page.expect_download(timeout=180000) as single_dl:
+                            side("auto-review").click()
+                        assert single_dl.value.suggested_filename == "PCBWB-COMMON-SINGLE-FOUR-LAYER-DO-NOT-ORDER.zip"
+                        with zipfile.ZipFile(single_dl.value.path()) as z:
+                            assert len(z.namelist()) == 15
+                            m=json.loads(z.read("review-manifest.json"))
+                            assert m["orderReady"] is False and m["manufacturingQualified"] is False
+                            assert m["drill"]["holeClass"] == {"smd":"via-only","tht":"component-only","smd-no-via":"drill-free"}[mount]
+                            assert json.loads(z.read("design.json")) == single
+                        assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
+                        print("Live Chromium single-mount four-layer ZIP verified:",ref,mount,flush=True)
                     side("load").set_input_files({"name":"mixed.json","mimeType":"application/json",
                                                   "buffer":json.dumps(mixed).encode("utf8")})
                     # Start a truly blank working copy, carrying only validated
