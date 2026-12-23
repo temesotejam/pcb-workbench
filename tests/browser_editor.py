@@ -6068,6 +6068,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     expect(cs("status")).to_contain_text("単一実装")
                     expect(cs("add")).to_be_enabled()
                     expect(cs("sketch")).to_be_enabled()
+                    cs("view").select_option("all")
                     cs("from").select_option(json.dumps(endpoints[0],separators=(",",":")))
                     cs("to").select_option(json.dumps(endpoints[1],separators=(",",":")))
                     cs("start-layer").select_option(inner if plated else "bottom")
@@ -6083,6 +6084,23 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     cs("load").set_input_files(single_output.value.path())
                     expect(cs("preview").locator("[data-side-segment]")).to_have_count(1)
                     expect(cs("plots")).to_be_disabled()
+                    if not plated:
+                        # Exact SMD-only inner-layer escape without a dummy THT.
+                        cs("route").select_option("T1")
+                        escape = [{"x":-2,"y":0,"via":{"diameter":.7,"drill":.3,"toLayer":inner}},
+                                  {"x":2,"y":0,"via":{"diameter":.7,"drill":.3,"toLayer":"bottom"}}]
+                        cs("waypoints").fill(json.dumps(escape))
+                        cs("update").click()
+                        expect(cs("preview").locator('[data-side-segment][data-layer="'+inner+'"]')).to_have_count(1)
+                        expect(cs("preview").locator('[data-side-segment][data-layer="bottom"]')).to_have_count(2)
+                        expect(cs("preview").locator("[data-side-via]")).to_have_count(2)
+                        expect(cs("plots")).to_be_disabled()
+                        expect(cs("board")).to_be_disabled()
+                        with common_side_page.expect_download() as escape_output:
+                            cs("save").click()
+                        escaped = json.loads(Path(escape_output.value.path()).read_text())
+                        assert escaped["project"]["routes"][0]["waypoints"] == escape
+                        assert escaped["project"]["components"] == routed["project"]["components"]
                 cs("load").set_input_files({"name":"mixed.json","mimeType":"application/json","buffer":json.dumps(mixed).encode()})
                 expect(cs("status")).to_contain_text("混在編集")
                 expect(cs("preview").locator('[data-side-pad][data-layer="all"]')).to_have_count(2)
