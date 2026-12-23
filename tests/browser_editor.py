@@ -1953,6 +1953,8 @@ def run():
                 assert side_doc["project"]["components"][0]["lcsc"] == "C5423"
                 assert len(side_doc["project"]["routes"]) == 1
                 assert any(e["candidate"]["lcsc"] == "C5423" for e in side_doc["evidence"])
+                cs_local("new").click()
+                expect(cs_local("preview").locator("[data-side-pad]")).to_have_count(0)
                 cs_local("load").set_input_files(side_local_download.value.path())
                 expect(cs_local("preview").locator("[data-side-pad]")).to_have_count(10)
                 expect(cs_local("preview").locator("[data-side-segment]").first).to_be_attached()
