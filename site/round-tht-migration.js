@@ -557,6 +557,26 @@ export function upgradeCommonFourLayerReviewDocument(base,source,{localImporter=
 export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,options={}){
   const {document,catalog}=openCommonMixedSideFourLayerReviewDocument(base,source,{...options,includeCatalog:true});
   const p=document.project;
+  // Local evidence is a design-only opt-in. Reuse the same identity and
+  // independent geometry admission as the persistent two-layer editor.
+  if(edit?.type==="add-local-independent-part"||edit?.type==="remove-unused-local-independent-part"){
+    const importer=options.localImporter;
+    if(typeof importer!=="function")fail("explicit local part admission required");
+    if(edit.type==="add-local-independent-part"){
+      if(!exact(edit,"candidate,reference,request,type")||document.evidence.length>=16)
+        fail("explicit local part admission required");
+      const item=createLocalIndependentDraftEvidence(catalog,edit.request,edit.candidate,edit.reference,importer);
+      if(!item.preview?.previewPads?.length||item.preview.previewPads.some(p=>p.shape!=="rect"||p.rotation%90!==0||p.drill!==undefined))
+        fail("mixed side editor requires rectangular orthogonal SMD reference pads");
+      document.evidence.push(item);
+    }else{
+      if(!exact(edit,"lcsc,type")||p.components.some(c=>c.lcsc===edit.lcsc)||
+         !document.evidence.some(e=>localIndependentEvidence(e)&&e.candidate.lcsc===edit.lcsc))
+        fail("only unused local independent parts may be removed");
+      document.evidence=document.evidence.filter(e=>e.candidate.lcsc!==edit.lcsc);
+    }
+    return openCommonMixedSideFourLayerReviewDocument(base,document,options);
+  }
   // Removing unused frozen evidence cannot change existing physical geometry.
   if(edit?.type==="remove-unused-independent-references"){
     if(!exact(edit,"ids,type"))fail("explicit unused reference IDs required");
