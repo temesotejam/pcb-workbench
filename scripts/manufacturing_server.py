@@ -28,6 +28,7 @@ if not __package__:
     __package__ = "scripts"
 from .hosted_common_correction import CorrectionSession
 API = "/api/manufacture"
+CAPABILITIES_API = "/api/manufacturing-capabilities"
 MIXED_API = "/api/mixed-review-fabrication"
 COMMON_API = "/api/common-review-fabrication"
 COMMON_SINGLE_FOUR_API = "/api/common-single-mount-four-layer-plots"
@@ -3094,6 +3095,67 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
     expected = None if password is None else hashlib.sha256(
         base64.b64encode(("pcbwb:" + password).encode("ascii"))).digest()
 
+    # One allowlist for capability discovery, execution and attachment names.
+    # A None filename means JSON; each runner still owns its admission/audit.
+    endpoints = {
+        API: (b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}', runner, "PCBWB-DRAFT-DO-NOT-ORDER.zip"),
+        COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API: (COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_INFO, common_mixed_four_zoned_silk_preview_runner, None),
+        COMMON_MIXED_FOUR_ZONE_API: (COMMON_MIXED_FOUR_ZONE_INFO, common_mixed_four_zone_runner, None),
+        COMMON_FOUR_ZONE_API: (COMMON_FOUR_ZONE_INFO, common_four_zone_runner, None),
+        COMMON_ARTWORK_EDIT_API: (COMMON_ARTWORK_EDIT_INFO, common_artwork_edit_runner, None),
+        COMMON_ARTWORK_PARTS_API: (COMMON_ARTWORK_PARTS_INFO, common_artwork_parts_runner, COMMON_ARTWORK_PARTS_FILENAME),
+        COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API: (COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_INFO, lambda raw: submit_common_correction(raw, mixed_sides=True), COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_FILENAME),
+        COMMON_ARTWORK_CORRECTION_API: (COMMON_ARTWORK_CORRECTION_INFO, submit_common_correction, COMMON_ARTWORK_CORRECTION_FILENAME),
+        COMMON_ARTWORK_VARIANT_API: (COMMON_ARTWORK_VARIANT_INFO, submit_common_variant, COMMON_ARTWORK_VARIANT_FILENAME),
+        COMMON_ZONED_SILK_API: (COMMON_ZONED_SILK_INFO, common_zoned_silk_runner, COMMON_ZONED_SILK_FILENAME),
+        COMMON_MIXED_FOUR_ZONE_PLOT_API: (COMMON_MIXED_FOUR_ZONE_PLOT_INFO, common_mixed_four_zone_plot_runner, COMMON_MIXED_FOUR_ZONE_PLOT_FILENAME),
+        COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API: (COMMON_MIXED_FOUR_ZONED_SILK_PARTS_INFO, common_mixed_four_zoned_silk_parts_runner, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_FILENAME),
+        COMMON_MIXED_FOUR_ZONED_SILK_API: (COMMON_MIXED_FOUR_ZONED_SILK_INFO, common_mixed_four_zoned_silk_runner, COMMON_MIXED_FOUR_ZONED_SILK_FILENAME),
+        COMMON_FOUR_ZONE_PLOT_API: (COMMON_FOUR_ZONE_PLOT_INFO, common_four_zone_plot_runner, COMMON_FOUR_ZONE_PLOT_FILENAME),
+        COMMON_ZONE_PLOT_API: (COMMON_ZONE_PLOT_INFO, common_zone_plot_runner, COMMON_ZONE_PLOT_FILENAME),
+        COMMON_ZONE_API: (COMMON_ZONE_INFO, common_zone_runner, None),
+        COMMON_SINGLE_FOUR_CORRECTION_API: (COMMON_SINGLE_FOUR_CORRECTION_INFO, common_single_four_correction_runner, COMMON_SINGLE_FOUR_CORRECTION_FILENAME),
+        COMMON_SINGLE_FOUR_PARTS_API: (COMMON_SINGLE_FOUR_PARTS_INFO, common_single_four_parts_runner, COMMON_SINGLE_FOUR_PARTS_FILENAME),
+        COMMON_SINGLE_FOUR_API: (COMMON_SINGLE_FOUR_INFO, common_single_four_runner, COMMON_SINGLE_FOUR_FILENAME),
+        COMMON_API: (COMMON_INFO, common_runner, COMMON_FILENAME),
+        COMMON_LOCAL_API: (COMMON_LOCAL_INFO, common_local_runner, COMMON_LOCAL_FILENAME),
+        MIXED_API: (MIXED_INFO, mixed_runner, MIXED_FILENAME),
+        COMMON_FOUR_ROUTE_API: (COMMON_FOUR_ROUTE_INFO, common_four_route_runner, None),
+        MIXED_ROUTE_API: (MIXED_ROUTE_INFO, mixed_route_runner, None),
+        MIXED_PARTS_API: (MIXED_PARTS_INFO, mixed_parts_runner, MIXED_PARTS_FILENAME),
+        REFERENCE_API: (b'{"service":"pcbwb-reference-drc-v1","orderReady":false}', reference_runner, None),
+        INDEPENDENT_PROJECT_API: (INDEPENDENT_PROJECT_INFO, independent_project_runner, INDEPENDENT_PROJECT_FILENAME),
+        INDEPENDENT_APERTURE_API: (INDEPENDENT_APERTURE_INFO, independent_aperture_runner, INDEPENDENT_APERTURE_FILENAME),
+        INDEPENDENT_VIA_API: (INDEPENDENT_VIA_INFO, independent_via_runner, INDEPENDENT_VIA_FILENAME),
+        INDEPENDENT_SILK_API: (INDEPENDENT_SILK_INFO, independent_silk_runner, INDEPENDENT_SILK_FILENAME),
+        INDEPENDENT_COPPER_API: (INDEPENDENT_COPPER_INFO, independent_copper_runner, INDEPENDENT_COPPER_FILENAME),
+        INDEPENDENT_COMBINED_API: (INDEPENDENT_COMBINED_INFO, independent_combined_runner, INDEPENDENT_COMBINED_FILENAME),
+        INDEPENDENT_CORRECTION_API: (INDEPENDENT_CORRECTION_INFO, independent_correction_runner, None),
+        INDEPENDENT_ANCHOR_API: (INDEPENDENT_ANCHOR_INFO, independent_anchor_runner, INDEPENDENT_ANCHOR_FILENAME),
+        PLOT_API: (b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}', plot_runner, PLOT_FILENAME),
+        ROUTE_API: (b'{"service":"pcbwb-reference-route-v1","orderReady":false}', route_runner, None),
+        NATIVE_ROUTE_API: (b'{"service":"pcbwb-native-four-layer-route-v1","orderReady":false,"copperLayers":4,"zoneReservation":true}', native_route_runner, None),
+        NATIVE_PLOT_API: (b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true,"zoneAssemblyReview":true}', native_plot_runner, NATIVE_PLOT_FILENAME),
+        DETACHED_ROUTE_API: (DETACHED_ROUTE_INFO, detached_route_runner, None),
+        DETACHED_ZONE_API: (DETACHED_ZONE_INFO, detached_zone_runner, None),
+        COMMON_SIDE_COMBINED_API: (COMMON_SIDE_COMBINED_INFO, common_side_combined_runner, COMMON_SIDE_COMBINED_FILENAME),
+        COMMON_SIDE_ASSEMBLY_API: (COMMON_SIDE_ASSEMBLY_INFO, common_side_assembly_runner, COMMON_SIDE_ASSEMBLY_FILENAME),
+        COMMON_MIXED_FOUR_ASSEMBLY_API: (COMMON_MIXED_FOUR_ASSEMBLY_INFO, common_mixed_four_assembly_runner, COMMON_MIXED_FOUR_ASSEMBLY_FILENAME),
+        COMMON_MIXED_FOUR_PARTS_API: (COMMON_MIXED_FOUR_PARTS_INFO, common_mixed_four_parts_runner, COMMON_MIXED_FOUR_PARTS_FILENAME),
+        COMMON_MIXED_FOUR_API: (COMMON_MIXED_FOUR_INFO, common_mixed_four_runner, COMMON_MIXED_FOUR_FILENAME),
+        COMMON_SIDE_MODEL_PLOT_API: (COMMON_SIDE_MODEL_PLOT_INFO, common_side_model_plot_runner, COMMON_SIDE_MODEL_PLOT_FILENAME),
+        DETACHED_MODEL_PLOT_API: (DETACHED_MODEL_PLOT_INFO, detached_model_plots, DETACHED_MODEL_PLOT_FILENAME),
+        DETACHED_PLOT_API: (DETACHED_PLOT_INFO, detached_plot_runner, DETACHED_PLOT_FILENAME),
+        DETACHED_ZONED_PLOT_API: (DETACHED_ZONED_PLOT_INFO, detached_zoned_plot_runner, DETACHED_ZONED_PLOT_FILENAME),
+    }
+    capability_info = json.dumps({
+        "service": "pcbwb-manufacturing-capabilities-v1",
+        "orderReady": False,
+        "endpoints": [{"path": path, "response": "json" if filename is None else "zip",
+                       "capability": json.loads(info)}
+                      for path, (info, _, filename) in sorted(endpoints.items())],
+    }, separators=(",", ":")).encode("utf8")
+
     class Handler(SimpleHTTPRequestHandler):
         timeout = 15
 
@@ -3139,216 +3201,27 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         def error_json(self, status, message):
             self.reply(status, json.dumps({"error": message, "orderReady": False}).encode())
 
+        def capability_reply(self):
+            if self.path == CAPABILITIES_API:
+                self.reply(200, capability_info)
+                return True
+            if self.path in endpoints:
+                self.reply(200, endpoints[self.path][0])
+                return True
+            return False
+
         def do_GET(self):
-            if not self.authorized():
-                return
-            if self.path == API:
-                return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
-            if self.path == COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API:
-                return self.reply(200, COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_INFO)
-            if self.path == COMMON_MIXED_FOUR_ZONE_API:
-                return self.reply(200, COMMON_MIXED_FOUR_ZONE_INFO)
-            if self.path == COMMON_FOUR_ZONE_API:
-                return self.reply(200, COMMON_FOUR_ZONE_INFO)
-            if self.path == COMMON_ARTWORK_EDIT_API:
-                return self.reply(200, COMMON_ARTWORK_EDIT_INFO)
-            if self.path == COMMON_ARTWORK_PARTS_API:
-                return self.reply(200, COMMON_ARTWORK_PARTS_INFO)
-            if self.path == COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API:
-                return self.reply(200, COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_INFO)
-            if self.path == COMMON_ARTWORK_CORRECTION_API:
-                return self.reply(200, COMMON_ARTWORK_CORRECTION_INFO)
-            if self.path == COMMON_ARTWORK_VARIANT_API:
-                return self.reply(200, COMMON_ARTWORK_VARIANT_INFO)
-            if self.path == COMMON_ZONED_SILK_API:
-                return self.reply(200, COMMON_ZONED_SILK_INFO)
-            if self.path == COMMON_MIXED_FOUR_ZONE_PLOT_API:
-                return self.reply(200, COMMON_MIXED_FOUR_ZONE_PLOT_INFO)
-            if self.path == COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API:
-                return self.reply(200, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_INFO)
-            if self.path == COMMON_MIXED_FOUR_ZONED_SILK_API:
-                return self.reply(200, COMMON_MIXED_FOUR_ZONED_SILK_INFO)
-            if self.path == COMMON_FOUR_ZONE_PLOT_API:
-                return self.reply(200, COMMON_FOUR_ZONE_PLOT_INFO)
-            if self.path == COMMON_ZONE_PLOT_API:
-                return self.reply(200, COMMON_ZONE_PLOT_INFO)
-            if self.path == COMMON_ZONE_API:
-                return self.reply(200, COMMON_ZONE_INFO)
-            if self.path == COMMON_SINGLE_FOUR_CORRECTION_API:
-                return self.reply(200, COMMON_SINGLE_FOUR_CORRECTION_INFO)
-            if self.path == COMMON_SINGLE_FOUR_PARTS_API:
-                return self.reply(200, COMMON_SINGLE_FOUR_PARTS_INFO)
-            if self.path == COMMON_SINGLE_FOUR_API:
-                return self.reply(200, COMMON_SINGLE_FOUR_INFO)
-            if self.path == COMMON_API:
-                return self.reply(200, COMMON_INFO)
-            if self.path == COMMON_LOCAL_API:
-                return self.reply(200, COMMON_LOCAL_INFO)
-            if self.path == MIXED_API:
-                return self.reply(200, MIXED_INFO)
-            if self.path == COMMON_FOUR_ROUTE_API:
-                return self.reply(200, COMMON_FOUR_ROUTE_INFO)
-            if self.path == MIXED_ROUTE_API:
-                return self.reply(200, MIXED_ROUTE_INFO)
-            if self.path == MIXED_PARTS_API:
-                return self.reply(200, MIXED_PARTS_INFO)
-            if self.path == REFERENCE_API:
-                return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
-            if self.path == INDEPENDENT_PROJECT_API:
-                return self.reply(200, INDEPENDENT_PROJECT_INFO)
-            if self.path == INDEPENDENT_APERTURE_API:
-                return self.reply(200, INDEPENDENT_APERTURE_INFO)
-            if self.path == INDEPENDENT_VIA_API:
-                return self.reply(200, INDEPENDENT_VIA_INFO)
-            if self.path == INDEPENDENT_SILK_API:
-                return self.reply(200, INDEPENDENT_SILK_INFO)
-            if self.path == INDEPENDENT_COPPER_API:
-                return self.reply(200, INDEPENDENT_COPPER_INFO)
-            if self.path == INDEPENDENT_COMBINED_API:
-                return self.reply(200, INDEPENDENT_COMBINED_INFO)
-            if self.path == INDEPENDENT_CORRECTION_API:
-                return self.reply(200, INDEPENDENT_CORRECTION_INFO)
-            if self.path == INDEPENDENT_ANCHOR_API:
-                return self.reply(200, INDEPENDENT_ANCHOR_INFO)
-            if self.path == PLOT_API:
-                return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
-            if self.path == ROUTE_API:
-                return self.reply(200, b'{"service":"pcbwb-reference-route-v1","orderReady":false}')
-            if self.path == NATIVE_ROUTE_API:
-                return self.reply(200, b'{"service":"pcbwb-native-four-layer-route-v1","orderReady":false,"copperLayers":4,"zoneReservation":true}')
-            if self.path == NATIVE_PLOT_API:
-                return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true,"zoneAssemblyReview":true}')
-            if self.path == DETACHED_ROUTE_API:
-                return self.reply(200, DETACHED_ROUTE_INFO)
-            if self.path == DETACHED_ZONE_API:
-                return self.reply(200, DETACHED_ZONE_INFO)
-            if self.path == COMMON_SIDE_COMBINED_API:
-                return self.reply(200, COMMON_SIDE_COMBINED_INFO)
-            if self.path == COMMON_SIDE_ASSEMBLY_API:
-                return self.reply(200, COMMON_SIDE_ASSEMBLY_INFO)
-            if self.path == COMMON_MIXED_FOUR_ASSEMBLY_API:
-                return self.reply(200, COMMON_MIXED_FOUR_ASSEMBLY_INFO)
-            if self.path == COMMON_MIXED_FOUR_PARTS_API:
-                return self.reply(200, COMMON_MIXED_FOUR_PARTS_INFO)
-            if self.path == COMMON_MIXED_FOUR_API:
-                return self.reply(200, COMMON_MIXED_FOUR_INFO)
-            if self.path == COMMON_SIDE_MODEL_PLOT_API:
-                return self.reply(200, COMMON_SIDE_MODEL_PLOT_INFO)
-            if self.path == DETACHED_MODEL_PLOT_API:
-                return self.reply(200, DETACHED_MODEL_PLOT_INFO)
-            if self.path == DETACHED_PLOT_API:
-                return self.reply(200, DETACHED_PLOT_INFO)
-            if self.path == DETACHED_ZONED_PLOT_API:
-                return self.reply(200, DETACHED_ZONED_PLOT_INFO)
-            return super().do_GET()
+            if self.authorized() and not self.capability_reply():
+                return super().do_GET()
 
         def do_HEAD(self):
-            if not self.authorized():
-                return
-            if self.path == API:
-                return self.reply(200, b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}')
-            if self.path == COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API:
-                return self.reply(200, COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_INFO)
-            if self.path == COMMON_MIXED_FOUR_ZONE_API:
-                return self.reply(200, COMMON_MIXED_FOUR_ZONE_INFO)
-            if self.path == COMMON_FOUR_ZONE_API:
-                return self.reply(200, COMMON_FOUR_ZONE_INFO)
-            if self.path == COMMON_ARTWORK_EDIT_API:
-                return self.reply(200, COMMON_ARTWORK_EDIT_INFO)
-            if self.path == COMMON_ARTWORK_PARTS_API:
-                return self.reply(200, COMMON_ARTWORK_PARTS_INFO)
-            if self.path == COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API:
-                return self.reply(200, COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_INFO)
-            if self.path == COMMON_ARTWORK_CORRECTION_API:
-                return self.reply(200, COMMON_ARTWORK_CORRECTION_INFO)
-            if self.path == COMMON_ARTWORK_VARIANT_API:
-                return self.reply(200, COMMON_ARTWORK_VARIANT_INFO)
-            if self.path == COMMON_ZONED_SILK_API:
-                return self.reply(200, COMMON_ZONED_SILK_INFO)
-            if self.path == COMMON_MIXED_FOUR_ZONE_PLOT_API:
-                return self.reply(200, COMMON_MIXED_FOUR_ZONE_PLOT_INFO)
-            if self.path == COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API:
-                return self.reply(200, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_INFO)
-            if self.path == COMMON_MIXED_FOUR_ZONED_SILK_API:
-                return self.reply(200, COMMON_MIXED_FOUR_ZONED_SILK_INFO)
-            if self.path == COMMON_FOUR_ZONE_PLOT_API:
-                return self.reply(200, COMMON_FOUR_ZONE_PLOT_INFO)
-            if self.path == COMMON_ZONE_PLOT_API:
-                return self.reply(200, COMMON_ZONE_PLOT_INFO)
-            if self.path == COMMON_ZONE_API:
-                return self.reply(200, COMMON_ZONE_INFO)
-            if self.path == COMMON_SINGLE_FOUR_CORRECTION_API:
-                return self.reply(200, COMMON_SINGLE_FOUR_CORRECTION_INFO)
-            if self.path == COMMON_SINGLE_FOUR_PARTS_API:
-                return self.reply(200, COMMON_SINGLE_FOUR_PARTS_INFO)
-            if self.path == COMMON_SINGLE_FOUR_API:
-                return self.reply(200, COMMON_SINGLE_FOUR_INFO)
-            if self.path == COMMON_API:
-                return self.reply(200, COMMON_INFO)
-            if self.path == COMMON_LOCAL_API:
-                return self.reply(200, COMMON_LOCAL_INFO)
-            if self.path == MIXED_API:
-                return self.reply(200, MIXED_INFO)
-            if self.path == COMMON_FOUR_ROUTE_API:
-                return self.reply(200, COMMON_FOUR_ROUTE_INFO)
-            if self.path == MIXED_ROUTE_API:
-                return self.reply(200, MIXED_ROUTE_INFO)
-            if self.path == MIXED_PARTS_API:
-                return self.reply(200, MIXED_PARTS_INFO)
-            if self.path == REFERENCE_API:
-                return self.reply(200, b'{"service":"pcbwb-reference-drc-v1","orderReady":false}')
-            if self.path == INDEPENDENT_PROJECT_API:
-                return self.reply(200, INDEPENDENT_PROJECT_INFO)
-            if self.path == INDEPENDENT_APERTURE_API:
-                return self.reply(200, INDEPENDENT_APERTURE_INFO)
-            if self.path == INDEPENDENT_VIA_API:
-                return self.reply(200, INDEPENDENT_VIA_INFO)
-            if self.path == INDEPENDENT_SILK_API:
-                return self.reply(200, INDEPENDENT_SILK_INFO)
-            if self.path == INDEPENDENT_COPPER_API:
-                return self.reply(200, INDEPENDENT_COPPER_INFO)
-            if self.path == INDEPENDENT_COMBINED_API:
-                return self.reply(200, INDEPENDENT_COMBINED_INFO)
-            if self.path == INDEPENDENT_CORRECTION_API:
-                return self.reply(200, INDEPENDENT_CORRECTION_INFO)
-            if self.path == INDEPENDENT_ANCHOR_API:
-                return self.reply(200, INDEPENDENT_ANCHOR_INFO)
-            if self.path == PLOT_API:
-                return self.reply(200, b'{"service":"pcbwb-reference-plots-v1","orderReady":false,"layers":8}')
-            if self.path == ROUTE_API:
-                return self.reply(200, b'{"service":"pcbwb-reference-route-v1","orderReady":false}')
-            if self.path == NATIVE_ROUTE_API:
-                return self.reply(200, b'{"service":"pcbwb-native-four-layer-route-v1","orderReady":false,"copperLayers":4,"zoneReservation":true}')
-            if self.path == NATIVE_PLOT_API:
-                return self.reply(200, b'{"service":"pcbwb-native-four-layer-plots-v1","orderReady":false,"copperLayers":4,"zoneFill":true,"zoneAssemblyReview":true}')
-            if self.path == DETACHED_ROUTE_API:
-                return self.reply(200, DETACHED_ROUTE_INFO)
-            if self.path == DETACHED_ZONE_API:
-                return self.reply(200, DETACHED_ZONE_INFO)
-            if self.path == COMMON_SIDE_COMBINED_API:
-                return self.reply(200, COMMON_SIDE_COMBINED_INFO)
-            if self.path == COMMON_SIDE_ASSEMBLY_API:
-                return self.reply(200, COMMON_SIDE_ASSEMBLY_INFO)
-            if self.path == COMMON_MIXED_FOUR_ASSEMBLY_API:
-                return self.reply(200, COMMON_MIXED_FOUR_ASSEMBLY_INFO)
-            if self.path == COMMON_MIXED_FOUR_PARTS_API:
-                return self.reply(200, COMMON_MIXED_FOUR_PARTS_INFO)
-            if self.path == COMMON_MIXED_FOUR_API:
-                return self.reply(200, COMMON_MIXED_FOUR_INFO)
-            if self.path == COMMON_SIDE_MODEL_PLOT_API:
-                return self.reply(200, COMMON_SIDE_MODEL_PLOT_INFO)
-            if self.path == DETACHED_MODEL_PLOT_API:
-                return self.reply(200, DETACHED_MODEL_PLOT_INFO)
-            if self.path == DETACHED_PLOT_API:
-                return self.reply(200, DETACHED_PLOT_INFO)
-            if self.path == DETACHED_ZONED_PLOT_API:
-                return self.reply(200, DETACHED_ZONED_PLOT_INFO)
-            return super().do_HEAD()
+            if self.authorized() and not self.capability_reply():
+                return super().do_HEAD()
 
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in (API, COMMON_SINGLE_FOUR_API, COMMON_SINGLE_FOUR_PARTS_API, COMMON_SINGLE_FOUR_CORRECTION_API, COMMON_API, COMMON_LOCAL_API, COMMON_ZONE_API, COMMON_ZONE_PLOT_API, COMMON_FOUR_ZONE_API, COMMON_MIXED_FOUR_ZONE_API, COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API, COMMON_MIXED_FOUR_ZONE_PLOT_API, COMMON_MIXED_FOUR_ZONED_SILK_API, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API, COMMON_FOUR_ZONE_PLOT_API, COMMON_ZONED_SILK_API, COMMON_ARTWORK_EDIT_API, COMMON_ARTWORK_PARTS_API, COMMON_ARTWORK_CORRECTION_API, COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API, COMMON_ARTWORK_VARIANT_API, MIXED_API, MIXED_PARTS_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, PLOT_API, ROUTE_API, NATIVE_PLOT_API, NATIVE_ROUTE_API, DETACHED_PLOT_API, DETACHED_MODEL_PLOT_API, COMMON_MIXED_FOUR_API, COMMON_MIXED_FOUR_PARTS_API, COMMON_MIXED_FOUR_ASSEMBLY_API, COMMON_SIDE_MODEL_PLOT_API, COMMON_SIDE_ASSEMBLY_API, COMMON_SIDE_COMBINED_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, DETACHED_ZONED_PLOT_API, INDEPENDENT_PROJECT_API, INDEPENDENT_APERTURE_API, INDEPENDENT_VIA_API, INDEPENDENT_ANCHOR_API, INDEPENDENT_COMBINED_API, INDEPENDENT_COPPER_API, INDEPENDENT_SILK_API, INDEPENDENT_CORRECTION_API):
+            if self.path not in endpoints:
                 return self.error_json(404, "Unknown endpoint")
             if self.headers.get_all("Origin") != [origin]:
                 return self.error_json(403, "Same-origin request required")
@@ -3369,7 +3242,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 try:
                     if self.path in (COMMON_ARTWORK_PARTS_API, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API):
                         correction_session.clear()
-                    result = {API: runner, COMMON_SINGLE_FOUR_API: common_single_four_runner, COMMON_SINGLE_FOUR_PARTS_API: common_single_four_parts_runner, COMMON_SINGLE_FOUR_CORRECTION_API: common_single_four_correction_runner, COMMON_API: common_runner, COMMON_LOCAL_API: common_local_runner, COMMON_ZONE_API: common_zone_runner, COMMON_ZONE_PLOT_API: common_zone_plot_runner, COMMON_FOUR_ZONE_API: common_four_zone_runner, COMMON_MIXED_FOUR_ZONE_API: common_mixed_four_zone_runner, COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API: common_mixed_four_zoned_silk_preview_runner, COMMON_MIXED_FOUR_ZONE_PLOT_API: common_mixed_four_zone_plot_runner, COMMON_MIXED_FOUR_ZONED_SILK_API: common_mixed_four_zoned_silk_runner, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API: common_mixed_four_zoned_silk_parts_runner, COMMON_FOUR_ZONE_PLOT_API: common_four_zone_plot_runner, COMMON_ZONED_SILK_API: common_zoned_silk_runner, COMMON_ARTWORK_EDIT_API: common_artwork_edit_runner, COMMON_ARTWORK_PARTS_API: common_artwork_parts_runner, COMMON_ARTWORK_CORRECTION_API: submit_common_correction, COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API: lambda raw: submit_common_correction(raw, mixed_sides=True), COMMON_ARTWORK_VARIANT_API: submit_common_variant, MIXED_API: mixed_runner, MIXED_PARTS_API: mixed_parts_runner, MIXED_ROUTE_API: mixed_route_runner, COMMON_FOUR_ROUTE_API: common_four_route_runner, REFERENCE_API: reference_runner, PLOT_API: plot_runner, ROUTE_API: route_runner, NATIVE_PLOT_API: native_plot_runner, NATIVE_ROUTE_API: native_route_runner, DETACHED_PLOT_API: detached_plot_runner, DETACHED_MODEL_PLOT_API: detached_model_plots, COMMON_MIXED_FOUR_API: common_mixed_four_runner, COMMON_MIXED_FOUR_PARTS_API: common_mixed_four_parts_runner, COMMON_MIXED_FOUR_ASSEMBLY_API: common_mixed_four_assembly_runner, COMMON_SIDE_MODEL_PLOT_API: common_side_model_plot_runner, COMMON_SIDE_ASSEMBLY_API: common_side_assembly_runner, COMMON_SIDE_COMBINED_API: common_side_combined_runner, DETACHED_ROUTE_API: detached_route_runner, DETACHED_ZONE_API: detached_zone_runner, DETACHED_ZONED_PLOT_API: detached_zoned_plot_runner, INDEPENDENT_PROJECT_API: independent_project_runner, INDEPENDENT_APERTURE_API: independent_aperture_runner, INDEPENDENT_VIA_API: independent_via_runner, INDEPENDENT_ANCHOR_API: independent_anchor_runner, INDEPENDENT_COMBINED_API: independent_combined_runner, INDEPENDENT_COPPER_API: independent_copper_runner, INDEPENDENT_SILK_API: independent_silk_runner, INDEPENDENT_CORRECTION_API: independent_correction_runner}[self.path](source)
+                    result = endpoints[self.path][1](source)
                     if self.path in (COMMON_ARTWORK_PARTS_API, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API):
                         correction_session.remember(result, mixed_sides=self.path == COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API)
                 finally:
@@ -3378,79 +3251,10 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 return self.error_json(422, str(exc))
             except (OSError, ValueError, KeyError, TypeError):
                 return self.error_json(500, "Manufacturing unavailable or invalid engine output")
-            if self.path in (COMMON_ARTWORK_EDIT_API, COMMON_ZONE_API, COMMON_FOUR_ZONE_API, COMMON_MIXED_FOUR_ZONE_API, COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API, MIXED_ROUTE_API, COMMON_FOUR_ROUTE_API, REFERENCE_API, ROUTE_API, NATIVE_ROUTE_API, DETACHED_ROUTE_API, DETACHED_ZONE_API, INDEPENDENT_CORRECTION_API):
+            filename = endpoints[self.path][2]
+            if filename is None:
                 return self.reply(200, result)
-            if self.path == COMMON_SINGLE_FOUR_CORRECTION_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_SINGLE_FOUR_CORRECTION_FILENAME)
-            if self.path == COMMON_SINGLE_FOUR_PARTS_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_SINGLE_FOUR_PARTS_FILENAME)
-            if self.path == COMMON_SINGLE_FOUR_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_SINGLE_FOUR_FILENAME)
-            if self.path == COMMON_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_FILENAME)
-            if self.path == COMMON_ARTWORK_PARTS_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_ARTWORK_PARTS_FILENAME)
-            if self.path == COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_FILENAME)
-            if self.path == COMMON_ARTWORK_CORRECTION_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_ARTWORK_CORRECTION_FILENAME)
-            if self.path == COMMON_ARTWORK_VARIANT_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_ARTWORK_VARIANT_FILENAME)
-            if self.path == COMMON_ZONED_SILK_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_ZONED_SILK_FILENAME)
-            if self.path == COMMON_MIXED_FOUR_ZONE_PLOT_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_MIXED_FOUR_ZONE_PLOT_FILENAME)
-            if self.path == COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_MIXED_FOUR_ZONED_SILK_PARTS_FILENAME)
-            if self.path == COMMON_MIXED_FOUR_ZONED_SILK_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_MIXED_FOUR_ZONED_SILK_FILENAME)
-            if self.path == COMMON_FOUR_ZONE_PLOT_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_FOUR_ZONE_PLOT_FILENAME)
-            if self.path == COMMON_ZONE_PLOT_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_ZONE_PLOT_FILENAME)
-            if self.path == COMMON_LOCAL_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_LOCAL_FILENAME)
-            if self.path == MIXED_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=MIXED_FILENAME)
-            if self.path == MIXED_PARTS_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=MIXED_PARTS_FILENAME)
-            if self.path == NATIVE_PLOT_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=NATIVE_PLOT_FILENAME)
-            if self.path == COMMON_SIDE_COMBINED_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_SIDE_COMBINED_FILENAME)
-            if self.path == COMMON_SIDE_ASSEMBLY_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_SIDE_ASSEMBLY_FILENAME)
-            if self.path == COMMON_MIXED_FOUR_ASSEMBLY_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_MIXED_FOUR_ASSEMBLY_FILENAME)
-            if self.path == COMMON_MIXED_FOUR_PARTS_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_MIXED_FOUR_PARTS_FILENAME)
-            if self.path == COMMON_MIXED_FOUR_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_MIXED_FOUR_FILENAME)
-            if self.path == COMMON_SIDE_MODEL_PLOT_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=COMMON_SIDE_MODEL_PLOT_FILENAME)
-            if self.path == DETACHED_MODEL_PLOT_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_MODEL_PLOT_FILENAME)
-            if self.path == DETACHED_PLOT_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_PLOT_FILENAME)
-            if self.path == DETACHED_ZONED_PLOT_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=DETACHED_ZONED_PLOT_FILENAME)
-            if self.path == INDEPENDENT_SILK_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_SILK_FILENAME)
-            if self.path == INDEPENDENT_COPPER_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_COPPER_FILENAME)
-            if self.path == INDEPENDENT_COMBINED_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_COMBINED_FILENAME)
-            if self.path == INDEPENDENT_ANCHOR_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_ANCHOR_FILENAME)
-            if self.path == INDEPENDENT_VIA_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_VIA_FILENAME)
-            if self.path == INDEPENDENT_APERTURE_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_APERTURE_FILENAME)
-            if self.path == INDEPENDENT_PROJECT_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=INDEPENDENT_PROJECT_FILENAME)
-            if self.path == PLOT_API:
-                return self.reply(200, result, "application/zip", attachment=True, source=source, filename=PLOT_FILENAME)
-            return self.reply(200, result, "application/zip", attachment=True, source=source)
+            return self.reply(200, result, "application/zip", attachment=True, source=source, filename=filename)
 
     return Handler
 

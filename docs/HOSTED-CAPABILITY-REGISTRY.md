@@ -1,0 +1,6 @@
+# Hosted manufacturing capability registry (2026-12-24 JST)
+
+- PR #503 final head e541362 passed build/Chromium (51421639109), manufacturing (51421639061), hosted container (51421639104); squash merged 10f2c11e135985315e291167d7db8bc512bf0d23.
+- Consolidate 49 existing POST runners, GET/HEAD capability metadata and response filenames into one server-side allowlist. Add authenticated read-only GET/HEAD /api/manufacturing-capabilities for browser/AI discovery. Existing exact paths, admission, origin/host/auth, semaphore, snapshot lifecycle and response hashes remain unchanged; no new manufacturing permission or order approval.
+- Static extraction checked identical GET/HEAD tables, exact POST allowlist/runner coverage, disjoint JSON/ZIP mapping and original default filename. Added HTTP regression for all capability routes, three injected runners, hashes, origin/host rejection, static fallback and read-only discovery. Full Python and KiCad/Chromium CI pending. Direct local Git DNS fails; Bun and KiCad CLI unavailable.
+- Next: use capability discovery from the browser and consolidate combined verified fabrication + corrected JLCPCB tables using the existing audited engines (single-mount four-layer first); keep unsupported scope fail-closed. No existing user design edits, new dependencies or orders.
