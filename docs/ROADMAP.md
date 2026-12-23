@@ -1,3 +1,10 @@
+### Separate single-mount four-layer KiCad candidate (2026-12-23 JST)
+
+- PR #494 final head 7176db7 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51240008142), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51240008138) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51240008136); squash merged 53dbda1.
+- Candidate: explicit prepareCommonSingleMountReviewBoard re-admits the frozen registered-only common document and returns separate singleMountReviewBoard KiCad geometry, not the nominal board. Reuse the existing side-aware SMD and plated four-layer serializers; reject empty, mixed, unrouted, zone/artwork and non-admitted part inputs. Keep existing manufacturing admission, nominal board null and all production flags false.
+- Actual isolated V8 model regression: 123 assertions passed using 15 repository modules and real catalog across bottom SMD, cross-side SMD, inner-layer SMD with two vias and inner-layer THT cases. Adapted ESM imports, JSON clone and UTF-8 substitutes. Four adapted JS syntax checks passed. Added actual KiCad DRC and independent serialized net assignment regression for SMD-only and THT-only variants of two generic fixture families; not executed locally. Direct git DNS failed; Bun and KiCad CLI absent. Synthetic SMD geometries, no inventory or part qualification.
+- Next: require final-head CI, fix failures, then add separate audited Gerber/Excellon export (including empty drill/paste cases), browser-accessible review delivery and assembly tables. No production approval, orders, new dependencies or user-design changes.
+
 ### Common four-layer catalog discovery (2026-12-23 JST)
 
 - PR #489 final head 6e7ee98 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51164727491), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51164727464) and [container](https://github.com/temesotejam/pcb-workbench/actions/runs/51164727522); squash merged 0af1a87.
