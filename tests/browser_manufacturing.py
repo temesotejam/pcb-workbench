@@ -1055,10 +1055,9 @@ def run():
                     # with single-mount variants of each generic mixed fixture.
                     for mount in ("smd", "tht", "smd-no-via"):
                         single = page.evaluate("""async ([mixed,code,inner,mount])=>{
-                          const {createBlankMixedReviewDocument}=await import('./round-tht-migration.js');
                           const {openMixedZonedSilkEditorDocument,editMixedZonedSilkEditorDocument}=await import('./common-silk-review.js');
                           const base=await (await fetch('catalog.json')).json();
-                          const options={allowIncompleteMixedDraft:true,includeRouteIdentity:true};
+                          const options={allowIncompleteMixedDraft:true,includeCatalog:true,includeRouteIdentity:true};
                           const empty={...mixed,project:{...mixed.project,components:[],nets:[],routes:[]}};
                           let d=openMixedZonedSilkEditorDocument(base,empty,options);
                           const smd=mount!=='tht',via=mount==='smd';
