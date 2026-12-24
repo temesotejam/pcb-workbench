@@ -1,3 +1,10 @@
+### Browser single-mount four-layer zoned correction and combined review (2026-12-24 JST)
+
+- PR #517 final head 5d0ef50d passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51588015061), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51588015099), and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51588015149); squash merged 3ce848bc.
+- Candidate: reuse the existing correction form and same-origin API for routed registered single-mount four-layer designs with zones and no artwork. Explicit zoned:true request and separate template/report/ZIP formats, stale form invalidation, exact request echo, 26-entry bounded combined inventory, all digests, zone/DRC/plot and anchor/table parity, cross-scope rejection. Legacy geometry-only and zone-free formats remain separate. No supplier or factory approval.
+- Actual isolated V8 execution: 12 template admission assertions passed with a synthetic ASCII decoder/ZIP adapter; adapted JS syntax checks passed for the parser, editor and integration tests. Six actual KiCad fixture archive browser-parser regressions and two live Chromium end-to-end template/combined download cases added; require all final-head CI before merge. Direct git DNS failed again, Bun/KiCad CLI absent. No user-design edits, new dependencies, stock claims or orders.
+- Next: repair any CI failures, then consolidate feature admission and expand arbitrary design coverage (single-mount artwork and local evidence), avoiding duplicated service paths.
+
 ### Hosted single-mount four-layer zoned correction and combined review (2026-12-24 JST)
 
 - PR #516 final head fd3dbeaa passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51577372162), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51577372221) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51577372220); squash merged 5c2c656e86c020e33c422f640b38f028f7c8e258.
