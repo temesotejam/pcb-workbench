@@ -791,7 +791,17 @@ with (dest/CPL_NAME).open(newline="") as f:
 with (dest/BOM_NAME).open(newline="") as f:
     bom = {p["Designator"]:p["LCSC Part #"] for p in csv.DictReader(f)}
 assert set(cpl)==set(bom)=={p["ref"] for p in report["placements"]}
+with zipfile.ZipFile(archive) as z:
+    anchors = {p["ref"]:p for p in json.loads(z.read("REVIEW_ONLY-anchor-audit.json"))["placements"]}
 for pos in report["placements"]:
+    anchor = anchors[pos["ref"]]
+    dx = -0.125 if pos["side"]=="Bottom" else 0.125
+    dy = -0.125
+    k = anchor["modelRotationDeg"]//90
+    rx,ry = ((dx,dy),(-dy,dx),(-dx,-dy),(dy,-dx))[k]
+    assert abs(pos["candidateXmm"]-(anchor["kiCadXmm"]+rx))<0.000002
+    assert abs(pos["candidateYmm"]-(anchor["kiCadYmm"]+ry))<0.000002
+    assert pos["candidateRotationDeg"]==(anchor["modelRotationDeg"]+15)%360
     row = cpl[pos["ref"]]
     assert abs(float(row["Mid X"])-pos["candidateXmm"])<0.000002
     assert abs(float(row["Mid Y"])-pos["candidateYmm"])<0.000002
