@@ -31,7 +31,8 @@ class ManufacturingServerTests(unittest.TestCase):
             COMMON_ARTWORK_PARTS_API, COMMON_ARTWORK_CORRECTION_API,
             COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API,
             COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API,
-            COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_FILENAME)
+            COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_FILENAME,
+            COMMON_MIXED_FOUR_ZONED_COMBINED_API, COMMON_MIXED_FOUR_ZONED_COMBINED_FILENAME)
         archive = b"synthetic mixed parts archive"
         legacy_archive = b"synthetic legacy archive"
         evidence = {k: "a"*64 for k in
@@ -91,6 +92,14 @@ class ManufacturingServerTests(unittest.TestCase):
                         self.assertEqual(post(COMMON_ARTWORK_PARTS_API,b"{}")[0],legacy_archive)
                         reject(api)
                         checked.assert_called_once()
+                        reject(COMMON_MIXED_FOUR_ZONED_COMBINED_API)
+                        self.assertEqual(post(COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API,b"{}")[0],archive)
+                        with patch("scripts.hosted_common_correction.package_combined", return_value=b"combined") as pack:
+                            body, h = post(COMMON_MIXED_FOUR_ZONED_COMBINED_API)
+                            self.assertEqual(body, b"combined")
+                            self.assertIn(COMMON_MIXED_FOUR_ZONED_COMBINED_FILENAME, h["Content-Disposition"])
+                            self.assertEqual(h["X-PCBWB-Bundle-SHA256"], hashlib.sha256(body).hexdigest())
+                            self.assertEqual(pack.call_args.args[:3], (archive, b"synthetic corrected tables", source))
                 finally:
                     server.shutdown()
                     thread.join(5)

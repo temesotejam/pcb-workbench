@@ -1,8 +1,11 @@
 import hashlib
+import io
+import zipfile
+from unittest.mock import patch
 import json
 import unittest
 
-from scripts.hosted_common_correction import CorrectionSession, TTL_SECONDS
+from scripts.hosted_common_correction import CorrectionSession, TTL_SECONDS, package_combined
 
 
 class HostedCorrectionSessionTest(unittest.TestCase):
@@ -127,6 +130,82 @@ class HostedCorrectionSessionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.slot.admit(raw, variant=True)
         self.assertIsNone(self.slot.snapshot)
+
+
+
+class CombinedPackageTest(unittest.TestCase):
+    def setUp(self):
+        self.source = b'correction request'
+        self.fab = {'design.json': b'design', 'reference.kicad_pcb': b'board',
+                    'REVIEW_ONLY-parts.csv': b'parts', 'REVIEW_ONLY-placement.csv': b'placement',
+                    'plots/reference.drl': b'drill'}
+        self.fab_manifest = self.manifest(self.fab, format='pcbwb-common-mixed-four-layer-zoned-silk-parts-review', localEvidence=False)
+        self.archive = self.archive_of(self.fab, self.fab_manifest)
+        self.tables = {'REVIEW_ONLY-JLCPCB-BOM.csv': b'bom', 'REVIEW_ONLY-JLCPCB-CPL.csv': b'cpl'}
+        self.expected = self.manifest(self.tables, format='pcbwb-common-jlcpcb-table-review', mixedSides=True,
+            reviewManifestSha256=self.sha(json.dumps(self.fab_manifest).encode()),
+            revisionSha256=self.sha(self.fab['design.json']), boardSha256=self.sha(self.fab['reference.kicad_pcb']),
+            sourceBomSha256=self.sha(self.fab['REVIEW_ONLY-parts.csv']),
+            sourcePlacementSha256=self.sha(self.fab['REVIEW_ONLY-placement.csv']))
+
+    @staticmethod
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+
+    def manifest(self, files, **fields):
+        return {'orderReady': False, 'assemblyVerified': False,
+                'files': {n: {'bytes': len(b), 'sha256': self.sha(b)} for n, b in files.items()}, **fields}
+
+    @staticmethod
+    def archive_of(files, manifest):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w') as z:
+            for n, b in files.items():
+                z.writestr(n, b)
+            z.writestr('review-manifest.json', json.dumps(manifest).encode())
+        return out.getvalue()
+
+    def pack(self, archive=None, tables=None, expected=None):
+        expected = self.expected if expected is None else expected
+        return package_combined(self.archive if archive is None else archive,
+            self.archive_of(self.tables, expected) if tables is None else tables, self.source, expected)
+
+    def test_exact_members(self):
+        with zipfile.ZipFile(io.BytesIO(self.pack())) as z:
+            m = json.loads(z.read('combined-manifest.json'))
+            self.assertEqual(m['partsBundleSha256'], self.sha(self.archive))
+            self.assertEqual(m['sourceRequestSha256'], self.sha(self.source))
+            self.assertEqual(set(m['files']), set(z.namelist()) - {'combined-manifest.json'})
+            for n, record in m['files'].items():
+                self.assertEqual(record, {'bytes': len(z.read(n)), 'sha256': self.sha(z.read(n))})
+            for n, b in self.fab.items(): self.assertEqual(z.read('fabrication/' + n), b)
+            for n, b in self.tables.items(): self.assertEqual(z.read('assembly/' + n), b)
+            for k in ('orderReady', 'assemblyVerified', 'manufacturingQualified', 'freshIndependentDrc', 'freshGerberAudit'):
+                self.assertIs(m[k], False)
+
+    def test_wrong_bindings(self):
+        for k in ('reviewManifestSha256', 'revisionSha256', 'boardSha256', 'sourceBomSha256', 'sourcePlacementSha256'):
+            with self.subTest(k=k), self.assertRaises(ValueError): self.pack(expected={**self.expected, k: '0'*64})
+
+    def test_mutated_fabrication(self):
+        with self.assertRaises(ValueError): self.pack(archive=self.archive_of({**self.fab, 'design.json': b'other'}, self.fab_manifest))
+
+    def test_mutated_tables(self):
+        with self.assertRaises(ValueError): self.pack(tables=self.archive_of({**self.tables, 'REVIEW_ONLY-JLCPCB-CPL.csv': b'other'}, self.expected))
+
+    def test_approval_refused(self):
+        with self.assertRaises(ValueError): self.pack(expected={**self.expected, 'orderReady': True})
+
+    def test_inventory_refused(self):
+        for name in ('../escape', 'plots/..', 'extra'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.pack(tables=self.archive_of({**self.tables, name: b'x'}, self.expected))
+
+    def test_scope_refused(self):
+        with self.assertRaises(ValueError): self.pack(expected={**self.expected, 'mixedSides': False})
+
+    def test_size_refused(self):
+        with patch('scripts.hosted_common_correction.MAX_ARCHIVE', 10), self.assertRaises(ValueError): self.pack()
 
 
 if __name__ == "__main__":

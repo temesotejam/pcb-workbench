@@ -59,6 +59,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             server.COMMON_ARTWORK_EDIT_API: "json",
             server.COMMON_ARTWORK_PARTS_API: "zip",
             server.COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API: "zip",
+            server.COMMON_MIXED_FOUR_ZONED_COMBINED_API: "zip",
             server.COMMON_ARTWORK_CORRECTION_API: "zip",
             server.COMMON_ARTWORK_VARIANT_API: "zip",
             server.COMMON_ZONED_SILK_API: "zip",

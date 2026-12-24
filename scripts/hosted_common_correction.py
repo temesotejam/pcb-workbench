@@ -4,6 +4,8 @@ Only the server can populate this slot, under the manufacturing semaphore.
 Client input is JSON evidence and the exact source ZIP SHA-256, never a PCB file.
 """
 import hashlib
+import io
+import zipfile
 import json
 from pathlib import Path
 import re
@@ -12,6 +14,72 @@ import time
 
 MAX_ARCHIVE = 32 * 1024 * 1024
 TTL_SECONDS = 3600
+
+
+
+def package_combined(archive, tables, source, expected):
+    """Package two already audited server outputs without rebuilding either."""
+    files = {}
+    total = 0
+    manifests = {}
+    for prefix, raw in (("fabrication", archive), ("assembly", tables)):
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            entries = z.infolist()
+            names = [entry.filename for entry in entries]
+            if (not 1 <= len(names) <= 32 or len(names) != len(set(names))
+                    or any(entry.is_dir() or not 0 < entry.file_size <= MAX_ARCHIVE
+                           or not re.fullmatch(r"(?:(?:plots|legend)/)?[A-Za-z0-9_.-]+", entry.filename)
+                           or entry.filename.rsplit("/", 1)[-1] in (".", "..")
+                           for entry in entries)):
+                raise ValueError("Invalid combined archive inventory")
+            total += sum(entry.file_size for entry in entries)
+            if total > MAX_ARCHIVE:
+                raise ValueError("Combined archive exceeds limit")
+            manifest_raw = z.read("review-manifest.json")
+            manifest = json.loads(manifest_raw)
+            records = manifest["files"]
+            if (not isinstance(records, dict) or set(records) != set(names) - {"review-manifest.json"}
+                    or manifest["orderReady"] is not False or manifest["assemblyVerified"] is not False):
+                raise ValueError("Invalid combined review manifest")
+            for name in names:
+                data = z.read(name)
+                if name != "review-manifest.json":
+                    record = records[name]
+                    if (type(record["bytes"]) is not int or record["bytes"] != len(data)
+                            or record["sha256"] != hashlib.sha256(data).hexdigest()):
+                        raise ValueError("Combined member digest mismatch")
+                files[prefix + "/" + name] = data
+            manifests[prefix] = manifest
+    fab, assembly = manifests["fabrication"], manifests["assembly"]
+    sha = lambda name: hashlib.sha256(files[name]).hexdigest()
+    if (fab["format"] != "pcbwb-common-mixed-four-layer-zoned-silk-parts-review"
+            or fab["localEvidence"] is not False
+            or assembly != expected or assembly["format"] != "pcbwb-common-jlcpcb-table-review"
+            or assembly["mixedSides"] is not True
+            or assembly["reviewManifestSha256"] != sha("fabrication/review-manifest.json")
+            or assembly["revisionSha256"] != sha("fabrication/design.json")
+            or assembly["boardSha256"] != sha("fabrication/reference.kicad_pcb")
+            or assembly["sourceBomSha256"] != sha("fabrication/REVIEW_ONLY-parts.csv")
+            or assembly["sourcePlacementSha256"] != sha("fabrication/REVIEW_ONLY-placement.csv")):
+        raise ValueError("Combined fabrication and assembly binding mismatch")
+    manifest = {"format": "pcbwb-mixed-zoned-combined-review", "version": 1,
+                "status": "REVIEW_ONLY_DO_NOT_ORDER", "orderReady": False,
+                "assemblyVerified": False, "manufacturingQualified": False,
+                "freshIndependentDrc": False, "freshGerberAudit": False,
+                "sourceRequestSha256": hashlib.sha256(source).hexdigest(),
+                "partsBundleSha256": hashlib.sha256(archive).hexdigest(),
+                "files": {name: {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                          for name, data in files.items()}}
+    files["combined-manifest.json"] = json.dumps(manifest, allow_nan=False, indent=2).encode("utf8")
+    if sum(map(len, files.values())) > MAX_ARCHIVE:
+        raise ValueError("Combined archive exceeds limit")
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        for name, data in sorted(files.items()):
+            z.writestr(name, data)
+    if output.tell() > MAX_ARCHIVE:
+        raise ValueError("Combined archive exceeds limit")
+    return output.getvalue()
 
 
 class CorrectionSession:
@@ -70,7 +138,9 @@ class CorrectionSession:
             return self.snapshot[1], evidence, selection
         return self.snapshot[1], request["corrections"]
 
-    def submit(self, source, *, mixed_sides=False):
+    def submit(self, source, *, mixed_sides=False, combined=False):
+        if type(combined) is not bool or (combined and mixed_sides is not True):
+            raise ValueError("Combined review requires mixed zoned scope")
         from .common_artwork_assembly_candidate import review, FALSE_FLAGS
         archive, evidence = self.admit(source, mixed_sides=mixed_sides)
         # Exact previously generated bytes. Do not rebuild or silently rebind
@@ -96,7 +166,8 @@ class CorrectionSession:
                     or output.is_symlink() or not output.is_file()
                     or not 0 < output.stat().st_size <= MAX_ARCHIVE):
                 raise ValueError("Invalid correction review result")
-            return output.read_bytes()
+            tables = output.read_bytes()
+            return package_combined(archive, tables, source, manifest) if combined else tables
 
     def submit_variant(self, source):
         from .assembly_variant import BINDINGS
