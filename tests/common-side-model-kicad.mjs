@@ -1349,20 +1349,20 @@ slot = CorrectionSession()
 slot.remember(archive, mixed_sides=True)
 sys.stdout.buffer.write(slot.submit(source, mixed_sides=True, combined=True))
 `,partsZoneZip,correctionPath],{timeout:120000,maxBuffer:32*1024*1024});
-   const combinedEntries=unzipSync(hostedCombined);
-   const combinedManifest=JSON.parse(Buffer.from(combinedEntries["combined-manifest.json"]).toString());
-   assert.equal(combinedManifest.format,"pcbwb-mixed-zoned-combined-review");
+   const zonedCombinedEntries=unzipSync(hostedCombined);
+   const zonedCombinedManifest=JSON.parse(Buffer.from(zonedCombinedEntries["combined-manifest.json"]).toString());
+   assert.equal(zonedCombinedManifest.format,"pcbwb-mixed-zoned-combined-review");
    for(const flag of ["orderReady","assemblyVerified","manufacturingQualified","freshIndependentDrc","freshGerberAudit"])
-     assert.equal(combinedManifest[flag],false);
-   assert.equal(combinedManifest.partsBundleSha256,createHash("sha256").update(readFileSync(partsZoneZip)).digest("hex"));
+     assert.equal(zonedCombinedManifest[flag],false);
+   assert.equal(zonedCombinedManifest.partsBundleSha256,createHash("sha256").update(readFileSync(partsZoneZip)).digest("hex"));
    const originalEntries=unzipSync(readFileSync(partsZoneZip));
-   for(const name of Object.keys(originalEntries))assert.deepEqual(combinedEntries["fabrication/"+name],originalEntries[name]);
+   for(const name of Object.keys(originalEntries))assert.deepEqual(zonedCombinedEntries["fabrication/"+name],originalEntries[name]);
    for(const name of ["REVIEW_ONLY-JLCPCB-BOM.csv","REVIEW_ONLY-JLCPCB-CPL.csv"])
-     assert.deepEqual(combinedEntries["assembly/"+name],unzipSync(hostedTable)[name]);
-   assert.equal(Object.keys(combinedManifest.files).length,Object.keys(combinedEntries).length-1);
-   for(const [name,entry] of Object.entries(combinedManifest.files)){
-     assert.equal(entry.bytes,combinedEntries[name].length);
-     assert.equal(entry.sha256,createHash("sha256").update(combinedEntries[name]).digest("hex"));
+     assert.deepEqual(zonedCombinedEntries["assembly/"+name],unzipSync(hostedTable)[name]);
+   assert.equal(Object.keys(zonedCombinedManifest.files).length,Object.keys(zonedCombinedEntries).length-1);
+   for(const [name,entry] of Object.entries(zonedCombinedManifest.files)){
+     assert.equal(entry.bytes,zonedCombinedEntries[name].length);
+     assert.equal(entry.sha256,createHash("sha256").update(zonedCombinedEntries[name]).digest("hex"));
    }
    const hostedTableEntries=unzipSync(hostedTable);
    const snapshot=browserPartsForCorrection.correctionSnapshot;
