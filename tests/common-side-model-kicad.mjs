@@ -816,6 +816,10 @@ for field in ("centroidVerified","revisionSha256","scope","position"):
      await rejectCombined(e=>{e["REVIEW_ONLY-JLCPCB-CPL.csv"][0]^=1;},true);
      await rejectCombined(e=>{const m=JSON.parse(decoder.decode(e["combined-manifest.json"]));m.orderReady=true;e["combined-manifest.json"]=encoder.encode(JSON.stringify(m));});
      await rejectCombined(e=>{e["unexpected.txt"]=encoder.encode("unexpected");},true);
+     // Inventory checks must reject a missing required member even at the expected count.
+     await rejectCombined(e=>{e["plots/reference-extra.gbr"]=e["design.json"];delete e["design.json"];},true);
+     await rejectCombined(e=>{e["design.json"]=new Uint8Array(0);},true);
+     await rejectCombined(e=>{e["plots/../escape"]=e["design.json"];delete e["design.json"];},true);
      await rejectCombined(e=>{const m=JSON.parse(decoder.decode(e["preview-manifest.json"]));m.outlineSha256="0".repeat(64);e["preview-manifest.json"]=encoder.encode(JSON.stringify(m));},true);
      const browserParts=await hostedCommonSingleFourPartsSummary(new Uint8Array(readFileSync(partsZip)),raw);
      assert.equal(browserParts.partsCount,single.document.project.components.length);
@@ -1378,6 +1382,18 @@ sys.stdout.buffer.write(slot.submit(sys.stdin.buffer.read(), mixed_sides=True, c
    }
    const extraEntries=unzipSync(hostedCombined);extraEntries["fabrication/extra.txt"]=Buffer.from("unexpected");
    await assert.rejects(()=>hostedCommonMixedZonedCombinedSummary(zipSync(extraEntries),combinedSource,combinedCache));
+   for(const mutate of [
+     e=>{e["fabrication/plots/reference-extra.gbr"]=e["fabrication/design.json"];delete e["fabrication/design.json"];},
+     e=>{e["fabrication/design.json"]=new Uint8Array(0);},
+     e=>{e["fabrication/plots/../escape"]=e["fabrication/design.json"];delete e["fabrication/design.json"];}
+   ]){
+     const entries=unzipSync(hostedCombined);
+     mutate(entries);
+     const outer=JSON.parse(Buffer.from(entries["combined-manifest.json"]).toString());
+     outer.files=Object.fromEntries(Object.entries(entries).filter(([n])=>n!=="combined-manifest.json").map(([n,b])=>[n,{bytes:b.length,sha256:createHash("sha256").update(b).digest("hex")}]));
+     entries["combined-manifest.json"]=Buffer.from(JSON.stringify(outer));
+     await assert.rejects(()=>hostedCommonMixedZonedCombinedSummary(zipSync(entries),combinedSource,combinedCache));
+   }
    assert.deepEqual(await hostedCommonMixedZonedSilkCorrectionSummary(hostedTable,template,snapshot),{count:template.placements.length,orderReady:false});
    await assert.rejects(()=>hostedCommonCorrectionSummary(hostedTable,template,snapshot));
    await assert.rejects(()=>hostedCommonMixedZonedSilkCorrectionSummary(hostedTable,template,{...snapshot,mixedSides:false}));
