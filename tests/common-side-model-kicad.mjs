@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonSingleFourZonePlotSummary,hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedCombinedSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonSingleFourZonedCorrectionSummary,hostedCommonSingleFourZonedCombinedSummary,hostedCommonSingleFourZonePlotSummary,hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedCombinedSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -719,21 +719,27 @@ with patch("scripts.manufacturing_server.common_single_four_zone_parts_review",
            side_effect=lambda raw: common_zone_plot_delivery(archive,json.loads(raw),False,
                  four_layer=True,single_mount=True,include_parts=True)) as build:
     raw=request(None,zoned=True)
-    with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(raw))) as z:
+    template_bytes=common_single_four_correction_preview(raw)
+    archive.with_suffix(".template.zip").write_bytes(template_bytes)
+    with zipfile.ZipFile(io.BytesIO(template_bytes)) as z:
         assert set(z.namelist())=={"corrections-template.json","source-request.json"}
         assert z.read("source-request.json")==raw
         hosted=json.loads(z.read("corrections-template.json"))
     assert {k:v for k,v in hosted.items() if k!="inputDocumentSha256"}==template
     finished={**evidence,"inputDocumentSha256":hosted["inputDocumentSha256"]}
     raw=request(finished,zoned=True)
-    with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(raw))) as z:
+    correction_bytes=common_single_four_correction_preview(raw)
+    archive.with_suffix(".correction.zip").write_bytes(correction_bytes)
+    with zipfile.ZipFile(io.BytesIO(correction_bytes)) as z:
         assert set(z.namelist())=={BOM_NAME,CPL_NAME,"corrections-review.json","preview-manifest.json","source-request.json"}
         assert z.read(BOM_NAME)==(dest/BOM_NAME).read_bytes()
         assert z.read(CPL_NAME)==(dest/CPL_NAME).read_bytes()
         preview=json.loads(z.read("preview-manifest.json"))
         assert preview==result["jlcpcbCsvPreview"]
         correction_files={n:z.read(n) for n in z.namelist()}
-    with zipfile.ZipFile(io.BytesIO(common_single_four_combined_review(raw))) as z, zipfile.ZipFile(archive) as original:
+    combined_bytes=common_single_four_combined_review(raw)
+    archive.with_suffix(".combined.zip").write_bytes(combined_bytes)
+    with zipfile.ZipFile(io.BytesIO(combined_bytes)) as z, zipfile.ZipFile(archive) as original:
         manifest=json.loads(z.read("combined-manifest.json"))
         assert manifest["format"]=="pcbwb-common-single-mount-four-layer-zone-combined-review"
         assert len(z.namelist())==26
@@ -767,7 +773,25 @@ with patch("scripts.manufacturing_server.common_single_four_zone_parts_review",
     assert build.call_count==before
     rejects_hosted(request({**finished,"format":INPUT},zoned=True))
     rejects_hosted(request({**finished,"boardSha256":"0"*64},zoned=True))
-`,zonedPartsZip,singleZonePath,mount]);
+ `,zonedPartsZip,singleZonePath,mount]);
+     {
+       const load=kind=>new Uint8Array(readFileSync(zonedPartsZip.slice(0,-4)+"."+kind+".zip"));
+       const t=load("template"),c=load("correction"),b=load("combined");
+       const tr=unzipSync(t)["source-request.json"],cr=unzipSync(c)["source-request.json"];
+       assert.equal((await hostedCommonSingleFourZonedCorrectionSummary(t,tr)).count,singleZone.project.components.length);
+       assert.equal((await hostedCommonSingleFourZonedCorrectionSummary(c,cr)).orderReady,false);
+       const checked=await hostedCommonSingleFourZonedCombinedSummary(b,cr);
+       assert.equal(checked.count,singleZone.project.components.length);
+       assert.equal(checked.layers,4);
+       await assert.rejects(()=>hostedCommonSingleFourCorrectionSummary(t,tr));
+       await assert.rejects(()=>hostedCommonSingleFourCombinedSummary(b,cr));
+       await assert.rejects(()=>hostedCommonSingleFourZonedCombinedSummary(b,tr));
+       const entries=unzipSync(b);
+       entries["DO_NOT_ORDER.txt"]=new TextEncoder().encode("tampered");
+       await assert.rejects(()=>hostedCommonSingleFourZonedCombinedSummary(zipSync(entries),cr));
+       const request=JSON.parse(new TextDecoder().decode(cr));request.zoned=false;
+       await assert.rejects(()=>hostedCommonSingleFourZonedCombinedSummary(b,new TextEncoder().encode(JSON.stringify(request))));
+     }
      // Explicit parts scope keeps the legacy 15-file geometry ZIP unchanged.
      const partsZip=prefix+"-parts.zip";
      const partsResult=reviewCommonDrills(input,{...opts,outputPath:partsZip,partsReview:true});
