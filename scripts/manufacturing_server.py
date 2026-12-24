@@ -2641,7 +2641,8 @@ def common_single_four_correction_preview(source, *, combined=False):
     """Generate a fresh audited template or corrected review-only tables.
     
     The request contains the current design and either null or a completed
-    template. Never accept an uploaded archive or a client-selected path.
+    template; an optional literal zoned=true selects the filled-board scope.
+    Never accept an uploaded archive or a client-selected path.
     """
     from .common_single_four_assembly_candidate import _calculate_fresh_parts
     from .common_side_jlcpcb_preview import BOM_NAME, CPL_NAME
@@ -2913,11 +2914,11 @@ def common_zone_plots(source, *, four_layer=False, include_silk=False, include_p
         raise Rejected("Mixed four-layer zone plots require frozen registered evidence")
     if type(single_mount) is not bool or (single_mount and (not four_layer or mixed_sides
             or include_silk or request["localEvidence"])):
-        raise Rejected("Single-mount four-layer zone plots require frozen registered evidence without silk")
+        raise Rejected("Single-mount four-layer zone plots require frozen registered evidence and geometry-only scope")
     if single_mount and document["project"].get("silkscreen"):
         raise Rejected("Single-mount zone plots do not support silkscreen")
     if type(include_parts) is not bool or type(include_silk) is not bool or (include_parts and not (include_silk or single_mount)):
-        raise Rejected("Parts review requires explicit silk or single-mount scope")
+        raise Rejected("Parts review requires explicit silk scope")
     if include_silk and (not isinstance(document["project"].get("silkscreen"), list)
                          or not document["project"]["silkscreen"]):
         raise Rejected("Nonempty common silkscreen required")
