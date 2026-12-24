@@ -48,7 +48,7 @@ def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None, zoned
         raise ValueError('CSV preview requires explicit corrections')
     with zipfile.ZipFile(io.BytesIO(body)) as archive:
         manifest = json.loads(archive.read('review-manifest.json'))
-        gerber_audit = _zone_manifest(manifest) if zoned else manifest['gerber']
+        gerber_audit = _zone_manifest(manifest) if zoned else manifest.get('gerber', {})
         if (not zoned and (manifest.get('format') != 'pcbwb-common-single-mount-four-layer-parts-review'
                 or manifest.get('status') != 'review-only'
                 or manifest.get('independentDrcExecuted') is not True
@@ -153,7 +153,10 @@ def review(design, evidence=None, *, preview_directory=None, zoned=False):
                             str(source), str(output), '--four-layer', '--single-mount-four-layer',
                             '--gerbers', '--parts-review'], cwd=root, check=True,
                            capture_output=True, timeout=180)
-            body = read_bounded(output, 32 * 1024 * 1024)
+            with output.open('rb') as stream:
+                body = stream.read(32 * 1024 * 1024 + 1)
+            if not 0 < len(body) <= 32 * 1024 * 1024:
+                raise ValueError('Invalid generated zone archive size')
     else:
         body = common_single_four_parts_review(raw)
     return _calculate_fresh_parts(body, evidence, preview_directory=preview_directory, zoned=zoned)
