@@ -1185,7 +1185,7 @@ async function singleFourCombinedSummary(bytes,source,zoned){
     const v=original.get(ref),e=corrections.get(ref);
     if(!v||!e||v[3]!==lcsc||v[4]!==e.manufacturerPart||v[5]!==value||v[6]!==pkg)reject();
   }
-  return {...summary,layers:4,count:assembly.count};
+  return {...summary,...(zoned?{layers:4}:{}),count:assembly.count};
 }
 
 
