@@ -231,7 +231,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     const mode=autoPlotMode();
     $("auto-review").disabled=!mode||plotBusy||assemblyBusy||!!fillRequest;
     const descriptions={"zoned-silk-parts":"銅箔・両面シルク・部品表/配置基準点付き（補正前）",
-      "zone-plots":"銅箔付きGerber・ドリル（部品表/配置補正は未対応）",
+      "zone-plots":singleZoneReady()?"銅箔付きGerber・ドリル（補正/統合ZIPは実装参考操作から取得）":"銅箔付きGerber・ドリル（部品表/配置補正は未対応）",
       "parts-plots":singlePlotReady()?"単一実装4層・Gerber・ドリル・部品表/配置基準点付き（補正前）":"Gerber・ドリル・部品表/配置基準点付き（補正前）",
       plots:singlePlotReady()?"単一実装4層・Gerber・ドリル（BOM/CPLなし）":"Gerber・ドリル（BOM/CPLなし）"};
     $("auto-review-status").textContent=mode?descriptions[mode]+" / 発注不可":current?
@@ -247,12 +247,13 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("parts-plots").textContent=(single?"単一実装4層":"混在4層")+"・部品表/配置基準点付き参考ZIP取得（発注不可）";
     $("parts-plots").disabled=$("plots").disabled||!current?.mixed||!(ready()||single);
     $("plots-cancel").disabled=!plotRequest||plotRequest.signal.aborted;
-    $("assembly-template").disabled=plotBusy||assemblyBusy||!!fillRequest||!(ready()||single);
-    $("assembly-submit").disabled=plotBusy||assemblyBusy||!!fillRequest||!(ready()||single)||!assembly|| (!!current?.mixed&&!single)|| (single&&!assembly.singleFour);
+    const singleAssembly=single||singleZoneReady(),zoned=singleZoneReady();
+    $("assembly-template").disabled=plotBusy||assemblyBusy||!!fillRequest||!(ready()||singleAssembly);
+    $("assembly-submit").disabled=plotBusy||assemblyBusy||!!fillRequest||!(ready()||singleAssembly)||!assembly|| (!!current?.mixed&&!singleAssembly)|| (singleAssembly&&(!assembly.singleFour||Boolean(assembly.singleZoned)!==zoned));
     $("zoned-silk-correction").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady(true)||!assembly?.zonedSnapshot;
     $("zoned-combined").disabled=$("zoned-silk-correction").disabled;
     autoPlotButtons();
-    $("assembly-combined").disabled=plotBusy||assemblyBusy||!!fillRequest||!(ready()||single)||!assembly||(single&&!assembly.singleFour);
+    $("assembly-combined").disabled=plotBusy||assemblyBusy||!!fillRequest||!(ready()||singleAssembly)||!assembly||(singleAssembly&&(!assembly.singleFour||Boolean(assembly.singleZoned)!==zoned));
     $("assembly-cancel").disabled=!assemblyRequest||assemblyRequest.signal.aborted;
     for(const el of $("assembly-fields").querySelectorAll("input"))el.disabled=assemblyBusy;
   };
@@ -1135,13 +1136,13 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     assemblyRequest=controller;assemblyBusy=true;plotButtons();
     const deadline=setTimeout(()=>cancelAssembly("取得不可: 実装参考ZIP取得の制限時間を超過しました"),360000);
     try{
-      const single=singlePlotReady();
+      const zoned=singleZoneReady(),single=singlePlotReady()||zoned;
       if(!(ready()||single)||!globalThis.crypto?.subtle)throw Error("配線済みの設計とHTTPSまたはlocalhostが必要です");
       const document=before.document,localEvidence=hasLocalEvidence(document),mixed=Boolean(before.mixed)&&!single;
       if(single&&localEvidence)throw Error("単一実装4層は固定資料のみ対応します");
       if(mixed&&(localEvidence||(submit&&!combined)))throw Error("混在4層は固定資料・統合参考ZIPのみ対応します");
       if(submit&&(!previous||previous.before!==before||previous.token!==token||
-         previous.baseSnapshot!==baseSnapshot||previous.localEvidence!==localEvidence||Boolean(previous.singleFour)!==single)){
+         previous.baseSnapshot!==baseSnapshot||previous.localEvidence!==localEvidence||Boolean(previous.singleFour)!==single||Boolean(previous.singleZoned)!==zoned)){
         clearAssembly();throw Error("設計または資料が変更されました。補正入力を再取得してください");
       }
       const corrections=submit?collectAssembly(previous):null;
@@ -1149,7 +1150,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
         assemblyStatus("送信を取り消しました");return;
       }
       if(!submit)clearAssembly();
-      const source=new TextEncoder().encode(JSON.stringify(single?{document,corrections}:{document,localEvidence,corrections}));
+      const source=new TextEncoder().encode(JSON.stringify(single?(zoned?{document,corrections,zoned:true}:{document,corrections}):{document,localEvidence,corrections}));
       if(source.length>limit)throw Error("送信JSONは2 MB以下にしてください");
       const sha=async v=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
       const hash=await sha(source);
@@ -1168,16 +1169,16 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       const response=await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:source});
       const bytes=await readSideZip(response,hash,sha,valid);
       if(!bytes||!valid())return;
-      const {hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary,hostedCommonMixedFourAssemblySummary}=await import("./browser-independent-review-project.js");
-      const result=await (single?(combined?hostedCommonSingleFourCombinedSummary:hostedCommonSingleFourCorrectionSummary)(bytes,source):mixed?hostedCommonMixedFourAssemblySummary(bytes,source,baseSnapshot):(combined?hostedCommonSideCombinedSummary:hostedCommonSideAssemblySummary)(bytes,source));
+      const {hostedCommonSingleFourZonedCombinedSummary,hostedCommonSingleFourZonedCorrectionSummary,hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary,hostedCommonMixedFourAssemblySummary}=await import("./browser-independent-review-project.js");
+      const result=await (single?(zoned?(combined?hostedCommonSingleFourZonedCombinedSummary:hostedCommonSingleFourZonedCorrectionSummary):(combined?hostedCommonSingleFourCombinedSummary:hostedCommonSingleFourCorrectionSummary))(bytes,source):mixed?hostedCommonMixedFourAssemblySummary(bytes,source,baseSnapshot):(combined?hostedCommonSideCombinedSummary:hostedCommonSideAssemblySummary)(bytes,source));
       if(!valid())return;
       if(!submit){
         showAssembly(result.template,before,token,baseSnapshot,localEvidence);
-        assembly.singleFour=single;plotButtons();
+        assembly.singleFour=single;assembly.singleZoned=zoned;plotButtons();
         assemblyStatus(result.count+" 部品の補正根拠を入力してください（未検証・発注不可）");
       }else{
         const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=window.document.createElement("a");
-        a.href=url;a.download=single?(combined?"PCBWB-COMMON-SINGLE-FOUR-LAYER-COMBINED-DO-NOT-ORDER.zip":"PCBWB-COMMON-SINGLE-FOUR-LAYER-JLCPCB-TABLES-DO-NOT-ORDER.zip"):mixed?"PCBWB-COMMON-MIXED-FOUR-LAYER-ASSEMBLY-DO-NOT-ORDER.zip":combined?"PCBWB-COMMON-SIDE-COMBINED-DO-NOT-ORDER.zip":"PCBWB-COMMON-SIDE-ASSEMBLY-DO-NOT-ORDER.zip";
+        a.href=url;a.download=single?(zoned?(combined?"PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-COMBINED-DO-NOT-ORDER.zip":"PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-JLCPCB-TABLES-DO-NOT-ORDER.zip"):(combined?"PCBWB-COMMON-SINGLE-FOUR-LAYER-COMBINED-DO-NOT-ORDER.zip":"PCBWB-COMMON-SINGLE-FOUR-LAYER-JLCPCB-TABLES-DO-NOT-ORDER.zip")):mixed?"PCBWB-COMMON-MIXED-FOUR-LAYER-ASSEMBLY-DO-NOT-ORDER.zip":combined?"PCBWB-COMMON-SIDE-COMBINED-DO-NOT-ORDER.zip":"PCBWB-COMMON-SIDE-ASSEMBLY-DO-NOT-ORDER.zip";
         window.document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
         assemblyStatus(combined?result.count+" 部品・Gerber "+result.layers+" 層の統合参考ZIP取得（発注不可）":result.count+" 部品のBOM/CPL参考ZIP取得（発注不可）");
       }
