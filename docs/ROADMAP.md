@@ -1,3 +1,9 @@
+### Single-mount four-layer zoned silk anchor review CLI (2026-12-25 JST)
+
+- PR #523 final head b091eb01 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51655127665), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51655127623) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51655127600); squash merged eacf8a77.
+- Candidate: explicit CLI --four-layer --single-mount-four-layer --gerbers --silk --parts-review emits a distinct 22-entry review archive, adding model-datum BOM/placement and independent anchor audit bound to the full artwork design and actual filled board. Only previously validated zones/artwork projected out for existing strict single-mount anchor tables; no local evidence, approval or correction. Existing browser/hosted admission remains unchanged. Added existing SMD/THT fixture coverage of both legends, DRC, mount class, exact hashes, position/rotation, nonmutation and refusal of wrong browser scope. Full CI pending.
+- Isolated V8: 162 actual shared manifest contract assertions passed; compared all 128 old flag combinations (one intentionally admitted); adapted CLI and unit test syntax plus inserted integration-test block parsed. Local git DNS failed, Bun/KiCad CLI absent. Next: verify CI, then explicit hosted delivery and browser anchor/correction integration with distinct scope; no new dependencies, user-design edits, supplier qualification or orders.
+
 ### Browser single-mount four-layer zoned silk delivery (2026-12-25 JST)
 
 - PR #522 final head ed663de3 passed [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51646603018), [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51646603002), [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51646603008); squash merged e0d5e4dd.
