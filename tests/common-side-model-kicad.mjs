@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonSingleFourZonedCorrectionSummary,hostedCommonSingleFourZonedCombinedSummary,hostedCommonSingleFourZonePlotSummary,hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedCombinedSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonSingleFourZonedSilkPlotSummary,hostedCommonSingleFourZonedCorrectionSummary,hostedCommonSingleFourZonedCombinedSummary,hostedCommonSingleFourZonePlotSummary,hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedCombinedSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -637,6 +637,19 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
      }
      await assert.rejects(()=>hostedCommonSingleFourZonePlotSummary(new Uint8Array(readFileSync(artZip)),
        new TextEncoder().encode(JSON.stringify({document:art.document,localEvidence:false}))));
+     const artBytes=new Uint8Array(readFileSync(artZip));
+     const artRequest=new TextEncoder().encode(JSON.stringify({document:art.document,localEvidence:false}));
+     const artSummary=await hostedCommonSingleFourZonedSilkPlotSummary(artBytes,artRequest);
+     assert.equal(artSummary.zoneCount,1);
+     assert.deepEqual(artSummary.silkStrokes,artInput.silkStrokes);
+     assert.equal(artSummary.localEvidence,false);
+     await assert.rejects(()=>hostedCommonSingleFourZonedSilkPlotSummary(zoneArchive,zoneRequest));
+     await assert.rejects(()=>hostedCommonMixedFourZonedSilkPlotSummary(artBytes,artRequest));
+     await assert.rejects(()=>hostedCommonSingleFourZonedSilkPlotSummary(artBytes,new TextEncoder().encode(JSON.stringify({document:art.document,localEvidence:true}))));
+     await assert.rejects(()=>hostedCommonSingleFourZonedSilkPlotSummary(artBytes,zoneRequest));
+     const corruptArt=structuredClone(artResult);
+     corruptArt.plotEvidence.silkscreenParity.Bot.strokes++;
+     await assert.rejects(()=>hostedCommonSingleFourZonedSilkPlotSummary(zipSync({...artFiles,"review-manifest.json":new TextEncoder().encode(JSON.stringify(corruptArt))}),artRequest));
      assert.equal(JSON.stringify(art.document),artSnapshot);
      execFileSync("python3",["-c",`
 import json, sys
