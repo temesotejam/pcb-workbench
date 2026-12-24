@@ -32,6 +32,9 @@ CAPABILITIES_API = "/api/manufacturing-capabilities"
 MIXED_API = "/api/mixed-review-fabrication"
 COMMON_API = "/api/common-review-fabrication"
 COMMON_SINGLE_FOUR_API = "/api/common-single-mount-four-layer-plots"
+COMMON_SINGLE_FOUR_ZONE_PLOT_API = "/api/common-single-mount-four-layer-zone-plots"
+COMMON_SINGLE_FOUR_ZONE_PLOT_INFO = b'{"service":"pcbwb-common-single-mount-four-layer-zone-plots-v1","orderReady":false,"copperLayers":4,"gerberLayers":9,"localEvidenceOptIn":false,"assemblyVerified":false,"manifestFiles":16}'
+COMMON_SINGLE_FOUR_ZONE_PLOT_FILENAME = "PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip"
 COMMON_SINGLE_FOUR_PARTS_API = "/api/common-single-mount-four-layer-parts"
 COMMON_SINGLE_FOUR_CORRECTION_API = "/api/common-single-mount-four-layer-correction"
 COMMON_SINGLE_FOUR_COMBINED_API = "/api/common-single-mount-four-layer-combined-review"
@@ -2708,7 +2711,7 @@ def common_zone_request(source, *, four_layer=False):
     return request, document, document_bytes, zones
 
 
-def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=False, include_silk=False, include_parts=False, mixed_sides=False):
+def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=False, include_silk=False, include_parts=False, mixed_sides=False, single_mount=False):
     """Check bounded fresh plot archive and exact design binding before delivery.
 
     The CLI independently audits plot geometry; this boundary checks inventory,
@@ -2719,12 +2722,17 @@ def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=Fa
             raise ValueError()
         if type(mixed_sides) is not bool or (mixed_sides and (not four_layer or local_evidence is not False)):
             raise ValueError()
-        plot_count = 10 if mixed_sides else 9 if four_layer else 7
+        if type(single_mount) is not bool or (single_mount and (not four_layer or mixed_sides
+                or include_silk or include_parts or local_evidence is not False)):
+            raise ValueError()
+        plot_count = 10 if mixed_sides or single_mount else 9 if four_layer else 7
         format_name = ("pcbwb-common-mixed-four-layer-zone-fill-review" if mixed_sides else
                        "pcbwb-common-four-layer-zone-fill-review" if four_layer else "pcbwb-common-zone-fill-review")
         if (type(include_silk) is not bool or type(include_parts) is not bool
                 or (include_parts and not include_silk)):
             raise ValueError()
+        if single_mount:
+            format_name = "pcbwb-common-single-mount-four-layer-zone-plot-review"
         if include_silk:
             format_name = (("pcbwb-common-mixed-four-layer-zoned-silk-parts-review" if include_parts else
                             "pcbwb-common-mixed-four-layer-zoned-silk-review") if mixed_sides
@@ -2804,7 +2812,9 @@ def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=Fa
                 raise ValueError()
         audits = [drill, gerber["outlineIdentity"], gerber["frontPasteGeometry"],
                   *gerber["layers"].values(), *gerber["maskGeometry"].values()]
-        if mixed_sides:
+        if single_mount and gerber["mountClass"] not in ("smd-only", "tht-only"):
+            raise ValueError()
+        if mixed_sides or single_mount:
             for key, side in (("frontPasteGeometry", "Top"), ("backPasteGeometry", "Bot")):
                 paste = gerber[key]
                 if (paste["side"] != side or paste["orderReady"] is not False
@@ -2864,10 +2874,15 @@ def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=Fa
         raise Rejected("Invalid common zone plot ZIP or snapshot binding") from exc
 
 
-def common_zone_plots(source, *, four_layer=False, include_silk=False, include_parts=False, mixed_sides=False):
+def common_zone_plots(source, *, four_layer=False, include_silk=False, include_parts=False, mixed_sides=False, single_mount=False):
     request, document, document_bytes, _ = common_zone_request(source, four_layer=four_layer)
     if type(mixed_sides) is not bool or (mixed_sides and (not four_layer or request["localEvidence"])):
         raise Rejected("Mixed four-layer zone plots require frozen registered evidence")
+    if type(single_mount) is not bool or (single_mount and (not four_layer or mixed_sides
+            or include_silk or include_parts or request["localEvidence"])):
+        raise Rejected("Single-mount four-layer zone plots require frozen registered evidence and geometry-only scope")
+    if single_mount and document["project"].get("silkscreen"):
+        raise Rejected("Single-mount zone plots do not support silkscreen")
     if type(include_parts) is not bool or type(include_silk) is not bool or (include_parts and not include_silk):
         raise Rejected("Parts review requires explicit silk scope")
     if include_silk and (not isinstance(document["project"].get("silkscreen"), list)
@@ -2891,9 +2906,11 @@ def common_zone_plots(source, *, four_layer=False, include_silk=False, include_p
             command.append("--mixed-sides")
         if request["localEvidence"]:
             command.append("--local-evidence")
+        if single_mount:
+            command.append("--single-mount-four-layer")
         if run_stage(command, work, env):
             raise Rejected("Common zone fill, DRC or plot audit rejected")
-        return common_zone_plot_delivery(archive, document, request["localEvidence"], four_layer=four_layer, include_silk=include_silk, include_parts=include_parts, mixed_sides=mixed_sides)
+        return common_zone_plot_delivery(archive, document, request["localEvidence"], four_layer=four_layer, include_silk=include_silk, include_parts=include_parts, mixed_sides=mixed_sides, single_mount=single_mount)
 
 
 def common_zoned_silk_plots(source, *, include_parts=False):
@@ -3001,6 +3018,10 @@ def common_mixed_four_zoned_silk_preview(source):
 
 def common_four_zone_preview(source):
     return common_zone_preview(source, four_layer=True)
+
+
+def common_single_four_zone_plots(source):
+    return common_zone_plots(source, four_layer=True, single_mount=True)
 
 
 def common_mixed_four_zone_plots(source):
@@ -3139,7 +3160,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  common_single_four_runner=common_single_four_plots,
                  common_single_four_parts_runner=common_single_four_parts_review,
                  common_single_four_correction_runner=common_single_four_correction_preview,
-                 common_single_four_combined_runner=common_single_four_combined_review):
+                 common_single_four_combined_runner=common_single_four_combined_review,
+                 common_single_four_zone_plot_runner=common_single_four_zone_plots):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     correction_session = CorrectionSession()
@@ -3185,6 +3207,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         COMMON_SINGLE_FOUR_COMBINED_API: (COMMON_SINGLE_FOUR_COMBINED_INFO, common_single_four_combined_runner, COMMON_SINGLE_FOUR_COMBINED_FILENAME),
         COMMON_SINGLE_FOUR_PARTS_API: (COMMON_SINGLE_FOUR_PARTS_INFO, common_single_four_parts_runner, COMMON_SINGLE_FOUR_PARTS_FILENAME),
         COMMON_SINGLE_FOUR_API: (COMMON_SINGLE_FOUR_INFO, common_single_four_runner, COMMON_SINGLE_FOUR_FILENAME),
+        COMMON_SINGLE_FOUR_ZONE_PLOT_API: (COMMON_SINGLE_FOUR_ZONE_PLOT_INFO, common_single_four_zone_plot_runner, COMMON_SINGLE_FOUR_ZONE_PLOT_FILENAME),
         COMMON_API: (COMMON_INFO, common_runner, COMMON_FILENAME),
         COMMON_LOCAL_API: (COMMON_LOCAL_INFO, common_local_runner, COMMON_LOCAL_FILENAME),
         MIXED_API: (MIXED_INFO, mixed_runner, MIXED_FILENAME),
