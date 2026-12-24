@@ -1117,7 +1117,7 @@ def run():
                             assert response.status == 200, f"Single-mount correction template HTTP {response.status}: {response.text()}"
                             expect(side("assembly-status")).to_contain_text("2 部品の補正根拠", timeout=390000)
                             expect(side("assembly-submit")).to_be_enabled()
-                            expect(side("assembly-combined")).to_be_disabled()
+                            expect(side("assembly-combined")).to_be_enabled()
                             side("assembly-submit").click()
                             expect(side("assembly-status")).to_contain_text("補正値・根拠を全て入力")
                             for key,value in (("offsetXmm","0.125"),("offsetYmm","-0.125"),
@@ -1144,9 +1144,28 @@ def run():
                                 assert m["orderReady"] is False and m["assemblyVerified"] is False
                                 assert m["centroidVerified"] is False and m["rotationVerified"] is False
                             expect(side("assembly-status")).to_contain_text("2 部品のBOM/CPL参考ZIP取得（発注不可）")
+                            with page.expect_download(timeout=390000) as combined_dl:
+                                with page.expect_response(lambda response: response.request.method == "POST"
+                                        and response.url == origin + "/api/common-single-mount-four-layer-combined-review",
+                                        timeout=390000) as combined_response:
+                                    side("assembly-combined").click()
+                                response = combined_response.value
+                                assert response.status == 200, f"Single-mount combined HTTP {response.status}: {response.text()}"
+                            assert combined_dl.value.suggested_filename == "PCBWB-COMMON-SINGLE-FOUR-LAYER-COMBINED-DO-NOT-ORDER.zip"
+                            with zipfile.ZipFile(combined_dl.value.path()) as z:
+                                assert z.testzip() is None and len(z.namelist()) == 24
+                                request=json.loads(z.read("source-request.json"))
+                                assert request["document"] == single
+                                assert request["corrections"] is not None
+                                m=json.loads(z.read("combined-manifest.json"))
+                                assert m["orderReady"] is False and m["assemblyVerified"] is False
+                                assert m["independentDrcExecuted"] is True
+                                assert set(z.namelist()) == set(m["files"]) | {"combined-manifest.json"}
+                            expect(side("assembly-status")).to_contain_text("2 部品・Gerber 9 層の統合参考ZIP取得（発注不可）")
                             side("load").set_input_files({"name":"single.json","mimeType":"application/json",
                                                           "buffer":json.dumps(single).encode("utf8")})
                             expect(side("assembly-submit")).to_be_disabled()
+                            expect(side("assembly-combined")).to_be_disabled()
                         assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
                         print("Live Chromium single-mount four-layer ZIP verified:",ref,mount,flush=True)
                     side("load").set_input_files({"name":"mixed.json","mimeType":"application/json",

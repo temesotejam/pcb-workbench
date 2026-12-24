@@ -1075,3 +1075,67 @@ export async function hostedCommonMixedFourAssemblySummary(bytes,source,baseCata
   }
   return {...summary,count:assembly.count};
 }
+
+
+// Single-mount combined archive: reuse both existing bounded validators, and
+// bind their separately checked outputs to the same fresh fabrication.
+export async function hostedCommonSingleFourCombinedSummary(bytes,source){
+  const reject=()=>{throw Error("単一実装4層統合参考ZIP内部照合に失敗しました")};
+  const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
+  if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
+     !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
+  const req=JSON.parse(dec.decode(source));
+  if(!req?.corrections||typeof req.corrections!=="object")reject();
+  const preview=["source-request.json","REVIEW_ONLY-JLCPCB-BOM.csv","REVIEW_ONLY-JLCPCB-CPL.csv",
+    "corrections-review.json","preview-manifest.json"];
+  const fixed=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json","review-manifest.json",
+    "REVIEW_ONLY-parts.csv","REVIEW_ONLY-placement.csv","REVIEW_ONLY-anchor-audit.json"];
+  const manifest="combined-manifest.json",seen=new Map();let total=0;
+  const files=unzipSync(bytes,{filter:e=>{
+    if(seen.has(e.name)||(!preview.includes(e.name)&&!fixed.includes(e.name)&&e.name!==manifest&&
+       !/^plots\/reference[A-Za-z0-9_.-]*$/.test(e.name))||
+       !Number.isSafeInteger(e.originalSize)||e.originalSize<1||e.originalSize>max)reject();
+    seen.set(e.name,e.originalSize);total+=e.originalSize;
+    if(total>max||seen.size>24)reject();return true;
+  }});
+  if(seen.size!==24||Object.keys(files).length!==24||[...seen].some(([n,v])=>files[n]?.length!==v)||
+     [...preview,...fixed,manifest].some(n=>!seen.has(n)))reject();
+  const parse=n=>JSON.parse(dec.decode(files[n]));
+  const record=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+  const names=[...seen.keys()].filter(n=>n!==manifest);
+  const combined=parse(manifest),m=parse("review-manifest.json"),p=parse("corrections-review.json"),a=parse("preview-manifest.json");
+  if(combined?.format!=="pcbwb-common-single-mount-four-layer-combined-review"||combined.version!==1||
+     combined.status!=="REVIEW_ONLY_DO_NOT_ORDER"||combined.independentDrcExecuted!==true||
+     ["orderReady","manufacturingQualified","assemblyVerified"].some(k=>combined[k]!==false)||
+     !record(combined.files)||Object.keys(combined.files).length!==names.length||
+     combined.inputDocumentSha256!==req.corrections.inputDocumentSha256||
+     ["documentSha256","boardSha256","catalogSha256"].some(k=>combined[k]!==m[k]))reject();
+  const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
+  for(const n of names){
+    const e=combined.files[n];
+    if(!Object.hasOwn(combined.files,n)||!record(e)||Object.keys(e).length!==2||
+       e.bytes!==files[n].length||e.sha256!==await sha(files[n]))reject();
+  }
+  const subset=Object.fromEntries(preview.map(n=>[n,files[n]]));
+  const assembly=await assemblySummary(null,source,subset,false,true);
+  const fab=Object.fromEntries(Object.entries(files).filter(([n])=>n!==manifest&&!preview.includes(n)));
+  const summary=await hostedCommonSingleFourPartsSummary(zipSync(fab),strToU8(JSON.stringify(req.document)));
+  const anchor=parse("REVIEW_ONLY-anchor-audit.json"),digest=n=>m.files[n]?.sha256;
+  const stable=v=>v===null||typeof v!=="object"?JSON.stringify(v):Array.isArray(v)?
+    "["+v.map(stable).join(",")+"]":"{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+stable(v[k])).join(",")+"}";
+  const outline=m.gerber.outlineIdentity;
+  if(assembly.count!==summary.partsCount||p.revisionSha256!==digest("design.json")||
+     p.catalogSha256!==m.catalogSha256||p.boardSha256!==digest("reference.kicad_pcb")||
+     p.bomSha256!==digest("REVIEW_ONLY-parts.csv")||p.placementSha256!==digest("REVIEW_ONLY-placement.csv")||
+     stable(p.anchorAudit)!==stable(anchor)||a.commonDocumentSha256!==m.documentSha256||
+     p.gerberOutlineFrame.file!==outline.file||p.gerberOutlineFrame.sha256!==outline.sha256||a.outlineSha256!==outline.sha256||
+     stable(p.gerberOutlineFrame.outlineGeometry)!==stable(m.gerber.outlineGeometry))reject();
+  const original=new Map(parseReviewParts(dec.decode(files["REVIEW_ONLY-parts.csv"])).map(v=>[v[2],v]));
+  const final=parseReviewParts(dec.decode(subset["REVIEW_ONLY-JLCPCB-BOM.csv"]),["Comment","Designator","Footprint","LCSC Part #"]);
+  const corrections=new Map(req.corrections.placements.map(v=>[v.ref,v]));
+  for(const [value,ref,pkg,lcsc] of final){
+    const v=original.get(ref),e=corrections.get(ref);
+    if(!v||!e||v[3]!==lcsc||v[4]!==e.manufacturerPart||v[5]!==value||v[6]!==pkg)reject();
+  }
+  return {...summary,count:assembly.count};
+}

@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -676,6 +676,7 @@ with patch("scripts.manufacturing_server.common_single_four_parts_review",
         assert z.read(BOM_NAME)==(dest/BOM_NAME).read_bytes()
     before=build.call_count
     combined_bytes=common_single_four_combined_review(raw)
+    parts.with_name(parts.stem+"-host-combined.zip").write_bytes(combined_bytes)
     assert build.call_count==before+1
     with zipfile.ZipFile(io.BytesIO(combined_bytes)) as z, zipfile.ZipFile(parts) as original:
         combined_manifest=json.loads(z.read("combined-manifest.json"))
@@ -792,6 +793,30 @@ for field in ("centroidVerified","revisionSha256","scope","position"):
      const alteredCorrectionManifest=JSON.parse(decoder.decode(correctedFiles[manifestName]));alteredCorrectionManifest.files[reportName]=createHash("sha256").update(reportBytes).digest("hex");
      await assert.rejects(()=>hostedCommonSingleFourCorrectionSummary(zipSync({...correctedFiles,[reportName]:reportBytes,[manifestName]:encoder.encode(JSON.stringify(alteredCorrectionManifest))}),correctedRequest));
      await assert.rejects(()=>hostedCommonSingleFourCorrectionSummary(zipSync({...correctedFiles,"unexpected.txt":encoder.encode("unexpected")}),correctedRequest));
+     const combinedBytes=new Uint8Array(readFileSync(partsZip.replace(/\.zip$/,"-host-combined.zip")));
+     const combinedFiles=unzipSync(combinedBytes);
+     const combinedRequest=combinedFiles["source-request.json"];
+     const combinedResult=await hostedCommonSingleFourCombinedSummary(combinedBytes,combinedRequest);
+     assert.equal(combinedResult.count,browserCorrection.count);
+     assert.equal(combinedResult.layers,9);
+     assert.equal(combinedResult.orderReady,false);
+     await assert.rejects(()=>hostedCommonSingleFourCombinedSummary(combinedBytes,templateRequest));
+     await assert.rejects(()=>hostedCommonSingleFourCombinedSummary(correctedBytes,correctedRequest));
+     const rejectCombined=async (mutate,rehash=false)=>{
+       const files=unzipSync(combinedBytes);
+       mutate(files);
+       if(rehash){
+         const m=JSON.parse(decoder.decode(files["combined-manifest.json"]));
+         m.files=Object.fromEntries(Object.entries(files).filter(([n])=>n!=="combined-manifest.json").map(([n,b])=>[n,{bytes:b.length,sha256:createHash("sha256").update(b).digest("hex")}]));
+         files["combined-manifest.json"]=encoder.encode(JSON.stringify(m));
+       }
+       await assert.rejects(()=>hostedCommonSingleFourCombinedSummary(zipSync(files),combinedRequest));
+     };
+     await rejectCombined(e=>{e["REVIEW_ONLY-JLCPCB-CPL.csv"][0]^=1;});
+     await rejectCombined(e=>{e["REVIEW_ONLY-JLCPCB-CPL.csv"][0]^=1;},true);
+     await rejectCombined(e=>{const m=JSON.parse(decoder.decode(e["combined-manifest.json"]));m.orderReady=true;e["combined-manifest.json"]=encoder.encode(JSON.stringify(m));});
+     await rejectCombined(e=>{e["unexpected.txt"]=encoder.encode("unexpected");},true);
+     await rejectCombined(e=>{const m=JSON.parse(decoder.decode(e["preview-manifest.json"]));m.outlineSha256="0".repeat(64);e["preview-manifest.json"]=encoder.encode(JSON.stringify(m));},true);
      const browserParts=await hostedCommonSingleFourPartsSummary(new Uint8Array(readFileSync(partsZip)),raw);
      assert.equal(browserParts.partsCount,single.document.project.components.length);
      assert.equal(browserParts.orderReady,false);
