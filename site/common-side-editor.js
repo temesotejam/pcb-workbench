@@ -25,7 +25,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <p>中心原点・表面から透視（右・上が正）。独立した作業コピー。混在モードは矩形銅箔ゾーンと両面シルク線分・文字に対応（固定資料のみ）。THT混在は明示選択した編集試験版のみ。独立DRC未実行、発注不可。JSON保存で元データと区別してください。</p>
   <label><input type="checkbox" id="common-side-mixed-load"> 次の読込をTHT・SMD混在4層の編集モードにする</label><p>混在モードでは基板寸法・登録済み円形THT（表面基準）・固定資料SMDの追加/未接続部品削除・論理ネット編集・未配線部品配置・数値配線・JSON/PCB保存に対応。回路図の部品移動・回転・ピン間配線・ラベル・経由点編集に対応。混在時もPCBマウス配線・貫通ビアに対応。回路図分岐・接合点・線分ラベル編集に対応。電気的な線分分割は対象ネットのPCB配線削除後のみ。未配線部品のPCBドラッグ移動（THT・表面/裏面SMD）に対応。混在4層の独立製造参考ZIPは認証付きホストサービス接続時のみ取得できます。混在4層のBOM/CPL補正入力と統合参考ZIPに対応（固定資料のみ）。混在モードは未充填ゾーンの追加・更新・削除に対応。ゾーン付き製造参考ZIPは専用ボタンから取得可能、発注不可。</p>
   <button type="button" id="common-side-new">空の混在4層プロジェクトを新規作成</button>
-  <p>部品・ネット・配線・銅箔・シルクは空から開始。登録済み固定資料のみ引き継ぎます（作業コピーがあればその資料、なければ通常設計の資料）。SMDのみ・THTのみでも配線編集できます。銅箔・シルクとBOM/CPLは両方の実装方式が必要です。登録済み単一実装方式でも独立製造参考ZIPを取得できます。</p>
+  <p>部品・ネット・配線・銅箔・シルクは空から開始。登録済み固定資料のみ引き継ぎます（作業コピーがあればその資料、なければ通常設計の資料）。SMDのみ・THTのみでも配線編集できます。固定資料の単一実装でも銅箔・シルクを編集できます。単一実装のシルク付き製造出力は未対応（シルク削除後に対応する参考ZIPを取得可能）。</p>
   <button type="button" id="common-side-copy">現在の共通4層設計からコピー</button>
   <label>共通JSON読込<input type="file" accept=".json,application/json" id="common-side-load"></label>
   <p role="status" id="common-side-status">未読込</p>
@@ -145,8 +145,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-fill-clear" disabled>充填表示を破棄／中止</button>
   <p role="status" id="common-side-fill-status">充填未実行</p>
   </fieldset>
-  <fieldset id="common-side-silk-group" disabled><legend>混在4層・両面シルク（参考）</legend>
-  <p>中心原点・表面から透視した mm 座標。裏面も同じ座標系。文字は裏面用に自動反転します。文字が所有する線分は文字単位で編集します。</p>
+  <fieldset id="common-side-silk-group" disabled><legend>共通4層・両面シルク（参考）</legend>
+  <p>中心原点・表面から透視した mm 座標。裏面も同じ座標系。文字は裏面用に自動反転します。文字が所有する線分は文字単位で編集します。単一実装方式のシルクは編集・JSON保存のみ、製造出力は未対応です。</p>
   <label>対象線分<select id="common-side-silk-id"></select></label>
   <label>面<select id="common-side-silk-layer"><option value="top">F.SilkS</option><option value="bottom">B.SilkS</option></select></label>
   ${["x1","y1","x2","y2","width"].map(k=>`<label>${k} mm<input id="common-side-silk-${k}" type="number" step="0.001"></label>`).join("")}
@@ -207,8 +207,8 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   }
   const plotReady=()=>!!current?.report.board&&!current.report.preview.ratlines.length&&
     (!current.mixed||!hasLocalEvidence(current.document));
-  const singleZoneEditable=()=>!!current?.mixed&&!mixedMountReady()&&!!current.report.preview.pads.length&&!hasLocalEvidence(current.document)&&!artwork(current.document.project);
-  const singleZoneReady=()=>singleZoneEditable()&&!!current.document.project.zones?.length&&!!current.document.project.routes?.length&&!current.report.preview.ratlines.length;
+  const singleZoneEditable=()=>!!current?.mixed&&!mixedMountReady()&&!!current.report.preview.pads.length&&!hasLocalEvidence(current.document);
+  const singleZoneReady=()=>singleZoneEditable()&&!artwork(current.document.project)&&!!current.document.project.zones?.length&&!!current.document.project.routes?.length&&!current.report.preview.ratlines.length;
   const zonePlotReady=(silk=false)=>!!current?.mixed&&!!current.document.project.zones?.length&&!current.report.preview.ratlines.length&&!hasLocalEvidence(current.document)&&(silk?mixedMountReady()&&!!current.document.project.silkscreen?.length:!artwork(current.document.project)&&(mixedMountReady()||singleZoneReady()));
   const ready=()=>plotReady()&&(!current.mixed||!hasLocalEvidence(current.document));
   const singlePlotReady=()=>!!current?.mixed&&!current.report.board&&!mixedMountReady()&&
@@ -540,7 +540,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   function refreshSilk(replace){
     const lines=current.document.project.silkscreen??[],labels=current.document.project.silkLabels??[];
     const owned=new Set(labels.flatMap(l=>l.lineIds));
-    $("silk-group").disabled=!mixedMountReady()||hasLocalEvidence(current.document);
+    $("silk-group").disabled=!(mixedMountReady()||singleZoneEditable())||hasLocalEvidence(current.document);
     $("silk-add").disabled=lines.length>=500;
     fill("silk-id",[["","新規"],...lines.filter(s=>!owned.has(s.id)).map(s=>[s.id,s.id+" / "+s.layer])],replace?"":$("silk-id").value);
     if(replace){$("silk-layer").value="top";$("silk-width").value=.2;for(const k of ["x1","y1","x2","y2"])$("silk-"+k).value="";}
