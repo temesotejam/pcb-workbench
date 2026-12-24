@@ -445,7 +445,7 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
      stable(doc)!==stable(parse("design.json")))reject();
   const m=parse(manifestName),record=m?.files;
   if(m?.format!==(singleMount?(includeParts?"pcbwb-common-single-mount-four-layer-zone-parts-review":"pcbwb-common-single-mount-four-layer-zone-plot-review"):includeSilk?(mixedSides?(includeParts?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review":"pcbwb-common-mixed-four-layer-zoned-silk-review"):"pcbwb-common-zoned-silk-review"):mixedSides?"pcbwb-common-mixed-four-layer-zone-fill-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review")||m.version!==1||
-     m.scope!==(mixedSides&&includeParts?"filled-board-silk-plot-anchor-review-only":includeSilk?"filled-board-silk-plot-review-only":"filled-board-plot-review-only")||
+     m.scope!==(singleMount&&includeParts?"filled-board-plot-anchor-review-only":mixedSides&&includeParts?"filled-board-silk-plot-anchor-review-only":includeSilk?"filled-board-silk-plot-review-only":"filled-board-plot-review-only")||
      m.localEvidence!==local||m.gerberVerified!==true||Object.hasOwn(m,"assemblyReview")!==includeParts||
      ["sourceModelParityVerified","partIdentityVerified","assemblyVerified","orderReady"].some(k=>m[k]!==false)||
      !record||typeof record!=="object"||Array.isArray(record)||Object.keys(record).length!==zipCount-1||
