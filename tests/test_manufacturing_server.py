@@ -693,6 +693,9 @@ class ManufacturingServerTests(unittest.TestCase):
     def test_common_single_four_zoned_silk_delivery_and_http(self):
         self._common_zone_plot_delivery_and_http(True, silk=True, single=True)
 
+    def test_common_single_four_zoned_silk_parts_delivery_and_http(self):
+        self._common_zone_plot_delivery_and_http(True, silk=True, parts=True, single=True)
+
     def _common_zone_plot_delivery_and_http(self, four, silk=False, mixed=False, parts=False, single=False):
         from unittest.mock import patch
         from scripts.manufacturing_server import (common_zone_plots, common_zone_plot_delivery,
@@ -729,6 +732,11 @@ class ManufacturingServerTests(unittest.TestCase):
                     COMMON_SINGLE_FOUR_ZONED_SILK_API, COMMON_SINGLE_FOUR_ZONED_SILK_FILENAME)
                 common_zone_plots = common_single_four_zoned_silk_plots
                 COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME = COMMON_SINGLE_FOUR_ZONED_SILK_API, COMMON_SINGLE_FOUR_ZONED_SILK_FILENAME
+                if parts:
+                    from scripts.manufacturing_server import (common_single_four_zoned_silk_parts_review,
+                        COMMON_SINGLE_FOUR_ZONED_SILK_PARTS_API, COMMON_SINGLE_FOUR_ZONED_SILK_PARTS_FILENAME)
+                    common_zone_plots = common_single_four_zoned_silk_parts_review
+                    COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME = COMMON_SINGLE_FOUR_ZONED_SILK_PARTS_API, COMMON_SINGLE_FOUR_ZONED_SILK_PARTS_FILENAME
         zone = {"id":"Z1","net":"GND","layer":"inner1" if four else "top"}
         doc = {"format":"pcbwb-persistent-mixed-review","version":1,
                "project":{"schemaVersion":4 if four else 3,"zones":[zone]},"evidence":[]}
@@ -784,8 +792,8 @@ class ManufacturingServerTests(unittest.TestCase):
         if parts:
             payload.update({"REVIEW_ONLY-parts.csv":b"parts", "REVIEW_ONLY-placement.csv":b"placement",
                             "REVIEW_ONLY-anchor-audit.json":b"{}"})
-            manifest.update(format="pcbwb-common-mixed-four-layer-zoned-silk-parts-review",
-                            scope="filled-board-silk-plot-anchor-review-only", assemblyReview={})
+            manifest.update(format="pcbwb-common-single-mount-four-layer-zoned-silk-parts-review" if single else "pcbwb-common-mixed-four-layer-zoned-silk-parts-review",
+                            scope="filled-board-plot-anchor-review-only" if single else "filled-board-silk-plot-anchor-review-only", assemblyReview={})
             manifest["files"] = {n:{"bytes":len(v),"sha256":digest(v)} for n,v in payload.items()}
             # This fixture checks the HTTP boundary, not actual KiCad geometry.
             # The manufacturing workflow separately exercises real checked_inputs.
@@ -797,7 +805,15 @@ class ManufacturingServerTests(unittest.TestCase):
                 anchor = {"reviewPartsCount":1, "boardSha256":digest(payload["reference.kicad_pcb"]),
                           "revisionSha256":digest(payload["design.json"])}
                 return manifest_hash, [anchor], {"posAndGerberOutlineFrameVerified":True,"factoryOriginVerified":False}
-            self.enterContext(patch("scripts.common_artwork_assembly_candidate.checked_inputs",side_effect=checked))
+            if single:
+                def single_template(body, *, zoned, silk):
+                    self.assertIs(zoned, True)
+                    self.assertIs(silk, True)
+                    return {"placements":[{}], "boardSha256":digest(payload["reference.kicad_pcb"]),
+                            "revisionSha256":digest(payload["design.json"])}
+                self.enterContext(patch("scripts.common_single_four_assembly_candidate._calculate_fresh_parts",side_effect=single_template))
+            else:
+                self.enterContext(patch("scripts.common_artwork_assembly_candidate.checked_inputs",side_effect=checked))
         def packed(m, files=payload):
             return gerber_zip([*files.items(),("review-manifest.json",json.dumps(m).encode())]).getvalue()
         with tempfile.TemporaryDirectory() as directory:
@@ -836,7 +852,7 @@ class ManufacturingServerTests(unittest.TestCase):
                     with self.assertRaises(Rejected):
                         legacy_delivery(output,doc,False,four_layer=True,mixed_sides=True,include_silk=True)
                 if single:
-                    for flags in (dict(single_mount=True),dict(single_mount=True,include_silk=True,include_parts=True),dict(mixed_sides=True,include_silk=True)):
+                    for flags in (dict(single_mount=True),dict(single_mount=True,include_silk=True,include_parts=not parts),dict(mixed_sides=True,include_silk=True)):
                         with self.assertRaises(Rejected):
                             legacy_delivery(output,doc,False,four_layer=True,**flags)
                     with patch("scripts.manufacturing_server.run_stage") as stage:
@@ -908,6 +924,7 @@ class ManufacturingServerTests(unittest.TestCase):
                     common_mixed_four_zone_plot_runner=lambda _: output.read_bytes(),
                     common_single_four_zone_plot_runner=lambda _: output.read_bytes(),
                     common_single_four_zoned_silk_runner=lambda _: output.read_bytes(),
+                    common_single_four_zoned_silk_parts_runner=lambda _: output.read_bytes(),
                     common_mixed_four_zoned_silk_runner=lambda _: output.read_bytes(),
                     common_mixed_four_zoned_silk_parts_runner=lambda _: output.read_bytes(),
                     common_zoned_silk_runner=lambda _: output.read_bytes())
@@ -920,7 +937,7 @@ class ManufacturingServerTests(unittest.TestCase):
                     self.assertEqual(error.exception.code,401)
                     headers = {"Authorization":auth}
                     with urlopen(Request(url,headers=headers)) as response:
-                        self.assertEqual(json.load(response)["service"],"pcbwb-common-single-mount-four-layer-zoned-silk-plots-v1" if single and silk else "pcbwb-common-single-mount-four-layer-zone-plots-v1" if single else "pcbwb-common-mixed-four-layer-zoned-silk-parts-review-v1" if parts else "pcbwb-common-mixed-four-layer-zoned-silk-plots-v1" if mixed and silk else "pcbwb-common-mixed-four-layer-zone-plots-v1" if mixed else "pcbwb-common-zoned-silk-plots-v1" if silk else ("pcbwb-common-four-layer-zone-plots-v1" if four else "pcbwb-common-zone-plots-v1"))
+                        self.assertEqual(json.load(response)["service"],"pcbwb-common-single-mount-four-layer-zoned-silk-parts-review-v1" if single and silk and parts else "pcbwb-common-single-mount-four-layer-zoned-silk-plots-v1" if single and silk else "pcbwb-common-single-mount-four-layer-zone-plots-v1" if single else "pcbwb-common-mixed-four-layer-zoned-silk-parts-review-v1" if parts else "pcbwb-common-mixed-four-layer-zoned-silk-plots-v1" if mixed and silk else "pcbwb-common-mixed-four-layer-zone-plots-v1" if mixed else "pcbwb-common-zoned-silk-plots-v1" if silk else ("pcbwb-common-four-layer-zone-plots-v1" if four else "pcbwb-common-zone-plots-v1"))
                     with urlopen(Request(url,headers=headers,method="HEAD")) as response:
                         self.assertEqual(response.read(),b"")
                     headers["Content-Type"]="application/json"
