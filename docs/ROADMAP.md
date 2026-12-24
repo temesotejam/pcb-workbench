@@ -1,3 +1,10 @@
+### Hosted single-mount four-layer zoned silk anchor delivery (2026-12-25 JST)
+
+- PR #524 final head 67c6c3f6 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51663733268), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51663733280) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51663733269); squash merged 3945b450.
+- Candidate: authenticated GET/HEAD/POST `/api/common-single-mount-four-layer-zoned-silk-parts-review` delivers the explicit fresh 22-entry archive from the existing KiCad CLI. Reuse bounded ZIP inventory, exact design and file hashes, zone/DRC/drill/plot/legend audits and detached anchor checks; new artwork anchor scope is explicit, frozen registered evidence only. Internal anchor template has a distinct identity, refuses corrections/CSV output; legacy zoned and artwork-free callers remain separate. No browser connection or factory qualification.
+- Local Python: 48/48 assertions on copied actual manifest admission function, synthetic SMD/THT records and cross-scope/legend/qualification rejection. Added actual server synthetic HTTP/ZIP test, capability discovery entry and six real fixture archive delivery/anchor/cross-scope regressions. Local git DNS failed, Bun/KiCad CLI absent; new full CI not yet verified. Require all final-head workflows before merging. No user design, dependency, stock claims, orders or payments.
+- Next: check CI, then reuse the existing fresh correction engine with a distinct artwork-aware correction input/output identity and CSV format before connecting browser combined delivery. Keep all production approval gates closed.
+
 ### Single-mount four-layer zoned silk anchor review CLI (2026-12-25 JST)
 
 - PR #523 final head b091eb01 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51655127665), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51655127623) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51655127600); squash merged eacf8a77.
