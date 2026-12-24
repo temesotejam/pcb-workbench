@@ -74,6 +74,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             server.COMMON_SINGLE_FOUR_PARTS_API: "zip",
             server.COMMON_SINGLE_FOUR_API: "zip",
             server.COMMON_SINGLE_FOUR_ZONE_PLOT_API: "zip",
+            server.COMMON_SINGLE_FOUR_ZONED_SILK_API: "zip",
             server.COMMON_API: "zip",
             server.COMMON_LOCAL_API: "zip",
             server.MIXED_API: "zip",
