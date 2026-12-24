@@ -1,3 +1,9 @@
+### Single-mount zoned parts CI compatibility repair (2026-12-24 JST)
+
+- PR #515 head fa67c7ff: [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51557240045) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51557239941) passed; [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51557240195/job/159343362220) failed in tests/round-tht-board-kicad.mjs:1398 before reaching the new single-mount fixtures. Existing rejection expects /requires silk and Gerber/; new gate changed that diagnostic even for unchanged legacy invalid inputs.
+- a393e759 restores the original diagnostic on the legacy scope and leaves the new single-mount admission (explicit four-layer Gerber, frozen evidence, no silk) intact. Isolated execution of the actual old and repaired option gates over all 256 boolean combinations found zero acceptance changes, 30 restored diagnostics; two legacy regex checks and one new-scope acceptance check passed. No regression weakened; real KiCad tests still pending repaired final-head CI.
+- Local git DNS failed again, Bun/KiCad CLI absent. Do not merge until all final-head workflows pass. Next: fix any remaining CI failures, then reuse the existing correction engine for zoned JLCPCB-header review CSV and browser delivery. No user-design edits, dependencies, qualification or orders.
+
 ### Single-mount four-layer zoned parts review (2026-12-24 JST)
 
 - PR #514 final head 9430b970 passed all three workflows ([build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51547153681), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51547153684), [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51547153712)); squash merged aa1bf0cad34580667637bf062edb015f1b5f5654.
