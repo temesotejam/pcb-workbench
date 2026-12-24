@@ -27,12 +27,14 @@ def csv_bytes(header, data):
     return raw.encode('utf-8')
 
 
-def preview_files(report, bom, placement, *, mixed_four=False, single_four=False):
+def preview_files(report, bom, placement, *, mixed_four=False, single_four=False, zoned=False):
     """Generate exact header previews, using the same freshly audited inputs."""
-    if type(single_four) is not bool or type(mixed_four) is not bool or (single_four and mixed_four):
+    if (type(single_four) is not bool or type(mixed_four) is not bool or type(zoned) is not bool
+            or (single_four and mixed_four) or (zoned and not single_four)):
         raise ValueError('Invalid common four-layer preview scope')
     common_four = mixed_four or single_four
-    expected_format = ('pcbwb-common-single-mount-four-layer-correction-review' if single_four else
+    expected_format = ('pcbwb-common-single-mount-four-layer-zone-correction-review' if zoned else
+                       'pcbwb-common-single-mount-four-layer-correction-review' if single_four else
                        'pcbwb-common-mixed-four-layer-correction-review' if mixed_four else
                        'pcbwb-common-side-assembly-correction-review')
     if (report.get('format') != expected_format
@@ -89,7 +91,8 @@ def preview_files(report, bom, placement, *, mixed_four=False, single_four=False
     files = {BOM_NAME: csv_bytes(BOM_COLUMNS, bom_rows),
              CPL_NAME: csv_bytes(CPL_COLUMNS, cpl_rows),
              'corrections-review.json': (json.dumps(report, indent=2, allow_nan=False) + '\n').encode('utf-8')}
-    manifest = {'format': ('pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview' if single_four else
+    manifest = {'format': ('pcbwb-common-single-mount-four-layer-zone-jlcpcb-csv-preview' if zoned else
+                           'pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview' if single_four else
                            'pcbwb-common-mixed-four-layer-jlcpcb-csv-preview' if mixed_four else
                            'pcbwb-common-side-jlcpcb-csv-preview'), 'version': 1,
                 'status': 'REVIEW_ONLY_DO_NOT_ORDER', 'orderReady': False,
@@ -109,8 +112,8 @@ def preview_files(report, bom, placement, *, mixed_four=False, single_four=False
     return files, manifest
 
 
-def write_preview(directory, report, bom, placement, *, mixed_four=False, single_four=False):
-    files, manifest = preview_files(report, bom, placement, mixed_four=mixed_four, single_four=single_four)
+def write_preview(directory, report, bom, placement, *, mixed_four=False, single_four=False, zoned=False):
+    files, manifest = preview_files(report, bom, placement, mixed_four=mixed_four, single_four=single_four, zoned=zoned)
     # Exclusive directory and file creation: never overwrite an existing design.
     directory.mkdir()
     created = []
