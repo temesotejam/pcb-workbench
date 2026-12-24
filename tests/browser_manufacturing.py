@@ -1178,7 +1178,9 @@ def run():
                         expect(side("zone-status")).to_contain_text("1 / 16")
                         expect(side("zone-plots")).to_be_enabled()
                         expect(side("auto-review")).to_be_enabled()
-                        for unavailable in ("fill-run","plots","parts-plots","assembly-template","zoned-silk-plots"):
+                        expect(side("assembly-template")).to_be_enabled()
+                        expect(side("assembly-combined")).to_be_disabled()
+                        for unavailable in ("fill-run","plots","parts-plots","zoned-silk-plots"):
                             expect(side(unavailable)).to_be_disabled()
                         with page.expect_download() as zoned_saved:
                             side("save").click()
@@ -1203,10 +1205,43 @@ def run():
                             assert set(z.namelist()) == set(m["files"]) | {"review-manifest.json"}
                             assert json.loads(z.read("design.json")) == zoned_design
                         expect(side("plots-status")).to_contain_text("銅箔付き単一実装4層参考ZIP取得")
+                        # One real SMD and one THT case across the generic families.
+                        if (ref,mount) in (("R1","smd"),("C1","tht")):
+                            with page.expect_response(lambda response: response.request.method == "POST"
+                                    and response.url == origin + "/api/common-single-mount-four-layer-correction",
+                                    timeout=390000) as zoned_template:
+                                side("assembly-template").click()
+                            response=zoned_template.value
+                            assert response.status == 200, f"Zoned template HTTP {response.status}: {response.text()}"
+                            expect(side("assembly-status")).to_contain_text("2 部品の補正根拠", timeout=390000)
+                            for key,value in (("offsetXmm","0.125"),("offsetYmm","-0.125"),
+                                              ("angleOffsetDeg","15"),("datumSource","synthetic fixture only"),
+                                              ("orientationSource","synthetic fixture only")):
+                                fields=side("assembly-fields").locator(f'input[data-correction="{key}"]')
+                                expect(fields).to_have_count(2)
+                                for field in fields.all():
+                                    field.fill(value)
+                            with page.expect_download(timeout=390000) as zoned_combined:
+                                with page.expect_response(lambda response: response.request.method == "POST"
+                                        and response.url == origin + "/api/common-single-mount-four-layer-combined-review",
+                                        timeout=390000) as zoned_combined_response:
+                                    side("assembly-combined").click()
+                                response=zoned_combined_response.value
+                                assert response.status == 200, f"Zoned combined HTTP {response.status}: {response.text()}"
+                            assert zoned_combined.value.suggested_filename == "PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-COMBINED-DO-NOT-ORDER.zip"
+                            with zipfile.ZipFile(zoned_combined.value.path()) as z:
+                                assert z.testzip() is None and len(z.namelist()) == 26
+                                m=json.loads(z.read("combined-manifest.json"))
+                                assert m["format"] == "pcbwb-common-single-mount-four-layer-zone-combined-review"
+                                assert m["orderReady"] is False and m["assemblyVerified"] is False
+                                request=json.loads(z.read("source-request.json"))
+                                assert request["zoned"] is True and request["document"] == zoned_design
+                            expect(side("assembly-status")).to_contain_text("2 部品・Gerber 4 層の統合参考ZIP取得")
                         side("zone-id").select_option(zoned_design["project"]["zones"][0]["id"])
                         side("zone-remove").click()
                         expect(side("zone-status")).to_contain_text("0 / 16")
                         expect(side("zone-plots")).to_be_disabled()
+                        expect(side("assembly-combined")).to_be_disabled()
                         expect(side("parts-plots")).to_be_enabled()
                         with page.expect_download() as unzoned_saved:
                             side("save").click()

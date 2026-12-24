@@ -416,8 +416,8 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
   const max=32*1024*1024;
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
      !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
-  if(typeof fourLayer!=="boolean"||typeof includeSilk!=="boolean"||typeof includeParts!=="boolean"||(includeParts&&!includeSilk)||typeof mixedSides!=="boolean"||
-     (mixedSides&&!fourLayer)||typeof singleMount!=="boolean"||(singleMount&&(!fourLayer||mixedSides||includeSilk||includeParts)))reject();
+  if(typeof fourLayer!=="boolean"||typeof includeSilk!=="boolean"||typeof includeParts!=="boolean"||(includeParts&&!includeSilk&&!singleMount)||typeof mixedSides!=="boolean"||
+     (mixedSides&&!fourLayer)||typeof singleMount!=="boolean"||(singleMount&&(!fourLayer||mixedSides||includeSilk)))reject();
   const plotCount=(mixedSides||singleMount)?10:fourLayer?9:7,legendCount=includeSilk?2:0,zipCount=plotCount+legendCount+7+(includeParts?3:0);
   const fixed=["design.json","bare.kicad_pcb","reference.kicad_pcb","reference.kicad_dru","drc.json","DO_NOT_ORDER.txt"];
   const bom="REVIEW_ONLY-parts.csv",pos="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
@@ -444,8 +444,8 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
   if(doc?.project?.schemaVersion!==(fourLayer?4:3)||typeof local!=="boolean"||((mixedSides||singleMount)&&local!==false)||!Array.isArray(zones)||!zones.length||zones.length>16||
      stable(doc)!==stable(parse("design.json")))reject();
   const m=parse(manifestName),record=m?.files;
-  if(m?.format!==(singleMount?"pcbwb-common-single-mount-four-layer-zone-plot-review":includeSilk?(mixedSides?(includeParts?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review":"pcbwb-common-mixed-four-layer-zoned-silk-review"):"pcbwb-common-zoned-silk-review"):mixedSides?"pcbwb-common-mixed-four-layer-zone-fill-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review")||m.version!==1||
-     m.scope!==(mixedSides&&includeParts?"filled-board-silk-plot-anchor-review-only":includeSilk?"filled-board-silk-plot-review-only":"filled-board-plot-review-only")||
+  if(m?.format!==(singleMount?(includeParts?"pcbwb-common-single-mount-four-layer-zone-parts-review":"pcbwb-common-single-mount-four-layer-zone-plot-review"):includeSilk?(mixedSides?(includeParts?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review":"pcbwb-common-mixed-four-layer-zoned-silk-review"):"pcbwb-common-zoned-silk-review"):mixedSides?"pcbwb-common-mixed-four-layer-zone-fill-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review")||m.version!==1||
+     m.scope!==(singleMount&&includeParts?"filled-board-plot-anchor-review-only":mixedSides&&includeParts?"filled-board-silk-plot-anchor-review-only":includeSilk?"filled-board-silk-plot-review-only":"filled-board-plot-review-only")||
      m.localEvidence!==local||m.gerberVerified!==true||Object.hasOwn(m,"assemblyReview")!==includeParts||
      ["sourceModelParityVerified","partIdentityVerified","assemblyVerified","orderReady"].some(k=>m[k]!==false)||
      !record||typeof record!=="object"||Array.isArray(record)||Object.keys(record).length!==zipCount-1||
@@ -504,7 +504,13 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
     }
     summary.silkStrokes={top:rows.Top.strokes,bottom:rows.Bot.strokes};
   }else if(Object.hasOwn(evidence,"silkscreenParity")||Object.hasOwn(m,"silkQualified"))reject();
-  if(includeParts&&mixedSides){
+  if(includeParts&&singleMount){
+    const a=m.assemblyReview;
+    if(a?.boardSha256!==record["reference.kicad_pcb"].sha256||
+       a.partIdentityVerified!==false||a.sourceAuthenticityVerified!==false||
+       typeof m.catalogSha256!=="string"||!/^[0-9a-f]{64}$/.test(m.catalogSha256))reject();
+    summary.partsCount=validateModelDatumReviewParts(m,files,doc,decoder,parse,record,reject,{allowMixedSides:true});
+  }else if(includeParts&&mixedSides){
     const a=m.assemblyReview;
     if(a?.boardSha256!==record['reference.kicad_pcb'].sha256||a.partIdentityVerified!==false||a.sourceAuthenticityVerified!==false||
        JSON.stringify(a.files)!==JSON.stringify([bom,pos,audit]))reject();
@@ -819,7 +825,10 @@ export async function hostedCommonSideAssemblySummary(bytes,source){
 export async function hostedCommonSingleFourCorrectionSummary(bytes,source){
   return assemblySummary(bytes,source,null,false,true);
 }
-async function assemblySummary(bytes,source,providedFiles=null,mixed=false,single=false){
+export async function hostedCommonSingleFourZonedCorrectionSummary(bytes,source){
+  return assemblySummary(bytes,source,null,false,true,true);
+}
+async function assemblySummary(bytes,source,providedFiles=null,mixed=false,single=false,zoned=false){
   const commonFour=mixed||single;
   const reject=()=>{throw Error("両面実装参考ZIPの内容照合に失敗しました")};
   const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
@@ -832,15 +841,15 @@ async function assemblySummary(bytes,source,providedFiles=null,mixed=false,singl
   const identities=["ref","lcsc","manufacturerPart","package","side"];
   if(!(source instanceof Uint8Array)||source.length>2000000||(!providedFiles&&(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max)))reject();
   const req=JSON.parse(dec.decode(source)),doc=req.document,cs=doc?.project?.components;
-  if(!exact(req,single?["document","corrections"]:["document","localEvidence","corrections"])||(!single&&typeof req.localEvidence!=="boolean")||
-     (single&&(doc?.project?.board?.copperLayerCount!==4||doc.project.zones?.length||Object.hasOwn(doc.project,"silkscreen")||Object.hasOwn(doc.project,"silkLabels")))||
+  if(!exact(req,single?(zoned?["document","corrections","zoned"]:["document","corrections"]):["document","localEvidence","corrections"])||(!single&&typeof req.localEvidence!=="boolean")||
+     (single&&(doc?.project?.board?.copperLayerCount!==4||(zoned?(req.zoned!==true||!Array.isArray(doc.project.zones)||!doc.project.zones.length):!!doc.project.zones?.length)||Object.hasOwn(doc.project,"silkscreen")||Object.hasOwn(doc.project,"silkLabels")))||
      doc?.project?.schemaVersion!==4||!Array.isArray(cs)||!cs.length||cs.length>100)reject();
   const components=new Map(cs.map(c=>[c.ref,c]));
   if(components.size!==cs.length)reject();
   const template=t=>{
     const binding=single?["revisionSha256","boardSha256","catalogSha256","bomSha256","placementSha256","inputDocumentSha256"]:mixed?["revisionSha256","boardSha256","catalogSha256"]:["inputDocumentSha256","commonDocumentSha256","footprintsSha256"];
     if(!exact(t,["format","version","placements",...binding,...(commonFour?[]:["orderReady","localEvidence"])])||
-       t.format!==(single?"pcbwb-common-single-mount-four-layer-correction-input":mixed?"pcbwb-common-mixed-four-layer-correction-input":"pcbwb-hosted-common-side-correction-input")||t.version!==1||
+       t.format!==(single?(zoned?"pcbwb-common-single-mount-four-layer-zone-correction-input":"pcbwb-common-single-mount-four-layer-correction-input"):mixed?"pcbwb-common-mixed-four-layer-correction-input":"pcbwb-hosted-common-side-correction-input")||t.version!==1||
        (!single&&(mixed?req.localEvidence!==false:(t.orderReady!==false||t.localEvidence!==req.localEvidence)))||!binding.every(k=>hash(t[k]))||
        !Array.isArray(t.placements)||t.placements.length!==cs.length)reject();
     const refs=new Set();
@@ -873,9 +882,9 @@ async function assemblySummary(bytes,source,providedFiles=null,mixed=false,singl
   const t=template(req.corrections),m=parse(manifest),p=parse(report);
   const flags=["orderReady","assemblyVerified","partIdentityVerified","stockVerified"];
   const binding=commonFour?["boardSha256","catalogSha256"]:["commonDocumentSha256","footprintsSha256"];
-  if(m?.format!==(single?"pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview":mixed?"pcbwb-common-mixed-four-layer-jlcpcb-csv-preview":"pcbwb-common-side-jlcpcb-csv-preview")||m.version!==1||m.status!=="REVIEW_ONLY_DO_NOT_ORDER"||
+  if(m?.format!==(single?(zoned?"pcbwb-common-single-mount-four-layer-zone-jlcpcb-csv-preview":"pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview"):mixed?"pcbwb-common-mixed-four-layer-jlcpcb-csv-preview":"pcbwb-common-side-jlcpcb-csv-preview")||m.version!==1||m.status!=="REVIEW_ONLY_DO_NOT_ORDER"||
      m.units!=="mm"||m.referenceCount!==cs.length||[...flags,"factoryOriginVerified"].some(k=>m[k]!==false)||
-     p?.format!==(single?"pcbwb-common-single-mount-four-layer-correction-review":mixed?"pcbwb-common-mixed-four-layer-correction-review":"pcbwb-common-side-assembly-correction-review")||p.version!==1||
+     p?.format!==(single?(zoned?"pcbwb-common-single-mount-four-layer-zone-correction-review":"pcbwb-common-single-mount-four-layer-correction-review"):mixed?"pcbwb-common-mixed-four-layer-correction-review":"pcbwb-common-side-assembly-correction-review")||p.version!==1||
      (commonFour&&(p.freshIndependentFabricationReview!==true||p.factoryOriginVerified!==false||
        ["centroidVerified","rotationVerified","sourceAuthenticated"].some(k=>m[k]!==false)||
        m.commonDocumentSha256!==t.revisionSha256||p.revisionSha256!==t.revisionSha256))||
@@ -1123,6 +1132,12 @@ async function verifyCombinedFourDigests(entries,files,seen,manifest,sha,reject)
 }
 
 export async function hostedCommonSingleFourCombinedSummary(bytes,source){
+  return singleFourCombinedSummary(bytes,source,false);
+}
+export async function hostedCommonSingleFourZonedCombinedSummary(bytes,source){
+  return singleFourCombinedSummary(bytes,source,true);
+}
+async function singleFourCombinedSummary(bytes,source,zoned){
   const reject=()=>{throw Error("単一実装4層統合参考ZIP内部照合に失敗しました")};
   const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
@@ -1133,32 +1148,36 @@ export async function hostedCommonSingleFourCombinedSummary(bytes,source){
     "corrections-review.json","preview-manifest.json"];
   const fixed=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json","review-manifest.json",
     "REVIEW_ONLY-parts.csv","REVIEW_ONLY-placement.csv","REVIEW_ONLY-anchor-audit.json"];
+  if(zoned)fixed.push("bare.kicad_pcb","DO_NOT_ORDER.txt");
   const manifest="combined-manifest.json";
   const {files,seen}=readCombinedFourInventory(bytes,[...preview,...fixed,manifest],
-    /^plots\/reference[A-Za-z0-9_.-]*$/,24,max,reject);
+    /^plots\/reference[A-Za-z0-9_.-]*$/,zoned?26:24,max,reject);
   const parse=n=>JSON.parse(dec.decode(files[n]));
   const combined=parse(manifest),m=parse("review-manifest.json"),p=parse("corrections-review.json"),a=parse("preview-manifest.json");
-  if(combined?.format!=="pcbwb-common-single-mount-four-layer-combined-review"||combined.version!==1||
+  if(combined?.format!==(zoned?"pcbwb-common-single-mount-four-layer-zone-combined-review":"pcbwb-common-single-mount-four-layer-combined-review")||combined.version!==1||
      combined.status!=="REVIEW_ONLY_DO_NOT_ORDER"||combined.independentDrcExecuted!==true||
      ["orderReady","manufacturingQualified","assemblyVerified"].some(k=>combined[k]!==false)||
      combined.inputDocumentSha256!==req.corrections.inputDocumentSha256||
-     ["documentSha256","boardSha256","catalogSha256"].some(k=>combined[k]!==m[k]))reject();
+     combined.catalogSha256!==m.catalogSha256||
+     combined.documentSha256!==(zoned?m.files?.["design.json"]?.sha256:m.documentSha256)||
+     combined.boardSha256!==(zoned?m.plotEvidence?.filledBoardSha256:m.boardSha256))reject();
   const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
   await verifyCombinedFourDigests(combined.files,files,seen,manifest,sha,reject);
   const subset=Object.fromEntries(preview.map(n=>[n,files[n]]));
-  const assembly=await assemblySummary(null,source,subset,false,true);
+  const assembly=await assemblySummary(null,source,subset,false,true,zoned);
   const fab=Object.fromEntries(Object.entries(files).filter(([n])=>n!==manifest&&!preview.includes(n)));
-  const summary=await hostedCommonSingleFourPartsSummary(zipSync(fab),strToU8(JSON.stringify(req.document)));
+  const summary=zoned?await hostedZonePlotSummary(zipSync(fab),strToU8(JSON.stringify({document:req.document,localEvidence:false})),{fourLayer:true,singleMount:true,includeParts:true}):
+    await hostedCommonSingleFourPartsSummary(zipSync(fab),strToU8(JSON.stringify(req.document)));
   const anchor=parse("REVIEW_ONLY-anchor-audit.json"),digest=n=>m.files[n]?.sha256;
   const stable=v=>v===null||typeof v!=="object"?JSON.stringify(v):Array.isArray(v)?
     "["+v.map(stable).join(",")+"]":"{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+stable(v[k])).join(",")+"}";
-  const outline=m.gerber.outlineIdentity;
+  const gerber=zoned?m.plotEvidence.gerber:m.gerber,outline=gerber.outlineIdentity;
   if(assembly.count!==summary.partsCount||p.revisionSha256!==digest("design.json")||
      p.catalogSha256!==m.catalogSha256||p.boardSha256!==digest("reference.kicad_pcb")||
      p.bomSha256!==digest("REVIEW_ONLY-parts.csv")||p.placementSha256!==digest("REVIEW_ONLY-placement.csv")||
-     stable(p.anchorAudit)!==stable(anchor)||a.commonDocumentSha256!==m.documentSha256||
+     stable(p.anchorAudit)!==stable(anchor)||a.commonDocumentSha256!==combined.documentSha256||
      p.gerberOutlineFrame.file!==outline.file||p.gerberOutlineFrame.sha256!==outline.sha256||a.outlineSha256!==outline.sha256||
-     stable(p.gerberOutlineFrame.outlineGeometry)!==stable(m.gerber.outlineGeometry))reject();
+     stable(p.gerberOutlineFrame.outlineGeometry)!==stable(gerber.outlineGeometry))reject();
   const original=new Map(parseReviewParts(dec.decode(files["REVIEW_ONLY-parts.csv"])).map(v=>[v[2],v]));
   const final=parseReviewParts(dec.decode(subset["REVIEW_ONLY-JLCPCB-BOM.csv"]),["Comment","Designator","Footprint","LCSC Part #"]);
   const corrections=new Map(req.corrections.placements.map(v=>[v.ref,v]));
@@ -1166,7 +1185,7 @@ export async function hostedCommonSingleFourCombinedSummary(bytes,source){
     const v=original.get(ref),e=corrections.get(ref);
     if(!v||!e||v[3]!==lcsc||v[4]!==e.manufacturerPart||v[5]!==value||v[6]!==pkg)reject();
   }
-  return {...summary,count:assembly.count};
+  return {...summary,...(zoned?{layers:4}:{}),count:assembly.count};
 }
 
 
