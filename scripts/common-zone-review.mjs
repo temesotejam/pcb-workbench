@@ -8,12 +8,12 @@ import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import {openCommonSilkReviewDocument} from "../site/common-silk-review.js";
 import {readJson} from "./workspace-json.mjs";
-import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument,openCommonMixedSideFourLayerReviewDocument,prepareCommonSingleMountZoneReview,checkCommonZoneConnectivityCandidate} from "../site/round-tht-migration.js";
+import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument,openCommonMixedSideFourLayerReviewDocument,prepareCommonSingleMountReviewBoard,prepareCommonSingleMountZoneReview,checkCommonZoneConnectivityCandidate} from "../site/round-tht-migration.js";
 import {resolveWorkspace,workspaceDocument} from "../site/draft-workspace.js";
 import {validateProject} from "../site/project-model.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {referenceReviewRules,appendReferenceSilkscreen} from "../site/reference-review-board.js";
-import {commonZonedSilkAssemblyReviewTables,commonMixedFourLayerAssemblyReviewTables} from "../site/assembly-review.js";
+import {commonZonedSilkAssemblyReviewTables,commonMixedFourLayerAssemblyReviewTables,commonSingleMountFourLayerAssemblyReviewTables} from "../site/assembly-review.js";
 import {checkCommonAssemblyAudit,checkCommonReviewDrc,commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,commonReviewPlotInventory} from "./common-drill-review.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
@@ -114,7 +114,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
   const mixedSides=options.mixedSides===true;
   if(options.singleMountFourLayer!==undefined&&typeof options.singleMountFourLayer!=="boolean")throw Error("Invalid single-mount zone option");
   const singleMountFourLayer=options.singleMountFourLayer===true;
-  if(singleMountFourLayer&&(!fourLayer||mixedSides||includeSilk||silkPreview||partsReview||options.localEvidence===true||options.includeGerbers!==true))
+  if(singleMountFourLayer&&(!fourLayer||mixedSides||includeSilk||silkPreview||options.localEvidence===true||options.includeGerbers!==true))
     throw Error("Single-mount zones require explicit four-layer Gerber review with frozen evidence only");
   const dualSidePlots=mixedSides||singleMountFourLayer;
   if(mixedSides&&!fourLayer)
@@ -123,7 +123,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
     throw Error("Mixed zoned assembly requires frozen evidence");
   if(mixedSides&&includeSilk&&options.localEvidence===true)
     throw Error("Mixed zoned silk requires frozen evidence");
-  if(partsReview&&(!includeSilk||options.includeGerbers!==true))throw Error("Combined parts review requires silk and Gerber export");
+  if(partsReview&&((!includeSilk&&!singleMountFourLayer)||options.includeGerbers!==true))throw Error("Combined parts review requires Gerber export and explicit supported scope");
   if(silkPreview&&(!mixedSides||!fourLayer||!includeSilk||options.includeGerbers===true||partsReview||options.localEvidence===true))
     throw Error("Silk fill preview requires explicit mixed four-layer frozen artwork without plots or assembly");
   if(includeSilk&&options.includeGerbers!==true&&!silkPreview)throw Error("Combined silk review requires Gerber export");
@@ -218,7 +218,16 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
       // mixed anchor-table generator; revision and audit bind the full design
       // and the actual filled board.
       let tables;
-      if(mixedSides){
+      if(singleMountFourLayer){
+        // Frozen single-mount admission already checked the complete routed
+        // design. Strip only zones for the existing anchor table generator;
+        // bind the tables to the full zoned revision and actual filled board.
+        const bare=structuredClone(document);
+        delete bare.project.zones;
+        const admitted=prepareCommonSingleMountReviewBoard(JSON.parse(catalogBytes),bare);
+        if(!isDeepStrictEqual(admitted.document,bare))throw Error("Single-mount assembly projection changed");
+        tables=commonSingleMountFourLayerAssemblyReviewTables(admitted.document.project,catalog,revision);
+      }else if(mixedSides){
         const bare=structuredClone(document);
         delete bare.project.zones;delete bare.project.silkscreen;delete bare.project.silkLabels;
         const admitted=openCommonMixedSideFourLayerReviewDocument(catalog,bare,{includeCatalog:true});
@@ -255,7 +264,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
       "REVIEW ONLY: nominal plotted geometry and DRC; no full-board model parity, process or assembly approval.\n":
       "REVIEW ONLY: no Gerber or independent full-board parity.\n");
     const files=Object.fromEntries(paths.map(p=>{const data=bounded(join(dir,p));return [p,{bytes:data.length,sha256:sha(data)}]}));
-    const manifest={format:singleMountFourLayer?"pcbwb-common-single-mount-four-layer-zone-plot-review":silkPreview?"pcbwb-common-mixed-four-layer-zoned-silk-fill-review":mixedSides?(includeSilk?(partsReview?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review":"pcbwb-common-mixed-four-layer-zoned-silk-review"):"pcbwb-common-mixed-four-layer-zone-fill-review"):includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:silkPreview?"filled-board-silk-preview-only":mixedSides&&partsReview?"filled-board-silk-plot-anchor-review-only":includeSilk?"filled-board-silk-plot-review-only":plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
+    const manifest={format:singleMountFourLayer?(partsReview?"pcbwb-common-single-mount-four-layer-zone-parts-review":"pcbwb-common-single-mount-four-layer-zone-plot-review"):silkPreview?"pcbwb-common-mixed-four-layer-zoned-silk-fill-review":mixedSides?(includeSilk?(partsReview?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review":"pcbwb-common-mixed-four-layer-zoned-silk-review"):"pcbwb-common-mixed-four-layer-zone-fill-review"):includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:singleMountFourLayer&&partsReview?"filled-board-plot-anchor-review-only":silkPreview?"filled-board-silk-preview-only":mixedSides&&partsReview?"filled-board-silk-plot-anchor-review-only":includeSilk?"filled-board-silk-plot-review-only":plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
       ...(includeSilk?{copperLayers:fourLayer?4:2,silkQualified:false}:{}),
       catalogSha256:sha(catalogBytes),localEvidence:options.localEvidence===true,drc,zoneParity:parity,files,
       ...(plotEvidence?{plotEvidence}:{}),...(assemblyReview?{assemblyReview}:{}),gerberVerified:!!plotEvidence,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};
