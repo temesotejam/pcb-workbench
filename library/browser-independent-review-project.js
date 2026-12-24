@@ -1079,6 +1079,25 @@ export async function hostedCommonMixedFourAssemblySummary(bytes,source,baseCata
 
 // Single-mount combined archive: reuse both existing bounded validators, and
 // bind their separately checked outputs to the same fresh fabrication.
+// Shared bounded inventory admission for both four-layer combined archive layouts.
+// The caller supplies the exact layout; cryptographic and semantic checks remain separate.
+function readCombinedFourInventory(bytes,required,optional,count,max,reject){
+  const seen=new Map();let total=0;
+  const names=new Set(required);
+  const files=unzipSync(bytes,{filter:e=>{
+    const n=e.name,v=e.originalSize;
+    if(seen.has(n)||(!names.has(n)&&!optional.test(n))||
+       !Number.isSafeInteger(v)||v<1||v>max)reject();
+    seen.set(n,v);total+=v;
+    if(total>max||seen.size>count)reject();
+    return true;
+  }});
+  if(seen.size!==count||Object.keys(files).length!==count||
+     [...seen].some(([n,v])=>files[n]?.length!==v)||
+     required.some(n=>!seen.has(n)))reject();
+  return {files,seen};
+}
+
 export async function hostedCommonSingleFourCombinedSummary(bytes,source){
   const reject=()=>{throw Error("単一実装4層統合参考ZIP内部照合に失敗しました")};
   const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
@@ -1090,16 +1109,9 @@ export async function hostedCommonSingleFourCombinedSummary(bytes,source){
     "corrections-review.json","preview-manifest.json"];
   const fixed=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json","review-manifest.json",
     "REVIEW_ONLY-parts.csv","REVIEW_ONLY-placement.csv","REVIEW_ONLY-anchor-audit.json"];
-  const manifest="combined-manifest.json",seen=new Map();let total=0;
-  const files=unzipSync(bytes,{filter:e=>{
-    if(seen.has(e.name)||(!preview.includes(e.name)&&!fixed.includes(e.name)&&e.name!==manifest&&
-       !/^plots\/reference[A-Za-z0-9_.-]*$/.test(e.name))||
-       !Number.isSafeInteger(e.originalSize)||e.originalSize<1||e.originalSize>max)reject();
-    seen.set(e.name,e.originalSize);total+=e.originalSize;
-    if(total>max||seen.size>24)reject();return true;
-  }});
-  if(seen.size!==24||Object.keys(files).length!==24||[...seen].some(([n,v])=>files[n]?.length!==v)||
-     [...preview,...fixed,manifest].some(n=>!seen.has(n)))reject();
+  const manifest="combined-manifest.json";
+  const {files,seen}=readCombinedFourInventory(bytes,[...preview,...fixed,manifest],
+    /^plots\/reference[A-Za-z0-9_.-]*$/,24,max,reject);
   const parse=n=>JSON.parse(dec.decode(files[n]));
   const record=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
   const names=[...seen.keys()].filter(n=>n!==manifest);
@@ -1157,16 +1169,8 @@ export async function hostedCommonMixedZonedCombinedSummary(bytes,source,cached)
   const assemblyNames=["REVIEW_ONLY-JLCPCB-BOM.csv","REVIEW_ONLY-JLCPCB-CPL.csv","correction-review.json","review-manifest.json","DO_NOT_ORDER.txt"];
   const fixed=["design.json","bare.kicad_pcb","reference.kicad_pcb","reference.kicad_dru","drc.json","DO_NOT_ORDER.txt",
     "REVIEW_ONLY-parts.csv","REVIEW_ONLY-placement.csv","REVIEW_ONLY-anchor-audit.json","review-manifest.json"];
-  const seen=new Map();let total=0;
-  const files=unzipSync(bytes,{filter:e=>{
-    const n=e.name,s=e.originalSize;
-    if(seen.has(n)||(n!==manifest&&!assemblyNames.some(x=>n===asm+x)&&
-       !fixed.some(x=>n===fab+x)&&!/^fabrication\/(?:plots|legend)\/reference[A-Za-z0-9_.-]*$/.test(n))||
-       !Number.isSafeInteger(s)||s<1||s>max)reject();
-    seen.set(n,s);total+=s;if(total>max||seen.size>28)reject();return true;
-  }});
-  if(seen.size!==28||Object.keys(files).length!==28||[...seen].some(([n,s])=>files[n]?.length!==s)||
-     !seen.has(manifest)||fixed.some(n=>!seen.has(fab+n))||assemblyNames.some(n=>!seen.has(asm+n)))reject();
+  const {files,seen}=readCombinedFourInventory(bytes,[manifest,...fixed.map(n=>fab+n),...assemblyNames.map(n=>asm+n)],
+    /^fabrication\/(?:plots|legend)\/reference[A-Za-z0-9_.-]*$/,28,max,reject);
   const parse=n=>JSON.parse(dec.decode(files[n]));
   const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
   const m=parse(manifest),fm=parse(fab+"review-manifest.json");
