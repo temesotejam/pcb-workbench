@@ -536,6 +536,28 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
      assert.equal(editedZone.document.project.zones.length,1);
      const removedZone=editMixedZonedSilkEditorDocument(base,editedZone.document,{type:"remove-zone",id:editedZone.document.project.zones[0].id},zonedEditorOptions);
      assert.deepEqual(removedZone.document.project.routes,single.document.project.routes);
+     // Single-mount artwork stays editor-only; never silently strip it for fabrication.
+     let art=editMixedZonedSilkEditorDocument(base,singleZone,{type:"add-silk-line",layer:"top",
+       from:{x:-3,y:10},to:{x:3,y:10},width:.2},zonedEditorOptions);
+     assert.equal(art.report.board,null);
+     assert.equal(art.document.project.silkscreen.length,1);
+     const lineId=art.document.project.silkscreen[0].id;
+     art=editMixedZonedSilkEditorDocument(base,art.document,{type:"add-silk-label",layer:"bottom",
+       text:"R1",at:{x:-12,y:-10},height:1.2,width:.15},zonedEditorOptions);
+     assert.equal(art.document.project.silkLabels.length,1);
+     const reopened=openMixedZonedSilkEditorDocument(base,JSON.parse(JSON.stringify(art.document)),zonedEditorOptions);
+     assert.deepEqual(reopened.document,art.document);
+     for(const key of ["components","routes","nets","zones"])assert.deepEqual(art.document.project[key],singleZone.project[key]);
+     assert.deepEqual(art.document.evidence,singleZone.evidence);
+     assert.throws(()=>openMixedZonedSilkEditorDocument(base,art.document));
+     assert.throws(()=>prepareCommonSingleMountZoneReview(base,art.document));
+     assert.throws(()=>editMixedZonedSilkEditorDocument(base,art.document,{type:"add-silk-line",layer:"top",
+       from:{x:100,y:0},to:{x:101,y:0},width:.2},zonedEditorOptions));
+     const unlabeled=editMixedZonedSilkEditorDocument(base,art.document,{type:"remove-silk-label",
+       id:art.document.project.silkLabels[0].id},zonedEditorOptions);
+     const restored=editMixedZonedSilkEditorDocument(base,unlabeled.document,{type:"remove-silk-line",id:lineId},zonedEditorOptions);
+     assert.deepEqual(restored.document,singleZone);
+     assert.equal(JSON.stringify(singleZone),zoneSnapshot);
      const zonedInput=prepareCommonSingleMountZoneReview(base,singleZone);
      assert.equal(zonedInput.board,report.singleMountReviewBoard);
      assert.equal(zonedInput.report.board,null);
