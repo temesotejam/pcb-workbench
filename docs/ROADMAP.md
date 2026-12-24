@@ -1,3 +1,10 @@
+### Hosted single-mount four-layer zoned silk correction and combined review (2026-12-25 JST)
+
+- PR #526 final head a5c72604 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51680576617), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51680576531), [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51680576547); squash merged 25333a5e.
+- Candidate: existing authenticated single-mount correction and combined endpoints accept only the explicit additional literal zoned:true and silk:true pair. Reuse fresh bounded zoned silk parts builder and CLI correction/POS/profile checks, distinct template/CSV/combined identities, exact request echo and file/digest binding, 28-entry combined archive (22 fabrication, five correction/request, one manifest). Legacy envelopes remain supported; no supplier, assembly or manufacturing qualification.
+- Local Python isolation of copied updated combined packaging function: 45 synthetic ZIP cases passed, with actual ZIP and SHA-256, all three scopes, tampered digests, DRC/identity and qualification rejection; not a real KiCad run. Added hosted correction/combined regression on six existing real artwork fixtures and actual fresh hosted rebuild for THT fixtures. Git DNS failed; Bun and KiCad CLI unavailable. Require all final-head CI workflows before merge.
+- Next: fix CI if needed, then extend browser correction and strict combined ZIP parser for explicit artwork scope and live Chromium download, preserving all evidence and review-only gates. No new dependencies, user-design edits, stock claims, orders or payments.
+
 ### Single-mount four-layer zoned silk correction CLI (2026-12-25 JST)
 
 - PR #525 final head 793afc67 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51672281638), [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51672281631) and [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51672281586); squash merged f5c4504f.
