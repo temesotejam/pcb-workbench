@@ -641,7 +641,7 @@ for scope in (dict(four_layer=True,mixed_sides=True),dict(four_layer=True),dict(
      await assert.rejects(()=>hostedCommonSingleFourZonePlotSummary(new Uint8Array(readFileSync(zonedPartsZip)),zoneRequest));
      // Reuse actual filled-board anchor and plot audit; no caller ZIP in public review.
      execFileSync("python3",["-c",`
-import copy,csv,hashlib,json,sys
+import copy,csv,hashlib,json,sys,zipfile
 from pathlib import Path
 from scripts.common_single_four_assembly_candidate import _calculate_fresh_parts, review, INPUT, ZONE_INPUT, ZONE_OUTPUT
 from scripts.common_side_jlcpcb_preview import BOM_NAME,CPL_NAME
@@ -649,7 +649,9 @@ archive,source=map(Path,sys.argv[1:])
 body=archive.read_bytes()
 template=_calculate_fresh_parts(body,zoned=True)
 assert template["format"]==ZONE_INPUT
-assert template["revisionSha256"]==hashlib.sha256(source.read_bytes()).hexdigest()
+with zipfile.ZipFile(archive) as z:
+    assert template["revisionSha256"]==hashlib.sha256(z.read("design.json")).hexdigest()
+    assert json.loads(z.read("design.json"))==json.loads(source.read_bytes())
 assert all(p["offsetXmm"] is None and p["orientationSource"] is None for p in template["placements"])
 def rejects(value,**kwargs):
     try:
