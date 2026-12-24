@@ -730,7 +730,7 @@ import json, sys, zipfile
 from pathlib import Path
 from scripts.manufacturing_server import common_zone_plot_delivery, Rejected
 from scripts.common_single_four_assembly_candidate import _calculate_fresh_parts, SILK_ANCHOR
-archive, source = map(Path, sys.argv[1:])
+archive, source = map(Path, sys.argv[1:3])
 doc = json.loads(source.read_bytes())
 body = archive.read_bytes()
 assert common_zone_plot_delivery(archive, doc, False, four_layer=True, single_mount=True, include_silk=True, include_parts=True) == body
@@ -749,7 +749,80 @@ for kwargs in (dict(zoned=True),dict(silk=True),dict(zoned=True,silk=True,eviden
     except ValueError:
         continue
     raise AssertionError("Unsupported correction accepted")
-`,artPartsZip,artPath]);
+# An explicit correction mode gets a separate template and output identity.
+import copy,csv,hashlib
+from scripts.common_single_four_assembly_candidate import review, SILK_INPUT, SILK_OUTPUT, ZONE_INPUT
+from scripts.common_side_jlcpcb_preview import BOM_NAME, CPL_NAME, preview_files
+flags = dict(zoned=True, silk=True, silk_correction=True)
+correction = _calculate_fresh_parts(body, **flags)
+assert correction["format"] == SILK_INPUT
+assert {k:v for k,v in correction.items() if k!="format"} == {k:v for k,v in template.items() if k!="format"}
+def rejects(value, **kwargs):
+    try:
+        _calculate_fresh_parts(body, value, **kwargs)
+    except ValueError:
+        return
+    raise AssertionError("Unsafe artwork correction accepted")
+rejects(correction, **flags)
+for row in correction["placements"]:
+    row.update(offsetXmm=0.125,offsetYmm=-0.125,angleOffsetDeg=15,
+               datumSource="synthetic regression only",orientationSource="synthetic regression only")
+for wrong_format in (SILK_ANCHOR, ZONE_INPUT):
+    bad = {**correction, "format": wrong_format}
+    rejects(bad, **flags)
+for field in ("catalogSha256","revisionSha256","boardSha256","bomSha256","placementSha256"):
+    rejects({**correction,field:"0"*64}, **flags)
+rejects(correction,zoned=True,silk=True)
+rejects(correction,zoned=True,silk_correction=True)
+bad = copy.deepcopy(correction)
+bad["placements"][0]["offsetXmm"] = 100
+rejects(bad, **flags)
+dest = archive.with_name(archive.stem+"-jlcpcb-preview")
+report = _calculate_fresh_parts(body,correction,preview_directory=dest,**flags)
+assert report["format"] == SILK_OUTPUT
+assert report["freshSilkscreenParity"] is True and report["silkQualified"] is False
+assert report["freshIndependentPosAudit"] and report["freshGerberOutlineAudit"]
+assert all(report[k] is False for k in ("orderReady","centroidVerified","rotationVerified","stockVerified","sourceAuthenticated"))
+preview = report["jlcpcbCsvPreview"]
+assert preview["format"] == "pcbwb-common-single-mount-four-layer-zoned-silk-jlcpcb-csv-preview"
+assert preview["freshSilkscreenParity"] is True and preview["silkQualified"] is False
+with (dest/CPL_NAME).open(newline="") as f:
+    cpl = {p["Designator"]:p for p in csv.DictReader(f)}
+with (dest/BOM_NAME).open(newline="") as f:
+    bom = {p["Designator"]:p["LCSC Part #"] for p in csv.DictReader(f)}
+assert set(cpl)==set(bom)=={p["ref"] for p in report["placements"]}
+with zipfile.ZipFile(archive) as z:
+    anchors = {p["ref"]:p for p in json.loads(z.read("REVIEW_ONLY-anchor-audit.json"))["placements"]}
+for pos in report["placements"]:
+    anchor = anchors[pos["ref"]]
+    dx = -0.125 if pos["side"]=="Bottom" else 0.125
+    dy = -0.125
+    k = anchor["modelRotationDeg"]//90
+    rx,ry = ((dx,dy),(-dy,dx),(-dx,-dy),(dy,-dx))[k]
+    assert abs(pos["candidateXmm"]-(anchor["kiCadXmm"]+rx))<0.000002
+    assert abs(pos["candidateYmm"]-(anchor["kiCadYmm"]+ry))<0.000002
+    assert pos["candidateRotationDeg"]==(anchor["modelRotationDeg"]+15)%360
+    row = cpl[pos["ref"]]
+    assert abs(float(row["Mid X"])-pos["candidateXmm"])<0.000002
+    assert abs(float(row["Mid Y"])-pos["candidateYmm"])<0.000002
+    assert float(row["Rotation"])==pos["candidateRotationDeg"]
+    assert row["Layer"]==pos["side"] and bom[pos["ref"]]==pos["lcsc"]
+for name,sha in preview["files"].items():
+    assert hashlib.sha256((dest/name).read_bytes()).hexdigest()==sha
+with zipfile.ZipFile(archive) as z:
+    raw_bom,raw_pos = z.read("REVIEW_ONLY-parts.csv"),z.read("REVIEW_ONLY-placement.csv")
+for variant,options in ((report,dict(single_four=True,zoned=True)),
+        ({**report,"freshSilkscreenParity":False},dict(single_four=True,zoned=True,silk=True)),
+        ({**report,"silkQualified":True},dict(single_four=True,zoned=True,silk=True))):
+    try:
+        preview_files(variant,raw_bom,raw_pos,**options)
+    except ValueError:
+        continue
+    raise AssertionError("Wrong CSV artwork scope accepted")
+if sys.argv[3]=="tht":
+    # Exercise regeneration from the actual design, not a caller's ZIP.
+    assert review(source,zoned=True,silk=True)=={**correction,"placements":template["placements"]}
+`,artPartsZip,artPath,isSmd?"smd":"tht"]);
       // The separate zoned parts archive binds the anchor audit to the filled
      // board and complete zoned design, never the bare projection.
      const zonedPartsZip=prefix+"-zone-parts.zip";
