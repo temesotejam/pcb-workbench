@@ -12,6 +12,7 @@ import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument,open
 import {resolveWorkspace,workspaceDocument} from "../site/draft-workspace.js";
 import {validateProject} from "../site/project-model.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
+import {zoneReviewManifestIdentity} from "../library/zone-review-manifest.js";
 import {referenceReviewRules,appendReferenceSilkscreen} from "../site/reference-review-board.js";
 import {commonZonedSilkAssemblyReviewTables,commonMixedFourLayerAssemblyReviewTables,commonSingleMountFourLayerAssemblyReviewTables} from "../site/assembly-review.js";
 import {checkCommonAssemblyAudit,checkCommonReviewDrc,commonDrillExpectations,checkCommonDrillAudit,checkCommonGerberAudit,commonReviewPlotInventory} from "./common-drill-review.mjs";
@@ -264,7 +265,8 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
       "REVIEW ONLY: nominal plotted geometry and DRC; no full-board model parity, process or assembly approval.\n":
       "REVIEW ONLY: no Gerber or independent full-board parity.\n");
     const files=Object.fromEntries(paths.map(p=>{const data=bounded(join(dir,p));return [p,{bytes:data.length,sha256:sha(data)}]}));
-    const manifest={format:singleMountFourLayer?(partsReview?"pcbwb-common-single-mount-four-layer-zone-parts-review":"pcbwb-common-single-mount-four-layer-zone-plot-review"):silkPreview?"pcbwb-common-mixed-four-layer-zoned-silk-fill-review":mixedSides?(includeSilk?(partsReview?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review":"pcbwb-common-mixed-four-layer-zoned-silk-review"):"pcbwb-common-mixed-four-layer-zone-fill-review"):includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review",version:1,scope:singleMountFourLayer&&partsReview?"filled-board-plot-anchor-review-only":silkPreview?"filled-board-silk-preview-only":mixedSides&&partsReview?"filled-board-silk-plot-anchor-review-only":includeSilk?"filled-board-silk-plot-review-only":plotEvidence?"filled-board-plot-review-only":"filled-board-review-only",
+    const identity=zoneReviewManifestIdentity({fourLayer,mixedSides,singleMount:singleMountFourLayer,includeSilk,includeParts:partsReview,includeGerbers:!!plotEvidence,silkPreview});
+    const manifest={...identity,version:1,
       ...(includeSilk?{copperLayers:fourLayer?4:2,silkQualified:false}:{}),
       catalogSha256:sha(catalogBytes),localEvidence:options.localEvidence===true,drc,zoneParity:parity,files,
       ...(plotEvidence?{plotEvidence}:{}),...(assemblyReview?{assemblyReview}:{}),gerberVerified:!!plotEvidence,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};

@@ -1,5 +1,6 @@
 // Offline browser ZIP. Unlike the CLI export, neither KiCad nor DRC has run.
 import {zipSync,strToU8,unzipSync} from "fflate";
+import {zoneReviewManifestIdentity} from "./zone-review-manifest.js";
 import {independentReviewProjectInput,localLibraryTable} from "../site/independent-review-project.js";
 import {createIndependentFootprintCandidate} from "../site/independent-footprint.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
@@ -444,8 +445,8 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
   if(doc?.project?.schemaVersion!==(fourLayer?4:3)||typeof local!=="boolean"||((mixedSides||singleMount)&&local!==false)||!Array.isArray(zones)||!zones.length||zones.length>16||
      stable(doc)!==stable(parse("design.json")))reject();
   const m=parse(manifestName),record=m?.files;
-  if(m?.format!==(singleMount?(includeParts?"pcbwb-common-single-mount-four-layer-zone-parts-review":"pcbwb-common-single-mount-four-layer-zone-plot-review"):includeSilk?(mixedSides?(includeParts?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review":"pcbwb-common-mixed-four-layer-zoned-silk-review"):"pcbwb-common-zoned-silk-review"):mixedSides?"pcbwb-common-mixed-four-layer-zone-fill-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review")||m.version!==1||
-     m.scope!==(singleMount&&includeParts?"filled-board-plot-anchor-review-only":mixedSides&&includeParts?"filled-board-silk-plot-anchor-review-only":includeSilk?"filled-board-silk-plot-review-only":"filled-board-plot-review-only")||
+  const identity=zoneReviewManifestIdentity({fourLayer,mixedSides,singleMount,includeSilk,includeParts,includeGerbers:true});
+  if(m?.format!==identity.format||m.version!==1||m.scope!==identity.scope||
      m.localEvidence!==local||m.gerberVerified!==true||Object.hasOwn(m,"assemblyReview")!==includeParts||
      ["sourceModelParityVerified","partIdentityVerified","assemblyVerified","orderReady"].some(k=>m[k]!==false)||
      !record||typeof record!=="object"||Array.isArray(record)||Object.keys(record).length!==zipCount-1||
