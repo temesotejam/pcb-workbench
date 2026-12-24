@@ -1,3 +1,9 @@
+### Single-mount four-layer artwork editing (2026-12-25 JST)
+
+- PR #519 head cb264d19 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51617161366), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51617161298) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51617161154); squash merged 9af5ab1f.
+- Candidate: explicit frozen-evidence, populated single-mount editor drafts can edit top/bottom silk strokes and labels with or without zones, using the existing artwork validation. Preserve routes, nets, evidence, placement and JSON lifecycle. Strict manufacturing callers remain unchanged: no nominal PCB, hosted fill or fabrication/assembly ZIP while unsupported single-mount artwork is present. Removing artwork restores previous eligible paths.
+- Isolated V8 execution of changed artwork editor module with mocked lower-level geometry/validation: 10 assertions passed; adapted editor and integration JS syntax parsed. Added real model and Chromium regression to existing SMD/THT single-mount fixture loops, including reload, rejection and restoration. Direct git DNS failed; Bun and KiCad CLI absent. Full real fixture and browser CI pending. Require all three final-head workflows before integration. Next: independent single-mount zoned silk manufacturing admission and both-face audit, then hosted/browser delivery. No new dependency, user design changes, supplier qualification or orders.
+
 ### Shared zoned manufacturing manifest identity (2026-12-25 JST)
 
 - PR #518 final head 2b580c37 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51606753584), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51606753601), and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51606753586); squash merged e67b69a0.
