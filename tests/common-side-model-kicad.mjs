@@ -730,7 +730,7 @@ import json, sys, zipfile
 from pathlib import Path
 from scripts.manufacturing_server import common_zone_plot_delivery, Rejected
 from scripts.common_single_four_assembly_candidate import _calculate_fresh_parts, SILK_ANCHOR
-archive, source = map(Path, sys.argv[1:])
+archive, source = map(Path, sys.argv[1:3])
 doc = json.loads(source.read_bytes())
 body = archive.read_bytes()
 assert common_zone_plot_delivery(archive, doc, False, four_layer=True, single_mount=True, include_silk=True, include_parts=True) == body
