@@ -35,6 +35,9 @@ COMMON_SINGLE_FOUR_API = "/api/common-single-mount-four-layer-plots"
 COMMON_SINGLE_FOUR_ZONE_PLOT_API = "/api/common-single-mount-four-layer-zone-plots"
 COMMON_SINGLE_FOUR_ZONE_PLOT_INFO = b'{"service":"pcbwb-common-single-mount-four-layer-zone-plots-v1","orderReady":false,"copperLayers":4,"gerberLayers":9,"localEvidenceOptIn":false,"assemblyVerified":false,"manifestFiles":16}'
 COMMON_SINGLE_FOUR_ZONE_PLOT_FILENAME = "PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip"
+COMMON_SINGLE_FOUR_ZONED_SILK_API = "/api/common-single-mount-four-layer-zoned-silk-plots"
+COMMON_SINGLE_FOUR_ZONED_SILK_INFO = b'{"service":"pcbwb-common-single-mount-four-layer-zoned-silk-plots-v1","orderReady":false,"copperLayers":4,"gerberLayers":11,"localEvidenceOptIn":false,"assemblyVerified":false,"silkQualified":false,"manifestFiles":18}'
+COMMON_SINGLE_FOUR_ZONED_SILK_FILENAME = "PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-SILK-DO-NOT-ORDER.zip"
 COMMON_SINGLE_FOUR_PARTS_API = "/api/common-single-mount-four-layer-parts"
 COMMON_SINGLE_FOUR_CORRECTION_API = "/api/common-single-mount-four-layer-correction"
 COMMON_SINGLE_FOUR_COMBINED_API = "/api/common-single-mount-four-layer-combined-review"
@@ -2748,7 +2751,7 @@ def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=Fa
         if type(mixed_sides) is not bool or (mixed_sides and (not four_layer or local_evidence is not False)):
             raise ValueError()
         if type(single_mount) is not bool or (single_mount and (not four_layer or mixed_sides
-                or include_silk or local_evidence is not False)):
+                or (include_silk and include_parts) or local_evidence is not False)):
             raise ValueError()
         plot_count = 10 if mixed_sides or single_mount else 9 if four_layer else 7
         format_name = ("pcbwb-common-mixed-four-layer-zone-fill-review" if mixed_sides else
@@ -2759,7 +2762,9 @@ def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=Fa
         if single_mount:
             format_name = ("pcbwb-common-single-mount-four-layer-zone-parts-review" if include_parts
                            else "pcbwb-common-single-mount-four-layer-zone-plot-review")
-        if include_silk:
+        if single_mount and include_silk:
+            format_name = "pcbwb-common-single-mount-four-layer-zoned-silk-review"
+        elif include_silk:
             format_name = (("pcbwb-common-mixed-four-layer-zoned-silk-parts-review" if include_parts else
                             "pcbwb-common-mixed-four-layer-zoned-silk-review") if mixed_sides
                            else "pcbwb-common-zoned-silk-review")
@@ -2913,9 +2918,9 @@ def common_zone_plots(source, *, four_layer=False, include_silk=False, include_p
     if type(mixed_sides) is not bool or (mixed_sides and (not four_layer or request["localEvidence"])):
         raise Rejected("Mixed four-layer zone plots require frozen registered evidence")
     if type(single_mount) is not bool or (single_mount and (not four_layer or mixed_sides
-            or include_silk or request["localEvidence"])):
-        raise Rejected("Single-mount four-layer zone plots require frozen registered evidence and geometry-only scope")
-    if single_mount and document["project"].get("silkscreen"):
+            or (include_silk and include_parts) or request["localEvidence"])):
+        raise Rejected("Single-mount four-layer zone plots require frozen registered evidence and supported explicit scope")
+    if single_mount and not include_silk and document["project"].get("silkscreen"):
         raise Rejected("Single-mount zone plots do not support silkscreen")
     if type(include_parts) is not bool or type(include_silk) is not bool or (include_parts and not (include_silk or single_mount)):
         raise Rejected("Parts review requires explicit silk scope")
@@ -3056,6 +3061,11 @@ def common_four_zone_preview(source):
 
 def common_single_four_zone_plots(source):
     return common_zone_plots(source, four_layer=True, single_mount=True)
+
+
+def common_single_four_zoned_silk_plots(source):
+    """Fresh registered single-mount zone and legend review, without assembly."""
+    return common_zone_plots(source, four_layer=True, single_mount=True, include_silk=True)
 
 
 def common_single_four_zone_parts_review(source):
@@ -3203,7 +3213,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  common_single_four_parts_runner=common_single_four_parts_review,
                  common_single_four_correction_runner=common_single_four_correction_preview,
                  common_single_four_combined_runner=common_single_four_combined_review,
-                 common_single_four_zone_plot_runner=common_single_four_zone_plots):
+                 common_single_four_zone_plot_runner=common_single_four_zone_plots,
+                 common_single_four_zoned_silk_runner=common_single_four_zoned_silk_plots):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     correction_session = CorrectionSession()
@@ -3250,6 +3261,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         COMMON_SINGLE_FOUR_PARTS_API: (COMMON_SINGLE_FOUR_PARTS_INFO, common_single_four_parts_runner, COMMON_SINGLE_FOUR_PARTS_FILENAME),
         COMMON_SINGLE_FOUR_API: (COMMON_SINGLE_FOUR_INFO, common_single_four_runner, COMMON_SINGLE_FOUR_FILENAME),
         COMMON_SINGLE_FOUR_ZONE_PLOT_API: (COMMON_SINGLE_FOUR_ZONE_PLOT_INFO, common_single_four_zone_plot_runner, COMMON_SINGLE_FOUR_ZONE_PLOT_FILENAME),
+        COMMON_SINGLE_FOUR_ZONED_SILK_API: (COMMON_SINGLE_FOUR_ZONED_SILK_INFO, common_single_four_zoned_silk_runner, COMMON_SINGLE_FOUR_ZONED_SILK_FILENAME),
         COMMON_API: (COMMON_INFO, common_runner, COMMON_FILENAME),
         COMMON_LOCAL_API: (COMMON_LOCAL_INFO, common_local_runner, COMMON_LOCAL_FILENAME),
         MIXED_API: (MIXED_INFO, mixed_runner, MIXED_FILENAME),
