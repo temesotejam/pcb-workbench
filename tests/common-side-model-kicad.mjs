@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedCombinedSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -1339,16 +1339,15 @@ else:
     raise AssertionError("Legacy correction accepted mixed scope")
 sys.stdout.buffer.write(slot.submit(source, mixed_sides=True))
 `,partsZoneZip,correctionPath],{timeout:120000,maxBuffer:8*1024*1024});
-   const hostedCombined=execFileSync("python3",["-c",`import hashlib, json, sys
+   const combinedSource=Buffer.from(JSON.stringify({bundleSha256:createHash("sha256").update(readFileSync(partsZoneZip)).digest("hex"),corrections:JSON.parse(readFileSync(correctionPath,"utf8"))}));
+   const hostedCombined=execFileSync("python3",["-c",`import sys
 from pathlib import Path
 from scripts.hosted_common_correction import CorrectionSession
 archive = Path(sys.argv[1]).read_bytes()
-source = json.dumps({"bundleSha256": hashlib.sha256(archive).hexdigest(),
-                     "corrections": json.loads(Path(sys.argv[2]).read_text())}).encode()
 slot = CorrectionSession()
 slot.remember(archive, mixed_sides=True)
-sys.stdout.buffer.write(slot.submit(source, mixed_sides=True, combined=True))
-`,partsZoneZip,correctionPath],{timeout:120000,maxBuffer:32*1024*1024});
+sys.stdout.buffer.write(slot.submit(sys.stdin.buffer.read(), mixed_sides=True, combined=True))
+`,partsZoneZip],{input:combinedSource,timeout:120000,maxBuffer:32*1024*1024});
    const zonedCombinedEntries=unzipSync(hostedCombined);
    const zonedCombinedManifest=JSON.parse(Buffer.from(zonedCombinedEntries["combined-manifest.json"]).toString());
    assert.equal(zonedCombinedManifest.format,"pcbwb-mixed-zoned-combined-review");
@@ -1366,6 +1365,19 @@ sys.stdout.buffer.write(slot.submit(source, mixed_sides=True, combined=True))
    }
    const hostedTableEntries=unzipSync(hostedTable);
    const snapshot=browserPartsForCorrection.correctionSnapshot;
+   const combinedCache={snapshot,bundleSha256:createHash("sha256").update(readFileSync(partsZoneZip)).digest("hex")};
+   assert.deepEqual(await hostedCommonMixedZonedCombinedSummary(hostedCombined,combinedSource,combinedCache),{count:template.placements.length,orderReady:false});
+   await assert.rejects(()=>hostedCommonMixedZonedCombinedSummary(hostedCombined,Buffer.concat([combinedSource,Buffer.from(" ")]),combinedCache));
+   await assert.rejects(()=>hostedCommonMixedZonedCombinedSummary(hostedCombined,combinedSource,{...combinedCache,snapshot:{...snapshot,reviewManifestSha256:"0".repeat(64)}}));
+   for(const name of ["fabrication/design.json","assembly/REVIEW_ONLY-JLCPCB-CPL.csv"]){
+     const changedEntries=unzipSync(hostedCombined),outer=JSON.parse(Buffer.from(changedEntries["combined-manifest.json"]).toString());
+     changedEntries[name]=Buffer.concat([changedEntries[name],Buffer.from(" ")]);
+     outer.files[name]={bytes:changedEntries[name].length,sha256:createHash("sha256").update(changedEntries[name]).digest("hex")};
+     changedEntries["combined-manifest.json"]=Buffer.from(JSON.stringify(outer));
+     await assert.rejects(()=>hostedCommonMixedZonedCombinedSummary(zipSync(changedEntries),combinedSource,combinedCache));
+   }
+   const extraEntries=unzipSync(hostedCombined);extraEntries["fabrication/extra.txt"]=Buffer.from("unexpected");
+   await assert.rejects(()=>hostedCommonMixedZonedCombinedSummary(zipSync(extraEntries),combinedSource,combinedCache));
    assert.deepEqual(await hostedCommonMixedZonedSilkCorrectionSummary(hostedTable,template,snapshot),{count:template.placements.length,orderReady:false});
    await assert.rejects(()=>hostedCommonCorrectionSummary(hostedTable,template,snapshot));
    await assert.rejects(()=>hostedCommonMixedZonedSilkCorrectionSummary(hostedTable,template,{...snapshot,mixedSides:false}));
