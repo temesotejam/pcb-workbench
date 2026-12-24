@@ -78,6 +78,9 @@ COMMON_ARTWORK_PARTS_FILENAME = "PCBWB-COMMON-ARTWORK-PARTS-DO-NOT-ORDER.zip"
 COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API = "/api/common-mixed-four-layer-zoned-silk-correction"
 COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_INFO = b'{"service":"pcbwb-common-mixed-four-layer-zoned-silk-correction-v1","orderReady":false,"assemblyVerified":false,"mixedSides":true,"requiresLatestPartsSnapshot":true,"snapshotTtlSeconds":3600}'
 COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_FILENAME = "PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-SILK-JLCPCB-TABLES-DO-NOT-ORDER.zip"
+COMMON_MIXED_FOUR_ZONED_COMBINED_API = "/api/common-mixed-four-layer-zoned-combined-review"
+COMMON_MIXED_FOUR_ZONED_COMBINED_INFO = b'{"service":"pcbwb-common-mixed-four-layer-zoned-combined-review-v1","orderReady":false,"assemblyVerified":false,"mixedSides":true,"requiresLatestPartsSnapshot":true,"snapshotTtlSeconds":3600}'
+COMMON_MIXED_FOUR_ZONED_COMBINED_FILENAME = "PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-COMBINED-DO-NOT-ORDER.zip"
 COMMON_ARTWORK_CORRECTION_API = "/api/common-artwork-correction"
 COMMON_ARTWORK_CORRECTION_INFO = b'{"service":"pcbwb-common-artwork-correction-v1","orderReady":false,"assemblyVerified":false,"requiresLatestPartsSnapshot":true,"snapshotTtlSeconds":3600}'
 COMMON_ARTWORK_CORRECTION_FILENAME = "PCBWB-COMMON-JLCPCB-TABLES-DO-NOT-ORDER.zip"
@@ -3141,9 +3144,9 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
     manufacturing_slot = threading.BoundedSemaphore(1)
     correction_session = CorrectionSession()
 
-    def submit_common_correction(source, *, mixed_sides=False):
+    def submit_common_correction(source, *, mixed_sides=False, combined=False):
         try:
-            return correction_session.submit(source, mixed_sides=mixed_sides)
+            return correction_session.submit(source, mixed_sides=mixed_sides, combined=combined)
         except (ValueError, TypeError, KeyError, AttributeError, UnicodeError,
                 RecursionError, OSError, ArithmeticError, IndexError, csv.Error,
                 zipfile.BadZipFile, subprocess.SubprocessError) as exc:
@@ -3168,6 +3171,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         COMMON_ARTWORK_EDIT_API: (COMMON_ARTWORK_EDIT_INFO, common_artwork_edit_runner, None),
         COMMON_ARTWORK_PARTS_API: (COMMON_ARTWORK_PARTS_INFO, common_artwork_parts_runner, COMMON_ARTWORK_PARTS_FILENAME),
         COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_API: (COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_INFO, lambda raw: submit_common_correction(raw, mixed_sides=True), COMMON_MIXED_FOUR_ZONED_SILK_CORRECTION_FILENAME),
+        COMMON_MIXED_FOUR_ZONED_COMBINED_API: (COMMON_MIXED_FOUR_ZONED_COMBINED_INFO, lambda raw: submit_common_correction(raw, mixed_sides=True, combined=True), COMMON_MIXED_FOUR_ZONED_COMBINED_FILENAME),
         COMMON_ARTWORK_CORRECTION_API: (COMMON_ARTWORK_CORRECTION_INFO, submit_common_correction, COMMON_ARTWORK_CORRECTION_FILENAME),
         COMMON_ARTWORK_VARIANT_API: (COMMON_ARTWORK_VARIANT_INFO, submit_common_variant, COMMON_ARTWORK_VARIANT_FILENAME),
         COMMON_ZONED_SILK_API: (COMMON_ZONED_SILK_INFO, common_zoned_silk_runner, COMMON_ZONED_SILK_FILENAME),
