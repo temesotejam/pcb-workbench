@@ -5,6 +5,8 @@ import io
 import json
 import pathlib
 import re
+import subprocess
+import tempfile
 import zipfile
 
 from .manufacturing_server import common_single_four_parts_review, Rejected
@@ -15,24 +17,47 @@ from .common_side_jlcpcb_preview import write_preview
 
 INPUT = 'pcbwb-common-single-mount-four-layer-correction-input'
 OUTPUT = 'pcbwb-common-single-mount-four-layer-correction-review'
+ZONE_INPUT = 'pcbwb-common-single-mount-four-layer-zone-correction-input'
+ZONE_OUTPUT = 'pcbwb-common-single-mount-four-layer-zone-correction-review'
 BOM = 'REVIEW_ONLY-parts.csv'
 PLACEMENT = 'REVIEW_ONLY-placement.csv'
 
 
-def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None):
-    """Internal only: body must come from fresh common_single_four_parts_review."""
+def _zone_manifest(manifest):
+    """Adapt only the explicitly audited zoned parts scope, not bare plots."""
+    if (manifest.get('format') != 'pcbwb-common-single-mount-four-layer-zone-parts-review'
+            or manifest.get('version') != 1
+            or manifest.get('scope') != 'filled-board-plot-anchor-review-only'
+            or manifest.get('gerberVerified') is not True
+            or any(manifest.get(k) is not False for k in
+                   ('orderReady', 'assemblyVerified', 'partIdentityVerified',
+                    'sourceModelParityVerified', 'localEvidence'))
+            or not isinstance(manifest.get('zoneParity'), list)
+            or not manifest['zoneParity']
+            or any(type(z.get('filledPolygons')) is not int or z['filledPolygons'] < 1
+                   for z in manifest['zoneParity'])):
+        raise ValueError('Fresh single-mount zoned parts review required')
+    return manifest['plotEvidence']['gerber']
+
+
+def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None, zoned=False):
+    """Internal only: body must come from the selected fresh independent builder."""
+    if type(zoned) is not bool:
+        raise ValueError('Invalid zoned correction scope')
     if preview_directory is not None and evidence is None:
         raise ValueError('CSV preview requires explicit corrections')
     with zipfile.ZipFile(io.BytesIO(body)) as archive:
         manifest = json.loads(archive.read('review-manifest.json'))
-        if (manifest.get('format') != 'pcbwb-common-single-mount-four-layer-parts-review'
+        gerber_audit = _zone_manifest(manifest) if zoned else manifest.get('gerber', {})
+        if (not zoned and (manifest.get('format') != 'pcbwb-common-single-mount-four-layer-parts-review'
                 or manifest.get('status') != 'review-only'
                 or manifest.get('independentDrcExecuted') is not True
                 or any(manifest.get(k) is not False for k in ('orderReady', 'manufacturingQualified'))
-                or manifest['drc']['errors'] != 0 or manifest['drc']['unconnected'] != 0
-                or manifest['netAudit']['serializedNetAssignmentsVerified'] is not True
-                or manifest['gerber']['mountClass'] not in ('smd-only', 'tht-only')
-                or manifest['gerber']['outlineGeometryVerified'] is not True):
+                or manifest['netAudit']['serializedNetAssignmentsVerified'] is not True)):
+            raise ValueError('Fresh single-mount four-layer parts review required')
+        if (manifest['drc']['errors'] != 0 or manifest['drc']['unconnected'] != 0
+                or gerber_audit['mountClass'] not in ('smd-only', 'tht-only')
+                or gerber_audit['outlineGeometryVerified'] is not True):
             raise ValueError('Fresh single-mount four-layer parts review required')
 
         def checked(name):
@@ -48,8 +73,16 @@ def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None):
         revision = digest(design)
         anchor = json.loads(anchor_bytes)
         assembly = manifest['assemblyReview']
-        if (manifest['documentSha256'] != revision or manifest['boardSha256'] != digest(board)
-                or assembly['revisionSha256'] != revision
+        design_object = json.loads(design)
+        if zoned:
+            zones = design_object['project']['zones']
+            if (not zones or len(zones) != len(manifest['zoneParity'])
+                    or manifest['plotEvidence']['filledBoardSha256'] != digest(board)
+                    or assembly['boardSha256'] != digest(board)):
+                raise ValueError('Filled-board correction binding mismatch')
+        elif manifest['documentSha256'] != revision or manifest['boardSha256'] != digest(board):
+            raise ValueError('Single-mount assembly binding mismatch')
+        if (assembly['revisionSha256'] != revision
                 or assembly['scope'] != 'model-datum-only-not-jlcpcb-cpl'
                 or assembly['count'] != anchor['reviewPartsCount']
                 or any(assembly.get(k) is not False for k in
@@ -62,20 +95,20 @@ def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None):
         bindings = {'catalogSha256': manifest['catalogSha256'],
                     'bomSha256': digest(bom), 'placementSha256': digest(placement)}
         if evidence is None:
-            return {**detached_template(*inputs), **bindings, 'format': INPUT}
-        if (not isinstance(evidence, dict) or evidence.get('format') != INPUT
+            return {**detached_template(*inputs), **bindings, 'format': ZONE_INPUT if zoned else INPUT}
+        if (not isinstance(evidence, dict) or evidence.get('format') != (ZONE_INPUT if zoned else INPUT)
                 or any(evidence.get(k) != v for k, v in bindings.items())):
             raise ValueError('Correction input does not match frozen single-mount parts')
         shared = {k: v for k, v in evidence.items() if k not in bindings}
         shared['format'] = 'pcbwb-detached-assembly-correction-input'
         result = candidate(*inputs, shared, detached=True)
-        dimensions = json.loads(design)['project']['board']
+        dimensions = design_object['project']['board']
         width, height = dimensions['width'], dimensions['height']
         for pos in result['placements']:
             if not (100 - width / 2 <= pos['candidateXmm'] <= 100 + width / 2
                     and -100 - height / 2 <= pos['candidateYmm'] <= -100 + height / 2):
                 raise ValueError('Candidate center outside board: ' + pos['ref'])
-        identity = manifest['gerber']['outlineIdentity']
+        identity = gerber_audit['outlineIdentity']
         name = identity['file']
         if (not isinstance(name, str) or not re.fullmatch(r'reference[A-Za-z0-9_.-]*', name)
                 or pathlib.Path(name).suffix.lower() not in ('.gbr', '.gm1')):
@@ -87,9 +120,9 @@ def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None):
                 or not re.fullmatch(r'Profile,(?:NP|P)', tags[0])):
             raise ValueError('Gerber profile identity mismatch')
         geometry = audit_mixed_outline({'width': width, 'height': height}, gerber)
-        if geometry != manifest['gerber']['outlineGeometry']:
+        if geometry != gerber_audit['outlineGeometry']:
             raise ValueError('Fresh Gerber profile geometry mismatch')
-        report = {**result, **bindings, 'format': OUTPUT, 'freshIndependentPosAudit': True,
+        report = {**result, **bindings, 'format': ZONE_OUTPUT if zoned else OUTPUT, 'freshIndependentPosAudit': True,
                   'freshIndependentFabricationReview': True, 'freshGerberOutlineAudit': True,
                   'partIdentityVerified': False, 'stockVerified': False,
                   'factoryOriginVerified': False, 'anchorAudit': anchor,
@@ -99,29 +132,47 @@ def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None):
                       'posAndGerberOutlineFrameVerified': True, 'factoryOriginVerified': False}}
         if preview_directory is not None:
             report['jlcpcbCsvPreview'] = write_preview(preview_directory, report, bom, placement,
-                                                      single_four=True)
+                                                      single_four=True, zoned=zoned)
         return report
 
 
-def review(design, evidence=None, *, preview_directory=None):
+def review(design, evidence=None, *, preview_directory=None, zoned=False):
     """Regenerate independent fabrication and POS from the design, never an uploaded ZIP."""
     if preview_directory is not None and evidence is None:
         raise ValueError('CSV preview requires explicit corrections')
     raw = read_bounded(design)
-    body = common_single_four_parts_review(raw)
-    return _calculate_fresh_parts(body, evidence, preview_directory=preview_directory)
+    if type(zoned) is not bool:
+        raise ValueError('Invalid zoned correction scope')
+    if zoned:
+        root = pathlib.Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory(prefix='pcbwb-single-zone-correction-') as name:
+            source = pathlib.Path(name) / 'input.json'
+            source.write_bytes(raw)
+            output = source.with_name('review.zip')
+            subprocess.run(['node', str(root / 'scripts/common-zone-review.mjs'),
+                            str(source), str(output), '--four-layer', '--single-mount-four-layer',
+                            '--gerbers', '--parts-review'], cwd=root, check=True,
+                           capture_output=True, timeout=180)
+            with output.open('rb') as stream:
+                body = stream.read(32 * 1024 * 1024 + 1)
+            if not 0 < len(body) <= 32 * 1024 * 1024:
+                raise ValueError('Invalid generated zone archive size')
+    else:
+        body = common_single_four_parts_review(raw)
+    return _calculate_fresh_parts(body, evidence, preview_directory=preview_directory, zoned=zoned)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('design', type=pathlib.Path)
     parser.add_argument('--corrections', type=pathlib.Path)
+    parser.add_argument('--zoned', action='store_true', help='Explicit filled single-mount four-layer scope')
     parser.add_argument('--jlcpcb-preview-dir', type=pathlib.Path)
     args = parser.parse_args()
     evidence = json.loads(read_bounded(args.corrections)) if args.corrections else None
     if args.corrections is not None and not isinstance(evidence, dict):
         raise ValueError('Expected correction object')
-    print(json.dumps(review(args.design, evidence, preview_directory=args.jlcpcb_preview_dir),
+    print(json.dumps(review(args.design, evidence, preview_directory=args.jlcpcb_preview_dir, zoned=args.zoned),
                      indent=2, allow_nan=False))
 
 
@@ -129,5 +180,5 @@ if __name__ == '__main__':
     try:
         main()
     except (Rejected, ValueError, KeyError, TypeError, OSError, ArithmeticError,
-            IndexError, csv.Error, zipfile.BadZipFile) as exc:
+            IndexError, csv.Error, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
         raise SystemExit(str(exc))
