@@ -1188,13 +1188,15 @@ def run():
                         assert zoned_design["project"]["routes"] == single["project"]["routes"]
                         assert zoned_design["evidence"] == single["evidence"]
                         assert len(zoned_design["project"]["zones"]) == 1
-                        # Artwork editing does not enable unsupported fabrication.
+                        # Artwork opens only the explicit single-mount zoned silk plot path.
                         side("silk-layer").select_option("bottom")
                         for key, value in (("x1","-3"),("y1","-10"),("x2","3"),("y2","-10"),("width","0.2")):
                             side("silk-"+key).fill(value)
                         side("silk-add").click()
                         expect(side("silk-status")).to_contain_text("1 / 500")
-                        for unavailable in ("zone-plots","zoned-silk-plots","auto-review","assembly-template","assembly-combined","board"):
+                        expect(side("zoned-silk-plots")).to_be_enabled()
+                        expect(side("auto-review")).to_be_enabled()
+                        for unavailable in ("zone-plots","zoned-silk-parts","zoned-silk-correction","zoned-combined","fill-run","assembly-template","assembly-combined","board"):
                             expect(side(unavailable)).to_be_disabled()
                         with page.expect_download() as art_saved:
                             side("save").click()
@@ -1206,6 +1208,27 @@ def run():
                         side("load").set_input_files({"name":"artwork.json","mimeType":"application/json",
                                                       "buffer":json.dumps(art_design).encode("utf8")})
                         expect(side("silk-status")).to_contain_text("1 / 500")
+                        expect(side("auto-review-status")).to_contain_text("BOM/CPLなし")
+                        with page.expect_download(timeout=180000) as art_dl:
+                            with page.expect_response(lambda response: response.request.method == "POST"
+                                    and response.url == origin + "/api/common-single-mount-four-layer-zoned-silk-plots",
+                                    timeout=180000) as art_response:
+                                side("auto-review").click()
+                            response = art_response.value
+                            assert response.status == 200, f"Single-mount artwork HTTP {response.status}: {response.text()}"
+                        assert art_dl.value.suggested_filename == "PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-SILK-DO-NOT-ORDER.zip"
+                        with zipfile.ZipFile(art_dl.value.path()) as z:
+                            assert z.testzip() is None and len(z.namelist()) == 19
+                            m = json.loads(z.read("review-manifest.json"))
+                            assert m["format"] == "pcbwb-common-single-mount-four-layer-zoned-silk-review"
+                            assert m["orderReady"] is False and m["assemblyVerified"] is False and m["silkQualified"] is False
+                            assert m["plotEvidence"]["gerber"]["mountClass"] == ("tht-only" if mount == "tht" else "smd-only")
+                            assert set(z.namelist()) == set(m["files"]) | {"review-manifest.json"}
+                            assert json.loads(z.read("design.json")) == art_design
+                            assert m["plotEvidence"]["silkscreenParity"]["Bot"]["strokes"] == 1
+                        expect(side("plots-status")).to_contain_text("銅箔・両面シルク付き単一実装4層参考ZIP取得")
+                        expect(side("zoned-silk-parts")).to_be_disabled()
+                        expect(side("assembly-combined")).to_be_disabled()
                         side("silk-id").select_option(art_design["project"]["silkscreen"][0]["id"])
                         side("silk-remove").click()
                         expect(side("silk-status")).to_contain_text("0 / 500")
