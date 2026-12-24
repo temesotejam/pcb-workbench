@@ -546,6 +546,27 @@ export function prepareCommonSingleMountReviewBoard(base,document){
   return opened;
 }
 
+// Explicit single-mount zoned review admission. Keep the existing bare-board
+// gate unchanged and require complete manual routing before filling copper.
+// The returned board is explicitly unfilled; callers must run fresh KiCad DRC.
+export function prepareCommonSingleMountZoneReview(base,source){
+  if(!Array.isArray(source?.project?.zones)||!source.project.zones.length||
+     new TextEncoder().encode(JSON.stringify(source)).length>2000000)
+    fail("explicit single-mount four-layer zone document required");
+  const zones=copy(source.project.zones);
+  checkCommonZoneShape(zones);
+  const bare=copy(source);
+  delete bare.project.zones;
+  const {document,report}=prepareCommonSingleMountReviewBoard(base,bare);
+  const logical={...copy(document.project),schemaVersion:1,routes:[],
+    board:{width:document.project.board.width,height:document.project.board.height}};
+  for(const c of logical.components)delete c.pcb.side;
+  const active=resolveWorkspace(base,workspaceDocument(logical,document.evidence),null,false,{allowIndependentLocal:false});
+  validateProject({...logical,schemaVersion:2,board:document.project.board,zones},active.catalog,true);
+  return {document:{...document,project:{...document.project,zones}},
+    board:report.singleMountReviewBoard,report:{...report,singleMountReviewBoard:null}};
+}
+
 // Preserve all outer-layer geometry and each via's original destination;
 // moving existing tracks into inner layers requires an explicit later edit.
 export function upgradeCommonFourLayerReviewDocument(base,source,{localImporter=null}={}){
