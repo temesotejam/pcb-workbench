@@ -10,7 +10,7 @@ import {hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSu
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
-import {createBlankMixedReviewDocument,openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument,prepareCommonSingleMountReviewBoard} from "../site/round-tht-migration.js";
+import {createBlankMixedReviewDocument,openCommonMixedSideFourLayerReviewDocument,editCommonMixedSideFourLayerReviewDocument,prepareCommonSingleMountReviewBoard,prepareCommonSingleMountZoneReview} from "../site/round-tht-migration.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "../scripts/mixed-review-export.mjs";
 import {reviewCommonDrills} from "../scripts/common-drill-review.mjs";
@@ -525,6 +525,49 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
        assert.equal(files[name].length,info.bytes);
        assert.equal(createHash("sha256").update(files[name]).digest("hex"),info.sha256);
      }
+     // Explicit zone scope: complete existing routes, then independent refill.
+     const singleZone=structuredClone(single.document);
+     singleZone.project.zones=[{id:"Z1",net:singleZone.project.routes[0].net,
+       layer:isSmd?"top":inner,clearance:.2,bounds:{xMin:-2,yMin:-2,xMax:2,yMax:2}}];
+     const zoneSnapshot=JSON.stringify(singleZone);
+     const zonedInput=prepareCommonSingleMountZoneReview(base,singleZone);
+     assert.equal(zonedInput.board,report.singleMountReviewBoard);
+     assert.equal(zonedInput.report.board,null);
+     assert.equal(zonedInput.report.singleMountReviewBoard,null);
+     assert.deepEqual(zonedInput.document,singleZone);
+     assert.equal(JSON.stringify(singleZone),zoneSnapshot);
+     assert.throws(()=>prepareCommonSingleMountReviewBoard(base,singleZone));
+     assert.throws(()=>prepareCommonSingleMountZoneReview(base,single.document));
+     const invalidZone=structuredClone(singleZone);
+     invalidZone.project.zones[0].bounds.xMax=100;
+     assert.throws(()=>prepareCommonSingleMountZoneReview(base,invalidZone));
+     invalidZone.project.zones[0].bounds.xMax=2;
+     invalidZone.project.zones[0].net="UNKNOWN";
+     assert.throws(()=>prepareCommonSingleMountZoneReview(base,invalidZone));
+     const singleZonePath=prefix+"-zone.json",singleZoneZip=prefix+"-zone.zip";
+     writeFileSync(singleZonePath,zoneSnapshot);
+     const singleZoneOpts={singleMountFourLayer:true,fourLayer:true,includeGerbers:true};
+     for(const bad of [{fourLayer:false},{includeGerbers:false},{mixedSides:true},{localEvidence:true},{partsReview:true},{includeSilk:true}]){
+       assert.throws(()=>reviewCommonZones(singleZonePath,singleZoneZip,{...singleZoneOpts,...bad}));
+       assert.equal(existsSync(singleZoneZip),false);
+     }
+     const singleZoneResult=reviewCommonZones(singleZonePath,singleZoneZip,singleZoneOpts);
+     assert.equal(singleZoneResult.format,"pcbwb-common-single-mount-four-layer-zone-plot-review");
+     assert.equal(singleZoneResult.orderReady,false);
+     assert.equal(singleZoneResult.gerberVerified,true);
+     assert.equal(singleZoneResult.drc.errors,0);
+     assert.equal(singleZoneResult.drc.unconnected,0);
+     assert.equal(singleZoneResult.zoneParity.length,1);
+     assert.ok(singleZoneResult.zoneParity[0].filledPolygons>0);
+     assert.equal(singleZoneResult.plotEvidence.gerber.mountClass,isSmd?"smd-only":"tht-only");
+     const singleZoneFiles=unzipSync(readFileSync(singleZoneZip));
+     assert.equal(Object.keys(singleZoneFiles).length,17);
+     assert.deepEqual(JSON.parse(Buffer.from(singleZoneFiles["design.json"])),singleZone);
+     for(const [name,info] of Object.entries(singleZoneResult.files)){
+       assert.equal(singleZoneFiles[name].length,info.bytes);
+       assert.equal(createHash("sha256").update(singleZoneFiles[name]).digest("hex"),info.sha256);
+     }
+     assert.throws(()=>reviewCommonZones(singleZonePath,singleZoneZip,singleZoneOpts),/existing/);
      // Explicit parts scope keeps the legacy 15-file geometry ZIP unchanged.
      const partsZip=prefix+"-parts.zip";
      const partsResult=reviewCommonDrills(input,{...opts,outputPath:partsZip,partsReview:true});
