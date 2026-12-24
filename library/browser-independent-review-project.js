@@ -1098,6 +1098,24 @@ function readCombinedFourInventory(bytes,required,optional,count,max,reject){
   return {files,seen};
 }
 
+// Admit the entire outer file table before computing any potentially expensive
+// digests. Both archive layouts require an exact member bijection and schema.
+async function verifyCombinedFourDigests(entries,files,seen,manifest,sha,reject){
+  const names=[...seen.keys()].filter(n=>n!==manifest);
+  if(!entries||typeof entries!=="object"||Array.isArray(entries)||
+     Object.keys(entries).length!==names.length)reject();
+  for(const n of names){
+    if(!Object.hasOwn(entries,n))reject();
+    const e=entries[n];
+    if(!e||typeof e!=="object"||Array.isArray(e)||Object.keys(e).length!==2||
+       !Object.hasOwn(e,"bytes")||!Object.hasOwn(e,"sha256")||
+       e.bytes!==files[n].length||typeof e.sha256!=="string"||
+       !/^[0-9a-f]{64}$/.test(e.sha256))reject();
+  }
+  for(const n of names)if(entries[n].sha256!==await sha(files[n]))reject();
+  return names;
+}
+
 export async function hostedCommonSingleFourCombinedSummary(bytes,source){
   const reject=()=>{throw Error("単一実装4層統合参考ZIP内部照合に失敗しました")};
   const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
@@ -1113,21 +1131,14 @@ export async function hostedCommonSingleFourCombinedSummary(bytes,source){
   const {files,seen}=readCombinedFourInventory(bytes,[...preview,...fixed,manifest],
     /^plots\/reference[A-Za-z0-9_.-]*$/,24,max,reject);
   const parse=n=>JSON.parse(dec.decode(files[n]));
-  const record=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
-  const names=[...seen.keys()].filter(n=>n!==manifest);
   const combined=parse(manifest),m=parse("review-manifest.json"),p=parse("corrections-review.json"),a=parse("preview-manifest.json");
   if(combined?.format!=="pcbwb-common-single-mount-four-layer-combined-review"||combined.version!==1||
      combined.status!=="REVIEW_ONLY_DO_NOT_ORDER"||combined.independentDrcExecuted!==true||
      ["orderReady","manufacturingQualified","assemblyVerified"].some(k=>combined[k]!==false)||
-     !record(combined.files)||Object.keys(combined.files).length!==names.length||
      combined.inputDocumentSha256!==req.corrections.inputDocumentSha256||
      ["documentSha256","boardSha256","catalogSha256"].some(k=>combined[k]!==m[k]))reject();
   const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
-  for(const n of names){
-    const e=combined.files[n];
-    if(!Object.hasOwn(combined.files,n)||!record(e)||Object.keys(e).length!==2||
-       e.bytes!==files[n].length||e.sha256!==await sha(files[n]))reject();
-  }
+  await verifyCombinedFourDigests(combined.files,files,seen,manifest,sha,reject);
   const subset=Object.fromEntries(preview.map(n=>[n,files[n]]));
   const assembly=await assemblySummary(null,source,subset,false,true);
   const fab=Object.fromEntries(Object.entries(files).filter(([n])=>n!==manifest&&!preview.includes(n)));
@@ -1174,18 +1185,15 @@ export async function hostedCommonMixedZonedCombinedSummary(bytes,source,cached)
   const parse=n=>JSON.parse(dec.decode(files[n]));
   const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
   const m=parse(manifest),fm=parse(fab+"review-manifest.json");
-  const names=[...seen.keys()].filter(n=>n!==manifest);
   if(m?.format!=="pcbwb-mixed-zoned-combined-review"||m.version!==1||m.status!=="REVIEW_ONLY_DO_NOT_ORDER"||
      ["orderReady","assemblyVerified","manufacturingQualified","freshIndependentDrc","freshGerberAudit"].some(k=>m[k]!==false)||
      m.partsBundleSha256!==cached.bundleSha256||m.sourceRequestSha256!==await sha(source)||
-     !record(m.files)||Object.keys(m.files).length!==names.length||
      await sha(files[fab+"review-manifest.json"])!==cached.snapshot.reviewManifestSha256||
      fm?.format!=="pcbwb-common-mixed-four-layer-zoned-silk-parts-review"||fm.localEvidence!==false||
      fm.orderReady!==false||fm.assemblyVerified!==false||!record(fm.files)||Object.keys(fm.files).length!==21)reject();
+  const names=await verifyCombinedFourDigests(m.files,files,seen,manifest,sha,reject);
   for(const n of names){
     const e=m.files[n];
-    if(!Object.hasOwn(m.files,n)||!record(e)||Object.keys(e).length!==2||
-       e.bytes!==files[n].length||e.sha256!==await sha(files[n]))reject();
     if(n.startsWith(fab)&&n!==fab+"review-manifest.json"){
       const key=n.slice(fab.length),v=fm.files[key];
       if(!Object.hasOwn(fm.files,key)||v?.bytes!==e.bytes||v.sha256!==e.sha256)reject();

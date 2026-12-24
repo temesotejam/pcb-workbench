@@ -812,6 +812,14 @@ for field in ("centroidVerified","revisionSha256","scope","position"):
        }
        await assert.rejects(()=>hostedCommonSingleFourCombinedSummary(zipSync(files),combinedRequest));
      };
+     for(const mutate of [
+       m=>{m.files["design.json"].sha256="A".repeat(64);},
+       m=>{m.files["design.json"].bytes=String(m.files["design.json"].bytes);},
+       m=>{m.files["design.json"].unexpected=true;},
+       m=>{m.files["other.json"]=m.files["design.json"];delete m.files["design.json"];}
+     ]){
+       await rejectCombined(e=>{const m=JSON.parse(decoder.decode(e["combined-manifest.json"]));mutate(m);e["combined-manifest.json"]=encoder.encode(JSON.stringify(m));});
+     }
      await rejectCombined(e=>{e["REVIEW_ONLY-JLCPCB-CPL.csv"][0]^=1;});
      await rejectCombined(e=>{e["REVIEW_ONLY-JLCPCB-CPL.csv"][0]^=1;},true);
      await rejectCombined(e=>{const m=JSON.parse(decoder.decode(e["combined-manifest.json"]));m.orderReady=true;e["combined-manifest.json"]=encoder.encode(JSON.stringify(m));});
@@ -1379,6 +1387,17 @@ sys.stdout.buffer.write(slot.submit(sys.stdin.buffer.read(), mixed_sides=True, c
      outer.files[name]={bytes:changedEntries[name].length,sha256:createHash("sha256").update(changedEntries[name]).digest("hex")};
      changedEntries["combined-manifest.json"]=Buffer.from(JSON.stringify(outer));
      await assert.rejects(()=>hostedCommonMixedZonedCombinedSummary(zipSync(changedEntries),combinedSource,combinedCache));
+   }
+   for(const mutate of [
+     m=>{m.files["fabrication/design.json"].sha256="g".repeat(64);},
+     m=>{m.files["fabrication/design.json"].bytes=String(m.files["fabrication/design.json"].bytes);},
+     m=>{m.files["fabrication/design.json"].unexpected=true;},
+     m=>{m.files["fabrication/other.json"]=m.files["fabrication/design.json"];delete m.files["fabrication/design.json"];}
+   ]){
+     const entries=unzipSync(hostedCombined),outer=JSON.parse(Buffer.from(entries["combined-manifest.json"]).toString());
+     mutate(outer);
+     entries["combined-manifest.json"]=Buffer.from(JSON.stringify(outer));
+     await assert.rejects(()=>hostedCommonMixedZonedCombinedSummary(zipSync(entries),combinedSource,combinedCache));
    }
    const extraEntries=unzipSync(hostedCombined);extraEntries["fabrication/extra.txt"]=Buffer.from("unexpected");
    await assert.rejects(()=>hostedCommonMixedZonedCombinedSummary(zipSync(extraEntries),combinedSource,combinedCache));
