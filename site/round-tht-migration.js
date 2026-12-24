@@ -489,7 +489,7 @@ export function openCommonFourLayerReviewDocument(base,document,options={}){
 export function openCommonMixedSideFourLayerReviewDocument(base,document,options={}){
   return openCommonFourLayerInternal(base,document,options,true);
 }
-function openCommonFourLayerInternal(base,document,{localImporter=null,includeRouteIdentity=false,includeCatalog=false,allowZones=false,allowIncompleteMixedDraft=false,includeSingleMountReviewBoard=false}={},mixedSides){
+function openCommonFourLayerInternal(base,document,{localImporter=null,includeRouteIdentity=false,includeCatalog=false,allowZones=false,allowIncompleteMixedDraft=false,includeSingleMountReviewBoard=false,allowSingleMountZones=false}={},mixedSides){
   if(!exact(document,"evidence,format,project,version")||
      document.format!=="pcbwb-persistent-mixed-review"||document.version!==1||
      document.project?.schemaVersion!==4||
@@ -525,7 +525,7 @@ function openCommonFourLayerInternal(base,document,{localImporter=null,includeRo
   const footprints=workspaceEditingFootprints(null,active.evidence);
   const {report}=persistentMixedProjection(p,active.catalog,footprints,active.evidence,true,true,allowLocal,true,includeRouteIdentity,mixedSides,allowIncompleteMixedDraft===true,includeSingleMountReviewBoard===true);
   if(mixedSides&&(!report.expectedDrills.length||!report.preview.pads.some(pad=>pad.drill===undefined))){
-    if(allowIncompleteMixedDraft!==true||p.zones?.length)
+    if(allowIncompleteMixedDraft!==true||(p.zones?.length&&(allowSingleMountZones!==true||allowZones!==true||!report.preview.pads.length||active.evidence.some(localIndependentEvidence))))
       fail("explicit mixed THT and SMD components required");
     // Editor-only single-mount geometry: routes are admitted, but no nominal board or manufacturing admission.
     report.board=null;

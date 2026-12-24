@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedCombinedSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonSingleFourZonePlotSummary,hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedCombinedSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -530,6 +530,12 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
      singleZone.project.zones=[{id:"Z1",net:singleZone.project.routes[0].net,
        layer:isSmd?"top":inner,clearance:.2,bounds:{xMin:-2,yMin:-2,xMax:2,yMax:2}}];
      const zoneSnapshot=JSON.stringify(singleZone);
+     const zonedEditorOptions={...draftOptions,allowZones:true,allowSingleMountZones:true};
+     const editedZone=editMixedZonedSilkEditorDocument(base,single.document,{type:"add-zone",net:singleZone.project.zones[0].net,layer:singleZone.project.zones[0].layer,clearance:.2,bounds:singleZone.project.zones[0].bounds},zonedEditorOptions);
+     assert.equal(editedZone.report.board,null);
+     assert.equal(editedZone.document.project.zones.length,1);
+     const removedZone=editMixedZonedSilkEditorDocument(base,editedZone.document,{type:"remove-zone",id:editedZone.document.project.zones[0].id},zonedEditorOptions);
+     assert.deepEqual(removedZone.document.project.routes,single.document.project.routes);
      const zonedInput=prepareCommonSingleMountZoneReview(base,singleZone);
      assert.equal(zonedInput.board,report.singleMountReviewBoard);
      assert.equal(zonedInput.report.board,null);
@@ -562,6 +568,14 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
      assert.equal(singleZoneResult.plotEvidence.gerber.mountClass,isSmd?"smd-only":"tht-only");
      const singleZoneFiles=unzipSync(readFileSync(singleZoneZip));
      assert.equal(Object.keys(singleZoneFiles).length,17);
+     const zoneRequest=new TextEncoder().encode(JSON.stringify({document:singleZone,localEvidence:false}));
+     const zoneArchive=new Uint8Array(readFileSync(singleZoneZip));
+     const zoneSummary=await hostedCommonSingleFourZonePlotSummary(zoneArchive,zoneRequest);
+     assert.equal(zoneSummary.zoneCount,1);
+     await assert.rejects(()=>hostedCommonMixedFourZonePlotSummary(zoneArchive,zoneRequest));
+     await assert.rejects(()=>hostedCommonSingleFourZonePlotSummary(zoneArchive,new TextEncoder().encode(JSON.stringify({document:singleZone,localEvidence:true}))));
+     const wrongMount=structuredClone(singleZoneResult);wrongMount.plotEvidence.gerber.mountClass="mixed";
+     await assert.rejects(()=>hostedCommonSingleFourZonePlotSummary(zipSync({...singleZoneFiles,"review-manifest.json":new TextEncoder().encode(JSON.stringify(wrongMount))}),zoneRequest));
      assert.deepEqual(JSON.parse(Buffer.from(singleZoneFiles["design.json"])),singleZone);
      for(const [name,info] of Object.entries(singleZoneResult.files)){
        assert.equal(singleZoneFiles[name].length,info.bytes);
