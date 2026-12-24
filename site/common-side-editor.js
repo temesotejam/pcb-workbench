@@ -125,7 +125,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   <button type="button" id="common-side-update">選択配線を更新</button>
   <button type="button" id="common-side-remove">選択配線を削除</button>
   <fieldset id="common-side-zone-group" disabled><legend>4層の銅箔ゾーン（未充填・最大16個）</legend>
-  <p>中心原点・表面基準の矩形範囲です。破線は銅箔ではありません。ゾーン・シルクを保持したまま基板寸法・部品・回路図・配線を編集できます。収まらない縮小、銅箔の所属を壊す切断、通常の製造出力は拒否します。編集後は再充填・独立検証が必要です。シルク付きの充填表示にも対応します。認証付き同一オリジンのKiCadサービスで充填・独立DRCを行い、表示専用の結果を取得できます（登録済み固定資料のみ）。静的Pages単体では利用できません。</p>
+  <p>中心原点・表面基準の矩形範囲です。破線は銅箔ではありません。ゾーン・シルクを保持したまま基板寸法・部品・回路図・配線を編集できます。収まらない縮小、銅箔の所属を壊す切断、通常の製造出力は拒否します。編集後は再充填・独立検証が必要です。混在実装ではシルク付きの充填表示にも対応します。単一実装では配線完了後の銅箔付きGerber・ドリル参考ZIPのみ取得できます（シルク・充填表示・BOM/CPLは未対応）。認証付き同一オリジンのKiCadサービスで充填・独立DRCを行います（登録済み固定資料のみ）。静的Pages単体では利用できません。</p>
   <label>対象ゾーン<select id="common-side-zone-id"></select></label>
   <label>ネット<select id="common-side-zone-net"></select></label>
   <label>層<select id="common-side-zone-layer"><option value="top">F.Cu</option><option value="inner1">In1.Cu</option><option value="inner2">In2.Cu</option><option value="bottom">B.Cu</option></select></label>
@@ -522,7 +522,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
   }
   function zoneEdit(type){
     guard(()=>{
-      if(!requireCurrent().mixed)throw Error("混在4層モードが必要です");
+      if(!requireCurrent().mixed||!(mixedMountReady()||singleZoneEditable()))throw Error("対応する4層の銅箔編集設計が必要です");
       if(type==="remove-zone"){edit({type,id:$("zone-id").value});return;}
       if(sketch||drag)throw Error("先に仮操作を取消してください");
       const bounds=Object.fromEntries(zoneKeys.map(k=>[k,$("zone-"+k).valueAsNumber]));
@@ -1001,7 +1001,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       if(zonedParts||assembly?.zonedSnapshot)clearAssembly();
       const endpoint=new URL(singleZone?"/api/common-single-mount-four-layer-zone-plots":single?(partsReview?"/api/common-single-mount-four-layer-parts":"/api/common-single-mount-four-layer-plots"):zonedParts?"/api/common-mixed-four-layer-zoned-silk-parts-review":zoned?(silk?"/api/common-mixed-four-layer-zoned-silk-plots":"/api/common-mixed-four-layer-zone-plots"):partsReview?"/api/common-mixed-four-layer-parts-review":mixed?"/api/common-mixed-four-layer-plots":"/api/common-side-model-plots",location.origin);
       const opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
-      plotStatus((single?"単一実装4層":"両面")+"製造参考サービスを確認中…");
+      plotStatus((single||singleZone?"単一実装4層":"両面")+"製造参考サービスを確認中…");
       const info=await readManufacturingCapability(endpoint,"zip",opts,valid,readServiceJson);
       if(!valid())return;
       if(info?.service!==(singleZone?"pcbwb-common-single-mount-four-layer-zone-plots-v1":single?(partsReview?"pcbwb-common-single-mount-four-layer-parts-v1":"pcbwb-common-single-mount-four-layer-plots-v1"):zonedParts?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review-v1":zoned?(silk?"pcbwb-common-mixed-four-layer-zoned-silk-plots-v1":"pcbwb-common-mixed-four-layer-zone-plots-v1"):partsReview?"pcbwb-common-mixed-four-layer-parts-review-v1":mixed?"pcbwb-common-mixed-four-layer-plots-v1":"pcbwb-common-side-model-plots-v1")||info.orderReady!==false||

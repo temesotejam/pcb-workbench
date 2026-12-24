@@ -1079,7 +1079,9 @@ def run():
                         expect(side("assembly-template")).to_be_enabled()
                         expect(side("assembly-submit")).to_be_disabled()
                         expect(side("assembly-combined")).to_be_disabled()
-                        expect(side("zone-net")).to_be_disabled()
+                        expect(side("zone-net")).to_be_enabled()
+                        expect(side("zone-plots")).to_be_disabled()
+                        expect(side("fill-run")).to_be_disabled()
                         with page.expect_download(timeout=180000) as single_dl:
                             side("plots").click()
                         assert single_dl.value.suggested_filename == "PCBWB-COMMON-SINGLE-FOUR-LAYER-DO-NOT-ORDER.zip"
@@ -1166,6 +1168,54 @@ def run():
                                                           "buffer":json.dumps(single).encode("utf8")})
                             expect(side("assembly-submit")).to_be_disabled()
                             expect(side("assembly-combined")).to_be_disabled()
+                        # Add and remove a real zone through the editor; use the real hosted KiCad service.
+                        side("zone-net").select_option(single["project"]["routes"][0]["net"])
+                        side("zone-layer").select_option(inner if mount == "tht" else "top")
+                        side("zone-clearance").fill("0.2")
+                        for axis, value in (("xMin","-2"),("yMin","-2"),("xMax","2"),("yMax","2")):
+                            side("zone-"+axis).fill(value)
+                        side("zone-add").click()
+                        expect(side("zone-status")).to_contain_text("1 / 16")
+                        expect(side("zone-plots")).to_be_enabled()
+                        expect(side("auto-review")).to_be_enabled()
+                        for unavailable in ("fill-run","plots","parts-plots","assembly-template","zoned-silk-plots"):
+                            expect(side(unavailable)).to_be_disabled()
+                        with page.expect_download() as zoned_saved:
+                            side("save").click()
+                        zoned_design = json.loads(Path(zoned_saved.value.path()).read_text(encoding="utf8"))
+                        assert zoned_design["project"]["routes"] == single["project"]["routes"]
+                        assert zoned_design["evidence"] == single["evidence"]
+                        assert len(zoned_design["project"]["zones"]) == 1
+                        with page.expect_download(timeout=180000) as zoned_dl:
+                            with page.expect_response(lambda response: response.request.method == "POST"
+                                    and response.url == origin + "/api/common-single-mount-four-layer-zone-plots",
+                                    timeout=180000) as zoned_response:
+                                side("auto-review").click()
+                            response = zoned_response.value
+                            assert response.status == 200, f"Single-mount zone HTTP {response.status}: {response.text()}"
+                        assert zoned_dl.value.suggested_filename == "PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip"
+                        with zipfile.ZipFile(zoned_dl.value.path()) as z:
+                            assert z.testzip() is None and len(z.namelist()) == 17
+                            m = json.loads(z.read("review-manifest.json"))
+                            assert m["format"] == "pcbwb-common-single-mount-four-layer-zone-plot-review"
+                            assert m["orderReady"] is False and m["assemblyVerified"] is False
+                            assert m["plotEvidence"]["gerber"]["mountClass"] == ("tht-only" if mount == "tht" else "smd-only")
+                            assert set(z.namelist()) == set(m["files"]) | {"review-manifest.json"}
+                            assert json.loads(z.read("design.json")) == zoned_design
+                        expect(side("plots-status")).to_contain_text("銅箔付き単一実装4層参考ZIP取得")
+                        side("zone-id").select_option(zoned_design["project"]["zones"][0]["id"])
+                        side("zone-remove").click()
+                        expect(side("zone-status")).to_contain_text("0 / 16")
+                        expect(side("zone-plots")).to_be_disabled()
+                        expect(side("parts-plots")).to_be_enabled()
+                        with page.expect_download() as unzoned_saved:
+                            side("save").click()
+                        unzoned_design = json.loads(Path(unzoned_saved.value.path()).read_text(encoding="utf8"))
+                        assert not unzoned_design["project"].get("zones")
+                        for key in ("routes","components","nets"):
+                            assert unzoned_design["project"][key] == single["project"][key]
+                        assert unzoned_design["evidence"] == single["evidence"]
+                        print("Live Chromium single-mount zoned ZIP verified:",ref,mount,flush=True)
                         assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before_side
                         print("Live Chromium single-mount four-layer ZIP verified:",ref,mount,flush=True)
                     side("load").set_input_files({"name":"mixed.json","mimeType":"application/json",
