@@ -2562,7 +2562,7 @@ def common_single_four_plots(source, *, parts_review=False):
         return common_single_four_delivery(output, source, parts_review=parts_review)
 
 
-def common_single_four_combined_files(body, files, source_sha):
+def common_single_four_combined_files(body, files, source_sha, *, zoned=False):
     """Join only outputs of the same fresh, independently audited build.
 
     This is an internal packaging boundary, not an uploaded ZIP validator.
@@ -2570,22 +2570,41 @@ def common_single_four_combined_files(body, files, source_sha):
     with zipfile.ZipFile(io.BytesIO(body)) as archive:
         entries = archive.infolist()
         names = [entry.filename for entry in entries]
-        if (len(names) != 18 or len(set(names)) != 18
+        expected_count = 20 if zoned else 18
+        if (type(zoned) is not bool or len(names) != expected_count or len(set(names)) != expected_count
                 or any(entry.is_dir() or not 0 < entry.file_size <= MAX_RESULT for entry in entries)
                 or sum(entry.file_size for entry in entries) + sum(map(len, files.values())) > MAX_RESULT):
             raise ValueError("Combined review size or inventory mismatch")
         fabrication = json.loads(archive.read("review-manifest.json"))
         preview = json.loads(files["preview-manifest.json"])
-        if (fabrication["format"] != "pcbwb-common-single-mount-four-layer-parts-review"
-                or fabrication["independentDrcExecuted"] is not True
-                or fabrication["drc"]["errors"] != 0 or fabrication["drc"]["unconnected"] != 0
-                or preview["format"] != "pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview"
+        if zoned:
+            if (fabrication["format"] != "pcbwb-common-single-mount-four-layer-zone-parts-review"
+                    or fabrication["scope"] != "filled-board-plot-anchor-review-only"
+                    or fabrication["gerberVerified"] is not True
+                    or fabrication["localEvidence"] is not False):
+                raise ValueError("Combined zoned scope mismatch")
+            document_sha = fabrication["files"]["design.json"]["sha256"]
+            board_sha = fabrication["plotEvidence"]["filledBoardSha256"]
+            if board_sha != fabrication["files"]["reference.kicad_pcb"]["sha256"]:
+                raise ValueError("Combined filled board mismatch")
+            gerber = fabrication["plotEvidence"]["gerber"]
+        else:
+            if (fabrication["format"] != "pcbwb-common-single-mount-four-layer-parts-review"
+                    or fabrication["independentDrcExecuted"] is not True):
+                raise ValueError("Combined fabrication scope mismatch")
+            document_sha = fabrication["documentSha256"]
+            board_sha = fabrication["boardSha256"]
+            gerber = fabrication["gerber"]
+        preview_format = ("pcbwb-common-single-mount-four-layer-zone-jlcpcb-csv-preview" if zoned
+                          else "pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview")
+        if (fabrication["drc"]["errors"] != 0 or fabrication["drc"]["unconnected"] != 0
+                or preview["format"] != preview_format
                 or any(m["orderReady"] is not False for m in (fabrication, preview))
                 or preview["assemblyVerified"] is not False
-                or preview["commonDocumentSha256"] != fabrication["documentSha256"]
-                or preview["boardSha256"] != fabrication["boardSha256"]
+                or preview["commonDocumentSha256"] != document_sha
+                or preview["boardSha256"] != board_sha
                 or preview["catalogSha256"] != fabrication["catalogSha256"]
-                or preview["outlineSha256"] != fabrication["gerber"]["outlineIdentity"]["sha256"]
+                or preview["outlineSha256"] != gerber["outlineIdentity"]["sha256"]
                 or set(names) != set(fabrication["files"]) | {"review-manifest.json"}
                 or set(files) != set(preview["files"]) | {"preview-manifest.json", "source-request.json"}
                 or set(names) & set(files)):
@@ -2599,13 +2618,14 @@ def common_single_four_combined_files(body, files, source_sha):
             if hashlib.sha256(files[name]).hexdigest() != sha:
                 raise ValueError("Combined correction digest mismatch")
         combined.update(files)
-        manifest = {"format": "pcbwb-common-single-mount-four-layer-combined-review",
+        manifest = {"format": ("pcbwb-common-single-mount-four-layer-zone-combined-review" if zoned
+                               else "pcbwb-common-single-mount-four-layer-combined-review"),
                     "version": 1, "status": "REVIEW_ONLY_DO_NOT_ORDER",
                     "orderReady": False, "manufacturingQualified": False,
                     "assemblyVerified": False, "independentDrcExecuted": True,
                     "inputDocumentSha256": source_sha,
-                    "documentSha256": fabrication["documentSha256"],
-                    "boardSha256": fabrication["boardSha256"],
+                    "documentSha256": document_sha,
+                    "boardSha256": board_sha,
                     "catalogSha256": fabrication["catalogSha256"],
                     "files": {name: {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
                               for name, data in combined.items()}}
@@ -2631,8 +2651,11 @@ def common_single_four_correction_preview(source, *, combined=False):
         if not 0 < len(source) <= MAX_INPUT:
             raise ValueError("Invalid correction request size")
         envelope = json.loads(source)
-        if not isinstance(envelope, dict) or set(envelope) != {"document", "corrections"}:
+        if not isinstance(envelope, dict) or (set(envelope) != {"document", "corrections"}
+                and not (set(envelope) == {"document", "corrections", "zoned"}
+                         and envelope["zoned"] is True)):
             raise ValueError("Invalid correction envelope")
+        zoned = envelope.get("zoned") is True
         # Keep the submitted member order for the existing JS frozen-evidence
         # validator (which compares registered identities and pads by stringify).
         # Canonical ordering is only for the correction request digest.
@@ -2649,8 +2672,9 @@ def common_single_four_correction_preview(source, *, combined=False):
         if supplied is not None and (not isinstance(supplied, dict)
                 or supplied.get("inputDocumentSha256") != source_sha):
             raise ValueError("Stale or invalid correction template")
-        body = common_single_four_parts_review(snapshot)
-        template = _calculate_fresh_parts(body)
+        body = (common_single_four_zone_parts_review(snapshot) if zoned
+                else common_single_four_parts_review(snapshot))
+        template = _calculate_fresh_parts(body, zoned=zoned)
         if supplied is None:
             files = {"corrections-template.json": json.dumps(
                 {**template, "inputDocumentSha256": source_sha}, ensure_ascii=False,
@@ -2659,12 +2683,12 @@ def common_single_four_correction_preview(source, *, combined=False):
             evidence = {k: v for k, v in supplied.items() if k != "inputDocumentSha256"}
             with tempfile.TemporaryDirectory(prefix="pcbwb-single-four-correction-") as directory:
                 preview = Path(directory) / "preview"
-                _calculate_fresh_parts(body, evidence, preview_directory=preview)
+                _calculate_fresh_parts(body, evidence, preview_directory=preview, zoned=zoned)
                 files = {name: read_bounded(preview / name) for name in
                          (BOM_NAME, CPL_NAME, "corrections-review.json", "preview-manifest.json")}
         files["source-request.json"] = source
         if combined:
-            files = common_single_four_combined_files(body, files, source_sha)
+            files = common_single_four_combined_files(body, files, source_sha, zoned=zoned)
         if sum(map(len, files.values())) > MAX_RESULT:
             raise ValueError("Correction preview exceeds limit")
         output = io.BytesIO()
@@ -2723,16 +2747,17 @@ def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=Fa
         if type(mixed_sides) is not bool or (mixed_sides and (not four_layer or local_evidence is not False)):
             raise ValueError()
         if type(single_mount) is not bool or (single_mount and (not four_layer or mixed_sides
-                or include_silk or include_parts or local_evidence is not False)):
+                or include_silk or local_evidence is not False)):
             raise ValueError()
         plot_count = 10 if mixed_sides or single_mount else 9 if four_layer else 7
         format_name = ("pcbwb-common-mixed-four-layer-zone-fill-review" if mixed_sides else
                        "pcbwb-common-four-layer-zone-fill-review" if four_layer else "pcbwb-common-zone-fill-review")
         if (type(include_silk) is not bool or type(include_parts) is not bool
-                or (include_parts and not include_silk)):
+                or (include_parts and not (include_silk or single_mount))):
             raise ValueError()
         if single_mount:
-            format_name = "pcbwb-common-single-mount-four-layer-zone-plot-review"
+            format_name = ("pcbwb-common-single-mount-four-layer-zone-parts-review" if include_parts
+                           else "pcbwb-common-single-mount-four-layer-zone-plot-review")
         if include_silk:
             format_name = (("pcbwb-common-mixed-four-layer-zoned-silk-parts-review" if include_parts else
                             "pcbwb-common-mixed-four-layer-zoned-silk-review") if mixed_sides
@@ -2762,7 +2787,8 @@ def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=Fa
             plots = set(files) - fixed - legends
             if (manifest["format"] != format_name
                     or type(manifest["version"]) is not int or manifest["version"] != 1
-                    or manifest["scope"] != ("filled-board-silk-plot-anchor-review-only" if mixed_sides and include_parts else
+                    or manifest["scope"] != ("filled-board-plot-anchor-review-only" if single_mount and include_parts else
+                                             "filled-board-silk-plot-anchor-review-only" if mixed_sides and include_parts else
                                              "filled-board-silk-plot-review-only" if include_silk else "filled-board-plot-review-only")
                     or manifest["localEvidence"] is not local_evidence
                     or manifest["gerberVerified"] is not True
@@ -2851,7 +2877,14 @@ def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=Fa
                 raise ValueError()
         elif "silkscreenParity" in evidence or "silkQualified" in manifest:
             raise ValueError()
-        if include_parts:
+        if include_parts and single_mount:
+            from .common_single_four_assembly_candidate import _calculate_fresh_parts
+            template = _calculate_fresh_parts(body, zoned=True)
+            if (len(template["placements"]) != len(document["project"]["components"])
+                    or template["boardSha256"] != files["reference.kicad_pcb"]["sha256"]
+                    or template["revisionSha256"] != files["design.json"]["sha256"]):
+                raise ValueError()
+        elif include_parts:
             # Reuse the independent correction admission rather than maintaining
             # another POS/parts/outline verifier. No corrections are inferred.
             from .common_artwork_assembly_candidate import checked_inputs
@@ -2879,12 +2912,12 @@ def common_zone_plots(source, *, four_layer=False, include_silk=False, include_p
     if type(mixed_sides) is not bool or (mixed_sides and (not four_layer or request["localEvidence"])):
         raise Rejected("Mixed four-layer zone plots require frozen registered evidence")
     if type(single_mount) is not bool or (single_mount and (not four_layer or mixed_sides
-            or include_silk or include_parts or request["localEvidence"])):
-        raise Rejected("Single-mount four-layer zone plots require frozen registered evidence and geometry-only scope")
+            or include_silk or request["localEvidence"])):
+        raise Rejected("Single-mount four-layer zone plots require frozen registered evidence without silk")
     if single_mount and document["project"].get("silkscreen"):
         raise Rejected("Single-mount zone plots do not support silkscreen")
-    if type(include_parts) is not bool or type(include_silk) is not bool or (include_parts and not include_silk):
-        raise Rejected("Parts review requires explicit silk scope")
+    if type(include_parts) is not bool or type(include_silk) is not bool or (include_parts and not (include_silk or single_mount)):
+        raise Rejected("Parts review requires explicit silk or single-mount scope")
     if include_silk and (not isinstance(document["project"].get("silkscreen"), list)
                          or not document["project"]["silkscreen"]):
         raise Rejected("Nonempty common silkscreen required")
@@ -3022,6 +3055,14 @@ def common_four_zone_preview(source):
 
 def common_single_four_zone_plots(source):
     return common_zone_plots(source, four_layer=True, single_mount=True)
+
+
+def common_single_four_zone_parts_review(source):
+    """Internal fresh builder: registered parts, filled zones, no silk."""
+    document = mixed_review_input(source, four_layer=True)
+    request = json.dumps({"document": document, "localEvidence": False},
+                         ensure_ascii=False, allow_nan=False).encode("utf8")
+    return common_zone_plots(request, four_layer=True, single_mount=True, include_parts=True)
 
 
 def common_mixed_four_zone_plots(source):
