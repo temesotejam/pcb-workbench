@@ -612,7 +612,7 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
      assert.equal(artInput.report.board,null);
      assert.equal(artInput.silkStrokes.top,1);
      assert.ok(artInput.silkStrokes.bottom>0);
-     for(const invalid of [{includeSilk:false},{mixedSides:true},{partsReview:true},{localEvidence:true}]){
+     for(const invalid of [{includeSilk:false},{mixedSides:true},{partsReview:true,localEvidence:true},{localEvidence:true},{partsReview:true,includeGerbers:false}]){
        assert.throws(()=>reviewCommonZones(artPath,artZip,{...singleZoneOpts,includeSilk:true,...invalid}));
        assert.equal(existsSync(artZip),false);
      }
@@ -679,7 +679,51 @@ for scope in (dict(four_layer=True,mixed_sides=True),dict(four_layer=True),dict(
         continue
     raise AssertionError("Wrong zone scope accepted")
 `,singleZoneZip,singleZonePath]);
-     // The separate zoned parts archive binds the anchor audit to the filled
+     // Explicit CLI-only scope: anchor tables bind full artwork and filled board.
+      const artPartsZip=prefix+"-zone-silk-parts.zip";
+      const artParts=reviewCommonZones(artPath,artPartsZip,{...singleZoneOpts,includeSilk:true,partsReview:true});
+      const artPartsFiles=unzipSync(readFileSync(artPartsZip));
+      const artHash=name=>createHash("sha256").update(artPartsFiles[name]).digest("hex");
+      assert.equal(artParts.format,"pcbwb-common-single-mount-four-layer-zoned-silk-parts-review");
+      assert.equal(artParts.scope,"filled-board-plot-anchor-review-only");
+      assert.equal(Object.keys(artPartsFiles).length,22);
+      assert.deepEqual(JSON.parse(Buffer.from(artPartsFiles["design.json"])),art.document);
+      assert.equal(artParts.drc.errors,0);
+      assert.equal(artParts.drc.unconnected,0);
+      assert.equal(artParts.plotEvidence.gerber.mountClass,isSmd?"smd-only":"tht-only");
+      assert.equal(artParts.plotEvidence.silkscreenParity.Top.strokes,artInput.silkStrokes.top);
+      assert.equal(artParts.plotEvidence.silkscreenParity.Bot.strokes,artInput.silkStrokes.bottom);
+      const artAnchor=JSON.parse(Buffer.from(artPartsFiles["REVIEW_ONLY-anchor-audit.json"]));
+      assert.equal(artParts.assemblyReview.count,art.document.project.components.length);
+      assert.equal(artAnchor.boardSha256,artHash("reference.kicad_pcb"));
+      assert.equal(artAnchor.boardSha256,artParts.plotEvidence.filledBoardSha256);
+      assert.notEqual(artAnchor.boardSha256,artHash("bare.kicad_pcb"));
+      assert.equal(artAnchor.revisionSha256,artHash("design.json"));
+      assert.equal(artAnchor.reviewPartsSha256,artHash("REVIEW_ONLY-parts.csv"));
+      assert.equal(artAnchor.placementSha256,artHash("REVIEW_ONLY-placement.csv"));
+      assert.equal(artAnchor.anchorParity,true);
+      assert.equal(artAnchor.modelAngleParity,true);
+      assert.equal(artParts.silkQualified,false);
+      assert.equal(artParts.orderReady,false);
+      for(const key of ["orderReady","centroidVerified","rotationVerified","assemblyVerified"]){
+        assert.equal(artParts.assemblyReview[key],false);
+        assert.equal(artAnchor[key],false);
+      }
+      for(const c of art.document.project.components){
+        const pos=artAnchor.placements.find(p=>p.ref===c.ref);
+        assert.equal(pos.side,c.pcb.side==="bottom"?"Bottom":"Top");
+        assert.ok(Math.abs(pos.kiCadXmm-(100+c.pcb.x))<.000002);
+        assert.ok(Math.abs(pos.kiCadYmm-(c.pcb.y-100))<.000002);
+        assert.equal((pos.kiCadRotationDeg+360)%360,c.pcb.rotation);
+      }
+      for(const [name,info] of Object.entries(artParts.files)){
+        assert.equal(artPartsFiles[name].length,info.bytes);
+        assert.equal(artHash(name),info.sha256);
+      }
+      assert.equal(JSON.stringify(art.document),artSnapshot);
+      assert.throws(()=>reviewCommonZones(artPath,artPartsZip,{...singleZoneOpts,includeSilk:true,partsReview:true}),/existing/);
+      await assert.rejects(()=>hostedCommonSingleFourZonedSilkPlotSummary(new Uint8Array(readFileSync(artPartsZip)),artRequest));
+      // The separate zoned parts archive binds the anchor audit to the filled
      // board and complete zoned design, never the bare projection.
      const zonedPartsZip=prefix+"-zone-parts.zip";
      const zonedParts=reviewCommonZones(singleZonePath,zonedPartsZip,{...singleZoneOpts,partsReview:true});
