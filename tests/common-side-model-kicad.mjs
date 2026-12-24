@@ -695,7 +695,79 @@ for name,sha in result["jlcpcbCsvPreview"]["files"].items():
     assert hashlib.sha256((dest/name).read_bytes()).hexdigest()==sha
 # Rebuild from design. Deterministic refill must preserve template binding.
 assert review(source,zoned=True)==template
-`,zonedPartsZip,singleZonePath]);
+# Exercise both hosted correction and combined paths using the real filled
+# archive, and the full fresh hosted builder for THT fixtures.
+from unittest.mock import patch
+from scripts.manufacturing_server import (common_zone_plot_delivery,
+    common_single_four_zone_parts_review, common_single_four_correction_preview,
+    common_single_four_combined_review, common_single_four_combined_files, Rejected)
+import io
+doc=json.loads(source.read_bytes())
+def request(corrections,document=doc,**extra):
+    return json.dumps({"document":document,"corrections":corrections,**extra}).encode()
+assert common_zone_plot_delivery(archive,doc,False,four_layer=True,single_mount=True,include_parts=True)==body
+if sys.argv[3]=="tht":
+    fresh=common_single_four_zone_parts_review(source.read_bytes())
+    assert _calculate_fresh_parts(fresh,zoned=True)==template
+def rejects_hosted(raw,combined=False):
+    try:
+        (common_single_four_combined_review if combined else common_single_four_correction_preview)(raw)
+    except Rejected:
+        return
+    raise AssertionError("Unsafe hosted zoned correction accepted")
+with patch("scripts.manufacturing_server.common_single_four_zone_parts_review",
+           side_effect=lambda raw: common_zone_plot_delivery(archive,json.loads(raw),False,
+                 four_layer=True,single_mount=True,include_parts=True)) as build:
+    raw=request(None,zoned=True)
+    with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(raw))) as z:
+        assert set(z.namelist())=={"corrections-template.json","source-request.json"}
+        assert z.read("source-request.json")==raw
+        hosted=json.loads(z.read("corrections-template.json"))
+    assert {k:v for k,v in hosted.items() if k!="inputDocumentSha256"}==template
+    finished={**evidence,"inputDocumentSha256":hosted["inputDocumentSha256"]}
+    raw=request(finished,zoned=True)
+    with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(raw))) as z:
+        assert set(z.namelist())=={BOM_NAME,CPL_NAME,"corrections-review.json","preview-manifest.json","source-request.json"}
+        assert z.read(BOM_NAME)==(dest/BOM_NAME).read_bytes()
+        assert z.read(CPL_NAME)==(dest/CPL_NAME).read_bytes()
+        preview=json.loads(z.read("preview-manifest.json"))
+        assert preview==result["jlcpcbCsvPreview"]
+        correction_files={n:z.read(n) for n in z.namelist()}
+    with zipfile.ZipFile(io.BytesIO(common_single_four_combined_review(raw))) as z, zipfile.ZipFile(archive) as original:
+        manifest=json.loads(z.read("combined-manifest.json"))
+        assert manifest["format"]=="pcbwb-common-single-mount-four-layer-zone-combined-review"
+        assert len(z.namelist())==26
+        assert set(z.namelist())==set(manifest["files"])|{"combined-manifest.json"}
+        assert manifest["orderReady"] is False and manifest["manufacturingQualified"] is False
+        assert manifest["boardSha256"]==preview["boardSha256"]
+        for n in original.namelist():
+            assert z.read(n)==original.read(n)
+        for n,record in manifest["files"].items():
+            assert record=={"bytes":len(z.read(n)),"sha256":hashlib.sha256(z.read(n)).hexdigest()}
+        assert z.read(BOM_NAME)==(dest/BOM_NAME).read_bytes()
+        assert z.read(CPL_NAME)==(dest/CPL_NAME).read_bytes()
+    for field in ("boardSha256","catalogSha256","outlineSha256","commonDocumentSha256","format"):
+        bad=dict(correction_files)
+        bad_preview=json.loads(bad["preview-manifest.json"])
+        bad_preview[field]="invalid"
+        bad["preview-manifest.json"]=json.dumps(bad_preview).encode()
+        try:
+            common_single_four_combined_files(body,bad,finished["inputDocumentSha256"],zoned=True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Invalid zoned combined binding: "+field)
+    before=build.call_count
+    for flag in (False,1,"true",None):
+        rejects_hosted(request(None,zoned=flag))
+    rejects_hosted(request(None,zoned=True),combined=True)
+    stale=copy.deepcopy(doc)
+    stale["project"]["name"]+=" stale"
+    rejects_hosted(request(finished,stale,zoned=True))
+    assert build.call_count==before
+    rejects_hosted(request({**finished,"format":INPUT},zoned=True))
+    rejects_hosted(request({**finished,"boardSha256":"0"*64},zoned=True))
+`,zonedPartsZip,singleZonePath,mount]);
      // Explicit parts scope keeps the legacy 15-file geometry ZIP unchanged.
      const partsZip=prefix+"-parts.zip";
      const partsResult=reviewCommonDrills(input,{...opts,outputPath:partsZip,partsReview:true});
