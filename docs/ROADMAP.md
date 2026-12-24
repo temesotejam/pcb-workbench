@@ -1,3 +1,9 @@
+### Hosted single-mount four-layer zone plot delivery (2026-12-24 JST)
+
+- PR #512 final head 89ced820 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51520090836), [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51520090861), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51520090870); squash merged c8b4b25ea3559c3f250e0dc72507a16e92d54577.
+- Candidate: authenticated same-origin GET/HEAD/POST /api/common-single-mount-four-layer-zone-plots reuses existing zone request, CLI, independent plot and ZIP delivery checks. Explicit frozen registered geometry-only scope, 17-entry archive, dual-side paste, exact design/zone/hash binding, SMD-only or THT-only audit class, review-only flags. No artwork, parts, local evidence, full-board parity or approval. Legacy mixed and zone-free endpoints unchanged.
+- Added synthetic HTTP/ZIP regression, explicit registry expectation and actual KiCad archive delivery/negative scope checks in six existing fixtures. Local Git DNS fails and Bun/KiCad CLI absent; new integration tests pending CI. Next: browser zone editor and independently checked ZIP download, then parts/correction support. No new dependencies, existing user design changes, stock claims or orders.
+
 ### Single-mount four-layer copper zone candidate (2026-12-24 JST)
 
 - PR #511 final head 5f4e7d9 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51511485375), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51511485324) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51511485360); squash merged ffe87ed.
