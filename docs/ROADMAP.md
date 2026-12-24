@@ -1,3 +1,10 @@
+### Single-mount four-layer zoned parts review (2026-12-24 JST)
+
+- PR #514 final head 9430b970 passed all three workflows ([build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51547153681), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51547153684), [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51547153712)); squash merged aa1bf0cad34580667637bf062edb015f1b5f5654.
+- New explicit CLI: `node scripts/common-zone-review.mjs DESIGN.json NEW.zip --four-layer --single-mount-four-layer --gerbers --parts-review`. Reuse frozen single-mount admission, existing table generator, fresh KiCad zone fill/DRC, plot audits and filled-board independent POS auditor. Separate 20-entry format binds full zoned design, filled board, parts and placement to exact hashes. No silk, local evidence, factory centroid/rotation, qualified BOM/CPL or order approval; previous 17-entry geometry-only route unchanged.
+- Actual isolated V8 execution: 25 assertions passed for the revised option gate and existing table generator using synthetic catalog/components; adapted syntax checks passed for both edited JS files. Added six real fixture regressions (two generic families, SMD drill-free/via-bearing and THT), checking fill/DRC, full revision/filled-board anchor binding, side/angle/coordinates, hashes, wrong-scope rejection and nonmutation. Local git DNS fails, Bun and KiCad CLI absent; real new tests pending final-head CI.
+- Next: fix any CI failures, then reuse the existing correction evidence engine for genuine JLCPCB-header review CSV, and connect to same-origin/browser delivery and combined packaging. No dependencies, user-design changes, stock claims or orders.
+
 ### Hosted single-mount four-layer zone plot delivery (2026-12-24 JST)
 
 - PR #512 final head 89ced820 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51520090836), [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51520090861), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51520090870); squash merged c8b4b25ea3559c3f250e0dc72507a16e92d54577.
