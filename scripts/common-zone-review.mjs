@@ -139,7 +139,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
   const mixedSides=options.mixedSides===true;
   if(options.singleMountFourLayer!==undefined&&typeof options.singleMountFourLayer!=="boolean")throw Error("Invalid single-mount zone option");
   const singleMountFourLayer=options.singleMountFourLayer===true;
-  if(singleMountFourLayer&&(!fourLayer||mixedSides||(includeSilk&&partsReview)||silkPreview||options.localEvidence===true||options.includeGerbers!==true))
+  if(singleMountFourLayer&&(!fourLayer||mixedSides||silkPreview||options.localEvidence===true||options.includeGerbers!==true))
     throw Error("Single-mount zones require explicit four-layer Gerber review with frozen evidence only");
   const dualSidePlots=mixedSides||singleMountFourLayer;
   if(mixedSides&&!fourLayer)
@@ -245,10 +245,10 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
       let tables;
       if(singleMountFourLayer){
         // Frozen single-mount admission already checked the complete routed
-        // design. Strip only zones for the existing anchor table generator;
-        // bind the tables to the full zoned revision and actual filled board.
+        // design. Strip validated zones and artwork for the existing anchor
+        // table generator; bind to the full revision and actual filled board.
         const bare=structuredClone(document);
-        delete bare.project.zones;
+        delete bare.project.zones;delete bare.project.silkscreen;delete bare.project.silkLabels;
         const admitted=prepareCommonSingleMountReviewBoard(JSON.parse(catalogBytes),bare);
         if(!isDeepStrictEqual(admitted.document,bare))throw Error("Single-mount assembly projection changed");
         tables=commonSingleMountFourLayerAssemblyReviewTables(admitted.document.project,catalog,revision);
