@@ -568,6 +568,20 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
        assert.equal(createHash("sha256").update(singleZoneFiles[name]).digest("hex"),info.sha256);
      }
      assert.throws(()=>reviewCommonZones(singleZonePath,singleZoneZip,singleZoneOpts),/existing/);
+     execFileSync("python3",["-c",`
+import json, sys
+from pathlib import Path
+from scripts.manufacturing_server import common_zone_plot_delivery, Rejected
+archive, source = map(Path, sys.argv[1:])
+doc = json.loads(source.read_bytes())
+assert common_zone_plot_delivery(archive,doc,False,four_layer=True,single_mount=True)==archive.read_bytes()
+for scope in (dict(four_layer=True,mixed_sides=True),dict(four_layer=True),dict(four_layer=True,single_mount=True,include_parts=True)):
+    try:
+        common_zone_plot_delivery(archive,doc,False,**scope)
+    except Rejected:
+        continue
+    raise AssertionError("Wrong zone scope accepted")
+`,singleZoneZip,singleZonePath]);
      // Explicit parts scope keeps the legacy 15-file geometry ZIP unchanged.
      const partsZip=prefix+"-parts.zip";
      const partsResult=reviewCommonDrills(input,{...opts,outputPath:partsZip,partsReview:true});

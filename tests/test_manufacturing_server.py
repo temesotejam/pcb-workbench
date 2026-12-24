@@ -687,7 +687,10 @@ class ManufacturingServerTests(unittest.TestCase):
     def test_combined_mixed_four_layer_zoned_silk_parts_delivery_and_http(self):
         self._common_zone_plot_delivery_and_http(True, silk=True, mixed=True, parts=True)
 
-    def _common_zone_plot_delivery_and_http(self, four, silk=False, mixed=False, parts=False):
+    def test_common_single_four_zone_plot_delivery_and_http(self):
+        self._common_zone_plot_delivery_and_http(True, single=True)
+
+    def _common_zone_plot_delivery_and_http(self, four, silk=False, mixed=False, parts=False, single=False):
         from unittest.mock import patch
         from scripts.manufacturing_server import (common_zone_plots, common_zone_plot_delivery,
             COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME,
@@ -697,7 +700,7 @@ class ManufacturingServerTests(unittest.TestCase):
             COMMON_MIXED_FOUR_ZONED_SILK_API, COMMON_MIXED_FOUR_ZONED_SILK_FILENAME, common_mixed_four_zoned_silk_plots,
             COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_FILENAME, common_mixed_four_zoned_silk_parts_review)
         from functools import partial
-        common_zone_plot_delivery = partial(common_zone_plot_delivery, four_layer=four, include_silk=silk, mixed_sides=mixed, include_parts=parts)
+        common_zone_plot_delivery = partial(common_zone_plot_delivery, four_layer=four, include_silk=silk, mixed_sides=mixed, include_parts=parts, single_mount=single)
         if four:
             common_zone_plots = common_four_zone_plots
             COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME = COMMON_FOUR_ZONE_PLOT_API, COMMON_FOUR_ZONE_PLOT_FILENAME
@@ -713,6 +716,11 @@ class ManufacturingServerTests(unittest.TestCase):
         if parts:
             common_zone_plots = common_mixed_four_zoned_silk_parts_review
             COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME = COMMON_MIXED_FOUR_ZONED_SILK_PARTS_API, COMMON_MIXED_FOUR_ZONED_SILK_PARTS_FILENAME
+        if single:
+            from scripts.manufacturing_server import (common_single_four_zone_plots,
+                COMMON_SINGLE_FOUR_ZONE_PLOT_API, COMMON_SINGLE_FOUR_ZONE_PLOT_FILENAME)
+            common_zone_plots = common_single_four_zone_plots
+            COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME = COMMON_SINGLE_FOUR_ZONE_PLOT_API, COMMON_SINGLE_FOUR_ZONE_PLOT_FILENAME
         zone = {"id":"Z1","net":"GND","layer":"inner1" if four else "top"}
         doc = {"format":"pcbwb-persistent-mixed-review","version":1,
                "project":{"schemaVersion":4 if four else 3,"zones":[zone]},"evidence":[]}
@@ -739,7 +747,7 @@ class ManufacturingServerTests(unittest.TestCase):
         if four:
             gerber["layers"].update({"In1.Cu":audit("-In1_Cu.gbr",regions=1),
                                       "In2.Cu":audit("-In2_Cu.gbr",regions=0)})
-        if mixed:
+        if mixed or single:
             gerber["frontPasteGeometry"].update(side="Top", stencilQualified=False, orderReady=False)
             gerber["backPasteGeometry"] = audit("-B_Paste.gbr", side="Bot", stencilQualified=False, orderReady=False)
         manifest = {"format":"pcbwb-common-mixed-four-layer-zone-fill-review" if mixed else "pcbwb-common-four-layer-zone-fill-review" if four else "pcbwb-common-zone-fill-review","version":1,
@@ -751,6 +759,9 @@ class ManufacturingServerTests(unittest.TestCase):
                     "files":{n:{"bytes":len(v),"sha256":digest(v)} for n,v in payload.items()},
                     "plotEvidence":{"drill":drill,"gerber":gerber,
                                     "filledBoardSha256":digest(payload["reference.kicad_pcb"])}}
+        if single:
+            gerber["mountClass"] = "smd-only"
+            manifest["format"] = "pcbwb-common-single-mount-four-layer-zone-plot-review"
         if silk:
             records = {}
             for side, count in (("Top", 2), ("Bot", 1)):
@@ -821,7 +832,18 @@ class ManufacturingServerTests(unittest.TestCase):
                         legacy_delivery(output,doc,False,four_layer=True,mixed_sides=True)
                     with self.assertRaises(Rejected):
                         legacy_delivery(output,doc,False,four_layer=True,include_silk=True)
-            if mixed:
+            if single:
+                for bad_class in ("mixed", None):
+                    bad = dict(manifest, plotEvidence=dict(manifest["plotEvidence"],
+                        gerber=dict(gerber, mountClass=bad_class)))
+                    output.write_bytes(packed(bad))
+                    with self.assertRaises(Rejected):
+                        common_zone_plot_delivery(output,doc,False)
+                output.write_bytes(packed(manifest))
+                from scripts.manufacturing_server import common_zone_plot_delivery as legacy_delivery
+                with self.assertRaises(Rejected):
+                    legacy_delivery(output,doc,False,four_layer=True,mixed_sides=True)
+            if mixed or single:
                 for bad_paste in ({}, dict(gerber["backPasteGeometry"], side="Top"),
                                   dict(gerber["backPasteGeometry"], orderReady=True),
                                   dict(gerber["backPasteGeometry"], sha256="0"*64),
@@ -838,11 +860,11 @@ class ManufacturingServerTests(unittest.TestCase):
                     with self.assertRaises(Rejected):
                         common_zone_plots(json.dumps({"document":doc,"localEvidence":True}).encode())
                     stage.assert_not_called()
-            for local in ((False,) if mixed else (False,True)):
+            for local in ((False,) if mixed or single else (False,True)):
                 source = json.dumps({"document":doc,"localEvidence":local}).encode()
                 bundle = packed(dict(manifest,localEvidence=local))
                 def run(command,cwd,env):
-                    self.assertEqual(command[4:],["--gerbers"]+(["--silk"] if silk else [])+(["--parts-review"] if parts else [])+(["--four-layer"] if four else [])+(["--mixed-sides"] if mixed else [])+(["--local-evidence"] if local else []))
+                    self.assertEqual(command[4:],["--gerbers"]+(["--silk"] if silk else [])+(["--parts-review"] if parts else [])+(["--four-layer"] if four else [])+(["--mixed-sides"] if mixed else [])+(["--local-evidence"] if local else [])+(["--single-mount-four-layer"] if single else []))
                     self.assertEqual(json.loads(Path(command[2]).read_bytes()),doc)
                     self.assertNotIn("PCBWB_HOSTED_PASSWORD",env)
                     Path(command[3]).write_bytes(bundle)
@@ -864,6 +886,7 @@ class ManufacturingServerTests(unittest.TestCase):
                     common_zone_plot_runner=lambda _: output.read_bytes(),
                     common_four_zone_plot_runner=lambda _: output.read_bytes(),
                     common_mixed_four_zone_plot_runner=lambda _: output.read_bytes(),
+                    common_single_four_zone_plot_runner=lambda _: output.read_bytes(),
                     common_mixed_four_zoned_silk_runner=lambda _: output.read_bytes(),
                     common_mixed_four_zoned_silk_parts_runner=lambda _: output.read_bytes(),
                     common_zoned_silk_runner=lambda _: output.read_bytes())
@@ -876,7 +899,7 @@ class ManufacturingServerTests(unittest.TestCase):
                     self.assertEqual(error.exception.code,401)
                     headers = {"Authorization":auth}
                     with urlopen(Request(url,headers=headers)) as response:
-                        self.assertEqual(json.load(response)["service"],"pcbwb-common-mixed-four-layer-zoned-silk-parts-review-v1" if parts else "pcbwb-common-mixed-four-layer-zoned-silk-plots-v1" if mixed and silk else "pcbwb-common-mixed-four-layer-zone-plots-v1" if mixed else "pcbwb-common-zoned-silk-plots-v1" if silk else ("pcbwb-common-four-layer-zone-plots-v1" if four else "pcbwb-common-zone-plots-v1"))
+                        self.assertEqual(json.load(response)["service"],"pcbwb-common-single-mount-four-layer-zone-plots-v1" if single else "pcbwb-common-mixed-four-layer-zoned-silk-parts-review-v1" if parts else "pcbwb-common-mixed-four-layer-zoned-silk-plots-v1" if mixed and silk else "pcbwb-common-mixed-four-layer-zone-plots-v1" if mixed else "pcbwb-common-zoned-silk-plots-v1" if silk else ("pcbwb-common-four-layer-zone-plots-v1" if four else "pcbwb-common-zone-plots-v1"))
                     with urlopen(Request(url,headers=headers,method="HEAD")) as response:
                         self.assertEqual(response.read(),b"")
                     headers["Content-Type"]="application/json"
