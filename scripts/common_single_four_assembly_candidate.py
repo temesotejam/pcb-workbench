@@ -19,13 +19,18 @@ INPUT = 'pcbwb-common-single-mount-four-layer-correction-input'
 OUTPUT = 'pcbwb-common-single-mount-four-layer-correction-review'
 ZONE_INPUT = 'pcbwb-common-single-mount-four-layer-zone-correction-input'
 ZONE_OUTPUT = 'pcbwb-common-single-mount-four-layer-zone-correction-review'
+SILK_ANCHOR = 'pcbwb-common-single-mount-four-layer-zoned-silk-anchor-template'
 BOM = 'REVIEW_ONLY-parts.csv'
 PLACEMENT = 'REVIEW_ONLY-placement.csv'
 
 
-def _zone_manifest(manifest):
-    """Adapt only the explicitly audited zoned parts scope, not bare plots."""
-    if (manifest.get('format') != 'pcbwb-common-single-mount-four-layer-zone-parts-review'
+def _zone_manifest(manifest, *, silk=False):
+    """Adapt only the selected audited zoned parts scope, not bare plots."""
+    if type(silk) is not bool:
+        raise ValueError('Invalid artwork scope')
+    expected = ('pcbwb-common-single-mount-four-layer-zoned-silk-parts-review' if silk
+                else 'pcbwb-common-single-mount-four-layer-zone-parts-review')
+    if (manifest.get('format') != expected
             or manifest.get('version') != 1
             or manifest.get('scope') != 'filled-board-plot-anchor-review-only'
             or manifest.get('gerberVerified') is not True
@@ -37,18 +42,34 @@ def _zone_manifest(manifest):
             or any(type(z.get('filledPolygons')) is not int or z['filledPolygons'] < 1
                    for z in manifest['zoneParity'])):
         raise ValueError('Fresh single-mount zoned parts review required')
-    return manifest['plotEvidence']['gerber']
+    plot = manifest['plotEvidence']
+    if silk:
+        legend = plot.get('silkscreenParity')
+        if (manifest.get('silkQualified') is not False
+                or type(manifest.get('copperLayers')) is not int or manifest['copperLayers'] != 4
+                or not isinstance(legend, dict) or set(legend) != {'Top', 'Bot'}
+                or any(not isinstance(row, dict) or row.get('side') != side
+                       or row.get('silkQualified') is not False or row.get('orderReady') is not False
+                       or type(row.get('strokes')) is not int or row['strokes'] < 0
+                       for side, row in legend.items())
+                or not any(row['strokes'] for row in legend.values())):
+            raise ValueError('Fresh single-mount artwork anchor review required')
+    elif 'silkscreenParity' in plot or 'silkQualified' in manifest:
+        raise ValueError('Unexpected artwork in zoned parts scope')
+    return plot['gerber']
 
 
-def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None, zoned=False):
+def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None, zoned=False, silk=False):
     """Internal only: body must come from the selected fresh independent builder."""
-    if type(zoned) is not bool:
+    if type(zoned) is not bool or type(silk) is not bool or (silk and not zoned):
         raise ValueError('Invalid zoned correction scope')
+    if silk and (evidence is not None or preview_directory is not None):
+        raise ValueError('Artwork anchor delivery only; correction not enabled')
     if preview_directory is not None and evidence is None:
         raise ValueError('CSV preview requires explicit corrections')
     with zipfile.ZipFile(io.BytesIO(body)) as archive:
         manifest = json.loads(archive.read('review-manifest.json'))
-        gerber_audit = _zone_manifest(manifest) if zoned else manifest.get('gerber', {})
+        gerber_audit = _zone_manifest(manifest, silk=silk) if zoned else manifest.get('gerber', {})
         if (not zoned and (manifest.get('format') != 'pcbwb-common-single-mount-four-layer-parts-review'
                 or manifest.get('status') != 'review-only'
                 or manifest.get('independentDrcExecuted') is not True
@@ -95,7 +116,8 @@ def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None, zoned
         bindings = {'catalogSha256': manifest['catalogSha256'],
                     'bomSha256': digest(bom), 'placementSha256': digest(placement)}
         if evidence is None:
-            return {**detached_template(*inputs), **bindings, 'format': ZONE_INPUT if zoned else INPUT}
+            return {**detached_template(*inputs), **bindings,
+                    'format': SILK_ANCHOR if silk else ZONE_INPUT if zoned else INPUT}
         if (not isinstance(evidence, dict) or evidence.get('format') != (ZONE_INPUT if zoned else INPUT)
                 or any(evidence.get(k) != v for k, v in bindings.items())):
             raise ValueError('Correction input does not match frozen single-mount parts')

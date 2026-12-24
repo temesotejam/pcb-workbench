@@ -723,6 +723,33 @@ for scope in (dict(four_layer=True,mixed_sides=True),dict(four_layer=True),dict(
       assert.equal(JSON.stringify(art.document),artSnapshot);
       assert.throws(()=>reviewCommonZones(artPath,artPartsZip,{...singleZoneOpts,includeSilk:true,partsReview:true}),/existing/);
       await assert.rejects(()=>hostedCommonSingleFourZonedSilkPlotSummary(new Uint8Array(readFileSync(artPartsZip)),artRequest));
+      // Verify the hosted boundary against the real KiCad archive, including
+      // independent anchor binding, and keep all earlier scopes distinct.
+      execFileSync("python3",["-c",`
+import json, sys, zipfile
+from pathlib import Path
+from scripts.manufacturing_server import common_zone_plot_delivery, Rejected
+from scripts.common_single_four_assembly_candidate import _calculate_fresh_parts, SILK_ANCHOR
+archive, source = map(Path, sys.argv[1:])
+doc = json.loads(source.read_bytes())
+body = archive.read_bytes()
+assert common_zone_plot_delivery(archive, doc, False, four_layer=True, single_mount=True, include_silk=True, include_parts=True) == body
+template = _calculate_fresh_parts(body, zoned=True, silk=True)
+assert template["format"] == SILK_ANCHOR
+assert len(template["placements"]) == len(doc["project"]["components"])
+for flags in (dict(single_mount=True,include_silk=True),dict(single_mount=True,include_parts=True),dict(mixed_sides=True,include_silk=True,include_parts=True)):
+    try:
+        common_zone_plot_delivery(archive,doc,False,four_layer=True,**flags)
+    except Rejected:
+        continue
+    raise AssertionError("Cross-scope artwork anchor accepted")
+for kwargs in (dict(zoned=True),dict(silk=True),dict(zoned=True,silk=True,evidence=template)):
+    try:
+        _calculate_fresh_parts(body,**kwargs)
+    except ValueError:
+        continue
+    raise AssertionError("Unsupported correction accepted")
+`,artPartsZip,artPath]);
       // The separate zoned parts archive binds the anchor audit to the filled
      // board and complete zoned design, never the bare projection.
      const zonedPartsZip=prefix+"-zone-parts.zip";
