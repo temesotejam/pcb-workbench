@@ -690,6 +690,9 @@ class ManufacturingServerTests(unittest.TestCase):
     def test_common_single_four_zone_plot_delivery_and_http(self):
         self._common_zone_plot_delivery_and_http(True, single=True)
 
+    def test_common_single_four_zoned_silk_delivery_and_http(self):
+        self._common_zone_plot_delivery_and_http(True, silk=True, single=True)
+
     def _common_zone_plot_delivery_and_http(self, four, silk=False, mixed=False, parts=False, single=False):
         from unittest.mock import patch
         from scripts.manufacturing_server import (common_zone_plots, common_zone_plot_delivery,
@@ -721,6 +724,11 @@ class ManufacturingServerTests(unittest.TestCase):
                 COMMON_SINGLE_FOUR_ZONE_PLOT_API, COMMON_SINGLE_FOUR_ZONE_PLOT_FILENAME)
             common_zone_plots = common_single_four_zone_plots
             COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME = COMMON_SINGLE_FOUR_ZONE_PLOT_API, COMMON_SINGLE_FOUR_ZONE_PLOT_FILENAME
+            if silk:
+                from scripts.manufacturing_server import (common_single_four_zoned_silk_plots,
+                    COMMON_SINGLE_FOUR_ZONED_SILK_API, COMMON_SINGLE_FOUR_ZONED_SILK_FILENAME)
+                common_zone_plots = common_single_four_zoned_silk_plots
+                COMMON_ZONE_PLOT_API, COMMON_ZONE_PLOT_FILENAME = COMMON_SINGLE_FOUR_ZONED_SILK_API, COMMON_SINGLE_FOUR_ZONED_SILK_FILENAME
         zone = {"id":"Z1","net":"GND","layer":"inner1" if four else "top"}
         doc = {"format":"pcbwb-persistent-mixed-review","version":1,
                "project":{"schemaVersion":4 if four else 3,"zones":[zone]},"evidence":[]}
@@ -769,7 +777,7 @@ class ManufacturingServerTests(unittest.TestCase):
                 payload[name] = name.encode()
                 records[side] = {"side":side, "strokes":count, "file":name,
                                  "sha256":digest(payload[name]), "silkQualified":False, "orderReady":False}
-            manifest.update(format="pcbwb-common-mixed-four-layer-zoned-silk-review" if mixed else "pcbwb-common-zoned-silk-review", scope="filled-board-silk-plot-review-only",
+            manifest.update(format="pcbwb-common-single-mount-four-layer-zoned-silk-review" if single else "pcbwb-common-mixed-four-layer-zoned-silk-review" if mixed else "pcbwb-common-zoned-silk-review", scope="filled-board-silk-plot-review-only",
                             copperLayers=4 if four else 2, silkQualified=False)
             manifest["plotEvidence"]["silkscreenParity"] = records
             manifest["files"] = {n:{"bytes":len(v),"sha256":digest(v)} for n,v in payload.items()}
@@ -827,6 +835,18 @@ class ManufacturingServerTests(unittest.TestCase):
                 if parts:
                     with self.assertRaises(Rejected):
                         legacy_delivery(output,doc,False,four_layer=True,mixed_sides=True,include_silk=True)
+                if single:
+                    for flags in (dict(single_mount=True),dict(single_mount=True,include_silk=True,include_parts=True),dict(mixed_sides=True,include_silk=True)):
+                        with self.assertRaises(Rejected):
+                            legacy_delivery(output,doc,False,four_layer=True,**flags)
+                    with patch("scripts.manufacturing_server.run_stage") as stage:
+                        from scripts.manufacturing_server import common_single_four_zone_plots as bare_runner
+                        with self.assertRaises(Rejected):
+                            bare_runner(json.dumps({"document":doc,"localEvidence":False}).encode())
+                        no_art = dict(doc,project={k:v for k,v in doc["project"].items() if k!="silkscreen"})
+                        with self.assertRaises(Rejected):
+                            common_zone_plots(json.dumps({"document":no_art,"localEvidence":False}).encode())
+                        stage.assert_not_called()
                 if mixed:
                     with self.assertRaises(Rejected):
                         legacy_delivery(output,doc,False,four_layer=True,mixed_sides=True)
@@ -887,6 +907,7 @@ class ManufacturingServerTests(unittest.TestCase):
                     common_four_zone_plot_runner=lambda _: output.read_bytes(),
                     common_mixed_four_zone_plot_runner=lambda _: output.read_bytes(),
                     common_single_four_zone_plot_runner=lambda _: output.read_bytes(),
+                    common_single_four_zoned_silk_runner=lambda _: output.read_bytes(),
                     common_mixed_four_zoned_silk_runner=lambda _: output.read_bytes(),
                     common_mixed_four_zoned_silk_parts_runner=lambda _: output.read_bytes(),
                     common_zoned_silk_runner=lambda _: output.read_bytes())
@@ -899,7 +920,7 @@ class ManufacturingServerTests(unittest.TestCase):
                     self.assertEqual(error.exception.code,401)
                     headers = {"Authorization":auth}
                     with urlopen(Request(url,headers=headers)) as response:
-                        self.assertEqual(json.load(response)["service"],"pcbwb-common-single-mount-four-layer-zone-plots-v1" if single else "pcbwb-common-mixed-four-layer-zoned-silk-parts-review-v1" if parts else "pcbwb-common-mixed-four-layer-zoned-silk-plots-v1" if mixed and silk else "pcbwb-common-mixed-four-layer-zone-plots-v1" if mixed else "pcbwb-common-zoned-silk-plots-v1" if silk else ("pcbwb-common-four-layer-zone-plots-v1" if four else "pcbwb-common-zone-plots-v1"))
+                        self.assertEqual(json.load(response)["service"],"pcbwb-common-single-mount-four-layer-zoned-silk-plots-v1" if single and silk else "pcbwb-common-single-mount-four-layer-zone-plots-v1" if single else "pcbwb-common-mixed-four-layer-zoned-silk-parts-review-v1" if parts else "pcbwb-common-mixed-four-layer-zoned-silk-plots-v1" if mixed and silk else "pcbwb-common-mixed-four-layer-zone-plots-v1" if mixed else "pcbwb-common-zoned-silk-plots-v1" if silk else ("pcbwb-common-four-layer-zone-plots-v1" if four else "pcbwb-common-zone-plots-v1"))
                     with urlopen(Request(url,headers=headers,method="HEAD")) as response:
                         self.assertEqual(response.read(),b"")
                     headers["Content-Type"]="application/json"

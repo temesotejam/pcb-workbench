@@ -1,3 +1,10 @@
+### Hosted single-mount four-layer zoned silk review (2026-12-25 JST)
+
+- PR #521 final head 5e854e32 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51636729562), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51636729602) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51636729526); squash merged 77860690.
+- Candidate: authenticated GET/HEAD/POST `/api/common-single-mount-four-layer-zoned-silk-plots` reuses existing bounded fresh CLI builder, capability registry, strict ZIP snapshot/hash and copper/drill/mask/paste/legend parity checks. Distinct format and scope, 19 entries including manifest (11 Gerbers + drill + six fixed files + manifest). Frozen registered evidence, nonempty silk and zones; no parts/correction combination, mixed-side or local evidence in this scope. Old geometry-only route remains separate. No new dependencies or factory/order approval.
+- 14 isolated Python tests executed with copied actual request admission/CLI dispatch/wrapper functions and mocked stage/archive delivery (not KiCad or actual HTTP). Added synthetic ZIP and authenticated HTTP regression, capability registry assertion and hosted validation of the six real artwork archives. Local git DNS failed; Bun and KiCad CLI absent. Require all three final-head CI workflows before merge. No changes to user designs, orders, payments or stock claims.
+- Next: browser capability dispatch and strict single-mount silk ZIP parser, real Chromium download regression; then parts/correction integration without weakening evidence checks.
+
 ### Single-mount four-layer zoned silk fabrication candidate (2026-12-25 JST)
 
 - PR #520 final head c63443a7 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51627720777), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51627720748) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51627720768); squash merged c5fe7232.
