@@ -645,7 +645,7 @@ import copy,csv,hashlib,json,sys,zipfile
 from pathlib import Path
 from scripts.common_single_four_assembly_candidate import _calculate_fresh_parts, review, INPUT, ZONE_INPUT, ZONE_OUTPUT
 from scripts.common_side_jlcpcb_preview import BOM_NAME,CPL_NAME
-archive,source=map(Path,sys.argv[1:])
+archive,source=map(Path,sys.argv[1:3])
 body=archive.read_bytes()
 template=_calculate_fresh_parts(body,zoned=True)
 assert template["format"]==ZONE_INPUT
