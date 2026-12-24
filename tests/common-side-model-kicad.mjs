@@ -16,7 +16,7 @@ import {checkMixedReviewDrc} from "../scripts/mixed-review-export.mjs";
 import {reviewCommonDrills} from "../scripts/common-drill-review.mjs";
 import {prepareCommonMixedReview} from "../scripts/detached-mixed-four-layer-review.mjs";
 import {openMixedZonedSilkEditorDocument,editMixedZonedSilkEditorDocument} from "../site/common-silk-review.js";
-import {commonFourLayerZoneInput,commonZoneSilkInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
+import {commonFourLayerZoneInput,commonZoneSilkInput,commonSingleMountZoneSilkInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
 import {appendRouteWaypoint,routeDraftCopper} from "../site/route-geometry.js";
 const read=p=>JSON.parse(readFileSync(p,"utf8"));
 const sha=p=>createHash("sha256").update(readFileSync(p)).digest("hex");
@@ -536,7 +536,7 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
      assert.equal(editedZone.document.project.zones.length,1);
      const removedZone=editMixedZonedSilkEditorDocument(base,editedZone.document,{type:"remove-zone",id:editedZone.document.project.zones[0].id},zonedEditorOptions);
      assert.deepEqual(removedZone.document.project.routes,single.document.project.routes);
-     // Single-mount artwork stays editor-only; never silently strip it for fabrication.
+     // Single-mount artwork requires its explicit manufacturing scope.
      let art=editMixedZonedSilkEditorDocument(base,singleZone,{type:"add-silk-line",layer:"top",
        from:{x:-3,y:10},to:{x:3,y:10},width:.2},zonedEditorOptions);
      assert.equal(art.report.board,null);
@@ -604,6 +604,40 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
        assert.equal(createHash("sha256").update(singleZoneFiles[name]).digest("hex"),info.sha256);
      }
      assert.throws(()=>reviewCommonZones(singleZonePath,singleZoneZip,singleZoneOpts),/existing/);
+     const artPath=prefix+"-zone-silk.json",artZip=prefix+"-zone-silk.zip";
+     const artSnapshot=JSON.stringify(art.document);
+     writeFileSync(artPath,artSnapshot);
+     const artInput=commonSingleMountZoneSilkInput(base,art.document);
+     assert.deepEqual(artInput.document,art.document);
+     assert.equal(artInput.report.board,null);
+     assert.equal(artInput.silkStrokes.top,1);
+     assert.ok(artInput.silkStrokes.bottom>0);
+     for(const invalid of [{includeSilk:false},{mixedSides:true},{partsReview:true},{localEvidence:true}]){
+       assert.throws(()=>reviewCommonZones(artPath,artZip,{...singleZoneOpts,includeSilk:true,...invalid}));
+       assert.equal(existsSync(artZip),false);
+     }
+     const badArt=structuredClone(art.document);badArt.project.silkscreen[0].from.x=100;
+     assert.throws(()=>commonSingleMountZoneSilkInput(base,badArt));
+     const artResult=reviewCommonZones(artPath,artZip,{...singleZoneOpts,includeSilk:true});
+     const artFiles=unzipSync(readFileSync(artZip));
+     assert.equal(artResult.format,"pcbwb-common-single-mount-four-layer-zoned-silk-review");
+     assert.equal(artResult.scope,"filled-board-silk-plot-review-only");
+     assert.equal(artResult.orderReady,false);
+     assert.equal(artResult.silkQualified,false);
+     assert.equal(artResult.drc.errors,0);
+     assert.equal(artResult.drc.unconnected,0);
+     assert.equal(artResult.plotEvidence.gerber.mountClass,isSmd?"smd-only":"tht-only");
+     assert.equal(artResult.plotEvidence.silkscreenParity.Top.strokes,artInput.silkStrokes.top);
+     assert.equal(artResult.plotEvidence.silkscreenParity.Bot.strokes,artInput.silkStrokes.bottom);
+     assert.equal(Object.keys(artFiles).length,19);
+     assert.deepEqual(JSON.parse(Buffer.from(artFiles["design.json"])),art.document);
+     for(const [name,info] of Object.entries(artResult.files)){
+       assert.equal(artFiles[name].length,info.bytes);
+       assert.equal(createHash("sha256").update(artFiles[name]).digest("hex"),info.sha256);
+     }
+     await assert.rejects(()=>hostedCommonSingleFourZonePlotSummary(new Uint8Array(readFileSync(artZip)),
+       new TextEncoder().encode(JSON.stringify({document:art.document,localEvidence:false}))));
+     assert.equal(JSON.stringify(art.document),artSnapshot);
      execFileSync("python3",["-c",`
 import json, sys
 from pathlib import Path
