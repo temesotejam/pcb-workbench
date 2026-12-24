@@ -123,7 +123,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
     throw Error("Mixed zoned assembly requires frozen evidence");
   if(mixedSides&&includeSilk&&options.localEvidence===true)
     throw Error("Mixed zoned silk requires frozen evidence");
-  if(partsReview&&((!includeSilk&&!singleMountFourLayer)||options.includeGerbers!==true))throw Error("Combined parts review requires Gerber export and explicit supported scope");
+  if(partsReview&&!singleMountFourLayer&&(!includeSilk||options.includeGerbers!==true))throw Error("Combined parts review requires silk and Gerber export");
   if(silkPreview&&(!mixedSides||!fourLayer||!includeSilk||options.includeGerbers===true||partsReview||options.localEvidence===true))
     throw Error("Silk fill preview requires explicit mixed four-layer frozen artwork without plots or assembly");
   if(includeSilk&&options.includeGerbers!==true&&!silkPreview)throw Error("Combined silk review requires Gerber export");
