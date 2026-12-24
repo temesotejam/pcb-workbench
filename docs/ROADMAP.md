@@ -1,3 +1,9 @@
+### Browser zoned single-mount combined review CI repair (2026-12-24 JST)
+
+- PR #518 head eba7acbd: [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51596390294) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51596390335) passed; [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51596390557/job/159474059450) failed in the first real single-mount SMD combined archive at tests/common-side-model-kicad.mjs:783, nested hostedZonePlotSummary line 452. Producer uses the explicit filled-board-plot-anchor-review-only scope for single-mount zoned parts; browser incorrectly expected geometry-only scope.
+- 36901d8c fixes the exact scope mapping without loosening legacy scope, digest or qualification checks. 432cdcf adds negative scope substitutions with recomputed outer digest on the real combined fixture path. Local Node 22 isolated copied predicate: 32/32 comparisons passed across eight admissible flag combinations and four scope strings (not an actual ZIP or KiCad run).
+- Local Git DNS fails; Bun/KiCad CLI unavailable. Require final-head build, hosted and manufacturing CI before merge, including the previously unreached live Chromium tests. Next: fix remaining CI failures if any, then consolidate review scopes rather than extend board-specific branches. No user designs, dependencies, stock/factory claims, orders or payments changed.
+
 ### Browser single-mount four-layer zoned correction and combined review (2026-12-24 JST)
 
 - PR #517 final head 5d0ef50d passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51588015061), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51588015099), and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51588015149); squash merged 3ce848bc.
