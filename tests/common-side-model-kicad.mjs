@@ -783,6 +783,20 @@ with patch("scripts.manufacturing_server.common_single_four_zone_parts_review",
        const checked=await hostedCommonSingleFourZonedCombinedSummary(b,cr);
        assert.equal(checked.count,singleZone.project.components.length);
        assert.equal(checked.layers,4);
+       // Rehash the outer manifest so a scope-only substitution reaches the
+       // nested fabrication verifier instead of failing just its outer digest.
+       for(const scope of ["filled-board-plot-review-only","filled-board-silk-plot-anchor-review-only"]){
+         const bad=unzipSync(b),decoder=new TextDecoder(),encoder=new TextEncoder();
+         const inner=JSON.parse(decoder.decode(bad["review-manifest.json"]));
+         assert.equal(inner.scope,"filled-board-plot-anchor-review-only");
+         inner.scope=scope;
+         const replacement=encoder.encode(JSON.stringify(inner));
+         bad["review-manifest.json"]=replacement;
+         const outer=JSON.parse(decoder.decode(bad["combined-manifest.json"]));
+         outer.files["review-manifest.json"]={bytes:replacement.length,sha256:createHash("sha256").update(replacement).digest("hex")};
+         bad["combined-manifest.json"]=encoder.encode(JSON.stringify(outer));
+         await assert.rejects(()=>hostedCommonSingleFourZonedCombinedSummary(zipSync(bad),cr),/銅箔参考ZIPの内容照合/);
+       }
        await assert.rejects(()=>hostedCommonSingleFourCorrectionSummary(t,tr));
        await assert.rejects(()=>hostedCommonSingleFourCombinedSummary(b,cr));
        await assert.rejects(()=>hostedCommonSingleFourZonedCombinedSummary(b,tr));
