@@ -418,7 +418,7 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
      !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
   if(typeof fourLayer!=="boolean"||typeof includeSilk!=="boolean"||typeof includeParts!=="boolean"||(includeParts&&!includeSilk&&!singleMount)||typeof mixedSides!=="boolean"||
-     (mixedSides&&!fourLayer)||typeof singleMount!=="boolean"||(singleMount&&(!fourLayer||mixedSides||includeSilk)))reject();
+     (mixedSides&&!fourLayer)||typeof singleMount!=="boolean"||(singleMount&&(!fourLayer||mixedSides||(includeSilk&&includeParts))))reject();
   const plotCount=(mixedSides||singleMount)?10:fourLayer?9:7,legendCount=includeSilk?2:0,zipCount=plotCount+legendCount+7+(includeParts?3:0);
   const fixed=["design.json","bare.kicad_pcb","reference.kicad_pcb","reference.kicad_dru","drc.json","DO_NOT_ORDER.txt"];
   const bom="REVIEW_ONLY-parts.csv",pos="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
@@ -568,6 +568,11 @@ export function hostedCommonZonePlotSummary(bytes,source,{fourLayer=false}={}){
 // Explicit single-mount scope: both paste plots, frozen evidence, no assembly or silk.
 export function hostedCommonSingleFourZonePlotSummary(bytes,source){
   return hostedZonePlotSummary(bytes,source,{fourLayer:true,singleMount:true});
+}
+
+// Explicit single-mount artwork scope; parts and legacy scopes remain separate.
+export function hostedCommonSingleFourZonedSilkPlotSummary(bytes,source){
+  return hostedZonePlotSummary(bytes,source,{fourLayer:true,singleMount:true,includeSilk:true});
 }
 
 // Distinct scope: mixed mounting faces, both paste plots, registered evidence only.
