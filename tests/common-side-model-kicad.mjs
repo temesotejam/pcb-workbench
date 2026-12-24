@@ -639,6 +639,61 @@ for scope in (dict(four_layer=True,mixed_sides=True),dict(four_layer=True),dict(
      assert.equal(JSON.stringify(singleZone),zoneSnapshot);
      assert.throws(()=>reviewCommonZones(singleZonePath,zonedPartsZip,{...singleZoneOpts,partsReview:true}),/existing/);
      await assert.rejects(()=>hostedCommonSingleFourZonePlotSummary(new Uint8Array(readFileSync(zonedPartsZip)),zoneRequest));
+     // Reuse actual filled-board anchor and plot audit; no caller ZIP in public review.
+     execFileSync("python3",["-c",`
+import copy,csv,hashlib,json,sys
+from pathlib import Path
+from scripts.common_single_four_assembly_candidate import _calculate_fresh_parts, review, INPUT, ZONE_INPUT, ZONE_OUTPUT
+from scripts.common_side_jlcpcb_preview import BOM_NAME,CPL_NAME
+archive,source=map(Path,sys.argv[1:])
+body=archive.read_bytes()
+template=_calculate_fresh_parts(body,zoned=True)
+assert template["format"]==ZONE_INPUT
+assert template["revisionSha256"]==hashlib.sha256(source.read_bytes()).hexdigest()
+assert all(p["offsetXmm"] is None and p["orientationSource"] is None for p in template["placements"])
+def rejects(value,**kwargs):
+    try:
+        _calculate_fresh_parts(body,value,**kwargs)
+    except ValueError:
+        return
+    raise AssertionError("Unsafe zoned correction accepted")
+rejects(None)
+rejects(template,zoned=True)
+evidence=copy.deepcopy(template)
+for row in evidence["placements"]:
+    row.update(offsetXmm=0.125,offsetYmm=-0.125,angleOffsetDeg=15,
+               datumSource="synthetic regression only",orientationSource="synthetic regression only")
+for field in ("catalogSha256","revisionSha256","boardSha256","bomSha256","placementSha256"):
+    bad=copy.deepcopy(evidence)
+    bad[field]="0"*64
+    rejects(bad,zoned=True)
+bad=copy.deepcopy(evidence)
+bad["format"]=INPUT
+rejects(bad,zoned=True)
+bad=copy.deepcopy(evidence)
+bad["placements"][0]["offsetXmm"]=100
+rejects(bad,zoned=True)
+dest=archive.with_name(archive.stem+"-jlcpcb-preview")
+result=_calculate_fresh_parts(body,evidence,zoned=True,preview_directory=dest)
+assert result["format"]==ZONE_OUTPUT
+assert all(result[k] is False for k in ("orderReady","centroidVerified","rotationVerified","stockVerified","sourceAuthenticated"))
+assert result["freshGerberOutlineAudit"] and result["freshIndependentPosAudit"]
+assert result["jlcpcbCsvPreview"]["format"]=="pcbwb-common-single-mount-four-layer-zone-jlcpcb-csv-preview"
+with (dest/CPL_NAME).open(newline="") as f:
+    cpl={p["Designator"]:p for p in csv.DictReader(f)}
+with (dest/BOM_NAME).open(newline="") as f:
+    bom={p["Designator"]:p["LCSC Part #"] for p in csv.DictReader(f)}
+assert set(cpl)==set(bom)=={p["ref"] for p in result["placements"]}
+for p in result["placements"]:
+    assert abs(float(cpl[p["ref"]]["Mid X"])-p["candidateXmm"])<0.000002
+    assert abs(float(cpl[p["ref"]]["Mid Y"])-p["candidateYmm"])<0.000002
+    assert float(cpl[p["ref"]]["Rotation"])==p["candidateRotationDeg"]
+    assert cpl[p["ref"]]["Layer"]==p["side"] and bom[p["ref"]]==p["lcsc"]
+for name,sha in result["jlcpcbCsvPreview"]["files"].items():
+    assert hashlib.sha256((dest/name).read_bytes()).hexdigest()==sha
+# Rebuild from design. Deterministic refill must preserve template binding.
+assert review(source,zoned=True)==template
+`,zonedPartsZip,singleZonePath]);
      // Explicit parts scope keeps the legacy 15-file geometry ZIP unchanged.
      const partsZip=prefix+"-parts.zip";
      const partsResult=reviewCommonDrills(input,{...opts,outputPath:partsZip,partsReview:true});
