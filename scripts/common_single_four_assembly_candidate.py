@@ -20,6 +20,8 @@ OUTPUT = 'pcbwb-common-single-mount-four-layer-correction-review'
 ZONE_INPUT = 'pcbwb-common-single-mount-four-layer-zone-correction-input'
 ZONE_OUTPUT = 'pcbwb-common-single-mount-four-layer-zone-correction-review'
 SILK_ANCHOR = 'pcbwb-common-single-mount-four-layer-zoned-silk-anchor-template'
+SILK_INPUT = 'pcbwb-common-single-mount-four-layer-zoned-silk-correction-input'
+SILK_OUTPUT = 'pcbwb-common-single-mount-four-layer-zoned-silk-correction-review'
 BOM = 'REVIEW_ONLY-parts.csv'
 PLACEMENT = 'REVIEW_ONLY-placement.csv'
 
@@ -59,11 +61,14 @@ def _zone_manifest(manifest, *, silk=False):
     return plot['gerber']
 
 
-def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None, zoned=False, silk=False):
+def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None, zoned=False, silk=False,
+                           silk_correction=False):
     """Internal only: body must come from the selected fresh independent builder."""
     if type(zoned) is not bool or type(silk) is not bool or (silk and not zoned):
         raise ValueError('Invalid zoned correction scope')
-    if silk and (evidence is not None or preview_directory is not None):
+    if type(silk_correction) is not bool or (silk_correction and not silk):
+        raise ValueError('Invalid artwork correction scope')
+    if silk and not silk_correction and (evidence is not None or preview_directory is not None):
         raise ValueError('Artwork anchor delivery only; correction not enabled')
     if preview_directory is not None and evidence is None:
         raise ValueError('CSV preview requires explicit corrections')
@@ -115,10 +120,11 @@ def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None, zoned
         inputs = (anchor, shared_manifest, bom, placement)
         bindings = {'catalogSha256': manifest['catalogSha256'],
                     'bomSha256': digest(bom), 'placementSha256': digest(placement)}
+        input_format = (SILK_INPUT if silk_correction else SILK_ANCHOR if silk
+                        else ZONE_INPUT if zoned else INPUT)
         if evidence is None:
-            return {**detached_template(*inputs), **bindings,
-                    'format': SILK_ANCHOR if silk else ZONE_INPUT if zoned else INPUT}
-        if (not isinstance(evidence, dict) or evidence.get('format') != (ZONE_INPUT if zoned else INPUT)
+            return {**detached_template(*inputs), **bindings, 'format': input_format}
+        if (not isinstance(evidence, dict) or evidence.get('format') != input_format
                 or any(evidence.get(k) != v for k, v in bindings.items())):
             raise ValueError('Correction input does not match frozen single-mount parts')
         shared = {k: v for k, v in evidence.items() if k not in bindings}
@@ -144,7 +150,9 @@ def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None, zoned
         geometry = audit_mixed_outline({'width': width, 'height': height}, gerber)
         if geometry != gerber_audit['outlineGeometry']:
             raise ValueError('Fresh Gerber profile geometry mismatch')
-        report = {**result, **bindings, 'format': ZONE_OUTPUT if zoned else OUTPUT, 'freshIndependentPosAudit': True,
+        report = {**result, **bindings, 'format': SILK_OUTPUT if silk_correction else ZONE_OUTPUT if zoned else OUTPUT,
+                  **({'freshSilkscreenParity': True, 'silkQualified': False} if silk_correction else {}),
+                  'freshIndependentPosAudit': True,
                   'freshIndependentFabricationReview': True, 'freshGerberOutlineAudit': True,
                   'partIdentityVerified': False, 'stockVerified': False,
                   'factoryOriginVerified': False, 'anchorAudit': anchor,
@@ -154,16 +162,16 @@ def _calculate_fresh_parts(body, evidence=None, *, preview_directory=None, zoned
                       'posAndGerberOutlineFrameVerified': True, 'factoryOriginVerified': False}}
         if preview_directory is not None:
             report['jlcpcbCsvPreview'] = write_preview(preview_directory, report, bom, placement,
-                                                      single_four=True, zoned=zoned)
+                                                      single_four=True, zoned=zoned, silk=silk_correction)
         return report
 
 
-def review(design, evidence=None, *, preview_directory=None, zoned=False):
+def review(design, evidence=None, *, preview_directory=None, zoned=False, silk=False):
     """Regenerate independent fabrication and POS from the design, never an uploaded ZIP."""
     if preview_directory is not None and evidence is None:
         raise ValueError('CSV preview requires explicit corrections')
     raw = read_bounded(design)
-    if type(zoned) is not bool:
+    if type(zoned) is not bool or type(silk) is not bool or (silk and not zoned):
         raise ValueError('Invalid zoned correction scope')
     if zoned:
         root = pathlib.Path(__file__).resolve().parent.parent
@@ -173,7 +181,7 @@ def review(design, evidence=None, *, preview_directory=None, zoned=False):
             output = source.with_name('review.zip')
             subprocess.run(['node', str(root / 'scripts/common-zone-review.mjs'),
                             str(source), str(output), '--four-layer', '--single-mount-four-layer',
-                            '--gerbers', '--parts-review'], cwd=root, check=True,
+                            '--gerbers', '--parts-review', *(['--silk'] if silk else [])], cwd=root, check=True,
                            capture_output=True, timeout=180)
             with output.open('rb') as stream:
                 body = stream.read(32 * 1024 * 1024 + 1)
@@ -181,7 +189,8 @@ def review(design, evidence=None, *, preview_directory=None, zoned=False):
                 raise ValueError('Invalid generated zone archive size')
     else:
         body = common_single_four_parts_review(raw)
-    return _calculate_fresh_parts(body, evidence, preview_directory=preview_directory, zoned=zoned)
+    return _calculate_fresh_parts(body, evidence, preview_directory=preview_directory, zoned=zoned,
+                                  silk=silk, silk_correction=silk)
 
 
 def main():
@@ -189,12 +198,13 @@ def main():
     parser.add_argument('design', type=pathlib.Path)
     parser.add_argument('--corrections', type=pathlib.Path)
     parser.add_argument('--zoned', action='store_true', help='Explicit filled single-mount four-layer scope')
+    parser.add_argument('--silk', action='store_true', help='Explicit zoned artwork correction scope')
     parser.add_argument('--jlcpcb-preview-dir', type=pathlib.Path)
     args = parser.parse_args()
     evidence = json.loads(read_bounded(args.corrections)) if args.corrections else None
     if args.corrections is not None and not isinstance(evidence, dict):
         raise ValueError('Expected correction object')
-    print(json.dumps(review(args.design, evidence, preview_directory=args.jlcpcb_preview_dir, zoned=args.zoned),
+    print(json.dumps(review(args.design, evidence, preview_directory=args.jlcpcb_preview_dir, zoned=args.zoned, silk=args.silk),
                      indent=2, allow_nan=False))
 
 
