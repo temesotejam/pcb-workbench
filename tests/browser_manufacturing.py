@@ -1188,6 +1188,29 @@ def run():
                         assert zoned_design["project"]["routes"] == single["project"]["routes"]
                         assert zoned_design["evidence"] == single["evidence"]
                         assert len(zoned_design["project"]["zones"]) == 1
+                        # Artwork editing does not enable unsupported fabrication.
+                        side("silk-layer").select_option("bottom")
+                        for key, value in (("x1","-3"),("y1","-10"),("x2","3"),("y2","-10"),("width","0.2")):
+                            side("silk-"+key).fill(value)
+                        side("silk-add").click()
+                        expect(side("silk-status")).to_contain_text("1 / 500")
+                        for unavailable in ("zone-plots","zoned-silk-plots","auto-review","assembly-template","assembly-combined","board"):
+                            expect(side(unavailable)).to_be_disabled()
+                        with page.expect_download() as art_saved:
+                            side("save").click()
+                        art_design = json.loads(Path(art_saved.value.path()).read_text(encoding="utf8"))
+                        assert len(art_design["project"]["silkscreen"]) == 1
+                        for key in ("routes","components","nets","zones"):
+                            assert art_design["project"][key] == zoned_design["project"][key]
+                        assert art_design["evidence"] == zoned_design["evidence"]
+                        side("load").set_input_files({"name":"artwork.json","mimeType":"application/json",
+                                                      "buffer":json.dumps(art_design).encode("utf8")})
+                        expect(side("silk-status")).to_contain_text("1 / 500")
+                        side("silk-id").select_option(art_design["project"]["silkscreen"][0]["id"])
+                        side("silk-remove").click()
+                        expect(side("silk-status")).to_contain_text("0 / 500")
+                        expect(side("zone-plots")).to_be_enabled()
+                        expect(side("auto-review")).to_be_enabled()
                         with page.expect_download(timeout=180000) as zoned_dl:
                             with page.expect_response(lambda response: response.request.method == "POST"
                                     and response.url == origin + "/api/common-single-mount-four-layer-zone-plots",

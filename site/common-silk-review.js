@@ -7,7 +7,7 @@ import {appendReferenceSilkscreen} from "./reference-review-board.js";
 
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
 const fields=["silkscreen","silkLabels"];
-function admit(base,source,{localImporter=null,includeRouteIdentity=false,mixedSides=false}={}){
+function admit(base,source,{localImporter=null,includeRouteIdentity=false,mixedSides=false,allowIncompleteMixedDraft=false}={}){
   const schema=source?.project?.schemaVersion;
   if(![3,4].includes(schema)||source.project.zones?.length)
     throw Error("Common silk review requires a zone-free schema 3 or 4 document");
@@ -18,8 +18,12 @@ function admit(base,source,{localImporter=null,includeRouteIdentity=false,mixedS
   for(const k of fields)if(Object.hasOwn(bare.project,k)){
     artwork[k]=bare.project[k];delete bare.project[k];
   }
-  const {document,report}=schema===4?(mixedSides?openCommonMixedSideFourLayerReviewDocument:openCommonFourLayerReviewDocument)(base,bare,{localImporter,includeRouteIdentity}):
+  const {document,report}=schema===4?(mixedSides?openCommonMixedSideFourLayerReviewDocument:openCommonFourLayerReviewDocument)(base,bare,{localImporter,includeRouteIdentity,...(mixedSides&&allowIncompleteMixedDraft===true?{allowIncompleteMixedDraft:true}:{})}):
     openPersistentMixedReviewDocument(base,bare,{includeSingleMountBoard:true,localImporter,includeRouteIdentity});
+  // Editor-only single-mount artwork requires a populated frozen design.
+  // Strict manufacturing callers never opt into incomplete mixed admission.
+  if(mixedSides&&allowIncompleteMixedDraft===true&&!report.preview.pads.length)
+    throw Error("Artwork draft requires placed components");
   const logical={...document.project,schemaVersion:1,board:{width:document.project.board.width,height:document.project.board.height},routes:[]};
   // The ordinary logical validator has no bottom-side datum. Validate artwork
   // on a separate route-free top-datum projection, after exact mixed admission.
@@ -173,7 +177,7 @@ export function openMixedZonedSilkEditorDocument(base,source,options={}){
   delete silkOnly.project.zones;
   const strict={...options,localImporter:null,allowZones:true,includeCatalog:true};
   const zone=openCommonMixedSideFourLayerReviewDocument(base,zoneOnly,strict);
-  const silk=openCommonSilkReviewDocument(base,silkOnly,{mixedSides:true,includeRouteIdentity:options.includeRouteIdentity===true});
+  const silk=openCommonSilkReviewDocument(base,silkOnly,{mixedSides:true,includeRouteIdentity:options.includeRouteIdentity===true,allowIncompleteMixedDraft:options.allowIncompleteMixedDraft===true});
   const document=structuredClone(zone.document);
   for(const k of fields)if(Object.hasOwn(silk.document.project,k))document.project[k]=silk.document.project[k];
   if(new TextEncoder().encode(JSON.stringify(document)).length>2000000)
@@ -190,7 +194,7 @@ export function editMixedZonedSilkEditorDocument(base,source,edit,options={}){
     return editCommonMixedSideFourLayerReviewDocument(base,document,edit,{...options,allowZones:true});
   if(silkEdit){
     const silkOnly=structuredClone(document);delete silkOnly.project.zones;
-    const next=editCommonSilkReviewDocument(base,silkOnly,edit,{mixedSides:true});
+    const next=editCommonSilkReviewDocument(base,silkOnly,edit,{mixedSides:true,allowIncompleteMixedDraft:options.allowIncompleteMixedDraft===true});
     for(const k of fields){
       delete document.project[k];
       if(next.document.project[k]?.length)document.project[k]=next.document.project[k];
