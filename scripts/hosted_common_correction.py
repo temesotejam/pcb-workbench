@@ -29,7 +29,7 @@ def package_combined(archive, tables, source, expected):
             if (not 1 <= len(names) <= 32 or len(names) != len(set(names))
                     or any(entry.is_dir() or not 0 < entry.file_size <= MAX_ARCHIVE
                            or not re.fullmatch(r"(?:(?:plots|legend)/)?[A-Za-z0-9_.-]+", entry.filename)
-                           or entry.filename in (".", "..")
+                           or entry.filename.rsplit("/", 1)[-1] in (".", "..")
                            for entry in entries)):
                 raise ValueError("Invalid combined archive inventory")
             total += sum(entry.file_size for entry in entries)
