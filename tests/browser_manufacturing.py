@@ -1557,6 +1557,23 @@ def run():
                         assert corrected_manifest["mixedSides"] is True
                         assert corrected_manifest["orderReady"] is False
                         assert corrected_manifest["boardSha256"] == manifest["files"]["reference.kicad_pcb"]["sha256"]
+                    expect(side("zoned-combined")).to_be_enabled()
+                    with page.expect_download(timeout=390000) as combined:
+                        side("zoned-combined").click()
+                    assert combined.value.suggested_filename == "PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-COMBINED-DO-NOT-ORDER.zip"
+                    expect(side("assembly-status")).to_contain_text("統合参考ZIP取得（発注不可）")
+                    with zipfile.ZipFile(combined.value.path()) as bundle, zipfile.ZipFile(silk_parts_download.value.path()) as original, zipfile.ZipFile(corrected.value.path()) as tables:
+                        combined_manifest = json.loads(bundle.read("combined-manifest.json"))
+                        assert len(bundle.namelist()) == 28
+                        assert combined_manifest["partsBundleSha256"] == sha256(Path(silk_parts_download.value.path()).read_bytes()).hexdigest()
+                        assert all(combined_manifest[k] is False for k in ("orderReady", "assemblyVerified", "manufacturingQualified", "freshIndependentDrc", "freshGerberAudit"))
+                        for name in original.namelist():
+                            assert bundle.read("fabrication/" + name) == original.read(name)
+                        for name in ("REVIEW_ONLY-JLCPCB-BOM.csv", "REVIEW_ONLY-JLCPCB-CPL.csv"):
+                            assert bundle.read("assembly/" + name) == tables.read(name)
+                        for name, info in combined_manifest["files"].items():
+                            raw = bundle.read(name)
+                            assert len(raw) == info["bytes"] and sha256(raw).hexdigest() == info["sha256"]
                     # Physical edits preserve both artwork and zones but invalidate
                     # all derived fill/assembly data. Reload the saved exact snapshot.
                     expect(side("sketch")).to_be_enabled()
@@ -1567,6 +1584,7 @@ def run():
                     expect(top_silk).to_have_count(1)
                     expect(bottom_silk).to_have_count(1)
                     expect(side("zoned-silk-correction")).to_be_disabled()
+                    expect(side("zoned-combined")).to_be_disabled()
                     expect(side("auto-review")).to_be_disabled()
                     with page.expect_download() as physical_save:
                         side("save").click()
@@ -1639,6 +1657,7 @@ def run():
                     expect(side("zoned-silk-plots")).to_be_disabled()
                     expect(side("zoned-silk-parts")).to_be_disabled()
                     expect(side("zoned-silk-correction")).to_be_disabled()
+                    expect(side("zoned-combined")).to_be_disabled()
                     expect(side("assembly-fields").locator("input")).to_have_count(0)
                     with page.expect_download() as silk_removed:
                         side("save").click()
