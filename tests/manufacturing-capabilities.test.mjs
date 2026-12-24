@@ -47,18 +47,18 @@ function checkZoneIdentities(check){
     const [fourLayer,mixedSides,singleMount,includeSilk,includeParts,includeGerbers,silkPreview]=Array.from({length:7},(_,i)=>!!(bits&(1<<i)));
     const flags={fourLayer,mixedSides,singleMount,includeSilk,includeParts,includeGerbers,silkPreview};
     // Frozen producer admission and identities, including non-plot CLI scope.
-    const invalid=(singleMount&&(!fourLayer||mixedSides||includeSilk||silkPreview||!includeGerbers))||
+    const invalid=(singleMount&&(!fourLayer||mixedSides||(includeSilk&&includeParts)||silkPreview||!includeGerbers))||
       (mixedSides&&!fourLayer)||(includeParts&&!singleMount&&(!includeSilk||!includeGerbers))||
       (silkPreview&&(!mixedSides||!fourLayer||!includeSilk||includeGerbers||includeParts))||
       (includeSilk&&!includeGerbers&&!silkPreview);
     let actual;try{actual=zoneReviewManifestIdentity(flags);}catch{}
     if(invalid){check(actual===undefined,`reject ${bits}`);rejected++;continue;}
-    const format=singleMount?(includeParts?"pcbwb-common-single-mount-four-layer-zone-parts-review":"pcbwb-common-single-mount-four-layer-zone-plot-review"):silkPreview?"pcbwb-common-mixed-four-layer-zoned-silk-fill-review":mixedSides?(includeSilk?(includeParts?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review":"pcbwb-common-mixed-four-layer-zoned-silk-review"):"pcbwb-common-mixed-four-layer-zone-fill-review"):includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review";
+    const format=singleMount?(includeSilk?"pcbwb-common-single-mount-four-layer-zoned-silk-review":includeParts?"pcbwb-common-single-mount-four-layer-zone-parts-review":"pcbwb-common-single-mount-four-layer-zone-plot-review"):silkPreview?"pcbwb-common-mixed-four-layer-zoned-silk-fill-review":mixedSides?(includeSilk?(includeParts?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review":"pcbwb-common-mixed-four-layer-zoned-silk-review"):"pcbwb-common-mixed-four-layer-zone-fill-review"):includeSilk?"pcbwb-common-zoned-silk-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review";
     const scope=singleMount&&includeParts?"filled-board-plot-anchor-review-only":silkPreview?"filled-board-silk-preview-only":mixedSides&&includeParts?"filled-board-silk-plot-anchor-review-only":includeSilk?"filled-board-silk-plot-review-only":includeGerbers?"filled-board-plot-review-only":"filled-board-review-only";
     check(actual?.format===format&&actual?.scope===scope,`identity ${bits}`);admitted++;
     // The browser's preexisting admitted plot combinations must stay exact.
     if(includeGerbers&&!silkPreview){
-      const browserFormat=singleMount?(includeParts?"pcbwb-common-single-mount-four-layer-zone-parts-review":"pcbwb-common-single-mount-four-layer-zone-plot-review"):includeSilk?(mixedSides?(includeParts?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review":"pcbwb-common-mixed-four-layer-zoned-silk-review"):"pcbwb-common-zoned-silk-review"):mixedSides?"pcbwb-common-mixed-four-layer-zone-fill-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review";
+      const browserFormat=singleMount?(includeSilk?"pcbwb-common-single-mount-four-layer-zoned-silk-review":includeParts?"pcbwb-common-single-mount-four-layer-zone-parts-review":"pcbwb-common-single-mount-four-layer-zone-plot-review"):includeSilk?(mixedSides?(includeParts?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review":"pcbwb-common-mixed-four-layer-zoned-silk-review"):"pcbwb-common-zoned-silk-review"):mixedSides?"pcbwb-common-mixed-four-layer-zone-fill-review":fourLayer?"pcbwb-common-four-layer-zone-fill-review":"pcbwb-common-zone-fill-review";
       const browserScope=singleMount&&includeParts?"filled-board-plot-anchor-review-only":mixedSides&&includeParts?"filled-board-silk-plot-anchor-review-only":includeSilk?"filled-board-silk-plot-review-only":"filled-board-plot-review-only";
       check(actual.format===browserFormat&&actual.scope===browserScope,`browser identity ${bits}`);
     }
@@ -72,5 +72,5 @@ function checkZoneIdentities(check){
   return {admitted,rejected};
 }
 test("zone review manifest contract preserves producer and browser identities across all flag combinations",()=>{
-  assert.deepEqual(checkZoneIdentities((ok,msg)=>assert.ok(ok,msg)), {"admitted":15,"rejected":113});
+  assert.deepEqual(checkZoneIdentities((ok,msg)=>assert.ok(ok,msg)), {"admitted":16,"rejected":112});
 });
