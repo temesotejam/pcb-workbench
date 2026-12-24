@@ -553,7 +553,7 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
      const singleZonePath=prefix+"-zone.json",singleZoneZip=prefix+"-zone.zip";
      writeFileSync(singleZonePath,zoneSnapshot);
      const singleZoneOpts={singleMountFourLayer:true,fourLayer:true,includeGerbers:true};
-     for(const bad of [{fourLayer:false},{includeGerbers:false},{mixedSides:true},{localEvidence:true},{partsReview:true},{includeSilk:true}]){
+     for(const bad of [{fourLayer:false},{includeGerbers:false},{mixedSides:true},{localEvidence:true},{partsReview:true,includeGerbers:false},{includeSilk:true},{partsReview:true,includeSilk:true},{partsReview:true,localEvidence:true}]){
        assert.throws(()=>reviewCommonZones(singleZonePath,singleZoneZip,{...singleZoneOpts,...bad}));
        assert.equal(existsSync(singleZoneZip),false);
      }
@@ -596,6 +596,49 @@ for scope in (dict(four_layer=True,mixed_sides=True),dict(four_layer=True),dict(
         continue
     raise AssertionError("Wrong zone scope accepted")
 `,singleZoneZip,singleZonePath]);
+     // The separate zoned parts archive binds the anchor audit to the filled
+     // board and complete zoned design, never the bare projection.
+     const zonedPartsZip=prefix+"-zone-parts.zip";
+     const zonedParts=reviewCommonZones(singleZonePath,zonedPartsZip,{...singleZoneOpts,partsReview:true});
+     const zonedPartsFiles=unzipSync(readFileSync(zonedPartsZip));
+     const zoneHash=name=>createHash("sha256").update(zonedPartsFiles[name]).digest("hex");
+     assert.equal(zonedParts.format,"pcbwb-common-single-mount-four-layer-zone-parts-review");
+     assert.equal(zonedParts.scope,"filled-board-plot-anchor-review-only");
+     assert.equal(Object.keys(zonedPartsFiles).length,20);
+     assert.deepEqual(JSON.parse(Buffer.from(zonedPartsFiles["design.json"])),singleZone);
+     assert.equal(zonedParts.drc.errors,0);
+     assert.equal(zonedParts.drc.unconnected,0);
+     assert.equal(zonedParts.plotEvidence.gerber.mountClass,isSmd?"smd-only":"tht-only");
+     assert.equal(zonedParts.zoneParity.length,1);
+     assert.ok(zonedParts.zoneParity[0].filledPolygons>0);
+     const zonedAnchor=JSON.parse(Buffer.from(zonedPartsFiles["REVIEW_ONLY-anchor-audit.json"]));
+     assert.equal(zonedParts.assemblyReview.count,singleZone.project.components.length);
+     assert.equal(zonedAnchor.boardSha256,zoneHash("reference.kicad_pcb"));
+     assert.equal(zonedAnchor.boardSha256,zonedParts.plotEvidence.filledBoardSha256);
+     assert.notEqual(zonedAnchor.boardSha256,zoneHash("bare.kicad_pcb"));
+     assert.equal(zonedAnchor.revisionSha256,zoneHash("design.json"));
+     assert.equal(zonedAnchor.reviewPartsSha256,zoneHash("REVIEW_ONLY-parts.csv"));
+     assert.equal(zonedAnchor.placementSha256,zoneHash("REVIEW_ONLY-placement.csv"));
+     assert.equal(zonedAnchor.anchorParity,true);
+     assert.equal(zonedAnchor.modelAngleParity,true);
+     for(const key of ["orderReady","centroidVerified","rotationVerified","assemblyVerified"]){
+       assert.equal(zonedParts.assemblyReview[key],false);
+       assert.equal(zonedAnchor[key],false);
+     }
+     for(const c of singleZone.project.components){
+       const pos=zonedAnchor.placements.find(p=>p.ref===c.ref);
+       assert.equal(pos.side,c.pcb.side==="bottom"?"Bottom":"Top");
+       assert.ok(Math.abs(pos.kiCadXmm-(100+c.pcb.x))<.000002);
+       assert.ok(Math.abs(pos.kiCadYmm-(c.pcb.y-100))<.000002);
+       assert.equal((pos.kiCadRotationDeg+360)%360,c.pcb.rotation);
+     }
+     for(const [name,info] of Object.entries(zonedParts.files)){
+       assert.equal(zonedPartsFiles[name].length,info.bytes);
+       assert.equal(zoneHash(name),info.sha256);
+     }
+     assert.equal(JSON.stringify(singleZone),zoneSnapshot);
+     assert.throws(()=>reviewCommonZones(singleZonePath,zonedPartsZip,{...singleZoneOpts,partsReview:true}),/existing/);
+     await assert.rejects(()=>hostedCommonSingleFourZonePlotSummary(new Uint8Array(readFileSync(zonedPartsZip)),zoneRequest));
      // Explicit parts scope keeps the legacy 15-file geometry ZIP unchanged.
      const partsZip=prefix+"-parts.zip";
      const partsResult=reviewCommonDrills(input,{...opts,outputPath:partsZip,partsReview:true});
