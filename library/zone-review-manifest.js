@@ -2,11 +2,12 @@
 export function zoneReviewManifestIdentity({fourLayer=false,mixedSides=false,singleMount=false,includeSilk=false,includeParts=false,includeGerbers=false,silkPreview=false}={}){
   if([fourLayer,mixedSides,singleMount,includeSilk,includeParts,includeGerbers,silkPreview].some(v=>typeof v!=="boolean")||
      (mixedSides&&!fourLayer)||
-     (singleMount&&(!fourLayer||mixedSides||includeSilk||silkPreview||!includeGerbers))||
+     (singleMount&&(!fourLayer||mixedSides||(includeSilk&&includeParts)||silkPreview||!includeGerbers))||
      (includeParts&&(!includeGerbers||(!singleMount&&!includeSilk)))||
      (silkPreview&&(!mixedSides||!includeSilk||includeGerbers||includeParts))||
      (includeSilk&&!includeGerbers&&!silkPreview))
     throw Error("Unsupported zone review identity");
+  if(singleMount&&includeSilk)return {format:"pcbwb-common-single-mount-four-layer-zoned-silk-review",scope:"filled-board-silk-plot-review-only"};
   if(singleMount)return includeParts?
     {format:"pcbwb-common-single-mount-four-layer-zone-parts-review",scope:"filled-board-plot-anchor-review-only"}:
     {format:"pcbwb-common-single-mount-four-layer-zone-plot-review",scope:"filled-board-plot-review-only"};

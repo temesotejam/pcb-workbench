@@ -100,6 +100,30 @@ export function commonZoneSilkInput(catalog,source,{localEvidence=false,fourLaye
   return {document,board,report:zone.report,silkStrokes:silk.report.silkStrokes};
 }
 
+// Strict bare single-mount admission remains authoritative for physical routing.
+// Validate artwork separately and compare normalized physical projections.
+export function commonSingleMountZoneSilkInput(catalog,source){
+  if(source?.project?.schemaVersion!==4||!Array.isArray(source.project.silkscreen)||!source.project.silkscreen.length||
+     Buffer.byteLength(JSON.stringify(source))>2000000)
+    throw Error("Explicit single-mount zoned silk document required");
+  const zoneOnly=structuredClone(source),silkOnly=structuredClone(source);
+  delete zoneOnly.project.silkscreen;delete zoneOnly.project.silkLabels;
+  delete silkOnly.project.zones;
+  const zone=prepareCommonSingleMountZoneReview(catalog,zoneOnly);
+  const silk=openCommonSilkReviewDocument(catalog,silkOnly,{mixedSides:true,allowIncompleteMixedDraft:true,includeRouteIdentity:true});
+  const a=structuredClone(zone.document),b=structuredClone(silk.document);
+  delete a.project.zones;delete b.project.silkscreen;delete b.project.silkLabels;
+  if(!isDeepStrictEqual(a,b))throw Error("Single-mount zoned silk projections disagree");
+  const bare=prepareCommonSingleMountReviewBoard(catalog,b);
+  if(bare.report.singleMountReviewBoard!==zone.board||silk.report.board!==null)
+    throw Error("Single-mount zoned silk board projections disagree");
+  const document=structuredClone(zone.document);
+  for(const key of ["silkscreen","silkLabels"])
+    if(Object.hasOwn(silk.document.project,key))document.project[key]=silk.document.project[key];
+  if(Buffer.byteLength(JSON.stringify(document))>2000000)throw Error("Combined review exceeds 2 MB");
+  return {document,board:appendReferenceSilkscreen(zone.board,document.project.silkscreen),report:zone.report,silkStrokes:silk.report.silkStrokes};
+}
+
 export function reviewCommonZones(inputPath,outputPath,options={}){
   if(typeof outputPath!=="string"||!outputPath.endsWith(".zip"))throw Error("New review ZIP path required");
   if(options.includeGerbers!==undefined&&typeof options.includeGerbers!=="boolean")throw Error("Invalid zone plot option");
@@ -115,7 +139,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
   const mixedSides=options.mixedSides===true;
   if(options.singleMountFourLayer!==undefined&&typeof options.singleMountFourLayer!=="boolean")throw Error("Invalid single-mount zone option");
   const singleMountFourLayer=options.singleMountFourLayer===true;
-  if(singleMountFourLayer&&(!fourLayer||mixedSides||includeSilk||silkPreview||options.localEvidence===true||options.includeGerbers!==true))
+  if(singleMountFourLayer&&(!fourLayer||mixedSides||(includeSilk&&partsReview)||silkPreview||options.localEvidence===true||options.includeGerbers!==true))
     throw Error("Single-mount zones require explicit four-layer Gerber review with frozen evidence only");
   const dualSidePlots=mixedSides||singleMountFourLayer;
   if(mixedSides&&!fourLayer)
@@ -131,7 +155,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
   const output=resolve(outputPath);
   try{lstatSync(output);throw Error("Refusing existing zone review output");}catch(e){if(e.code!=="ENOENT")throw e;}
   const catalogBytes=readFileSync(join(root,"library/catalog.json"));
-  const {document,board,report,silkStrokes}=(singleMountFourLayer?prepareCommonSingleMountZoneReview:includeSilk?commonZoneSilkInput:fourLayer?commonFourLayerZoneInput:commonZoneInput)(JSON.parse(catalogBytes),readJson(inputPath),options);
+  const {document,board,report,silkStrokes}=(singleMountFourLayer?(includeSilk?commonSingleMountZoneSilkInput:prepareCommonSingleMountZoneReview):includeSilk?commonZoneSilkInput:fourLayer?commonFourLayerZoneInput:commonZoneInput)(JSON.parse(catalogBytes),readJson(inputPath),options);
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-common-zone-"));
   try{
     const run=(cmd,args,extra={})=>execFileSync(cmd,args,{cwd:dir,encoding:"utf8",timeout:120000,
@@ -195,7 +219,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
           const p="legend/"+names[0],digest=sha(bounded(join(dir,p)));
           // Mixed admission has already checked mounting sides; permit only the
           // auditor’s existing exact hidden mirrored metadata on the bare board.
-          const audit=JSON.parse(run("python3",["-m","scripts.silkscreen_audit","bare.kicad_pcb",p,"--side",side,...(mixedSides?["--detached-outer"]:[])],{env:pythonEnv}));
+          const audit=JSON.parse(run("python3",["-m","scripts.silkscreen_audit","bare.kicad_pcb",p,"--side",side,...(dualSidePlots?["--detached-outer"]:[])],{env:pythonEnv}));
           if(audit.side!==side||audit.strokes!==silkStrokes[layer]||audit.silkQualified!==false||
              audit.orderReady!==false||sha(bounded(join(dir,p)))!==digest)
             throw Error("Combined silk plot parity mismatch: "+side);
