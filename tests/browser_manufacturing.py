@@ -1188,7 +1188,7 @@ def run():
                         assert zoned_design["project"]["routes"] == single["project"]["routes"]
                         assert zoned_design["evidence"] == single["evidence"]
                         assert len(zoned_design["project"]["zones"]) == 1
-                        # Artwork opens only the explicit single-mount zoned silk plot path.
+                        # Artwork opens explicit plot and correction paths, never the bare or mixed paths.
                         side("silk-layer").select_option("bottom")
                         for key, value in (("x1","-3"),("y1","-10"),("x2","3"),("y2","-10"),("width","0.2")):
                             side("silk-"+key).fill(value)
@@ -1196,7 +1196,7 @@ def run():
                         expect(side("silk-status")).to_contain_text("1 / 500")
                         expect(side("zoned-silk-plots")).to_be_enabled()
                         expect(side("auto-review")).to_be_enabled()
-                        for unavailable in ("zone-plots","zoned-silk-parts","zoned-silk-correction","zoned-combined","fill-run","assembly-template","assembly-combined","board"):
+                        for unavailable in ("zone-plots","zoned-silk-parts","zoned-silk-correction","zoned-combined","fill-run","assembly-submit","assembly-combined","board"):
                             expect(side(unavailable)).to_be_disabled()
                         with page.expect_download() as art_saved:
                             side("save").click()
@@ -1229,9 +1229,70 @@ def run():
                         expect(side("plots-status")).to_contain_text("銅箔・両面シルク付き単一実装4層参考ZIP取得")
                         expect(side("zoned-silk-parts")).to_be_disabled()
                         expect(side("assembly-combined")).to_be_disabled()
+                        expect(side("assembly-template")).to_be_enabled()
+                        # Live authenticated correction and combined downloads: one SMD and one THT fixture.
+                        if (ref,mount) in (("R1","smd"),("C1","tht")):
+                            with page.expect_response(lambda response: response.request.method == "POST"
+                                    and response.url == origin + "/api/common-single-mount-four-layer-correction",
+                                    timeout=390000) as silk_template:
+                                side("assembly-template").click()
+                            response=silk_template.value
+                            assert response.status == 200, f"Silk template HTTP {response.status}: {response.text()}"
+                            assert response.request.post_data_json == {"document":art_design,"corrections":None,"zoned":True,"silk":True}
+                            expect(side("assembly-status")).to_contain_text("2 部品の補正根拠", timeout=390000)
+                            expect(side("assembly-submit")).to_be_enabled()
+                            expect(side("assembly-combined")).to_be_enabled()
+                            side("assembly-submit").click()
+                            expect(side("assembly-status")).to_contain_text("補正値・根拠を全て入力")
+                            for key,value in (("offsetXmm","0.125"),("offsetYmm","-0.125"),
+                                              ("angleOffsetDeg","15"),("datumSource","synthetic fixture only"),
+                                              ("orientationSource","synthetic fixture only")):
+                                fields=side("assembly-fields").locator(f'input[data-correction="{key}"]')
+                                expect(fields).to_have_count(2)
+                                for field in fields.all():
+                                    field.fill(value)
+                            with page.expect_download(timeout=390000) as silk_correction:
+                                with page.expect_response(lambda response: response.request.method == "POST"
+                                        and response.url == origin + "/api/common-single-mount-four-layer-correction",
+                                        timeout=390000) as silk_correction_response:
+                                    side("assembly-submit").click()
+                                response=silk_correction_response.value
+                                assert response.status == 200, f"Silk correction HTTP {response.status}: {response.text()}"
+                            assert silk_correction.value.suggested_filename == "PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-SILK-JLCPCB-TABLES-DO-NOT-ORDER.zip"
+                            with zipfile.ZipFile(silk_correction.value.path()) as z:
+                                assert z.testzip() is None and len(z.namelist()) == 5
+                                request=json.loads(z.read("source-request.json"))
+                                assert request["zoned"] is True and request["silk"] is True and request["document"] == art_design
+                                m=json.loads(z.read("preview-manifest.json"))
+                                assert m["format"] == "pcbwb-common-single-mount-four-layer-zoned-silk-jlcpcb-csv-preview"
+                                assert m["referenceCount"] == 2 and m["orderReady"] is False and m["assemblyVerified"] is False
+                                assert m["silkQualified"] is False and m["freshSilkscreenParity"] is True
+                            with page.expect_download(timeout=390000) as silk_combined:
+                                with page.expect_response(lambda response: response.request.method == "POST"
+                                        and response.url == origin + "/api/common-single-mount-four-layer-combined-review",
+                                        timeout=390000) as silk_combined_response:
+                                    side("assembly-combined").click()
+                                response=silk_combined_response.value
+                                assert response.status == 200, f"Silk combined HTTP {response.status}: {response.text()}"
+                            assert silk_combined.value.suggested_filename == "PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-SILK-COMBINED-DO-NOT-ORDER.zip"
+                            with zipfile.ZipFile(silk_combined.value.path()) as z:
+                                assert z.testzip() is None and len(z.namelist()) == 28
+                                m=json.loads(z.read("combined-manifest.json"))
+                                assert m["format"] == "pcbwb-common-single-mount-four-layer-zoned-silk-combined-review"
+                                assert m["orderReady"] is False and m["assemblyVerified"] is False
+                                assert m["silkQualified"] is False and m["freshSilkscreenParity"] is True
+                                assert m["independentDrcExecuted"] is True
+                                assert sum(n.startswith("legend/") for n in z.namelist()) == 2
+                                assert set(z.namelist()) == set(m["files"]) | {"combined-manifest.json"}
+                                assert json.loads(z.read("design.json")) == art_design
+                                request=json.loads(z.read("source-request.json"))
+                                assert request["zoned"] is True and request["silk"] is True and request["document"] == art_design
+                            expect(side("assembly-status")).to_contain_text("2 部品・Gerber 4 層の統合参考ZIP取得")
                         side("silk-id").select_option(art_design["project"]["silkscreen"][0]["id"])
                         side("silk-remove").click()
                         expect(side("silk-status")).to_contain_text("0 / 500")
+                        expect(side("assembly-submit")).to_be_disabled()
+                        expect(side("assembly-combined")).to_be_disabled()
                         expect(side("zone-plots")).to_be_enabled()
                         expect(side("auto-review")).to_be_enabled()
                         with page.expect_download(timeout=180000) as zoned_dl:
