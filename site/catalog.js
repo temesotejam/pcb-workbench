@@ -4,6 +4,7 @@ import {designPartSpec} from "./project-model.js";
 import {auditLandPattern} from "./part-diagnostics.js";
 import {registeredRoundThtReference} from "./registered-round-tht.js";
 import {createRoundThtCandidate} from "./round-tht-reference.js";
+import {roundThtObservation} from "./round-tht-observation.js";
 const $=id=>document.getElementById(id)
 const cell=(row,tag,value)=>{const el=document.createElement(tag);el.textContent=String(value??"未確認");row.append(el);return el}
 const official=id=>"https://jlcpcb.com/partdetail/"+id
@@ -179,6 +180,30 @@ export function catalogRoundThtComparison(part,reference){
    scope:"registered-review-model-vs-supplied-round-pth-only",supplierGeometryObserved:false,
    independentSourceVerified:false,sourceAuthenticated:false,geometryReviewed:false,platingQualified:false,orderReady:false};
 }
+// Compare external resolver data to the registered model, not a manufacturer drawing.
+export function catalogRoundThtObservation(part,document){
+ const model=registeredRoundThtReference(part.lcsc);
+ if(document?.version!==1||!Object.hasOwn(document.parts??{},part.lcsc))throw Error("No published circular THT observation");
+ const o=document.parts[part.lcsc];
+ if(o?.format!=="pcbwb-round-tht-observation"||o.version!==1||o.lcsc!==part.lcsc||
+    o.manufacturerPart!==part.manufacturerPart||o.package!==part.package||
+    o.source!=="exact LCSC footprint resolver"||o.units!=="mm"||
+    o.geometryReviewed!==false||o.sourceAuthenticated!==false||o.orderReady!==false||
+    !Array.isArray(o.pads)||o.pads.length!==model.pads.length||
+    o.pads.some(p=>!p||typeof p!=="object"||Array.isArray(p)||
+      Object.keys(p).sort().join(",")!=="diameter,drill,pin,x,y"))throw Error("Invalid observation identity or scope");
+ const validated=roundThtObservation(part,o.pads.map(p=>({type:"pcb_plated_hole",shape:"circle",
+    port_hints:[p.pin],x:p.x,y:p.y,outer_diameter:p.diameter,hole_diameter:p.drill})));
+ // Existing nominal diagnostic accepts six-decimal mm and conservative ring/spacing.
+ // Never silently turn unsupported observed geometry into a manufacturable candidate.
+ const rounded=validated.pads.map(p=>({pin:p.pin,...Object.fromEntries(
+   ["x","y","diameter","drill"].map(k=>[k,Number(p[k].toFixed(6))]))}));
+ const result=catalogRoundThtComparison(part,{...model,source:"https://jlcpcb.com/partdetail/"+part.lcsc,
+   drawing:"Exact resolver observation; not a manufacturer drawing",
+   datum:"Resolver footprint coordinate system, orientation unverified",pads:rounded});
+ return {...result,scope:"registered-review-model-vs-published-round-resolver-observation",
+   supplierGeometryObserved:true,independentSourceVerified:false,sourceAuthenticated:false,orderReady:false};
+}
 function roundThtComparisonControl(parent,part){
  const details=document.createElement("details"),summary=document.createElement("summary");
  summary.textContent="丸形THT寸法比較（参考）";details.append(summary);
@@ -188,6 +213,23 @@ function roundThtComparisonControl(parent,part){
  const status=cell(details,"p","未比較");status.setAttribute("role","status");
  const report=document.createElement("pre");details.append(report);
  let epoch=0;
+ const observation=document.createElement("button");observation.type="button";
+ observation.textContent="取得形状と登録モデルを比較";details.append(observation);
+ observation.onclick=async()=>{
+   const id=++epoch;input.value="";report.textContent="";status.textContent="取得形状を比較中…";
+   try{
+     const response=await fetch("round-tht-observations.json",{signal:AbortSignal.timeout(15000)});
+     if(!response.ok)throw Error("HTTP "+response.status);
+     const result=catalogRoundThtObservation(part,await response.json());
+     if(id!==epoch)return;
+     status.textContent=(result.withinExampleTolerance?"参考許容差内":"寸法差あり")+"（取得形状・未認証・発注不可）";
+     const mm=v=>v.toFixed(4)+" mm";
+     report.textContent="登録参考モデル − 取得形状（メーカー図面ではありません）\n"+
+       "中心誤差最大 "+mm(result.maxCenterErrorMm)+" / ピン間隔差最大 "+mm(result.maxPitchErrorMm)+
+       " / 穴径差最大 "+mm(result.maxDrillErrorMm)+" / 銅箔径差最大 "+mm(result.maxDiameterErrorMm)+"\n"+
+       result.rows.map(p=>p.pin+": Δ穴径 "+mm(p.drillDeltaMm)+" / Δ銅箔径 "+mm(p.diameterDeltaMm)).join("\n");
+   }catch(e){if(id===epoch)status.textContent="取得形状比較不可: "+e.message}
+ };
  input.addEventListener("change",async()=>{
    const id=++epoch,file=input.files?.[0];report.textContent="";status.textContent="未比較";
    if(!file)return;

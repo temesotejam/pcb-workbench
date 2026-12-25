@@ -173,3 +173,37 @@ test("catalog round THT nominal comparison remains detached from supplier geomet
  }
 
 });
+
+
+test("detached round THT resolver observations compare without routing or qualification",async()=>{
+ const {roundThtObservation}=await import("../site/round-tht-observation.js");
+ const {catalogRoundThtObservation}=await import("../site/catalog.js");
+ const {registeredRoundThtReference}=await import("../site/registered-round-tht.js");
+ for(const lcsc of ["C158012","C144395"]){
+   const m=registeredRoundThtReference(lcsc);
+   const part={lcsc,manufacturer:"JST",manufacturerPart:m.manufacturerPart,package:m.package,assembly:"tht",kind:"connector",designOnly:true,footprint:"jlcpcb:"+lcsc,pinCount:m.pads.length};
+   const raw=m.pads.map(p=>({type:"pcb_plated_hole",shape:"circle",x:3-p.y,y:5+p.x+.00000002,outer_diameter:p.diameter,hole_diameter:p.drill,port_hints:["pin"+p.pin,p.pin]}));
+   const before=JSON.stringify([part,raw]);
+   const o=roundThtObservation(part,raw);
+   const wrap=o=>({version:1,parts:{[lcsc]:o}});
+   const report=catalogRoundThtObservation(part,wrap(o));
+   assert.equal(report.withinExampleTolerance,true);assert.equal(report.rotationDegrees,90);
+   assert.equal(report.supplierGeometryObserved,true);
+   for(const k of ["independentSourceVerified","sourceAuthenticated","geometryReviewed","platingQualified","orderReady"])assert.equal(report[k],false);
+   assert.equal(catalogRoundThtObservation(part,wrap({...o,pads:o.pads.map(p=>({...p,drill:p.drill+.1}))})).withinExampleTolerance,false);
+   for(const patch of [{lcsc:"C99"},{manufacturerPart:"wrong"},{package:"wrong"},{geometryReviewed:true},{sourceAuthenticated:true},{orderReady:true},{source:"other"},{units:"inch"},{pads:o.pads.slice(1)},{pads:o.pads.map(p=>({...p,drill:0}))}])
+     assert.throws(()=>catalogRoundThtObservation(part,wrap({...o,...patch})));
+   assert.throws(()=>catalogRoundThtObservation(part,{version:1,parts:{}}));
+   for(const patch of [{shape:"oval"},{type:"pcb_hole"},{type:"pcb_smtpad"},{port_hints:["1","2"]},{port_hints:[]},{hole_diameter:0},{outer_diameter:raw[0].hole_diameter},{x:Infinity}])
+     assert.throws(()=>roundThtObservation(part,raw.map((p,i)=>i===0?{...p,...patch}:p)));
+
+   // A positive thin ring is observable but the conservative comparison refuses it.
+   const thin=roundThtObservation(part,raw.map((p,i)=>i===0?{...p,outer_diameter:p.hole_diameter+.1}:p));
+   assert.throws(()=>catalogRoundThtObservation(part,wrap(thin)));
+   for(const extra of [{shape:"oval"},{rotation:90},{plating:"unverified"}])
+     assert.throws(()=>catalogRoundThtObservation(part,wrap({...o,pads:o.pads.map((p,i)=>i===0?{...p,...extra}:p)})));
+   assert.throws(()=>roundThtObservation(part,[...raw,{type:"pcb_hole"}]));
+   assert.deepEqual(roundThtObservation(part,[...raw].reverse()),o);
+   assert.equal(JSON.stringify([part,raw]),before);
+ }
+});

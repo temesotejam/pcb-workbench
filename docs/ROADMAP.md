@@ -1,3 +1,16 @@
+### Detached THT observation CI repair (2026-12-25 JST)
+
+- PR #536 initial head 529f1356: independent manufacturing 51771997599 and hosted container 51771997724 passed; build 51771997728 failed in tests/live-part-search.test.mjs:198 before Chromium. Fixed fixture that used 1 mm copper as invalid for both parts: C144395 actually has a 0.9 mm drill, so a positive 0.05 mm ring is a valid detached observation, not a valid conservative comparison candidate. Test equal copper/drill and thin-ring rejection at the correct stage.
+- Catalog now rejects extra pad fields (including shape, rotation and plating) instead of silently coercing them to round observations; corrected literal newline display. Executed 70 assertions from updated regression body against actual source in isolated V8 with adapted imports/assertions, synthetic two/four-pin observations. Local Git DNS still fails; Bun and KiCad CLI absent. Require full final-head CI, do not merge on partial pass. Live supplier geometry and manufacture not authenticated; no approval, user design edits, dependencies or orders.
+- Next: verify final-head CI and actual published observation availability; then bounded noncircular shape diagnostics and custom-part authoring/admission.
+
+### Detached external round THT observations (2026-12-25 JST)
+
+- PR #535 final head df926545 passed manufacturing 51764357495, hosted container 51764357483 and build/Chromium 51764357515; squash merged 7059744a.
+- Candidate: reuse pinned existing exact LCSC resolver and publish a separate round-tht-observations.json for complete circular plated-hole observations. Existing footprint-preview pads remain empty for THT. Strict numbered pins, finite dimensions, no extra physical holes or unsupported shapes. Missing/unsupported observations omit the entry; no nominal fallback. Catalog compares observed geometry against registered review model via existing center/pitch/drill/copper diagnostic, six-decimal-mm normalization and conservative existing candidate bounds. No supplier authenticity, assembly orientation, plating, routing or manufacturing admission.
+- 26 isolated V8 normalization assertions and 42 actual-source integrated diagnostic assertions passed with synthetic 2/4-pin data; catalog syntax parsed. Added Node and Chromium regressions. Live resolver output, actual browser and full CI pending. Direct git DNS failed; Bun and KiCad CLI absent.
+- Next: verify final-head CI and real published observation availability. If exact suppliers use rectangular first-pin pads, add a separate bounded shape diagnostic rather than approximating them as circles. Then prioritize independent custom-part authoring/admission and mixed generic boards. No dependencies, user design edits, stock claims, orders or payments.
+
 ### Catalog round THT nominal diagnostic (2026-12-25 JST)
 
 - PR #534 final head 523cf173 passed build/Chromium 51757162364, manufacturing 51757162375 and hosted container 51757162408; squash merged 8153d8e0.

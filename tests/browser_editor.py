@@ -130,6 +130,26 @@ def run():
             upload_tht(tht4, "C144395", tht4_ref)
             expect(tht4.get_by_role("status")).to_contain_text("参考許容差内")
             expect(tht4.locator("pre")).to_contain_text("4: 中心")
+            # Detached published observation; no routing/qualification admission.
+            observed = {"format": "pcbwb-round-tht-observation", "version": 1, "lcsc": "C144395",
+                        "manufacturerPart": tht4_ref["manufacturerPart"], "package": tht4_ref["package"],
+                        "source": "exact LCSC footprint resolver", "units": "mm", "pads": tht4_ref["pads"],
+                        "geometryReviewed": False, "sourceAuthenticated": False, "orderReady": False}
+            def observation_reply(route):
+                route.fulfill(json={"version": 1, "parts": {"C144395": observed}})
+            catalog_page.route("**/round-tht-observations.json", observation_reply)
+            compare_observed = tht4.get_by_role("button", name="取得形状と登録モデルを比較")
+            compare_observed.click()
+            expect(tht4.get_by_role("status")).to_contain_text("参考許容差内（取得形状")
+            expect(tht4.locator("pre")).to_contain_text("メーカー図面ではありません")
+            observed["pads"] = [dict(p, drill=1.0) for p in tht4_ref["pads"]]
+            compare_observed.click()
+            expect(tht4.get_by_role("status")).to_contain_text("寸法差あり")
+            observed["orderReady"] = True
+            compare_observed.click()
+            expect(tht4.get_by_role("status")).to_contain_text("取得形状比較不可")
+            expect(tht4.locator("pre")).to_have_text("")
+            catalog_page.unroute("**/round-tht-observations.json")
             requests = []
             def catalog_search(route):
                 requests.append(route.request.url)
