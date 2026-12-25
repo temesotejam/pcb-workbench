@@ -6736,6 +6736,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             initial_storage = local_page.evaluate("(k)=>localStorage.getItem(k)", KEY)
             lt("new").click()
             expect(lt("board")).to_be_disabled()
+            expect(lt("fabrication")).to_be_disabled()
             ref = {"format":"pcbwb-round-tht-reference","version":1,"units":"mm",
                    "manufacturerPart":"TEST_J","package":"TEST_2","source":"https://example.invalid/tht",
                    "drawing":"Synthetic test","datum":"Top view",
@@ -6784,6 +6785,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             schematic.locator('[data-ref="J2"] [data-pin="1"]').click()
             expect(schematic.locator("[data-schematic-wire]")).to_have_count(1)
             expect(lt("preview").locator("[data-local-ratline]")).to_have_count(1)
+            expect(lt("fabrication")).to_be_disabled()
             local_edit(edits[4:])
             expect(lt("status")).to_contain_text("変更反映済み")
             expect(lt("board")).to_be_enabled()
@@ -6796,6 +6798,31 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert local_doc["project"]["components"][1]["schematic"]["y"] != 0
             assert local_doc["project"]["nets"][0]["schematicWires"][0]["from"] == start
             assert "@local-tht/" not in json.dumps(local_doc)
+            expect(lt("fabrication")).to_be_enabled()
+            endpoint = "/api/local-tht-fabrication-review"
+            info = {"service":"pcbwb-local-tht-fabrication-review-v1","orderReady":False,
+                    "independentDrc":True,"copperLayers":2,"gerberLayers":6,"partsReview":False,
+                    "assemblyVerified":False,"sourceAuthenticityVerified":False,"partIdentityVerified":False,
+                    "manifestFiles":11}
+            calls = []
+            def local_capabilities(route):
+                route.fulfill(json={"service":"pcbwb-manufacturing-capabilities-v1","orderReady":False,
+                                    "endpoints":[{"path":endpoint,"response":"zip","capability":info}]})
+            def local_fabrication(route):
+                calls.append(json.loads(route.request.post_data))
+                route.fulfill(status=200,content_type="application/zip",body=b"PK\\x03\\x04invalid")
+            local_page.route("**/api/manufacturing-capabilities", local_capabilities)
+            local_page.route("**"+endpoint, local_fabrication)
+            info["orderReady"] = True
+            lt("fabrication").click()
+            expect(lt("fabrication-status")).to_contain_text("取得不可")
+            assert calls == []
+            info["orderReady"] = False
+            lt("fabrication").click()
+            expect(lt("fabrication-status")).to_contain_text("ハッシュ照合に失敗")
+            assert calls == [local_doc]
+            local_page.unroute("**/api/manufacturing-capabilities")
+            local_page.unroute("**"+endpoint)
             local_edit([{"type":"remove-route","id":"T1"},{"type":"remove-component","ref":"J1"}])
             expect(lt("status")).to_contain_text("以前の設計を保持")
             with local_page.expect_download() as output:
@@ -6869,6 +6896,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 lt("save").click()
             logical_copy = json.loads(Path(output.value.path()).read_text())
             assert logical_copy["project"]["routes"] == []
+            expect(lt("fabrication")).to_be_disabled()
             assert [n["pins"] for n in logical_copy["project"]["nets"]] == [n["pins"] for n in drawing["project"]["nets"]]
             with local_page.expect_download() as output:
                 lt("logical").click()
