@@ -6724,6 +6724,54 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(cs("plots")).to_be_disabled()
                 assert common_side_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == original_storage
             common_side_context.close()
+            local_context = browser.new_context(accept_downloads=True)
+            local_page = local_context.new_page()
+            local_page.on("pageerror", lambda error: errors.append(str(error)))
+            local_page.on("dialog", lambda dialog: dialog.accept())
+            local_page.goto(f"http://127.0.0.1:{server.server_port}/editor.html")
+            expect(local_page.locator("#controls")).to_be_visible()
+            local_page.locator("#local-tht-common-panel summary").click()
+            def lt(s):
+                return local_page.locator("#local-tht-"+s)
+            initial_storage = local_page.evaluate("(k)=>localStorage.getItem(k)", KEY)
+            lt("new").click()
+            expect(lt("board")).to_be_disabled()
+            ref = {"format":"pcbwb-round-tht-reference","version":1,"units":"mm",
+                   "manufacturerPart":"TEST_J","package":"TEST_2","source":"https://example.invalid/tht",
+                   "drawing":"Synthetic test","datum":"Top view",
+                   "pads":[{"pin":str(i),"x":0,"y":y,"diameter":1.8,"drill":1} for i,y in [(1,-1.27),(2,1.27)]]}
+            start,end = {"ref":"J1","pin":"1"},{"ref":"J2","pin":"1"}
+            edits = [{"type":"register-local-tht","id":"header","reference":ref},
+                     {"type":"add-local-component","id":"header","x":-8,"y":0,"rotation":0},
+                     {"type":"add-local-component","id":"header","x":8,"y":0,"rotation":0},
+                     {"type":"connect-pins","from":start,"to":end,"waypoints":[]},
+                     {"type":"add-route","from":start,"to":end,"layer":"top","width":.25,"waypoints":[]}]
+            def local_edit(items):
+                lt("command").fill(json.dumps({"type":"edit","edits":items}))
+                lt("apply").click()
+            local_edit(edits)
+            expect(lt("status")).to_contain_text("変更反映済み")
+            expect(lt("board")).to_be_enabled()
+            with local_page.expect_download() as output:
+                lt("save").click()
+            local_doc = json.loads(Path(output.value.path()).read_text())
+            assert local_doc["project"]["components"][0]["localPartId"] == "header"
+            assert len(local_doc["project"]["routes"]) == 1
+            assert "@local-tht/" not in json.dumps(local_doc)
+            local_edit([{"type":"remove-route","id":"T1"},{"type":"remove-component","ref":"J1"}])
+            expect(lt("status")).to_contain_text("以前の設計を保持")
+            with local_page.expect_download() as output:
+                lt("save").click()
+            assert json.loads(Path(output.value.path()).read_text()) == local_doc
+            with local_page.expect_download() as output:
+                lt("board").click()
+            assert "thru_hole" in Path(output.value.path()).read_text()
+            lt("new").click()
+            expect(lt("board")).to_be_disabled()
+            lt("load").set_input_files({"name":"local.json","mimeType":"application/json","buffer":json.dumps(local_doc).encode()})
+            expect(lt("board")).to_be_enabled()
+            assert local_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == initial_storage
+            local_context.close()
             assert not errors, errors
             browser.close()
             print("Chromium editor smoke: placement, pin connection, via routing, rejection, undo, persistence and JSON roundtrip passed")
