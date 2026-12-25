@@ -1,3 +1,10 @@
+### Explicit detached part authoring (2026-12-25 JST)
+
+- PR #536 final head 67d1c742 passed hosted container 51779232029, build/Chromium 51779232064 and independent manufacturing 51779232063; squash merged c932a391.
+- New detached THT/SMD editor accepts a separate explicit reference JSON (round plated THT or exact SMD), placement and unique ref, creates unconnected component without catalog or existing component, reuses existing reference validators and full board validator, preserves prior design and routes on rejection. It is a detached review-only path, not persistent common workspace admission, independent DRC or supplier authentication. No dependencies, user edits or orders.
+- 36 isolated V8 assertions passed using actual module functions with imports adapted and synthetic data; editor syntax parsed. Node and real Chromium regressions added for custom 3-pin THT and SMD, board export, out-of-board rejection, nonmutation and invalid approval flag. Full CI pending; local Git DNS failed, Bun/KiCad unavailable.
+- Next: verify final-head CI, real observation publication and prioritize integrating custom round THT in common schematic/PCB design with independent mixed-board manufacturing checks; do not weaken qualification gates.
+
 ### Detached THT observation CI repair (2026-12-25 JST)
 
 - PR #536 initial head 529f1356: independent manufacturing 51771997599 and hosted container 51771997724 passed; build 51771997728 failed in tests/live-part-search.test.mjs:198 before Chromium. Fixed fixture that used 1 mm copper as invalid for both parts: C144395 actually has a 0.9 mm drill, so a positive 0.05 mm ring is a valid detached observation, not a valid conservative comparison candidate. Test equal copper/drill and thin-ring rejection at the correct stage.
