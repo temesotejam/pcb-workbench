@@ -68,6 +68,7 @@ function armPinPick(which=""){
   $("preview").style.cursor=which||placementArmed||waypointArmed?"crosshair":"";
 }
 function syncNetControls(){
+  const hasPads=Boolean(accepted?.report.preview.pads.length);
   for(const side of ["a","b"]){
     const select=$("net-pin-"+side),previous=select.value;
     select.replaceChildren();
@@ -79,9 +80,9 @@ function syncNetControls(){
       option.textContent=p.ref+":"+p.pin+(owner?" ["+owner.name+"]":"");select.append(option);
     }
     if(Array.from(select.options).some(o=>o.value===previous))select.value=previous;
-    select.disabled=$("net-pick-"+side).disabled=!accepted;
+    select.disabled=$("net-pick-"+side).disabled=!hasPads;
   }
-  for(const id of ["net-name","net-connect","net-disconnect","net-cascade"])$(id).disabled=!accepted;
+  for(const id of ["net-name","net-connect","net-disconnect","net-cascade"])$(id).disabled=!hasPads;
   $("net-cascade").checked=false;armPinPick();
   const routeSelect=$("route-select"),previous=routeSelect.value;
   routeSelect.replaceChildren();
@@ -90,7 +91,8 @@ function syncNetControls(){
     const option=document.createElement("option");option.value=r.id;option.textContent=r.id+" ["+r.net+"] "+r.layer;routeSelect.append(option);
   }
   if(Array.from(routeSelect.options).some(o=>o.value===previous))routeSelect.value=previous;
-  for(const id of ["route-select","route-layer","route-width","route-add","route-remove"])$(id).disabled=!accepted;
+  for(const id of ["route-layer","route-width","route-add"])$(id).disabled=!hasPads;
+  for(const id of ["route-select","route-remove"])$(id).disabled=!accepted?.doc.routes.length;
   syncWaypointControls();
 }
 function editNets(change,message,statusId="net-status"){
