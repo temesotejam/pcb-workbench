@@ -595,7 +595,7 @@ $("live-part-form").onsubmit=async e=>{
     message.textContent=hit.id+" を選択しました。追加ボタンで設計に反映します。";
    });
    else {
-    cell.textContent=hit.registered?"型番・パッケージ要確認":"未登録";
+    cell.textContent=hit.identityConflict?"外部検索結果の型番・パッケージが矛盾":hit.registered?"型番・パッケージ要確認":"未登録";
     button(cell,"確認依頼JSON",()=>{
      const request=partReviewRequest(hit,q,observedAt);
      const url=URL.createObjectURL(new Blob([JSON.stringify(request,null,2)],{type:"application/json"}));
@@ -1652,7 +1652,7 @@ $("mixed-live-submit").onclick=async()=>{
           mixedEdit(()=>({type:"add-component",lcsc:hit.id,...mixedPlacement()}));
         });
       }else{
-        cell.textContent=hit.registered?"型番・パッケージ要確認":"未登録";
+        cell.textContent=hit.identityConflict?"外部検索結果の型番・パッケージが矛盾":hit.registered?"型番・パッケージ要確認":"未登録";
         button(cell,"確認依頼JSON",()=>{
           if(!current())return;
           downloadSavedReviewText("pcbwb-review-"+hit.id+".json",JSON.stringify(partReviewRequest(hit,q,observedAt),null,2));

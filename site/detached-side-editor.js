@@ -265,7 +265,7 @@ export function mountDetachedSideEditor(doc,catalog,footprints){
           };
           row.append(button);
         }else {
-          row.append(doc.createTextNode(hit.selectable?"4層編集用パッド未対応":hit.registered?"型番・パッケージ要確認":"未登録・公式確認が必要"));
+          row.append(doc.createTextNode(hit.selectable?"4層編集用パッド未対応":hit.identityConflict?"外部検索結果の型番・パッケージが矛盾":hit.registered?"型番・パッケージ要確認":"未登録・公式確認が必要"));
           if(!hit.selectable){
             const button=doc.createElement("button");button.type="button";button.textContent="確認依頼JSON";
             button.onclick=()=>act(()=>{

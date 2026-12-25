@@ -1,3 +1,10 @@
+### Conflict-safe external part discovery (2026-12-25 JST)
+
+- PR #530 final head ba6305a6 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51726277226), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51726277209) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51726277350); squash merged 0a63d053.
+- Candidate: move from narrow export variants to general parts admission. Inspect every returned external search row (bounded at 1000) before limiting visible IDs to 30. Conflicting MPN/package, including aliases within a row and invalid nonempty fields, blocks registered selection and local draft import; no identity synthesis from partial rows. Consistent duplicates retain a complete observation; inconsistent stock becomes unknown. All design-editor variants show the conflict and export a non-importable review request with no asserted identity. Existing registered offline selection and manufacturing approval gates unchanged. Separate informational catalog page unchanged.
+- Executed 91 assertions in isolated V8 against the actual new search/review functions (same source committed); synthetic provider responses, not live inventory or full browser. Added Node regression and local-draft import denial regression. Local git DNS still fails; Node 22 available, Bun and KiCad CLI absent. Require final-head CI before merge.
+- Next: extend shared part-evidence workflow with bounded, source-linked manufacturer drawing and pad/pin comparison; prioritize support for diverse part shapes and mixed boards over export variants. No user design changes, dependencies, supplier claims, orders or payments.
+
 ### Single-mount zoned silk reference parts browser download (2026-12-25 JST)
 
 - PR #529 final head 4d5abef1 passed build/Chromium 51719172370, independent manufacturing 51719172371 and hosted container 51719172555; squash merged 0cd6d159.

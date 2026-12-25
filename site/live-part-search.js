@@ -1,19 +1,38 @@
 export function searchResults(data,query,catalog){
  if(!Array.isArray(data?.components)||data.components.length>1000)throw Error("Unexpected search response");
  const exact=/^C[1-9][0-9]{0,11}$/i.test(query.trim())?query.trim().toUpperCase():null;
- const registered=new Map(catalog.parts.map(p=>[p.lcsc,p])),seen=new Set(),results=[];
+ const registered=new Map(catalog.parts.map(p=>[p.lcsc,p])),groups=new Map();
+ const identity=v=>typeof v==="string"&&v.length>0&&v.length<=500&&v.trim()===v?v:null;
  const field=v=>typeof v==="string"?v.slice(0,500):null;
+ // Inspect every returned row, including duplicates beyond the display limit.
  for(const row of data.components){
   const raw=row?.lcsc;
   if(typeof raw!=="string"&&!(typeof raw==="number"&&Number.isSafeInteger(raw)))continue;
   const s=String(raw).trim().toUpperCase();
   if(!/^(?:C)?[1-9][0-9]{0,11}$/.test(s))continue;
   const id="C"+s.replace(/^C/,"");
-  if((exact&&id!==exact)||seen.has(id))continue;
-  seen.add(id);
-  const part=registered.get(id),mfr=field(row.mfr??row.manufacturerPart),pkg=field(row.package);
-  const selectable=!!part&&!!mfr&&!!pkg&&part.manufacturerPart===mfr&&part.package.toLowerCase()===pkg.toLowerCase();
-  results.push({id,mfr,pkg,description:field(row.description),stock:Number.isSafeInteger(row.stock)&&row.stock>=0?row.stock:null,registered:!!part,selectable});
+  if(exact&&id!==exact)continue;
+  if(!groups.has(id))groups.set(id,{rows:[],mpns:new Set(),packages:new Set(),stocks:new Set(),invalid:false});
+  const g=groups.get(id),mfr=identity(row.mfr??row.manufacturerPart),pkg=identity(row.package);
+  for(const v of [row.mfr,row.manufacturerPart]){
+   if(v==null||v==="")continue;
+   const value=identity(v);
+   if(value===null)g.invalid=true;else g.mpns.add(value);
+  }
+  if(row.package!=null&&row.package!==""){
+   if(pkg===null)g.invalid=true;else g.packages.add(pkg.toLowerCase());
+  }
+  if(Number.isSafeInteger(row.stock)&&row.stock>=0)g.stocks.add(row.stock);
+  g.rows.push({mfr,pkg,description:field(row.description)});
+ }
+ const results=[];
+ for(const [id,g] of groups){
+  const part=registered.get(id),identityConflict=g.invalid||g.mpns.size>1||g.packages.size>1;
+  // Do not assemble an identity from separate incomplete observations.
+  const row=g.rows.find(r=>r.mfr&&r.pkg)??g.rows[0];
+  const mfr=identityConflict?null:row.mfr,pkg=identityConflict?null:row.pkg;
+  const selectable=!identityConflict&&!!part&&!!mfr&&!!pkg&&part.manufacturerPart===mfr&&part.package.toLowerCase()===pkg.toLowerCase();
+  results.push({id,mfr,pkg,description:identityConflict?null:row.description,stock:!identityConflict&&g.stocks.size===1?[...g.stocks][0]:null,registered:!!part,selectable,...(identityConflict?{identityConflict:true}:{})});
   if(results.length===30)break;
  }
  return results;
@@ -34,11 +53,12 @@ export function partReviewRequest(hit,query,observedAt){
  if(typeof query!=="string"||!query.trim()||query.trim().length>160)throw Error("Invalid search query");
  if(typeof observedAt!=="string"||!Number.isFinite(Date.parse(observedAt))||new Date(observedAt).toISOString()!==observedAt)throw Error("Invalid observation time");
  const field=v=>typeof v==="string"?v.slice(0,500):null;
+ const conflict=hit.identityConflict===true;
  return {
   format:"pcbwb-part-review-request",version:1,orderReady:false,
   source:"https://jlcsearch.tscircuit.com/api/search",query:query.trim(),observedAt,
-  candidate:{lcsc:hit.id,manufacturerPart:field(hit.mfr),package:field(hit.pkg),description:field(hit.description),officialUrl:"https://jlcpcb.com/partdetail/"+hit.id},
-  reason:hit.registered?"registered-identity-mismatch":"not-registered",
+  candidate:{lcsc:hit.id,manufacturerPart:conflict?null:field(hit.mfr),package:conflict?null:field(hit.pkg),description:conflict?null:field(hit.description),officialUrl:"https://jlcpcb.com/partdetail/"+hit.id},
+  reason:conflict?"ambiguous-external-identity":hit.registered?"registered-identity-mismatch":"not-registered",
   requiredReview:["official-part-identity","manufacturer-datasheet-pinout","footprint-pad-geometry"],
  };
 }
