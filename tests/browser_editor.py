@@ -56,9 +56,32 @@ def run():
             catalog_page.locator("#catalog-query").fill("LM358")
             lm = catalog_page.locator("#catalog-local tr").filter(has_text="C5423")
             expect(lm).to_have_count(1)
-            lm.locator("summary").click()
+            lm.get_by_text("ピン配置の根拠（未認証）", exact=True).click()
             expect(lm.get_by_role("link", name="データシート")).to_have_attribute("href", "https://www.ti.com/lit/ds/symlink/lm358.pdf")
             expect(lm).to_contain_text("1: OUT1")
+            # Use a deterministic published-preview fixture; not a live supplier claim.
+            reference = json.loads((ROOT / "tests/fixtures/ti-d0008a-land-example.json").read_text())
+            catalog_page.route("**/footprint-preview.json", lambda route: route.fulfill(json={
+                "version": 1, "parts": {"C5423": {
+                    "source": "exact LCSC footprint resolver", "geometryReviewed": False,
+                    "pads": [], "previewPads": [dict(p, shape="rect") for p in reference["pads"]]
+                }}
+            }))
+            lm.get_by_text("ランド寸法比較（参考）", exact=True).click()
+            land = lm.get_by_label("C5423 ランド寸法JSON")
+            def upload_land(data):
+                land.set_input_files({"name": "reference.json", "mimeType": "application/json",
+                                      "buffer": json.dumps(data).encode()})
+            upload_land(reference)
+            expect(lm.get_by_role("status")).to_contain_text("参考許容差内（未認証・発注不可）")
+            expect(lm.locator("pre")).to_contain_text("8: 中心")
+            altered = dict(reference, pads=[dict(p, width=p["width"] + .2) for p in reference["pads"]])
+            upload_land(altered)
+            expect(lm.get_by_role("status")).to_contain_text("寸法差あり")
+            upload_land(dict(reference, lcsc="C99"))
+            expect(lm.get_by_role("status")).to_contain_text("比較不可")
+            expect(lm.locator("pre")).to_have_text("")
+            catalog_page.unroute("**/footprint-preview.json")
             requests = []
             def catalog_search(route):
                 requests.append(route.request.url)

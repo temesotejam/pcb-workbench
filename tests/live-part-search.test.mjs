@@ -82,3 +82,31 @@ test("catalog package-filtered discovery uses shared identity gate",async()=>{
  {pinoutEvidence:{...part.pinoutEvidence,pins:{"1":"A"}}},
  {pinoutEvidence:{...part.pinoutEvidence,reference:"x".repeat(501)}}])assert.equal(catalogPinEvidence({...part,...patch}),null);
 });
+
+test("catalog land diagnostics cover reference-only and routable SMD without qualification",async()=>{
+ const {catalogLandPattern}=await import("../site/catalog.js");
+ const {readFileSync}=await import("node:fs");
+ const ref=JSON.parse(readFileSync(new URL("./fixtures/ti-d0008a-land-example.json",import.meta.url),"utf8"));
+ const part={lcsc:ref.lcsc,manufacturerPart:ref.manufacturerPart,package:ref.package,kind:"ic",designOnly:true,assembly:"smd",pinCount:8,footprint:"jlcpcb:"+ref.lcsc};
+ const pads=ref.pads.map(p=>({...p,shape:"rect"}));
+ const entry={source:"exact LCSC footprint resolver",geometryReviewed:false,pads:[],previewPads:pads};
+ const wrap=e=>({version:1,parts:{[part.lcsc]:e}});
+ const before=JSON.stringify([part,entry,ref]);
+ for(const e of [entry,{...entry,pads,previewPads:undefined}]){
+   const result=catalogLandPattern(part,wrap(e),ref);
+   assert.equal(result.withinExampleTolerance,true);assert.equal(result.rows.length,8);
+   assert.equal(result.orderReady,false);assert.equal(result.geometryReviewed,false);assert.equal(result.sourceAuthenticated,false);
+   assert.equal(catalogLandPattern(part,wrap(e),{...ref,pads:ref.pads.map(p=>({...p,width:p.width+.2}))}).withinExampleTolerance,false);
+ }
+ for(const patch of [{assembly:"tht"},{pinCount:7},{footprint:"wrong"},{manufacturerPart:"wrong"}])
+   assert.throws(()=>catalogLandPattern({...part,...patch},wrap(entry),ref));
+ for(const e of [{...entry,pads},{...entry,source:"independent"},{...entry,geometryReviewed:true},{...entry,previewPads:pads.slice(1)},{...entry,previewPads:pads.map(p=>({...p,rotation:45}))}])
+   assert.throws(()=>catalogLandPattern(part,wrap(e),ref));
+ for(const patch of [{source:"javascript:foo"},{source:"https://user:pass@example.org"},{source:"https://example.org/"+"x".repeat(2050)},{drawing:"x".repeat(501)},{lcsc:"C99"},{orderReady:true}])
+   assert.throws(()=>catalogLandPattern(part,wrap(entry),{...ref,...patch}));
+ const passive={lcsc:"C1",manufacturerPart:"TEST",package:"0603",assembly:"smd",kind:"resistor",footprint:"jlcpcb:C1"};
+ const pp=[{pin:"1",x:-.8,y:0,width:.7,height:.8,rotation:0},{pin:"2",x:.8,y:0,width:.7,height:.8,rotation:0}];
+ const pref={...ref,lcsc:passive.lcsc,manufacturerPart:passive.manufacturerPart,package:passive.package,pads:pp};
+ assert.equal(catalogLandPattern(passive,{version:1,parts:{C1:{source:entry.source,geometryReviewed:false,pads:pp.map(p=>({...p,shape:"rect"}))}}},pref).withinExampleTolerance,true);
+ assert.equal(JSON.stringify([part,entry,ref]),before);
+});

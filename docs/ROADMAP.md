@@ -1,3 +1,10 @@
+### Catalog nominal land-pattern upload (2026-12-25 JST)
+
+- PR #532 actual final head 185c494c passed all three workflows (build/Chromium 51741781274, manufacturing 51741781281, hosted container 51741781279); squash merged 993a0890.
+- Candidate: registered SMD catalog rows accept bounded manufacturer drawing reference JSON and compare it to the published exact-resolver pad geometry, including ordinary two-pin passives, routable numbered parts and preview-only numbered parts. Existing nominal audit computes per-pin centers and axis dimension deltas after proper quarter-turn alignment; explicit reference identity, source, drawing and pad shape/count checks, no THT or unsupported shape admission. Display results as review-only, clear stale reports, no design mutation, new dependency, live stock or qualification.
+- Executed 25 isolated V8 assertions on actual new catalog source plus extracted existing designPartSpec and auditLandPattern, with synthetic pad observations (including TI reference fixture), rejection cases and nonmutation. Added Node regression and Chromium JSON upload/mismatch/rejection tests using synthetic published preview. Direct git DNS fails, Node 22 available, Bun/KiCad CLI absent. Full CI required before merge.
+- Next: enable reusable reference JSON authoring/export for additional supported package classes, then dedicated plated-hole comparison (separate from SMD) and real mixed generic board coverage. No orders or payments.
+
 ### Shared catalog discovery and source-linked pin evidence (2026-12-25 JST)
 
 - PR #531 final head 3911c014 passed build/Chromium 51733049272, independent manufacturing 51733049249 and hosted container 51733049313; squash merged 0756faae.
