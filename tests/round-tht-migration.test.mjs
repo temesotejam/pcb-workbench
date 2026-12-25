@@ -1378,3 +1378,44 @@ test("single-mount four-layer routing is editable but not admitted for manufactu
     assert.equal(mixed.report.orderReady,false);
   }
 });
+
+import {createLocalThtCommonReviewDocument,openLocalThtCommonReviewDocument,editLocalThtCommonReviewDocument} from "../site/round-tht-migration.js";
+test("explicit local THT identity persists across common schematic and physical edits",()=>{
+  const base={version:1,parts:[]},before=JSON.stringify(base);
+  let state=createLocalThtCommonReviewDocument(base,"Local board",40,30);
+  const edit=e=>{state=editLocalThtCommonReviewDocument(base,state.document,e)};
+  assert.equal(state.report.board,null);
+  edit({type:"register-local-tht",id:"my-header",reference:tht});
+  edit({type:"add-local-component",id:"my-header",x:-8,y:0,rotation:0});
+  edit({type:"add-local-component",id:"my-header",x:8,y:0,rotation:0});
+  assert.equal(state.report.expectedDrills.length,6);
+  assert.equal(state.document.project.components[0].localPartId,"my-header");
+  assert.equal(Object.hasOwn(state.document.project.components[0],"lcsc"),false);
+  assert.equal(JSON.stringify(state.document).includes("@local-tht/"),false);
+  edit({type:"place",view:"schematic",ref:"J1",x:-6,y:0,rotation:0});
+  edit({type:"place",view:"schematic",ref:"J2",x:6,y:0,rotation:0});
+  edit({type:"connect-pins",from:pin("J1","2"),to:pin("J2","2"),waypoints:[]});
+  edit({type:"add-route",from:pin("J1","2"),to:pin("J2","2"),layer:"top",width:.25,waypoints:[]});
+  assert.equal(state.report.segments,1);assert.equal(state.report.orderReady,false);
+  const snapshot=JSON.stringify(state.document);
+  const reopened=openLocalThtCommonReviewDocument(base,JSON.parse(snapshot));
+  assert.deepEqual(reopened.report.expectedDrills,state.report.expectedDrills);
+  assert.equal(reopened.report.board,state.report.board);
+  for(const e of [{type:"remove-local-tht",id:"my-header"},{type:"remove-component",ref:"J1"},
+    {type:"place",view:"pcb",ref:"J1",x:-9,y:0,rotation:0},{type:"disconnect-schematic-pin",ref:"J1",pin:"2"},
+    {type:"register-local-tht",id:"my-header",reference:tht},{type:"add-local-component",id:"missing",x:0,y:0,rotation:0},
+    {type:"add-local-component",id:"my-header",x:100,y:0,rotation:0}]){
+    assert.throws(()=>editLocalThtCommonReviewDocument(base,state.document,e));
+    assert.equal(JSON.stringify(state.document),snapshot);
+  }
+  for(const mutate of [d=>d.project.components[0].lcsc="C123",d=>d.project.components[0].localPartId="unknown",
+    d=>d.localParts[0].reference.orderReady=true,d=>d.localParts[0].reference.pads[0].drill=1.8,
+    d=>d.project.nets[0].pins[0].pin="99"]){
+    const d=clone(state.document);mutate(d);assert.throws(()=>openLocalThtCommonReviewDocument(base,d));
+  }
+  edit({type:"remove-route",id:"T1"});
+  edit({type:"disconnect-schematic-pin",ref:"J1",pin:"2"});
+  edit({type:"remove-component",ref:"J1"});
+  assert.equal(state.report.expectedDrills.length,3);
+  assert.equal(JSON.stringify(base),before);
+});
