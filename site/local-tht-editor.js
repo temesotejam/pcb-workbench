@@ -1,5 +1,5 @@
 // Opt-in working copy mounted in the normal editor. Never writes autosave.
-import {parseLocalCommand,runLocalCommand,LOCAL_COMMAND_LIMIT} from "./local-tht-command.js";
+import {parseLocalCommand,runLocalCommand,LOCAL_COMMAND_LIMIT,localGraphicEdit} from "./local-tht-command.js";
 export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
   const panel=document.createElement("details");
   panel.id="local-tht-common-panel";
@@ -18,15 +18,86 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
   <button type="button" id="local-tht-apply">一括編集を反映</button>
   <button type="button" id="local-tht-save">設計JSON保存</button>
   <button type="button" id="local-tht-board">KiCad参考基板保存</button>
+  <h3>PCB上で編集（上面視・参考）</h3>
+  <label>操作<select id="local-tht-mode"><option value="connect">端子間の論理接続</option><option value="route">手動配線</option><option value="move">部品移動</option></select></label>
+  <label>配線幅 mm<input id="local-tht-route-width" type="number" value="0.25" min="0.01" step="0.05"></label>
+  <label>銅箔層<select id="local-tht-layer"><option value="top">表</option><option value="bottom">裏</option></select></label>
+  <button type="button" id="local-tht-cancel">選択・仮配線を解除</button>
+  <p id="local-tht-selection" aria-live="polite"></p>
+  <svg id="local-tht-preview" role="group" aria-label="PCB端子と配線" style="display:block;width:100%;max-width:720px;height:320px;background:#152d25;touch-action:manipulation"></svg>
   <h3>部品・ネット・配線</h3><pre id="local-tht-inspect" style="white-space:pre-wrap"></pre>
   </fieldset>`;
   parent.append(panel);
   const $=id=>panel.querySelector("#local-tht-"+id);
-  let state=null,epoch=0;
+  let state=null,epoch=0,selected=null,points=[];
   const status=message=>{$("status").textContent=message};
+  const svg=$("preview");
+  const node=(tag,attrs,parent=svg)=>{
+    const n=document.createElementNS("http://www.w3.org/2000/svg",tag);
+    for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));
+    parent.append(n);return n;
+  };
+  const clearDraft=()=>{selected=null;points=[]};
+  const runEdit=edit=>replace(runLocalCommand(catalog(),state.document,{type:"edit",edits:[edit]}));
+  const renderPreview=()=>{
+    svg.replaceChildren();
+    if(!state)return;
+    const {width:w,height:h}=state.document.project.board;
+    const preview=state.report.preview;
+    svg.setAttribute("viewBox",[-w/2,-h/2,w,h].join(" "));
+    node("rect",{x:-w/2,y:-h/2,width:w,height:h,fill:"#23573f"});
+    const line=(a,b,attrs)=>node("line",{x1:a.x,y1:-a.y,x2:b.x,y2:-b.y,...attrs});
+    for(const s of preview.ratlines)line(s.from,s.to,{stroke:"#ddd7a4","stroke-width":.12,"stroke-dasharray":".5 .4","pointer-events":"none","data-local-ratline":""});
+    for(const s of preview.segments)line(s.from,s.to,{stroke:s.layer==="top"?"#e9a35c":"#76b9ef","stroke-width":s.width,"stroke-linecap":"round","pointer-events":"none","data-local-segment":""});
+    for(const v of preview.vias??[]){
+      node("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#cba34e","pointer-events":"none"});
+      node("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#172620","pointer-events":"none"});
+    }
+    if(selected&&$("mode").value==="route"){
+      let previous=selected;
+      for(const p of points){line(previous,p,{stroke:"#fff","stroke-width":.12,"stroke-dasharray":".4 .3","pointer-events":"none"});previous=p}
+    }
+    for(const p of preview.pads){
+      const active=selected?.ref===p.ref&&selected?.pin===p.pin;
+      const group=node("g",{"data-local-pad":p.ref+":"+p.pin,tabindex:0,role:"button","aria-label":p.ref+" pin "+p.pin,
+        transform:"translate("+p.x+" "+(-p.y)+") rotate("+(-p.rotation)+")",style:"cursor:pointer"});
+      const style={fill:"#cba34e",stroke:active?"#fff":"#87652c","stroke-width":active ? .22 : .06};
+      if(p.shape==="circle"){
+        node("circle",{r:p.radius,...style},group);
+        node("circle",{r:p.drill/2,fill:"#172620","pointer-events":"none"},group);
+      }else node("rect",{x:-p.width/2,y:-p.height/2,width:p.width,height:p.height,rx:p.shape==="pill"?p.radius:0,...style},group);
+      const label=node("title",{},group);label.textContent=p.ref+":"+p.pin;
+      const choose=()=>{
+        if(!selected||$("mode").value==="move"){selected=p;points=[];renderPreview();return}
+        attempt(()=>runEdit(localGraphicEdit($("mode").value,selected,p,points,$("route-width").valueAsNumber,$("layer").value)));
+      };
+      group.addEventListener("click",e=>{e.stopPropagation();choose()});
+      group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();choose()}});
+    }
+    $("selection").textContent=selected?selected.ref+":"+selected.pin+" 選択中 / 仮経由点 "+points.length:
+      "端子を選択してください。移動は端子選択後に基板上をクリック。";
+  };
+  $("mode").onchange=()=>{clearDraft();renderPreview()};
+  $("layer").onchange=()=>{clearDraft();renderPreview()};
+  $("cancel").onclick=()=>{clearDraft();renderPreview()};
+  svg.onclick=e=>{
+    if(!state||!selected)return;
+    const matrix=svg.getScreenCTM();if(!matrix)return;
+    const q=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
+    const snap=n=>Math.round(n*4)/4;
+    const point={x:snap(q.x),y:snap(-q.y)};
+    const {width,height}=state.document.project.board;
+    if(Math.abs(point.x)>width/2||Math.abs(point.y)>height/2)return;
+    if($("mode").value==="route"&&points.length<100){points.push(point);renderPreview()}
+    else if($("mode").value==="move"){
+      const c=state.document.project.components.find(c=>c.ref===selected.ref);
+      if(c)attempt(()=>runEdit({type:"place",view:"pcb",ref:c.ref,rotation:c.pcb.rotation,...point}));
+    }
+  };
   const render=()=>{
     $("controls").disabled=!state;
     $("board").disabled=!state?.report.board;
+    renderPreview();
     if(!state)return;
     const {project,localParts}=state.document;
     $("inspect").textContent=JSON.stringify({name:project.name,board:project.board,
@@ -34,7 +105,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
       components:project.components,nets:project.nets,routes:project.routes,
       platedHoles:state.report.expectedDrills?.length??0,orderReady:false},null,2);
   };
-  const replace=next=>{state=next;epoch++;render();status("変更反映済み（独立DRC未実行・発注不可）")};
+  const replace=next=>{state=next;epoch++;clearDraft();render();status("変更反映済み（独立DRC未実行・発注不可）")};
   const attempt=fn=>{try{fn()}catch(e){status("拒否（以前の設計を保持）: "+e.message)}};
   $("new").onclick=()=>attempt(()=>{
     const next=runLocalCommand(catalog(),null,{type:"new",name:$("name").value,width:$("width").valueAsNumber,height:$("height").valueAsNumber});

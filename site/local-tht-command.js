@@ -26,3 +26,15 @@ export function runLocalCommand(catalog,current,command){
     default:throw Error("Unknown local review command");
   }
 }
+
+// Convert graphical pin selection into the same explicit atomic command as CLI.
+export function localGraphicEdit(mode,from,to,waypoints=[],width=.25,layer="top"){
+  const endpoint=p=>p&&typeof p.ref==="string"&&typeof p.pin==="string";
+  if(!endpoint(from)||!endpoint(to)||(from.ref===to.ref&&from.pin===to.pin))throw Error("異なる端子を選択してください");
+  const a={ref:from.ref,pin:from.pin},b={ref:to.ref,pin:to.pin};
+  if(mode==="connect")return {type:"connect-pins",from:a,to:b,waypoints:[]};
+  if(mode!=="route"||!Number.isFinite(width)||width<=0||!["top","bottom"].includes(layer)||
+     !Array.isArray(waypoints)||waypoints.length>100||
+     waypoints.some(p=>!Number.isFinite(p?.x)||!Number.isFinite(p?.y)))throw Error("配線設定が不正です");
+  return {type:"add-route",from:a,to:b,layer,width,waypoints:waypoints.map(p=>({x:p.x,y:p.y}))};
+}
