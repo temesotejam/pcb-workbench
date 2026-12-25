@@ -1,3 +1,9 @@
+### Detached THT observation CI repair (2026-12-25 JST)
+
+- PR #536 initial head 529f1356: independent manufacturing 51771997599 and hosted container 51771997724 passed; build 51771997728 failed in tests/live-part-search.test.mjs:198 before Chromium. Fixed fixture that used 1 mm copper as invalid for both parts: C144395 actually has a 0.9 mm drill, so a positive 0.05 mm ring is a valid detached observation, not a valid conservative comparison candidate. Test equal copper/drill and thin-ring rejection at the correct stage.
+- Catalog now rejects extra pad fields (including shape, rotation and plating) instead of silently coercing them to round observations; corrected literal newline display. Executed 70 assertions from updated regression body against actual source in isolated V8 with adapted imports/assertions, synthetic two/four-pin observations. Local Git DNS still fails; Bun and KiCad CLI absent. Require full final-head CI, do not merge on partial pass. Live supplier geometry and manufacture not authenticated; no approval, user design edits, dependencies or orders.
+- Next: verify final-head CI and actual published observation availability; then bounded noncircular shape diagnostics and custom-part authoring/admission.
+
 ### Detached external round THT observations (2026-12-25 JST)
 
 - PR #535 final head df926545 passed manufacturing 51764357495, hosted container 51764357483 and build/Chromium 51764357515; squash merged 7059744a.
