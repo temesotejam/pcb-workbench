@@ -1190,3 +1190,15 @@ test("already routable MOSFET can freeze independent review geometry without fab
   await assert.rejects(()=>qualifiedWorkspaceProject(base,saved,()=>{throw Error("must not fetch live pads")}),/explicit editable reference evidence required/);
   assert.equal(JSON.stringify([base,project,reference]),before);
 });
+
+test("ambiguous external observation cannot become a local draft even with a valid candidate",()=>{
+ const before=JSON.stringify([base,candidate]);
+ const [conflict]=searchResults({components:[
+   {lcsc:5423,mfr:"LM358DR",package:"SOIC-8"},
+   {lcsc:"C5423",mfr:"LM358DR",package:"DIP-8"}
+ ]},"C5423",base);
+ const rejected=partReviewRequest(conflict,"C5423","2026-12-25T05:33:00.000Z");
+ assert.equal(rejected.reason,"ambiguous-external-identity");
+ assert.throws(()=>importReviewedPart(base,rejected,candidate),/unregistered review request/);
+ assert.equal(JSON.stringify([base,candidate]),before);
+});
