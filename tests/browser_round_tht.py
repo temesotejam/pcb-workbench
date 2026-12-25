@@ -308,6 +308,44 @@ def run():
             import_copy(migration)
             expect(page.locator("#migration-status")).to_contain_text("コピー拒否")
             assert json.loads(page.locator("#input").input_value()) == routed
+            # Blank board creation, resize and SMD-first construction.
+            page.locator("#draft-width").fill("40")
+            page.locator("#draft-height").fill("35")
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#new-blank").click()
+            blank = json.loads(page.locator("#input").input_value())
+            assert blank["board"] == {"width": 40, "height": 35}
+            assert blank["components"] == blank["nets"] == blank["routes"] == []
+            expect(page.locator("#save")).to_be_enabled()
+            expect(page.locator("#board")).to_be_disabled()
+            expect(page.locator("[data-pad]")).to_have_count(0)
+            if not page.locator("#explicit-part-panel").evaluate("(el) => el.open"):
+                page.locator("#explicit-part-panel summary").click()
+            page.locator("#explicit-part-json").fill(json.dumps(reference))
+            page.locator("#component-new-ref").fill("R8")
+            page.locator("#component-x").fill("6")
+            page.locator("#component-y").fill("0")
+            page.locator("#explicit-part-add").click()
+            expect(page.locator("[data-pad]")).to_have_count(2)
+            expect(page.locator("#board")).to_be_disabled()
+            page.locator("#explicit-part-json").fill(json.dumps(tht["reference"]))
+            page.locator("#component-new-ref").fill("J8")
+            page.locator("#component-x").fill("-6")
+            page.locator("#explicit-part-add").click()
+            expect(page.locator("#board")).to_be_enabled()
+            expect(page.locator("[data-pad]")).to_have_count(4)
+            authored = json.loads(page.locator("#input").input_value())
+            page.locator("#draft-width").fill("5")
+            page.locator("#resize-board").click()
+            expect(page.locator("#board-settings-status")).to_contain_text("変更を拒否")
+            assert json.loads(page.locator("#input").input_value()) == authored
+            page.locator("#draft-width").fill("30")
+            page.locator("#draft-height").fill("25")
+            page.locator("#resize-board").click()
+            resized = json.loads(page.locator("#input").input_value())
+            assert resized["board"] == {"width": 30, "height": 25}
+            assert resized["components"] == authored["components"]
+            assert resized["nets"] == authored["nets"] and resized["routes"] == authored["routes"]
             assert page.evaluate("localStorage.length") == 0
             assert not errors, errors
             browser.close()
