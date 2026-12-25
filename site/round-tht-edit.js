@@ -1,5 +1,16 @@
 import {createRoundThtCandidate} from "./round-tht-reference.js";
 import {createIndependentFootprintCandidate} from "./independent-footprint.js";
+// Empty geometry draft; full board validation remains mandatory.
+const boardDimension=v=>Number.isFinite(v)&&v>=5&&v<=100&&Number(v.toFixed(6))===v;
+export function createBlankReviewBoard(width,height){
+  if(![width,height].every(boardDimension))throw Error("基板寸法は5〜100 mmです");
+  return {format:"pcbwb-detached-round-tht-board",version:1,board:{width,height},components:[],nets:[],routes:[]};
+}
+export function resizeReviewBoard(doc,width,height){
+  if(![width,height].every(boardDimension))throw Error("基板寸法は5〜100 mmです");
+  const next=JSON.parse(JSON.stringify(doc));next.board={width,height};
+  return next;
+}
 // Explicit, independent part reference. No catalog or existing component is needed.
 // Full board validation remains mandatory before the candidate is accepted.
 export function addExplicitReviewComponent(doc, raw, ref, x, y) {

@@ -159,11 +159,21 @@ def run():
             assert [c["ref"] for c in removed["components"]] == ["J1"]
             assert removed["routes"] == [] and removed["nets"][0]["pins"] == [{"ref": "J1", "pin": "1"}]
             expect(page.locator("#component-cascade")).not_to_be_checked()
-            page.locator("#component-cascade").check()
+            # The last connected component still requires explicit cascade.
             page.locator("#component-remove").click()
             expect(page.locator("#component-status")).to_contain_text("変更を拒否")
             assert json.loads(page.locator("#input").input_value()) == removed
+            page.locator("#component-cascade").check()
+            page.locator("#component-remove").click()
+            empty = json.loads(page.locator("#input").input_value())
+            assert empty["board"] == removed["board"]
+            assert empty["components"] == empty["nets"] == empty["routes"] == []
             expect(page.locator("#save")).to_be_enabled()
+            expect(page.locator("#board")).to_be_disabled()
+            expect(page.locator("#component-remove")).to_be_disabled()
+            expect(page.locator("#net-connect")).to_be_disabled()
+            expect(page.locator("#route-add")).to_be_disabled()
+            expect(page.locator("#explicit-part-add")).to_be_enabled()
             page.locator("#example-mixed").click()
             # Explicit one-shot placement on the SVG, transformed through its actual viewport.
             page.locator("#placement-ref").select_option("J1")
@@ -308,6 +318,71 @@ def run():
             import_copy(migration)
             expect(page.locator("#migration-status")).to_contain_text("コピー拒否")
             assert json.loads(page.locator("#input").input_value()) == routed
+            # Blank board creation, resize and SMD-first construction.
+            page.locator("#draft-width").fill("40")
+            page.locator("#draft-height").fill("35")
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            page.locator("#new-blank").click()
+            assert json.loads(page.locator("#input").input_value()) == routed
+            expect(page.locator("#board")).to_be_enabled()
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#new-blank").click()
+            blank = json.loads(page.locator("#input").input_value())
+            assert blank["board"] == {"width": 40, "height": 35}
+            assert blank["components"] == blank["nets"] == blank["routes"] == []
+            expect(page.locator("#save")).to_be_enabled()
+            expect(page.locator("#board")).to_be_disabled()
+            expect(page.locator("[data-pad]")).to_have_count(0)
+            expect(page.locator("#net-pin-a")).to_be_disabled()
+            expect(page.locator("#net-pick-a")).to_be_disabled()
+            expect(page.locator("#route-add")).to_be_disabled()
+            expect(page.locator("#route-select")).to_be_disabled()
+            if not page.locator("#explicit-part-panel").evaluate("(el) => el.open"):
+                page.locator("#explicit-part-panel summary").click()
+            page.locator("#explicit-part-json").fill(json.dumps(reference))
+            page.locator("#component-new-ref").fill("R8")
+            page.locator("#component-x").fill("6")
+            page.locator("#component-y").fill("0")
+            page.locator("#explicit-part-add").click()
+            expect(page.locator("[data-pad]")).to_have_count(2)
+            expect(page.locator("#board")).to_be_disabled()
+            page.locator("#explicit-part-json").fill(json.dumps(tht["reference"]))
+            page.locator("#component-new-ref").fill("J8")
+            page.locator("#component-x").fill("-6")
+            page.locator("#explicit-part-add").click()
+            expect(page.locator("#board")).to_be_enabled()
+            expect(page.locator("[data-pad]")).to_have_count(4)
+            # Resize a board with actual copper and logical connectivity, not just placements.
+            page.locator("#net-pin-a").select_option('{"ref":"J8","pin":"1"}')
+            page.locator("#net-pin-b").select_option('{"ref":"R8","pin":"1"}')
+            page.locator("#net-name").fill("RESIZE")
+            page.locator("#net-connect").click()
+            page.locator("#route-layer").select_option("top")
+            page.locator("#route-add").click()
+            authored = json.loads(page.locator("#input").input_value())
+            assert len(authored["nets"]) == len(authored["routes"]) == 1
+            page.locator("#draft-width").fill("5")
+            page.locator("#resize-board").click()
+            expect(page.locator("#board-settings-status")).to_contain_text("変更を拒否")
+            assert json.loads(page.locator("#input").input_value()) == authored
+            page.locator("#draft-width").fill("30")
+            page.locator("#draft-height").fill("25")
+            page.locator("#resize-board").click()
+            resized = json.loads(page.locator("#input").input_value())
+            assert resized["board"] == {"width": 30, "height": 25}
+            assert resized["components"] == authored["components"]
+            assert resized["nets"] == authored["nets"] and resized["routes"] == authored["routes"]
+            # Removing the final THT with explicit cascade leaves a valid SMD-only draft.
+            page.locator("#placement-ref").select_option("J8")
+            page.locator("#component-cascade").check()
+            page.locator("#component-remove").click()
+            smd_only = json.loads(page.locator("#input").input_value())
+            assert [c["ref"] for c in smd_only["components"]] == ["R8"]
+            assert smd_only["routes"] == []
+            assert smd_only["nets"] == [{"name": "RESIZE", "pins": [{"ref": "R8", "pin": "1"}]}]
+            expect(page.locator("#save")).to_be_enabled()
+            expect(page.locator("#board")).to_be_disabled()
+            expect(page.locator("#route-select")).to_be_disabled()
             assert page.evaluate("localStorage.length") == 0
             assert not errors, errors
             browser.close()
