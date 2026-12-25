@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonSingleFourZonedSilkCorrectionSummary,hostedCommonSingleFourZonedSilkCombinedSummary,hostedCommonSingleFourZonedSilkPlotSummary,hostedCommonSingleFourZonedCorrectionSummary,hostedCommonSingleFourZonedCombinedSummary,hostedCommonSingleFourZonePlotSummary,hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedCombinedSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonSingleFourZonedSilkPartsSummary,hostedCommonSingleFourZonedSilkCorrectionSummary,hostedCommonSingleFourZonedSilkCombinedSummary,hostedCommonSingleFourZonedSilkPlotSummary,hostedCommonSingleFourZonedCorrectionSummary,hostedCommonSingleFourZonedCombinedSummary,hostedCommonSingleFourZonePlotSummary,hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedCombinedSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -679,7 +679,7 @@ for scope in (dict(four_layer=True,mixed_sides=True),dict(four_layer=True),dict(
         continue
     raise AssertionError("Wrong zone scope accepted")
 `,singleZoneZip,singleZonePath]);
-     // Explicit CLI-only scope: anchor tables bind full artwork and filled board.
+     // Explicit scope: anchor tables bind full artwork and filled board.
       const artPartsZip=prefix+"-zone-silk-parts.zip";
       const artParts=reviewCommonZones(artPath,artPartsZip,{...singleZoneOpts,includeSilk:true,partsReview:true});
       const artPartsFiles=unzipSync(readFileSync(artPartsZip));
@@ -723,6 +723,15 @@ for scope in (dict(four_layer=True,mixed_sides=True),dict(four_layer=True),dict(
       assert.equal(JSON.stringify(art.document),artSnapshot);
       assert.throws(()=>reviewCommonZones(artPath,artPartsZip,{...singleZoneOpts,includeSilk:true,partsReview:true}),/existing/);
       await assert.rejects(()=>hostedCommonSingleFourZonedSilkPlotSummary(new Uint8Array(readFileSync(artPartsZip)),artRequest));
+      const artPartsSummary=await hostedCommonSingleFourZonedSilkPartsSummary(new Uint8Array(readFileSync(artPartsZip)),artRequest);
+      assert.equal(artPartsSummary.partsCount,art.document.project.components.length);
+      assert.deepEqual(artPartsSummary.silkStrokes,artInput.silkStrokes);
+      assert.equal(artPartsSummary.localEvidence,false);
+      await assert.rejects(()=>hostedCommonMixedFourZonedSilkPartsSummary(new Uint8Array(readFileSync(artPartsZip)),artRequest));
+      const staleArt=JSON.parse(JSON.stringify(art.document));
+      staleArt.project.name+=" stale";
+      await assert.rejects(()=>hostedCommonSingleFourZonedSilkPartsSummary(new Uint8Array(readFileSync(artPartsZip)),new TextEncoder().encode(JSON.stringify({document:staleArt,localEvidence:false}))));
+      await assert.rejects(()=>hostedCommonSingleFourZonedSilkPartsSummary(new Uint8Array(readFileSync(artPartsZip)),new TextEncoder().encode(JSON.stringify({document:art.document,localEvidence:true}))));
       // Verify the hosted boundary against the real KiCad archive, including
       // independent anchor binding, and keep all earlier scopes distinct.
       execFileSync("python3",["-c",`

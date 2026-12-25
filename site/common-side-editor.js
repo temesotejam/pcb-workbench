@@ -197,7 +197,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("fill-clear").disabled=!fillRequest&&!fillRows.length;
     $("zone-plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady();
     $("zoned-silk-plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady(true);
-    $("zoned-silk-parts").disabled=$("zoned-silk-plots").disabled||!mixedMountReady();
+    $("zoned-silk-parts").disabled=$("zoned-silk-plots").disabled||!(mixedMountReady()||singleSilkReady());
     $("zoned-silk-correction").disabled=plotBusy||assemblyBusy||!!fillRequest||!mixedMountReady()||!zonePlotReady(true)||!assembly?.zonedSnapshot;
     $("zoned-combined").disabled=$("zoned-silk-correction").disabled;
     autoPlotButtons();
@@ -244,7 +244,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
     $("plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!(plotReady()||single);
     $("zone-plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady();
     $("zoned-silk-plots").disabled=plotBusy||assemblyBusy||!!fillRequest||!zonePlotReady(true);
-    $("zoned-silk-parts").disabled=$("zoned-silk-plots").disabled||!mixedMountReady();
+    $("zoned-silk-parts").disabled=$("zoned-silk-plots").disabled||!(mixedMountReady()||singleSilkReady());
     $("parts-plots").textContent=(single?"単一実装4層":"混在4層")+"・部品表/配置基準点付き参考ZIP取得（発注不可）";
     $("parts-plots").disabled=$("plots").disabled||!current?.mixed||!(ready()||single);
     $("plots-cancel").disabled=!plotRequest||plotRequest.signal.aborted;
@@ -988,7 +988,6 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
         throw Error("配線済みの設計とHTTPSまたはlocalhostが必要です");
       const document=before.document,mixed=Boolean(before.mixed),localEvidence=hasLocalEvidence(document);
       const single=!zoned&&singlePlotReady(),singleZone=zoned&&!silk&&!partsReview&&singleZoneReady(),singleSilk=zoned&&silk&&singleSilkReady();
-      if(partsReview&&singleSilk)throw Error("単一実装の銅箔・シルク付きBOM/CPLは未対応です");
       if(partsReview&&zoned&&!silk)throw Error("シルク付き銅箔設計が必要です");
       if(partsReview&&!mixed)throw Error("混在4層の設計が必要です");
       if(mixed&&localEvidence)throw Error("混在4層の製造サービスは登録済み固定資料に限定しています");
@@ -1000,32 +999,34 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
       const sha=async v=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
       const hash=await sha(source);
       if(!valid())return;
-      const zonedParts=zoned&&silk&&partsReview;
+      const zonedParts=zoned&&silk&&partsReview,singleSilkParts=singleSilk&&zonedParts;
       if(zonedParts||assembly?.zonedSnapshot)clearAssembly();
-      const endpoint=new URL(singleSilk?"/api/common-single-mount-four-layer-zoned-silk-plots":singleZone?"/api/common-single-mount-four-layer-zone-plots":single?(partsReview?"/api/common-single-mount-four-layer-parts":"/api/common-single-mount-four-layer-plots"):zonedParts?"/api/common-mixed-four-layer-zoned-silk-parts-review":zoned?(silk?"/api/common-mixed-four-layer-zoned-silk-plots":"/api/common-mixed-four-layer-zone-plots"):partsReview?"/api/common-mixed-four-layer-parts-review":mixed?"/api/common-mixed-four-layer-plots":"/api/common-side-model-plots",location.origin);
+      const endpoint=new URL(singleSilkParts?"/api/common-single-mount-four-layer-zoned-silk-parts-review":singleSilk?"/api/common-single-mount-four-layer-zoned-silk-plots":singleZone?"/api/common-single-mount-four-layer-zone-plots":single?(partsReview?"/api/common-single-mount-four-layer-parts":"/api/common-single-mount-four-layer-plots"):zonedParts?"/api/common-mixed-four-layer-zoned-silk-parts-review":zoned?(silk?"/api/common-mixed-four-layer-zoned-silk-plots":"/api/common-mixed-four-layer-zone-plots"):partsReview?"/api/common-mixed-four-layer-parts-review":mixed?"/api/common-mixed-four-layer-plots":"/api/common-side-model-plots",location.origin);
       const opts={cache:"no-store",redirect:"error",credentials:"same-origin",signal:controller.signal};
       plotStatus((single||singleZone||singleSilk?"単一実装4層":"両面")+"製造参考サービスを確認中…");
       const info=await readManufacturingCapability(endpoint,"zip",opts,valid,readServiceJson);
       if(!valid())return;
-      if(info?.service!==(singleSilk?"pcbwb-common-single-mount-four-layer-zoned-silk-plots-v1":singleZone?"pcbwb-common-single-mount-four-layer-zone-plots-v1":single?(partsReview?"pcbwb-common-single-mount-four-layer-parts-v1":"pcbwb-common-single-mount-four-layer-plots-v1"):zonedParts?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review-v1":zoned?(silk?"pcbwb-common-mixed-four-layer-zoned-silk-plots-v1":"pcbwb-common-mixed-four-layer-zone-plots-v1"):partsReview?"pcbwb-common-mixed-four-layer-parts-review-v1":mixed?"pcbwb-common-mixed-four-layer-plots-v1":"pcbwb-common-side-model-plots-v1")||info.orderReady!==false||
+      if(info?.service!==(singleSilkParts?"pcbwb-common-single-mount-four-layer-zoned-silk-parts-review-v1":singleSilk?"pcbwb-common-single-mount-four-layer-zoned-silk-plots-v1":singleZone?"pcbwb-common-single-mount-four-layer-zone-plots-v1":single?(partsReview?"pcbwb-common-single-mount-four-layer-parts-v1":"pcbwb-common-single-mount-four-layer-plots-v1"):zonedParts?"pcbwb-common-mixed-four-layer-zoned-silk-parts-review-v1":zoned?(silk?"pcbwb-common-mixed-four-layer-zoned-silk-plots-v1":"pcbwb-common-mixed-four-layer-zone-plots-v1"):partsReview?"pcbwb-common-mixed-four-layer-parts-review-v1":mixed?"pcbwb-common-mixed-four-layer-plots-v1":"pcbwb-common-side-model-plots-v1")||info.orderReady!==false||
          info.copperLayers!==4||info.assemblyVerified!==false||
          (mixed?(info.gerberLayers!==(silk?11:9)||info.localEvidenceOptIn!==false):(info.modelGerberAudit!==true||info.localEvidenceOptIn!==true))||
          (single&&info.manifestFiles!==(partsReview?17:14))||
          (partsReview&&!single&&!zonedParts&&(info.partsReview!==true||info.manifestFiles!==18))||
-         (zonedParts&&info.anchorReviewOnly!==true)||
+         (zonedParts&&!singleSilkParts&&info.anchorReviewOnly!==true)||
          (zoned&&(info.manifestFiles!==(zonedParts?21:silk?18:16)||(silk&&info.silkQualified!==false))))
         throw Error("未対応の両面製造参考サービス");
       plotStatus("独立DRC・Gerber・ドリル・ネット照合中…");
       const response=await fetch(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:source});
       const bytes=await readSideZip(response,hash,sha,valid);
       if(!bytes||!valid())return;
-      const {hostedCommonSingleFourZonedSilkPlotSummary,hostedCommonSingleFourZonePlotSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonSideModelPlotSummary,hostedCommonMixedFourPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonMixedFourZonedSilkPartsSummary}=await import("./browser-independent-review-project.js");
-      const summary=await (singleSilk?hostedCommonSingleFourZonedSilkPlotSummary(bytes,source):singleZone?hostedCommonSingleFourZonePlotSummary(bytes,source):single?(partsReview?hostedCommonSingleFourPartsSummary(bytes,source):hostedCommonSingleFourPlotSummary(bytes,source)):zonedParts?hostedCommonMixedFourZonedSilkPartsSummary(bytes,source):zoned?(silk?hostedCommonMixedFourZonedSilkPlotSummary(bytes,source):hostedCommonMixedFourZonePlotSummary(bytes,source)):mixed?hostedCommonMixedFourPlotSummary(bytes,source,baseSnapshot,{partsReview}):hostedCommonSideModelPlotSummary(bytes,source));
+      const {hostedCommonSingleFourZonedSilkPartsSummary,hostedCommonSingleFourZonedSilkPlotSummary,hostedCommonSingleFourZonePlotSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonSideModelPlotSummary,hostedCommonMixedFourPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonMixedFourZonedSilkPartsSummary}=await import("./browser-independent-review-project.js");
+      const summary=await (singleSilkParts?hostedCommonSingleFourZonedSilkPartsSummary(bytes,source):singleSilk?hostedCommonSingleFourZonedSilkPlotSummary(bytes,source):singleZone?hostedCommonSingleFourZonePlotSummary(bytes,source):single?(partsReview?hostedCommonSingleFourPartsSummary(bytes,source):hostedCommonSingleFourPlotSummary(bytes,source)):zonedParts?hostedCommonMixedFourZonedSilkPartsSummary(bytes,source):zoned?(silk?hostedCommonMixedFourZonedSilkPlotSummary(bytes,source):hostedCommonMixedFourZonePlotSummary(bytes,source)):mixed?hostedCommonMixedFourPlotSummary(bytes,source,baseSnapshot,{partsReview}):hostedCommonSideModelPlotSummary(bytes,source));
       if(!valid())return;
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=window.document.createElement("a");
-      a.href=url;a.download=singleSilk?"PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-SILK-DO-NOT-ORDER.zip":singleZone?"PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip":single?(partsReview?"PCBWB-COMMON-SINGLE-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip":"PCBWB-COMMON-SINGLE-FOUR-LAYER-DO-NOT-ORDER.zip"):zonedParts?"PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-SILK-PARTS-DO-NOT-ORDER.zip":zoned?(silk?"PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-SILK-DO-NOT-ORDER.zip":"PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip"):partsReview?"PCBWB-COMMON-MIXED-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip":mixed?"PCBWB-COMMON-MIXED-FOUR-LAYER-DO-NOT-ORDER.zip":"PCBWB-COMMON-SIDE-MODEL-DO-NOT-ORDER.zip";
+      a.href=url;a.download=singleSilkParts?"PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-SILK-PARTS-DO-NOT-ORDER.zip":singleSilk?"PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-SILK-DO-NOT-ORDER.zip":singleZone?"PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip":single?(partsReview?"PCBWB-COMMON-SINGLE-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip":"PCBWB-COMMON-SINGLE-FOUR-LAYER-DO-NOT-ORDER.zip"):zonedParts?"PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-SILK-PARTS-DO-NOT-ORDER.zip":zoned?(silk?"PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-SILK-DO-NOT-ORDER.zip":"PCBWB-COMMON-MIXED-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip"):partsReview?"PCBWB-COMMON-MIXED-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip":mixed?"PCBWB-COMMON-MIXED-FOUR-LAYER-DO-NOT-ORDER.zip":"PCBWB-COMMON-SIDE-MODEL-DO-NOT-ORDER.zip";
       window.document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      if(zonedParts){
+      if(singleSilkParts){
+        plotStatus("銅箔・両面シルク・部品表付き単一実装4層参考ZIP取得（発注不可）・Gerber 11 層・参考部品 "+summary.partsCount+" 件（実装中心・角度未検証）");
+      }else if(zonedParts){
         const bundleSha256=await sha(bytes);
         if(!valid())return;
         showAssembly(summary.correctionTemplate,before,token,baseSnapshot,false);
