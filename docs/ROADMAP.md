@@ -3,6 +3,7 @@
 - PR #536 final head 67d1c742 passed hosted container 51779232029, build/Chromium 51779232064 and independent manufacturing 51779232063; squash merged c932a391.
 - New detached THT/SMD editor accepts a separate explicit reference JSON (round plated THT or exact SMD), placement and unique ref, creates unconnected component without catalog or existing component, reuses existing reference validators and full board validator, preserves prior design and routes on rejection. It is a detached review-only path, not persistent common workspace admission, independent DRC or supplier authentication. No dependencies, user edits or orders.
 - 36 isolated V8 assertions passed using actual module functions with imports adapted and synthetic data; editor syntax parsed. Node and real Chromium regressions added for custom 3-pin THT and SMD, board export, out-of-board rejection, nonmutation and invalid approval flag. Full CI pending; local Git DNS failed, Bun/KiCad unavailable.
+- Added two independent KiCad test coupons through the same explicit creation function (THT-only with added custom 3-pin part, mixed with added independent SMD reference). Existing geometry, DRC and actual Excellon parity checks apply; results pending.
 - Next: verify final-head CI, real observation publication and prioritize integrating custom round THT in common schematic/PCB design with independent mixed-board manufacturing checks; do not weaken qualification gates.
 
 ### Detached THT observation CI repair (2026-12-25 JST)
