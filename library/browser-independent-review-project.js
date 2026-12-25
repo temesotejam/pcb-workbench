@@ -418,7 +418,7 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
      !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
   if(typeof fourLayer!=="boolean"||typeof includeSilk!=="boolean"||typeof includeParts!=="boolean"||(includeParts&&!includeSilk&&!singleMount)||typeof mixedSides!=="boolean"||
-     (mixedSides&&!fourLayer)||typeof singleMount!=="boolean"||(singleMount&&(!fourLayer||mixedSides||(includeSilk&&includeParts))))reject();
+     (mixedSides&&!fourLayer)||typeof singleMount!=="boolean"||(singleMount&&(!fourLayer||mixedSides)))reject();
   const plotCount=(mixedSides||singleMount)?10:fourLayer?9:7,legendCount=includeSilk?2:0,zipCount=plotCount+legendCount+7+(includeParts?3:0);
   const fixed=["design.json","bare.kicad_pcb","reference.kicad_pcb","reference.kicad_dru","drc.json","DO_NOT_ORDER.txt"];
   const bom="REVIEW_ONLY-parts.csv",pos="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
@@ -834,7 +834,10 @@ export async function hostedCommonSingleFourCorrectionSummary(bytes,source){
 export async function hostedCommonSingleFourZonedCorrectionSummary(bytes,source){
   return assemblySummary(bytes,source,null,false,true,true);
 }
-async function assemblySummary(bytes,source,providedFiles=null,mixed=false,single=false,zoned=false){
+export async function hostedCommonSingleFourZonedSilkCorrectionSummary(bytes,source){
+  return assemblySummary(bytes,source,null,false,true,true,true);
+}
+async function assemblySummary(bytes,source,providedFiles=null,mixed=false,single=false,zoned=false,silk=false){
   const commonFour=mixed||single;
   const reject=()=>{throw Error("両面実装参考ZIPの内容照合に失敗しました")};
   const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
@@ -847,15 +850,15 @@ async function assemblySummary(bytes,source,providedFiles=null,mixed=false,singl
   const identities=["ref","lcsc","manufacturerPart","package","side"];
   if(!(source instanceof Uint8Array)||source.length>2000000||(!providedFiles&&(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max)))reject();
   const req=JSON.parse(dec.decode(source)),doc=req.document,cs=doc?.project?.components;
-  if(!exact(req,single?(zoned?["document","corrections","zoned"]:["document","corrections"]):["document","localEvidence","corrections"])||(!single&&typeof req.localEvidence!=="boolean")||
-     (single&&(doc?.project?.board?.copperLayerCount!==4||(zoned?(req.zoned!==true||!Array.isArray(doc.project.zones)||!doc.project.zones.length):!!doc.project.zones?.length)||Object.hasOwn(doc.project,"silkscreen")||Object.hasOwn(doc.project,"silkLabels")))||
+  if(!exact(req,single?(silk?["document","corrections","zoned","silk"]:zoned?["document","corrections","zoned"]:["document","corrections"]):["document","localEvidence","corrections"])||(!single&&typeof req.localEvidence!=="boolean")||
+     (single&&(doc?.project?.board?.copperLayerCount!==4||(zoned?(req.zoned!==true||!Array.isArray(doc.project.zones)||!doc.project.zones.length):!!doc.project.zones?.length)||(silk?(req.silk!==true||!Array.isArray(doc.project.silkscreen)||!doc.project.silkscreen.length):(Object.hasOwn(doc.project,"silkscreen")||Object.hasOwn(doc.project,"silkLabels")))))||
      doc?.project?.schemaVersion!==4||!Array.isArray(cs)||!cs.length||cs.length>100)reject();
   const components=new Map(cs.map(c=>[c.ref,c]));
   if(components.size!==cs.length)reject();
   const template=t=>{
     const binding=single?["revisionSha256","boardSha256","catalogSha256","bomSha256","placementSha256","inputDocumentSha256"]:mixed?["revisionSha256","boardSha256","catalogSha256"]:["inputDocumentSha256","commonDocumentSha256","footprintsSha256"];
     if(!exact(t,["format","version","placements",...binding,...(commonFour?[]:["orderReady","localEvidence"])])||
-       t.format!==(single?(zoned?"pcbwb-common-single-mount-four-layer-zone-correction-input":"pcbwb-common-single-mount-four-layer-correction-input"):mixed?"pcbwb-common-mixed-four-layer-correction-input":"pcbwb-hosted-common-side-correction-input")||t.version!==1||
+       t.format!==(single?(silk?"pcbwb-common-single-mount-four-layer-zoned-silk-correction-input":zoned?"pcbwb-common-single-mount-four-layer-zone-correction-input":"pcbwb-common-single-mount-four-layer-correction-input"):mixed?"pcbwb-common-mixed-four-layer-correction-input":"pcbwb-hosted-common-side-correction-input")||t.version!==1||
        (!single&&(mixed?req.localEvidence!==false:(t.orderReady!==false||t.localEvidence!==req.localEvidence)))||!binding.every(k=>hash(t[k]))||
        !Array.isArray(t.placements)||t.placements.length!==cs.length)reject();
     const refs=new Set();
@@ -888,9 +891,10 @@ async function assemblySummary(bytes,source,providedFiles=null,mixed=false,singl
   const t=template(req.corrections),m=parse(manifest),p=parse(report);
   const flags=["orderReady","assemblyVerified","partIdentityVerified","stockVerified"];
   const binding=commonFour?["boardSha256","catalogSha256"]:["commonDocumentSha256","footprintsSha256"];
-  if(m?.format!==(single?(zoned?"pcbwb-common-single-mount-four-layer-zone-jlcpcb-csv-preview":"pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview"):mixed?"pcbwb-common-mixed-four-layer-jlcpcb-csv-preview":"pcbwb-common-side-jlcpcb-csv-preview")||m.version!==1||m.status!=="REVIEW_ONLY_DO_NOT_ORDER"||
+  if(m?.format!==(single?(silk?"pcbwb-common-single-mount-four-layer-zoned-silk-jlcpcb-csv-preview":zoned?"pcbwb-common-single-mount-four-layer-zone-jlcpcb-csv-preview":"pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview"):mixed?"pcbwb-common-mixed-four-layer-jlcpcb-csv-preview":"pcbwb-common-side-jlcpcb-csv-preview")||m.version!==1||m.status!=="REVIEW_ONLY_DO_NOT_ORDER"||
      m.units!=="mm"||m.referenceCount!==cs.length||[...flags,"factoryOriginVerified"].some(k=>m[k]!==false)||
-     p?.format!==(single?(zoned?"pcbwb-common-single-mount-four-layer-zone-correction-review":"pcbwb-common-single-mount-four-layer-correction-review"):mixed?"pcbwb-common-mixed-four-layer-correction-review":"pcbwb-common-side-assembly-correction-review")||p.version!==1||
+     p?.format!==(single?(silk?"pcbwb-common-single-mount-four-layer-zoned-silk-correction-review":zoned?"pcbwb-common-single-mount-four-layer-zone-correction-review":"pcbwb-common-single-mount-four-layer-correction-review"):mixed?"pcbwb-common-mixed-four-layer-correction-review":"pcbwb-common-side-assembly-correction-review")||p.version!==1||
+     (silk&&[m,p].some(v=>v.freshSilkscreenParity!==true||v.silkQualified!==false))||
      (commonFour&&(p.freshIndependentFabricationReview!==true||p.factoryOriginVerified!==false||
        ["centroidVerified","rotationVerified","sourceAuthenticated"].some(k=>m[k]!==false)||
        m.commonDocumentSha256!==t.revisionSha256||p.revisionSha256!==t.revisionSha256))||
@@ -1143,7 +1147,10 @@ export async function hostedCommonSingleFourCombinedSummary(bytes,source){
 export async function hostedCommonSingleFourZonedCombinedSummary(bytes,source){
   return singleFourCombinedSummary(bytes,source,true);
 }
-async function singleFourCombinedSummary(bytes,source,zoned){
+export async function hostedCommonSingleFourZonedSilkCombinedSummary(bytes,source){
+  return singleFourCombinedSummary(bytes,source,true,true);
+}
+async function singleFourCombinedSummary(bytes,source,zoned,silk=false){
   const reject=()=>{throw Error("単一実装4層統合参考ZIP内部照合に失敗しました")};
   const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
@@ -1157,11 +1164,12 @@ async function singleFourCombinedSummary(bytes,source,zoned){
   if(zoned)fixed.push("bare.kicad_pcb","DO_NOT_ORDER.txt");
   const manifest="combined-manifest.json";
   const {files,seen}=readCombinedFourInventory(bytes,[...preview,...fixed,manifest],
-    /^plots\/reference[A-Za-z0-9_.-]*$/,zoned?26:24,max,reject);
+    silk?/^(?:plots|legend)\/reference[A-Za-z0-9_.-]*$/:/^plots\/reference[A-Za-z0-9_.-]*$/,silk?28:zoned?26:24,max,reject);
   const parse=n=>JSON.parse(dec.decode(files[n]));
   const combined=parse(manifest),m=parse("review-manifest.json"),p=parse("corrections-review.json"),a=parse("preview-manifest.json");
-  if(combined?.format!==(zoned?"pcbwb-common-single-mount-four-layer-zone-combined-review":"pcbwb-common-single-mount-four-layer-combined-review")||combined.version!==1||
+  if(combined?.format!==(silk?"pcbwb-common-single-mount-four-layer-zoned-silk-combined-review":zoned?"pcbwb-common-single-mount-four-layer-zone-combined-review":"pcbwb-common-single-mount-four-layer-combined-review")||combined.version!==1||
      combined.status!=="REVIEW_ONLY_DO_NOT_ORDER"||combined.independentDrcExecuted!==true||
+     (silk&&(combined.freshSilkscreenParity!==true||combined.silkQualified!==false))||
      ["orderReady","manufacturingQualified","assemblyVerified"].some(k=>combined[k]!==false)||
      combined.inputDocumentSha256!==req.corrections.inputDocumentSha256||
      combined.catalogSha256!==m.catalogSha256||
@@ -1170,9 +1178,9 @@ async function singleFourCombinedSummary(bytes,source,zoned){
   const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
   await verifyCombinedFourDigests(combined.files,files,seen,manifest,sha,reject);
   const subset=Object.fromEntries(preview.map(n=>[n,files[n]]));
-  const assembly=await assemblySummary(null,source,subset,false,true,zoned);
+  const assembly=await assemblySummary(null,source,subset,false,true,zoned,silk);
   const fab=Object.fromEntries(Object.entries(files).filter(([n])=>n!==manifest&&!preview.includes(n)));
-  const summary=zoned?await hostedZonePlotSummary(zipSync(fab),strToU8(JSON.stringify({document:req.document,localEvidence:false})),{fourLayer:true,singleMount:true,includeParts:true}):
+  const summary=zoned?await hostedZonePlotSummary(zipSync(fab),strToU8(JSON.stringify({document:req.document,localEvidence:false})),{fourLayer:true,singleMount:true,includeParts:true,includeSilk:silk}):
     await hostedCommonSingleFourPartsSummary(zipSync(fab),strToU8(JSON.stringify(req.document)));
   const anchor=parse("REVIEW_ONLY-anchor-audit.json"),digest=n=>m.files[n]?.sha256;
   const stable=v=>v===null||typeof v!=="object"?JSON.stringify(v):Array.isArray(v)?
