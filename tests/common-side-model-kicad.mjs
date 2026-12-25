@@ -824,8 +824,7 @@ if sys.argv[3]=="tht":
     assert review(source,zoned=True,silk=True)=={**correction,"placements":template["placements"]}
 # Hosted artwork correction and combined delivery reuse the real audited archive.
 from unittest.mock import patch
-from scripts.manufacturing_server import (common_single_four_zoned_silk_parts_review,
-    common_single_four_correction_preview, common_single_four_combined_review,
+from scripts.manufacturing_server import (common_single_four_correction_preview, common_single_four_combined_review,
     common_single_four_combined_files, Rejected)
 import io
 def request(evidence, **options):
@@ -836,12 +835,24 @@ def rejects_hosted(raw, combined=False):
     except Rejected:
         return
     raise AssertionError("Unsafe hosted artwork correction accepted")
+# Check the actual public builder's envelope, even when substituting the
+# independently generated fixture archive to avoid repeated KiCad builds.
+from scripts.manufacturing_server import common_zone_request
+def fixture_artwork_build(raw):
+    envelope, document, _, _ = common_zone_request(raw, four_layer=True)
+    assert envelope["localEvidence"] is False and document == doc
+    return common_zone_plot_delivery(archive,document,False,
+        four_layer=True,single_mount=True,include_silk=True,include_parts=True)
 if sys.argv[3]=="tht":
-    fresh=common_single_four_zoned_silk_parts_review(source.read_bytes())
-    assert _calculate_fresh_parts(fresh, **flags)=={**correction,"placements":template["placements"]}
+    # Exercise the actual correction endpoint through fresh KiCad generation,
+    # not a direct call that bypasses the correction-to-zone request adapter.
+    fresh_raw=request(None,zoned=True,silk=True)
+    with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(fresh_raw))) as z:
+        assert z.read("source-request.json")==fresh_raw
+        fresh_template=json.loads(z.read("corrections-template.json"))
+        assert {k:v for k,v in fresh_template.items() if k!="inputDocumentSha256"}=={**correction,"placements":template["placements"]}
 with patch("scripts.manufacturing_server.common_single_four_zoned_silk_parts_review",
-           side_effect=lambda raw: common_zone_plot_delivery(archive,json.loads(raw),False,
-                four_layer=True,single_mount=True,include_silk=True,include_parts=True)) as build:
+           side_effect=fixture_artwork_build) as build:
     raw=request(None,zoned=True,silk=True)
     with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(raw))) as z:
         assert set(z.namelist())=={"corrections-template.json","source-request.json"}
