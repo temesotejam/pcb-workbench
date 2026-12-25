@@ -1796,3 +1796,10 @@
 - PR #540 final head a4c1cdfe passed build/Chromium 51815757217, manufacturing 51815757198 and hosted container 51815757367; squash merged 100d5564.
 - Candidate: render exact existing preview pads, drill holes, routes, vias and ratlines in the isolated ordinary-editor local THT working copy. Click/keyboard pin pair to connect or route, optional snapped waypoints, select pad and click board to move component. All mutations use the same atomic command path as CLI; routed component movement remains blocked. No supplier or manufacturing approval. No graphical symbol editor, graphical footprint creation or new via insertion in this candidate.
 - 13 isolated V8 assertions on the exact new graphical command helper passed. Added Chromium regression for two nets and route parity, routed-component move rejection, unchanged storage and JSON. Full CI pending. Next: graphical schematic and local part registration controls, independent manufacturing for local identities; preserve review-only gates.
+
+
+### Local THT browser reference registration (2026-12-26 JST)
+
+- PR #541 final head cbdd8239 passed build/Chromium 51823827426, independent manufacturing 51823827421 and hosted 51823827405; squash merged d833dc8f.
+- Candidate: ordinary editor opt-in local THT workspace now offers explicit source, drawing, datum, identity and 2–16 numbered round PTH pad dimension fields, registered-part picker, placement and confirmed unused-definition removal. Existing atomic model validates every edit; no supplier numbers synthesized, no catalog/autosave changes or manufacturing admission. Invalid or duplicate definitions leave the prior document intact. No schematic drawing editor yet.
+- Added real Chromium regression for empty dimension rejection, duplicate rejection, unused removal, registration/re-registration, placement and existing route/JSON/ordinary storage parity. Local Git DNS failed; Node available, Bun and KiCad CLI unavailable. Full final-head CI required before merging. Next: graphical schematic editing using shared model, portable local logical bundle and independently verified manufacturing review.
