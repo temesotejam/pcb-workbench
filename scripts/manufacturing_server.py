@@ -2692,9 +2692,16 @@ def common_single_four_correction_preview(source, *, combined=False):
         if supplied is not None and (not isinstance(supplied, dict)
                 or supplied.get("inputDocumentSha256") != source_sha):
             raise ValueError("Stale or invalid correction template")
-        body = (common_single_four_zoned_silk_parts_review(snapshot) if silk
-                else common_single_four_zone_parts_review(snapshot) if zoned
-                else common_single_four_parts_review(snapshot))
+        if silk:
+            # The public artwork builder accepts the explicit zone request envelope,
+            # not the bare persistent design used by the legacy internal builders.
+            zone_request = json.dumps({"document": document, "localEvidence": False},
+                                      ensure_ascii=False, allow_nan=False).encode("utf8")
+            body = common_single_four_zoned_silk_parts_review(zone_request)
+        elif zoned:
+            body = common_single_four_zone_parts_review(snapshot)
+        else:
+            body = common_single_four_parts_review(snapshot)
         template = _calculate_fresh_parts(body, zoned=zoned, silk=silk, silk_correction=silk)
         if supplied is None:
             files = {"corrections-template.json": json.dumps(
