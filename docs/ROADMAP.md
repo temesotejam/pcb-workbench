@@ -1,3 +1,10 @@
+### Local identity independent fabrication review (2026-12-26 JST)
+
+- PR #544 final head b3186c14 passed build/Chromium 51845368665, manufacturing 51845368643 and hosted container 51845368638; squash merged 33f232eb.
+- Candidate: explicit offline `node scripts/common-drill-review.mjs INPUT.json --local-tht --gerbers --drc --zip DO_NOT_ORDER-new.zip` accepts the existing physical local-THT common envelope, re-admits exact reference geometry, requires a used local identity and no remaining ratlines, and reuses KiCad DRC, Excellon and Gerber copper/mask/paste/outline parity, serialized net assignment audit, byte/hash-bound allowlisted ZIP publication. A distinct local THT manifest records unverified source/part/assembly and orderReady=false. No BOM/CPL, no hosted admission, no zones/silk or four-layer support. Existing output files cannot be overwritten. No new dependencies.
+- This run: 22 isolated actual-source model assertions using 14 fetched modules (adapted ESM, UTF-8/clone shims, real catalog and synthetic THT/mixed coupons), and 12 actual-source CLI option/preflight assertions; 34 passed. New common-drill module parsed with adapted imports. Added two full KiCad review archive regressions in existing manufacturing CI; new CI not yet verified. Direct local git DNS failed; Node 22 present, Bun/KiCad CLI absent. No actual local Gerber/drill generation or physical DRC run. Require all final-head workflows before merging.
+- Next: verify full CI; then expose audited local THT review through a separate bounded hosted/browser endpoint, with explicit source/identity and no-order gates. Add independent parts/placement review without fictional supplier IDs and expand shapes/multilayer only after end-to-end tests. No existing user-design edits, stock claims or real orders.
+
 ### Portable independent local THT logical handoff (2026-12-26 JST)
 
 - PR #543 final head 0639e550 passed build/Chromium 51837768700, independent manufacturing 51837768707 and hosted container 51837768698; squash merged e05382f9.
