@@ -1,5 +1,7 @@
 import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {documentedPinFunctions} from "./pin-functions.js";
+import {designPartSpec} from "./project-model.js";
+import {auditLandPattern} from "./part-diagnostics.js";
 const $=id=>document.getElementById(id)
 const cell=(row,tag,value)=>{const el=document.createElement(tag);el.textContent=String(value??"未確認");row.append(el);return el}
 const official=id=>"https://jlcpcb.com/partdetail/"+id
@@ -16,6 +18,55 @@ export function catalogPinEvidence(part){
   if(e.reference.length>500)return null;
   return {pins,reference:e.reference,datasheetUrl:e.datasheetUrl,orderingUrl:e.orderingUrl,orderReady:false};
  }catch{return null}
+}
+// Compare published exact resolver pads against a separately supplied nominal drawing.
+export function catalogLandPattern(part,footprints,reference){
+ const fail=()=>{throw Error("Unsupported or unavailable catalog SMD geometry")};
+ const count=designPartSpec(part)?.pins.length;
+ if(part?.assembly!=="smd"||!count||part.footprint!=="jlcpcb:"+part.lcsc||
+    (part.pinCount!==undefined&&part.pinCount!==count)||footprints?.version!==1)fail();
+ const entry=Object.hasOwn(footprints.parts??{},part.lcsc)?footprints.parts[part.lcsc]:null;
+ if(!entry||entry.source!=="exact LCSC footprint resolver"||entry.geometryReviewed!==false||
+    !Array.isArray(entry.pads))fail();
+ const raw=entry.previewPads===undefined?entry.pads:
+   entry.pads.length===0?entry.previewPads:null;
+ if(!Array.isArray(raw)||raw.length!==count)fail();
+ if(typeof reference?.source!=="string"||reference.source.length>2048||
+    !/^https:\/\/[A-Za-z0-9.-]+(?::[0-9]+)?(?:[/?#][^\s\\]*)?$/.test(reference.source)||
+    typeof reference.drawing!=="string"||reference.drawing.length>500)throw Error("Invalid drawing source");
+ // This detached envelope is diagnostic-only. Never change published routable pads.
+ const preview={format:"pcbwb-draft-footprint-preview",version:1,scope:"reference-only",
+   lcsc:part.lcsc,manufacturerPart:part.manufacturerPart,package:part.package,pinCount:count,
+   source:entry.source,geometryReviewed:false,orderReady:false,pads:[],previewPads:raw};
+ return auditLandPattern(preview,reference);
+}
+function landPatternControl(parent,part){
+ const details=document.createElement("details"),summary=document.createElement("summary");
+ summary.textContent="ランド寸法比較（参考）";details.append(summary);
+ cell(details,"p","メーカー寸法図から別途作成した pcbwb-land-pattern-reference v1 のJSONを指定してください。中心・軸方向寸法のみ比較し、実装適合性は判定しません。");
+ const input=document.createElement("input");input.type="file";input.accept=".json,application/json";
+ input.setAttribute("aria-label",part.lcsc+" ランド寸法JSON");details.append(input);
+ const status=cell(details,"p","未比較");status.setAttribute("role","status");
+ const report=document.createElement("pre");details.append(report);
+ let epoch=0;
+ input.addEventListener("change",async()=>{
+   const id=++epoch,file=input.files?.[0];report.textContent="";status.textContent="未比較";
+   if(!file)return;
+   try{
+     if(file.size>65536)throw Error("JSON size exceeds 64 KiB");
+     status.textContent="比較中…";
+     const reference=JSON.parse(await file.text());
+     const response=await fetch("footprint-preview.json",{signal:AbortSignal.timeout(15000)});
+     if(!response.ok)throw Error("HTTP "+response.status);
+     const result=catalogLandPattern(part,await response.json(),reference);
+     if(id!==epoch)return;
+     status.textContent=(result.withinExampleTolerance?"参考許容差内":"寸法差あり")+"（未認証・発注不可）";
+     report.textContent="資料: "+result.source+" / "+result.drawing+"\n"+
+       "中心誤差最大 "+result.maxCenterErrorMm.toFixed(4)+" mm / 寸法差最大 "+result.maxDimensionErrorMm.toFixed(4)+" mm / 回転 "+result.rotationDegrees+"°\n"+
+       result.rows.map(p=>p.pin+": 中心 "+p.centerErrorMm.toFixed(4)+" / ΔW "+p.widthDeltaMm.toFixed(4)+" / ΔH "+p.heightDeltaMm.toFixed(4)+" mm").join("\n");
+   }catch(e){if(id===epoch)status.textContent="比較不可: "+e.message}
+ });
+ parent.append(details);
 }
 function sourceLink(parent,url,label){
  const a=document.createElement("a");a.href=url;a.textContent=label;a.target="_blank";a.rel="noopener noreferrer";parent.append(a);
@@ -59,6 +110,7 @@ function renderRows(target,parts,live=false,query="",observedAt=""){
     sourceLink(details,evidence.datasheetUrl,"データシート");details.append(document.createTextNode(" / "));
     sourceLink(details,evidence.orderingUrl,"型番根拠");action.append(details);
    }
+   if(p.assembly==="smd"&&designPartSpec(p))landPatternControl(action,p);
   }
   button.textContent="部品番号をコピー"
   button.onclick=async()=>{try{await navigator.clipboard.writeText(id);$("catalog-status").textContent=id+" をコピーしました。チャットで指定できます。"}catch{$("catalog-status").textContent="部品番号: "+id}}
