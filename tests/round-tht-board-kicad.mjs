@@ -12,6 +12,7 @@ import {buildRoundThtReviewBoard} from "../scripts/round-tht-review-board.mjs";
 import {parseKicadBoard} from "../scripts/imported-kicad-outlines.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {migrateRoundThtProject} from "../site/round-tht-migration.js";
+import {addExplicitReviewComponent} from "../site/round-tht-edit.js";
 import {tryMixedForestEdges} from "../scripts/mixed-route-plan.js";
 // Bounded alternate-edge search: actual production helper, no solver dependency.
 {
@@ -68,7 +69,16 @@ function migrationCoupon(code,rotation){
   assert.deepEqual(migrated.routes,f.project.routes);
   return migrated;
 }
-const coupons=[doc,mixed,migrationCoupon("C158012",90),migrationCoupon("C144395",90)];
+// Two new board coupons via the same explicit component-creation function as the browser.
+const customTht={...ref,manufacturerPart:"Synthetic three-pin custom",package:"3pin",
+  pads:[1,2,3].map((p,i)=>({pin:String(p),x:(i-1)*2.5,y:0,diameter:1.8,drill:1}))};
+const authoredTht=addExplicitReviewComponent(doc,JSON.stringify(customTht),"J3",0,7);
+const authoredMixed=addExplicitReviewComponent(mixed,JSON.stringify(passive),"R2",0,7);
+for(const [old,next] of [[doc,authoredTht],[mixed,authoredMixed]]){
+  assert.deepEqual(next.components.slice(0,-1),old.components);
+  assert.deepEqual(next.nets,old.nets);assert.deepEqual(next.routes,old.routes);
+}
+const coupons=[doc,mixed,migrationCoupon("C158012",90),migrationCoupon("C144395",90),authoredTht,authoredMixed];
 for(const [index,input] of coupons.entries()){
   const before=JSON.stringify(input),report=buildRoundThtReviewBoard(input);
   assert.equal(JSON.stringify(input),before);
@@ -76,7 +86,7 @@ for(const [index,input] of coupons.entries()){
   const preview=buildRoundThtReviewBoard(input,{includePreview:true});
   assert.equal(preview.board,report.board);
   assert.equal("preview" in report,false);
-  assert.equal(preview.preview.pads.length,[4,4,6,8][index]);
+  assert.equal(preview.preview.pads.length,[4,4,6,8,7,6][index]);
   assert.equal(preview.preview.segments.length,report.segments);
   assert.equal(preview.preview.pads.filter(p=>p.drill!==undefined).length,report.expectedDrills.length);
   for(const drill of report.expectedDrills){
@@ -84,8 +94,8 @@ for(const [index,input] of coupons.entries()){
     assert.ok(Math.abs(p.x-drill.x)<1e-6&&Math.abs(p.y-drill.y)<1e-6);
     assert.equal(p.drill,drill.drill);
   }
-  assert.equal(report.expectedDrills.length,[4,2,2,4][index]);
-  assert.equal(report.segments,[2,1,3,3][index]);
+  assert.equal(report.expectedDrills.length,[4,2,2,4,7,2][index]);
+  assert.equal(report.segments,[2,1,3,3,2,1][index]);
   assert.equal(report.board,buildRoundThtReviewBoard(input).board);
   const board=parseKicadBoard(report.board);
   const pads=child(board,"footprint").flatMap(f=>child(f,"pad"));
@@ -93,8 +103,8 @@ for(const [index,input] of coupons.entries()){
   assert.equal(plated.length,report.expectedDrills.length);
   assert.ok(plated.every(p=>child(p,"layers")[0].slice(1).join(",")==='"*.Cu","*.Mask"'));
   assert.ok(plated.every(p=>child(p,"drill").length===1));
-  assert.equal(pads.filter(p=>p[2]==="smd").length,[0,2,4,4][index]);
-  assert.equal(child(board,"segment").filter(s=>child(s,"layer")[0][1]==='"B.Cu"').length,index?0:1);
+  assert.equal(pads.filter(p=>p[2]==="smd").length,[0,2,4,4,0,4][index]);
+  assert.equal(child(board,"segment").filter(s=>child(s,"layer")[0][1]==='"B.Cu"').length,(index===0||index===4)?1:0);
   if(index===1)assert.deepEqual(report.expectedDrills.map(p=>[p.x,p.y,p.drill]),[[-4.73,0,1],[-7.27,0,.8]]);
   if(!process.argv.includes("--geometry-only")){
     const dir=mkdtempSync(join(tmpdir(),"pcbwb-tht-board-"));
@@ -116,7 +126,7 @@ for(const [index,input] of coupons.entries()){
       const audit=expected=>JSON.parse(execFileSync("python3",[auditScript,plot],
         {input:JSON.stringify(expected),encoding:"utf8",timeout:15000,stdio:["pipe","pipe","pipe"]}));
       const checked=audit(report.expectedDrills);
-      assert.equal(checked.platedComponentHoles,[4,2,2,4][index]);
+      assert.equal(checked.platedComponentHoles,[4,2,2,4,7,2][index]);
       assert.equal(checked.orderReady,false);
       assert.equal(checked.platingQualified,false);
       const drillPath=join(plot,checked.file),original=readFileSync(drillPath,"ascii");
