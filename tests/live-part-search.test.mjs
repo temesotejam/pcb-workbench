@@ -63,3 +63,22 @@ test("conflicting external identities fail closed before display limit", functio
  assert.equal(searchResults({components:[good,{...good,lcsc:99}]},"C5423",catalog).length,1);
  assert.equal(searchResults({components:[good,{...good,package:"DIP-8",lcsc:99}]},"C5423",catalog)[0].selectable,true);
 });
+
+test("catalog package-filtered discovery uses shared identity gate",async()=>{
+ const {catalogPinEvidence}=await import("../site/catalog.js");
+ const part={lcsc:"C5423",manufacturer:"TI",manufacturerPart:"LM358DR",package:"SOIC-8",pinCount:3,
+ pinoutEvidence:{lcsc:"C5423",manufacturer:"TI",manufacturerPart:"LM358DR",package:"SOIC-8",datasheetUrl:"https://example.org/test.pdf",orderingUrl:"https://example.org/mpn",reference:"Table 1",pins:{"1":"A","2":"B","3":"GND"}}};
+ const catalog={parts:[part]},good={lcsc:5423,mfr:"LM358DR",package:"SOIC-8",stock:3};
+ let url;
+ const hits=await requestParts(" LM ",catalog,{packageFilter:" SOIC-8 ",fetcher:async u=>{url=u;return {ok:true,json:async()=>({components:[good,{...good,mfr:"other"}]})}}});
+ assert.match(url,/q=LM&/);assert.match(url,/&package=SOIC-8$/);
+ assert.equal(hits[0].identityConflict,true);assert.equal(hits[0].selectable,false);assert.equal(hits[0].stock,null);
+ await assert.rejects(requestParts("x",catalog,{packageFilter:"x".repeat(161),fetcher:()=>assert.fail("network")}),/Package filter/);
+ const ev=catalogPinEvidence(part);
+ assert.equal(ev.orderReady,false);assert.equal(ev.pins["3"],"GND");assert.equal(ev.reference,"Table 1");
+ for(const patch of [{manufacturerPart:"other"},{pinCount:4},
+ {pinoutEvidence:{...part.pinoutEvidence,datasheetUrl:"javascript:alert(1)"}},
+ {pinoutEvidence:{...part.pinoutEvidence,datasheetUrl:"https://user:pass@example.org/a"}},
+ {pinoutEvidence:{...part.pinoutEvidence,pins:{"1":"A"}}},
+ {pinoutEvidence:{...part.pinoutEvidence,reference:"x".repeat(501)}}])assert.equal(catalogPinEvidence({...part,...patch}),null);
+});
