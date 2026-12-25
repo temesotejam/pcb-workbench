@@ -1,3 +1,21 @@
+import {createRoundThtCandidate} from "./round-tht-reference.js";
+import {createIndependentFootprintCandidate} from "./independent-footprint.js";
+// Explicit, independent part reference. No catalog or existing component is needed.
+// Full board validation remains mandatory before the candidate is accepted.
+export function addExplicitReviewComponent(doc, raw, ref, x, y) {
+  if(typeof ref!=="string"||!/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(ref)||doc.components.some(c=>c.ref===ref)||doc.components.length>=64)
+    throw Error("部品番号が不正・重複、または部品数上限です");
+  if(![x,y].every(v=>Number.isFinite(v)&&Math.abs(v)<=100&&Number(v.toFixed(6))===v))throw Error("配置座標が不正です");
+  if(typeof raw!=="string"||!raw.trim()||raw.length>65536)throw Error("参考形状JSONは64 Ki文字以内で指定してください");
+  const reference=JSON.parse(raw);
+  if(reference?.format==="pcbwb-round-tht-reference")createRoundThtCandidate(reference);
+  else if(reference?.format==="pcbwb-exact-footprint-reference")createIndependentFootprintCandidate(reference);
+  else throw Error("対応する独立参考形状JSONを指定してください");
+  const next=JSON.parse(JSON.stringify(doc));
+  next.components.push({ref,reference,pcb:{x,y,rotation:0}});
+  return next;
+}
+
 // Pure detached-review component edits. Call the existing board validator before accepting a candidate.
 export function duplicateReviewComponent(doc, templateRef, newRef, x, y) {
   if(typeof newRef!=="string"||!/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(newRef)||doc.components.some(c=>c.ref===newRef))throw Error("部品番号が不正または重複しています");

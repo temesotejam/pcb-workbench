@@ -27,6 +27,11 @@ body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;ba
 <label>Y (mm) <input id="component-y" type="number" step="0.25" value="0" disabled></label>
 <button id="component-add" disabled>選択部品を複製・追加</button>
 <label>登録済みTHT参考形状 <select id="registered-tht" disabled><option value="C158012">C158012 JST XH 2P</option><option value="C144395">C144395 JST XH 4P</option></select></label><button id="registered-tht-add" disabled>指定座標へ追加</button><p>登録済み形状はメーカー穴寸法と設計用の丸ランドに基づく参考形状です。部品外形・実装・製造承認は含みません。</p>
+<details id="explicit-part-panel"><summary>独自部品を参考形状JSONから作成・追加</summary>
+<p>メーカー資料・設計者の明示寸法から作成した pcbwb-round-tht-reference v1 または pcbwb-exact-footprint-reference v1 を入力してください。既存部品の複製や登録カタログは不要です。上の部品番号・座標へ未接続で追加します。形状情報だけで、部品の実在性・型番・実装適合・DRCは未確認です。発注不可。</p>
+<p>丸形THTは format, version, units, manufacturerPart, package, source, drawing, datum, pads（pin, x, y, diameter, drill）を指定。SMDは既存の独立参考形状形式（LCSC番号とパッド形状を含む）を使用します。寸法はmm、上面視、Y上向き。</p>
+<label for="explicit-part-json">独立参考形状JSON（最大64 Ki文字）</label><textarea id="explicit-part-json" rows="8" maxlength="65536" spellcheck="false" disabled></textarea>
+<button id="explicit-part-add" type="button" disabled>独自部品を検証して指定座標へ追加</button></details>
 <label><input id="component-cascade" type="checkbox" disabled>接続・関連配線も削除する</label>
 <button id="component-remove" disabled>選択部品を削除</button>
 <p id="component-status" role="status"></p>
