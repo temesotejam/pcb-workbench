@@ -6848,6 +6848,32 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert [n["pins"] for n in drawing["project"]["nets"]] == [n["pins"] for n in graphical["project"]["nets"]]
             assert drawing["project"]["components"] == graphical["project"]["components"]
             assert local_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == initial_storage
+            # Logical export/import is a new unrouted working copy, not a physical reload.
+            with local_page.expect_download() as output:
+                lt("logical").click()
+            bundle = json.loads(Path(output.value.path()).read_text())
+            assert bundle["format"] == "pcbwb-local-tht-logical-bundle"
+            assert bundle["orderReady"] is False
+            assert "@local-tht/" not in json.dumps(bundle)
+            def upload_logical(data):
+                lt("load").set_input_files({"name": "logical.json", "mimeType": "application/json",
+                                            "buffer": json.dumps(data).encode()})
+            upload_logical(dict(bundle, orderReady=True))
+            expect(lt("status")).to_contain_text("読込拒否")
+            with local_page.expect_download() as output:
+                lt("save").click()
+            assert json.loads(Path(output.value.path()).read_text()) == drawing
+            upload_logical(bundle)
+            expect(lt("status")).to_contain_text("仮配置・PCB配線なし")
+            with local_page.expect_download() as output:
+                lt("save").click()
+            logical_copy = json.loads(Path(output.value.path()).read_text())
+            assert logical_copy["project"]["routes"] == []
+            assert [n["pins"] for n in logical_copy["project"]["nets"]] == [n["pins"] for n in drawing["project"]["nets"]]
+            with local_page.expect_download() as output:
+                lt("logical").click()
+            assert json.loads(Path(output.value.path()).read_text()) == bundle
+            assert local_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == initial_storage
             local_context.close()
             assert not errors, errors
             browser.close()
