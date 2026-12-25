@@ -51,6 +51,42 @@ def run():
                 assert json.loads(page.locator("#input").input_value()) == registered
                 page.locator("#component-remove").click()
                 assert json.loads(page.locator("#input").input_value()) == registered_before
+            # New independent geometry, not a registered part or a duplicate.
+            page.locator("#explicit-part-panel summary").click()
+            custom = dict(registered_before["components"][0]["reference"])
+            custom["manufacturerPart"] = "Synthetic three-pin custom"
+            custom["pads"] = [{"pin": str(i+1), "x": i*2.5-2.5, "y": 0, "diameter": 1.8, "drill": 1.0} for i in range(3)]
+            page.locator("#explicit-part-json").fill(json.dumps(custom))
+            page.locator("#component-new-ref").fill("J9")
+            page.locator("#component-x").fill("0")
+            page.locator("#component-y").fill("7")
+            page.locator("#explicit-part-add").click()
+            created = json.loads(page.locator("#input").input_value())
+            assert created["components"][-1]["reference"] == custom
+            assert created["nets"] == registered_before["nets"] and created["routes"] == registered_before["routes"]
+            expect(page.locator("[data-drill]")).to_have_count(5)
+            with page.expect_download() as custom_board:
+                page.locator("#board").click()
+            assert Path(custom_board.value.path()).read_text(encoding="utf8").count("thru_hole circle") == 5
+            page.locator("#component-remove").click()
+            assert json.loads(page.locator("#input").input_value()) == registered_before
+            page.locator("#component-x").fill("14.75")
+            page.locator("#explicit-part-add").click()
+            expect(page.locator("#component-status")).to_contain_text("変更を拒否")
+            assert json.loads(page.locator("#input").input_value()) == registered_before
+            page.locator("#component-x").fill("0")
+            page.locator("#explicit-part-json").fill(json.dumps(dict(custom, orderReady=True)))
+            page.locator("#explicit-part-add").click()
+            expect(page.locator("#component-status")).to_contain_text("変更を拒否")
+            assert json.loads(page.locator("#input").input_value()) == registered_before
+            # SMD reference works through the same path, without changing the original.
+            smd_ref = registered_before["components"][1]["reference"]
+            page.locator("#explicit-part-json").fill(json.dumps(smd_ref))
+            page.locator("#explicit-part-add").click()
+            expect(page.locator("[data-pad]")).to_have_count(6)
+            page.locator("#component-remove").click()
+            assert json.loads(page.locator("#input").input_value()) == registered_before
+            page.locator("#explicit-part-panel summary").click()
             # Graphical logical-net edit: click a plated hole and an SMD pad, then connect.
             before_net = json.loads(page.locator("#input").input_value())
             page.locator("#net-pick-a").click()
@@ -192,6 +228,7 @@ def run():
             expect(page.locator("#placement-ref")).to_be_disabled()
             expect(page.locator("#placement-move")).to_be_disabled()
             expect(page.locator("#component-add")).to_be_disabled()
+            expect(page.locator("#explicit-part-add")).to_be_disabled()
             expect(page.locator("#component-remove")).to_be_disabled()
             expect(page.locator("#net-connect")).to_be_disabled()
             expect(page.locator("#net-pick-a")).to_be_disabled()
