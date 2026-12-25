@@ -1,3 +1,9 @@
+### Local identity fabrication CI region-count repair (2026-12-26 JST)
+
+- PR #545 initial head 8edca2b5: build/Chromium 51851640850 and hosted container 51851640834 passed; independent manufacturing 51851640902 failed at the first local THT archive after the Gerber geometry audit, because the two-layer invocation did not provide the serialized board to the region auditor. Missing `regions` was correctly rejected by the strict zero-region gate.
+- Repair 0336d83e passes the exact serialized board for local THT as well as the existing four-layer mode, so the existing independent Python auditor compares actual region contours to board evidence and returns explicit counts. Strict zero-region check is retained, including missing counts; no acceptance gate weakened. Regression 1d1e9c87 requires both copper layers and zero region counts on each of the two generic full archive fixtures.
+- Local Node 22.16.0: 15 isolated assertions passed on the reproduced argument expression and zero-region guard (all flag combinations, missing/nonzero/string/null counts rejected, legacy path unchanged); not a real CLI or KiCad run. Git DNS failed, Bun/KiCad CLI unavailable. Require all final-head CI and both archive fixtures before merge. Next: bounded separate hosted/browser local THT review delivery after independent CI passes. No order, approval, new dependency or existing user design change.
+
 ### Local identity independent fabrication review (2026-12-26 JST)
 
 - PR #544 final head b3186c14 passed build/Chromium 51845368665, manufacturing 51845368643 and hosted container 51845368638; squash merged 33f232eb.
