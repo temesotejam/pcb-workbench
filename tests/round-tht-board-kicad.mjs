@@ -12,7 +12,7 @@ import {buildRoundThtReviewBoard} from "../scripts/round-tht-review-board.mjs";
 import {parseKicadBoard} from "../scripts/imported-kicad-outlines.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {migrateRoundThtProject} from "../site/round-tht-migration.js";
-import {addExplicitReviewComponent} from "../site/round-tht-edit.js";
+import {createBlankReviewBoard,resizeReviewBoard,addExplicitReviewComponent,connectReviewPins,addReviewRoute} from "../site/round-tht-edit.js";
 import {tryMixedForestEdges} from "../scripts/mixed-route-plan.js";
 // Bounded alternate-edge search: actual production helper, no solver dependency.
 {
@@ -78,7 +78,30 @@ for(const [old,next] of [[doc,authoredTht],[mixed,authoredMixed]]){
   assert.deepEqual(next.components.slice(0,-1),old.components);
   assert.deepEqual(next.nets,old.nets);assert.deepEqual(next.routes,old.routes);
 }
-const coupons=[doc,mixed,migrationCoupon("C158012",90),migrationCoupon("C144395",90),authoredTht,authoredMixed];
+// Build two fully connected coupons from an empty board through the editing API.
+function authorFromBlank(target){
+  let next=createBlankReviewBoard(40,35);
+  const empty=buildRoundThtReviewBoard(next,{editingOnly:true,includePreview:true});
+  assert.equal(empty.board,null);assert.equal(empty.preview.pads.length,0);
+  assert.throws(()=>buildRoundThtReviewBoard(next));
+  const order=target===mixed?[...target.components].reverse():target.components;
+  for(const item of order){
+    next=addExplicitReviewComponent(next,JSON.stringify(item.reference),item.ref,item.pcb.x,item.pcb.y);
+    next.components.at(-1).pcb.rotation=item.pcb.rotation;
+    const draft=buildRoundThtReviewBoard(next,{editingOnly:true,includePreview:true});
+    if(!draft.expectedDrills.length)assert.equal(draft.board,null);
+  }
+  for(const n of target.nets)next=connectReviewPins(next,n.pins[0],n.pins[1],n.name);
+  for(const r of target.routes)next=addReviewRoute(next,r.from,r.to,r.layer,r.width);
+  const before=JSON.stringify(next);
+  assert.throws(()=>buildRoundThtReviewBoard(resizeReviewBoard(next,5,5),{editingOnly:true}));
+  assert.equal(JSON.stringify(next),before);
+  next=resizeReviewBoard(next,target.board.width,target.board.height);
+  next.components.sort((a,b)=>target.components.findIndex(c=>c.ref===a.ref)-target.components.findIndex(c=>c.ref===b.ref));
+  assert.deepEqual(next,target);
+  return next;
+}
+const coupons=[authorFromBlank(doc),authorFromBlank(mixed),migrationCoupon("C158012",90),migrationCoupon("C144395",90),authoredTht,authoredMixed];
 for(const [index,input] of coupons.entries()){
   const before=JSON.stringify(input),report=buildRoundThtReviewBoard(input);
   assert.equal(JSON.stringify(input),before);
