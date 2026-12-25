@@ -6749,7 +6749,32 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             def local_edit(items):
                 lt("command").fill(json.dumps({"type":"edit","edits":items}))
                 lt("apply").click()
-            local_edit(edits)
+            # Register measured/reference dimensions and place two components without JSON.
+            for field,value in [("id","header"),("name",ref["manufacturerPart"]),("package",ref["package"]),
+                                ("source",ref["source"]),("drawing",ref["drawing"]),("datum",ref["datum"])]:
+                lt("part-"+field).fill(value)
+            for pad in ref["pads"]:
+                for key in ["x","y","diameter","drill"]:
+                    lt("part-pads").get_by_label("Pin "+pad["pin"]+" "+key+" mm",exact=True).fill(str(pad[key]))
+            lt("part-pads").get_by_label("Pin 2 drill mm",exact=True).fill("")
+            lt("register").click()
+            expect(lt("status")).to_contain_text("以前の設計を保持")
+            expect(lt("part-picker").locator("option")).to_have_count(1)
+            lt("part-pads").get_by_label("Pin 2 drill mm",exact=True).fill("1")
+            lt("register").click()
+            expect(lt("part-picker")).to_have_value("header")
+            expect(lt("part-remove")).to_be_enabled()
+            lt("register").click()
+            expect(lt("status")).to_contain_text("以前の設計を保持")
+            lt("part-remove").click()
+            expect(lt("part-picker").locator("option")).to_have_count(1)
+            lt("register").click()
+            lt("part-x").fill("-8")
+            lt("part-place").click()
+            expect(lt("part-remove")).to_be_disabled()
+            lt("part-x").fill("8")
+            lt("part-place").click()
+            local_edit(edits[3:])
             expect(lt("status")).to_contain_text("変更反映済み")
             expect(lt("board")).to_be_enabled()
             with local_page.expect_download() as output:
