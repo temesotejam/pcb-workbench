@@ -35,3 +35,31 @@ test("review requests contain only unverified identity evidence and never qualif
  assert.throws(()=>partReviewRequest(unknown,"LM","bad"));
  assert.throws(()=>partReviewRequest(unknown," ",now));
 });
+
+
+test("conflicting external identities fail closed before display limit", function conflictsRegression(){
+ const catalog={parts:[{lcsc:"C5423",manufacturerPart:"LM358DR",package:"SOIC-8"}]};
+ const good={lcsc:5423,mfr:"LM358DR",package:"SOIC-8",stock:5};
+ const now="2026-12-25T05:33:00.000Z";
+ const variants=[{...good,mfr:"LM358D"},{...good,package:"DIP-8"},{...good,manufacturerPart:"different"},{...good,mfr:"LM358DR"+"x".repeat(500)},{...good,package:123}];
+ for(const bad of variants){
+  for(const rows of [[good,bad],[bad,good]]){
+   const h=searchResults({components:rows},"C5423",catalog)[0];
+   assert.equal(h.identityConflict,true);assert.equal(h.selectable,false);assert.equal(h.mfr,null);assert.equal(h.pkg,null);assert.equal(h.stock,null);
+   const req=partReviewRequest(h,"C5423",now);
+   assert.equal(req.reason,"ambiguous-external-identity");assert.equal(req.candidate.manufacturerPart,null);assert.equal(req.orderReady,false);
+  }
+ }
+ const filler=Array.from({length:40},(_,i)=>({lcsc:i+100,mfr:"other",package:"SOT"}));
+ const late=searchResults({components:[good,...filler,variants[0]]},"LM",catalog);
+ assert.equal(late.length,30);assert.equal(late[0].selectable,false);
+ const same=searchResults({components:[{lcsc:"C5423",mfr:"LM358DR"},{...good,package:"soic-8",stock:8},good]},"LM",catalog)[0];
+ assert.equal(same.selectable,true);assert.equal(same.stock,null);assert.equal(same.identityConflict,undefined);
+ const partial=searchResults({components:[{lcsc:5423,mfr:"LM358DR"},{lcsc:5423,package:"SOIC-8"}]},"LM",catalog)[0];
+ assert.equal(partial.selectable,false);
+ const unknown=searchResults({components:[{...good,lcsc:99},{...good,lcsc:99,mfr:"wrong"}]},"LM",catalog)[0];
+ assert.equal(unknown.registered,false);assert.equal(partReviewRequest(unknown,"LM",now).reason,"ambiguous-external-identity");
+ assert.equal(searchResults({components:[good,{...good,package:"soic-8"}]},"LM",catalog)[0].stock,5);
+ assert.equal(searchResults({components:[good,{...good,lcsc:99}]},"C5423",catalog).length,1);
+ assert.equal(searchResults({components:[good,{...good,package:"DIP-8",lcsc:99}]},"C5423",catalog)[0].selectable,true);
+});
