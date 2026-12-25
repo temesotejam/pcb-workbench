@@ -1443,3 +1443,49 @@ test("local THT and frozen registered SMD share a common net and physical route"
   assert.throws(()=>openLocalThtCommonReviewDocument(realCatalog,invalid));
   assert.throws(()=>openPersistentMixedReviewDocument(realCatalog,state.document));
 });
+
+import {runLocalCommand,parseLocalCommand} from "../site/local-tht-command.js";
+import {spawnSync as localSpawn} from "node:child_process";
+import {mkdtempSync as localTmp,writeFileSync as localWrite,rmSync as localRm} from "node:fs";
+import {tmpdir as localTmpdir} from "node:os";
+import {join as localJoin} from "node:path";
+import {fileURLToPath as localUrlPath} from "node:url";
+test("local command transactions are atomic and CLI output matches the shared model",()=>{
+  const base={version:1,parts:[]},newCommand={type:"new",name:"Command coupon",width:40,height:30};
+  const empty=runLocalCommand(base,null,newCommand);
+  const edits=[{type:"register-local-tht",id:"header",reference:tht},
+    {type:"add-local-component",id:"header",x:-8,y:0,rotation:0},
+    {type:"add-local-component",id:"header",x:8,y:0,rotation:0},
+    {type:"connect-pins",from:pin("J1","2"),to:pin("J2","2"),waypoints:[]},
+    {type:"add-route",from:pin("J1","2"),to:pin("J2","2"),layer:"top",width:.25,waypoints:[]}];
+  const command={type:"edit",edits},snapshot=JSON.stringify(empty.document);
+  const next=runLocalCommand(base,empty.document,command);
+  assert.equal(next.report.expectedDrills.length,6);
+  assert.equal(next.report.segments,1);assert.equal(next.report.orderReady,false);
+  assert.equal(JSON.stringify(next.document).includes("@local-tht/"),false);
+  assert.throws(()=>runLocalCommand(base,empty.document,{type:"edit",edits:[...edits,{type:"remove-component",ref:"J1"}]}));
+  assert.equal(JSON.stringify(empty.document),snapshot);
+  assert.throws(()=>runLocalCommand(base,null,command));
+  assert.throws(()=>runLocalCommand(base,empty.document,{type:"edit",edits:[]}));
+  assert.throws(()=>runLocalCommand(base,empty.document,{type:"edit",edits:Array(65).fill(edits[0])}));
+  assert.throws(()=>runLocalCommand(base,null,{...newCommand,orderReady:true}));
+  assert.throws(()=>parseLocalCommand("x".repeat(2000001)));
+  assert.throws(()=>parseLocalCommand("{"));
+  const reopened=runLocalCommand(base,null,{type:"open",document:parseLocalCommand(JSON.stringify(next.document))});
+  assert.equal(reopened.report.board,next.report.board);
+  const dir=localTmp(localJoin(localTmpdir(),"pcbwb-local-command-"));
+  try{
+    const write=(name,data)=>{const file=localJoin(dir,name);localWrite(file,JSON.stringify(data));return file};
+    const cat=write("catalog.json",base),current=write("current.json",empty.document),
+      cmd=write("command.json",command),bad=write("bad.json",{type:"edit",edits:[...edits,{type:"remove-component",ref:"J1"}]});
+    const cli=localUrlPath(new URL("../scripts/local-tht-command.mjs",import.meta.url));
+    const exec=(...args)=>localSpawn(process.execPath,[cli,cat,...args],{encoding:"utf8",timeout:15000});
+    const result=exec(cmd,current);assert.equal(result.status,0,result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout),next.document);
+    const board=exec(cmd,current,"--board");assert.equal(board.status,0,board.stderr);
+    assert.equal(board.stdout,next.report.board);
+    const rejected=exec(bad,current);assert.equal(rejected.status,1);assert.equal(rejected.stdout,"");
+    const created=exec(write("new.json",newCommand));assert.equal(created.status,0,created.stderr);
+    assert.deepEqual(JSON.parse(created.stdout),empty.document);
+  }finally{localRm(dir,{recursive:true,force:true})}
+});
