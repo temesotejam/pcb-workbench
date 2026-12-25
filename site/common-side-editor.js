@@ -342,7 +342,7 @@ export function mountCommonSideEditor(parent,{catalog,options,source,download,co
           if(referenceChoices.some(t=>t.lcsc===hit.id))
             action(cell,"形状調査用JSONひな形",()=>guard(()=>saveReferenceTemplate(hit.id)));
         }else{
-          cell.textContent=hit.registered?"型番・パッケージ要確認":"未登録";
+          cell.textContent=hit.identityConflict?"外部検索結果の型番・パッケージが矛盾":hit.registered?"型番・パッケージ要確認":"未登録";
           action(cell,"確認依頼JSON",()=>download("pcbwb-review-"+hit.id+".json",JSON.stringify(partReviewRequest(hit,q,observedAt),null,2)));
         }
       }
