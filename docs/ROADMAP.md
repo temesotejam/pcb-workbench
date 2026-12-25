@@ -1,3 +1,9 @@
+### Portable independent local THT logical handoff (2026-12-26 JST)
+
+- PR #543 final head 0639e550 passed build/Chromium 51837768700, independent manufacturing 51837768707 and hosted container 51837768698; squash merged e05382f9.
+- Candidate: portable `pcbwb-local-tht-logical-bundle` v1 with explicit localPartId or real catalog identity, used reference definitions/evidence only, pin/net claims and orderReady=false. Reuse existing logical model export/import and re-admit through the full local common reference geometry gate. No serialized private compatibility key, placement, schematic wire drawings or copper; fresh provisional grid placement may reject large/colliding parts. Import into a separate working copy, confirmed before replacement. Browser logical download and file import, CLI `--logical` output and `{"type":"import-logical","bundle":...}` command. Existing physical JSON and approval gates unchanged.
+- 32 isolated V8 assertions passed with 15 fetched actual modules, real catalog and synthetic local-only/mixed reference coupons, using import/export adaptation, JSON clone and UTF-8 length shim. Added Node/CLI and Chromium regressions, not executed locally. Local Git DNS failed; Node 22 available, Bun/KiCad CLI unavailable. Require all three final-head CI before merge. Next: independent local identity manufacturing review package with exact pad/segment/drill parity and explicit no-order gate; extend reference admission beyond circular PTH later. No dependency, actual user-design, stock, order or approval changes.
+
 ### Shared local THT browser / AI command editing (2026-12-26 JST)
 
 - PR #539 final head 7cb65c0e passed build/Chromium 51809383744, hosted 51809383735, manufacturing 51809383808; squash merged ef7658cd.
