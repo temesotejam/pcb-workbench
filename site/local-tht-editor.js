@@ -1,5 +1,7 @@
 // Opt-in working copy mounted in the normal editor. Never writes autosave.
 import {parseLocalCommand,runLocalCommand,LOCAL_COMMAND_LIMIT,localGraphicEdit} from "./local-tht-command.js";
+import {attachGraphicEditor} from "./editor-graphics.js";
+import {localThtSchematicView} from "./round-tht-migration.js";
 export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
   const panel=document.createElement("details");
   panel.id="local-tht-common-panel";
@@ -36,6 +38,9 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
   <label>回転<select id="local-tht-part-rotation"><option>0</option><option>90</option><option>180</option><option>270</option></select></label>
   <button type="button" id="local-tht-part-place">登録部品を配置</button>
   <button type="button" id="local-tht-part-remove">未使用の登録部品を削除</button>
+  <h3>回路図上で編集（論理シンボル・参考）</h3>
+  <p>端子を2つ選択して結線、Shift+空白クリックで経由点を追加。部品のドラッグ・矢印キーで移動、Rで回転。線のDeleteは図形のみ削除（ネットは保持）、端子のShift+Deleteは電気的切断（接続済みPCB配線があれば拒否）。ラベル・分岐・電気的な線分分割はこのモードでは未対応です。</p>
+  <svg id="local-tht-schematic" role="group" aria-label="回路図端子と配線" style="display:block;width:100%;max-width:720px;height:320px;background:#19232e;color:#e5e7eb;touch-action:none"></svg>
   <h3>PCB上で編集（上面視・参考）</h3>
   <label>操作<select id="local-tht-mode"><option value="connect">端子間の論理接続</option><option value="route">手動配線</option><option value="move">部品移動</option></select></label>
   <label>配線幅 mm<input id="local-tht-route-width" type="number" value="0.25" min="0.01" step="0.05"></label>
@@ -57,6 +62,12 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
   };
   const clearDraft=()=>{selected=null;points=[]};
   const runEdit=edit=>replace(runLocalCommand(catalog(),state.document,{type:"edit",edits:[edit]}));
+  // Same existing schematic UI and atomic edit path as the other editor.
+  const renderSchematic=attachGraphicEditor($("schematic"),"schematic",change=>attempt(()=>{
+    if(!["place","connect-pins","disconnect-schematic-pin","update-schematic-wire","remove-schematic-wire"].includes(change.type))
+      throw Error("この回路図操作は独自THTモードでは未対応です");
+    runEdit(change.type==="connect-pins"?{...change,waypoints:change.waypoints??[]}:change);
+  }),status);
   const renderPreview=()=>{
     svg.replaceChildren();
     if(!state)return;
@@ -167,6 +178,8 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
     $("board").disabled=!state?.report.board;
     renderPreview();renderParts();
     if(!state)return;
+    const schematic=localThtSchematicView(catalog(),state.document);
+    renderSchematic(schematic.project,schematic.catalog);
     const {project,localParts}=state.document;
     $("inspect").textContent=JSON.stringify({name:project.name,board:project.board,
       localParts:localParts.map(p=>({id:p.id,manufacturerPart:p.reference.manufacturerPart,pins:p.reference.pads.map(x=>x.pin)})),
