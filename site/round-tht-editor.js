@@ -1,7 +1,7 @@
 import {migrateRoundThtProject} from "./round-tht-migration.js";
 import {addRegisteredRoundTht} from "./registered-round-tht.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
-import {duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "./round-tht-edit.js";
+import {addExplicitReviewComponent,duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "./round-tht-edit.js";
 import {snapRoutePoint} from "./route-geometry.js";
 
 const $=id=>document.getElementById(id);
@@ -123,7 +123,7 @@ function syncPlacement(preferred=""){
   }
   if(accepted?.doc.components.some(c=>c.ref===preferred))select.value=preferred;
   select.disabled=$("placement-move").disabled=$("placement-rotate").disabled=!accepted;
-  for(const id of ["component-new-ref","component-x","component-y","component-add","component-remove","component-cascade","registered-tht","registered-tht-add"])$(id).disabled=!accepted;
+  for(const id of ["component-new-ref","component-x","component-y","component-add","component-remove","component-cascade","registered-tht","registered-tht-add","explicit-part-json","explicit-part-add"])$(id).disabled=!accepted;
   $("component-cascade").checked=false;
   armPlacement(false);syncNetControls();
 }
@@ -262,6 +262,11 @@ $("registered-tht-add").onclick=()=>{
   const ref=$("component-new-ref").value.trim();
   const number=id=>$(id).value.trim()===""?NaN:Number($(id).value);
   editComponents(doc=>addRegisteredRoundTht(doc,$("registered-tht").value,ref,number("component-x"),number("component-y")),ref,ref+" を登録済みTHT参考形状として追加しました");
+};
+$("explicit-part-add").onclick=()=>{
+  const ref=$("component-new-ref").value.trim();
+  const number=id=>$(id).value.trim()===""?NaN:Number($(id).value);
+  editComponents(doc=>addExplicitReviewComponent(doc,$("explicit-part-json").value,ref,number("component-x"),number("component-y")),ref,ref+" を独立参考形状として追加しました");
 };
 $("component-remove").onclick=()=>{
   const ref=$("placement-ref").value;
