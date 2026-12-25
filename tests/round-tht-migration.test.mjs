@@ -1419,3 +1419,27 @@ test("explicit local THT identity persists across common schematic and physical 
   assert.equal(state.report.expectedDrills.length,3);
   assert.equal(JSON.stringify(base),before);
 });
+
+test("local THT and frozen registered SMD share a common net and physical route",()=>{
+  const part=realCatalog.parts.find(p=>p.lcsc==="C17414");
+  const reference={...clone(smd),lcsc:part.lcsc,manufacturerPart:part.manufacturerPart,package:part.package};
+  let state=createLocalThtCommonReviewDocument(realCatalog,"Mixed local review",40,30);
+  const evidence=enableUnusedIndependentRegisteredDraftBatch(realCatalog,{...state.document.project,schemaVersion:1},[],[reference]);
+  state=openLocalThtCommonReviewDocument(realCatalog,{...state.document,evidence});
+  const edit=e=>{state=editLocalThtCommonReviewDocument(realCatalog,state.document,e)};
+  edit({type:"register-local-tht",id:"header",reference:tht});
+  edit({type:"add-component",lcsc:part.lcsc,x:8,y:0,rotation:0});
+  assert.equal(state.report.board,null);
+  edit({type:"add-local-component",id:"header",x:-8,y:0,rotation:0});
+  edit({type:"connect-pins",from:pin("J1","2"),to:pin("R1","1"),waypoints:[]});
+  edit({type:"add-route",from:pin("J1","2"),to:pin("R1","1"),layer:"top",width:.3,waypoints:[]});
+  assert.equal(state.report.segments,1);
+  assert.equal(state.report.expectedDrills.length,3);
+  assert.equal(state.report.preview.pads.length,5);
+  assert.deepEqual(state.document.evidence,evidence);
+  assert.equal(state.document.project.components[0].lcsc,part.lcsc);
+  assert.equal(state.document.project.components[1].localPartId,"header");
+  const invalid=clone(state.document);invalid.evidence=[];
+  assert.throws(()=>openLocalThtCommonReviewDocument(realCatalog,invalid));
+  assert.throws(()=>openPersistentMixedReviewDocument(realCatalog,state.document));
+});
