@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "../site/round-tht-edit.js";
+import {addExplicitReviewComponent,duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "../site/round-tht-edit.js";
 const fixture={
   "components": [
     {
@@ -174,4 +174,21 @@ test("waypoint edits are ordered, bounded and immutable",()=>{
  const full=JSON.parse(before);full.routes[0].waypoints=Array.from({length:128},(_,i)=>({x:i,y:0}));
  assert.throws(()=>appendReviewWaypoint(full,"T1",{x:0,y:0}));
  assert.equal(JSON.stringify(d),before);
+});
+
+test("explicit independent component creation keeps existing connectivity and rejects invalid references",()=>{
+ const before=JSON.stringify(fixture);
+ const tht={format:"pcbwb-round-tht-reference",version:1,units:"mm",manufacturerPart:"Synthetic 3 pin",package:"test",source:"https://example.invalid/drawing",drawing:"Synthetic fixture",datum:"Top view +Y up",pads:[1,2,3].map((p,i)=>({pin:String(p),x:i*2.5,y:0,diameter:1.8,drill:1}))};
+ const smd={format:"pcbwb-exact-footprint-reference",version:1,units:"mm",lcsc:"C1",manufacturerPart:"Synthetic SMD",package:"test",source:"https://example.invalid/drawing",drawing:"Synthetic fixture",datum:"Top view +Y up",pads:[1,2].map((p,i)=>({pin:String(p),x:i*2,y:0,width:1,height:1,rotation:0,shape:"rect"}))};
+ for(const reference of [tht,smd]){
+  const raw=JSON.stringify(reference),next=addExplicitReviewComponent(fixture,raw,"X1",1,2);
+  assert.equal(next.components.length,4);
+  assert.deepEqual(next.components.at(-1),{ref:"X1",reference,pcb:{x:1,y:2,rotation:0}});
+  assert.deepEqual(next.nets,fixture.nets);assert.deepEqual(next.routes,fixture.routes);
+  assert.deepEqual(removeReviewComponent(next,"X1"),fixture);
+  next.components.at(-1).reference.pads[0].x=99;assert.equal(JSON.stringify(fixture),before);
+  for(const args of [[raw,"J1",0,0],[raw,"bad ref",0,0],[raw,"X1",NaN,0],[raw,"X1",0,101],[raw,"X1",.0000001,0],["","X1",0,0],["{","X1",0,0],[" ".repeat(65537),"X1",0,0],[JSON.stringify({...reference,orderReady:true}),"X1",0,0],[JSON.stringify({...reference,pads:reference.pads.slice(0,1)}),"X1",0,0],[JSON.stringify({...reference,source:"http://example.invalid"}),"X1",0,0]])assert.throws(()=>addExplicitReviewComponent(fixture,...args));
+ }
+ assert.throws(()=>addExplicitReviewComponent({...fixture,components:Array.from({length:64},(_,i)=>({ref:"J"+i}))},JSON.stringify(tht),"X1",0,0));
+ assert.equal(JSON.stringify(fixture),before);
 });
