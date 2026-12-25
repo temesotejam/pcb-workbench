@@ -100,6 +100,36 @@ def run():
             lm.get_by_role("button", name="寸法JSONを保存").click()
             expect(lm).to_contain_text("作成不可")
             catalog_page.unroute("**/footprint-preview.json")
+            # Two registered THT identities, explicit synthetic observations, no supplier claims.
+            catalog_page.locator("#catalog-query").fill("B2B-XH-A")
+            tht = catalog_page.locator("#catalog-local tr").filter(has_text="C158012")
+            expect(tht).to_have_count(1)
+            tht.get_by_text("丸形THT寸法比較（参考）", exact=True).click()
+            tht_ref = {"format": "pcbwb-round-tht-reference", "version": 1, "units": "mm",
+                       "manufacturerPart": "B2B-XH-A(LF)(SN)", "package": "Plugin,P=2.5mm",
+                       "source": "https://example.org/test", "drawing": "Synthetic", "datum": "Mounting-side",
+                       "pads": [{"pin": "1", "x": 1.25, "y": 0, "diameter": 1.8, "drill": 1},
+                                {"pin": "2", "x": -1.25, "y": 0, "diameter": 1.8, "drill": 1}]}
+            def upload_tht(row, id, data):
+                row.get_by_label(id + " THT寸法JSON").set_input_files({
+                    "name": "reference.json", "mimeType": "application/json", "buffer": json.dumps(data).encode()})
+            upload_tht(tht, "C158012", tht_ref)
+            expect(tht.get_by_role("status")).to_contain_text("参考許容差内")
+            expect(tht.locator("pre")).to_contain_text("ピン間隔差最大 0.0000 mm")
+            upload_tht(tht, "C158012", dict(tht_ref, pads=[dict(p, drill=1.1) for p in tht_ref["pads"]]))
+            expect(tht.get_by_role("status")).to_contain_text("寸法差あり")
+            upload_tht(tht, "C158012", dict(tht_ref, manufacturerPart="wrong"))
+            expect(tht.get_by_role("status")).to_contain_text("比較不可")
+            expect(tht.locator("pre")).to_have_text("")
+            catalog_page.locator("#catalog-query").fill("B4B-XH-A")
+            tht4 = catalog_page.locator("#catalog-local tr").filter(has_text="C144395")
+            expect(tht4).to_have_count(1)
+            tht4.get_by_text("丸形THT寸法比較（参考）", exact=True).click()
+            tht4_ref = dict(tht_ref, manufacturerPart="B4B-XH-A(LF)(SN)",
+                            pads=[{"pin": str(i+1), "x": 3.75-i*2.5, "y": 0, "diameter": 1.8, "drill": .9} for i in range(4)])
+            upload_tht(tht4, "C144395", tht4_ref)
+            expect(tht4.get_by_role("status")).to_contain_text("参考許容差内")
+            expect(tht4.locator("pre")).to_contain_text("4: 中心")
             requests = []
             def catalog_search(route):
                 requests.append(route.request.url)
