@@ -575,6 +575,11 @@ export function hostedCommonSingleFourZonedSilkPlotSummary(bytes,source){
   return hostedZonePlotSummary(bytes,source,{fourLayer:true,singleMount:true,includeSilk:true});
 }
 
+// Explicit single-mount artwork and reference placement tables; no CPL qualification.
+export function hostedCommonSingleFourZonedSilkPartsSummary(bytes,source){
+  return hostedZonePlotSummary(bytes,source,{fourLayer:true,singleMount:true,includeSilk:true,includeParts:true});
+}
+
 // Distinct scope: mixed mounting faces, both paste plots, registered evidence only.
 export function hostedCommonMixedFourZonePlotSummary(bytes,source){
   return hostedZonePlotSummary(bytes,source,{fourLayer:true,mixedSides:true});
