@@ -1,3 +1,10 @@
+### Catalog round THT nominal diagnostic (2026-12-25 JST)
+
+- PR #534 final head 523cf173 passed build/Chromium 51757162364, manufacturing 51757162375 and hosted container 51757162408; squash merged 8153d8e0.
+- Candidate: compare explicit round-PTH reference JSON against existing registered REVIEW models for two JST XH identities. Reuse createRoundThtCandidate validation; align by translation and proper quarter turns, compare centers, all pairwise pin spacings, nominal finished hole and circular copper diameter, and report nominal annular rings. Registered copper diameter is a design choice, not manufacturer data. Not an LCSC observation, source authentication, orientation or manufacturing approval. No model mutation/dependencies.
+- 50 isolated V8 assertions passed on actual source (module imports/exports adapted, assertion shim, synthetic reference inputs); Node regressions and Chromium interactions for both registered identities added. Direct git DNS fails; Node 22 available; Bun/KiCad CLI absent. Full final-head CI pending.
+- Next: connect a separately sourced, explicit plated-hole geometry observation (reject slots, ambiguous plating or offsets unless supported), then mixed generic board coverage. No orders/payment.
+
 ### Catalog independent reference authoring (2026-12-25 JST)
 
 - PR #533 final head 3a0466e2 passed build/Chromium 51749655821, manufacturing 51749655806 and hosted container 51749655799; squash merged beb5c4fc.
