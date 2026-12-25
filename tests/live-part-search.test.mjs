@@ -133,3 +133,43 @@ test("catalog independently authored reference round trips without source or geo
  assert.equal(make(passive,ref.source,ref.drawing,rows.slice(0,2)).pads.length,2);
  assert.equal(JSON.stringify([part,rows]),before);
 });
+
+
+test("catalog round THT nominal comparison remains detached from supplier geometry and approval",async()=>{
+ const {catalogRoundThtComparison}=await import("../site/catalog.js");
+ const {registeredRoundThtReference}=await import("../site/registered-round-tht.js");
+
+ const part=(id,n,mpn)=>({lcsc:id,manufacturer:"JST",manufacturerPart:mpn,package:"Plugin,P=2.5mm",assembly:"tht",kind:"connector",designOnly:true,footprint:"jlcpcb:"+id,pinCount:n});
+ const p2=part("C158012",2,"B2B-XH-A(LF)(SN)"),p4=part("C144395",4,"B4B-XH-A(LF)(SN)");
+ for(const p of [p2,p4]){
+   const ref=registeredRoundThtReference(p.lcsc);
+   const supplied={...ref,source:"https://example.org/fixture",drawing:"Synthetic test dimensions",datum:"Same mounting side",pads:ref.pads.map(q=>({...q,x:3-q.y,y:5+q.x}))};
+   const before=JSON.stringify([p,supplied]);
+   const report=catalogRoundThtComparison(p,supplied);
+   assert.equal(report.withinExampleTolerance,true);
+   assert.equal(report.rotationDegrees,90);
+   assert.equal(report.maxPitchErrorMm,0);
+   assert.equal(report.maxDrillErrorMm,0);
+   assert.equal(report.maxDiameterErrorMm,0);
+   assert.equal(report.pitch.length,p.pinCount*(p.pinCount-1)/2);
+   for(const k of ["supplierGeometryObserved","independentSourceVerified","sourceAuthenticated","geometryReviewed","platingQualified","orderReady"])assert.equal(report[k],false);
+   const change=(patch)=>({...supplied,pads:supplied.pads.map((q,i)=>i===0?{...q,...patch}:q)});
+   const drill=catalogRoundThtComparison(p,change({drill:ref.pads[0].drill+.1}));
+   assert.equal(drill.withinExampleTolerance,false);
+   assert.ok(Math.abs(drill.maxDrillErrorMm-.1)<1e-9);
+   const copper=catalogRoundThtComparison(p,change({diameter:1.6}));
+   assert.equal(copper.withinExampleTolerance,false);
+   assert.ok(Math.abs(copper.maxDiameterErrorMm-.2)<1e-9);
+   const pitch=catalogRoundThtComparison(p,change({y:supplied.pads[0].y+.2}));
+   assert.equal(pitch.withinExampleTolerance,false);
+   assert.ok(Math.abs(pitch.maxPitchErrorMm-.2)<1e-9);
+   assert.throws(()=>catalogRoundThtComparison(p,change({drill:1.75})));
+   assert.throws(()=>catalogRoundThtComparison(p,change({shape:"oval"})));
+   assert.throws(()=>catalogRoundThtComparison(p,{...supplied,manufacturerPart:"wrong"}));
+   assert.throws(()=>catalogRoundThtComparison(p,{...supplied,source:"https://user:pass@example.org/"}));
+   assert.throws(()=>catalogRoundThtComparison({...p,lcsc:"C99",footprint:"jlcpcb:C99"},supplied));
+   assert.throws(()=>catalogRoundThtComparison({...p,assembly:"smd"},supplied));
+   assert.equal(JSON.stringify([p,supplied]),before);
+ }
+
+});
