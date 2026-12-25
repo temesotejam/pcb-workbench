@@ -1489,3 +1489,57 @@ test("local command transactions are atomic and CLI output matches the shared mo
     assert.deepEqual(JSON.parse(created.stdout),empty.document);
   }finally{localRm(dir,{recursive:true,force:true})}
 });
+
+
+import {exportLocalThtLogicalBundle,importLocalThtLogicalBundle} from "../site/round-tht-migration.js";
+test("portable local THT logical bundles preserve membership without copper or private identities",()=>{
+  for(const mixed of [false,true]){
+    const base=mixed?realCatalog:{version:1,parts:[]};
+    let state=createLocalThtCommonReviewDocument(base,"Portable logical",40,30);
+    const part=mixed?base.parts.find(p=>p.lcsc==="C17414"):null;
+    if(mixed){
+      const reference={...clone(smd),lcsc:part.lcsc,manufacturerPart:part.manufacturerPart,package:part.package};
+      const evidence=enableUnusedIndependentRegisteredDraftBatch(base,{...state.document.project,schemaVersion:1},[],[reference]);
+      state=openLocalThtCommonReviewDocument(base,{...state.document,evidence});
+    }
+    const edit=e=>{state=editLocalThtCommonReviewDocument(base,state.document,e)};
+    edit({type:"register-local-tht",id:"header",reference:tht});
+    edit({type:"register-local-tht",id:"unused",reference:tht});
+    edit({type:"add-local-component",id:"header",x:-8,y:0,rotation:0});
+    edit(mixed?{type:"add-component",lcsc:part.lcsc,x:8,y:0,rotation:0}:
+      {type:"add-local-component",id:"header",x:8,y:0,rotation:0});
+    const a=pin("J1","2"),b=pin(mixed?"R1":"J2",mixed?"1":"2");
+    edit({type:"connect-pins",from:a,to:b,waypoints:[]});
+    edit({type:"add-route",from:a,to:b,layer:"top",width:.25,waypoints:[]});
+    const before=JSON.stringify(state.document),bundle=exportLocalThtLogicalBundle(base,state.document);
+    assert.equal(bundle.localParts.length,1);
+    assert.equal(bundle.evidence.length,Number(mixed));
+    assert.equal(JSON.stringify(bundle).includes("@local-tht/"),false);
+    const imported=runLocalCommand(base,null,{type:"import-logical",bundle:clone(bundle)});
+    assert.equal(imported.document.project.routes.length,0);
+    assert.equal(imported.report.orderReady,false);
+    assert.equal(imported.document.project.components.length,2);
+    assert.equal(imported.document.project.nets.length,1);
+    assert.deepEqual(exportLocalThtLogicalBundle(base,imported.document),bundle);
+    for(const mutate of [v=>v.orderReady=true,v=>v.netlist.orderReady=true,v=>v.localParts=[],
+      v=>v.localParts.push({id:"unused",reference:tht}),v=>v.netlist.components.find(c=>c.localPartId).lcsc="C1",
+      v=>v.netlist.components.find(c=>c.localPartId).pins[0].net="BAD",
+      v=>v.netlist.components.find(c=>c.localPartId).localPartId="missing"]){
+      const bad=clone(bundle);mutate(bad);
+      assert.throws(()=>importLocalThtLogicalBundle(base,bad));
+    }
+    assert.equal(JSON.stringify(state.document),before);
+    const dir=localTmp(localJoin(localTmpdir(),"pcbwb-local-logical-"));
+    try{
+      const write=(name,data)=>{const file=localJoin(dir,name);localWrite(file,JSON.stringify(data));return file};
+      const cat=write("catalog.json",base),cmd=write("open.json",{type:"open",document:state.document});
+      const cli=localUrlPath(new URL("../scripts/local-tht-command.mjs",import.meta.url));
+      const exec=(...args)=>localSpawn(process.execPath,[cli,cat,...args],{encoding:"utf8",timeout:15000});
+      const exported=exec(cmd,"--logical");assert.equal(exported.status,0,exported.stderr);
+      assert.deepEqual(JSON.parse(exported.stdout),bundle);
+      const restored=exec(write("import.json",{type:"import-logical",bundle}));
+      assert.equal(restored.status,0,restored.stderr);
+      assert.deepEqual(JSON.parse(restored.stdout),imported.document);
+    }finally{localRm(dir,{recursive:true,force:true})}
+  }
+});

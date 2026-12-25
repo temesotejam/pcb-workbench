@@ -1,7 +1,7 @@
 // Opt-in working copy mounted in the normal editor. Never writes autosave.
 import {parseLocalCommand,runLocalCommand,LOCAL_COMMAND_LIMIT,localGraphicEdit} from "./local-tht-command.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
-import {localThtSchematicView} from "./round-tht-migration.js";
+import {localThtSchematicView,exportLocalThtLogicalBundle} from "./round-tht-migration.js";
 export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
   const panel=document.createElement("details");
   panel.id="local-tht-common-panel";
@@ -11,7 +11,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
   <label>幅 mm<input id="local-tht-width" type="number" value="40" step="any"></label>
   <label>高さ mm<input id="local-tht-height" type="number" value="30" step="any"></label>
   <button type="button" id="local-tht-new">空の設計を作成</button>
-  <label>設計JSON読込<input id="local-tht-load" type="file" accept=".json,application/json"></label>
+  <label>設計・論理JSON読込（論理は仮配置・配線なし）<input id="local-tht-load" type="file" accept=".json,application/json"></label>
   <p id="local-tht-status" role="status">未読込</p>
   <fieldset id="local-tht-controls" disabled>
   <label>編集コマンドJSON（1～64件、一括反映）<textarea id="local-tht-command" rows="8" spellcheck="false"></textarea></label>
@@ -19,6 +19,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
   <p>登録: register-local-tht（id, reference）、削除: remove-local-tht / remove-component、配置: place、接続: connect-pins、配線: add-route、削除: remove-route。詳細な入力形式はJSONモデルとCLIで共通です。</p>
   <button type="button" id="local-tht-apply">一括編集を反映</button>
   <button type="button" id="local-tht-save">設計JSON保存</button>
+  <button type="button" id="local-tht-logical">論理ネットリスト保存（配置・配線なし）</button>
   <button type="button" id="local-tht-board">KiCad参考基板保存</button>
   <h3>独自THT部品を登録・配置（参考形状）</h3>
   <p>メーカー図面等を参照して入力してください。寸法・実在性の認証や製造承認は行いません。</p>
@@ -201,9 +202,11 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
       if(file.size>LOCAL_COMMAND_LIMIT)throw Error("2 MB上限");
       const data=parseLocalCommand(await file.text());
       if(token!==epoch)return;
-      const next=runLocalCommand(catalog(),null,{type:"open",document:data});
+      const logical=data?.format==="pcbwb-local-tht-logical-bundle";
+      const next=runLocalCommand(catalog(),null,logical?{type:"import-logical",bundle:data}:{type:"open",document:data});
       if(state&&!confirmReplace())return;
       replace(next);
+      if(logical)status("論理読込済み（仮配置・PCB配線なし・発注不可）");
     }catch(e){if(token===epoch)status("読込拒否（以前の設計を保持）: "+e.message)}
   };
   $("apply").onclick=()=>attempt(()=>{
@@ -214,6 +217,10 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
   $("save").onclick=()=>attempt(()=>{
     if(!state)return;
     download("DO_NOT_ORDER-local-tht.json",JSON.stringify(state.document));
+  });
+  $("logical").onclick=()=>attempt(()=>{
+    if(!state)return;
+    download("DO_NOT_ORDER-local-tht-logical.json",JSON.stringify(exportLocalThtLogicalBundle(catalog(),state.document)));
   });
   $("board").onclick=()=>attempt(()=>{
     if(!state?.report.board)throw Error("参考基板なし");

@@ -1,6 +1,6 @@
 // Shared, explicit command boundary for the local-THT common review.
 // No file writes, supplier authentication, or manufacturing admission.
-import {createLocalThtCommonReviewDocument,openLocalThtCommonReviewDocument,editLocalThtCommonReviewDocument} from "./round-tht-migration.js";
+import {createLocalThtCommonReviewDocument,openLocalThtCommonReviewDocument,editLocalThtCommonReviewDocument,importLocalThtLogicalBundle} from "./round-tht-migration.js";
 const exact=(o,k)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join(",")===k;
 export const LOCAL_COMMAND_LIMIT=2000000;
 export function parseLocalCommand(text){
@@ -16,6 +16,9 @@ export function runLocalCommand(catalog,current,command){
     case "open":
       if(!exact(command,"document,type"))throw Error("Explicit document required");
       return openLocalThtCommonReviewDocument(catalog,command.document);
+    case "import-logical":
+      if(!exact(command,"bundle,type"))throw Error("Explicit logical bundle required");
+      return importLocalThtLogicalBundle(catalog,command.bundle);
     case "edit":{
       if(!current||!exact(command,"edits,type")||!Array.isArray(command.edits)||
          !command.edits.length||command.edits.length>64)throw Error("Open a document and supply 1–64 edits");
