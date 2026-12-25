@@ -822,6 +822,87 @@ for variant,options in ((report,dict(single_four=True,zoned=True)),
 if sys.argv[3]=="tht":
     # Exercise regeneration from the actual design, not a caller's ZIP.
     assert review(source,zoned=True,silk=True)=={**correction,"placements":template["placements"]}
+# Hosted artwork correction and combined delivery reuse the real audited archive.
+from unittest.mock import patch
+from scripts.manufacturing_server import (common_single_four_correction_preview, common_single_four_combined_review,
+    common_single_four_combined_files, Rejected)
+import io
+def request(evidence, **options):
+    return json.dumps({"document":doc,"corrections":evidence,**options}).encode()
+def rejects_hosted(raw, combined=False):
+    try:
+        (common_single_four_combined_review if combined else common_single_four_correction_preview)(raw)
+    except Rejected:
+        return
+    raise AssertionError("Unsafe hosted artwork correction accepted")
+# Check the actual public builder's envelope, even when substituting the
+# independently generated fixture archive to avoid repeated KiCad builds.
+from scripts.manufacturing_server import common_zone_request
+def fixture_artwork_build(raw):
+    envelope, document, _, _ = common_zone_request(raw, four_layer=True)
+    assert envelope["localEvidence"] is False and document == doc
+    return common_zone_plot_delivery(archive,document,False,
+        four_layer=True,single_mount=True,include_silk=True,include_parts=True)
+if sys.argv[3]=="tht":
+    # Exercise the actual correction endpoint through fresh KiCad generation,
+    # not a direct call that bypasses the correction-to-zone request adapter.
+    fresh_raw=request(None,zoned=True,silk=True)
+    with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(fresh_raw))) as z:
+        assert z.read("source-request.json")==fresh_raw
+        fresh_template=json.loads(z.read("corrections-template.json"))
+        assert {k:v for k,v in fresh_template.items() if k!="inputDocumentSha256"}=={**correction,"placements":template["placements"]}
+with patch("scripts.manufacturing_server.common_single_four_zoned_silk_parts_review",
+           side_effect=fixture_artwork_build) as build:
+    raw=request(None,zoned=True,silk=True)
+    with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(raw))) as z:
+        assert set(z.namelist())=={"corrections-template.json","source-request.json"}
+        assert z.read("source-request.json")==raw
+        hosted=json.loads(z.read("corrections-template.json"))
+    assert {k:v for k,v in hosted.items() if k!="inputDocumentSha256"}=={**correction,"placements":template["placements"]}
+    finished={**correction,"inputDocumentSha256":hosted["inputDocumentSha256"]}
+    raw=request(finished,zoned=True,silk=True)
+    with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(raw))) as z:
+        assert set(z.namelist())=={BOM_NAME,CPL_NAME,"corrections-review.json","preview-manifest.json","source-request.json"}
+        assert z.read(BOM_NAME)==(dest/BOM_NAME).read_bytes()
+        assert z.read(CPL_NAME)==(dest/CPL_NAME).read_bytes()
+        assert json.loads(z.read("preview-manifest.json"))==preview
+        correction_files={n:z.read(n) for n in z.namelist()}
+    with zipfile.ZipFile(io.BytesIO(common_single_four_combined_review(raw))) as z, zipfile.ZipFile(archive) as original:
+        manifest=json.loads(z.read("combined-manifest.json"))
+        assert manifest["format"]=="pcbwb-common-single-mount-four-layer-zoned-silk-combined-review"
+        assert len(z.namelist())==28
+        assert set(z.namelist())==set(manifest["files"])|{"combined-manifest.json"}
+        assert manifest["freshSilkscreenParity"] is True and manifest["silkQualified"] is False
+        assert all(manifest[k] is False for k in ("orderReady","manufacturingQualified","assemblyVerified"))
+        assert manifest["boardSha256"]==preview["boardSha256"]
+        for n in original.namelist():
+            assert z.read(n)==original.read(n)
+        for n,record in manifest["files"].items():
+            assert record=={"bytes":len(z.read(n)),"sha256":hashlib.sha256(z.read(n)).hexdigest()}
+        for n,data in correction_files.items():
+            assert z.read(n)==data
+    for field,value in (("boardSha256","bad"),("catalogSha256","bad"),("outlineSha256","bad"),
+                        ("commonDocumentSha256","bad"),("format","bad"),("silkQualified",True),
+                        ("freshSilkscreenParity",False),("orderReady",True)):
+        bad=dict(correction_files)
+        altered=json.loads(bad["preview-manifest.json"])
+        altered[field]=value
+        bad["preview-manifest.json"]=json.dumps(altered).encode()
+        try:
+            common_single_four_combined_files(body,bad,finished["inputDocumentSha256"],zoned=True,silk=True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Invalid artwork combined binding: "+field)
+    before=build.call_count
+    for value in (False,1,"true",None):
+        rejects_hosted(request(None,zoned=True,silk=value))
+        rejects_hosted(request(None,zoned=value,silk=True))
+    rejects_hosted(request(None,silk=True))
+    rejects_hosted(request(None,zoned=True,silk=True),combined=True)
+    rejects_hosted(request({**finished,"inputDocumentSha256":"0"*64},zoned=True,silk=True))
+    assert build.call_count==before
+    rejects_hosted(request({**finished,"format":SILK_ANCHOR},zoned=True,silk=True))
 `,artPartsZip,artPath,isSmd?"smd":"tht"]);
       // The separate zoned parts archive binds the anchor audit to the filled
      // board and complete zoned design, never the bare projection.

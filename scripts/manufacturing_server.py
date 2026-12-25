@@ -2568,7 +2568,7 @@ def common_single_four_plots(source, *, parts_review=False):
         return common_single_four_delivery(output, source, parts_review=parts_review)
 
 
-def common_single_four_combined_files(body, files, source_sha, *, zoned=False):
+def common_single_four_combined_files(body, files, source_sha, *, zoned=False, silk=False):
     """Join only outputs of the same fresh, independently audited build.
 
     This is an internal packaging boundary, not an uploaded ZIP validator.
@@ -2576,15 +2576,18 @@ def common_single_four_combined_files(body, files, source_sha, *, zoned=False):
     with zipfile.ZipFile(io.BytesIO(body)) as archive:
         entries = archive.infolist()
         names = [entry.filename for entry in entries]
-        expected_count = 20 if zoned else 18
-        if (type(zoned) is not bool or len(names) != expected_count or len(set(names)) != expected_count
+        expected_count = 22 if silk else 20 if zoned else 18
+        if (type(zoned) is not bool or type(silk) is not bool or (silk and not zoned)
+                or len(names) != expected_count or len(set(names)) != expected_count
                 or any(entry.is_dir() or not 0 < entry.file_size <= MAX_RESULT for entry in entries)
                 or sum(entry.file_size for entry in entries) + sum(map(len, files.values())) > MAX_RESULT):
             raise ValueError("Combined review size or inventory mismatch")
         fabrication = json.loads(archive.read("review-manifest.json"))
         preview = json.loads(files["preview-manifest.json"])
         if zoned:
-            if (fabrication["format"] != "pcbwb-common-single-mount-four-layer-zone-parts-review"
+            expected_format = ("pcbwb-common-single-mount-four-layer-zoned-silk-parts-review" if silk
+                               else "pcbwb-common-single-mount-four-layer-zone-parts-review")
+            if (fabrication["format"] != expected_format
                     or fabrication["scope"] != "filled-board-plot-anchor-review-only"
                     or fabrication["gerberVerified"] is not True
                     or fabrication["localEvidence"] is not False):
@@ -2601,10 +2604,14 @@ def common_single_four_combined_files(body, files, source_sha, *, zoned=False):
             document_sha = fabrication["documentSha256"]
             board_sha = fabrication["boardSha256"]
             gerber = fabrication["gerber"]
-        preview_format = ("pcbwb-common-single-mount-four-layer-zone-jlcpcb-csv-preview" if zoned
+        preview_format = ("pcbwb-common-single-mount-four-layer-zoned-silk-jlcpcb-csv-preview" if silk
+                          else "pcbwb-common-single-mount-four-layer-zone-jlcpcb-csv-preview" if zoned
                           else "pcbwb-common-single-mount-four-layer-jlcpcb-csv-preview")
         if (fabrication["drc"]["errors"] != 0 or fabrication["drc"]["unconnected"] != 0
                 or preview["format"] != preview_format
+                or (silk and (fabrication.get("silkQualified") is not False
+                              or preview.get("freshSilkscreenParity") is not True
+                              or preview.get("silkQualified") is not False))
                 or any(m["orderReady"] is not False for m in (fabrication, preview))
                 or preview["assemblyVerified"] is not False
                 or preview["commonDocumentSha256"] != document_sha
@@ -2624,11 +2631,13 @@ def common_single_four_combined_files(body, files, source_sha, *, zoned=False):
             if hashlib.sha256(files[name]).hexdigest() != sha:
                 raise ValueError("Combined correction digest mismatch")
         combined.update(files)
-        manifest = {"format": ("pcbwb-common-single-mount-four-layer-zone-combined-review" if zoned
+        manifest = {"format": ("pcbwb-common-single-mount-four-layer-zoned-silk-combined-review" if silk
+                               else "pcbwb-common-single-mount-four-layer-zone-combined-review" if zoned
                                else "pcbwb-common-single-mount-four-layer-combined-review"),
                     "version": 1, "status": "REVIEW_ONLY_DO_NOT_ORDER",
                     "orderReady": False, "manufacturingQualified": False,
                     "assemblyVerified": False, "independentDrcExecuted": True,
+                    **({"freshSilkscreenParity": True, "silkQualified": False} if silk else {}),
                     "inputDocumentSha256": source_sha,
                     "documentSha256": document_sha,
                     "boardSha256": board_sha,
@@ -2648,6 +2657,7 @@ def common_single_four_correction_preview(source, *, combined=False):
     
     The request contains the current design and either null or a completed
     template; an optional literal zoned=true selects the filled-board scope.
+    An additional literal silk=true selects the explicit artwork scope.
     Never accept an uploaded archive or a client-selected path.
     """
     from .common_single_four_assembly_candidate import _calculate_fresh_parts
@@ -2660,9 +2670,12 @@ def common_single_four_correction_preview(source, *, combined=False):
         envelope = json.loads(source)
         if not isinstance(envelope, dict) or (set(envelope) != {"document", "corrections"}
                 and not (set(envelope) == {"document", "corrections", "zoned"}
-                         and envelope["zoned"] is True)):
+                         and envelope["zoned"] is True)
+                and not (set(envelope) == {"document", "corrections", "zoned", "silk"}
+                         and envelope["zoned"] is True and envelope["silk"] is True)):
             raise ValueError("Invalid correction envelope")
         zoned = envelope.get("zoned") is True
+        silk = envelope.get("silk") is True
         # Keep the submitted member order for the existing JS frozen-evidence
         # validator (which compares registered identities and pads by stringify).
         # Canonical ordering is only for the correction request digest.
@@ -2679,9 +2692,17 @@ def common_single_four_correction_preview(source, *, combined=False):
         if supplied is not None and (not isinstance(supplied, dict)
                 or supplied.get("inputDocumentSha256") != source_sha):
             raise ValueError("Stale or invalid correction template")
-        body = (common_single_four_zone_parts_review(snapshot) if zoned
-                else common_single_four_parts_review(snapshot))
-        template = _calculate_fresh_parts(body, zoned=zoned)
+        if silk:
+            # The public artwork builder accepts the explicit zone request envelope,
+            # not the bare persistent design used by the legacy internal builders.
+            zone_request = json.dumps({"document": document, "localEvidence": False},
+                                      ensure_ascii=False, allow_nan=False).encode("utf8")
+            body = common_single_four_zoned_silk_parts_review(zone_request)
+        elif zoned:
+            body = common_single_four_zone_parts_review(snapshot)
+        else:
+            body = common_single_four_parts_review(snapshot)
+        template = _calculate_fresh_parts(body, zoned=zoned, silk=silk, silk_correction=silk)
         if supplied is None:
             files = {"corrections-template.json": json.dumps(
                 {**template, "inputDocumentSha256": source_sha}, ensure_ascii=False,
@@ -2690,12 +2711,13 @@ def common_single_four_correction_preview(source, *, combined=False):
             evidence = {k: v for k, v in supplied.items() if k != "inputDocumentSha256"}
             with tempfile.TemporaryDirectory(prefix="pcbwb-single-four-correction-") as directory:
                 preview = Path(directory) / "preview"
-                _calculate_fresh_parts(body, evidence, preview_directory=preview, zoned=zoned)
+                _calculate_fresh_parts(body, evidence, preview_directory=preview, zoned=zoned,
+                                       silk=silk, silk_correction=silk)
                 files = {name: read_bounded(preview / name) for name in
                          (BOM_NAME, CPL_NAME, "corrections-review.json", "preview-manifest.json")}
         files["source-request.json"] = source
         if combined:
-            files = common_single_four_combined_files(body, files, source_sha, zoned=zoned)
+            files = common_single_four_combined_files(body, files, source_sha, zoned=zoned, silk=silk)
         if sum(map(len, files.values())) > MAX_RESULT:
             raise ValueError("Correction preview exceeds limit")
         output = io.BytesIO()
