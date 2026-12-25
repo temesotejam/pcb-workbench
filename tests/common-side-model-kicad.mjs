@@ -6,7 +6,7 @@ import {join} from "node:path";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {zipSync,unzipSync} from "fflate";
-import {hostedCommonSingleFourZonedSilkPlotSummary,hostedCommonSingleFourZonedCorrectionSummary,hostedCommonSingleFourZonedCombinedSummary,hostedCommonSingleFourZonePlotSummary,hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedCombinedSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
+import {hostedCommonSingleFourZonedSilkCorrectionSummary,hostedCommonSingleFourZonedSilkCombinedSummary,hostedCommonSingleFourZonedSilkPlotSummary,hostedCommonSingleFourZonedCorrectionSummary,hostedCommonSingleFourZonedCombinedSummary,hostedCommonSingleFourZonePlotSummary,hostedCommonSingleFourCombinedSummary,hostedCommonSingleFourCorrectionSummary,hostedCommonSingleFourPartsSummary,hostedCommonSingleFourPlotSummary,hostedCommonMixedZonedCombinedSummary,hostedCommonMixedZonedSilkCorrectionSummary,hostedCommonCorrectionSummary,hostedCommonMixedFourZonedSilkPartsSummary,hostedCommonMixedFourZonedSilkPlotSummary,hostedCommonZonedSilkPlotSummary,hostedCommonMixedFourZonePlotSummary,hostedCommonZonePlotSummary,hostedCommonMixedFourAssemblySummary,hostedCommonMixedFourPlotSummary,hostedCommonSideModelPlotSummary,hostedDetachedModelPlotSummary,hostedCommonSideAssemblySummary,hostedCommonSideCombinedSummary} from "../library/browser-independent-review-project.js";
 import {enableIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 import {openCommonSideAwareReviewDocument,editCommonSideAwareReviewDocument} from "../site/common-side-aware-review.js";
 import {commonSideModelReview} from "../scripts/detached-model-review.mjs";
@@ -854,20 +854,26 @@ if sys.argv[3]=="tht":
 with patch("scripts.manufacturing_server.common_single_four_zoned_silk_parts_review",
            side_effect=fixture_artwork_build) as build:
     raw=request(None,zoned=True,silk=True)
-    with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(raw))) as z:
+    template_zip=common_single_four_correction_preview(raw)
+    archive.with_suffix(".template.zip").write_bytes(template_zip)
+    with zipfile.ZipFile(io.BytesIO(template_zip)) as z:
         assert set(z.namelist())=={"corrections-template.json","source-request.json"}
         assert z.read("source-request.json")==raw
         hosted=json.loads(z.read("corrections-template.json"))
     assert {k:v for k,v in hosted.items() if k!="inputDocumentSha256"}=={**correction,"placements":template["placements"]}
     finished={**correction,"inputDocumentSha256":hosted["inputDocumentSha256"]}
     raw=request(finished,zoned=True,silk=True)
-    with zipfile.ZipFile(io.BytesIO(common_single_four_correction_preview(raw))) as z:
+    correction_zip=common_single_four_correction_preview(raw)
+    archive.with_suffix(".correction.zip").write_bytes(correction_zip)
+    with zipfile.ZipFile(io.BytesIO(correction_zip)) as z:
         assert set(z.namelist())=={BOM_NAME,CPL_NAME,"corrections-review.json","preview-manifest.json","source-request.json"}
         assert z.read(BOM_NAME)==(dest/BOM_NAME).read_bytes()
         assert z.read(CPL_NAME)==(dest/CPL_NAME).read_bytes()
         assert json.loads(z.read("preview-manifest.json"))==preview
         correction_files={n:z.read(n) for n in z.namelist()}
-    with zipfile.ZipFile(io.BytesIO(common_single_four_combined_review(raw))) as z, zipfile.ZipFile(archive) as original:
+    combined_zip=common_single_four_combined_review(raw)
+    archive.with_suffix(".combined.zip").write_bytes(combined_zip)
+    with zipfile.ZipFile(io.BytesIO(combined_zip)) as z, zipfile.ZipFile(archive) as original:
         manifest=json.loads(z.read("combined-manifest.json"))
         assert manifest["format"]=="pcbwb-common-single-mount-four-layer-zoned-silk-combined-review"
         assert len(z.namelist())==28
@@ -903,7 +909,49 @@ with patch("scripts.manufacturing_server.common_single_four_zoned_silk_parts_rev
     rejects_hosted(request({**finished,"inputDocumentSha256":"0"*64},zoned=True,silk=True))
     assert build.call_count==before
     rejects_hosted(request({**finished,"format":SILK_ANCHOR},zoned=True,silk=True))
-`,artPartsZip,artPath,isSmd?"smd":"tht"]);
+ `,artPartsZip,artPath,isSmd?"smd":"tht"]);
+       {
+         const load=kind=>new Uint8Array(readFileSync(artPartsZip.slice(0,-4)+"."+kind+".zip"));
+         const t=load("template"),c=load("correction"),b=load("combined");
+         const tr=unzipSync(t)["source-request.json"],cr=unzipSync(c)["source-request.json"];
+         const template=await hostedCommonSingleFourZonedSilkCorrectionSummary(t,tr);
+         assert.equal(template.count,art.document.project.components.length);
+         assert.equal(template.count,artParts.assemblyReview.count);
+         assert.equal(template.orderReady,false);
+         const corrected=await hostedCommonSingleFourZonedSilkCorrectionSummary(c,cr);
+         assert.equal(corrected.count,template.count);
+         assert.equal(corrected.orderReady,false);
+         const checked=await hostedCommonSingleFourZonedSilkCombinedSummary(b,cr);
+         assert.equal(checked.count,template.count);
+         assert.equal(checked.layers,4);
+         assert.deepEqual(checked.silkStrokes,artInput.silkStrokes);
+         await assert.rejects(()=>hostedCommonSingleFourZonedCorrectionSummary(t,tr));
+         await assert.rejects(()=>hostedCommonSingleFourZonedCombinedSummary(b,cr));
+         await assert.rejects(()=>hostedCommonSingleFourZonedSilkCombinedSummary(b,tr));
+         const decoder=new TextDecoder(),encoder=new TextEncoder();
+         for(const [name,field,value] of [
+           ["combined-manifest.json","silkQualified",true],
+           ["combined-manifest.json","freshSilkscreenParity",false],
+           ["review-manifest.json","silkQualified",true],
+           ["preview-manifest.json","freshSilkscreenParity",false]
+         ]){
+           const entries=unzipSync(b),m=JSON.parse(decoder.decode(entries[name]));
+           m[field]=value;
+           entries[name]=encoder.encode(JSON.stringify(m));
+           if(name!=="combined-manifest.json"){
+             const outer=JSON.parse(decoder.decode(entries["combined-manifest.json"]));
+             outer.files[name]={bytes:entries[name].length,sha256:createHash("sha256").update(entries[name]).digest("hex")};
+             entries["combined-manifest.json"]=encoder.encode(JSON.stringify(outer));
+           }
+           await assert.rejects(()=>hostedCommonSingleFourZonedSilkCombinedSummary(zipSync(entries),cr));
+         }
+         const entries=unzipSync(b),legend=Object.keys(entries).find(n=>n.startsWith("legend/"));
+         assert.ok(legend);
+         entries[legend][0]^=1;
+         await assert.rejects(()=>hostedCommonSingleFourZonedSilkCombinedSummary(zipSync(entries),cr));
+         const wrong=JSON.parse(decoder.decode(tr));wrong.silk=false;
+         await assert.rejects(()=>hostedCommonSingleFourZonedSilkCorrectionSummary(t,encoder.encode(JSON.stringify(wrong))));
+       }
       // The separate zoned parts archive binds the anchor audit to the filled
      // board and complete zoned design, never the bare projection.
      const zonedPartsZip=prefix+"-zone-parts.zip";
