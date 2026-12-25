@@ -2501,6 +2501,8 @@ for(const target of [doc,mixed]){
       assert.equal(manifest.netAudit.tracks,report.segments);
       assert.equal(manifest.drill.platedComponentHoles,report.expectedDrills.length);
       assert.equal(manifest.gerber.mountClass,target===mixed?"mixed":"tht-only");
+      assert.deepEqual(Object.keys(manifest.gerber.layers).sort(),["B.Cu","F.Cu"]);
+      for(const layer of Object.values(manifest.gerber.layers))assert.equal(layer.regions,0);
       assert.equal(Object.keys(manifest.files).filter(p=>p.startsWith("plots/")).length,7);
       assert.ok(!Object.keys(manifest.files).some(p=>/BOM|CPL/i.test(p)));
       const originalZip=readFileSync(output);
