@@ -764,7 +764,7 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
 // the legacy logical validator, never in persisted documents or catalog data.
 const localThtId=id=>typeof id==="string"&&/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(id);
 const localThtKey=id=>"@local-tht/"+id;
-function localThtCommonContext(base,source){
+function localThtCommonContext(base,source,includeRouteIdentity=false){
   if(!exact(source,"evidence,format,localParts,project,version")||
      source.format!=="pcbwb-local-tht-common-review"||source.version!==1||
      !exact(source.project,"board,components,name,nets,routes,schemaVersion")||
@@ -799,12 +799,22 @@ function localThtCommonContext(base,source){
   const active=resolveWorkspace({...base,parts:[...base.parts,...parts]},
     workspaceDocument(logical,document.evidence),null);
   const projection=persistentMixedProjection(project,active.catalog,workspaceEditingFootprints(null,active.evidence),
-    active.evidence,true,false,false,false,false,false,false,false,localThtReferences);
+    active.evidence,true,false,false,false,includeRouteIdentity,false,false,false,localThtReferences);
   return {document,project,catalog:active.catalog,projection,localThtReferences};
 }
 export function openLocalThtCommonReviewDocument(base,source){
   const {document,projection}=localThtCommonContext(base,source);
   return {document,report:projection.report};
+}
+// Explicit fabrication review input; never admit local identities to supplier/order paths.
+export function prepareLocalThtFabricationReview(base,source){
+  const {document,projection}=localThtCommonContext(base,source,true);
+  const report=projection.report;
+  const partIds=[...new Set(document.project.components.map(c=>c.localPartId).filter(Boolean))].sort();
+  if(!partIds.length||!report.board||!report.expectedDrills.length)
+    fail("fabrication review requires a placed local THT part");
+  if(report.preview.ratlines.length)fail("unrouted local THT fabrication review");
+  return {document,report,partIds};
 }
 // Read-only adapter for the existing schematic renderer. The compatibility
 // identities and catalog are ephemeral; only document is saved or exported.
