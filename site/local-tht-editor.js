@@ -18,6 +18,24 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
   <button type="button" id="local-tht-apply">一括編集を反映</button>
   <button type="button" id="local-tht-save">設計JSON保存</button>
   <button type="button" id="local-tht-board">KiCad参考基板保存</button>
+  <h3>独自THT部品を登録・配置（参考形状）</h3>
+  <p>メーカー図面等を参照して入力してください。寸法・実在性の認証や製造承認は行いません。</p>
+  <label>部品ID<input id="local-tht-part-id" maxlength="40"></label>
+  <label>型番・名称<input id="local-tht-part-name" maxlength="512"></label>
+  <label>パッケージ<input id="local-tht-part-package" maxlength="512"></label>
+  <label>資料URL（HTTPS）<input id="local-tht-part-source" type="url" maxlength="512"></label>
+  <label>図面番号・版<input id="local-tht-part-drawing" maxlength="512"></label>
+  <label>座標基準・上面視<input id="local-tht-part-datum" maxlength="512"></label>
+  <label>ピン数<select id="local-tht-part-count"></select></label>
+  <table><thead><tr><th>Pin</th><th>X mm</th><th>Y mm</th><th>銅箔径 mm</th><th>穴径 mm</th></tr></thead>
+  <tbody id="local-tht-part-pads"></tbody></table>
+  <button type="button" id="local-tht-register">参考部品を登録</button>
+  <label>登録部品<select id="local-tht-part-picker"></select></label>
+  <label>PCB X mm<input id="local-tht-part-x" type="number" step="any" value="0"></label>
+  <label>PCB Y mm<input id="local-tht-part-y" type="number" step="any" value="0"></label>
+  <label>回転<select id="local-tht-part-rotation"><option>0</option><option>90</option><option>180</option><option>270</option></select></label>
+  <button type="button" id="local-tht-part-place">登録部品を配置</button>
+  <button type="button" id="local-tht-part-remove">未使用の登録部品を削除</button>
   <h3>PCB上で編集（上面視・参考）</h3>
   <label>操作<select id="local-tht-mode"><option value="connect">端子間の論理接続</option><option value="route">手動配線</option><option value="move">部品移動</option></select></label>
   <label>配線幅 mm<input id="local-tht-route-width" type="number" value="0.25" min="0.01" step="0.05"></label>
@@ -94,10 +112,60 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
       if(c)attempt(()=>runEdit({type:"place",view:"pcb",ref:c.ref,rotation:c.pcb.rotation,...point}));
     }
   };
+  // Keep uncommitted form inputs separate from the validated working document.
+  const count=$("part-count"),body=$("part-pads"),picker=$("part-picker");
+  for(let n=2;n<=16;n++)count.add(new Option(String(n),String(n)));
+  const resizePads=()=>{
+    const n=Number(count.value);
+    while(body.rows.length>n)body.deleteRow(-1);
+    while(body.rows.length<n){
+      const row=body.insertRow(),pin=body.rows.length;
+      row.insertCell().textContent=String(pin);
+      for(const key of ["x","y","diameter","drill"]){
+        const input=document.createElement("input");
+        input.type="number";input.step="any";
+        input.setAttribute("aria-label","Pin "+pin+" "+key+" mm");
+        input.dataset.dimension=key;row.insertCell().append(input);
+      }
+    }
+  };
+  count.onchange=resizePads;resizePads();
+  const updatePartButtons=()=>{
+    const id=picker.value,valid=!!state?.document.localParts.some(p=>p.id===id);
+    $("part-place").disabled=!valid;
+    $("part-remove").disabled=!valid||state.document.project.components.some(c=>c.localPartId===id);
+  };
+  picker.onchange=updatePartButtons;
+  const renderParts=()=>{
+    const previous=picker.value;
+    picker.replaceChildren(new Option("部品を選択",""));
+    for(const p of state?.document.localParts??[])picker.add(new Option(p.id+" — "+p.reference.manufacturerPart,p.id));
+    if([...picker.options].some(o=>o.value===previous))picker.value=previous;
+    updatePartButtons();
+  };
+  $("register").onclick=()=>attempt(()=>{
+    const id=$("part-id").value.trim();
+    const pads=[...body.rows].map((row,i)=>{
+      const p={pin:String(i+1)};
+      for(const input of row.querySelectorAll("input"))p[input.dataset.dimension]=input.valueAsNumber;
+      return p;
+    });
+    const reference={format:"pcbwb-round-tht-reference",version:1,units:"mm",
+      manufacturerPart:$("part-name").value.trim(),package:$("part-package").value.trim(),
+      source:$("part-source").value.trim(),drawing:$("part-drawing").value.trim(),
+      datum:$("part-datum").value.trim(),pads};
+    runEdit({type:"register-local-tht",id,reference});
+    picker.value=id;updatePartButtons();
+  });
+  $("part-place").onclick=()=>attempt(()=>runEdit({type:"add-local-component",id:picker.value,
+    x:$("part-x").valueAsNumber,y:$("part-y").valueAsNumber,rotation:Number($("part-rotation").value)}));
+  $("part-remove").onclick=()=>attempt(()=>{
+    if(confirmReplace())runEdit({type:"remove-local-tht",id:picker.value});
+  });
   const render=()=>{
     $("controls").disabled=!state;
     $("board").disabled=!state?.report.board;
-    renderPreview();
+    renderPreview();renderParts();
     if(!state)return;
     const {project,localParts}=state.document;
     $("inspect").textContent=JSON.stringify({name:project.name,board:project.board,
