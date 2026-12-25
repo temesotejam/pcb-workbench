@@ -3028,5 +3028,6 @@ mountCommonSideEditor($("controls"),{
 
 mountLocalThtEditor($("controls"),{
   catalog:()=>baseCatalog,download:downloadSavedReviewText,
+  readServiceJson:readMixedFillJson,
   confirmReplace:()=>window.confirm("独自THT作業コピーを置換します。未保存の変更は失われます。続行しますか？")
 });
