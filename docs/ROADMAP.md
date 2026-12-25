@@ -1,3 +1,10 @@
+### Shared catalog discovery and source-linked pin evidence (2026-12-25 JST)
+
+- PR #531 final head 3911c014 passed build/Chromium 51733049272, independent manufacturing 51733049249 and hosted container 51733049313; squash merged 0756faae.
+- Candidate: informational catalog now uses shared conflict-safe search (optional bounded package filter); conflicting rows cannot be copied for design, unknown or mismatched candidates export the existing non-authorizing review request. Registered parts expose identity-bound pin labels and links to supplied datasheet/ordering references, explicitly not authenticated. External price is now unknown rather than an unvalidated raw row. No new dependency or geometry/qualification gate changes.
+- 36 isolated V8 assertions against actual adapted module sources passed with synthetic search and pin-evidence inputs; syntax parsed, Node regression added. No live inventory, remote document authentication, full DOM, or actual pad comparison tested in this run. Local Git DNS fails; Bun/KiCad CLI absent. Require all final-head CI workflows before merge.
+- Next: connect manufacturer land-pattern comparison with reusable source-bound evidence for additional supported part classes; preserve separate SMD/THT geometry gates and test real mixed fixtures. No user design changes or orders.
+
 ### Conflict-safe external part discovery (2026-12-25 JST)
 
 - PR #530 final head ba6305a6 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51726277226), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51726277209) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51726277350); squash merged 0a63d053.
