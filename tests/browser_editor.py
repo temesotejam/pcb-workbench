@@ -48,6 +48,43 @@ def run():
                 field.fill(str(x))
                 field.locator("..").get_by_role("button", name="適用").click()
 
+            # The informational catalog must use the same external identity gate as editors.
+            catalog_page = context.new_page()
+            catalog_page.on("pageerror", lambda error: errors.append(str(error)))
+            catalog_page.goto(f"http://127.0.0.1:{server.server_port}/index.html")
+            catalog_page.locator("#library-toggle").click()
+            catalog_page.locator("#catalog-query").fill("LM358")
+            lm = catalog_page.locator("#catalog-local tr").filter(has_text="C5423")
+            expect(lm).to_have_count(1)
+            lm.locator("summary").click()
+            expect(lm.get_by_role("link", name="データシート")).to_have_attribute("href", "https://www.ti.com/lit/ds/symlink/lm358.pdf")
+            expect(lm).to_contain_text("1: OUT1")
+            requests = []
+            def catalog_search(route):
+                requests.append(route.request.url)
+                route.fulfill(json={"components": [
+                    {"lcsc": 5423, "mfr": "LM358DR", "package": "SOIC-8", "stock": 7},
+                    {"lcsc": 5423, "mfr": "CONFLICT", "package": "SOIC-8", "stock": 7},
+                    {"lcsc": 99, "mfr": "SYNTHETIC", "package": "SOIC-8", "stock": 2},
+                ]})
+            catalog_page.route("https://jlcsearch.tscircuit.com/api/search?**", catalog_search)
+            catalog_page.locator("#catalog-query").fill("test")
+            catalog_page.locator("#catalog-package").fill("SOIC-8")
+            catalog_page.locator("#catalog-submit").click()
+            expect(catalog_page.locator("#catalog-status")).to_contain_text("2 件")
+            assert requests and "package=SOIC-8" in requests[-1]
+            conflict = catalog_page.locator("#catalog-live tr").filter(has_text="C5423")
+            expect(conflict.get_by_role("button", name="情報矛盾")).to_be_disabled()
+            expect(conflict).not_to_contain_text("CONFLICT")
+            expect(conflict).not_to_contain_text("LM358DR")
+            with catalog_page.expect_download() as review:
+                catalog_page.locator("#catalog-live").get_by_role("button", name="調査依頼JSON").click()
+            request = json.loads(Path(review.value.path()).read_text())
+            assert review.value.suggested_filename == "C99-review-request.json"
+            assert request["candidate"]["lcsc"] == "C99" and request["orderReady"] is False
+            assert request["reason"] == "not-registered" and request["query"] == "test"
+            catalog_page.close()
+
             # Ordinary history uses a separate browser context; never touch user storage.
             history_context = browser.new_context()
             history_page = history_context.new_page()
