@@ -844,7 +844,7 @@ export function editLocalThtCommonReviewDocument(base,source,edit){
       // Place new schematic symbols on separate slots, independent of PCB XY.
       // Existing symbols (including loaded documents) are never repositioned.
       const occupied=logical.components.filter(c=>c.ref!==ref).map(c=>c.schematic);
-      for(let i=0;i<=occupied.length;i++){
+      for(let i=0;i<=4*occupied.length;i++){
         const x=(i%6)*20,y=-Math.floor(i/6)*20;
         if(occupied.every(p=>Math.abs(p.x-x)>=15||Math.abs(p.y-y)>=15)){
           apply({type:"place",view:"schematic",ref,x,y,rotation:0});break;
