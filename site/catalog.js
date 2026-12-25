@@ -189,7 +189,9 @@ export function catalogRoundThtObservation(part,document){
     o.manufacturerPart!==part.manufacturerPart||o.package!==part.package||
     o.source!=="exact LCSC footprint resolver"||o.units!=="mm"||
     o.geometryReviewed!==false||o.sourceAuthenticated!==false||o.orderReady!==false||
-    !Array.isArray(o.pads)||o.pads.length!==model.pads.length)throw Error("Invalid observation identity or scope");
+    !Array.isArray(o.pads)||o.pads.length!==model.pads.length||
+    o.pads.some(p=>!p||typeof p!=="object"||Array.isArray(p)||
+      Object.keys(p).sort().join(",")!=="diameter,drill,pin,x,y"))throw Error("Invalid observation identity or scope");
  const validated=roundThtObservation(part,o.pads.map(p=>({type:"pcb_plated_hole",shape:"circle",
     port_hints:[p.pin],x:p.x,y:p.y,outer_diameter:p.diameter,hole_diameter:p.drill})));
  // Existing nominal diagnostic accepts six-decimal mm and conservative ring/spacing.
@@ -222,10 +224,10 @@ function roundThtComparisonControl(parent,part){
      if(id!==epoch)return;
      status.textContent=(result.withinExampleTolerance?"参考許容差内":"寸法差あり")+"（取得形状・未認証・発注不可）";
      const mm=v=>v.toFixed(4)+" mm";
-     report.textContent="登録参考モデル − 取得形状（メーカー図面ではありません）\\n"+
+     report.textContent="登録参考モデル − 取得形状（メーカー図面ではありません）\n"+
        "中心誤差最大 "+mm(result.maxCenterErrorMm)+" / ピン間隔差最大 "+mm(result.maxPitchErrorMm)+
-       " / 穴径差最大 "+mm(result.maxDrillErrorMm)+" / 銅箔径差最大 "+mm(result.maxDiameterErrorMm)+"\\n"+
-       result.rows.map(p=>p.pin+": Δ穴径 "+mm(p.drillDeltaMm)+" / Δ銅箔径 "+mm(p.diameterDeltaMm)).join("\\n");
+       " / 穴径差最大 "+mm(result.maxDrillErrorMm)+" / 銅箔径差最大 "+mm(result.maxDiameterErrorMm)+"\n"+
+       result.rows.map(p=>p.pin+": Δ穴径 "+mm(p.drillDeltaMm)+" / Δ銅箔径 "+mm(p.diameterDeltaMm)).join("\n");
    }catch(e){if(id===epoch)status.textContent="取得形状比較不可: "+e.message}
  };
  input.addEventListener("change",async()=>{
