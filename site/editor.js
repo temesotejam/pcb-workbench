@@ -1,3 +1,4 @@
+import {mountLocalThtEditor} from "./local-tht-editor.js";
 import {mountCommonSideEditor} from "./common-side-editor.js";
 import {mountCommonSilkEditor} from "./common-silk-editor.js";
 import {requestParts,partReviewRequest} from "./live-part-search.js";
@@ -3023,4 +3024,9 @@ mountCommonSideEditor($("controls"),{
   download:downloadSavedReviewText,readServiceJson:readMixedFillJson,hasLocalEvidence:mixedHasLocal,
   sourceEvidence:()=>evidence.filter(e=>e.registeredDraft===true&&e.preview?.source===INDEPENDENT_PREVIEW_SOURCE),
   confirmReplace:()=>window.confirm("両面作業コピーを置換します。未保存の変更は失われます。続行しますか？")
+});
+
+mountLocalThtEditor($("controls"),{
+  catalog:()=>baseCatalog,download:downloadSavedReviewText,
+  confirmReplace:()=>window.confirm("独自THT作業コピーを置換します。未保存の変更は失われます。続行しますか？")
 });
