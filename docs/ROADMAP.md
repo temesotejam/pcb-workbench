@@ -1,3 +1,9 @@
+### Browser single-mount zoned silk verifier CI repair (2026-12-25 JST)
+
+- PR #528 initial head 80f3fba5 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51703953257) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51703953261). [Independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51703953274/job/159831776443) failed at common-side-model-kicad.mjs:918: the editor returns an envelope with document.project, not a bare project. The first new template parser had returned before this test assertion threw; corrected/combined browser checks had not yet executed.
+- Repair 327ce0b2 accesses the actual editor document, cross-checks component counts with independently audited parts, checks template/corrected review-only flags, and requires exact top/bottom silk stroke counts instead of merely positive counts. No production verifier or qualification rule changed. Local Node 22 reproduced the old TypeError and passed 60 isolated checks across six synthetic envelopes (valid cases and deliberately mismatched counts, flags, layers and strokes); this does not exercise real archives or KiCad. Direct GitHub clone DNS still fails; Bun and KiCad CLI absent.
+- Require all three final-head CI workflows before merge, then connect the verified explicit zoned/silk scope to the browser editor correction form and exercise live Chromium downloads. No user design changes, stock claims, new dependencies or orders.
+
 ### Browser single-mount zoned silk correction archive verifier (2026-12-25 JST)
 
 - PR #527 final head 6b9ad0cc passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51696273608), [manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51696273525) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51696273640); squash merged 5b1f63ae.
