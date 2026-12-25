@@ -81,6 +81,24 @@ def run():
             upload_land(dict(reference, lcsc="C99"))
             expect(lm.get_by_role("status")).to_contain_text("比較不可")
             expect(lm.locator("pre")).to_have_text("")
+            lm.get_by_text("メーカー寸法JSONを作成", exact=True).click()
+            lm.get_by_role("button", name="寸法JSONを保存").click()
+            expect(lm).to_contain_text("作成不可")
+            lm.get_by_label("C5423 寸法資料URL", exact=True).fill(reference["source"])
+            lm.get_by_label("C5423 寸法図面", exact=True).fill(reference["drawing"])
+            for pad in reference["pads"]:
+                for key in ("x", "y", "width", "height", "rotation"):
+                    lm.get_by_label(f'C5423 ランド {pad["pin"]} {key}', exact=True).fill(str(pad[key]))
+            with catalog_page.expect_download() as authored:
+                lm.get_by_role("button", name="寸法JSONを保存").click()
+            assert authored.value.suggested_filename == "C5423-land-pattern-reference.json"
+            generated = json.loads(Path(authored.value.path()).read_text())
+            assert generated == reference
+            upload_land(generated)
+            expect(lm.get_by_role("status")).to_contain_text("参考許容差内（未認証・発注不可）")
+            lm.get_by_label("C5423 ランド 1 width", exact=True).fill("")
+            lm.get_by_role("button", name="寸法JSONを保存").click()
+            expect(lm).to_contain_text("作成不可")
             catalog_page.unroute("**/footprint-preview.json")
             requests = []
             def catalog_search(route):

@@ -40,6 +40,67 @@ export function catalogLandPattern(part,footprints,reference){
    source:entry.source,geometryReviewed:false,orderReady:false,pads:[],previewPads:raw};
  return auditLandPattern(preview,reference);
 }
+// Author only independently transcribed nominal dimensions, never copy resolver geometry.
+export function authorLandReference(part,source,drawing,rows){
+ const fail=msg=>{throw Error("Land reference: "+msg)};
+ const pins=designPartSpec(part)?.pins;
+ if(part?.assembly!=="smd"||!pins||part.footprint!=="jlcpcb:"+part.lcsc||
+    !/^C[1-9]\d{0,11}$/.test(part.lcsc)||
+    (part.pinCount!==undefined&&part.pinCount!==pins.length)||
+    ![part.manufacturerPart,part.package].every(v=>typeof v==="string"&&v.trim()&&v.length<=200))fail("invalid part");
+ if(typeof source!=="string"||source.length>2048||
+    !/^https:\/\/[A-Za-z0-9.-]+(?::[0-9]+)?(?:[/?#][^\s\\]*)?$/.test(source)||
+    typeof drawing!=="string"||!drawing.trim()||drawing.length>500)fail("invalid drawing source");
+ if(!Array.isArray(rows)||rows.length!==pins.length)fail("pad count mismatch");
+ const number=v=>{
+   if(typeof v!=="string"||!v.trim()||v.length>40||!/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(v.trim()))fail("enter every dimension explicitly");
+   const n=Number(v);if(!Number.isFinite(n)||Math.abs(n)>3600)fail("dimension out of range");return n;
+ };
+ const pads=pins.map((pin,i)=>{
+   const row=rows[i];
+   if(!row||row.pin!==pin)fail("pin order mismatch");
+   const [x,y,width,height,rotation]=["x","y","width","height","rotation"].map(k=>number(row[k]));
+   if([x,y,width,height].some(n=>Math.abs(n)>100)||width<=0||height<=0||rotation%90!==0)fail("invalid pad dimensions or rotation");
+   return {pin,x,y,width,height,rotation};
+ });
+ if(new Set(pads.map(p=>p.x+","+p.y)).size!==pads.length)fail("coincident pad centers");
+ return {format:"pcbwb-land-pattern-reference",version:1,units:"mm",source,drawing,
+   lcsc:part.lcsc,manufacturerPart:part.manufacturerPart,package:part.package,pads};
+}
+function landReferenceAuthor(parent,part){
+ const details=document.createElement("details"),summary=document.createElement("summary");
+ summary.textContent="メーカー寸法JSONを作成";details.append(summary);
+ cell(details,"p","メーカーの推奨ランド図面を参照し、全項目を独立に転記してください。mm・上面視・同一座標系。取得済みパッドからは自動入力しません。発注承認にはなりません。");
+ const field=(container,label,maxLength)=>{
+   const el=document.createElement("input");el.type="text";el.maxLength=maxLength;
+   el.setAttribute("aria-label",part.lcsc+" "+label);container.append(el);return el;
+ };
+ cell(details,"p","メーカー資料 HTTPS URL");const source=field(details,"寸法資料URL",2048);
+ cell(details,"p","図面番号・ページ・版");const drawing=field(details,"寸法図面",500);
+ const table=document.createElement("table"),header=document.createElement("tr");
+ const keys=["x","y","width","height","rotation"];
+ for(const label of ["Pin","X mm","Y mm","W mm","H mm","角度°"])cell(header,"th",label);
+ table.append(header);
+ const fields=designPartSpec(part).pins.map(pin=>{
+   const row=document.createElement("tr");cell(row,"td",pin);
+   const inputs=Object.fromEntries(keys.map(k=>[k,field(cell(row,"td",""),"ランド "+pin+" "+k,40)]));
+   for(const el of Object.values(inputs)){el.size=7;el.inputMode="decimal"}
+   table.append(row);return {pin,inputs};
+ });
+ const scroll=document.createElement("div");scroll.style.overflowX="auto";scroll.append(table);details.append(scroll);
+ const button=document.createElement("button");button.type="button";button.textContent="寸法JSONを保存";details.append(button);
+ const status=cell(details,"p","未作成");status.setAttribute("aria-live","polite");
+ button.onclick=()=>{
+   try{
+     const rows=fields.map(({pin,inputs})=>({pin,...Object.fromEntries(keys.map(k=>[k,inputs[k].value]))}));
+     const reference=authorLandReference(part,source.value.trim(),drawing.value.trim(),rows);
+     saveJSON(reference,part.lcsc+"-land-pattern-reference.json");
+     status.textContent="参考JSONを生成しました（未認証・発注不可）";
+   }catch(e){status.textContent="作成不可: "+e.message}
+ };
+ details.addEventListener("input",()=>{status.textContent="未作成"});
+ parent.append(details);
+}
 function landPatternControl(parent,part){
  const details=document.createElement("details"),summary=document.createElement("summary");
  summary.textContent="ランド寸法比較（参考）";details.append(summary);
@@ -66,14 +127,16 @@ function landPatternControl(parent,part){
        result.rows.map(p=>p.pin+": 中心 "+p.centerErrorMm.toFixed(4)+" / ΔW "+p.widthDeltaMm.toFixed(4)+" / ΔH "+p.heightDeltaMm.toFixed(4)+" mm").join("\n");
    }catch(e){if(id===epoch)status.textContent="比較不可: "+e.message}
  });
+ landReferenceAuthor(details,part);
  parent.append(details);
 }
 function sourceLink(parent,url,label){
  const a=document.createElement("a");a.href=url;a.textContent=label;a.target="_blank";a.rel="noopener noreferrer";parent.append(a);
 }
-function saveReview(request){
- const url=URL.createObjectURL(new Blob([JSON.stringify(request,null,2)+"\n"],{type:"application/json"}));
- const a=document.createElement("a");a.href=url;a.download=request.candidate.lcsc+"-review-request.json";document.body.append(a);
+function saveReview(request){saveJSON(request,request.candidate.lcsc+"-review-request.json")}
+function saveJSON(value,filename){
+ const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)+"\n"],{type:"application/json"}));
+ const a=document.createElement("a");a.href=url;a.download=filename;document.body.append(a);
  try{a.click()}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 }
 function renderRows(target,parts,live=false,query="",observedAt=""){

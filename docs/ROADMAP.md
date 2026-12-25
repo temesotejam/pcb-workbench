@@ -1,3 +1,10 @@
+### Catalog independent reference authoring (2026-12-25 JST)
+
+- PR #533 final head 3a0466e2 passed build/Chromium 51749655821, manufacturing 51749655806 and hosted container 51749655799; squash merged beb5c4fc.
+- Candidate: registered supported SMD catalog rows expose blank source/drawing and numbered pad fields (mm, top view); explicitly entered values only, strict bounds/identity/pin/rotation validation, download compatible reference v1 JSON, existing upload diagnostic can reuse it. No automatic copying of resolver geometry, qualification, storage or user-design mutation. No dependencies.
+- 31 isolated V8 assertions executed on new authoring function and actual repository designPartSpec/auditLandPattern using synthetic observations and existing TI fixture; adapted catalog syntax parsed. Node and Chromium regression added, full final-head CI not yet run at writing. Direct git DNS failed; Node 22 available, Bun/KiCad CLI absent.
+- Next: dedicated THT plated-hole/pad/pitch diagnostic with explicit hole and pad geometry semantics, then mixed-board independent verification. Keep manufacturing approval and real source authentication separate. No orders/payment.
+
 ### Catalog nominal land-pattern upload (2026-12-25 JST)
 
 - PR #532 actual final head 185c494c passed all three workflows (build/Chromium 51741781274, manufacturing 51741781281, hosted container 51741781279); squash merged 993a0890.
