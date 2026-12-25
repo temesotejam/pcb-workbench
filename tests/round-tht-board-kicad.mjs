@@ -2431,3 +2431,47 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
     }finally{rmSync(dir,{recursive:true,force:true});}
   }
 }
+
+import {createLocalThtCommonReviewDocument,openLocalThtCommonReviewDocument,editLocalThtCommonReviewDocument} from "../site/round-tht-migration.js";
+import {enableUnusedIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
+// Independent KiCad DRC and actual Excellon parity on common local-part authoring.
+for(const target of [doc,mixed]){
+  let state=createLocalThtCommonReviewDocument(catalog,"Common local coupon",30,25);
+  if(target===mixed){
+    const evidence=enableUnusedIndependentRegisteredDraftBatch(catalog,{...state.document.project,schemaVersion:1},[],[passive]);
+    state=openLocalThtCommonReviewDocument(catalog,{...state.document,evidence});
+  }
+  const edit=e=>{state=editLocalThtCommonReviewDocument(catalog,state.document,e)};
+  edit({type:"register-local-tht",id:"local-header",reference:ref});
+  for(const item of target.components)edit(item.reference===ref?
+    {type:"add-local-component",id:"local-header",...item.pcb}:
+    {type:"add-component",lcsc:passive.lcsc,...item.pcb});
+  for(const n of target.nets)edit({type:"connect-pins",from:n.pins[0],to:n.pins[1],waypoints:[]});
+  for(const r of target.routes)edit({type:"add-route",from:r.from,to:r.to,layer:r.layer,width:r.width,waypoints:r.waypoints});
+  const {report}=openLocalThtCommonReviewDocument(catalog,JSON.parse(JSON.stringify(state.document)));
+  const baseline=buildRoundThtReviewBoard(target,{includePreview:true});
+  assert.deepEqual(report.expectedDrills,baseline.expectedDrills);
+  assert.equal(report.segments,baseline.segments);
+  assert.equal(report.preview.ratlines.length,0);assert.equal(report.orderReady,false);
+  const board=parseKicadBoard(report.board);
+  assert.equal(child(board,"footprint").flatMap(f=>child(f,"pad")).filter(p=>p[2]==="thru_hole").length,report.expectedDrills.length);
+  if(!process.argv.includes("--geometry-only")){
+    const dir=mkdtempSync(join(tmpdir(),"pcbwb-common-local-tht-"));
+    try{
+      writeFileSync(join(dir,"reference.kicad_pcb"),report.board);
+      writeFileSync(join(dir,"reference.kicad_dru"),referenceReviewRules);
+      const opts={cwd:dir,timeout:60000,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}};
+      execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o","drc.json","reference.kicad_pcb"],opts);
+      const drc=JSON.parse(readFileSync(join(dir,"drc.json"),"utf8"));
+      assert.equal(drc.unconnected_items.length,0);
+      assert.deepEqual(drc.violations.filter(v=>v.severity==="error"||physical.has(v.type)),[]);
+      const plot=join(dir,"plots");mkdirSync(plot);
+      execFileSync("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute",
+        "--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"],opts);
+      const audit=JSON.parse(execFileSync("python3",[fileURLToPath(new URL("../scripts/verify_round_tht_drills.py",import.meta.url)),plot],
+        {input:JSON.stringify(report.expectedDrills),encoding:"utf8",timeout:15000}));
+      assert.equal(audit.platedComponentHoles,report.expectedDrills.length);assert.equal(audit.orderReady,false);
+      console.log(JSON.stringify({commonLocalTht:target===mixed?"mixed":"THT",actualDrillParity:audit,unconnected:0,orderReady:false}));
+    }finally{rmSync(dir,{recursive:true,force:true})}
+  }
+}
