@@ -2,6 +2,7 @@
 // No catalog registration, physical approval or source mutation.
 // Version 2 admits only existing planar routes with exact supplied source pad geometry.
 import {validateProject,designPartSpec,applyEdit,createProject,exportLogicalNetlist,importLogicalNetlist} from "./project-model.js";
+import {createRoundThtCandidate} from "./round-tht-reference.js";
 import {buildRoundThtReviewBoard,mixedReviewWaypoint} from "./round-tht-board.js";
 import {registeredRoundThtReference,ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview,resolveWorkspace,workspaceDocument,workspaceEditingFootprints,enableUnusedIndependentRegisteredDraftBatch,pruneUnusedRegisteredDrafts,createLocalIndependentDraftEvidence} from "./draft-workspace.js";
@@ -106,12 +107,16 @@ function migrateRoundThtProjectInternal(bundle,editingOnly){
 export function copyOrdinaryRoundThtReview(project,catalog,footprints,evidence=[]){
   return copyOrdinaryRoundThtReviewInternal(project,catalog,footprints,evidence,false);
 }
-function copyOrdinaryRoundThtReviewInternal(project,catalog,footprints,evidence,editingOnly,allowLocal=false){
+function copyOrdinaryRoundThtReviewInternal(project,catalog,footprints,evidence,editingOnly,allowLocal=false,localThtReferences=null){
   validateProject(project,catalog);
   const references=[],parts=Object.create(null);
   for(const c of project.components){
     const part=catalog.parts.find(p=>p.lcsc===c.lcsc);
     if(part.assembly==="tht"){
+      if(localThtReferences?.has(c.lcsc)){
+        references.push({ref:c.ref,reference:copy(localThtReferences.get(c.lcsc))});
+        continue;
+      }
       if(!ordinaryDisplayFootprint(part,undefined)?.roundThtReview)
         fail("unsupported registered THT identity: "+c.ref);
       references.push({ref:c.ref,registeredTht:c.lcsc});
@@ -146,7 +151,7 @@ export function buildOrdinaryRoundThtReview(project,catalog,footprints,evidence=
 
 // Schema 3 preserves ordinary schematic, placement and mixed planar routes
 // in one document. Legacy workspace and native validators reject this schema.
-function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false,includeSingleMountBoard=false,allowLocal=false,fourLayer=false,includeRouteIdentity=false,mixedSides=false,allowIncompleteMixedDraft=false,includeSingleMountReviewBoard=false){
+function persistentMixedProjection(project,catalog,footprints,evidence,editingOnly=false,includeSingleMountBoard=false,allowLocal=false,fourLayer=false,includeRouteIdentity=false,mixedSides=false,allowIncompleteMixedDraft=false,includeSingleMountReviewBoard=false,localThtReferences=null){
   if(project?.schemaVersion!==(fourLayer?4:3)||!Array.isArray(project.routes))
     fail("explicit schema 3 mixed review project required");
   const logical={...project,schemaVersion:1,routes:[]};
@@ -155,7 +160,7 @@ function persistentMixedProjection(project,catalog,footprints,evidence,editingOn
     logical.components=copy(project.components);
     for(const c of logical.components)delete c.pcb.side;
   }
-  const doc=copyOrdinaryRoundThtReviewInternal(logical,catalog,footprints,evidence,editingOnly,allowLocal);
+  const doc=copyOrdinaryRoundThtReviewInternal(logical,catalog,footprints,evidence,editingOnly,allowLocal,localThtReferences);
   if(mixedSides){
     for(const c of doc.components){
       const source=project.components.find(p=>p.ref===c.ref);
@@ -752,4 +757,114 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
     }
   }
   return openCommonMixedSideFourLayerReviewDocument(base,document,options);
+}
+
+// Explicit opt-in common two-layer review envelope. Local identities are not
+// supplier codes. The private compatibility key exists only while reusing
+// the legacy logical validator, never in persisted documents or catalog data.
+const localThtId=id=>typeof id==="string"&&/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(id);
+const localThtKey=id=>"@local-tht/"+id;
+function localThtCommonContext(base,source){
+  if(!exact(source,"evidence,format,localParts,project,version")||
+     source.format!=="pcbwb-local-tht-common-review"||source.version!==1||
+     !exact(source.project,"board,components,name,nets,routes,schemaVersion")||
+     source.project.schemaVersion!==3||!Array.isArray(source.project.components)||
+     !Array.isArray(source.localParts)||source.localParts.length>16||
+     !Array.isArray(source.evidence)||source.evidence.some(e=>e?.registeredDraft!==true||
+       e?.preview?.source!==INDEPENDENT_PREVIEW_SOURCE||!/^C[0-9]+$/.test(e?.candidate?.lcsc??""))||
+     new TextEncoder().encode(JSON.stringify(source)).length>2000000)
+    fail("invalid explicit local THT common review envelope");
+  const document=copy(source),localThtReferences=new Map(),parts=[];
+  for(const item of document.localParts){
+    if(!exact(item,"id,reference")||!localThtId(item.id))fail("invalid local part identity");
+    const key=localThtKey(item.id),candidate=createRoundThtCandidate(item.reference);
+    if(localThtReferences.has(key)||base.parts.some(p=>p.lcsc===key)||candidate.pads.length>16)
+      fail("duplicate local identity or unsupported pin count");
+    localThtReferences.set(key,item.reference);
+    parts.push({lcsc:key,kind:"connector",assembly:"tht",designOnly:true,pinCount:candidate.pads.length,
+      manufacturerPart:item.reference.manufacturerPart,package:item.reference.package});
+  }
+  const project=copy(document.project);
+  project.components=project.components.map(c=>{
+    if(exact(c,"localPartId,pcb,ref,schematic")){
+      const key=localThtKey(c.localPartId);
+      if(!localThtId(c.localPartId)||!localThtReferences.has(key))fail("unknown local part identity");
+      const {localPartId,...rest}=c;return {...rest,lcsc:key};
+    }
+    if(!exact(c,"lcsc,pcb,ref,schematic")||typeof c.lcsc!=="string"||!/^C[0-9]+$/.test(c.lcsc))
+      fail("explicit supplier or local component identity required");
+    return c;
+  });
+  const logical={...project,schemaVersion:1,routes:[]};
+  const active=resolveWorkspace({...base,parts:[...base.parts,...parts]},
+    workspaceDocument(logical,document.evidence),null);
+  const projection=persistentMixedProjection(project,active.catalog,workspaceEditingFootprints(null,active.evidence),
+    active.evidence,true,false,false,false,false,false,false,false,localThtReferences);
+  return {document,project,catalog:active.catalog,projection,localThtReferences};
+}
+export function openLocalThtCommonReviewDocument(base,source){
+  const {document,projection}=localThtCommonContext(base,source);
+  return {document,report:projection.report};
+}
+export function createLocalThtCommonReviewDocument(base,name,width,height,evidence=[]){
+  return openLocalThtCommonReviewDocument(base,{format:"pcbwb-local-tht-common-review",version:1,
+    project:{...createProject(name,width,height),schemaVersion:3,routes:[]},evidence,localParts:[]});
+}
+// Explicit bounded edit API for human and AI callers. Existing copper must
+// remain attached to valid pins and unchanged placement until removed.
+export function editLocalThtCommonReviewDocument(base,source,edit){
+  const {document,project,catalog,projection,localThtReferences}=localThtCommonContext(base,source);
+  const routed=ref=>project.routes.some(r=>r.from.ref===ref||r.to.ref===ref);
+  let logical={...project,schemaVersion:1,routes:[]};
+  const apply=e=>{logical=applyEdit(logical,e,catalog)};
+  switch(edit?.type){
+    case "register-local-tht":
+      if(!exact(edit,"id,reference,type"))fail("explicit local definition required");
+      document.localParts.push({id:edit.id,reference:copy(edit.reference)});break;
+    case "remove-local-tht":
+      if(!exact(edit,"id,type")||!localThtId(edit.id)||!localThtReferences.has(localThtKey(edit.id))||
+         project.components.some(c=>c.lcsc===localThtKey(edit.id)))fail("only unused local definitions may be removed");
+      document.localParts=document.localParts.filter(p=>p.id!==edit.id);break;
+    case "add-local-component":
+    case "add-component":{
+      const local=edit.type==="add-local-component";
+      if(!exact(edit,local?"id,rotation,type,x,y":"lcsc,rotation,type,x,y")||
+         (local?(!localThtId(edit.id)||!localThtReferences.has(localThtKey(edit.id))):
+           (typeof edit.lcsc!=="string"||!/^C[0-9]+$/.test(edit.lcsc))))fail("explicit component identity and placement required");
+      apply({type:"add-component",lcsc:local?localThtKey(edit.id):edit.lcsc});
+      apply({type:"place",view:"pcb",ref:logical.components.at(-1).ref,x:edit.x,y:edit.y,rotation:edit.rotation});
+      break;
+    }
+    case "place":
+      if(!exact(edit,"ref,rotation,type,view,x,y")||(edit.view==="pcb"&&routed(edit.ref)))fail("remove attached routes before PCB placement");
+      apply(edit);break;
+    case "remove-component":
+      if(!exact(edit,"ref,type")||routed(edit.ref)||project.nets.some(n=>n.pins.some(p=>p.ref===edit.ref)))
+        fail("disconnect and remove routes before removal");
+      apply(edit);break;
+    case "connect-pins":
+      if(!exact(edit,"from,to,type,waypoints")||!exact(edit.from,"pin,ref")||!exact(edit.to,"pin,ref"))
+        fail("explicit schematic connection required");
+      apply(edit);break;
+    case "disconnect-schematic-pin":
+      if(!exact(edit,"pin,ref,type")||project.routes.some(r=>[r.from,r.to].some(p=>p.ref===edit.ref&&p.pin===edit.pin)))
+        fail("remove attached routes before disconnecting pin");
+      apply(edit);logical.nets=logical.nets.filter(n=>n.pins.length);break;
+    case "add-route":{
+      if(!exact(edit,"from,layer,to,type,waypoints,width")||!Array.isArray(edit.waypoints)||edit.waypoints.length>100||
+         edit.waypoints.some(p=>!mixedReviewWaypoint(p,true)))fail("explicit route geometry required");
+      const next=addReviewRoute(projection.doc,edit.from,edit.to,edit.layer,edit.width,{layerTransitions:edit.waypoints.some(p=>p.via)});
+      next.routes.at(-1).waypoints=copy(edit.waypoints);project.routes=next.routes;break;
+    }
+    case "remove-route":
+      if(!exact(edit,"id,type"))fail("explicit route identity required");
+      project.routes=removeReviewRoute(projection.doc,edit.id).routes;break;
+    default:fail("unsupported local THT common edit");
+  }
+  document.project={...logical,schemaVersion:3,routes:project.routes,
+    components:logical.components.map(c=>{
+      if(!localThtReferences.has(c.lcsc))return c;
+      const {lcsc,...rest}=c;return {...rest,localPartId:lcsc.slice("@local-tht/".length)};
+    })};
+  return openLocalThtCommonReviewDocument(base,document);
 }
