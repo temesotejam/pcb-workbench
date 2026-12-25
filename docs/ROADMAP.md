@@ -1,3 +1,10 @@
+### Blank detached review board authoring (2026-12-25 JST)
+
+- PR #537 final head d2cccdd2 passed hosted 51786264044, build/Chromium 51786264076 and manufacturing 51786264053; squash merged 31358365.
+- Candidate: explicit blank two-layer draft, bounded dimensions and transactional resizing in detached editor. Existing editing-only kernel admits empty/SMD-first copies; preserve strict default exporter and disable board download until THT is present. Existing nets, routes and placements preserved on resize; invalid shrink rejected. No catalog mutation, fabricated C-code or supplier/assembly approval.
+- 37 isolated assertions with 7 actual repository modules (adapted ESM) passed, editor syntax parsed. Added Node, Chromium and two routed-from-blank KiCad fixture regressions; full CI pending. Local Git DNS failed, Bun/KiCad CLI absent.
+- Common schema-4 currently binds plated identities to registered LCSC entries and fixed JST reference. Do not insert synthetic C-codes or weaken shared manufacturing gates. Next: verify final-head CI, then separate explicit local THT identity/evidence in common logical and physical model, with end-to-end verification. No dependencies, user-design edits or orders.
+
 ### Explicit detached part authoring (2026-12-25 JST)
 
 - PR #536 final head 67d1c742 passed hosted container 51779232029, build/Chromium 51779232064 and independent manufacturing 51779232063; squash merged c932a391.
