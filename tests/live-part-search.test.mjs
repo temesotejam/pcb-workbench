@@ -110,3 +110,26 @@ test("catalog land diagnostics cover reference-only and routable SMD without qua
  assert.equal(catalogLandPattern(passive,{version:1,parts:{C1:{source:entry.source,geometryReviewed:false,pads:pp.map(p=>({...p,shape:"rect"}))}}},pref).withinExampleTolerance,true);
  assert.equal(JSON.stringify([part,entry,ref]),before);
 });
+
+test("catalog independently authored reference round trips without source or geometry approval",async()=>{
+ const {authorLandReference,catalogLandPattern}=await import("../site/catalog.js");
+ const {readFileSync}=await import("node:fs");
+ const ref=JSON.parse(readFileSync(new URL("./fixtures/ti-d0008a-land-example.json",import.meta.url),"utf8"));
+ const part={lcsc:ref.lcsc,manufacturerPart:ref.manufacturerPart,package:ref.package,kind:"ic",designOnly:true,assembly:"smd",pinCount:8,footprint:"jlcpcb:"+ref.lcsc};
+ const rows=ref.pads.map(p=>Object.fromEntries(Object.entries(p).map(([k,v])=>[k,String(v)])));
+ const before=JSON.stringify([part,rows]);
+ const make=(p=part,s=ref.source,d=ref.drawing,rs=rows)=>authorLandReference(p,s,d,rs);
+ const out=make();assert.deepEqual(out,ref);
+ const geometry={version:1,parts:{[part.lcsc]:{source:"exact LCSC footprint resolver",geometryReviewed:false,pads:[],previewPads:ref.pads.map(p=>({...p,shape:"rect"}))}}};
+ const report=catalogLandPattern(part,geometry,out);
+ assert.equal(report.withinExampleTolerance,true);assert.equal(report.orderReady,false);assert.equal(report.sourceAuthenticated,false);
+ for(const p of [{assembly:"tht"},{pinCount:7},{lcsc:"C0"},{footprint:"bad"},{manufacturerPart:""}])assert.throws(()=>make({...part,...p}));
+ for(const s of ["","http://example.org","https://user:pass@example.org","https://example.org/a b"])assert.throws(()=>make(part,s));
+ for(const [k,v] of [["x",""],["y"," "],["width","0"],["height","-1"],["rotation","45"],["x","101"],["y","NaN"],["width","1e1"],["rotation","3601"],["pin","2"]])
+   assert.throws(()=>make(part,ref.source,ref.drawing,rows.map((p,i)=>i===0?{...p,[k]:v}:p)));
+ assert.throws(()=>make(part,ref.source,ref.drawing,rows.slice(1)));
+ assert.throws(()=>make(part,ref.source,ref.drawing,rows.map((p,i)=>i===1?{...p,x:rows[0].x,y:rows[0].y}:p)));
+ const passive={lcsc:"C1",manufacturerPart:"TEST",package:"0603",assembly:"smd",kind:"resistor",footprint:"jlcpcb:C1"};
+ assert.equal(make(passive,ref.source,ref.drawing,rows.slice(0,2)).pads.length,2);
+ assert.equal(JSON.stringify([part,rows]),before);
+});
