@@ -6770,6 +6770,32 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             expect(lt("board")).to_be_disabled()
             lt("load").set_input_files({"name":"local.json","mimeType":"application/json","buffer":json.dumps(local_doc).encode()})
             expect(lt("board")).to_be_enabled()
+            # Use graphical pins for a second net and route; validate against the same JSON.
+            lt("mode").select_option("connect")
+            lt("preview").locator('[data-local-pad="J1:2"]').click()
+            lt("preview").locator('[data-local-pad="J2:2"]').click()
+            expect(lt("preview").locator("[data-local-ratline]")).to_have_count(1)
+            lt("mode").select_option("route")
+            lt("preview").locator('[data-local-pad="J1:2"]').click()
+            lt("preview").locator('[data-local-pad="J2:2"]').click()
+            expect(lt("preview").locator("[data-local-segment]")).to_have_count(2)
+            expect(lt("preview").locator("[data-local-ratline]")).to_have_count(0)
+            with local_page.expect_download() as output:
+                lt("save").click()
+            graphical = json.loads(Path(output.value.path()).read_text())
+            assert len(graphical["project"]["routes"]) == 2
+            assert graphical["project"]["components"] == local_doc["project"]["components"]
+            assert graphical["localParts"] == local_doc["localParts"]
+            lt("mode").select_option("move")
+            lt("preview").locator('[data-local-pad="J1:2"]').click()
+            point = lt("preview").evaluate("(s)=>{const p=new DOMPoint(0,5).matrixTransform(s.getScreenCTM());return {x:p.x,y:p.y}}")
+            local_page.mouse.click(point["x"],point["y"])
+            # The validator blocks movement of a routed component.
+            expect(lt("status")).to_contain_text("以前の設計を保持")
+            lt("cancel").click()
+            with local_page.expect_download() as output:
+                lt("save").click()
+            assert json.loads(Path(output.value.path()).read_text()) == graphical
             assert local_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == initial_storage
             local_context.close()
             assert not errors, errors
