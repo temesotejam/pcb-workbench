@@ -2,6 +2,8 @@ import {requestParts,partReviewRequest} from "./live-part-search.js";
 import {documentedPinFunctions} from "./pin-functions.js";
 import {designPartSpec} from "./project-model.js";
 import {auditLandPattern} from "./part-diagnostics.js";
+import {registeredRoundThtReference} from "./registered-round-tht.js";
+import {createRoundThtCandidate} from "./round-tht-reference.js";
 const $=id=>document.getElementById(id)
 const cell=(row,tag,value)=>{const el=document.createElement(tag);el.textContent=String(value??"未確認");row.append(el);return el}
 const official=id=>"https://jlcpcb.com/partdetail/"+id
@@ -130,6 +132,82 @@ function landPatternControl(parent,part){
  landReferenceAuthor(details,part);
  parent.append(details);
 }
+// Compare explicit nominal round PTH geometry to the registered REVIEW model,
+// not to LCSC observations. The registered copper diameter is a design choice.
+export function catalogRoundThtComparison(part,reference){
+ const fail=m=>{throw Error("Round THT comparison: "+m)};
+ if(part?.assembly!=="tht"||part.kind!=="connector"||part.manufacturer!=="JST"||
+    part.designOnly!==true||part.footprint!=="jlcpcb:"+part.lcsc)fail("unsupported registered part");
+ const model=registeredRoundThtReference(part.lcsc);
+ if(part.manufacturerPart!==model.manufacturerPart||part.package!==model.package||
+    part.pinCount!==model.pads.length||reference?.manufacturerPart!==model.manufacturerPart||
+    reference?.package!==model.package||reference?.pads?.length!==model.pads.length)fail("identity mismatch");
+ if(typeof reference.source!=="string"||
+    !/^https:\/\/[A-Za-z0-9.-]+(?::[0-9]+)?(?:[/?#][^\s\\]*)?$/.test(reference.source))fail("invalid source URL");
+ const expected=createRoundThtCandidate(reference).pads, actual=createRoundThtCandidate(model).pads;
+ const center=ps=>{
+   const x=ps.reduce((s,p)=>s+p.x,0)/ps.length,y=ps.reduce((s,p)=>s+p.y,0)/ps.length;
+   return ps.map(p=>({...p,x:p.x-x,y:p.y-y}));
+ };
+ const a=center(actual),b=center(expected);
+ const rotate=(x,y,k)=>[[x,y],[-y,x],[-x,-y],[y,-x]][k];
+ const options=[0,1,2,3].map(k=>{
+   const rows=a.map((p,i)=>{
+     const q=b[i],[x,y]=rotate(p.x,p.y,k);
+     return {pin:p.pin,centerErrorMm:Math.hypot(x-q.x,y-q.y),
+       drillDeltaMm:p.drill-q.drill,diameterDeltaMm:p.diameter-q.diameter,
+       modelRingMm:(p.diameter-p.drill)/2,referenceRingMm:(q.diameter-q.drill)/2};
+   });
+   return {rotationDegrees:k*90,rows,maxCenterErrorMm:Math.max(...rows.map(p=>p.centerErrorMm))};
+ });
+ options.sort((a,b)=>a.maxCenterErrorMm-b.maxCenterErrorMm||a.rotationDegrees-b.rotationDegrees);
+ const best=options[0],pitch=[];
+ for(let i=0;i<a.length;i++)for(let j=i+1;j<a.length;j++){
+   const distance=(ps)=>Math.hypot(ps[i].x-ps[j].x,ps[i].y-ps[j].y);
+   pitch.push({pins:[a[i].pin,a[j].pin],modelDistanceMm:distance(a),referenceDistanceMm:distance(b),
+     deltaMm:distance(a)-distance(b)});
+ }
+ const maxPitchErrorMm=Math.max(...pitch.map(p=>Math.abs(p.deltaMm)));
+ const maxDrillErrorMm=Math.max(...best.rows.map(p=>Math.abs(p.drillDeltaMm)));
+ const maxDiameterErrorMm=Math.max(...best.rows.map(p=>Math.abs(p.diameterDeltaMm)));
+ const exampleToleranceMm=.05;
+ return {format:"pcbwb-round-tht-nominal-diagnostic",version:1,lcsc:part.lcsc,
+   modelSource:model.source,modelDrawing:model.drawing,referenceSource:reference.source,
+   referenceDrawing:reference.drawing,referenceDatum:reference.datum,exampleToleranceMm,
+   ...best,pitch,maxPitchErrorMm,maxDrillErrorMm,maxDiameterErrorMm,
+   withinExampleTolerance:[best.maxCenterErrorMm,maxPitchErrorMm,maxDrillErrorMm,maxDiameterErrorMm].every(v=>v<=exampleToleranceMm+1e-9),
+   scope:"registered-review-model-vs-supplied-round-pth-only",supplierGeometryObserved:false,
+   independentSourceVerified:false,sourceAuthenticated:false,geometryReviewed:false,platingQualified:false,orderReady:false};
+}
+function roundThtComparisonControl(parent,part){
+ const details=document.createElement("details"),summary=document.createElement("summary");
+ summary.textContent="丸形THT寸法比較（参考）";details.append(summary);
+ cell(details,"p","登録済みの設計参考モデルと別途入力した pcbwb-round-tht-reference v1 を比較します。mm・同じ面から見た座標。登録銅箔径は設計参考値でメーカー指定値ではありません。実LCSC形状・実装方向・めっき適合性・発注可否は確認しません。");
+ const input=document.createElement("input");input.type="file";input.accept=".json,application/json";
+ input.setAttribute("aria-label",part.lcsc+" THT寸法JSON");details.append(input);
+ const status=cell(details,"p","未比較");status.setAttribute("role","status");
+ const report=document.createElement("pre");details.append(report);
+ let epoch=0;
+ input.addEventListener("change",async()=>{
+   const id=++epoch,file=input.files?.[0];report.textContent="";status.textContent="未比較";
+   if(!file)return;
+   try{
+     if(file.size>65536)throw Error("JSON size exceeds 64 KiB");
+     const result=catalogRoundThtComparison(part,JSON.parse(await file.text()));
+     if(id!==epoch)return;
+     status.textContent=(result.withinExampleTolerance?"参考許容差内":"寸法差あり")+"（設計参考モデル・未認証・発注不可）";
+     const mm=v=>v.toFixed(4)+" mm";
+     report.textContent="資料: "+result.referenceSource+" / "+result.referenceDrawing+"\n"+
+       "登録モデル: "+result.modelDrawing+"\n"+
+       "中心誤差最大 "+mm(result.maxCenterErrorMm)+" / ピン間隔差最大 "+mm(result.maxPitchErrorMm)+
+       " / 穴径差最大 "+mm(result.maxDrillErrorMm)+" / 銅箔径差最大 "+mm(result.maxDiameterErrorMm)+"\n"+
+       result.rows.map(p=>p.pin+": 中心 "+mm(p.centerErrorMm)+" / Δ穴径 "+mm(p.drillDeltaMm)+
+         " / Δ銅箔径 "+mm(p.diameterDeltaMm)+" / 公称リング "+mm(p.modelRingMm)).join("\n");
+   }catch(e){if(id===epoch)status.textContent="比較不可: "+e.message}
+ });
+ parent.append(details);
+}
+
 function sourceLink(parent,url,label){
  const a=document.createElement("a");a.href=url;a.textContent=label;a.target="_blank";a.rel="noopener noreferrer";parent.append(a);
 }
@@ -174,6 +252,9 @@ function renderRows(target,parts,live=false,query="",observedAt=""){
     sourceLink(details,evidence.orderingUrl,"型番根拠");action.append(details);
    }
    if(p.assembly==="smd"&&designPartSpec(p))landPatternControl(action,p);
+   if(p.assembly==="tht"&&p.kind==="connector"){
+    try{const model=registeredRoundThtReference(p.lcsc);if(p.manufacturerPart===model.manufacturerPart&&p.package===model.package&&p.pinCount===model.pads.length)roundThtComparisonControl(action,p)}catch{/* unsupported registered geometry */}
+   }
   }
   button.textContent="部品番号をコピー"
   button.onclick=async()=>{try{await navigator.clipboard.writeText(id);$("catalog-status").textContent=id+" をコピーしました。チャットで指定できます。"}catch{$("catalog-status").textContent="部品番号: "+id}}
