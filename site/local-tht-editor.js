@@ -2,7 +2,7 @@
 import {parseLocalCommand,runLocalCommand,LOCAL_COMMAND_LIMIT,localGraphicEdit} from "./local-tht-command.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {localThtSchematicView,exportLocalThtLogicalBundle} from "./round-tht-migration.js";
-export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
+export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,readServiceJson}){
   const panel=document.createElement("details");
   panel.id="local-tht-common-panel";
   panel.innerHTML=`<summary>独自THT部品の回路図・PCB共通設計（2層・参考）</summary>
@@ -21,6 +21,8 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
   <button type="button" id="local-tht-save">設計JSON保存</button>
   <button type="button" id="local-tht-logical">論理ネットリスト保存（配置・配線なし）</button>
   <button type="button" id="local-tht-board">KiCad参考基板保存</button>
+  <button type="button" id="local-tht-fabrication">独立DRC・Gerber・ドリル参考ZIP取得</button>
+  <p id="local-tht-fabrication-status" role="status">同一オリジンの製造レビューサービスが必要です。GitHub Pages単体では実行できません。</p>
   <h3>独自THT部品を登録・配置（参考形状）</h3>
   <p>メーカー図面等を参照して入力してください。寸法・実在性の認証や製造承認は行いません。</p>
   <label>部品ID<input id="local-tht-part-id" maxlength="40"></label>
@@ -53,7 +55,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
   </fieldset>`;
   parent.append(panel);
   const $=id=>panel.querySelector("#local-tht-"+id);
-  let state=null,epoch=0,selected=null,points=[];
+  let state=null,epoch=0,selected=null,points=[],fabricationBusy=false;
   const status=message=>{$("status").textContent=message};
   const svg=$("preview");
   const node=(tag,attrs,parent=svg)=>{
@@ -177,6 +179,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
   const render=()=>{
     $("controls").disabled=!state;
     $("board").disabled=!state?.report.board;
+    $("fabrication").disabled=fabricationBusy||!state?.report.board||!!state.report.preview.ratlines.length||!state.document.project.components.some(c=>c.localPartId);
     renderPreview();renderParts();
     if(!state)return;
     const schematic=localThtSchematicView(catalog(),state.document);
@@ -187,7 +190,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
       components:project.components,nets:project.nets,routes:project.routes,
       platedHoles:state.report.expectedDrills?.length??0,orderReady:false},null,2);
   };
-  const replace=next=>{state=next;epoch++;clearDraft();render();status("変更反映済み（独立DRC未実行・発注不可）")};
+  const replace=next=>{state=next;epoch++;clearDraft();render();$("fabrication-status").textContent="現在の設計は独立検証未実行・発注不可";status("変更反映済み（独立DRC未実行・発注不可）")};
   const attempt=fn=>{try{fn()}catch(e){status("拒否（以前の設計を保持）: "+e.message)}};
   $("new").onclick=()=>attempt(()=>{
     const next=runLocalCommand(catalog(),null,{type:"new",name:$("name").value,width:$("width").valueAsNumber,height:$("height").valueAsNumber});
@@ -226,5 +229,66 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace}){
     if(!state?.report.board)throw Error("参考基板なし");
     download("DO_NOT_ORDER-local-tht.kicad_pcb",state.report.board);
   });
+  $("fabrication").onclick=async()=>{
+    if(fabricationBusy||$("fabrication").disabled)return;
+    const snapshot=state,token=epoch,base=catalog(),current=()=>token===epoch&&snapshot===state&&base===catalog();
+    const message=$("fabrication-status");
+    if(!window.confirm("独自部品の資料・型番・実装適合性は未検証です。発注不可の参考ZIPを取得するため、設計と資料を同一オリジンのサービスに送信しますか？")){
+      message.textContent="送信をキャンセルしました";return;
+    }
+    fabricationBusy=true;render();message.textContent="製造レビューサービス確認中…";
+    try{
+      if(!globalThis.crypto?.subtle)throw Error("ZIP照合にはHTTPSまたはlocalhostが必要です");
+      const source=new TextEncoder().encode(JSON.stringify(snapshot.document));
+      if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
+      const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+      const sourceHash=await sha(source);
+      const endpoint=new URL("/api/local-tht-fabrication-review",location.origin);
+      if(!current())return;
+      const {readManufacturingCapability}=await import("./manufacturing-capabilities.js");
+      const info=await readManufacturingCapability(endpoint,"zip",{cache:"no-store",redirect:"error"},current,readServiceJson);
+      if(info?.service!=="pcbwb-local-tht-fabrication-review-v1"||info.orderReady!==false||
+         info.independentDrc!==true||info.copperLayers!==2||info.gerberLayers!==6||info.partsReview!==false||
+         info.assemblyVerified!==false||info.sourceAuthenticityVerified!==false||info.partIdentityVerified!==false||info.manifestFiles!==11)
+        throw Error("未対応の独自THT製造レビューサービス");
+      if(!current())return;
+      message.textContent="独立DRC・Gerber・ドリル・ネット照合中…";
+      const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
+      if(!current()){await response.body?.cancel();return;}
+      const max=32*1024*1024,declared=response.headers.get("Content-Length");
+      if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max)){await response.body?.cancel();throw Error("レスポンスサイズが不正です")}
+      if(!response.body)throw Error("レスポンスがありません");
+      const reader=response.body.getReader(),chunks=[];let size=0;
+      try{
+        for(;;){
+          const {done,value}=await reader.read();
+          if(!current()){if(!done)await reader.cancel();return;}
+          if(done)break;
+          size+=value.byteLength;
+          if(size>max){await reader.cancel();throw Error("レスポンスが大きすぎます")}
+          chunks.push(value);
+        }
+      }finally{reader.releaseLock()}
+      const bytes=new Uint8Array(size);let offset=0;
+      for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
+      if(!response.ok){
+        const detail=response.headers.get("content-type")?.includes("application/json")&&size<=4096?JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)).error:null;
+        throw Error(detail||("HTTP "+response.status));
+      }
+      if(!response.headers.get("content-type")?.startsWith("application/zip")||
+         response.headers.get("X-PCBWB-Source-SHA256")!==sourceHash||
+         size<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||
+         response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("参考ZIPのハッシュ照合に失敗しました");
+      if(!current())return;
+      const {hostedLocalThtReviewSummary}=await import("./browser-independent-review-project.js");
+      const summary=await hostedLocalThtReviewSummary(bytes,source);
+      if(!current())return;
+      const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=document.createElement("a");
+      a.href=url;a.download="PCBWB-LOCAL-THT-REVIEW-DO-NOT-ORDER.zip";document.body.append(a);
+      a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      message.textContent="独立照合済み参考ZIP取得（発注不可） · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · 部品穴 "+summary.componentHoles+" / ビア穴 "+summary.viaHoles+" · 独自部品の資料・型番未検証 · BOM/CPL・シルク未対応";
+    }catch(e){if(current())message.textContent="取得不可: "+e.message}
+    finally{fabricationBusy=false;render();if(!current())message.textContent="設計変更のため以前の出力結果を破棄しました"}
+  };
   render();
 }
