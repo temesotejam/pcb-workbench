@@ -1,3 +1,10 @@
+### Blank detached review board lifecycle CI repair (2026-12-25 JST)
+
+- PR #538 head 189b5023: independent manufacturing 51794715275 and hosted container 51794715272 passed; build 51794715365 failed in real Chromium (tests/browser_round_tht.py:164). The former test expected deletion of the final THT component to be rejected even with explicit cascade. Empty editing-only documents are intentionally now allowed; strict board export still refuses them. Retain rejection without explicit cascade.
+- Disable pin/net/route creation controls for empty drafts and route selection/removal when no routes exist. Keep independent part creation and JSON save available. Updated Chromium regression for last-component cascade, new-board confirmation cancellation, routed resize nonmutation and final THT removal leaving SMD-only draft. No qualification or export gate changes.
+- This run: 26 isolated assertions against seven actual repository modules (ESM adapted, synthetic parts) passed for empty/SMD/mixed lifecycle, strict export rejection, connectivity and routed resize; 20 assertions against actual syncNetControls with mock DOM passed; editor syntax parsed. Direct Git DNS failed; Bun and KiCad CLI absent. Real final-head Chromium and full CI not yet verified; do not merge until all three pass.
+- Next: verify final-head CI, then integrate explicit local THT identities into common logical/physical schema without synthetic LCSC IDs, preserve source evidence and fail-closed manufacturing. No user design changes, new dependencies or orders.
+
 ### Blank detached review board authoring (2026-12-25 JST)
 
 - PR #537 final head d2cccdd2 passed hosted 51786264044, build/Chromium 51786264076 and manufacturing 51786264053; squash merged 31358365.
