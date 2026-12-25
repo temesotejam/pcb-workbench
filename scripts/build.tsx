@@ -11,6 +11,7 @@ import { buildProjectInput, projectToCircuitPlan, planMetadata, neutralEnginePla
 import { NativeDesign } from "./native-design"
 import catalog from "../library/catalog.json"
 import { normalizeFootprint } from "../site/footprint-preview.js"
+import { roundThtObservation } from "../site/round-tht-observation.js"
 import { qualifiedWorkspaceProject } from "./qualified-workspace.js"
 import { readJson } from "./workspace-json.mjs"
 import { designPartSpec } from "../site/project-model.js"
@@ -287,11 +288,16 @@ if(!reviewZip.success)throw new Error(reviewZip.logs.map(String).join("\n"))
 await cp(resolve(root,"library","catalog.json"),resolve(out,"catalog.json"))
 // Publish only supported numeric pad geometry, not raw library assets or model metadata.
 const parts:Record<string,unknown>={}
+const thtObservations:Record<string,unknown>={}
 for(const p of catalog.parts){
   // Plated connector geometry is not a numbered SMD preview. Keep it logical-only
   // until a dedicated THT reference and independent physical validation are available.
   if(p.assembly==="tht"){
     parts[p.lcsc]={pads:[],geometryReviewed:false,error:"THT part; physical pad preview not qualified"}
+    try{
+      const exact=await jlcpcbFootprintResolver(p.lcsc)
+      thtObservations[p.lcsc]=roundThtObservation(p,exact.footprintCircuitJson)
+    }catch(e){console.warn("Round THT observation unavailable for",p.lcsc,String(e))}
     continue
   }
   if("designOnly" in p && p.designOnly===true){
@@ -310,6 +316,7 @@ for(const p of catalog.parts){
   }catch(e){console.warn("Preview unavailable for",p.lcsc,String(e));parts[p.lcsc]={pads:[],error:"Exact pad preview unavailable"}}
 }
 await writeFile(resolve(out,"footprint-preview.json"),JSON.stringify({version:1,parts},null,2))
+await writeFile(resolve(out,"round-tht-observations.json"),JSON.stringify({version:1,parts:thtObservations},null,2))
 }
 const index=[]
 let failed=false
