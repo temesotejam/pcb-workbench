@@ -1,7 +1,7 @@
 import {migrateRoundThtProject} from "./round-tht-migration.js";
 import {addRegisteredRoundTht} from "./registered-round-tht.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
-import {addExplicitReviewComponent,duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "./round-tht-edit.js";
+import {createBlankReviewBoard,resizeReviewBoard,addExplicitReviewComponent,duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "./round-tht-edit.js";
 import {snapRoutePoint} from "./route-geometry.js";
 
 const $=id=>document.getElementById(id);
@@ -122,14 +122,15 @@ function syncPlacement(preferred=""){
     option.value=c.ref;option.textContent=c.ref;select.append(option);
   }
   if(accepted?.doc.components.some(c=>c.ref===preferred))select.value=preferred;
-  select.disabled=$("placement-move").disabled=$("placement-rotate").disabled=!accepted;
+  select.disabled=$("placement-move").disabled=$("placement-rotate").disabled=!accepted?.doc.components.length;
   for(const id of ["component-new-ref","component-x","component-y","component-add","component-remove","component-cascade","registered-tht","registered-tht-add","explicit-part-json","explicit-part-add"])$(id).disabled=!accepted;
+  for(const id of ["component-add","component-remove","component-cascade"])$(id).disabled=!accepted?.doc.components.length;
   $("component-cascade").checked=false;
   armPlacement(false);syncNetControls();
 }
 const placementHint="配線端点は部品に追従します。中継点は固定。移動後もDRCは未実行です。";
 function invalidate(message="入力が変更されました。再検証してください。"){
-  accepted=null;$("save").disabled=$("board").disabled=true;
+  accepted=null;$("save").disabled=$("board").disabled=$("resize-board").disabled=true;
   $("preview").replaceChildren();$("status").textContent=message;
   syncPlacement();$("placement-status").textContent=placementHint;$("component-status").textContent="";$("net-status").textContent="";$("route-status").textContent="";
 }
@@ -171,12 +172,14 @@ function draw(){
   }
 }
 function checkedReport(doc){
-  const report=buildRoundThtReviewBoard(doc,{includePreview:true});
-  if(report.board.length>4*1024*1024)throw Error("参考基板が大きすぎます");
+  const report=buildRoundThtReviewBoard(doc,{includePreview:true,editingOnly:true});
+  if(report.board!==null&&report.board.length>4*1024*1024)throw Error("参考基板が大きすぎます");
   return report;
 }
 function showAccepted(doc,report,preferred){
-  accepted={doc,report};syncPlacement(preferred);draw();$("save").disabled=$("board").disabled=false;
+  accepted={doc,report};syncPlacement(preferred);draw();
+  $("save").disabled=false;$("board").disabled=typeof report.board!=="string";
+  $("resize-board").disabled=false;$("draft-width").value=doc.board.width;$("draft-height").value=doc.board.height;
   $("status").textContent="形状検証済み（DRC未実行・発注不可）：部品 "+report.components+" / 穴 "+report.expectedDrills.length+" / 配線区間 "+report.segments;
 }
 function validate(){
@@ -221,6 +224,25 @@ function download(name,body){
   a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function load(doc){epoch++;$("input").value=JSON.stringify(doc,null,2);validate();}
+const dimension=id=>$(id).value.trim()===""?NaN:Number($(id).value);
+$("new-blank").onclick=()=>{
+  try{
+    const doc=createBlankReviewBoard(dimension("draft-width"),dimension("draft-height"));
+    checkedReport(doc);
+    if($("input").value.trim()&&!window.confirm("現在の作業コピーを置き換えます。必要なら先にJSONを保存してください。"))return;
+    load(doc);$("board-settings-status").textContent="空の作業コピーを作成しました。";
+  }catch(e){$("board-settings-status").textContent="変更を拒否しました："+e.message;}
+};
+$("resize-board").onclick=()=>{
+  if(!accepted)return;
+  try{
+    const doc=resizeReviewBoard(accepted.doc,dimension("draft-width"),dimension("draft-height"));
+    const report=checkedReport(doc),raw=JSON.stringify(doc,null,2);
+    if(raw.length>LIMIT)throw Error("入力上限200万文字");
+    armWaypoint();epoch++;$("input").value=raw;showAccepted(doc,report,$("placement-ref").value);
+    $("board-settings-status").textContent="基板寸法を更新しました（DRC未実行）。";
+  }catch(e){$("board-settings-status").textContent="変更を拒否しました（元の設計を保持）："+e.message;}
+};
 $("example-tht").onclick=()=>load(base);
 $("example-mixed").onclick=()=>load({...base,components:[component("J1",tht,-6,0,90),component("R1",smd,6,0)],nets:[{name:"N1",pins:[pin("J1","1"),pin("R1","1")]}],routes:[route("T1","N1",pin("J1","1"),pin("R1","1"))]});
 $("input").addEventListener("input",()=>{epoch++;invalidate();});
@@ -337,5 +359,5 @@ document.addEventListener("keydown",event=>{
   if(event.key==="Escape"&&placementArmed){armPlacement(false);$("placement-status").textContent=placementHint;}
 });
 $("save").onclick=()=>{if(accepted)download("round-tht-review.json",JSON.stringify(accepted.doc,null,2));};
-$("board").onclick=()=>{if(accepted)download("DO_NOT_ORDER-round-tht-review.kicad_pcb",accepted.report.board);};
+$("board").onclick=()=>{if(typeof accepted?.report.board==="string")download("DO_NOT_ORDER-round-tht-review.kicad_pcb",accepted.report.board);};
 load(base);
