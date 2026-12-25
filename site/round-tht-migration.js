@@ -806,6 +806,13 @@ export function openLocalThtCommonReviewDocument(base,source){
   const {document,projection}=localThtCommonContext(base,source);
   return {document,report:projection.report};
 }
+// Read-only adapter for the existing schematic renderer. The compatibility
+// identities and catalog are ephemeral; only document is saved or exported.
+export function localThtSchematicView(base,source){
+  const {project,catalog,localThtReferences}=localThtCommonContext(base,source);
+  return {project:{...project,schemaVersion:1,routes:[]},catalog:{...catalog,
+    parts:catalog.parts.map(p=>localThtReferences.has(p.lcsc)?{...p,value:p.manufacturerPart}:p)}};
+}
 export function createLocalThtCommonReviewDocument(base,name,width,height,evidence=[]){
   return openLocalThtCommonReviewDocument(base,{format:"pcbwb-local-tht-common-review",version:1,
     project:{...createProject(name,width,height),schemaVersion:3,routes:[]},evidence,localParts:[]});
@@ -832,7 +839,17 @@ export function editLocalThtCommonReviewDocument(base,source,edit){
          (local?(!localThtId(edit.id)||!localThtReferences.has(localThtKey(edit.id))):
            (typeof edit.lcsc!=="string"||!/^C[0-9]+$/.test(edit.lcsc))))fail("explicit component identity and placement required");
       apply({type:"add-component",lcsc:local?localThtKey(edit.id):edit.lcsc});
-      apply({type:"place",view:"pcb",ref:logical.components.at(-1).ref,x:edit.x,y:edit.y,rotation:edit.rotation});
+      const ref=logical.components.at(-1).ref;
+      apply({type:"place",view:"pcb",ref,x:edit.x,y:edit.y,rotation:edit.rotation});
+      // Place new schematic symbols on separate slots, independent of PCB XY.
+      // Existing symbols (including loaded documents) are never repositioned.
+      const occupied=logical.components.filter(c=>c.ref!==ref).map(c=>c.schematic);
+      for(let i=0;i<=4*occupied.length;i++){
+        const x=(i%6)*20,y=-Math.floor(i/6)*20;
+        if(occupied.every(p=>Math.abs(p.x-x)>=15||Math.abs(p.y-y)>=15)){
+          apply({type:"place",view:"schematic",ref,x,y,rotation:0});break;
+        }
+      }
       break;
     }
     case "place":
@@ -845,6 +862,13 @@ export function editLocalThtCommonReviewDocument(base,source,edit){
     case "connect-pins":
       if(!exact(edit,"from,to,type,waypoints")||!exact(edit.from,"pin,ref")||!exact(edit.to,"pin,ref"))
         fail("explicit schematic connection required");
+      apply(edit);break;
+    // Drawing-only edits do not change membership or physical copper.
+    case "update-schematic-wire":
+      if(!exact(edit,"id,type,waypoints"))fail("explicit wire layout required");
+      apply(edit);break;
+    case "remove-schematic-wire":
+      if(!exact(edit,"id,type"))fail("explicit wire identity required");
       apply(edit);break;
     case "disconnect-schematic-pin":
       if(!exact(edit,"pin,ref,type")||project.routes.some(r=>[r.from,r.to].some(p=>p.ref===edit.ref&&p.pin===edit.pin)))

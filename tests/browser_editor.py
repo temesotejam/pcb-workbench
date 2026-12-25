@@ -6774,7 +6774,17 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             expect(lt("part-remove")).to_be_disabled()
             lt("part-x").fill("8")
             lt("part-place").click()
-            local_edit(edits[3:])
+            schematic = lt("schematic")
+            expect(schematic.locator('[data-ref="J1"]')).to_have_count(1)
+            expect(schematic.locator('[data-ref="J2"]')).to_have_count(1)
+            assert schematic.locator('[data-ref="J1"]').get_attribute("transform") != schematic.locator('[data-ref="J2"]').get_attribute("transform")
+            schematic.locator('[data-ref="J2"]').press("ArrowUp")
+            schematic.locator('[data-ref="J2"]').press("r")
+            schematic.locator('[data-ref="J1"] [data-pin="1"]').click()
+            schematic.locator('[data-ref="J2"] [data-pin="1"]').click()
+            expect(schematic.locator("[data-schematic-wire]")).to_have_count(1)
+            expect(lt("preview").locator("[data-local-ratline]")).to_have_count(1)
+            local_edit(edits[4:])
             expect(lt("status")).to_contain_text("変更反映済み")
             expect(lt("board")).to_be_enabled()
             with local_page.expect_download() as output:
@@ -6782,6 +6792,9 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             local_doc = json.loads(Path(output.value.path()).read_text())
             assert local_doc["project"]["components"][0]["localPartId"] == "header"
             assert len(local_doc["project"]["routes"]) == 1
+            assert local_doc["project"]["components"][1]["schematic"]["rotation"] == 90
+            assert local_doc["project"]["components"][1]["schematic"]["y"] != 0
+            assert local_doc["project"]["nets"][0]["schematicWires"][0]["from"] == start
             assert "@local-tht/" not in json.dumps(local_doc)
             local_edit([{"type":"remove-route","id":"T1"},{"type":"remove-component","ref":"J1"}])
             expect(lt("status")).to_contain_text("以前の設計を保持")
@@ -6821,6 +6834,19 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             with local_page.expect_download() as output:
                 lt("save").click()
             assert json.loads(Path(output.value.path()).read_text()) == graphical
+            # A physical route blocks electrical detach; drawing-only edits retain copper.
+            schematic.locator('[data-ref="J1"] [data-pin="1"]').press("Shift+Delete")
+            expect(lt("status")).to_contain_text("以前の設計を保持")
+            local_edit([{"type":"update-schematic-wire","id":"W1","waypoints":[{"x":9,"y":4}]}])
+            expect(schematic.locator('[data-schematic-waypoint="W1:0"]')).to_have_count(1)
+            schematic.locator('[data-schematic-wire="W1"]').press("Delete")
+            expect(schematic.locator('[data-schematic-wire="W1"]')).to_have_count(0)
+            with local_page.expect_download() as output:
+                lt("save").click()
+            drawing = json.loads(Path(output.value.path()).read_text())
+            assert drawing["project"]["routes"] == graphical["project"]["routes"]
+            assert [n["pins"] for n in drawing["project"]["nets"]] == [n["pins"] for n in graphical["project"]["nets"]]
+            assert drawing["project"]["components"] == graphical["project"]["components"]
             assert local_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == initial_storage
             local_context.close()
             assert not errors, errors
