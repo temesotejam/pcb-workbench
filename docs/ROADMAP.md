@@ -1,3 +1,10 @@
+### Detached external round THT observations (2026-12-25 JST)
+
+- PR #535 final head df926545 passed manufacturing 51764357495, hosted container 51764357483 and build/Chromium 51764357515; squash merged 7059744a.
+- Candidate: reuse pinned existing exact LCSC resolver and publish a separate round-tht-observations.json for complete circular plated-hole observations. Existing footprint-preview pads remain empty for THT. Strict numbered pins, finite dimensions, no extra physical holes or unsupported shapes. Missing/unsupported observations omit the entry; no nominal fallback. Catalog compares observed geometry against registered review model via existing center/pitch/drill/copper diagnostic, six-decimal-mm normalization and conservative existing candidate bounds. No supplier authenticity, assembly orientation, plating, routing or manufacturing admission.
+- 26 isolated V8 normalization assertions and 42 actual-source integrated diagnostic assertions passed with synthetic 2/4-pin data; catalog syntax parsed. Added Node and Chromium regressions. Live resolver output, actual browser and full CI pending. Direct git DNS failed; Bun and KiCad CLI absent.
+- Next: verify final-head CI and real published observation availability. If exact suppliers use rectangular first-pin pads, add a separate bounded shape diagnostic rather than approximating them as circles. Then prioritize independent custom-part authoring/admission and mixed generic boards. No dependencies, user design edits, stock claims, orders or payments.
+
 ### Catalog round THT nominal diagnostic (2026-12-25 JST)
 
 - PR #534 final head 523cf173 passed build/Chromium 51757162364, manufacturing 51757162375 and hosted container 51757162408; squash merged 8153d8e0.
