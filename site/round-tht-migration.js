@@ -892,3 +892,63 @@ export function editLocalThtCommonReviewDocument(base,source,edit){
     })};
   return openLocalThtCommonReviewDocument(base,document);
 }
+
+
+// Portable logical interchange for independently named local THT parts.
+// No private compatibility key is serialized, and no copper or approval is restored.
+export function exportLocalThtLogicalBundle(base,source){
+  const {document,project,catalog,localThtReferences}=localThtCommonContext(base,source);
+  const netlist=exportLogicalNetlist({...project,schemaVersion:1,routes:[]},catalog);
+  netlist.components=netlist.components.map(c=>{
+    if(!localThtReferences.has(c.lcsc))return c;
+    const {lcsc,...rest}=c;
+    return {...rest,localPartId:lcsc.slice("@local-tht/".length)};
+  });
+  const usedLocal=new Set(document.project.components.map(c=>c.localPartId));
+  const usedSupplier=new Set(document.project.components.map(c=>c.lcsc));
+  return copy({format:"pcbwb-local-tht-logical-bundle",version:1,orderReady:false,netlist,
+    localParts:document.localParts.filter(p=>usedLocal.has(p.id)),
+    evidence:document.evidence.filter(e=>usedSupplier.has(e.candidate.lcsc))});
+}
+
+export function importLocalThtLogicalBundle(base,bundle){
+  if(!exact(bundle,"evidence,format,localParts,netlist,orderReady,version")||
+     bundle.format!=="pcbwb-local-tht-logical-bundle"||bundle.version!==1||bundle.orderReady!==false||
+     !Array.isArray(bundle.localParts)||bundle.localParts.length>16||
+     !Array.isArray(bundle.evidence)||bundle.evidence.length>16||
+     !exact(bundle.netlist,"components,format,nets,orderReady,projectName,scope,version")||
+     !Array.isArray(bundle.netlist.components)||bundle.netlist.components.length>64||
+     !Array.isArray(bundle.netlist.nets)||bundle.netlist.nets.length>128||
+     new TextEncoder().encode(JSON.stringify(bundle)).length>2000000)
+    fail("invalid portable local THT logical bundle");
+  const blank={format:"pcbwb-local-tht-common-review",version:1,
+    project:{...createProject("Logical import"),schemaVersion:3,routes:[]},
+    localParts:bundle.localParts,evidence:bundle.evidence};
+  const {document,catalog,localThtReferences}=localThtCommonContext(base,blank);
+  const usedLocal=new Set(),usedSupplier=new Set();
+  const netlist=copy(bundle.netlist);
+  netlist.components=netlist.components.map(c=>{
+    if(!c||typeof c!=="object"||Array.isArray(c))fail("invalid logical component");
+    if(Object.hasOwn(c,"localPartId")){
+      const key=localThtKey(c.localPartId);
+      if(Object.hasOwn(c,"lcsc")||!localThtId(c.localPartId)||!localThtReferences.has(key))
+        fail("unknown or ambiguous local logical identity");
+      usedLocal.add(c.localPartId);
+      const {localPartId,...rest}=c;return {...rest,lcsc:key};
+    }
+    if(typeof c.lcsc!=="string"||!/^C[0-9]+$/.test(c.lcsc))fail("invalid supplier identity");
+    usedSupplier.add(c.lcsc);
+    return c;
+  });
+  if(document.localParts.some(p=>!usedLocal.has(p.id))||
+     document.evidence.some(e=>!usedSupplier.has(e.candidate.lcsc)))
+    fail("unused reference in portable logical bundle");
+  const project=importLogicalNetlist(netlist,catalog);
+  project.components=project.components.map(c=>{
+    if(!localThtReferences.has(c.lcsc))return c;
+    const {lcsc,...rest}=c;
+    return {...rest,localPartId:lcsc.slice("@local-tht/".length)};
+  });
+  return openLocalThtCommonReviewDocument(base,{...document,
+    project:{...project,schemaVersion:3,routes:[]}});
+}
