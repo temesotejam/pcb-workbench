@@ -155,14 +155,14 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
     if(includeGerbers){
       run("kicad-cli",["pcb","export","gerbers","--layers",singleMountFourLayer?"F.Cu,In1.Cu,In2.Cu,B.Cu,Edge.Cuts,F.Paste,B.Paste,F.Mask,B.Mask":"F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask",
         "-o",plot+"/","reference.kicad_pcb"]);
-      gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot,...(singleMountFourLayer?[join(dir,"reference.kicad_pcb")]:[])],{cwd:root,
+      gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot,...((singleMountFourLayer||localTht)?[join(dir,"reference.kicad_pcb")]:[])],{cwd:root,
         input:JSON.stringify({board:{width:document.project.board.width,height:document.project.board.height},preview:report.preview,
           verifyPaste:true,verifyMask:true,commonMountReview:true,...(singleMountFourLayer?{fourLayer:true,verifyBackPaste:true}:{})})}));
       checkCommonGerberAudit(gerber,report.preview,layerOptions);
-      // Single-mount candidates are zone-free. The existing four-layer auditor
-      // compares regions against the exact serialized board; require zero regions.
+      // Both explicit zone-free modes pass the exact serialized board to the
+      // region auditor. Missing counts are not equivalent to zero.
       if((singleMountFourLayer||localTht)&&Object.values(gerber.layers).some(layer=>layer.regions!==0))
-        throw Error("Unexpected copper regions in single-mount review");
+        throw Error("Unexpected or missing copper region count in zone-free review");
     }
     if(sha(readFileSync(join(dir,"reference.kicad_pcb")))!==sha(board))throw Error("Reviewed board bytes changed");
     let netAudit;
