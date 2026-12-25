@@ -1196,7 +1196,7 @@ def run():
                         expect(side("silk-status")).to_contain_text("1 / 500")
                         expect(side("zoned-silk-plots")).to_be_enabled()
                         expect(side("auto-review")).to_be_enabled()
-                        for unavailable in ("zone-plots","zoned-silk-parts","zoned-silk-correction","zoned-combined","fill-run","assembly-submit","assembly-combined","board"):
+                        for unavailable in ("zone-plots","zoned-silk-correction","zoned-combined","fill-run","assembly-submit","assembly-combined","board"):
                             expect(side(unavailable)).to_be_disabled()
                         with page.expect_download() as art_saved:
                             side("save").click()
@@ -1227,9 +1227,28 @@ def run():
                             assert json.loads(z.read("design.json")) == art_design
                             assert m["plotEvidence"]["silkscreenParity"]["Bot"]["strokes"] == 1
                         expect(side("plots-status")).to_contain_text("銅箔・両面シルク付き単一実装4層参考ZIP取得")
-                        expect(side("zoned-silk-parts")).to_be_disabled()
+                        expect(side("zoned-silk-parts")).to_be_enabled()
                         expect(side("assembly-combined")).to_be_disabled()
                         expect(side("assembly-template")).to_be_enabled()
+                        if (ref,mount) in (("R1","smd"),("C1","tht")):
+                            with page.expect_download(timeout=390000) as parts_dl:
+                                with page.expect_response(lambda response: response.request.method == "POST"
+                                        and response.url == origin + "/api/common-single-mount-four-layer-zoned-silk-parts-review",
+                                        timeout=390000) as parts_response:
+                                    side("zoned-silk-parts").click()
+                                response=parts_response.value
+                                assert response.status == 200, f"Artwork parts HTTP {response.status}: {response.text()}"
+                                assert response.request.post_data_json == {"document":art_design,"localEvidence":False}
+                            assert parts_dl.value.suggested_filename == "PCBWB-COMMON-SINGLE-FOUR-LAYER-ZONED-SILK-PARTS-DO-NOT-ORDER.zip"
+                            with zipfile.ZipFile(parts_dl.value.path()) as z:
+                                assert z.testzip() is None and len(z.namelist()) == 22
+                                m=json.loads(z.read("review-manifest.json"))
+                                assert m["format"] == "pcbwb-common-single-mount-four-layer-zoned-silk-parts-review"
+                                assert m["assemblyReview"]["count"] == 2 and m["orderReady"] is False
+                                assert m["silkQualified"] is False and m["assemblyVerified"] is False
+                                assert json.loads(z.read("design.json")) == art_design
+                            expect(side("plots-status")).to_contain_text("参考部品 2 件")
+                            expect(side("assembly-combined")).to_be_disabled()
                         # Live authenticated correction and combined downloads: one SMD and one THT fixture.
                         if (ref,mount) in (("R1","smd"),("C1","tht")):
                             with page.expect_response(lambda response: response.request.method == "POST"
