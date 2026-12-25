@@ -2432,7 +2432,7 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
   }
 }
 
-import {createLocalThtCommonReviewDocument,openLocalThtCommonReviewDocument,editLocalThtCommonReviewDocument} from "../site/round-tht-migration.js";
+import {createLocalThtCommonReviewDocument,openLocalThtCommonReviewDocument,editLocalThtCommonReviewDocument,prepareLocalThtFabricationReview} from "../site/round-tht-migration.js";
 import {enableUnusedIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 // Independent KiCad DRC and actual Excellon parity on common local-part authoring.
 for(const target of [doc,mixed]){
@@ -2447,8 +2447,16 @@ for(const target of [doc,mixed]){
     {type:"add-local-component",id:"local-header",...item.pcb}:
     {type:"add-component",lcsc:passive.lcsc,...item.pcb});
   for(const n of target.nets)edit({type:"connect-pins",from:n.pins[0],to:n.pins[1],waypoints:[]});
+  const unrouted=JSON.parse(JSON.stringify(state.document));
+  assert.throws(()=>prepareLocalThtFabricationReview(catalog,unrouted),/unrouted local THT/);
   for(const r of target.routes)edit({type:"add-route",from:r.from,to:r.to,layer:r.layer,width:r.width,waypoints:r.waypoints});
   const {report}=openLocalThtCommonReviewDocument(catalog,JSON.parse(JSON.stringify(state.document)));
+  const snapshot=JSON.stringify(state.document);
+  const prepared=prepareLocalThtFabricationReview(catalog,state.document);
+  assert.deepEqual(prepared.partIds,["local-header"]);
+  assert.equal(prepared.report.board,report.board);
+  assert.equal(prepared.report.clearanceSegments.length,report.segments);
+  assert.equal(JSON.stringify(state.document),snapshot);
   const baseline=buildRoundThtReviewBoard(target,{includePreview:true});
   assert.deepEqual(report.expectedDrills,baseline.expectedDrills);
   assert.equal(report.segments,baseline.segments);
@@ -2471,7 +2479,37 @@ for(const target of [doc,mixed]){
       const audit=JSON.parse(execFileSync("python3",[fileURLToPath(new URL("../scripts/verify_round_tht_drills.py",import.meta.url)),plot],
         {input:JSON.stringify(report.expectedDrills),encoding:"utf8",timeout:15000}));
       assert.equal(audit.platedComponentHoles,report.expectedDrills.length);assert.equal(audit.orderReady,false);
-      console.log(JSON.stringify({commonLocalTht:target===mixed?"mixed":"THT",actualDrillParity:audit,unconnected:0,orderReady:false}));
+      const input=join(dir,"input.json"),output=join(dir,"DO_NOT_ORDER-local-tht.zip");
+      writeFileSync(input,snapshot);
+      const options={localTht:true,includeDrc:true,includeGerbers:true,outputPath:output};
+      for(const invalid of [{includeDrc:false},{includeGerbers:false},{localEvidence:true},{partsReview:true}]){
+        assert.throws(()=>reviewCommonDrills(input,{...options,...invalid}),/Local THT fabrication review requires/);
+        assert.equal(existsSync(output),false);
+      }
+      writeFileSync(input,JSON.stringify(unrouted));
+      assert.throws(()=>reviewCommonDrills(input,options),/unrouted local THT/);
+      assert.equal(existsSync(output),false);
+      writeFileSync(input,snapshot);
+      const manifest=reviewCommonDrills(input,options);
+      assert.equal(manifest.format,"pcbwb-local-tht-fabrication-review");
+      assert.equal(manifest.orderReady,false);
+      assert.equal(manifest.manufacturingQualified,false);
+      assert.deepEqual(manifest.localThtReview.partIds,["local-header"]);
+      assert.equal(manifest.localThtReview.sourceAuthenticityVerified,false);
+      assert.equal(manifest.netAudit.serializedNetAssignmentsVerified,true);
+      assert.equal(manifest.netAudit.pads,report.preview.pads.length);
+      assert.equal(manifest.netAudit.tracks,report.segments);
+      assert.equal(manifest.drill.platedComponentHoles,report.expectedDrills.length);
+      assert.equal(manifest.gerber.mountClass,target===mixed?"mixed":"tht-only");
+      assert.deepEqual(Object.keys(manifest.gerber.layers).sort(),["B.Cu","F.Cu"]);
+      for(const layer of Object.values(manifest.gerber.layers))assert.equal(layer.regions,0);
+      assert.equal(Object.keys(manifest.files).filter(p=>p.startsWith("plots/")).length,7);
+      assert.ok(!Object.keys(manifest.files).some(p=>/BOM|CPL/i.test(p)));
+      const originalZip=readFileSync(output);
+      assert.throws(()=>reviewCommonDrills(input,options),/Refusing existing/);
+      assert.deepEqual(readFileSync(output),originalZip);
+      assert.equal(readFileSync(input,"utf8"),snapshot);
+      console.log(JSON.stringify({commonLocalTht:target===mixed?"mixed":"THT",actualDrillParity:audit,netAudit:manifest.netAudit,unconnected:0,orderReady:false}));
     }finally{rmSync(dir,{recursive:true,force:true})}
   }
 }
