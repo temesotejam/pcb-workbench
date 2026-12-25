@@ -1,3 +1,10 @@
+### Single-mount zoned silk reference parts browser download (2026-12-25 JST)
+
+- PR #529 final head 4d5abef1 passed build/Chromium 51719172370, independent manufacturing 51719172371 and hosted container 51719172555; squash merged 0cd6d159.
+- Candidate: expose explicit 22-file single-mount zoned silk parts/anchor review via the browser using the existing hosted API and shared strict archive validator. Separate endpoint/capability/filename from mixed and plot-only scopes. Keep automatic plot-only selection, dedicated correction template, snapshot invalidation and review-only qualification gates unchanged.
+- 18 isolated V8 assertions passed on actual new wrapper and endpoint/service/filename expressions (four scope cases, stubbed archive validator); not a full archive or browser test. Added independent KiCad fixture archive validation and real authenticated Chromium download regressions for SMD and THT fixtures. Full CI pending. Git DNS failed; Node 22 available, Bun and KiCad CLI absent.
+- Require final-head CI before merge. Next: check remaining single-mount zone-only reference parts browser admission, then prioritize general-purpose part/footprint evidence and qualification gaps over further narrow export variants. No dependencies, existing user design changes, supplier claims or orders.
+
 ### Single-mount zoned silk assembly editor (2026-12-25 JST)
 
 - PR #528 final head 6b30aef9 passed [build/Chromium](https://github.com/temesotejam/pcb-workbench/actions/runs/51711601621), [independent manufacturing](https://github.com/temesotejam/pcb-workbench/actions/runs/51711601671) and [hosted container](https://github.com/temesotejam/pcb-workbench/actions/runs/51711601668); squash merged 0405e877.
