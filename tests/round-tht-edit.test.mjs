@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {addExplicitReviewComponent,duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "../site/round-tht-edit.js";
+import {createBlankReviewBoard,resizeReviewBoard,addExplicitReviewComponent,duplicateReviewComponent,removeReviewComponent,connectReviewPins,disconnectReviewPin,addReviewRoute,removeReviewRoute,appendReviewWaypoint,removeLastReviewWaypoint} from "../site/round-tht-edit.js";
 const fixture={
   "components": [
     {
@@ -191,4 +191,17 @@ test("explicit independent component creation keeps existing connectivity and re
  }
  assert.throws(()=>addExplicitReviewComponent({...fixture,components:Array.from({length:64},(_,i)=>({ref:"J"+i}))},JSON.stringify(tht),"X1",0,0));
  assert.equal(JSON.stringify(fixture),before);
+});
+
+test("blank board and resizing preserve identity and reject invalid dimensions",()=>{
+ const blank=createBlankReviewBoard(30,25);
+ assert.deepEqual(blank,{format:"pcbwb-detached-round-tht-board",version:1,board:{width:30,height:25},components:[],nets:[],routes:[]});
+ const next=resizeReviewBoard({...blank,components:fixture.components,nets:fixture.nets,routes:fixture.routes},40,35);
+ assert.deepEqual(next.board,{width:40,height:35});
+ assert.deepEqual(next.components,fixture.components);assert.deepEqual(next.nets,fixture.nets);assert.deepEqual(next.routes,fixture.routes);
+ assert.notEqual(next.components,fixture.components);
+ assert.deepEqual(blank.board,{width:30,height:25});
+ for(const [w,h] of [[4.99,25],[30,100.1],[NaN,25],[30,Infinity],["30",25],[30.0000001,25]]){
+   assert.throws(()=>createBlankReviewBoard(w,h));assert.throws(()=>resizeReviewBoard(blank,w,h));
+ }
 });
