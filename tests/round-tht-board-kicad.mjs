@@ -2506,6 +2506,22 @@ for(const target of [doc,mixed]){
       assert.equal(Object.keys(manifest.files).filter(p=>p.startsWith("plots/")).length,7);
       assert.ok(!Object.keys(manifest.files).some(p=>/BOM|CPL/i.test(p)));
       const originalZip=readFileSync(output);
+      const {hostedLocalThtReviewSummary,hostedCommonReviewSummary}=await import("../library/browser-independent-review-project.js");
+      const {zipSync,unzipSync,strToU8}=await import("fflate");
+      const sourceBytes=new TextEncoder().encode(snapshot);
+      const summary=await hostedLocalThtReviewSummary(originalZip,sourceBytes);
+      assert.deepEqual(summary.localPartIds,["local-header"]);
+      assert.equal(summary.componentHoles,report.expectedDrills.length);
+      await assert.rejects(()=>hostedCommonReviewSummary(originalZip,sourceBytes));
+      for(const mutate of [
+        m=>m.localThtReview.partIds=["other"],m=>m.localThtReview.orderReady=true,
+        m=>m.netAudit.tracks++,m=>delete m.gerber.layers["F.Cu"].regions
+      ]){
+        const payload=unzipSync(originalZip),changed=JSON.parse(new TextDecoder().decode(payload["review-manifest.json"]));
+        mutate(changed);
+        payload["review-manifest.json"]=strToU8(JSON.stringify(changed));
+        await assert.rejects(()=>hostedLocalThtReviewSummary(zipSync(payload),sourceBytes));
+      }
       assert.throws(()=>reviewCommonDrills(input,options),/Refusing existing/);
       assert.deepEqual(readFileSync(output),originalZip);
       assert.equal(readFileSync(input,"utf8"),snapshot);
