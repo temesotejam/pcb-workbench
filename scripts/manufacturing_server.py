@@ -96,6 +96,9 @@ COMMON_ARTWORK_CORRECTION_FILENAME = "PCBWB-COMMON-JLCPCB-TABLES-DO-NOT-ORDER.zi
 COMMON_ARTWORK_VARIANT_API = "/api/common-artwork-variant"
 COMMON_ARTWORK_VARIANT_INFO = b'{"service":"pcbwb-common-artwork-variant-v1","orderReady":false,"assemblyVerified":false,"requiresLatestPartsSnapshot":true,"snapshotTtlSeconds":3600,"pasteAdjusted":false}'
 COMMON_ARTWORK_VARIANT_FILENAME = "PCBWB-COMMON-JLCPCB-VARIANT-DO-NOT-ORDER.zip"
+LOCAL_THT_API = "/api/local-tht-fabrication-review"
+LOCAL_THT_FILENAME = "PCBWB-LOCAL-THT-REVIEW-DO-NOT-ORDER.zip"
+LOCAL_THT_INFO = b'{"service":"pcbwb-local-tht-fabrication-review-v1","orderReady":false,"independentDrc":true,"copperLayers":2,"gerberLayers":6,"partsReview":false,"assemblyVerified":false,"sourceAuthenticityVerified":false,"partIdentityVerified":false,"manifestFiles":11}'
 COMMON_LOCAL_API = "/api/common-local-evidence-review"
 COMMON_LOCAL_FILENAME = "PCBWB-LOCAL-EVIDENCE-REVIEW-DO-NOT-ORDER.zip"
 COMMON_LOCAL_INFO = b'{"service":"pcbwb-common-local-evidence-review-v1","orderReady":false,"independentDrc":true,"gerberLayers":6,"partsReview":true,"assemblyVerified":false,"sourceAuthenticityVerified":false,"partIdentityVerified":false,"manifestFiles":14}'
@@ -2335,7 +2338,80 @@ def validate_common_local_scope(manifest, design, *, local_evidence=False):
         raise ValueError("Local evidence cannot use registered delivery")
 
 
-def common_review_delivery(output, source, *, local_evidence=False):
+def local_tht_review_input(source):
+    """Bound the explicit local identity envelope before invoking the full CLI validator."""
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate key")
+            result[key] = value
+        return result
+
+    def nonfinite(value):
+        raise ValueError("nonfinite number")
+
+    try:
+        if not 0 < len(source) <= MAX_INPUT:
+            raise ValueError()
+        doc = json.loads(source.decode("utf8"), object_pairs_hook=unique, parse_constant=nonfinite)
+        if (not isinstance(doc, dict) or set(doc) != {"format", "version", "project", "evidence", "localParts"}
+                or doc["format"] != "pcbwb-local-tht-common-review"
+                or type(doc["version"]) is not int or doc["version"] != 1
+                or not isinstance(doc["project"], dict)
+                or set(doc["project"]) != {"board", "components", "name", "nets", "routes", "schemaVersion"}
+                or type(doc["project"]["schemaVersion"]) is not int or doc["project"]["schemaVersion"] != 3
+                or not isinstance(doc["localParts"], list) or not 1 <= len(doc["localParts"]) <= 16
+                or not isinstance(doc["evidence"], list)
+                or not isinstance(doc["project"]["components"], list)):
+            raise ValueError()
+        ids = []
+        for part in doc["localParts"]:
+            if (not isinstance(part, dict) or set(part) != {"id", "reference"}
+                    or not isinstance(part["id"], str)
+                    or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,39}", part["id"])):
+                raise ValueError()
+            ids.append(part["id"])
+        if len(set(ids)) != len(ids):
+            raise ValueError()
+        used = set()
+        for component in doc["project"]["components"]:
+            if not isinstance(component, dict):
+                raise ValueError()
+            if "localPartId" in component:
+                if component["localPartId"] not in ids or "lcsc" in component:
+                    raise ValueError()
+                used.add(component["localPartId"])
+        if not used:
+            raise ValueError()
+        return doc
+    except (ValueError, TypeError, KeyError, UnicodeError, RecursionError) as exc:
+        raise Rejected("Invalid explicit local THT review document") from exc
+
+
+def validate_local_tht_delivery(manifest, design):
+    """Check the local-only scope without treating design-local IDs as supplier IDs."""
+    expected = sorted({c["localPartId"] for c in design["project"]["components"] if "localPartId" in c})
+    scope = manifest["localThtReview"]
+    net = manifest["netAudit"]
+    drill = manifest["drill"]
+    gerber = manifest["gerber"]
+    if (scope["partIds"] != expected or not expected
+            or any(scope.get(k) is not False for k in ("sourceAuthenticityVerified", "partIdentityVerified",
+                                                       "assemblyVerified", "orderReady"))
+            or "assemblyReview" in manifest or "localEvidenceReview" in manifest
+            or drill["platedComponentHoles"] <= 0
+            or net["serializedNetAssignmentsVerified"] is not True
+            or net["gerberNetAttributesVerified"] is not False or net["orderReady"] is not False
+            or any(type(net[k]) is not int or net[k] < 0 for k in ("pads", "tracks", "vias"))
+            or net["pads"] != drill["platedComponentHoles"] + gerber["frontPasteGeometry"]["padFlashes"]
+            or net["vias"] != drill["platedViaHoles"]
+            or net["tracks"] != sum(c["tracks"] for c in gerber["layers"].values())
+            or any(type(c.get("regions")) is not int or c["regions"] != 0 for c in gerber["layers"].values())):
+        raise ValueError("Invalid local THT delivery scope")
+
+
+def common_review_delivery(output, source, *, local_evidence=False, local_tht=False):
     """Validate the fresh CLI archive against the exact submitted design before delivery."""
     try:
         if output.is_symlink() or not output.is_file() or not 0 < output.stat().st_size <= MAX_RESULT:
@@ -2344,16 +2420,18 @@ def common_review_delivery(output, source, *, local_evidence=False):
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
             entries = archive.infolist()
             names = [entry.filename for entry in entries]
-            if (len(names) != 15 or len(set(names)) != 15
+            if (len(names) != (12 if local_tht else 15) or len(set(names)) != len(names)
                     or any(e.is_dir() or not 0 < e.file_size <= MAX_RESULT for e in entries)
                     or sum(e.file_size for e in entries) > MAX_RESULT
                     or "review-manifest.json" not in names):
                 raise ValueError()
             manifest = json.loads(archive.read("review-manifest.json"))
-            fixed = {"design.json", "reference.kicad_pcb", "reference.kicad_dru", "drc.json"} | MIXED_PARTS_FILES
+            fixed = {"design.json", "reference.kicad_pcb", "reference.kicad_dru", "drc.json"}
+            if not local_tht:
+                fixed |= MIXED_PARTS_FILES
             files = manifest["files"]
             plots = set(files) - fixed
-            if (manifest["format"] != "pcbwb-common-fabrication-review"
+            if (manifest["format"] != ("pcbwb-local-tht-fabrication-review" if local_tht else "pcbwb-common-fabrication-review")
                     or type(manifest["version"]) is not int or manifest["version"] != 1
                     or manifest["status"] != "review-only"
                     or manifest["independentDrcExecuted"] is not True
@@ -2372,7 +2450,7 @@ def common_review_delivery(output, source, *, local_evidence=False):
             if archive.testzip() is not None:
                 raise ValueError()
         design = json.loads(payload["design.json"])
-        if (design != mixed_review_input(source)
+        if (design != (local_tht_review_input(source) if local_tht else mixed_review_input(source))
                 or manifest["documentSha256"] != files["design.json"]["sha256"]
                 or manifest["boardSha256"] != files["reference.kicad_pcb"]["sha256"]):
             raise ValueError()
@@ -2414,8 +2492,11 @@ def common_review_delivery(output, source, *, local_evidence=False):
         if (len(set(identities)) != 7 or set(identities) != plots
                 or any(a["sha256"] != files[n]["sha256"] for a, n in zip(audits, identities))):
             raise ValueError()
-        validate_common_local_scope(manifest, design, local_evidence=local_evidence)
-        validate_mixed_parts_delivery(manifest, payload, local_evidence=local_evidence)
+        if local_tht:
+            validate_local_tht_delivery(manifest, design)
+        else:
+            validate_common_local_scope(manifest, design, local_evidence=local_evidence)
+            validate_mixed_parts_delivery(manifest, payload, local_evidence=local_evidence)
         return body
     except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError,
             OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
@@ -2439,6 +2520,21 @@ def common_review_fabrication(source, *, local_evidence=False):
         if run_stage(command, work, env):
             raise Rejected("Common review fabrication failed (unsupported, unrouted or invalid geometry)")
         return common_review_delivery(output, source, local_evidence=local_evidence)
+
+
+def local_tht_review_fabrication(source):
+    local_tht_review_input(source)
+    with tempfile.TemporaryDirectory(prefix="pcbwb-local-tht-hosted-") as directory:
+        work = Path(directory)
+        input_path, output = work / "submitted.json", work / "review.zip"
+        input_path.write_bytes(source)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+        env["QT_QPA_PLATFORM"] = "offscreen"
+        command = ["node", str(ROOT / "scripts/common-drill-review.mjs"), str(input_path),
+                   "--local-tht", "--gerbers", "--drc", "--zip", str(output)]
+        if run_stage(command, work, env):
+            raise Rejected("Local THT fabrication review failed (unsupported, unrouted or invalid geometry)")
+        return common_review_delivery(output, source, local_tht=True)
 
 
 def common_single_four_delivery(output, source, *, parts_review=False):
@@ -3247,7 +3343,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  common_single_four_combined_runner=common_single_four_combined_review,
                  common_single_four_zone_plot_runner=common_single_four_zone_plots,
                  common_single_four_zoned_silk_runner=common_single_four_zoned_silk_plots,
-                 common_single_four_zoned_silk_parts_runner=common_single_four_zoned_silk_parts_review):
+                 common_single_four_zoned_silk_parts_runner=common_single_four_zoned_silk_parts_review,
+                 local_tht_runner=local_tht_review_fabrication):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     correction_session = CorrectionSession()
@@ -3298,6 +3395,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         COMMON_SINGLE_FOUR_ZONED_SILK_PARTS_API: (COMMON_SINGLE_FOUR_ZONED_SILK_PARTS_INFO, common_single_four_zoned_silk_parts_runner, COMMON_SINGLE_FOUR_ZONED_SILK_PARTS_FILENAME),
         COMMON_API: (COMMON_INFO, common_runner, COMMON_FILENAME),
         COMMON_LOCAL_API: (COMMON_LOCAL_INFO, common_local_runner, COMMON_LOCAL_FILENAME),
+        LOCAL_THT_API: (LOCAL_THT_INFO, local_tht_runner, LOCAL_THT_FILENAME),
         MIXED_API: (MIXED_INFO, mixed_runner, MIXED_FILENAME),
         COMMON_FOUR_ROUTE_API: (COMMON_FOUR_ROUTE_INFO, common_four_route_runner, None),
         MIXED_ROUTE_API: (MIXED_ROUTE_INFO, mixed_route_runner, None),
