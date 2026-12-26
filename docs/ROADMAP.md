@@ -1,3 +1,9 @@
+### Hosted local THT filled-zone plot review (2026-12-27 JST)
+
+- PR #561 final head a76a06c6 passed Build/Chromium 51984512809, independent manufacturing 51984512770 and hosted container 51984512709; squash merged ce9a4539. Real manufacture job 160728392816 logged successful local identity filled-zone plot review for THT-only and mixed coupons in both 2/4 layers (38 tests passed, zero failed).
+- Candidate: two separate same-origin ZIP endpoints /api/local-tht-zone-plots and /api/local-tht-four-layer-zone-plots. Explicit version/schema and bounded nonempty zone input; invoke existing --local-tht --gerbers [--four-layer] CLI, reuse strict zone parity, DRC, Gerber/drill inventory, hash and snapshot delivery checks, add local identity and copper count checks. No zone-dependent routing, supplier identity, assembly qualification, production approval or browser enablement.
+- Added capability GET/HEAD and dispatch tests plus real HTTP/KiCad positive, wrong-layer/empty-zone/cross-origin and altered scope regressions on all four generic coupons. Actual fetched-source static endpoint inventory matches 60/60. Direct Git DNS failed; Node 22.16.0 and Python 3.13.5 available, Bun/KiCad CLI absent. New integration tests not executed locally; require final-head CI before merge. Next: browser validator, authenticated UI download and filled geometry preview, then expand footprint coverage. No user-design changes, dependencies, supplier claims, orders or payments.
+
 ### Local THT offline filled-zone plot review (2026-12-27 JST)
 
 - PR #560 final head 096d5cde passed Build/Chromium 51976684274, manufacturing 51976684277 and hosted 51976684342; squash merged e758e849.
