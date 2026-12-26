@@ -29,6 +29,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             common_single_four_combined_runner=runner("combined", b"combined"),
             common_mixed_four_runner=runner("mixed", b"mixed"),
             local_tht_runner=runner("local-tht", b"local-tht"),
+            local_tht_parts_runner=runner("local-tht-parts", b"local-tht-parts"),
             reference_runner=runner("reference", b'{"orderReady":false}'))
         self.thread = threading.Thread(target=self.http.serve_forever, daemon=True)
         self.thread.start()
@@ -80,6 +81,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             server.COMMON_API: "zip",
             server.COMMON_LOCAL_API: "zip",
             server.LOCAL_THT_API: "zip",
+            server.LOCAL_THT_PARTS_API: "zip",
             server.MIXED_API: "zip",
             server.COMMON_FOUR_ROUTE_API: "json",
             server.MIXED_ROUTE_API: "json",
@@ -132,6 +134,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
                 (server.COMMON_SINGLE_FOUR_COMBINED_API, "combined", server.COMMON_SINGLE_FOUR_COMBINED_FILENAME),
                 (server.COMMON_MIXED_FOUR_API, "mixed", server.COMMON_MIXED_FOUR_FILENAME),
                 (server.LOCAL_THT_API, "local-tht", server.LOCAL_THT_FILENAME),
+                (server.LOCAL_THT_PARTS_API, "local-tht-parts", server.LOCAL_THT_PARTS_FILENAME),
                 (server.REFERENCE_API, "reference", None)):
             with self.subTest(path=path):
                 self.assertEqual(self.request("POST", path, source, {"Content-Type": "application/json"})[0], 403)
@@ -149,7 +152,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
         self.assertEqual(self.request("POST", server.CAPABILITIES_API, source, headers)[0], 404)
         self.assertEqual(self.request("GET", server.CAPABILITIES_API, headers={"Host": "invalid"})[0], 403)
         self.assertEqual(self.request("GET", "/index.html")[2], b"static")
-        self.assertEqual(len(self.calls), 5)
+        self.assertEqual(len(self.calls), 6)
 
 
 if __name__ == "__main__":
