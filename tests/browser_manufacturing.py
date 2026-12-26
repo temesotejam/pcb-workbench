@@ -73,6 +73,7 @@ def check_local_identity_browser(context, origin, fixture_dir):
             if mixed:
                 fixture = fixture_dir / "identity-tht-mixed.json"
                 lt("load").set_input_files(fixture)
+                expect(lt("preview").locator('[data-local-pad="R1:1"]')).to_have_count(1)
             expected = save()
             assert len(expected["project"]["components"]) == 2
             assert sum("localPartId" in c for c in expected["project"]["components"]) == (1 if mixed else 2)
