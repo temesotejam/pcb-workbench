@@ -1,3 +1,8 @@
+### Local THT routed design identity and board edits (2026-12-27 JST)
+
+- PR #558 final head 20278bd3 passed build/Chromium 51962765593, independent manufacturing 51962765588 and hosted container 51962765619; squash merged b1e84db5.
+- Candidate: local two-/four-layer editor and shared atomic JSON command support rename project, resize around existing board center, rename component and net with schematic/PCB endpoint parity. Reuse existing logical rename validation and revalidate all physical geometry; no automatic repositioning, rerouting, supplier claims or fabrication gate changes. Browser controls and model regressions on THT-only and mixed coupons in both layer counts. Direct Git DNS fails, Bun/KiCad CLI unavailable; full CI required before merge. Next: isolated local zone outline drafting and footprint shapes, then independent fill/plot verification. No user designs, new dependencies or orders.
+
 ### Browser four-layer local THT parts review (2026-12-26 JST)
 
 - PR #557 final head 93e532c1 passed Build/Chromium 51956403191, independent manufacturing 51956403255 and hosted container 51956403291; squash merged da2d456f.

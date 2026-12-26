@@ -864,6 +864,24 @@ export function editLocalThtCommonReviewDocument(base,source,edit){
   let logical={...project,schemaVersion:1,board:{width:project.board.width,height:project.board.height},routes:[]};
   const apply=e=>{logical=applyEdit(logical,e,catalog)};
   switch(edit?.type){
+    case "rename":
+      if(!exact(edit,"name,type"))fail("explicit project name required");
+      apply(edit);break;
+    case "board":
+      if(!exact(edit,"height,type,width"))fail("explicit board dimensions required");
+      apply(edit);
+      project.board={...logical.board,...(four?{copperLayerCount:4}:{})};break;
+    case "rename-component":
+      if(!exact(edit,"newRef,ref,type"))fail("explicit component rename required");
+      apply(edit);
+      for(const route of project.routes)for(const pin of [route.from,route.to])
+        if(pin.ref===edit.ref)pin.ref=edit.newRef;
+      break;
+    case "rename-net":
+      if(!exact(edit,"name,newName,type"))fail("explicit net rename required");
+      apply(edit);
+      for(const route of project.routes)if(route.net===edit.name)route.net=edit.newName;
+      break;
     case "register-local-tht":
       if(!exact(edit,"id,reference,type"))fail("explicit local definition required");
       document.localParts.push({id:edit.id,reference:copy(edit.reference)});break;
