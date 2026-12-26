@@ -1,3 +1,10 @@
+### Local THT hosted independently audited parts archive (2026-12-26 JST)
+
+- PR #548 final head 31d9d09b passed build/Chromium 51878771350, independent manufacturing 51878771361 and hosted container 51878771387; squash merged aac9f2f6.
+- Candidate: explicit separate same-origin local THT parts-review endpoint and editor button; preserves the prior Gerber-only scope. Reuses the existing offline KiCad CLI with --parts-review, verifies bounded inventory and hashes, exact design and report/CSV binding, replays strict local anchor table audit with actual CLI-reported KiCad positions, and rejects changed anchors and qualification flags. Browser validates canonical CSV strings from the exact current design/catalog, report hashes and model/board coordinates/angle, and uses the existing stale-response guard. 14 manifest files plus manifest; no JLCPCB centroid/rotation or assembly approval.
+- 26 isolated V8 assertions on the exact new browser validator (two synthetic THT-only/mixed models, 24 negative cases); decoder, archive, and hashes substituted in this test. Both changed browser modules parsed in V8 with ESM import/export adaptation. Added real KiCad/HTTP regressions on two existing generic coupons including old/new scope separation and rehashed tamper checks, plus Chromium control/capability/hash rejection regression. Python server and actual ZIP/Chromium/KiCad integration not run locally: Git DNS failed; Node 22.16.0 available, Bun/KiCad CLI absent. Require all three final-head workflows before merge.
+- Next: verify final-head CI and repair failures, then actual successful browser download against the authenticated hosted service and deployment; expand supported local geometry and layer profiles without weakening gates. No dependencies, user-design edits, stock claims, orders or payments changed.
+
 ### Local THT independently audited reference tables (2026-12-26 JST)
 
 - PR #547 final head 8eae1e84 passed build/Chromium 51872990190, independent manufacturing 51872990189 and hosted container 51872990334; squash merged 3bf462c3.
