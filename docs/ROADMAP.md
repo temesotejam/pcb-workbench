@@ -1,3 +1,9 @@
+### Local THT four-layer common editing draft (2026-12-26 JST)
+
+- PR #551 final head fc5bcddd passed build/Chromium 51904639159, independent manufacturing 51904639130 and hosted container 51904639262; squash merged 9d30f57a. The live Chromium-to-KiCad manufacturing step passed.
+- Candidate: explicit v2 local identity envelope/schema-4 four-layer editing draft. One-way copy upgrade preserves existing copper and translates implicit two-layer toggles to explicit via destinations. Shared model/CLI and browser use existing four-layer geometry; inner layer start and through-via targets, distinct layer colors, save/reload, logical and reference-table export. No zones, bottom SMD or blind vias in this scope. Legacy two-layer manufacturing admission stays explicit; v2 ZIP blocked in model and UI; nominal board is not independently verified.
+- Actual candidate-source isolated V8: 36 assertions passed on THT-only and mixed SMD/THT generic coupons (15 repository modules, actual catalog; adapted imports, JSON clone/UTF-8 shims). Browser source parsed. Added both model regressions to existing suite; new real Chromium four-layer interactions and real KiCad v2 manufacturing not tested locally. Git DNS failed; Node 22.16.0 available, Bun/KiCad unavailable. Require all final-head CI before merge. Next: add actual Chromium four-layer interactions and independent four-layer local fabrication admission with explicit layer inventory, plot and drill parity. No supplier, orders, payments or existing user designs changed.
+
 ### Graphical local THT through-via routing (2026-12-26 JST)
 
 - PR #550 final head 8c4ba1d3 passed build/Chromium 51898209531, hosted container 51898209521 and independent manufacturing 51898209554; squash merged 5ab5f854. Actual manufacturing job log confirmed authenticated live Chromium THT-only and mixed parts archives, plus synthetic POST cancellation.
