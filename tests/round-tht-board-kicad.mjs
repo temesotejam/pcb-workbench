@@ -2482,7 +2482,7 @@ for(const target of [doc,mixed]){
       const input=join(dir,"input.json"),output=join(dir,"DO_NOT_ORDER-local-tht.zip");
       writeFileSync(input,snapshot);
       const options={localTht:true,includeDrc:true,includeGerbers:true,outputPath:output};
-      for(const invalid of [{includeDrc:false},{includeGerbers:false},{localEvidence:true},{partsReview:true}]){
+      for(const invalid of [{includeDrc:false},{includeGerbers:false},{localEvidence:true},{singleMountFourLayer:true}]){
         assert.throws(()=>reviewCommonDrills(input,{...options,...invalid}),/Local THT fabrication review requires/);
         assert.equal(existsSync(output),false);
       }
@@ -2509,6 +2509,26 @@ for(const target of [doc,mixed]){
       const {hostedLocalThtReviewSummary,hostedCommonReviewSummary}=await import("../library/browser-independent-review-project.js");
       const {zipSync,unzipSync,strToU8}=await import("fflate");
       const sourceBytes=new TextEncoder().encode(snapshot);
+      // Explicit offline archive; the ordinary hosted format must remain unchanged.
+      assert.throws(()=>reviewCommonDrills(input,{...options,partsReview:true,outputPath:undefined}),/Parts review requires/);
+      const tablesOutput=join(dir,"DO_NOT_ORDER-local-tht-tables.zip");
+      const tablesManifest=reviewCommonDrills(input,{...options,partsReview:true,outputPath:tablesOutput});
+      assert.equal(tablesManifest.format,"pcbwb-local-tht-parts-review");
+      assert.equal(tablesManifest.orderReady,false);
+      assert.equal(tablesManifest.assemblyReview.count,state.document.project.components.length);
+      assert.equal(tablesManifest.assemblyReview.anchorParity,true);
+      assert.equal(tablesManifest.assemblyReview.modelAngleParity,true);
+      for(const flag of ["centroidVerified","rotationVerified","assemblyVerified","orderReady","sourceAuthenticityVerified","partIdentityVerified"])
+        assert.equal(tablesManifest.assemblyReview[flag],false);
+      const tablesZip=readFileSync(tablesOutput),payload=unzipSync(tablesZip);
+      const anchor=JSON.parse(new TextDecoder().decode(payload["REVIEW_ONLY-anchor-audit.json"]));
+      assert.equal(anchor.revisionSha256,tablesManifest.documentSha256);
+      assert.equal(anchor.reviewPartsCount,state.document.project.components.length);
+      assert.equal(anchor.placements.length,anchor.reviewPartsCount);
+      for(const name of tablesManifest.assemblyReview.files)
+        assert.equal(createHash("sha256").update(payload[name]).digest("hex"),tablesManifest.files[name].sha256);
+      assert.ok(new TextDecoder().decode(payload["REVIEW_ONLY-parts.csv"]).includes('"local","local-header",""'));
+      await assert.rejects(()=>hostedLocalThtReviewSummary(tablesZip,sourceBytes));
       const summary=await hostedLocalThtReviewSummary(originalZip,sourceBytes);
       assert.deepEqual(summary.localPartIds,["local-header"]);
       assert.equal(summary.componentHoles,report.expectedDrills.length);
