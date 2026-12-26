@@ -16,6 +16,149 @@ from scripts.manufacturing_server import API, FILES, ROOT, make_handler, Bounded
 KEY = "pcb-workbench.native-project.v1"
 
 
+
+def check_local_identity_browser(context, origin, fixture_dir):
+    """Actual authenticated editor -> KiCad ZIP, plus explicit client cancellation."""
+    page = context.new_page()
+    errors, downloads = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("download", lambda download: downloads.append(download))
+    page.on("dialog", lambda dialog: dialog.accept())
+    try:
+        page.goto(origin + "/editor.html")
+        expect(page.locator("#controls")).to_be_visible()
+        page.locator("#local-tht-common-panel summary").click()
+
+        def lt(name):
+            return page.locator("#local-tht-" + name)
+
+        def save():
+            with page.expect_download() as event:
+                lt("save").click()
+            return json.loads(Path(event.value.path()).read_text(encoding="utf8"))
+
+        def edit(items):
+            lt("command").fill(json.dumps({"type": "edit", "edits": items}))
+            lt("apply").click()
+            expect(lt("status")).to_contain_text("変更反映済み")
+
+        initial = page.evaluate("(key)=>localStorage.getItem(key)", KEY)
+        # Create a new two-net board in the browser, not an uploaded board.
+        lt("name").fill("Live local identity coupon")
+        lt("new").click()
+        expect(lt("fabrication-parts")).to_be_disabled()
+        expect(lt("fabrication-cancel")).to_be_disabled()
+        reference = {"format":"pcbwb-round-tht-reference","version":1,"units":"mm",
+                     "manufacturerPart":"SYNTHETIC","package":"2pin",
+                     "source":"https://example.invalid/drawing","drawing":"Synthetic only",
+                     "datum":"top view +Y up",
+                     "pads":[{"pin":"1","x":0,"y":-1.27,"diameter":1.8,"drill":1},
+                             {"pin":"2","x":0,"y":1.27,"diameter":1.8,"drill":.8}]}
+        edit([{"type":"register-local-tht","id":"local-header","reference":reference},
+              {"type":"add-local-component","id":"local-header","x":-6,"y":0,"rotation":0},
+              {"type":"add-local-component","id":"local-header","x":6,"y":0,"rotation":0}])
+        for number, layer in (("1","top"),("2","bottom")):
+            schematic = lt("schematic")
+            schematic.locator('[data-ref="J1"] [data-pin="'+number+'"]').click()
+            schematic.locator('[data-ref="J2"] [data-pin="'+number+'"]').click()
+            expect(lt("fabrication-parts")).to_be_disabled()
+            lt("mode").select_option("route")
+            lt("layer").select_option(layer)
+            lt("preview").locator('[data-local-pad="J1:'+number+'"]').click()
+            lt("preview").locator('[data-local-pad="J2:'+number+'"]').click()
+            expect(lt("preview").locator("[data-local-ratline]")).to_have_count(0)
+        expect(lt("preview").locator("[data-local-segment]")).to_have_count(2)
+        endpoint = origin + "/api/local-tht-parts-review"
+        for mixed in (False, True):
+            if mixed:
+                fixture = fixture_dir / "identity-tht-mixed.json"
+                lt("load").set_input_files(fixture)
+                expect(lt("preview").locator('[data-local-pad="R1:1"]')).to_have_count(1)
+            expected = save()
+            assert len(expected["project"]["components"]) == 2
+            assert sum("localPartId" in c for c in expected["project"]["components"]) == (1 if mixed else 2)
+            expect(lt("fabrication-parts")).to_be_enabled()
+            count = len(downloads)
+            with page.expect_download(timeout=390000) as event:
+                with page.expect_response(lambda response: response.url == endpoint
+                                          and response.request.method == "POST",
+                                          timeout=390000) as response_event:
+                    lt("fabrication-parts").click()
+                response = response_event.value
+                assert response.status == 200, response.text()[:1000]
+            result = event.value
+            assert result.suggested_filename == "PCBWB-LOCAL-THT-PARTS-DO-NOT-ORDER.zip"
+            assert len(downloads) == count + 1
+            submitted = response.request.post_data_buffer
+            payload = Path(result.path()).read_bytes()
+            assert json.loads(submitted) == expected
+            assert response.headers["x-pcbwb-source-sha256"] == hashlib.sha256(submitted).hexdigest()
+            assert response.headers["x-pcbwb-bundle-sha256"] == hashlib.sha256(payload).hexdigest()
+            with zipfile.ZipFile(result.path()) as archive:
+                assert archive.testzip() is None
+                manifest = json.loads(archive.read("review-manifest.json"))
+                assert manifest["format"] == "pcbwb-local-tht-parts-review"
+                assert manifest["orderReady"] is False and manifest["manufacturingQualified"] is False
+                assert manifest["independentDrcExecuted"] is True
+                assert manifest["drc"]["errors"] == manifest["drc"]["unconnected"] == 0
+                assert manifest["drill"]["platedComponentHoles"] == (2 if mixed else 4)
+                assert manifest["netAudit"]["serializedNetAssignmentsVerified"] is True
+                assert json.loads(archive.read("design.json")) == expected
+                assert len(manifest["files"]) == 14
+                assert set(archive.namelist()) == set(manifest["files"]) | {"review-manifest.json"}
+                for name, record in manifest["files"].items():
+                    data = archive.read(name)
+                    assert len(data) == record["bytes"]
+                    assert hashlib.sha256(data).hexdigest() == record["sha256"]
+                audit = json.loads(archive.read("REVIEW_ONLY-anchor-audit.json"))
+                assert audit["anchorParity"] is True and audit["modelAngleParity"] is True
+                assert audit["reviewPartsPlacementParity"] is True
+                assert all(audit[key] is False for key in ("centroidVerified","rotationVerified","assemblyVerified","orderReady"))
+                assert {p["ref"] for p in audit["placements"]} == {c["ref"] for c in expected["project"]["components"]}
+            expect(lt("fabrication-status")).to_contain_text("参考部品・配置 2 件")
+            expect(lt("fabrication-status")).to_contain_text("発注不可")
+            expect(lt("fabrication-cancel")).to_be_disabled()
+            assert save() == expected
+            assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial
+            print("Live Chromium local identity parts archive verified:", "mixed" if mixed else "THT-only", flush=True)
+
+        # Only this POST is synthetic: observe the actual browser AbortSignal while
+        # keeping real capability discovery and the prior real ZIP successes.
+        page.evaluate("""() => {
+            const original = window.fetch;
+            window.__localThtCancelTest = {original, started:false, aborted:false};
+            window.fetch = function(input, init) {
+                if (new URL(input, location.href).pathname !== "/api/local-tht-parts-review"
+                    || init?.method !== "POST") return original.call(this,input,init);
+                window.__localThtCancelTest.started = true;
+                return new Promise((resolve,reject) => {
+                    init.signal.addEventListener("abort", () => {
+                        window.__localThtCancelTest.aborted = true;
+                        reject(new DOMException("Aborted","AbortError"));
+                    }, {once:true});
+                });
+            };
+        }""")
+        count = len(downloads)
+        lt("fabrication-parts").click()
+        page.wait_for_function("()=>window.__localThtCancelTest.started")
+        expect(lt("fabrication-cancel")).to_be_enabled()
+        expect(lt("fabrication-parts")).to_be_disabled()
+        lt("fabrication-cancel").click()
+        expect(lt("fabrication-status")).to_contain_text("取得を中止しました")
+        expect(lt("fabrication-cancel")).to_be_disabled()
+        expect(lt("fabrication-parts")).to_be_enabled()
+        assert page.evaluate("()=>window.__localThtCancelTest.aborted")
+        assert len(downloads) == count
+        page.evaluate("()=>{window.fetch=window.__localThtCancelTest.original;delete window.__localThtCancelTest}")
+        assert save() == expected
+        assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial
+        assert not errors, errors
+        print("Chromium local identity explicit cancellation verified (synthetic POST)", flush=True)
+    finally:
+        page.close()
+
+
 def run():
     with BoundedHTTPServer(("127.0.0.1", 0), make_handler("http://unused", ROOT / "dist")) as server:
         origin = "http://127.0.0.1:" + str(server.server_port)
@@ -2632,6 +2775,7 @@ def run():
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
                     print("Live Chromium parts ZIP, portable project and CLI-equivalent correction template verified:", fixture_name, flush=True)
 
+                check_local_identity_browser(context, origin, fixture_dir)
                 assert not errors, errors
                 context.close()
                 browser.close()

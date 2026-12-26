@@ -2452,6 +2452,11 @@ for(const target of [doc,mixed]){
   for(const r of target.routes)edit({type:"add-route",from:r.from,to:r.to,layer:r.layer,width:r.width,waypoints:r.waypoints});
   const {report}=openLocalThtCommonReviewDocument(catalog,JSON.parse(JSON.stringify(state.document)));
   const snapshot=JSON.stringify(state.document);
+  const identityFixtureArg=process.argv.indexOf("--mixed-fixture-dir");
+  if(identityFixtureArg!==-1){
+    assert.ok(process.argv.includes("--geometry-only")&&process.argv[identityFixtureArg+1]);
+    writeFileSync(join(process.argv[identityFixtureArg+1],target===mixed?"identity-tht-mixed.json":"identity-tht-only.json"),snapshot,{flag:"wx"});
+  }
   const prepared=prepareLocalThtFabricationReview(catalog,state.document);
   assert.deepEqual(prepared.partIds,["local-header"]);
   assert.equal(prepared.report.board,report.board);
