@@ -2577,6 +2577,69 @@ for(const target of [doc,mixed]){
         assert.ok(filled.plotEvidence.gerber.layers[isFour?"In1.Cu":"F.Cu"].regions>0);
         assert.equal(readFileSync(zPath,"utf8"),zoneBefore);
         assert.throws(()=>reviewCommonZones(zPath,zZip,zOpts),/existing/);
+        execFileSync("python3",["-c",`
+import hashlib, io, json, pathlib, sys, threading, urllib.request, urllib.error, zipfile
+from http.server import HTTPServer
+from scripts.manufacturing_server import (make_handler, LOCAL_THT_ZONE_API, LOCAL_THT_FOUR_ZONE_API,
+    common_zone_plot_delivery, Rejected)
+source = pathlib.Path(sys.argv[1]).read_bytes()
+offline = pathlib.Path(sys.argv[2])
+four = sys.argv[3] == "4"
+document = json.loads(source)
+api = LOCAL_THT_FOUR_ZONE_API if four else LOCAL_THT_ZONE_API
+other = LOCAL_THT_ZONE_API if four else LOCAL_THT_FOUR_ZONE_API
+assert common_zone_plot_delivery(offline, document, False, four_layer=four, local_tht=True) == offline.read_bytes()
+with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Path("."))) as server:
+    origin = "http://127.0.0.1:" + str(server.server_port)
+    server.RequestHandlerClass = make_handler(origin, pathlib.Path("."))
+    worker = threading.Thread(target=server.serve_forever)
+    worker.start()
+    try:
+        with urllib.request.urlopen(origin + api, timeout=10) as response:
+            info = json.load(response)
+            assert info["orderReady"] is False and info["zoneFill"] is True
+            assert info["copperLayers"] == (4 if four else 2)
+        headers = {"Origin": origin, "Content-Type": "application/json"}
+        def reject(path, body, expected, origin_header=origin):
+            try:
+                urllib.request.urlopen(urllib.request.Request(origin + path, body,
+                    {"Origin": origin_header, "Content-Type": "application/json"}), timeout=30)
+            except urllib.error.HTTPError as exc:
+                assert exc.code == expected, exc.code
+            else:
+                raise AssertionError("Unexpected admission")
+        reject(other, source, 422)
+        bare = json.loads(source)
+        del bare["project"]["zones"]
+        reject(api, json.dumps(bare).encode(), 422)
+        reject(api, source, 403, "https://invalid.example")
+        with urllib.request.urlopen(urllib.request.Request(origin + api, source, headers), timeout=390) as response:
+            data = response.read()
+            assert response.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(source).hexdigest()
+            assert response.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(data).hexdigest()
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            manifest = json.loads(z.read("review-manifest.json"))
+            assert manifest["localTht"] is True and manifest["orderReady"] is False
+            assert manifest["copperLayers"] == (4 if four else 2)
+            assert json.loads(z.read("design.json")) == document
+            assert len(manifest["files"]) == info["manifestFiles"]
+            payload = {name: z.read(name) for name in z.namelist()}
+        manifest["localTht"] = False
+        payload["review-manifest.json"] = json.dumps(manifest).encode()
+        tampered = offline.with_name("tampered-" + offline.name)
+        with zipfile.ZipFile(tampered, "w") as z:
+            for name, data in payload.items():
+                z.writestr(name, data)
+        try:
+            common_zone_plot_delivery(tampered, document, False, four_layer=four, local_tht=True)
+        except Rejected:
+            pass
+        else:
+            raise AssertionError("Wrong scope accepted")
+    finally:
+        server.shutdown()
+        worker.join()
+`,zPath,zZip,isFour?"4":"2"],{timeout:420000,stdio:"pipe"});
         console.log("Local identity zone fill and plot:",target===mixed?"mixed":"THT",isFour?"4 layer":"2 layer");
       }
       const manifest=reviewCommonDrills(input,options);
