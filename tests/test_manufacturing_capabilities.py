@@ -30,6 +30,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             common_mixed_four_runner=runner("mixed", b"mixed"),
             local_tht_runner=runner("local-tht", b"local-tht"),
             local_tht_parts_runner=runner("local-tht-parts", b"local-tht-parts"),
+            local_tht_four_runner=runner("local-tht-four", b"local-tht-four"),
             reference_runner=runner("reference", b'{"orderReady":false}'))
         self.thread = threading.Thread(target=self.http.serve_forever, daemon=True)
         self.thread.start()
@@ -82,6 +83,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             server.COMMON_LOCAL_API: "zip",
             server.LOCAL_THT_API: "zip",
             server.LOCAL_THT_PARTS_API: "zip",
+            server.LOCAL_THT_FOUR_API: "zip",
             server.MIXED_API: "zip",
             server.COMMON_FOUR_ROUTE_API: "json",
             server.MIXED_ROUTE_API: "json",
@@ -135,6 +137,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
                 (server.COMMON_MIXED_FOUR_API, "mixed", server.COMMON_MIXED_FOUR_FILENAME),
                 (server.LOCAL_THT_API, "local-tht", server.LOCAL_THT_FILENAME),
                 (server.LOCAL_THT_PARTS_API, "local-tht-parts", server.LOCAL_THT_PARTS_FILENAME),
+                (server.LOCAL_THT_FOUR_API, "local-tht-four", server.LOCAL_THT_FOUR_FILENAME),
                 (server.REFERENCE_API, "reference", None)):
             with self.subTest(path=path):
                 self.assertEqual(self.request("POST", path, source, {"Content-Type": "application/json"})[0], 403)
