@@ -272,6 +272,9 @@ export function hostedLocalThtFourLayerReviewSummary(bytes,source){
 export function hostedLocalThtPartsReviewSummary(bytes,source,expectedTables){
   return hostedFabricationSummary(bytes,source,true,true,false,true,expectedTables);
 }
+export function hostedLocalThtFourLayerPartsReviewSummary(bytes,source,expectedTables){
+  return hostedFabricationSummary(bytes,source,true,true,false,true,expectedTables,true);
+}
 // Shared review-only model-datum verification. Mixed sides are explicitly opted in.
 function validateModelDatumReviewParts(m,files,sourceDoc,decoder,parse,record,reject,{localEvidence=false,allowMixedSides=false}={}){
   const bom="REVIEW_ONLY-parts.csv",pos="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
@@ -357,7 +360,7 @@ function validateLocalThtModelDatumParts(m,files,sourceDoc,decoder,parse,record,
 }
 
 async function hostedFabricationSummary(bytes,source,partsReview,commonReview,localEvidence=false,localTht=false,expectedTables=null,localThtFour=false){
-  if(localThtFour&&(!localTht||!commonReview||partsReview||localEvidence))throw Error("Invalid local four-layer scope");
+  if(localThtFour&&(!localTht||!commonReview||localEvidence))throw Error("Invalid local four-layer scope");
   const max=32*1024*1024, individual=4*1024*1024;
   const reject=()=>{throw Error("混在参考ZIPの内容照合に失敗しました")};
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
@@ -365,7 +368,7 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
   const fixed=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json"];
   if(typeof partsReview!=="boolean")reject();
   if(partsReview)fixed.push("REVIEW_ONLY-parts.csv","REVIEW_ONLY-placement.csv","REVIEW_ONLY-anchor-audit.json");
-  const fileCount=localThtFour?13:partsReview?14:11;
+  const fileCount=localThtFour?(partsReview?16:13):partsReview?14:11;
   const extra=commonReview?["review-manifest.json"]:["review-manifest.json","submitted-design.json","DO_NOT_ORDER.txt"];
   const zipCount=fileCount+extra.length;
   const seen=new Map();let total=0;
@@ -391,7 +394,7 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
   const sourceDoc=JSON.parse(decoder.decode(source));
   if(stable(parse("design.json"))!==stable(sourceDoc))reject();
   const m=parse("review-manifest.json"),record=m?.files;
-  if(m?.format!==(localTht?(localThtFour?"pcbwb-local-tht-four-layer-fabrication-review":partsReview?"pcbwb-local-tht-parts-review":"pcbwb-local-tht-fabrication-review"):commonReview?"pcbwb-common-fabrication-review":"pcbwb-mixed-fabrication-review")||m.version!==1||m.status!=="review-only"||
+  if(m?.format!==(localTht?(localThtFour?(partsReview?"pcbwb-local-tht-four-layer-parts-review":"pcbwb-local-tht-four-layer-fabrication-review"):partsReview?"pcbwb-local-tht-parts-review":"pcbwb-local-tht-fabrication-review"):commonReview?"pcbwb-common-fabrication-review":"pcbwb-mixed-fabrication-review")||m.version!==1||m.status!=="review-only"||
      (commonReview&&m.independentDrcExecuted!==true)||
      m.orderReady!==false||m.manufacturingQualified!==false||
      !record||typeof record!=="object"||Array.isArray(record)||

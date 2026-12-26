@@ -2557,11 +2557,11 @@ for(const target of [doc,mixed]){
       assert.equal(Object.keys(manifest.files).filter(p=>p.startsWith("plots/")).length,7);
       assert.ok(!Object.keys(manifest.files).some(p=>/BOM|CPL/i.test(p)));
       const originalZip=readFileSync(output);
-      const {hostedLocalThtReviewSummary,hostedLocalThtPartsReviewSummary,hostedCommonReviewSummary,hostedLocalThtFourLayerReviewSummary}=await import("../library/browser-independent-review-project.js");
+      const {hostedLocalThtReviewSummary,hostedLocalThtPartsReviewSummary,hostedCommonReviewSummary,hostedLocalThtFourLayerReviewSummary,hostedLocalThtFourLayerPartsReviewSummary}=await import("../library/browser-independent-review-project.js");
       const {zipSync,unzipSync,strToU8}=await import("fflate");
       const sourceBytes=new TextEncoder().encode(snapshot);
       const fourBytes=new TextEncoder().encode(fourSnapshot),fourData=readFileSync(fourZip);
-      // Separate offline four-layer parts archive: never admit it to either hosted fabrication scope.
+      // Separate four-layer parts archive: admit only the matching explicit browser scope.
       assert.throws(()=>reviewCommonDrills(fourInput,{...fourOpts,partsReview:true,outputPath:undefined}),/Parts review requires/);
       const fourPartsPath=join(dir,"DO_NOT_ORDER-local-tht-four-layer-tables.zip");
       const fourParts=reviewCommonDrills(fourInput,{...fourOpts,partsReview:true,outputPath:fourPartsPath});
@@ -2587,6 +2587,24 @@ for(const target of [doc,mixed]){
       assert.deepEqual(readFileSync(fourPartsPath),fourPartsData);
       await assert.rejects(()=>hostedLocalThtFourLayerReviewSummary(fourPartsData,fourBytes));
       await assert.rejects(()=>hostedLocalThtPartsReviewSummary(fourPartsData,fourBytes,{}));
+      const {exportLocalThtAssemblyReview:fourTablesFor}=await import("../site/round-tht-migration.js");
+      const fourTables=fourTablesFor(catalog,four.document);
+      const fourPartsSummary=await hostedLocalThtFourLayerPartsReviewSummary(fourPartsData,fourBytes,fourTables);
+      assert.equal(fourPartsSummary.partsCount,four.document.project.components.length);
+      assert.equal(fourPartsSummary.copperLayers,4);
+      assert.equal(fourPartsSummary.files,16);
+      await assert.rejects(()=>hostedLocalThtFourLayerPartsReviewSummary(fourData,fourBytes,fourTables));
+      await assert.rejects(()=>hostedLocalThtFourLayerPartsReviewSummary(fourPartsData,sourceBytes,fourTables));
+      await assert.rejects(()=>hostedLocalThtFourLayerPartsReviewSummary(fourPartsData,fourBytes,{...fourTables,placementCsv:"wrong"}));
+      const mutatedParts=unzipSync(fourPartsData);
+      const mutatedAnchor=JSON.parse(new TextDecoder().decode(mutatedParts["REVIEW_ONLY-anchor-audit.json"]));
+      mutatedAnchor.placements[0].modelXmm++;
+      const changedAnchor=strToU8(JSON.stringify(mutatedAnchor));
+      mutatedParts["REVIEW_ONLY-anchor-audit.json"]=changedAnchor;
+      const mutatedManifest=JSON.parse(new TextDecoder().decode(mutatedParts["review-manifest.json"]));
+      mutatedManifest.files["REVIEW_ONLY-anchor-audit.json"]={bytes:changedAnchor.length,sha256:createHash("sha256").update(changedAnchor).digest("hex")};
+      mutatedParts["review-manifest.json"]=strToU8(JSON.stringify(mutatedManifest));
+      await assert.rejects(()=>hostedLocalThtFourLayerPartsReviewSummary(zipSync(mutatedParts),fourBytes,fourTables));
       const fourSummary=await hostedLocalThtFourLayerReviewSummary(fourData,fourBytes);
       assert.equal(fourSummary.copperLayers,4);
       assert.equal(fourSummary.files,13);
