@@ -6,7 +6,7 @@ import {localThtSchematicView,exportLocalThtLogicalBundle,exportLocalThtAssembly
 export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,readServiceJson}){
   const panel=document.createElement("details");
   panel.id="local-tht-common-panel";
-  panel.innerHTML=`<summary>独自THT部品の回路図・PCB共通設計（2層・参考）</summary>
+  panel.innerHTML=`<summary>独自THT部品の回路図・PCB共通設計（2層・4層ドラフト）</summary>
   <p>独立した作業コピー。LCSC番号を持たない丸形めっきスルーホールを登録し、論理接続・配置・配線を編集できます。JSON操作は人間・AIで共通です。独立DRC未実行、発注不可。</p>
   <label>設計名<input id="local-tht-name" value="Local board" maxlength="100"></label>
   <label>幅 mm<input id="local-tht-width" type="number" value="40" step="any"></label>
@@ -19,6 +19,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <p>例: {"type":"edit","edits":[{"type":"add-local-component","id":"header","x":0,"y":0,"rotation":0}]}</p>
   <p>登録: register-local-tht（id, reference）、削除: remove-local-tht / remove-component、配置: place、接続: connect-pins、配線: add-route、削除: remove-route。詳細な入力形式はJSONモデルとCLIで共通です。</p>
   <button type="button" id="local-tht-apply">一括編集を反映</button>
+  <button type="button" id="local-tht-upgrade-four">4層ドラフトへ変換（製造ZIP未対応）</button>
   <button type="button" id="local-tht-save">設計JSON保存</button>
   <button type="button" id="local-tht-logical">論理ネットリスト保存（配置・配線なし）</button>
   <button type="button" id="local-tht-parts-review">部品表（参考CSV）</button>
@@ -56,7 +57,8 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <label>開始銅箔層<select id="local-tht-layer"><option value="top">表</option><option value="bottom">裏</option></select></label>
   <label>ビア外径 mm<input id="local-tht-via-diameter" type="number" value="0.8" step="any"></label>
   <label>ビア穴径 mm<input id="local-tht-via-drill" type="number" value="0.4" step="any"></label>
-  <label><input type="checkbox" id="local-tht-via-next">次の経由点に貫通ビアを追加（表裏切替）</label>
+  <label><input type="checkbox" id="local-tht-via-next">次の経由点に貫通ビアを追加</label>
+  <label id="local-tht-via-target-label" hidden>ビア移動先<select id="local-tht-via-target"><option value="top">表</option><option value="inner1">内層1</option><option value="inner2">内層2</option><option value="bottom">裏</option></select></label>
   <button type="button" id="local-tht-undo-point">最後の仮経由点を削除</button>
   <button type="button" id="local-tht-cancel">選択・仮配線を解除</button>
   <p id="local-tht-selection" aria-live="polite"></p>
@@ -73,6 +75,9 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));
     parent.append(n);return n;
   };
+  const four=()=>state?.document.version===2;
+  const layerName=l=>({top:"表",inner1:"内層1",inner2:"内層2",bottom:"裏"})[l];
+  const layerColor=l=>({top:"#e9a35c",inner1:"#f0d96b",inner2:"#cd99ef",bottom:"#76b9ef"})[l];
   const clearDraft=()=>{selected=null;points=[];$("via-next").checked=false};
   const runEdit=edit=>replace(runLocalCommand(catalog(),state.document,{type:"edit",edits:[edit]}));
   // Same existing schematic UI and atomic edit path as the other editor.
@@ -86,6 +91,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     const routing=!!state&&!!selected&&$("mode").value==="route";
     for(const id of ["via-next","via-diameter","via-drill"])$(id).disabled=!routing;
     $("undo-point").disabled=!routing||!points.length;
+    $("via-target-label").hidden=!four();$("via-target").disabled=!routing||!four();
     if(!state)return;
     const {width:w,height:h}=state.document.project.board;
     const preview=state.report.preview;
@@ -93,16 +99,16 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     node("rect",{x:-w/2,y:-h/2,width:w,height:h,fill:"#23573f"});
     const line=(a,b,attrs)=>node("line",{x1:a.x,y1:-a.y,x2:b.x,y2:-b.y,...attrs});
     for(const s of preview.ratlines)line(s.from,s.to,{stroke:"#ddd7a4","stroke-width":.12,"stroke-dasharray":".5 .4","pointer-events":"none","data-local-ratline":""});
-    for(const s of preview.segments)line(s.from,s.to,{stroke:s.layer==="top"?"#e9a35c":"#76b9ef","stroke-width":s.width,"stroke-linecap":"round","pointer-events":"none","data-local-segment":""});
+    for(const s of preview.segments)line(s.from,s.to,{stroke:layerColor(s.layer),"stroke-width":s.width,"stroke-linecap":"round","pointer-events":"none","data-local-segment":""});
     for(const v of preview.vias??[]){
       node("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#cba34e","pointer-events":"none"});
       node("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#172620","pointer-events":"none"});
     }
     let activeLayer=$("layer").value;
     if(routing){
-      const draft=routeDraftCopper({start:selected,waypoints:points,width:$("route-width").valueAsNumber,startLayer:activeLayer});
+      const draft=routeDraftCopper({start:selected,waypoints:points,width:$("route-width").valueAsNumber,startLayer:activeLayer,fourLayer:four()});
       activeLayer=draft.layer;
-      for(const s of draft.segments)line(s.from,s.to,{stroke:s.layer==="top"?"#e9a35c":"#76b9ef","stroke-width":.16,"stroke-dasharray":".4 .3","pointer-events":"none","data-local-draft-layer":s.layer});
+      for(const s of draft.segments)line(s.from,s.to,{stroke:layerColor(s.layer),"stroke-width":.16,"stroke-dasharray":".4 .3","pointer-events":"none","data-local-draft-layer":s.layer});
       for(const v of draft.vias){
         node("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#cba34e",stroke:"#fff","stroke-width":.1,"pointer-events":"none","data-local-draft-via":""});
         node("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#172620","pointer-events":"none"});
@@ -120,12 +126,12 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       const label=node("title",{},group);label.textContent=p.ref+":"+p.pin;
       const choose=()=>{
         if(!selected||$("mode").value==="move"){selected=p;points=[];$("via-next").checked=false;renderPreview();return}
-        attempt(()=>runEdit(localGraphicEdit($("mode").value,selected,p,points,$("route-width").valueAsNumber,$("layer").value)));
+        attempt(()=>runEdit(localGraphicEdit($("mode").value,selected,p,points,$("route-width").valueAsNumber,$("layer").value,four())));
       };
       group.addEventListener("click",e=>{e.stopPropagation();choose()});
       group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();choose()}});
     }
-    $("selection").textContent=selected?selected.ref+":"+selected.pin+" 選択中 / 仮経由点 "+points.length+(routing?" / 現在層 "+(activeLayer==="top"?"表":"裏"):""):
+    $("selection").textContent=selected?selected.ref+":"+selected.pin+" 選択中 / 仮経由点 "+points.length+(routing?" / 現在層 "+layerName(activeLayer):""):
       "端子を選択してください。移動は端子選択後に基板上をクリック。";
   };
   $("mode").onchange=()=>{clearDraft();renderPreview()};
@@ -145,8 +151,9 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       const width=$("route-width").valueAsNumber;
       if(!Number.isFinite(width)||width<.05||width>5)throw Error("配線幅は0.05～5 mmです");
       const via=$("via-next").checked||e.shiftKey?
-        {diameter:$("via-diameter").valueAsNumber,drill:$("via-drill").valueAsNumber}:undefined;
-      const next=appendRouteWaypoint(state.document.project,{start:selected,waypoints:points,width},q,via);
+        {diameter:$("via-diameter").valueAsNumber,drill:$("via-drill").valueAsNumber,...(four()?{toLayer:$("via-target").value}:{})}:undefined;
+      const geometry=four()?{...state.document.project,schemaVersion:2}:state.document.project;
+      const next=appendRouteWaypoint(geometry,{start:selected,waypoints:points,width,startLayer:$("layer").value,fourLayer:four()},q,via);
       points=next.waypoints;$("via-next").checked=false;renderPreview();
     })
     else if($("mode").value==="move"){
@@ -207,8 +214,15 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   const render=()=>{
     $("controls").disabled=!state;
     $("board").disabled=!state?.report.board;
+    $("upgrade-four").disabled=!state||four();
+    const layers=four()?["top","inner1","inner2","bottom"]:["top","bottom"];
+    if([...$("layer").options].map(o=>o.value).join(",")!==layers.join(",")){
+      const previous=$("layer").value;
+      $("layer").replaceChildren(...layers.map(l=>new Option(layerName(l),l)));
+      if(layers.includes(previous))$("layer").value=previous;
+    }
     $("parts-review").disabled=$("placement-review").disabled=!state?.document.project.components.length;
-    $("fabrication").disabled=$("fabrication-parts").disabled=fabricationBusy||!state?.report.board||!!state.report.preview.ratlines.length||!state.document.project.components.some(c=>c.localPartId);
+    $("fabrication").disabled=$("fabrication-parts").disabled=fabricationBusy||four()||!state?.report.board||!!state.report.preview.ratlines.length||!state.document.project.components.some(c=>c.localPartId);
     $("fabrication-cancel").disabled=!fabricationBusy||!fabricationController||fabricationController.signal.aborted;
     renderPreview();renderParts();
     if(!state)return;
@@ -220,7 +234,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       components:project.components,nets:project.nets,routes:project.routes,
       platedHoles:state.report.expectedDrills?.length??0,orderReady:false},null,2);
   };
-  const replace=next=>{state=next;epoch++;clearDraft();render();$("fabrication-status").textContent="現在の設計は独立検証未実行・発注不可";status("変更反映済み（独立DRC未実行・発注不可）")};
+  const replace=next=>{state=next;epoch++;clearDraft();render();$("fabrication-status").textContent=four()?"4層ドラフトは独立製造ZIP未対応・発注不可":"現在の設計は独立検証未実行・発注不可";status("変更反映済み（独立DRC未実行・発注不可）")};
   const attempt=fn=>{try{fn()}catch(e){status("拒否（以前の設計を保持）: "+e.message)}};
   $("new").onclick=()=>attempt(()=>{
     const next=runLocalCommand(catalog(),null,{type:"new",name:$("name").value,width:$("width").valueAsNumber,height:$("height").valueAsNumber});
@@ -246,6 +260,9 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     const command=parseLocalCommand($("command").value);
     if(command?.type!=="edit")throw Error("この欄はedit専用です");
     replace(runLocalCommand(catalog(),state?.document,command));
+  });
+  $("upgrade-four").onclick=()=>attempt(()=>{
+    if(state&&confirmReplace())replace(runLocalCommand(catalog(),state.document,{type:"upgrade-four-layer"}));
   });
   $("save").onclick=()=>attempt(()=>{
     if(!state)return;
