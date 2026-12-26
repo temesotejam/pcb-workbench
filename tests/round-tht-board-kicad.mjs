@@ -2562,7 +2562,7 @@ for(const target of [doc,mixed]){
           assert.throws(()=>reviewCommonZones(zPath,zZip,{...zOpts,...bad}),/Gerber-only/);
           assert.equal(existsSync(zZip),false);
         }
-        assert.throws(()=>reviewCommonDrills(zPath,isFour?fourOpts:options),/fill verification/);
+        assert.throws(()=>reviewCommonDrills(zPath,{...(isFour?fourOpts:options),outputPath:join(dir,"forbidden-zoned-bare.zip")}),/fill verification/);
         const filled=reviewCommonZones(zPath,zZip,zOpts);
         assert.equal(filled.format,isFour?"pcbwb-local-tht-four-layer-zone-plot-review":"pcbwb-local-tht-zone-plot-review");
         assert.equal(filled.localTht,true);
