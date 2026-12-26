@@ -1,3 +1,9 @@
+### Hosted four-layer local THT fabrication review (2026-12-26 JST)
+
+- PR #553 final head 519a9a5d passed build/Chromium 51922829247, manufacturing 51922829220 (actual KiCad 10 manufacture job completed successfully) and hosted container 51922829224; squash merged a3f3b6ad. Both four-layer generic offline coupon regressions are in that successful suite.
+- Candidate: explicit separate same-origin /api/local-tht-four-layer-fabrication-review endpoint with v2/schema-4/4-layer admission, existing CLI --local-tht-four-layer, exact 13 manifest-file inventory, all four copper-layer/inner pad-via/track/region checks, scope separation and source/archive SHA binding. Two-layer and parts endpoints unchanged in scope. No parts tables or production qualification for four-layer local designs.
+- Added capability registry/HTTP dispatch regressions and actual KiCad HTTP success on both existing generic four-layer coupons, rejecting cross-origin/cross-scope requests and changed inner-layer audits. Local: 18 static assertions on actual branch sources (57 registered and expected API entries); 28 isolated Python admission assertions on the copied actual changed function with synthetic THT-only/mixed envelopes and stand-in input limit/exception (not full CLI or HTTP). Direct Git DNS still fails; Bun and KiCad CLI unavailable. Require all final-head workflows before merge. Next: confirm hosted CI, then extend the browser ZIP validator and editor for this separate scope with real Chromium success and cancellation. No user designs, dependency changes, supplier claims, orders or payments.
+
 ### Exact half-micron Excellon parity repair (2026-12-26 JST)
 
 - PR #553 head f2139e3f: build/Chromium 51916818973 and hosted container 51916818990 passed; independent manufacturing 51916818969 failed the real four-layer coupon at job 160514552585. Model tie 102.5675 mm expected 102.568; KiCad emitted 102.567. No independent four-layer success claimed yet.
