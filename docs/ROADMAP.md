@@ -1,3 +1,9 @@
+### Browser four-layer local THT parts review (2026-12-26 JST)
+
+- PR #557 final head 93e532c1 passed Build/Chromium 51956403191, independent manufacturing 51956403255 and hosted container 51956403291; squash merged da2d456f.
+- Candidate: enable distinct four-layer parts review button and explicit browser ZIP validator using existing four-layer all-layer audit and exact local model-datum table/anchor validation. Check 16 hashed members, exact source revision, capability and scope. Preserve fabrication-only and two-layer paths, cancellation and stale snapshot checks. No production BOM/CPL.
+- Added actual KiCad archive validator positives and cross-scope/table/rehash anchor negatives, plus real authenticated Chromium parts download on THT-only and mixed boards and synthetic POST cancellation. Full CI required before merge. Next: confirm CI, then expand local footprint and zone support. No new dependencies, user-design edits, supplier or order claims.
+
 ### Hosted four-layer local THT parts and anchor review (2026-12-26 JST)
 
 - PR #556 final head d09ea7eb passed build/Chromium 51949506716, independent manufacturing 51949506702 (real KiCad 10 manufacture job 160618028992) and hosted container 51949506647; squash merged f01e913e. Both generic offline four-layer parts coupon regressions are in the successful suite.
