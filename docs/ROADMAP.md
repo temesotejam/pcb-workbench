@@ -1,3 +1,9 @@
+### Hosted four-layer dispatch regression repair (2026-12-26 JST)
+
+- PR #554 head 286d9f0b: independent manufacturing 51930067981 and hosted container 51930067991 passed. Actual manufacturing job 160556817532 logs show both generic four-layer HTTP POSTs returned 200, cross-scope 422 and cross-origin 403; detached geometry regressions passed. Build 51930067999 failed Python test `test_dispatch_keeps_response_type_hashes_and_origin_gate` (328 run, one failure, one skip; old expected six calls, actual seven). Build Chromium not reached; manufacturing workflow's existing Chromium step passed.
+- Repair fc2c6185 replaces stale hard-coded count with exact ordered (runner, source) sequence derived from the explicit seven endpoint test cases. Existing per-endpoint status, content type, hash and origin gates are unchanged; no production validation changes. Local static checks against fetched candidate source 8/8; isolated Python sequence assertion accepts expected list and rejects five missing/duplicate/reordered/wrong-runner/wrong-source mutations (synthetic, not actual HTTP).
+- Git DNS still fails; Node 22.16.0 available, Bun/KiCad CLI absent. All three final-head workflows required before merge. Next: browser ZIP validator and controls for separate four-layer scope, actual authenticated Chromium download and cancellation. No user-design, dependency, supplier, order or payment changes.
+
 ### Hosted four-layer local THT fabrication review (2026-12-26 JST)
 
 - PR #553 final head 519a9a5d passed build/Chromium 51922829247, manufacturing 51922829220 (actual KiCad 10 manufacture job completed successfully) and hosted container 51922829224; squash merged a3f3b6ad. Both four-layer generic offline coupon regressions are in that successful suite.
