@@ -1,3 +1,10 @@
+### Local THT independently audited reference tables (2026-12-26 JST)
+
+- PR #547 final head 8eae1e84 passed build/Chromium 51872990190, independent manufacturing 51872990189 and hosted container 51872990334; squash merged 3bf462c3.
+- New explicit offline `node scripts/common-drill-review.mjs INPUT.json --local-tht --gerbers --drc --parts-review --zip NEW.zip` adds parts and model anchor CSVs and independent anchor audit to the same verified snapshot. Python reuses the bounded KiCad 10 position exporter and strict CSV parser, compares exact local/catalog identities and reference sets with design.json, checks model coordinates/angles and actual board position output, and hashes design, board and tables. Distinct pcbwb-local-tht-parts-review manifest; existing hosted Gerber-only archive unchanged and must reject expanded format. No supplier, centroid, factory rotation, assembly or order qualification.
+- Local Python isolated tests: 3 unittest cases passed (THT-only and mixed, 15 row mutations plus missing placement, hash and review flags); actual new verifier with excerpted unchanged shared helpers and synthetic KiCad position CSV, export subprocess mocked in file-binding case. Git DNS still fails; Node 22.16.0 available, Bun/KiCad CLI absent. Added full real KiCad archive regression for both existing coupons; actual KiCad and full CI pending. Require all final-head workflows before merge.
+- Next: fix any CI issues; then add bounded explicit hosted/browser assembly-reference archive admission and actual browser successful download path, keep existing hosted scopes distinct. Public deployment and actual production BOM/CPL remain outstanding. No dependencies, existing user designs, supplier authentication, orders or payments changed.
+
 ### Local THT parts and placement reference tables (2026-12-26 JST)
 
 - PR #546 final head 123af55c passed build/Chromium 51866449443, independent manufacturing 51866449452 and hosted container 51866449455; squash merged 3a77a35e. Hosted delivery CI includes actual KiCad HTTP roundtrips for two coupons; public deployment and real browser successful delivery still outstanding.
