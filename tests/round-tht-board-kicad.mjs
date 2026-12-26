@@ -2521,7 +2521,7 @@ for(const target of [doc,mixed]){
       const fourOpts={localThtFourLayer:true,includeGerbers:true,includeDrc:true,outputPath:fourZip};
       writeFileSync(fourInput,fourSnapshot);
       for(const bad of [{includeDrc:false},{includeGerbers:false},{localTht:true},{localEvidence:true},
-        {singleMountFourLayer:true},{partsReview:true}]){
+        {singleMountFourLayer:true}]){
         assert.throws(()=>reviewCommonDrills(fourInput,{...fourOpts,...bad}),/Four-layer local THT offline review requires/);
         assert.equal(existsSync(fourZip),false);
       }
@@ -2561,6 +2561,32 @@ for(const target of [doc,mixed]){
       const {zipSync,unzipSync,strToU8}=await import("fflate");
       const sourceBytes=new TextEncoder().encode(snapshot);
       const fourBytes=new TextEncoder().encode(fourSnapshot),fourData=readFileSync(fourZip);
+      // Separate offline four-layer parts archive: never admit it to either hosted fabrication scope.
+      assert.throws(()=>reviewCommonDrills(fourInput,{...fourOpts,partsReview:true,outputPath:undefined}),/Parts review requires/);
+      const fourPartsPath=join(dir,"DO_NOT_ORDER-local-tht-four-layer-tables.zip");
+      const fourParts=reviewCommonDrills(fourInput,{...fourOpts,partsReview:true,outputPath:fourPartsPath});
+      assert.equal(fourParts.format,"pcbwb-local-tht-four-layer-parts-review");
+      assert.equal(fourParts.orderReady,false);
+      assert.equal(fourParts.manufacturingQualified,false);
+      assert.equal(fourParts.independentDrcExecuted,true);
+      assert.equal(Object.keys(fourParts.files).length,16);
+      assert.equal(fourParts.assemblyReview.count,four.document.project.components.length);
+      assert.equal(fourParts.assemblyReview.anchorParity,true);
+      assert.equal(fourParts.assemblyReview.modelAngleParity,true);
+      for(const flag of ["centroidVerified","rotationVerified","assemblyVerified","orderReady","sourceAuthenticityVerified","partIdentityVerified"])
+        assert.equal(fourParts.assemblyReview[flag],false);
+      const fourPartsData=readFileSync(fourPartsPath),fourPayload=unzipSync(fourPartsData);
+      const fourAnchor=JSON.parse(new TextDecoder().decode(fourPayload["REVIEW_ONLY-anchor-audit.json"]));
+      assert.equal(fourAnchor.revisionSha256,fourParts.documentSha256);
+      assert.equal(fourAnchor.boardSha256,fourParts.boardSha256);
+      assert.equal(fourAnchor.placements.length,fourParts.assemblyReview.count);
+      for(const name of fourParts.assemblyReview.files)
+        assert.equal(createHash("sha256").update(fourPayload[name]).digest("hex"),fourParts.files[name].sha256);
+      assert.equal(readFileSync(fourInput,"utf8"),fourSnapshot);
+      assert.throws(()=>reviewCommonDrills(fourInput,{...fourOpts,partsReview:true,outputPath:fourPartsPath}),/Refusing existing/);
+      assert.deepEqual(readFileSync(fourPartsPath),fourPartsData);
+      await assert.rejects(()=>hostedLocalThtFourLayerReviewSummary(fourPartsData,fourBytes));
+      await assert.rejects(()=>hostedLocalThtPartsReviewSummary(fourPartsData,fourBytes,{}));
       const fourSummary=await hostedLocalThtFourLayerReviewSummary(fourData,fourBytes);
       assert.equal(fourSummary.copperLayers,4);
       assert.equal(fourSummary.files,13);
