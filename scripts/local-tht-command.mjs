@@ -13,7 +13,7 @@ try{
   if(args.length<2||args.length>3)throw Error("Usage: node scripts/local-tht-command.mjs CATALOG COMMAND [CURRENT] [--board|--logical|--parts-review|--placement-review]");
   const [catalogPath,commandPath,currentPath]=args;
   const catalog=readJson(catalogPath),command=readJson(commandPath);
-  if((command?.type==="edit")!==Boolean(currentPath))throw Error("CURRENT is required only for edit");
+  if(["edit","upgrade-four-layer"].includes(command?.type)!==Boolean(currentPath))throw Error("CURRENT is required only for edit or upgrade-four-layer");
   const state=runLocalCommand(catalog,currentPath?readJson(currentPath):null,command);
   if(board&&!state.report.board)throw Error("No KiCad review board available");
   if(parts||placement){
