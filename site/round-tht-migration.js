@@ -759,16 +759,19 @@ export function editCommonMixedSideFourLayerReviewDocument(base,source,edit,opti
   return openCommonMixedSideFourLayerReviewDocument(base,document,options);
 }
 
-// Explicit opt-in common two-layer review envelope. Local identities are not
+// Explicit opt-in common review envelope. Version 2 is a four-layer editing draft. Local identities are not
 // supplier codes. The private compatibility key exists only while reusing
 // the legacy logical validator, never in persisted documents or catalog data.
 const localThtId=id=>typeof id==="string"&&/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(id);
 const localThtKey=id=>"@local-tht/"+id;
 function localThtCommonContext(base,source,includeRouteIdentity=false){
+  const four=source?.version===2;
   if(!exact(source,"evidence,format,localParts,project,version")||
-     source.format!=="pcbwb-local-tht-common-review"||source.version!==1||
+     source.format!=="pcbwb-local-tht-common-review"||(!four&&source.version!==1)||
      !exact(source.project,"board,components,name,nets,routes,schemaVersion")||
-     source.project.schemaVersion!==3||!Array.isArray(source.project.components)||
+     source.project.schemaVersion!==(four?4:3)||!Array.isArray(source.project.components)||
+     !exact(source.project.board,four?"copperLayerCount,height,width":"height,width")||
+     (four&&source.project.board.copperLayerCount!==4)||
      !Array.isArray(source.localParts)||source.localParts.length>16||
      !Array.isArray(source.evidence)||source.evidence.some(e=>e?.registeredDraft!==true||
        e?.preview?.source!==INDEPENDENT_PREVIEW_SOURCE||!/^C[0-9]+$/.test(e?.candidate?.lcsc??""))||
@@ -795,11 +798,11 @@ function localThtCommonContext(base,source,includeRouteIdentity=false){
       fail("explicit supplier or local component identity required");
     return c;
   });
-  const logical={...project,schemaVersion:1,routes:[]};
+  const logical={...project,schemaVersion:1,board:{width:project.board.width,height:project.board.height},routes:[]};
   const active=resolveWorkspace({...base,parts:[...base.parts,...parts]},
     workspaceDocument(logical,document.evidence),null);
   const projection=persistentMixedProjection(project,active.catalog,workspaceEditingFootprints(null,active.evidence),
-    active.evidence,true,false,false,false,includeRouteIdentity,false,false,false,localThtReferences);
+    active.evidence,true,false,false,four,includeRouteIdentity,false,false,false,localThtReferences);
   return {document,project,catalog:active.catalog,projection,localThtReferences};
 }
 export function openLocalThtCommonReviewDocument(base,source){
@@ -808,6 +811,7 @@ export function openLocalThtCommonReviewDocument(base,source){
 }
 // Explicit fabrication review input; never admit local identities to supplier/order paths.
 export function prepareLocalThtFabricationReview(base,source){
+  if(source?.version!==1)fail("local THT fabrication requires the verified two-layer scope");
   const {document,projection}=localThtCommonContext(base,source,true);
   const report=projection.report;
   const partIds=[...new Set(document.project.components.map(c=>c.localPartId).filter(Boolean))].sort();
@@ -820,19 +824,36 @@ export function prepareLocalThtFabricationReview(base,source){
 // identities and catalog are ephemeral; only document is saved or exported.
 export function localThtSchematicView(base,source){
   const {project,catalog,localThtReferences}=localThtCommonContext(base,source);
-  return {project:{...project,schemaVersion:1,routes:[]},catalog:{...catalog,
+  return {project:{...project,schemaVersion:1,board:{width:project.board.width,height:project.board.height},routes:[]},catalog:{...catalog,
     parts:catalog.parts.map(p=>localThtReferences.has(p.lcsc)?{...p,value:p.manufacturerPart}:p)}};
 }
 export function createLocalThtCommonReviewDocument(base,name,width,height,evidence=[]){
   return openLocalThtCommonReviewDocument(base,{format:"pcbwb-local-tht-common-review",version:1,
     project:{...createProject(name,width,height),schemaVersion:3,routes:[]},evidence,localParts:[]});
 }
+// Explicit one-way upgrade of a copy: preserve every copper segment, pin,
+// datum and via dimension; translate the implicit two-layer toggle.
+export function upgradeLocalThtFourLayerDraft(base,source){
+  const {document}=openLocalThtCommonReviewDocument(base,source);
+  if(document.version!==1)fail("only two-layer local THT drafts may be upgraded");
+  document.version=2;document.project.schemaVersion=4;
+  document.project.board.copperLayerCount=4;
+  for(const route of document.project.routes){
+    let layer=route.layer;
+    for(const point of route.waypoints)if(point.via){
+      layer=layer==="top"?"bottom":"top";
+      point.via.toLayer=layer;
+    }
+  }
+  return openLocalThtCommonReviewDocument(base,document);
+}
 // Explicit bounded edit API for human and AI callers. Existing copper must
 // remain attached to valid pins and unchanged placement until removed.
 export function editLocalThtCommonReviewDocument(base,source,edit){
   const {document,project,catalog,projection,localThtReferences}=localThtCommonContext(base,source);
   const routed=ref=>project.routes.some(r=>r.from.ref===ref||r.to.ref===ref);
-  let logical={...project,schemaVersion:1,routes:[]};
+  const four=document.version===2;
+  let logical={...project,schemaVersion:1,board:{width:project.board.width,height:project.board.height},routes:[]};
   const apply=e=>{logical=applyEdit(logical,e,catalog)};
   switch(edit?.type){
     case "register-local-tht":
@@ -886,16 +907,27 @@ export function editLocalThtCommonReviewDocument(base,source,edit){
       apply(edit);logical.nets=logical.nets.filter(n=>n.pins.length);break;
     case "add-route":{
       if(!exact(edit,"from,layer,to,type,waypoints,width")||!Array.isArray(edit.waypoints)||edit.waypoints.length>100||
-         edit.waypoints.some(p=>!mixedReviewWaypoint(p,true)))fail("explicit route geometry required");
-      const next=addReviewRoute(projection.doc,edit.from,edit.to,edit.layer,edit.width,{layerTransitions:edit.waypoints.some(p=>p.via)});
-      next.routes.at(-1).waypoints=copy(edit.waypoints);project.routes=next.routes;break;
+         edit.waypoints.some(p=>!mixedReviewWaypoint(p,true,four)))fail("explicit route geometry required");
+      if(four){
+        const pin=q=>exact(q,"pin,ref")&&typeof q.ref==="string"&&typeof q.pin==="string";
+        if(!pin(edit.from)||!pin(edit.to)||project.routes.length>=256)fail("explicit bounded route endpoints required");
+        const net=project.nets.find(n=>[edit.from,edit.to].every(q=>n.pins.some(p=>p.ref===q.ref&&p.pin===q.pin)));
+        if(!net)fail("route endpoints must share a logical net");
+        let i=1;while(project.routes.some(r=>r.id==="T"+i))i++;
+        project.routes.push({id:"T"+i,net:net.name,from:copy(edit.from),to:copy(edit.to),
+          layer:edit.layer,width:edit.width,waypoints:copy(edit.waypoints)});
+      }else{
+        const next=addReviewRoute(projection.doc,edit.from,edit.to,edit.layer,edit.width,{layerTransitions:edit.waypoints.some(p=>p.via)});
+        next.routes.at(-1).waypoints=copy(edit.waypoints);project.routes=next.routes;
+      }
+      break;
     }
     case "remove-route":
       if(!exact(edit,"id,type"))fail("explicit route identity required");
       project.routes=removeReviewRoute(projection.doc,edit.id).routes;break;
     default:fail("unsupported local THT common edit");
   }
-  document.project={...logical,schemaVersion:3,routes:project.routes,
+  document.project={...logical,schemaVersion:four?4:3,board:project.board,routes:project.routes,
     components:logical.components.map(c=>{
       if(!localThtReferences.has(c.lcsc))return c;
       const {lcsc,...rest}=c;return {...rest,localPartId:lcsc.slice("@local-tht/".length)};
@@ -908,7 +940,7 @@ export function editLocalThtCommonReviewDocument(base,source,edit){
 // No private compatibility key is serialized, and no copper or approval is restored.
 export function exportLocalThtLogicalBundle(base,source){
   const {document,project,catalog,localThtReferences}=localThtCommonContext(base,source);
-  const netlist=exportLogicalNetlist({...project,schemaVersion:1,routes:[]},catalog);
+  const netlist=exportLogicalNetlist({...project,schemaVersion:1,board:{width:project.board.width,height:project.board.height},routes:[]},catalog);
   netlist.components=netlist.components.map(c=>{
     if(!localThtReferences.has(c.lcsc))return c;
     const {lcsc,...rest}=c;
