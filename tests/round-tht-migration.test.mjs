@@ -1444,7 +1444,7 @@ test("local THT and frozen registered SMD share a common net and physical route"
   assert.throws(()=>openPersistentMixedReviewDocument(realCatalog,state.document));
 });
 
-import {runLocalCommand,parseLocalCommand} from "../site/local-tht-command.js";
+import {runLocalCommand,parseLocalCommand,localGraphicEdit} from "../site/local-tht-command.js";
 import {spawnSync as localSpawn} from "node:child_process";
 import {mkdtempSync as localTmp,writeFileSync as localWrite,rmSync as localRm} from "node:fs";
 import {tmpdir as localTmpdir} from "node:os";
@@ -1590,4 +1590,32 @@ test("local THT parts and model anchor tables preserve explicit identities witho
       }
     }finally{localRm(dir,{recursive:true,force:true})}
   }
+});
+
+
+test("graphical local through-via commands preserve dimensions and share atomic model validation",()=>{
+  const base={version:1,parts:[]};
+  let state=runLocalCommand(base,null,{type:"new",name:"Graphical via coupon",width:40,height:30});
+  state=runLocalCommand(base,state.document,{type:"edit",edits:[
+    {type:"register-local-tht",id:"header",reference:tht},
+    {type:"add-local-component",id:"header",x:-8,y:0,rotation:0},
+    {type:"add-local-component",id:"header",x:8,y:0,rotation:0},
+    {type:"connect-pins",from:pin("J1","2"),to:pin("J2","2"),waypoints:[]}
+  ]});
+  const before=JSON.stringify(state.document),points=[{x:0,y:0,via:{diameter:.8,drill:.4}}];
+  const command=localGraphicEdit("route",pin("J1","2"),pin("J2","2"),points,.25,"top");
+  assert.deepEqual(command.waypoints,points);
+  assert.notEqual(command.waypoints[0].via,points[0].via);
+  const next=runLocalCommand(base,state.document,{type:"edit",edits:[command]});
+  assert.equal(next.report.expectedVias.length,1);
+  assert.equal(next.report.expectedVias[0].drill,.4);
+  assert.deepEqual(next.report.preview.segments.map(s=>s.layer),["top","bottom"]);
+  assert.equal(next.report.orderReady,false);
+  assert.equal(JSON.stringify(state.document),before);
+  assert.equal(openLocalThtCommonReviewDocument(base,next.document).report.board,next.report.board);
+  assert.throws(()=>localGraphicEdit("route",pin("J1","2"),pin("J2","2"),[{x:0,y:0,via:{diameter:.8,drill:.4,toLayer:"bottom"}}]));
+  assert.throws(()=>localGraphicEdit("route",pin("J1","2"),pin("J2","2"),[],.01));
+  const invalid=localGraphicEdit("route",pin("J1","2"),pin("J2","2"),[{x:0,y:0,via:{diameter:.4,drill:.4}}]);
+  assert.throws(()=>runLocalCommand(base,state.document,{type:"edit",edits:[invalid]}));
+  assert.equal(JSON.stringify(state.document),before);
 });
