@@ -32,8 +32,34 @@ class LocalThtAssemblyPositionTest(unittest.TestCase):
         self.pos = [['J1', 'REFERENCE ONLY', 'ReferenceOnly', 92, -98, -90, 'top'],
                     ['R1', 'REFERENCE ONLY', 'ReferenceOnly', 108, -100, 90, 'front']]
 
-    def audit(self):
-        return audit_local_tables(self.design, table(PARTS, self.parts), table(PLACEMENT, self.placement), table(POS_HEADER, self.pos))
+    def audit(self, **kwargs):
+        return audit_local_tables(self.design, table(PARTS, self.parts), table(PLACEMENT, self.placement), table(POS_HEADER, self.pos), **kwargs)
+
+    def test_explicit_four_layer_scope(self):
+        with self.assertRaises(ValueError):
+            self.audit(four_layer=True)
+        self.design['version'] = 2
+        self.design['project'].update(schemaVersion=4, board={'copperLayerCount': 4})
+        with self.assertRaises(ValueError):
+            self.audit()
+        self.assertEqual([p['ref'] for p in self.audit(four_layer=True)], ['J1', 'R1'])
+        self.pos[0][3] += 1
+        with self.assertRaises(ValueError):
+            self.audit(four_layer=True)
+        self.pos[0][3] -= 1
+        self.design['project']['board']['copperLayerCount'] = 2
+        with self.assertRaises(ValueError):
+            self.audit(four_layer=True)
+        self.design['project']['board']['copperLayerCount'] = 4
+        self.design['project']['schemaVersion'] = 3
+        with self.assertRaises(ValueError):
+            self.audit(four_layer=True)
+        self.design['project']['schemaVersion'] = 4
+        with self.assertRaises(ValueError):
+            self.audit(four_layer=1)
+        self.design['project']['components'].pop()
+        self.parts.pop(); self.placement.pop(); self.pos.pop()
+        self.assertEqual(self.audit(four_layer=True)[0]['modelRotationDeg'], 270)
 
     def test_mixed_and_tht_only(self):
         self.assertEqual([p['ref'] for p in self.audit()], ['J1', 'R1'])
