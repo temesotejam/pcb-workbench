@@ -1,3 +1,9 @@
+### Local THT offline filled-zone plot review (2026-12-27 JST)
+
+- PR #560 final head 096d5cde passed Build/Chromium 51976684274, manufacturing 51976684277 and hosted 51976684342; squash merged e758e849.
+- Candidate: explicit `node scripts/common-zone-review.mjs DESIGN.json NEW.zip --local-tht --gerbers [--four-layer]` reuses the existing validated zone injection, KiCad 10 refill/save/DRC, polygon/plot/drill parity and archive hash audit. Separate local identity scope; only fully routed local documents, no zone-dependent connectivity admission, parts/silk or hosted/browser changes. Existing bare export remains blocked for zones. No production approval.
+- Added real KiCad positive and negative regressions on two generic local identity coupons in both layer counts. Local Git DNS failed; Node available, Bun/KiCad CLI absent. Full CI pending; require final-head workflows before merge. Next: confirm actual filled-board results, then authenticated hosted/browser integration; broaden footprints. No user-design edits, dependencies, stock claims, orders or payments.
+
 ### Local THT rectangular copper zone outline drafts (2026-12-27 JST)
 
 - PR #559 final head 88e5483e passed Build/Chromium 51970517150, independent manufacturing 51970517174 and hosted container 51970517168; squash merged 1bb4bf61.
