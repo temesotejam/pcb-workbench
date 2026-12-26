@@ -1543,3 +1543,51 @@ test("portable local THT logical bundles preserve membership without copper or p
     }finally{localRm(dir,{recursive:true,force:true})}
   }
 });
+
+
+import {exportLocalThtAssemblyReview} from "../site/round-tht-migration.js";
+test("local THT parts and model anchor tables preserve explicit identities without assembly approval",()=>{
+  for(const mixed of [false,true]){
+    const base=mixed?realCatalog:{version:1,parts:[]};
+    let state=createLocalThtCommonReviewDocument(base,"Review tables",40,30);
+    assert.throws(()=>exportLocalThtAssemblyReview(base,state.document),/placed components/);
+    const part=mixed?base.parts.find(p=>p.lcsc==="C17414"):null;
+    if(mixed){
+      const reference={...clone(smd),lcsc:part.lcsc,manufacturerPart:part.manufacturerPart,package:part.package};
+      const evidence=enableUnusedIndependentRegisteredDraftBatch(base,{...state.document.project,schemaVersion:1},[],[reference]);
+      state=openLocalThtCommonReviewDocument(base,{...state.document,evidence});
+    }
+    const edit=e=>{state=editLocalThtCommonReviewDocument(base,state.document,e)};
+    edit({type:"register-local-tht",id:"header",reference:{...tht,manufacturerPart:'=HYPERLINK("bad")'}});
+    edit({type:"register-local-tht",id:"unused",reference:tht});
+    edit({type:"add-local-component",id:"header",x:-8,y:0,rotation:90});
+    edit(mixed?{type:"add-component",lcsc:part.lcsc,x:8,y:2,rotation:0}:
+      {type:"add-local-component",id:"header",x:8,y:2,rotation:0});
+    const snapshot=JSON.stringify(state.document),review=exportLocalThtAssemblyReview(base,state.document);
+    for(const key of ["orderReady","supplierAuthenticated","centroidVerified","rotationVerified","independentDrcVerified"])
+      assert.equal(review[key],false);
+    assert.ok(review.partsCsv.includes('"J1","local","header","","\'=HYPERLINK(""bad"")"'));
+    assert.ok(!review.partsCsv.includes("unused")&&!review.partsCsv.includes("@local-tht/"));
+    assert.ok(review.partsCsv.includes(mixed?'"R1","catalog","","C17414"':'"J2","local","header",""'));
+    assert.ok(review.placementCsv.includes('"J1","-8","0","90","Top"'));
+    assert.ok(review.placementCsv.includes('"'+(mixed?"R1":"J2")+'","8","2","0","Top"'));
+    for(const csv of [review.partsCsv,review.placementCsv]){
+      assert.equal(csv.split("\r\n").length,4);
+      assert.equal(csv.match(/DO_NOT_ORDER_REFERENCE_ONLY/g).length,2);
+    }
+    assert.ok(review.placementCsv.includes("not centroid"));
+    assert.equal(JSON.stringify(state.document),snapshot);
+    const invalid=clone(state.document);invalid.project.components[0].localPartId="unknown";
+    assert.throws(()=>exportLocalThtAssemblyReview(base,invalid));
+    const dir=localTmp(localJoin(localTmpdir(),"pcbwb-local-tables-"));
+    try{
+      const cat=localJoin(dir,"catalog.json"),cmd=localJoin(dir,"open.json");
+      localWrite(cat,JSON.stringify(base));localWrite(cmd,JSON.stringify({type:"open",document:state.document}));
+      const cli=localUrlPath(new URL("../scripts/local-tht-command.mjs",import.meta.url));
+      for(const [flag,csv] of [["--parts-review",review.partsCsv],["--placement-review",review.placementCsv]]){
+        const result=localSpawn(process.execPath,[cli,cat,cmd,flag],{encoding:"utf8",timeout:15000});
+        assert.equal(result.status,0,result.stderr);assert.equal(result.stdout,csv);
+      }
+    }finally{localRm(dir,{recursive:true,force:true})}
+  }
+});

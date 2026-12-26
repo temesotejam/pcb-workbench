@@ -1,7 +1,7 @@
 // Opt-in working copy mounted in the normal editor. Never writes autosave.
 import {parseLocalCommand,runLocalCommand,LOCAL_COMMAND_LIMIT,localGraphicEdit} from "./local-tht-command.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
-import {localThtSchematicView,exportLocalThtLogicalBundle} from "./round-tht-migration.js";
+import {localThtSchematicView,exportLocalThtLogicalBundle,exportLocalThtAssemblyReview} from "./round-tht-migration.js";
 export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,readServiceJson}){
   const panel=document.createElement("details");
   panel.id="local-tht-common-panel";
@@ -20,6 +20,9 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <button type="button" id="local-tht-apply">一括編集を反映</button>
   <button type="button" id="local-tht-save">設計JSON保存</button>
   <button type="button" id="local-tht-logical">論理ネットリスト保存（配置・配線なし）</button>
+  <button type="button" id="local-tht-parts-review">部品表（参考CSV）</button>
+  <button type="button" id="local-tht-placement-review">配置表（参考CSV）</button>
+  <p>配置座標は基板中心・モデル基準点です。重心・実装回転・在庫未検証のためJLCPCBへアップロードしないでください。</p>
   <button type="button" id="local-tht-board">KiCad参考基板保存</button>
   <button type="button" id="local-tht-fabrication">独立DRC・Gerber・ドリル参考ZIP取得</button>
   <p id="local-tht-fabrication-status" role="status">同一オリジンの製造レビューサービスが必要です。GitHub Pages単体では実行できません。</p>
@@ -179,6 +182,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   const render=()=>{
     $("controls").disabled=!state;
     $("board").disabled=!state?.report.board;
+    $("parts-review").disabled=$("placement-review").disabled=!state?.document.project.components.length;
     $("fabrication").disabled=fabricationBusy||!state?.report.board||!!state.report.preview.ratlines.length||!state.document.project.components.some(c=>c.localPartId);
     renderPreview();renderParts();
     if(!state)return;
@@ -224,6 +228,14 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   $("logical").onclick=()=>attempt(()=>{
     if(!state)return;
     download("DO_NOT_ORDER-local-tht-logical.json",JSON.stringify(exportLocalThtLogicalBundle(catalog(),state.document)));
+  });
+  $("parts-review").onclick=()=>attempt(()=>{
+    if(!state)return;
+    download("DO_NOT_ORDER-local-tht-parts-review.csv",exportLocalThtAssemblyReview(catalog(),state.document).partsCsv);
+  });
+  $("placement-review").onclick=()=>attempt(()=>{
+    if(!state)return;
+    download("DO_NOT_ORDER-local-tht-placement-review.csv",exportLocalThtAssemblyReview(catalog(),state.document).placementCsv);
   });
   $("board").onclick=()=>attempt(()=>{
     if(!state?.report.board)throw Error("参考基板なし");

@@ -962,3 +962,33 @@ export function importLocalThtLogicalBundle(base,bundle){
   return openLocalThtCommonReviewDocument(base,{...document,
     project:{...project,schemaVersion:3,routes:[]}});
 }
+
+
+// Separate review CSVs, not JLCPCB upload files. The anchor is the model
+// footprint datum, not an authenticated pick-and-place centroid.
+function reviewCsv(rows){
+  const field=v=>{
+    let s=String(v??"");
+    if(typeof v==="string"&&/^[\s\uFEFF]*[=+\-@]/u.test(s))s="'"+s;
+    return '"'+s.replace(/"/g,'""')+'"';
+  };
+  return rows.map(row=>row.map(field).join(",")).join("\r\n")+"\r\n";
+}
+export function exportLocalThtAssemblyReview(base,source){
+  const {document,projection}=localThtCommonContext(base,source);
+  if(!document.project.components.length)fail("assembly review requires placed components");
+  const identities=new Map(document.project.components.map(c=>[c.ref,c]));
+  const scope="DO_NOT_ORDER_REFERENCE_ONLY";
+  const parts=[["Review scope","Designator","Identity type","Local part ID","Catalog LCSC (unverified)","Manufacturer part","Package","Mount","Reference URL","Drawing","Datum"]];
+  const placement=[["Review scope","Designator","Model anchor X (mm)","Model anchor Y (mm)","Model rotation (deg)","Board side","Coordinate basis","Reference datum"]];
+  for(const {ref,reference,pcb} of projection.doc.components){
+    const c=identities.get(ref),local=Object.hasOwn(c,"localPartId");
+    parts.push([scope,ref,local?"local":"catalog",local?c.localPartId:"",local?"":c.lcsc,
+      reference.manufacturerPart,reference.package,reference.format==="pcbwb-round-tht-reference"?"THT":"SMD",
+      reference.source,reference.drawing,reference.datum]);
+    placement.push([scope,ref,pcb.x,pcb.y,pcb.rotation,"Top","Board center; Y up; model datum, not centroid",reference.datum]);
+  }
+  return {format:"pcbwb-local-tht-assembly-review",version:1,orderReady:false,
+    supplierAuthenticated:false,centroidVerified:false,rotationVerified:false,independentDrcVerified:false,
+    partsCsv:reviewCsv(parts),placementCsv:reviewCsv(placement)};
+}

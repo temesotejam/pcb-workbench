@@ -1,3 +1,10 @@
+### Local THT parts and placement reference tables (2026-12-26 JST)
+
+- PR #546 final head 123af55c passed build/Chromium 51866449443, independent manufacturing 51866449452 and hosted container 51866449455; squash merged 3a77a35e. Hosted delivery CI includes actual KiCad HTTP roundtrips for two coupons; public deployment and real browser successful delivery still outstanding.
+- Candidate: shared validated model exports separate review CSVs for placed components only, exact local ID or existing catalog code (unverified), manufacturer part/package/mount and source/drawing/datum. Model anchor coordinates (board center, Y up), top side, rotation, matching designators, not authenticated centroids or JLCPCB upload files. Every row marked DO_NOT_ORDER_REFERENCE_ONLY, formula-like text escaped, no synthetic supplier code or approval. Browser downloads and CLI --parts-review / --placement-review (stdout only) use the same function; no mutation or hosted ZIP gate changes.
+- 16 isolated V8 assertions on actual new exporter with simulated validated context passed; editor/CLI syntax parsed. Added real model THT-only/mixed, CLI and Chromium download regressions, pending CI. Direct Git DNS failed; Node 22.16.0 present, Bun/KiCad unavailable. Require final-head build/Chromium, independent manufacturing and hosted container CI before merge.
+- Next: verify full CI, then bind tables to independently verified manufacturing snapshot and audit serialized footprint anchors, without claiming centroid/rotation or part suitability; actual browser successful hosted ZIP and authenticated deployment still outstanding. No new dependencies, user designs, orders or payments changed.
+
 ### Explicit local THT hosted/browser fabrication delivery (2026-12-26 JST)
 
 - PR #545 final head c41ac7d3 passed build/Chromium 51859086412, independent manufacturing 51859086410 (both generic local THT coupons), hosted container 51859086399; squash merged e83e5cc0.
