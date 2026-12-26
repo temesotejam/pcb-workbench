@@ -263,6 +263,9 @@ export function hostedCommonReviewSummary(bytes,source){
 export function hostedCommonLocalReviewSummary(bytes,source){
   return hostedFabricationSummary(bytes,source,true,true,true);
 }
+export function hostedLocalThtReviewSummary(bytes,source){
+  return hostedFabricationSummary(bytes,source,false,true,false,true);
+}
 // Shared review-only model-datum verification. Mixed sides are explicitly opted in.
 function validateModelDatumReviewParts(m,files,sourceDoc,decoder,parse,record,reject,{localEvidence=false,allowMixedSides=false}={}){
   const bom="REVIEW_ONLY-parts.csv",pos="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
@@ -315,7 +318,7 @@ function validateModelDatumReviewParts(m,files,sourceDoc,decoder,parse,record,re
   return count;
 }
 
-async function hostedFabricationSummary(bytes,source,partsReview,commonReview,localEvidence=false){
+async function hostedFabricationSummary(bytes,source,partsReview,commonReview,localEvidence=false,localTht=false){
   const max=32*1024*1024, individual=4*1024*1024;
   const reject=()=>{throw Error("混在参考ZIPの内容照合に失敗しました")};
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
@@ -349,7 +352,7 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
   const sourceDoc=JSON.parse(decoder.decode(source));
   if(stable(parse("design.json"))!==stable(sourceDoc))reject();
   const m=parse("review-manifest.json"),record=m?.files;
-  if(m?.format!==(commonReview?"pcbwb-common-fabrication-review":"pcbwb-mixed-fabrication-review")||m.version!==1||m.status!=="review-only"||
+  if(m?.format!==(localTht?"pcbwb-local-tht-fabrication-review":commonReview?"pcbwb-common-fabrication-review":"pcbwb-mixed-fabrication-review")||m.version!==1||m.status!=="review-only"||
      (commonReview&&m.independentDrcExecuted!==true)||
      m.orderReady!==false||m.manufacturingQualified!==false||
      !record||typeof record!=="object"||Array.isArray(record)||
@@ -359,7 +362,14 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
     if(!Array.isArray(evidence)||!Array.isArray(components))reject();
     const used=new Set(components.map(c=>c.lcsc));
     const ids=[...new Set(evidence.filter(e=>e?.registeredDraft!==true&&used.has(e?.candidate?.lcsc)).map(e=>e.candidate.lcsc))].sort();
-    if(localEvidence){
+    if(localTht){
+      const scope=m.localThtReview,defs=sourceDoc.localParts;
+      const localIds=[...new Set(components.filter(c=>Object.hasOwn(c,"localPartId")).map(c=>c.localPartId))].sort();
+      if(sourceDoc.format!=="pcbwb-local-tht-common-review"||sourceDoc.version!==1||sourceDoc.project.schemaVersion!==3||
+         !Array.isArray(defs)||!localIds.length||localIds.some(id=>typeof id!=="string"||!defs.some(p=>p.id===id))||
+         ids.length||Object.hasOwn(m,"localEvidenceReview")||!scope||
+         stable(scope.partIds)!==stable(localIds)||["sourceAuthenticityVerified","partIdentityVerified","assemblyVerified","orderReady"].some(k=>scope[k]!==false))reject();
+    }else if(localEvidence){
       const scope=m.localEvidenceReview;
       if(!ids.length||!scope||Object.keys(scope).sort().join(",")!=="assemblyVerified,orderReady,partIdentityVerified,partIds,sourceAuthenticityVerified"||
          stable(scope.partIds)!==stable(ids)||["sourceAuthenticityVerified","partIdentityVerified","assemblyVerified","orderReady"].some(k=>scope[k]!==false))reject();
@@ -403,6 +413,15 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
      report.violations.some(v=>v?.severity!=="warning")||drc?.errors!==0||drc.unconnected!==0||
      drc.findings!==report.violations.length||(!commonReview&&!decoder.decode(files["DO_NOT_ORDER.txt"]).includes("REVIEW ONLY")))reject();
   const summary={findings:drc.findings,files:fileCount,componentHoles:holes,viaHoles:vias};
+  if(localTht){
+    const net=m.netAudit,layers=Object.values(g.layers);
+    if(holes<1||net?.serializedNetAssignmentsVerified!==true||net.gerberNetAttributesVerified!==false||
+       net.orderReady!==false||["pads","tracks","vias"].some(k=>!Number.isSafeInteger(net[k])||net[k]<0)||
+       net.pads!==holes+g.frontPasteGeometry.padFlashes||net.vias!==vias||
+       layers.some(c=>c.regions!==0||!Number.isSafeInteger(c.tracks)||c.tracks<0)||
+       net.tracks!==layers.reduce((n,c)=>n+c.tracks,0))reject();
+    summary.localPartIds=[...m.localThtReview.partIds];
+  }
   if(partsReview){
     summary.partsCount=validateModelDatumReviewParts(m,files,sourceDoc,decoder,parse,record,reject,{localEvidence});
     if(localEvidence)summary.localPartIds=[...m.localEvidenceReview.partIds];

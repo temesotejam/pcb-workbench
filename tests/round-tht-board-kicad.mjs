@@ -2506,9 +2506,70 @@ for(const target of [doc,mixed]){
       assert.equal(Object.keys(manifest.files).filter(p=>p.startsWith("plots/")).length,7);
       assert.ok(!Object.keys(manifest.files).some(p=>/BOM|CPL/i.test(p)));
       const originalZip=readFileSync(output);
+      const {hostedLocalThtReviewSummary,hostedCommonReviewSummary}=await import("../library/browser-independent-review-project.js");
+      const {zipSync,unzipSync,strToU8}=await import("fflate");
+      const sourceBytes=new TextEncoder().encode(snapshot);
+      const summary=await hostedLocalThtReviewSummary(originalZip,sourceBytes);
+      assert.deepEqual(summary.localPartIds,["local-header"]);
+      assert.equal(summary.componentHoles,report.expectedDrills.length);
+      await assert.rejects(()=>hostedCommonReviewSummary(originalZip,sourceBytes));
+      for(const mutate of [
+        m=>m.localThtReview.partIds=["other"],m=>m.localThtReview.orderReady=true,
+        m=>m.netAudit.tracks++,m=>delete m.gerber.layers["F.Cu"].regions
+      ]){
+        const payload=unzipSync(originalZip),changed=JSON.parse(new TextDecoder().decode(payload["review-manifest.json"]));
+        mutate(changed);
+        payload["review-manifest.json"]=strToU8(JSON.stringify(changed));
+        await assert.rejects(()=>hostedLocalThtReviewSummary(zipSync(payload),sourceBytes));
+      }
       assert.throws(()=>reviewCommonDrills(input,options),/Refusing existing/);
       assert.deepEqual(readFileSync(output),originalZip);
       assert.equal(readFileSync(input,"utf8"),snapshot);
+      const hosted=JSON.parse(execFileSync("python3",["-c",`
+import hashlib, io, json, pathlib, sys, threading, urllib.request, urllib.error, zipfile
+from http.server import HTTPServer
+from scripts.manufacturing_server import make_handler, LOCAL_THT_API, LOCAL_THT_FILENAME, COMMON_API
+source = pathlib.Path(sys.argv[1]).read_bytes()
+with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Path("."))) as server:
+    origin = "http://127.0.0.1:" + str(server.server_port)
+    server.RequestHandlerClass = make_handler(origin, pathlib.Path("."))
+    worker = threading.Thread(target=server.serve_forever)
+    worker.start()
+    try:
+        with urllib.request.urlopen(origin + LOCAL_THT_API, timeout=10) as response:
+            info = json.load(response)
+            assert info["service"] == "pcbwb-local-tht-fabrication-review-v1"
+            assert info["orderReady"] is False and info["partsReview"] is False
+        def post(endpoint, body, sender):
+            return urllib.request.urlopen(urllib.request.Request(origin + endpoint, body,
+                {"Origin": sender, "Content-Type": "application/json"}), timeout=190)
+        for endpoint, body, sender, status in ((LOCAL_THT_API, source, "https://other.test", 403),
+                (LOCAL_THT_API, b"{}", origin, 422), (COMMON_API, source, origin, 422)):
+            try:
+                with post(endpoint, body, sender):
+                    raise AssertionError("accepted invalid local THT HTTP request")
+            except urllib.error.HTTPError as error:
+                assert error.code == status
+        with post(LOCAL_THT_API, source, origin) as response:
+            data = response.read()
+            assert LOCAL_THT_FILENAME in response.headers["Content-Disposition"]
+            assert response.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(source).hexdigest()
+            assert response.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(data).hexdigest()
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            assert len(z.namelist()) == 12 and z.testzip() is None
+            assert json.loads(z.read("design.json")) == json.loads(source)
+            manifest = json.loads(z.read("review-manifest.json"))
+        print(json.dumps(manifest))
+    finally:
+        server.shutdown()
+        worker.join()
+`,input],{encoding:"utf8",timeout:210000,maxBuffer:4*1024*1024}));
+      assert.equal(hosted.documentSha256,manifest.documentSha256);
+      assert.equal(hosted.boardSha256,manifest.boardSha256);
+      assert.deepEqual(hosted.localThtReview,manifest.localThtReview);
+      assert.deepEqual(hosted.netAudit,manifest.netAudit);
+      assert.equal(readFileSync(input,"utf8"),snapshot);
+      console.log("Hosted local THT HTTP review passed:",target===mixed?"mixed":"THT");
       console.log(JSON.stringify({commonLocalTht:target===mixed?"mixed":"THT",actualDrillParity:audit,netAudit:manifest.netAudit,unconnected:0,orderReady:false}));
     }finally{rmSync(dir,{recursive:true,force:true})}
   }

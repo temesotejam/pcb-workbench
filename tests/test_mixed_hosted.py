@@ -211,6 +211,82 @@ class MixedHostedTests(unittest.TestCase):
                         invoke(self.source)
                     delivery.assert_not_called()
 
+    def test_local_tht_hosted_review_delivery(self):
+        from unittest.mock import patch
+        from scripts.manufacturing_server import (local_tht_review_input, local_tht_review_fabrication,
+            common_review_delivery)
+        self.doc = {"format": "pcbwb-local-tht-common-review", "version": 1,
+                    "project": {"schemaVersion": 3, "board": {}, "name": "test",
+                                "components": [{"localPartId": "header"}], "nets": [], "routes": []},
+                    "evidence": [], "localParts": [{"id": "header", "reference": {}}]}
+        self.source = json.dumps(self.doc).encode()
+        self.assertEqual(local_tht_review_input(self.source), self.doc)
+        for bad in ({}, dict(self.doc, version=True), dict(self.doc, orderReady=True),
+                    dict(self.doc, localParts=[]), dict(self.doc, localParts=self.doc["localParts"] * 2)):
+            with self.subTest(bad=bad), self.assertRaises(Rejected):
+                local_tht_review_input(json.dumps(bad).encode())
+        with self.assertRaises(Rejected):
+            local_tht_review_input(self.source.replace(b'"version": 1', b'"version": 1, "version": 1'))
+        out, manifest, files, save = self.fixture()
+        old = "plots/reference-holes.drl"
+        files["plots/reference.drl"] = files.pop(old)
+        manifest["files"]["plots/reference.drl"] = manifest["files"].pop(old)
+        manifest.update(format="pcbwb-local-tht-fabrication-review", independentDrcExecuted=True,
+                        documentSha256=manifest["files"]["design.json"]["sha256"],
+                        boardSha256=manifest["files"]["reference.kicad_pcb"]["sha256"],
+                        localThtReview={"partIds": ["header"], "sourceAuthenticityVerified": False,
+                                        "partIdentityVerified": False, "assemblyVerified": False, "orderReady": False},
+                        netAudit={"serializedNetAssignmentsVerified": True, "gerberNetAttributesVerified": False,
+                                  "orderReady": False, "pads": 2, "tracks": 1, "vias": 0})
+        manifest["drc"].update(sha256=manifest["files"]["drc.json"]["sha256"],
+                               rulesSha256=manifest["files"]["reference.kicad_dru"]["sha256"])
+        manifest["drill"].update(file="reference.drl", holeClass="component-only")
+        gerber = manifest["gerber"]
+        gerber.update(mountClass="tht-only")
+        gerber["frontPasteGeometry"].update(padFlashes=0, stencilQualified=False, orderReady=False)
+        for layer in gerber["layers"].values():
+            layer.update(smdPadFlashes=0, tracks=0, regions=0)
+        gerber["layers"]["F.Cu"]["tracks"] = 1
+        for layer in gerber["maskGeometry"].values():
+            layer.update(smdPadOpenings=0, maskQualified=False, orderReady=False)
+        archive = self.root / "review.zip"
+        def publish():
+            with zipfile.ZipFile(archive, "w") as z:
+                for name, data in files.items():
+                    z.writestr(name, data)
+                z.writestr("review-manifest.json", json.dumps(manifest))
+        publish()
+        self.assertEqual(common_review_delivery(archive, self.source, local_tht=True), archive.read_bytes())
+        with self.assertRaises(Rejected):
+            common_review_delivery(archive, self.source)
+        for record, key, bad in (
+                (manifest["localThtReview"], "partIds", ["other"]),
+                (manifest["localThtReview"], "assemblyVerified", True),
+                (manifest["netAudit"], "serializedNetAssignmentsVerified", False),
+                (manifest["netAudit"], "tracks", 2),
+                (gerber["layers"]["B.Cu"], "regions", 1),
+                (gerber["layers"]["B.Cu"], "regions", None),
+                (manifest, "orderReady", True)):
+            previous = record[key]
+            record[key] = bad
+            publish()
+            with self.subTest(key=key, bad=bad), self.assertRaises(Rejected):
+                common_review_delivery(archive, self.source, local_tht=True)
+            record[key] = previous
+        publish()
+        with self.assertRaises(Rejected):
+            common_review_delivery(archive, json.dumps(dict(self.doc, evidence=[{}])).encode(), local_tht=True)
+        def stage(command, cwd, env):
+            self.assertEqual(Path(command[2]).read_bytes(), self.source)
+            self.assertEqual(command[3:-1], ["--local-tht", "--gerbers", "--drc", "--zip"])
+            Path(command[-1]).write_bytes(archive.read_bytes())
+            return 0
+        with patch("scripts.manufacturing_server.run_stage", side_effect=stage):
+            self.assertEqual(local_tht_review_fabrication(self.source), archive.read_bytes())
+        with patch("scripts.manufacturing_server.run_stage", return_value=1):
+            with self.assertRaises(Rejected):
+                local_tht_review_fabrication(self.source)
+
     def test_http_dispatch_and_hashes(self):
         calls = []
         def runner(source):
