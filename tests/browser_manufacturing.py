@@ -230,6 +230,39 @@ def check_local_identity_browser(context, origin, fixture_dir):
             assert save() == expected
             assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial
             print("Live Chromium four-layer local identity archive verified", flush=True)
+        # Only this POST is synthetic: observe the actual browser AbortSignal while
+        # keeping real capability discovery and the prior real ZIP successes.
+        page.evaluate("""() => {
+            const original = window.fetch;
+            window.__localThtCancelTest = {original, started:false, aborted:false};
+            window.fetch = function(input, init) {
+                if (new URL(input, location.href).pathname !== "/api/local-tht-four-layer-fabrication-review"
+                    || init?.method !== "POST") return original.call(this,input,init);
+                window.__localThtCancelTest.started = true;
+                return new Promise((resolve,reject) => {
+                    init.signal.addEventListener("abort", () => {
+                        window.__localThtCancelTest.aborted = true;
+                        reject(new DOMException("Aborted","AbortError"));
+                    }, {once:true});
+                });
+            };
+        }""")
+        count = len(downloads)
+        lt("fabrication").click()
+        page.wait_for_function("()=>window.__localThtCancelTest.started")
+        expect(lt("fabrication-cancel")).to_be_enabled()
+        expect(lt("fabrication")).to_be_disabled()
+        lt("fabrication-cancel").click()
+        expect(lt("fabrication-status")).to_contain_text("取得を中止しました")
+        expect(lt("fabrication-cancel")).to_be_disabled()
+        expect(lt("fabrication")).to_be_enabled()
+        assert page.evaluate("()=>window.__localThtCancelTest.aborted")
+        assert len(downloads) == count
+        page.evaluate("()=>{window.fetch=window.__localThtCancelTest.original;delete window.__localThtCancelTest}")
+        assert save() == expected
+        assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial
+        assert not errors, errors
+        print("Chromium four-layer explicit cancellation verified (synthetic POST)", flush=True)
         assert not errors, errors
     finally:
         page.close()
