@@ -2665,7 +2665,7 @@ for(const target of [doc,mixed]){
       const hosted=JSON.parse(execFileSync("python3",["-c",`
 import hashlib, io, json, pathlib, sys, threading, urllib.request, urllib.error, zipfile
 from http.server import HTTPServer
-from scripts.manufacturing_server import make_handler, LOCAL_THT_API, LOCAL_THT_FILENAME, COMMON_API, LOCAL_THT_PARTS_API, LOCAL_THT_PARTS_FILENAME, LOCAL_THT_FOUR_API, LOCAL_THT_FOUR_FILENAME, common_review_delivery, Rejected
+from scripts.manufacturing_server import make_handler, LOCAL_THT_API, LOCAL_THT_FILENAME, COMMON_API, LOCAL_THT_PARTS_API, LOCAL_THT_PARTS_FILENAME, LOCAL_THT_FOUR_API, LOCAL_THT_FOUR_FILENAME, LOCAL_THT_FOUR_PARTS_API, LOCAL_THT_FOUR_PARTS_FILENAME, common_review_delivery, Rejected
 source = pathlib.Path(sys.argv[1]).read_bytes()
 four_source = pathlib.Path(sys.argv[2]).read_bytes()
 with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Path("."))) as server:
@@ -2679,6 +2679,11 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
             assert info["service"] == "pcbwb-local-tht-four-layer-fabrication-review-v1"
             assert info["orderReady"] is False and info["partsReview"] is False
             assert info["copperLayers"] == 4 and info["gerberLayers"] == 8 and info["manifestFiles"] == 13
+        with urllib.request.urlopen(origin + LOCAL_THT_FOUR_PARTS_API, timeout=10) as response:
+            info = json.load(response)
+            assert info["service"] == "pcbwb-local-tht-four-layer-parts-review-v1"
+            assert info["orderReady"] is False and info["partsReview"] is True
+            assert info["copperLayers"] == 4 and info["gerberLayers"] == 8 and info["manifestFiles"] == 16
         with urllib.request.urlopen(origin + LOCAL_THT_API, timeout=10) as response:
             info = json.load(response)
             assert info["service"] == "pcbwb-local-tht-fabrication-review-v1"
@@ -2694,7 +2699,9 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
                 (LOCAL_THT_API, b"{}", origin, 422), (COMMON_API, source, origin, 422),
                 (LOCAL_THT_PARTS_API, b"{}", origin, 422), (LOCAL_THT_PARTS_API, source, "https://other.test", 403),
                 (LOCAL_THT_FOUR_API, source, origin, 422), (LOCAL_THT_API, four_source, origin, 422),
-                (LOCAL_THT_PARTS_API, four_source, origin, 422), (LOCAL_THT_FOUR_API, four_source, "https://other.test", 403)):
+                (LOCAL_THT_PARTS_API, four_source, origin, 422), (LOCAL_THT_FOUR_API, four_source, "https://other.test", 403),
+                (LOCAL_THT_FOUR_PARTS_API, source, origin, 422), (LOCAL_THT_FOUR_PARTS_API, b"{}", origin, 422),
+                (LOCAL_THT_FOUR_PARTS_API, four_source, "https://other.test", 403)):
             try:
                 with post(endpoint, body, sender):
                     raise AssertionError("accepted invalid local THT HTTP request")
@@ -2733,6 +2740,39 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
                 for name, content in four_payload.items():
                     z.writestr(name, json.dumps(altered).encode() if name == "review-manifest.json" else content)
             reject_four(local_tht=True, local_tht_four=True)
+        with post(LOCAL_THT_FOUR_PARTS_API, four_source, origin) as response:
+            four_parts_data = response.read()
+            assert LOCAL_THT_FOUR_PARTS_FILENAME in response.headers["Content-Disposition"]
+            assert response.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(four_source).hexdigest()
+            assert response.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(four_parts_data).hexdigest()
+        with zipfile.ZipFile(io.BytesIO(four_parts_data)) as z:
+            assert len(z.namelist()) == 17 and z.testzip() is None
+            assert json.loads(z.read("design.json")) == json.loads(four_source)
+            four_parts_manifest = json.loads(z.read("review-manifest.json"))
+            assert four_parts_manifest["format"] == "pcbwb-local-tht-four-layer-parts-review"
+            assert four_parts_manifest["orderReady"] is False and four_parts_manifest["manufacturingQualified"] is False
+            assert set(four_parts_manifest["gerber"]["layers"]) == {"F.Cu", "In1.Cu", "In2.Cu", "B.Cu"}
+            assert four_parts_manifest["netAudit"]["serializedNetAssignmentsVerified"] is True
+            assert four_parts_manifest["assemblyReview"]["anchorParity"] is True
+            assert four_parts_manifest["assemblyReview"]["centroidVerified"] is False
+            four_parts_payload = {name: z.read(name) for name in z.namelist()}
+        four_temp.write_bytes(four_parts_data)
+        reject_four(local_tht=True, local_tht_four=True)
+        reject_four(local_tht=True, local_tht_parts=True)
+        assert common_review_delivery(four_temp, four_source, local_tht=True, local_tht_four=True, local_tht_parts=True) == four_parts_data
+        for key, value in (("modelXmm", 999), ("kiCadRotationDeg", 123), ("side", "Bottom")):
+            contents = dict(four_parts_payload)
+            changed = json.loads(contents["REVIEW_ONLY-anchor-audit.json"])
+            changed["placements"][0][key] = value
+            raw = json.dumps(changed).encode()
+            contents["REVIEW_ONLY-anchor-audit.json"] = raw
+            altered = json.loads(contents["review-manifest.json"])
+            altered["files"]["REVIEW_ONLY-anchor-audit.json"] = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+            contents["review-manifest.json"] = json.dumps(altered).encode()
+            with zipfile.ZipFile(four_temp, "w") as z:
+                for name, content in contents.items():
+                    z.writestr(name, content)
+            reject_four(local_tht=True, local_tht_four=True, local_tht_parts=True)
         four_temp.unlink()
         with post(LOCAL_THT_API, source, origin) as response:
             data = response.read()
@@ -2787,7 +2827,7 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
     finally:
         server.shutdown()
         worker.join()
-`,input,fourInput],{encoding:"utf8",timeout:600000,maxBuffer:4*1024*1024}));
+`,input,fourInput],{encoding:"utf8",timeout:800000,maxBuffer:4*1024*1024}));
       assert.equal(hosted.documentSha256,manifest.documentSha256);
       assert.equal(hosted.boardSha256,manifest.boardSha256);
       assert.deepEqual(hosted.localThtReview,manifest.localThtReview);

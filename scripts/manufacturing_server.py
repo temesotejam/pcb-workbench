@@ -102,6 +102,9 @@ LOCAL_THT_INFO = b'{"service":"pcbwb-local-tht-fabrication-review-v1","orderRead
 LOCAL_THT_FOUR_API = "/api/local-tht-four-layer-fabrication-review"
 LOCAL_THT_FOUR_FILENAME = "PCBWB-LOCAL-THT-FOUR-LAYER-REVIEW-DO-NOT-ORDER.zip"
 LOCAL_THT_FOUR_INFO = b'{"service":"pcbwb-local-tht-four-layer-fabrication-review-v1","orderReady":false,"independentDrc":true,"copperLayers":4,"gerberLayers":8,"partsReview":false,"assemblyVerified":false,"sourceAuthenticityVerified":false,"partIdentityVerified":false,"manifestFiles":13}'
+LOCAL_THT_FOUR_PARTS_API = "/api/local-tht-four-layer-parts-review"
+LOCAL_THT_FOUR_PARTS_FILENAME = "PCBWB-LOCAL-THT-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip"
+LOCAL_THT_FOUR_PARTS_INFO = b'{"service":"pcbwb-local-tht-four-layer-parts-review-v1","orderReady":false,"independentDrc":true,"copperLayers":4,"gerberLayers":8,"partsReview":true,"assemblyVerified":false,"sourceAuthenticityVerified":false,"partIdentityVerified":false,"manifestFiles":16}'
 LOCAL_THT_PARTS_API = "/api/local-tht-parts-review"
 LOCAL_THT_PARTS_FILENAME = "PCBWB-LOCAL-THT-PARTS-DO-NOT-ORDER.zip"
 LOCAL_THT_PARTS_INFO = b'{"service":"pcbwb-local-tht-parts-review-v1","orderReady":false,"independentDrc":true,"copperLayers":2,"gerberLayers":6,"partsReview":true,"assemblyVerified":false,"sourceAuthenticityVerified":false,"partIdentityVerified":false,"manifestFiles":14}'
@@ -2420,7 +2423,7 @@ def validate_local_tht_delivery(manifest, design, *, parts_review=False):
         raise ValueError("Invalid local THT delivery scope")
 
 
-def validate_local_tht_parts_delivery(manifest, payload, design):
+def validate_local_tht_parts_delivery(manifest, payload, design, *, four_layer=False):
     """Recheck the CLI's exact report/CSV bindings, not supplier qualification."""
     from .local_tht_assembly_position import audit_local_tables, POS_HEADER
     a = manifest["assemblyReview"]
@@ -2460,14 +2463,15 @@ def validate_local_tht_parts_delivery(manifest, payload, design):
         writer.writerow([v["ref"], "REFERENCE ONLY", "ReferenceOnly", v["kiCadXmm"],
                          v["kiCadYmm"], v["kiCadRotationDeg"], "top"])
     expected = audit_local_tables(design, payload["REVIEW_ONLY-parts.csv"],
-                                  payload["REVIEW_ONLY-placement.csv"], stream.getvalue().encode())
+                                  payload["REVIEW_ONLY-placement.csv"], stream.getvalue().encode(),
+                                  four_layer=four_layer)
     if expected != p["placements"]:
         raise ValueError("Local THT anchor report mismatch")
 
 
 def common_review_delivery(output, source, *, local_evidence=False, local_tht=False, local_tht_parts=False, local_tht_four=False):
     """Validate the fresh CLI archive against the exact submitted design before delivery."""
-    if local_tht_four and (not local_tht or local_tht_parts or local_evidence):
+    if (local_tht_four or local_tht_parts) and (not local_tht or local_evidence):
         raise Rejected("Invalid local four-layer delivery scope")
     plot_count = 9 if local_tht_four else 7
     try:
@@ -2488,7 +2492,7 @@ def common_review_delivery(output, source, *, local_evidence=False, local_tht=Fa
                 fixed |= MIXED_PARTS_FILES
             files = manifest["files"]
             plots = set(files) - fixed
-            if (manifest["format"] != ("pcbwb-local-tht-four-layer-fabrication-review" if local_tht_four else "pcbwb-local-tht-parts-review" if local_tht_parts else "pcbwb-local-tht-fabrication-review" if local_tht else "pcbwb-common-fabrication-review")
+            if (manifest["format"] != (("pcbwb-local-tht-four-layer-parts-review" if local_tht_parts else "pcbwb-local-tht-four-layer-fabrication-review") if local_tht_four else "pcbwb-local-tht-parts-review" if local_tht_parts else "pcbwb-local-tht-fabrication-review" if local_tht else "pcbwb-common-fabrication-review")
                     or type(manifest["version"]) is not int or manifest["version"] != 1
                     or manifest["status"] != "review-only"
                     or manifest["independentDrcExecuted"] is not True
@@ -2558,7 +2562,7 @@ def common_review_delivery(output, source, *, local_evidence=False, local_tht=Fa
         if local_tht:
             validate_local_tht_delivery(manifest, design, parts_review=local_tht_parts)
             if local_tht_parts:
-                validate_local_tht_parts_delivery(manifest, payload, design)
+                validate_local_tht_parts_delivery(manifest, payload, design, four_layer=local_tht_four)
         else:
             validate_common_local_scope(manifest, design, local_evidence=local_evidence)
             validate_mixed_parts_delivery(manifest, payload, local_evidence=local_evidence)
@@ -2588,8 +2592,6 @@ def common_review_fabrication(source, *, local_evidence=False):
 
 
 def local_tht_review_fabrication(source, *, parts_review=False, four_layer=False):
-    if four_layer and parts_review:
-        raise Rejected("Four-layer local THT parts review is not supported")
     local_tht_review_input(source, four_layer=four_layer)
     with tempfile.TemporaryDirectory(prefix="pcbwb-local-tht-hosted-") as directory:
         work = Path(directory)
@@ -3416,7 +3418,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  common_single_four_zoned_silk_parts_runner=common_single_four_zoned_silk_parts_review,
                  local_tht_runner=local_tht_review_fabrication,
                  local_tht_parts_runner=lambda source: local_tht_review_fabrication(source, parts_review=True),
-                 local_tht_four_runner=lambda source: local_tht_review_fabrication(source, four_layer=True)):
+                 local_tht_four_runner=lambda source: local_tht_review_fabrication(source, four_layer=True),
+                 local_tht_four_parts_runner=lambda source: local_tht_review_fabrication(source, four_layer=True, parts_review=True)):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     correction_session = CorrectionSession()
@@ -3470,6 +3473,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         LOCAL_THT_API: (LOCAL_THT_INFO, local_tht_runner, LOCAL_THT_FILENAME),
         LOCAL_THT_PARTS_API: (LOCAL_THT_PARTS_INFO, local_tht_parts_runner, LOCAL_THT_PARTS_FILENAME),
         LOCAL_THT_FOUR_API: (LOCAL_THT_FOUR_INFO, local_tht_four_runner, LOCAL_THT_FOUR_FILENAME),
+        LOCAL_THT_FOUR_PARTS_API: (LOCAL_THT_FOUR_PARTS_INFO, local_tht_four_parts_runner, LOCAL_THT_FOUR_PARTS_FILENAME),
         MIXED_API: (MIXED_INFO, mixed_runner, MIXED_FILENAME),
         COMMON_FOUR_ROUTE_API: (COMMON_FOUR_ROUTE_INFO, common_four_route_runner, None),
         MIXED_ROUTE_API: (MIXED_ROUTE_INFO, mixed_route_runner, None),
