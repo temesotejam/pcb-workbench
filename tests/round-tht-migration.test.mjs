@@ -1709,7 +1709,7 @@ test("local board dimensions and identity edits preserve routed copper in two an
     assert.ok(p.nets[0].schematicWires?.some(w=>w.from.ref==="J10"||w.to.ref==="J10"));
     assert.deepEqual(p.routes[0],{...previous.document.project.routes[0],from:pin("J10","2"),net:"SIGNAL"});
     assert.deepEqual(state.report.preview.segments,previous.report.preview.segments);
-    assert.deepEqual(state.report.expectedVias,previous.report.expectedVias);
+    assert.deepEqual(state.report.expectedVias,previous.report.expectedVias.map(v=>({...v,net:"SIGNAL"})));
     assert.equal(state.report.orderReady,false);
     assert.equal(openLocalThtCommonReviewDocument(base,clone(state.document)).report.board,state.report.board);
     assert.equal(JSON.stringify(previous.document),before);
