@@ -105,6 +105,12 @@ LOCAL_THT_FOUR_INFO = b'{"service":"pcbwb-local-tht-four-layer-fabrication-revie
 LOCAL_THT_FOUR_PARTS_API = "/api/local-tht-four-layer-parts-review"
 LOCAL_THT_FOUR_PARTS_FILENAME = "PCBWB-LOCAL-THT-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip"
 LOCAL_THT_FOUR_PARTS_INFO = b'{"service":"pcbwb-local-tht-four-layer-parts-review-v1","orderReady":false,"independentDrc":true,"copperLayers":4,"gerberLayers":8,"partsReview":true,"assemblyVerified":false,"sourceAuthenticityVerified":false,"partIdentityVerified":false,"manifestFiles":16}'
+LOCAL_THT_ZONE_API = "/api/local-tht-zone-plots"
+LOCAL_THT_ZONE_FILENAME = "PCBWB-LOCAL-THT-ZONED-DO-NOT-ORDER.zip"
+LOCAL_THT_ZONE_INFO = b'{"service":"pcbwb-local-tht-zone-plots-v1","orderReady":false,"copperLayers":2,"gerberLayers":6,"zoneFill":true,"localEvidenceOptIn":false,"partIdentityVerified":false,"assemblyVerified":false,"manifestFiles":13}'
+LOCAL_THT_FOUR_ZONE_API = "/api/local-tht-four-layer-zone-plots"
+LOCAL_THT_FOUR_ZONE_FILENAME = "PCBWB-LOCAL-THT-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip"
+LOCAL_THT_FOUR_ZONE_INFO = b'{"service":"pcbwb-local-tht-four-layer-zone-plots-v1","orderReady":false,"copperLayers":4,"gerberLayers":8,"zoneFill":true,"localEvidenceOptIn":false,"partIdentityVerified":false,"assemblyVerified":false,"manifestFiles":15}'
 LOCAL_THT_PARTS_API = "/api/local-tht-parts-review"
 LOCAL_THT_PARTS_FILENAME = "PCBWB-LOCAL-THT-PARTS-DO-NOT-ORDER.zip"
 LOCAL_THT_PARTS_INFO = b'{"service":"pcbwb-local-tht-parts-review-v1","orderReady":false,"independentDrc":true,"copperLayers":2,"gerberLayers":6,"partsReview":true,"assemblyVerified":false,"sourceAuthenticityVerified":false,"partIdentityVerified":false,"manifestFiles":14}'
@@ -2347,7 +2353,7 @@ def validate_common_local_scope(manifest, design, *, local_evidence=False):
         raise ValueError("Local evidence cannot use registered delivery")
 
 
-def local_tht_review_input(source, *, four_layer=False):
+def local_tht_review_input(source, *, four_layer=False, zoned=False):
     """Bound the explicit local identity envelope before invoking the full CLI validator."""
     def unique(pairs):
         result = {}
@@ -2368,7 +2374,8 @@ def local_tht_review_input(source, *, four_layer=False):
                 or doc["format"] != "pcbwb-local-tht-common-review"
                 or type(doc["version"]) is not int or doc["version"] != (2 if four_layer else 1)
                 or not isinstance(doc["project"], dict)
-                or set(doc["project"]) != {"board", "components", "name", "nets", "routes", "schemaVersion"}
+                or set(doc["project"]) != ({"board", "components", "name", "nets", "routes", "schemaVersion"} | ({"zones"} if zoned else set()))
+                or (zoned and (not isinstance(doc["project"]["zones"], list) or not 1 <= len(doc["project"]["zones"]) <= 16))
                 or type(doc["project"]["schemaVersion"]) is not int or doc["project"]["schemaVersion"] != (4 if four_layer else 3)
                 or (four_layer and (not isinstance(doc["project"]["board"], dict)
                     or type(doc["project"]["board"].get("copperLayerCount")) is not int
@@ -2932,7 +2939,7 @@ def common_zone_request(source, *, four_layer=False):
     return request, document, document_bytes, zones
 
 
-def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=False, include_silk=False, include_parts=False, mixed_sides=False, single_mount=False):
+def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=False, include_silk=False, include_parts=False, mixed_sides=False, single_mount=False, local_tht=False):
     """Check bounded fresh plot archive and exact design binding before delivery.
 
     The CLI independently audits plot geometry; this boundary checks inventory,
@@ -2962,6 +2969,11 @@ def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=Fa
             format_name = (("pcbwb-common-mixed-four-layer-zoned-silk-parts-review" if include_parts else
                             "pcbwb-common-mixed-four-layer-zoned-silk-review") if mixed_sides
                            else "pcbwb-common-zoned-silk-review")
+        if type(local_tht) is not bool or (local_tht and (local_evidence is not False or mixed_sides or single_mount or include_silk or include_parts)):
+            raise ValueError()
+        if local_tht:
+            format_name = ("pcbwb-local-tht-four-layer-zone-plot-review" if four_layer
+                           else "pcbwb-local-tht-zone-plot-review")
         legend_count = 2 if include_silk else 0
         part_count = 3 if include_parts else 0
         if output.is_symlink() or not output.is_file() or not 0 < output.stat().st_size <= MAX_RESULT:
@@ -2991,6 +3003,10 @@ def common_zone_plot_delivery(output, document, local_evidence, *, four_layer=Fa
                                              "filled-board-silk-plot-anchor-review-only" if mixed_sides and include_parts else
                                              "filled-board-silk-plot-review-only" if include_silk else "filled-board-plot-review-only")
                     or manifest["localEvidence"] is not local_evidence
+                    or (local_tht and (manifest["localTht"] is not True
+                        or type(manifest["copperLayers"]) is not int
+                        or manifest["copperLayers"] != (4 if four_layer else 2)))
+                    or (not local_tht and "localTht" in manifest)
                     or manifest["gerberVerified"] is not True
                     or any(manifest[k] is not False for k in
                            ("sourceModelParityVerified", "partIdentityVerified", "assemblyVerified", "orderReady"))
@@ -3145,6 +3161,24 @@ def common_zone_plots(source, *, four_layer=False, include_silk=False, include_p
         if run_stage(command, work, env):
             raise Rejected("Common zone fill, DRC or plot audit rejected")
         return common_zone_plot_delivery(archive, document, request["localEvidence"], four_layer=four_layer, include_silk=include_silk, include_parts=include_parts, mixed_sides=mixed_sides, single_mount=single_mount)
+
+
+def local_tht_zone_plots(source, *, four_layer=False):
+    """Explicit local-identity zoned input; no supplier or assembly approval."""
+    document = local_tht_review_input(source, four_layer=four_layer, zoned=True)
+    with tempfile.TemporaryDirectory(prefix="pcbwb-local-tht-zone-plots-") as directory:
+        work = Path(directory)
+        snapshot, archive = work / "source.json", work / "review.zip"
+        snapshot.write_bytes(source)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+        env["QT_QPA_PLATFORM"] = "offscreen"
+        command = ["node", str(ROOT / "scripts/common-zone-review.mjs"), str(snapshot),
+                   str(archive), "--local-tht", "--gerbers"]
+        if four_layer:
+            command.append("--four-layer")
+        if run_stage(command, work, env):
+            raise Rejected("Local THT zone fill, DRC or plot audit rejected")
+        return common_zone_plot_delivery(archive, document, False, four_layer=four_layer, local_tht=True)
 
 
 def common_zoned_silk_plots(source, *, include_parts=False):
@@ -3419,7 +3453,9 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  local_tht_runner=local_tht_review_fabrication,
                  local_tht_parts_runner=lambda source: local_tht_review_fabrication(source, parts_review=True),
                  local_tht_four_runner=lambda source: local_tht_review_fabrication(source, four_layer=True),
-                 local_tht_four_parts_runner=lambda source: local_tht_review_fabrication(source, four_layer=True, parts_review=True)):
+                 local_tht_four_parts_runner=lambda source: local_tht_review_fabrication(source, four_layer=True, parts_review=True),
+                  local_tht_zone_runner=local_tht_zone_plots,
+                  local_tht_four_zone_runner=lambda source: local_tht_zone_plots(source, four_layer=True)):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     correction_session = CorrectionSession()
@@ -3474,6 +3510,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         LOCAL_THT_PARTS_API: (LOCAL_THT_PARTS_INFO, local_tht_parts_runner, LOCAL_THT_PARTS_FILENAME),
         LOCAL_THT_FOUR_API: (LOCAL_THT_FOUR_INFO, local_tht_four_runner, LOCAL_THT_FOUR_FILENAME),
         LOCAL_THT_FOUR_PARTS_API: (LOCAL_THT_FOUR_PARTS_INFO, local_tht_four_parts_runner, LOCAL_THT_FOUR_PARTS_FILENAME),
+        LOCAL_THT_ZONE_API: (LOCAL_THT_ZONE_INFO, local_tht_zone_runner, LOCAL_THT_ZONE_FILENAME),
+        LOCAL_THT_FOUR_ZONE_API: (LOCAL_THT_FOUR_ZONE_INFO, local_tht_four_zone_runner, LOCAL_THT_FOUR_ZONE_FILENAME),
         MIXED_API: (MIXED_INFO, mixed_runner, MIXED_FILENAME),
         COMMON_FOUR_ROUTE_API: (COMMON_FOUR_ROUTE_INFO, common_four_route_runner, None),
         MIXED_ROUTE_API: (MIXED_ROUTE_INFO, mixed_route_runner, None),
