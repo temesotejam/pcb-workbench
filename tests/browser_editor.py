@@ -6827,6 +6827,29 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             lt("edit-height").fill(str(original["board"]["height"]))
             lt("edit-board").click()
             assert json.loads(lt("inspect").text_content()) == original
+            # Unfilled zones are visible outlines but never manufacturing copper.
+            lt("zone-net").select_option(old_net)
+            lt("zone-layer").select_option("bottom")
+            lt("zone-add").click()
+            expect(lt("status")).to_contain_text("変更反映済み")
+            expect(lt("preview").locator('[data-local-zone="Z1"]')).to_have_count(1)
+            expect(lt("board")).to_be_disabled()
+            expect(lt("fabrication")).to_be_disabled()
+            expect(lt("fabrication-parts")).to_be_disabled()
+            zoned = json.loads(lt("inspect").text_content())
+            assert zoned["routes"] == original["routes"]
+            lt("zone-xMax").fill("100")
+            lt("zone-update").click()
+            expect(lt("status")).to_contain_text("以前の設計を保持")
+            assert json.loads(lt("inspect").text_content()) == zoned
+            lt("zone-xMax").fill("7")
+            lt("zone-update").click()
+            expect(lt("status")).to_contain_text("変更反映済み")
+            assert json.loads(lt("inspect").text_content())["zones"][0]["bounds"]["xMax"] == 7
+            lt("zone-remove").click()
+            expect(lt("preview").locator("[data-local-zone]")).to_have_count(0)
+            expect(lt("board")).to_be_enabled()
+            assert json.loads(lt("inspect").text_content()) == original
             with local_page.expect_download() as output:
                 lt("save").click()
             local_doc = json.loads(Path(output.value.path()).read_text())
