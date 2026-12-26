@@ -2432,7 +2432,7 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
   }
 }
 
-import {createLocalThtCommonReviewDocument,openLocalThtCommonReviewDocument,editLocalThtCommonReviewDocument,prepareLocalThtFabricationReview} from "../site/round-tht-migration.js";
+import {createLocalThtCommonReviewDocument,openLocalThtCommonReviewDocument,editLocalThtCommonReviewDocument,prepareLocalThtFabricationReview,prepareLocalThtFourLayerFabricationReview,upgradeLocalThtFourLayerDraft} from "../site/round-tht-migration.js";
 import {enableUnusedIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 // Independent KiCad DRC and actual Excellon parity on common local-part authoring.
 for(const target of [doc,mixed]){
@@ -2462,6 +2462,28 @@ for(const target of [doc,mixed]){
   assert.equal(prepared.report.board,report.board);
   assert.equal(prepared.report.clearanceSegments.length,report.segments);
   assert.equal(JSON.stringify(state.document),snapshot);
+  // Explicit four-layer offline scope, built from the same two new-design coupons.
+  let four=upgradeLocalThtFourLayerDraft(catalog,state.document);
+  const first=four.document.project.routes[0];
+  const segment=four.report.preview.segments[0];
+  const at=(t,toLayer)=>({x:segment.from.x+(segment.to.x-segment.from.x)*t,
+    y:segment.from.y+(segment.to.y-segment.from.y)*t,via:{diameter:.8,drill:.4,toLayer}});
+  four=editLocalThtCommonReviewDocument(catalog,four.document,{type:"remove-route",id:first.id});
+  const incomplete=four.document;
+  assert.throws(()=>prepareLocalThtFourLayerFabricationReview(catalog,incomplete),/unrouted local THT/);
+  four=editLocalThtCommonReviewDocument(catalog,four.document,{type:"add-route",from:first.from,to:first.to,
+    layer:"top",width:.3,waypoints:[at(.25,"inner1"),at(.5,"inner2"),...(target===mixed?[at(.75,"top")]:[])]});
+  const fourSnapshot=JSON.stringify(four.document);
+  const fourPrepared=prepareLocalThtFourLayerFabricationReview(catalog,four.document);
+  assert.equal(fourPrepared.report.board,four.report.board);
+  assert.deepEqual(fourPrepared.partIds,["local-header"]);
+  assert.equal(four.report.expectedVias.length,target===mixed?3:2);
+  assert.ok(four.report.preview.segments.some(s=>s.layer==="inner1"));
+  assert.ok(four.report.preview.segments.some(s=>s.layer==="inner2"));
+  assert.throws(()=>prepareLocalThtFabricationReview(catalog,four.document),/two-layer/);
+  assert.throws(()=>prepareLocalThtFourLayerFabricationReview(catalog,state.document),/four-layer/);
+  assert.equal(JSON.stringify(state.document),snapshot);
+  assert.equal(JSON.stringify(four.document),fourSnapshot);
   const baseline=buildRoundThtReviewBoard(target,{includePreview:true});
   assert.deepEqual(report.expectedDrills,baseline.expectedDrills);
   assert.equal(report.segments,baseline.segments);
@@ -2495,6 +2517,30 @@ for(const target of [doc,mixed]){
       assert.throws(()=>reviewCommonDrills(input,options),/unrouted local THT/);
       assert.equal(existsSync(output),false);
       writeFileSync(input,snapshot);
+      const fourInput=join(dir,"four-input.json"),fourZip=join(dir,"DO_NOT_ORDER-local-tht-four-layer.zip");
+      const fourOpts={localThtFourLayer:true,includeGerbers:true,includeDrc:true,outputPath:fourZip};
+      writeFileSync(fourInput,fourSnapshot);
+      for(const bad of [{includeDrc:false},{includeGerbers:false},{localTht:true},{localEvidence:true},
+        {singleMountFourLayer:true},{partsReview:true}]){
+        assert.throws(()=>reviewCommonDrills(fourInput,{...fourOpts,...bad}),/Four-layer local THT offline review requires/);
+        assert.equal(existsSync(fourZip),false);
+      }
+      assert.throws(()=>reviewCommonDrills(fourInput,{...options,outputPath:fourZip}),/two-layer/);
+      assert.throws(()=>reviewCommonDrills(input,fourOpts),/four-layer/);
+      assert.equal(existsSync(fourZip),false);
+      const fourManifest=reviewCommonDrills(fourInput,fourOpts);
+      assert.equal(fourManifest.format,"pcbwb-local-tht-four-layer-fabrication-review");
+      assert.equal(fourManifest.orderReady,false);
+      assert.equal(fourManifest.manufacturingQualified,false);
+      assert.equal(fourManifest.independentDrcExecuted,true);
+      assert.equal(fourManifest.netAudit.serializedNetAssignmentsVerified,true);
+      assert.equal(fourManifest.netAudit.tracks,four.report.segments);
+      assert.equal(fourManifest.drill.platedComponentHoles,four.report.expectedDrills.length);
+      assert.equal(fourManifest.drill.platedViaHoles,four.report.expectedVias.length);
+      assert.deepEqual(Object.keys(fourManifest.gerber.layers).sort(),["B.Cu","F.Cu","In1.Cu","In2.Cu"]);
+      assert.ok(fourManifest.gerber.layers["In1.Cu"].tracks>0&&fourManifest.gerber.layers["In2.Cu"].tracks>0);
+      assert.equal(Object.keys(fourManifest.files).filter(p=>p.startsWith("plots/")).length,9);
+      assert.equal(readFileSync(fourInput,"utf8"),fourSnapshot);
       const manifest=reviewCommonDrills(input,options);
       assert.equal(manifest.format,"pcbwb-local-tht-fabrication-review");
       assert.equal(manifest.orderReady,false);
