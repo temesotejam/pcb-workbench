@@ -76,7 +76,9 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <button type="button" id="local-tht-cancel">選択・仮配線を解除</button>
   <p id="local-tht-selection" aria-live="polite"></p>
   <svg id="local-tht-preview" role="group" aria-label="PCB端子と配線" style="display:block;width:100%;max-width:720px;height:320px;background:#152d25;touch-action:manipulation"></svg>
-  <h3>矩形銅箔ゾーン（未充填の輪郭）</h3>
+  <label>充填結果の表示層<select id="local-tht-fill-layer" disabled></select></label>
+  <p id="local-tht-fill-status" role="status">未充填：製造レビュー後に実際の銅箔形状を表示します。</p>
+  <h3>矩形銅箔ゾーン（設計輪郭）</h3>
   <p>輪郭のみ表示。導通・クリアランス未検証。未充填のKiCad基板と通常の製造ZIPは出力できません。配線済み設計は専用の銅箔充填レビューを利用できます。</p>
   <label>ゾーン<select id="local-tht-zone-select"></select></label>
   <label>ネット<select id="local-tht-zone-net"></select></label>
@@ -93,7 +95,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   </fieldset>`;
   parent.append(panel);
   const $=id=>panel.querySelector("#local-tht-"+id);
-  let state=null,epoch=0,selected=null,points=[],fabricationBusy=false,fabricationController=null;
+  let state=null,epoch=0,selected=null,points=[],fabricationBusy=false,fabricationController=null,filledReview=null;
   const status=message=>{$("status").textContent=message};
   const svg=$("preview");
   const node=(tag,attrs,parent=svg)=>{
@@ -123,11 +125,17 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     const preview=state.report.preview;
     svg.setAttribute("viewBox",[-w/2,-h/2,w,h].join(" "));
     node("rect",{x:-w/2,y:-h/2,width:w,height:h,fill:"#23573f"});
+    const filled=filledReview?.snapshot===state&&filledReview.base===catalog()?filledReview.zones:[];
+    for(const z of filled.filter(z=>z.layer===$("fill-layer").value)){
+      const d=z.contours.map(points=>points.map(([x,y],i)=>(i?"L":"M")+x+" "+(-y)).join(" ")+" Z").join(" ");
+      const shape=node("path",{d,fill:layerColor(z.layer),"fill-opacity":.48,"fill-rule":"evenodd","pointer-events":"none","data-local-filled-zone":z.id,"data-local-filled-layer":z.layer});
+      node("title",{},shape).textContent=z.id+" "+z.net+" "+layerName(z.layer)+" (実充填・参考)";
+    }
     for(const z of state.document.project.zones??[]){
       const b=z.bounds;
       const outline=node("rect",{x:b.xMin,y:-b.yMax,width:b.xMax-b.xMin,height:b.yMax-b.yMin,
         fill:"none",stroke:layerColor(z.layer),"stroke-width":.15,"stroke-dasharray":".6 .4","pointer-events":"none","data-local-zone":z.id});
-      const label=node("title",{},outline);label.textContent=z.id+" "+z.net+" "+layerName(z.layer)+" (未充填)";
+      const label=node("title",{},outline);label.textContent=z.id+" "+z.net+" "+layerName(z.layer)+" (設計輪郭)";
     }
     const line=(a,b,attrs)=>node("line",{x1:a.x,y1:-a.y,x2:b.x,y2:-b.y,...attrs});
     for(const s of preview.ratlines)line(s.from,s.to,{stroke:"#ddd7a4","stroke-width":.12,"stroke-dasharray":".5 .4","pointer-events":"none","data-local-ratline":""});
@@ -166,6 +174,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     $("selection").textContent=selected?selected.ref+":"+selected.pin+" 選択中 / 仮経由点 "+points.length+(routing?" / 現在層 "+layerName(activeLayer):""):
       "端子を選択してください。移動は端子選択後に基板上をクリック。";
   };
+  $("fill-layer").onchange=renderPreview;
   $("mode").onchange=()=>{clearDraft();renderPreview()};
   $("layer").onchange=()=>{clearDraft();renderPreview()};
   $("route-width").onchange=()=>{clearDraft();renderPreview()};
@@ -275,6 +284,12 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     $("fabrication-parts").disabled=$("fabrication").disabled;
     $("fabrication-parts").textContent=(four()?"4層":"")+"独立照合済み部品表・配置表を含む参考ZIP取得";
     $("fabrication-cancel").disabled=!fabricationBusy||!fabricationController||fabricationController.signal.aborted;
+    const fillLayers=filledReview?.snapshot===state&&filledReview.base===catalog()?[...new Set(filledReview.zones.map(z=>z.layer))]:[];
+    const fillSelect=$("fill-layer"),previousFill=fillSelect.value;
+    fillSelect.replaceChildren(...fillLayers.map(l=>new Option(layerName(l),l)));
+    if(fillLayers.includes(previousFill))fillSelect.value=previousFill;
+    fillSelect.disabled=!fillLayers.length;
+    $("fill-status").textContent=fillLayers.length?"実充填形状（参考・発注不可）。選択層の銅箔のみ表示、配線・パッドは設計表示。":"未充填：製造レビュー後に実際の銅箔形状を表示します。";
     renderPreview();renderParts();
     if(!state)return;
     const schematic=localThtSchematicView(catalog(),state.document);
@@ -304,7 +319,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       ...(project.zones?{zones:project.zones}:{}),
       platedHoles:state.report.expectedDrills?.length??0,orderReady:false},null,2);
   };
-  const replace=next=>{state=next;epoch++;clearDraft();render();$("fabrication-status").textContent=state.document.project.zones?.length?"銅箔ゾーン未充填・通常出力不可（専用レビューを利用）":four()?"4層設計は独立検証未実行・発注不可":"現在の設計は独立検証未実行・発注不可";status("変更反映済み（独立DRC未実行・発注不可）")};
+  const replace=next=>{filledReview=null;state=next;epoch++;clearDraft();render();$("fabrication-status").textContent=state.document.project.zones?.length?"銅箔ゾーン未充填・通常出力不可（専用レビューを利用）":four()?"4層設計は独立検証未実行・発注不可":"現在の設計は独立検証未実行・発注不可";status("変更反映済み（独立DRC未実行・発注不可）")};
   const attempt=fn=>{try{fn()}catch(e){status("拒否（以前の設計を保持）: "+e.message)}};
   $("new").onclick=()=>attempt(()=>{
     const next=runLocalCommand(catalog(),null,{type:"new",name:$("name").value,width:$("width").valueAsNumber,height:$("height").valueAsNumber});
@@ -370,6 +385,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     }
     const controller=new AbortController();fabricationController=controller;
     const current=()=>sameDesign()&&!controller.signal.aborted;
+    if(zoneReview)filledReview=null;
     fabricationBusy=true;render();message.textContent="製造レビューサービス確認中…";
     try{
       if(!globalThis.crypto?.subtle)throw Error("ZIP照合にはHTTPSまたはlocalhostが必要です");
@@ -419,12 +435,13 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       if(!current())return;
       const {hostedLocalThtReviewSummary,hostedLocalThtPartsReviewSummary,hostedLocalThtFourLayerReviewSummary,hostedLocalThtFourLayerPartsReviewSummary,hostedLocalThtZonePlotSummary}=await import("./browser-independent-review-project.js");
       const tables=partsReview?exportLocalThtAssemblyReview(base,snapshot.document):null;
-      const summary=zoneReview?await hostedLocalThtZonePlotSummary(bytes,source,{fourLayer}):fourLayer?(partsReview?await hostedLocalThtFourLayerPartsReviewSummary(bytes,source,tables):await hostedLocalThtFourLayerReviewSummary(bytes,source)):
+      const summary=zoneReview?await hostedLocalThtZonePlotSummary(bytes,source,{fourLayer,withGeometry:true}):fourLayer?(partsReview?await hostedLocalThtFourLayerPartsReviewSummary(bytes,source,tables):await hostedLocalThtFourLayerReviewSummary(bytes,source)):
         partsReview?await hostedLocalThtPartsReviewSummary(bytes,source,tables):await hostedLocalThtReviewSummary(bytes,source);
       if(!current())return;
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=document.createElement("a");
       a.href=url;a.download=zoneReview?(fourLayer?"PCBWB-LOCAL-THT-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip":"PCBWB-LOCAL-THT-ZONED-DO-NOT-ORDER.zip"):fourLayer?(partsReview?"PCBWB-LOCAL-THT-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip":"PCBWB-LOCAL-THT-FOUR-LAYER-REVIEW-DO-NOT-ORDER.zip"):partsReview?"PCBWB-LOCAL-THT-PARTS-DO-NOT-ORDER.zip":"PCBWB-LOCAL-THT-REVIEW-DO-NOT-ORDER.zip";document.body.append(a);
       a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      if(zoneReview)filledReview={snapshot,base,zones:summary.filledZones};
       message.textContent=zoneReview?(fourLayer?"4層":"")+"銅箔充填・独立照合済み参考ZIP取得（発注不可） · ゾーン "+summary.zoneCount+" 件 · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · 正式BOM/CPL・シルク未対応":(fourLayer?"4層":"")+"独立照合済み参考ZIP取得（発注不可） · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · 部品穴 "+summary.componentHoles+" / ビア穴 "+summary.viaHoles+(partsReview?" · 参考部品・配置 "+summary.partsCount+" 件":"")+" · 独自部品の資料・型番未検証 · 正式BOM/CPL・シルク未対応";
     }catch(e){if(current())message.textContent="取得不可: "+e.message}
     finally{
