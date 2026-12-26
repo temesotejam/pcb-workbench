@@ -6812,6 +6812,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 else:
                     assert [float(row["Model anchor X (mm)"]) for row in rows] == [-8,8]
             expect(lt("fabrication")).to_be_enabled()
+            expect(lt("fabrication-parts")).to_be_enabled()
             endpoint = "/api/local-tht-fabrication-review"
             info = {"service":"pcbwb-local-tht-fabrication-review-v1","orderReady":False,
                     "independentDrc":True,"copperLayers":2,"gerberLayers":6,"partsReview":False,
@@ -6836,6 +6837,21 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert calls == [local_doc]
             local_page.unroute("**/api/manufacturing-capabilities")
             local_page.unroute("**"+endpoint)
+            endpoint = "/api/local-tht-parts-review"
+            info.update(service="pcbwb-local-tht-parts-review-v1", partsReview=True, manifestFiles=14)
+            calls.clear()
+            local_page.route("**/api/manufacturing-capabilities", local_capabilities)
+            local_page.route("**"+endpoint, local_fabrication)
+            info["partsReview"] = False
+            lt("fabrication-parts").click()
+            expect(lt("fabrication-status")).to_contain_text("取得不可")
+            assert calls == []
+            info["partsReview"] = True
+            lt("fabrication-parts").click()
+            expect(lt("fabrication-status")).to_contain_text("ハッシュ照合に失敗")
+            assert calls == [local_doc]
+            local_page.unroute("**/api/manufacturing-capabilities")
+            local_page.unroute("**"+endpoint)
             local_edit([{"type":"remove-route","id":"T1"},{"type":"remove-component","ref":"J1"}])
             expect(lt("status")).to_contain_text("以前の設計を保持")
             with local_page.expect_download() as output:
@@ -6848,6 +6864,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             expect(lt("board")).to_be_disabled()
             expect(lt("parts-review")).to_be_disabled()
             expect(lt("placement-review")).to_be_disabled()
+            expect(lt("fabrication-parts")).to_be_disabled()
             lt("load").set_input_files({"name":"local.json","mimeType":"application/json","buffer":json.dumps(local_doc).encode()})
             expect(lt("board")).to_be_enabled()
             # Use graphical pins for a second net and route; validate against the same JSON.
