@@ -25,10 +25,14 @@ def local_rows(data, header):
     return rows(stream.getvalue().encode('utf-8'), normalized)
 
 
-def audit_local_tables(design, parts_data, placement_data, pos_data):
+def audit_local_tables(design, parts_data, placement_data, pos_data, *, four_layer=False):
     parts, placements, actual = local_rows(parts_data, PARTS), local_rows(placement_data, PLACEMENT), rows(pos_data, POS_HEADER)
-    if design.get('format') != 'pcbwb-local-tht-common-review' or design.get('version') != 1:
+    if (type(four_layer) is not bool or design.get('format') != 'pcbwb-local-tht-common-review'
+            or design.get('version') != (2 if four_layer else 1)):
         raise ValueError('Unexpected local design format')
+    if four_layer and (design['project'].get('schemaVersion') != 4
+                       or design['project'].get('board', {}).get('copperLayerCount') != 4):
+        raise ValueError('Unexpected local four-layer design profile')
     components = design['project']['components']
     model = {c['ref']: c for c in components}
     if len(model) != len(components) or set(model) != set(parts) or set(model) != set(placements) or set(model) != set(actual):
@@ -59,12 +63,12 @@ def audit_local_tables(design, parts_data, placement_data, pos_data):
     return result
 
 
-def audit_local_files(board_path, parts_path, placement_path, design_path, revision):
+def audit_local_files(board_path, parts_path, placement_path, design_path, revision, *, four_layer=False):
     board, parts, placement, design = (read_bounded(p) for p in (board_path, parts_path, placement_path, design_path))
     if digest(design) != revision:
         raise ValueError('Local design revision mismatch')
     version, actual = export_positions(board)
-    positions = audit_local_tables(json.loads(design), parts, placement, actual)
+    positions = audit_local_tables(json.loads(design), parts, placement, actual, four_layer=four_layer)
     return {'format': 'pcbwb-detached-review-anchor-audit', 'version': 1, 'revisionSha256': revision,
             'boardSha256': digest(board), 'reviewPartsSha256': digest(parts), 'placementSha256': digest(placement),
             'kiCadPositionsSha256': digest(actual), 'kiCadVersion': version, 'reviewPartsCount': len(positions),
