@@ -1,3 +1,9 @@
+### Browser local THT four-layer fabrication review (2026-12-26 JST)
+
+- PR #554 final head a9517155 passed build/Chromium 51936125348, independent manufacturing 51936125384 and hosted container 51936125445; squash merged 7919265c.
+- Candidate: ordinary local THT editor uses a distinct four-layer endpoint/capability and ZIP validator; exact source, inventory, file hashes, four copper layers, inner pad/via/track counts, DRC and local identity scope checked before download. Two-layer and reference assembly ZIP scopes unchanged; four-layer parts ZIP remains disabled. Existing cancellation, stale-design and same-origin consent reused.
+- Added real KiCad archive browser-validator positives and cross-scope/tamper negatives for both generic coupons; authenticated Chromium download regression for both converted designs and synthetic POST cancellation. Isolated execution of the actual extracted validator: 18/18 assertions with synthetic archive inventory, digest and text decoder substitutes, not real ZIP/HTTP/KiCad. Adapted JS syntax parse passed for both changed production modules. Direct local Git DNS failed, Node 22 available, Bun/KiCad CLI absent; require all final-head CI before merge. Next: independent four-layer parts/placement review and expand footprint/zones only after CI. No new dependencies, existing user-design edits, stock claims, orders or payments.
+
 ### Hosted four-layer dispatch regression repair (2026-12-26 JST)
 
 - PR #554 head 286d9f0b: independent manufacturing 51930067981 and hosted container 51930067991 passed. Actual manufacturing job 160556817532 logs show both generic four-layer HTTP POSTs returned 200, cross-scope 422 and cross-origin 403; detached geometry regressions passed. Build 51930067999 failed Python test `test_dispatch_keeps_response_type_hashes_and_origin_gate` (328 run, one failure, one skip; old expected six calls, actual seven). Build Chromium not reached; manufacturing workflow's existing Chromium step passed.
