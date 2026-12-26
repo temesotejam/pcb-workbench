@@ -1,5 +1,6 @@
 // Offline browser ZIP. Unlike the CLI export, neither KiCad nor DRC has run.
 import {zipSync,strToU8,unzipSync} from "fflate";
+import {filledZoneGeometry} from "./native-zone-preview.js";
 import {zoneReviewManifestIdentity} from "./zone-review-manifest.js";
 import {independentReviewProjectInput,localLibraryTable} from "../site/independent-review-project.js";
 import {createIndependentFootprintCandidate} from "../site/independent-footprint.js";
@@ -482,14 +483,15 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
 
 /** Review-only zoned plot archive: verify bytes, scope and reported audit bindings.
  * KiCad and independent plot geometry audits run on the server, not here. */
-async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=false,includeParts=false,mixedSides=false,singleMount=false,localTht=false}={}){
+async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=false,includeParts=false,mixedSides=false,singleMount=false,localTht=false,withGeometry=false}={}){
   const reject=()=>{throw Error("銅箔参考ZIPの内容照合に失敗しました")};
   const max=32*1024*1024;
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
      !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
   if(typeof fourLayer!=="boolean"||typeof includeSilk!=="boolean"||typeof includeParts!=="boolean"||(includeParts&&!includeSilk&&!singleMount)||typeof mixedSides!=="boolean"||
      (mixedSides&&!fourLayer)||typeof singleMount!=="boolean"||(singleMount&&(!fourLayer||mixedSides))||
-     typeof localTht!=="boolean"||(localTht&&(mixedSides||singleMount||includeSilk||includeParts)))reject();
+     typeof localTht!=="boolean"||(localTht&&(mixedSides||singleMount||includeSilk||includeParts))||
+     typeof withGeometry!=="boolean"||(withGeometry&&!localTht))reject();
   const plotCount=(mixedSides||singleMount)?10:fourLayer?9:7,legendCount=includeSilk?2:0,zipCount=plotCount+legendCount+7+(includeParts?3:0);
   const fixed=["design.json","bare.kicad_pcb","reference.kicad_pcb","reference.kicad_dru","drc.json","DO_NOT_ORDER.txt"];
   const bom="REVIEW_ONLY-parts.csv",pos="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
@@ -567,6 +569,10 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
   const legends=[...seen.keys()].filter(n=>n.startsWith("legend/"));
   if(legends.length!==legendCount)reject();
   const summary={zoneCount:parity.length,findings:drc.violations.length,localEvidence:local};
+  if(withGeometry){
+    // Only parse the actual filled board after every archive member is hash-checked.
+    summary.filledZones=filledZoneGeometry(decoder.decode(files["reference.kicad_pcb"]),doc.project,parity);
+  }
   if(includeSilk){
     const silk=doc.project.silkscreen,rows=evidence.silkscreenParity;
     if(m.silkQualified!==false||m.copperLayers!==(fourLayer?4:2)||
@@ -639,8 +645,8 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
 }
 
 // Distinct raw local-identity envelope; never admit common, parts or bare scopes.
-export function hostedLocalThtZonePlotSummary(bytes,source,{fourLayer=false}={}){
-  return hostedZonePlotSummary(bytes,source,{fourLayer,localTht:true});
+export function hostedLocalThtZonePlotSummary(bytes,source,{fourLayer=false,withGeometry=false}={}){
+  return hostedZonePlotSummary(bytes,source,{fourLayer,localTht:true,withGeometry});
 }
 
 export function hostedCommonZonePlotSummary(bytes,source,{fourLayer=false}={}){
