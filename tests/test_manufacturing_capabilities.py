@@ -131,14 +131,15 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
     def test_dispatch_keeps_response_type_hashes_and_origin_gate(self):
         source = b"{}"
         headers = {"Origin": self.origin, "Content-Type": "application/json"}
-        for path, name, filename in (
+        cases = (
                 (server.COMMON_SINGLE_FOUR_API, "single", server.COMMON_SINGLE_FOUR_FILENAME),
                 (server.COMMON_SINGLE_FOUR_COMBINED_API, "combined", server.COMMON_SINGLE_FOUR_COMBINED_FILENAME),
                 (server.COMMON_MIXED_FOUR_API, "mixed", server.COMMON_MIXED_FOUR_FILENAME),
                 (server.LOCAL_THT_API, "local-tht", server.LOCAL_THT_FILENAME),
                 (server.LOCAL_THT_PARTS_API, "local-tht-parts", server.LOCAL_THT_PARTS_FILENAME),
                 (server.LOCAL_THT_FOUR_API, "local-tht-four", server.LOCAL_THT_FOUR_FILENAME),
-                (server.REFERENCE_API, "reference", None)):
+                (server.REFERENCE_API, "reference", None))
+        for path, name, filename in cases:
             with self.subTest(path=path):
                 self.assertEqual(self.request("POST", path, source, {"Content-Type": "application/json"})[0], 403)
                 status, result_headers, payload = self.request("POST", path, source, headers)
@@ -155,7 +156,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
         self.assertEqual(self.request("POST", server.CAPABILITIES_API, source, headers)[0], 404)
         self.assertEqual(self.request("GET", server.CAPABILITIES_API, headers={"Host": "invalid"})[0], 403)
         self.assertEqual(self.request("GET", "/index.html")[2], b"static")
-        self.assertEqual(len(self.calls), 6)
+        self.assertEqual(self.calls, [(name, source) for _, name, _ in cases])
 
 
 if __name__ == "__main__":
