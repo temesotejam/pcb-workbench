@@ -2575,6 +2575,23 @@ for(const target of [doc,mixed]){
         assert.equal(filled.zoneParity.length,1);
         assert.ok(filled.zoneParity[0].polygonAreaMm2>0);
         assert.ok(filled.plotEvidence.gerber.layers[isFour?"In1.Cu":"F.Cu"].regions>0);
+        const {hostedLocalThtZonePlotSummary,hostedCommonZonePlotSummary}=await import("../library/browser-independent-review-project.js");
+        const {zipSync:zoneZipSync,unzipSync:zoneUnzipSync}=await import("fflate");
+        const zData=new Uint8Array(readFileSync(zZip)),zSource=new TextEncoder().encode(zoneBefore);
+        const zSummary=await hostedLocalThtZonePlotSummary(zData,zSource,{fourLayer:isFour});
+        assert.equal(zSummary.zoneCount,1);
+        assert.equal(zSummary.localEvidence,false);
+        await assert.rejects(()=>hostedLocalThtZonePlotSummary(zData,zSource,{fourLayer:!isFour}));
+        await assert.rejects(()=>hostedCommonZonePlotSummary(zData,new TextEncoder().encode(JSON.stringify({document:zoned,localEvidence:false})),{fourLayer:isFour}));
+        await assert.rejects(()=>hostedLocalThtZonePlotSummary(zData,new TextEncoder().encode(JSON.stringify(source)),{fourLayer:isFour}));
+        for(const mutate of [m=>m.localTht=false,m=>m.copperLayers=isFour?2:4,m=>m.orderReady=true,m=>m.zoneParity[0].filledPolygons=0]){
+          const files=zoneUnzipSync(zData),m=JSON.parse(new TextDecoder().decode(files["review-manifest.json"]));
+          mutate(m);files["review-manifest.json"]=new TextEncoder().encode(JSON.stringify(m));
+          await assert.rejects(()=>hostedLocalThtZonePlotSummary(zoneZipSync(files),zSource,{fourLayer:isFour}));
+        }
+        const changedZoneFiles=zoneUnzipSync(zData);
+        changedZoneFiles["reference.kicad_pcb"][0]^=1;
+        await assert.rejects(()=>hostedLocalThtZonePlotSummary(zoneZipSync(changedZoneFiles),zSource,{fourLayer:isFour}));
         assert.equal(readFileSync(zPath,"utf8"),zoneBefore);
         assert.throws(()=>reviewCommonZones(zPath,zZip,zOpts),/existing/);
         execFileSync("python3",["-c",`

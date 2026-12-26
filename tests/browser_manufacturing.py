@@ -90,6 +90,53 @@ def check_local_identity_browser(context, origin, fixture_dir):
             lt("preview").locator('[data-local-pad="J2:'+number+'"]').click()
             expect(lt("preview").locator("[data-local-ratline]")).to_have_count(0)
         expect(lt("preview").locator("[data-local-segment]")).to_have_count(3)
+        def zoned_download(expected, four):
+            project = expected["project"]
+            first = project["routes"][0]
+            lt("zone-net").select_option(first["net"])
+            lt("zone-layer").select_option(first["layer"])
+            for field, value in (("xMin", -project["board"]["width"]/2+2),
+                                 ("xMax", project["board"]["width"]/2-2),
+                                 ("yMin", -project["board"]["height"]/2+2),
+                                 ("yMax", project["board"]["height"]/2-2)):
+                lt("zone-"+field).fill(str(value))
+            lt("zone-add").click()
+            expect(lt("status")).to_contain_text("変更反映済み")
+            zoned = save()
+            assert len(zoned["project"]["zones"]) == 1
+            expect(lt("board")).to_be_disabled()
+            expect(lt("fabrication")).to_be_disabled()
+            expect(lt("fabrication-parts")).to_be_disabled()
+            expect(lt("fabrication-zone")).to_be_enabled()
+            scope = "local-tht-" + ("four-layer-" if four else "") + "zone-plots"
+            with page.expect_download(timeout=390000) as event:
+                with page.expect_response(lambda response: response.url == origin + "/api/" + scope
+                                          and response.request.method == "POST", timeout=390000) as received:
+                    lt("fabrication-zone").click()
+                response = received.value
+                assert response.status == 200, response.text()[:1000]
+            result = event.value
+            assert result.suggested_filename == "PCBWB-LOCAL-THT-" + ("FOUR-LAYER-" if four else "") + "ZONED-DO-NOT-ORDER.zip"
+            submitted = response.request.post_data_buffer
+            payload = Path(result.path()).read_bytes()
+            assert json.loads(submitted) == zoned
+            assert response.headers["x-pcbwb-source-sha256"] == hashlib.sha256(submitted).hexdigest()
+            assert response.headers["x-pcbwb-bundle-sha256"] == hashlib.sha256(payload).hexdigest()
+            with zipfile.ZipFile(result.path()) as archive:
+                assert archive.testzip() is None
+                manifest = json.loads(archive.read("review-manifest.json"))
+                assert manifest["localTht"] is True and manifest["orderReady"] is False
+                assert manifest["copperLayers"] == (4 if four else 2)
+                assert manifest["drc"]["errors"] == manifest["drc"]["unconnected"] == 0
+                assert manifest["zoneParity"][0]["filledPolygons"] > 0
+                assert json.loads(archive.read("design.json")) == zoned
+            expect(lt("fabrication-status")).to_contain_text("銅箔充填・独立照合済み参考ZIP取得")
+            assert save() == zoned
+            lt("zone-remove").click()
+            assert save() == expected
+            expect(lt("fabrication-zone")).to_be_disabled()
+            print("Live Chromium local identity zoned archive verified:", 4 if four else 2, flush=True)
+
         endpoint = origin + "/api/local-tht-parts-review"
         two_layer_documents = []
         for mixed in (False, True):
@@ -150,6 +197,7 @@ def check_local_identity_browser(context, origin, fixture_dir):
             assert save() == expected
             assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial
             print("Live Chromium local identity parts archive verified:", "mixed" if mixed else "THT-only", flush=True)
+            zoned_download(expected, False)
 
         # Only this POST is synthetic: observe the actual browser AbortSignal while
         # keeping real capability discovery and the prior real ZIP successes.
@@ -267,6 +315,7 @@ def check_local_identity_browser(context, origin, fixture_dir):
             assert save() == expected
             assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial
             print("Live Chromium four-layer local identity parts archive verified", flush=True)
+            zoned_download(expected, True)
         # Only this POST is synthetic: observe the actual browser AbortSignal while
         # keeping real capability discovery and the prior real ZIP successes.
         page.evaluate("""() => {

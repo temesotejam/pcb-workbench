@@ -482,13 +482,14 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
 
 /** Review-only zoned plot archive: verify bytes, scope and reported audit bindings.
  * KiCad and independent plot geometry audits run on the server, not here. */
-async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=false,includeParts=false,mixedSides=false,singleMount=false}={}){
+async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=false,includeParts=false,mixedSides=false,singleMount=false,localTht=false}={}){
   const reject=()=>{throw Error("銅箔参考ZIPの内容照合に失敗しました")};
   const max=32*1024*1024;
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
      !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
   if(typeof fourLayer!=="boolean"||typeof includeSilk!=="boolean"||typeof includeParts!=="boolean"||(includeParts&&!includeSilk&&!singleMount)||typeof mixedSides!=="boolean"||
-     (mixedSides&&!fourLayer)||typeof singleMount!=="boolean"||(singleMount&&(!fourLayer||mixedSides)))reject();
+     (mixedSides&&!fourLayer)||typeof singleMount!=="boolean"||(singleMount&&(!fourLayer||mixedSides))||
+     typeof localTht!=="boolean"||(localTht&&(mixedSides||singleMount||includeSilk||includeParts)))reject();
   const plotCount=(mixedSides||singleMount)?10:fourLayer?9:7,legendCount=includeSilk?2:0,zipCount=plotCount+legendCount+7+(includeParts?3:0);
   const fixed=["design.json","bare.kicad_pcb","reference.kicad_pcb","reference.kicad_dru","drc.json","DO_NOT_ORDER.txt"];
   const bom="REVIEW_ONLY-parts.csv",pos="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
@@ -510,12 +511,18 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
   const stable=v=>v===null||typeof v!=="object"?JSON.stringify(v):
     Array.isArray(v)?"["+v.map(stable).join(",")+"]":
     "{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+stable(v[k])).join(",")+"}";
-  const request=JSON.parse(decoder.decode(source)),doc=request?.document,local=request?.localEvidence;
+  const request=JSON.parse(decoder.decode(source)),doc=localTht?request:request?.document,local=localTht?false:request?.localEvidence;
+  if(localTht&&(doc?.format!=="pcbwb-local-tht-common-review"||doc.version!==(fourLayer?2:1)||
+     (fourLayer&&doc.project?.board?.copperLayerCount!==4)||!Array.isArray(doc.localParts)||
+     !Array.isArray(doc.project?.components)||!doc.project.components.some(c=>c?.localPartId)||
+     doc.project.components.some(c=>Object.hasOwn(c,"localPartId")&&(!doc.localParts.some(p=>p.id===c.localPartId)))))reject();
   const zones=doc?.project?.zones;
   if(doc?.project?.schemaVersion!==(fourLayer?4:3)||typeof local!=="boolean"||((mixedSides||singleMount)&&local!==false)||!Array.isArray(zones)||!zones.length||zones.length>16||
      stable(doc)!==stable(parse("design.json")))reject();
   const m=parse(manifestName),record=m?.files;
-  const identity=zoneReviewManifestIdentity({fourLayer,mixedSides,singleMount,includeSilk,includeParts,includeGerbers:true});
+  const identity=localTht?{format:fourLayer?"pcbwb-local-tht-four-layer-zone-plot-review":"pcbwb-local-tht-zone-plot-review",scope:"filled-board-plot-review-only"}:
+    zoneReviewManifestIdentity({fourLayer,mixedSides,singleMount,includeSilk,includeParts,includeGerbers:true});
+  if(localTht?(m?.localTht!==true||m.copperLayers!==(fourLayer?4:2)):Object.hasOwn(m,"localTht"))reject();
   if(m?.format!==identity.format||m.version!==1||m.scope!==identity.scope||
      m.localEvidence!==local||m.gerberVerified!==true||Object.hasOwn(m,"assemblyReview")!==includeParts||
      ["sourceModelParityVerified","partIdentityVerified","assemblyVerified","orderReady"].some(k=>m[k]!==false)||
@@ -629,6 +636,11 @@ async function hostedZonePlotSummary(bytes,source,{fourLayer=false,includeSilk=f
       revisionSha256:rev,boardSha256:board,placements,reviewManifestSha256:await sha(files[manifestName])};
   }
   return summary;
+}
+
+// Distinct raw local-identity envelope; never admit common, parts or bare scopes.
+export function hostedLocalThtZonePlotSummary(bytes,source,{fourLayer=false}={}){
+  return hostedZonePlotSummary(bytes,source,{fourLayer,localTht:true});
 }
 
 export function hostedCommonZonePlotSummary(bytes,source,{fourLayer=false}={}){
