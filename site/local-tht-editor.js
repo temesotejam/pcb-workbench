@@ -19,6 +19,18 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <p>例: {"type":"edit","edits":[{"type":"add-local-component","id":"header","x":0,"y":0,"rotation":0}]}</p>
   <p>登録: register-local-tht（id, reference）、削除: remove-local-tht / remove-component、配置: place、接続: connect-pins、配線: add-route、削除: remove-route。詳細な入力形式はJSONモデルとCLIで共通です。</p>
   <button type="button" id="local-tht-apply">一括編集を反映</button>
+  <h3>現在の設計名・寸法・識別子の変更</h3>
+  <p>基板中心を維持します。既存のパッド・配線・ビアが収まらない寸法は拒否します。</p>
+  <label>設計名<input id="local-tht-edit-name" maxlength="100"></label>
+  <label>幅 mm<input id="local-tht-edit-width" type="number" step="any"></label>
+  <label>高さ mm<input id="local-tht-edit-height" type="number" step="any"></label>
+  <button type="button" id="local-tht-edit-board">名前・寸法を反映</button>
+  <label>部品番号<select id="local-tht-ref-select"></select></label>
+  <label>新しい部品番号<input id="local-tht-ref-name" maxlength="7"></label>
+  <button type="button" id="local-tht-rename-ref">部品番号を変更</button>
+  <label>ネット<select id="local-tht-net-select"></select></label>
+  <label>新しいネット名<input id="local-tht-net-name" maxlength="32"></label>
+  <button type="button" id="local-tht-rename-net">ネット名を変更</button>
   <button type="button" id="local-tht-upgrade-four">4層ドラフトへ変換</button>
   <button type="button" id="local-tht-save">設計JSON保存</button>
   <button type="button" id="local-tht-logical">論理ネットリスト保存（配置・配線なし）</button>
@@ -232,6 +244,16 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     const schematic=localThtSchematicView(catalog(),state.document);
     renderSchematic(schematic.project,schematic.catalog);
     const {project,localParts}=state.document;
+    $("edit-name").value=project.name;
+    $("edit-width").value=project.board.width;
+    $("edit-height").value=project.board.height;
+    for(const [id,items,button] of [["ref-select",project.components.map(c=>c.ref),"rename-ref"],
+      ["net-select",project.nets.map(n=>n.name),"rename-net"]]){
+      const select=$(id),previous=select.value;
+      select.replaceChildren(...items.map(v=>new Option(v,v)));
+      if(items.includes(previous))select.value=previous;
+      $(button).disabled=!items.length;
+    }
     $("inspect").textContent=JSON.stringify({name:project.name,board:project.board,
       localParts:localParts.map(p=>({id:p.id,manufacturerPart:p.reference.manufacturerPart,pins:p.reference.pads.map(x=>x.pin)})),
       components:project.components,nets:project.nets,routes:project.routes,
@@ -264,6 +286,12 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     if(command?.type!=="edit")throw Error("この欄はedit専用です");
     replace(runLocalCommand(catalog(),state?.document,command));
   });
+  $("edit-board").onclick=()=>attempt(()=>replace(runLocalCommand(catalog(),state.document,{type:"edit",edits:[
+    {type:"rename",name:$("edit-name").value},
+    {type:"board",width:$("edit-width").valueAsNumber,height:$("edit-height").valueAsNumber}
+  ]})));
+  $("rename-ref").onclick=()=>attempt(()=>runEdit({type:"rename-component",ref:$("ref-select").value,newRef:$("ref-name").value.trim()}));
+  $("rename-net").onclick=()=>attempt(()=>runEdit({type:"rename-net",name:$("net-select").value,newName:$("net-name").value.trim()}));
   $("upgrade-four").onclick=()=>attempt(()=>{
     if(state&&confirmReplace())replace(runLocalCommand(catalog(),state.document,{type:"upgrade-four-layer"}));
   });

@@ -6789,6 +6789,44 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             local_edit(edits[4:])
             expect(lt("status")).to_contain_text("変更反映済み")
             expect(lt("board")).to_be_enabled()
+            original = json.loads(lt("inspect").text_content())
+            old_net = original["nets"][0]["name"]
+            lt("edit-name").fill("Renamed board")
+            lt("edit-width").fill("5")
+            lt("edit-height").fill("5")
+            lt("edit-board").click()
+            expect(lt("status")).to_contain_text("以前の設計を保持")
+            assert json.loads(lt("inspect").text_content()) == original
+            lt("edit-width").fill("50")
+            lt("edit-height").fill("35")
+            lt("edit-board").click()
+            expect(lt("status")).to_contain_text("変更反映済み")
+            lt("ref-select").select_option("J1")
+            lt("ref-name").fill("J10")
+            lt("rename-ref").click()
+            expect(schematic.locator('[data-ref="J10"]')).to_have_count(1)
+            expect(lt("preview").locator('[data-local-pad="J10:1"]')).to_have_count(1)
+            lt("net-select").select_option(old_net)
+            lt("net-name").fill("SIGNAL")
+            lt("rename-net").click()
+            changed = json.loads(lt("inspect").text_content())
+            assert changed["name"] == "Renamed board"
+            assert changed["board"] == {"width":50,"height":35}
+            assert changed["routes"][0]["net"] == "SIGNAL"
+            assert changed["routes"][0]["from"] == {"ref":"J10","pin":"1"}
+            expect(lt("preview").locator("[data-local-ratline]")).to_have_count(0)
+            # Restore the original identities and geometry for subsequent archive tests.
+            lt("ref-select").select_option("J10")
+            lt("ref-name").fill("J1")
+            lt("rename-ref").click()
+            lt("net-select").select_option("SIGNAL")
+            lt("net-name").fill(old_net)
+            lt("rename-net").click()
+            lt("edit-name").fill(original["name"])
+            lt("edit-width").fill(str(original["board"]["width"]))
+            lt("edit-height").fill(str(original["board"]["height"]))
+            lt("edit-board").click()
+            assert json.loads(lt("inspect").text_content()) == original
             with local_page.expect_download() as output:
                 lt("save").click()
             local_doc = json.loads(Path(output.value.path()).read_text())

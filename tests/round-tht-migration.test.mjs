@@ -1676,3 +1676,51 @@ test("local four-layer draft upgrades old via copper and permits inner routing w
     assert.equal(exportLocalThtAssemblyReview(base,state.document).orderReady,false);
   }
 });
+
+
+test("local board dimensions and identity edits preserve routed copper in two and four layers",()=>{
+  for(const mixed of [false,true])for(const four of [false,true]){
+    const base=mixed?realCatalog:{version:1,parts:[]};
+    let state=createLocalThtCommonReviewDocument(base,"Identity coupon",40,30);
+    if(mixed){
+      const part=base.parts.find(p=>p.lcsc==="C17414");
+      const reference={...clone(smd),lcsc:part.lcsc,manufacturerPart:part.manufacturerPart,package:part.package};
+      state=openLocalThtCommonReviewDocument(base,{...state.document,evidence:enableUnusedIndependentRegisteredDraftBatch(base,{...state.document.project,schemaVersion:1},[],[reference])});
+    }
+    const end=mixed?pin("R1","1"):pin("J2","2");
+    const edit=(...edits)=>{state=runLocalCommand(base,state.document,{type:"edit",edits})};
+    edit({type:"register-local-tht",id:"header",reference:tht},
+      {type:"add-local-component",id:"header",x:-8,y:0,rotation:0},
+      mixed?{type:"add-component",lcsc:"C17414",x:8,y:0,rotation:0}:{type:"add-local-component",id:"header",x:8,y:0,rotation:0},
+      {type:"connect-pins",from:pin("J1","2"),to:end,waypoints:[]});
+    if(four)state=runLocalCommand(base,state.document,{type:"upgrade-four-layer"});
+    const points=four?[{x:-2,y:1,via:{diameter:.8,drill:.4,toLayer:"inner1"}},{x:2,y:1,via:{diameter:.8,drill:.4,toLayer:"top"}}]:
+      [{x:-2,y:1,via:{diameter:.8,drill:.4}},{x:2,y:1,via:{diameter:.8,drill:.4}}];
+    edit(localGraphicEdit("route",pin("J1","2"),end,points,.25,"top",four));
+    const previous=state,before=JSON.stringify(state.document),oldNet=state.document.project.nets[0].name;
+    edit({type:"rename",name:"Changed coupon"},{type:"board",width:50,height:35},
+      {type:"rename-component",ref:"J1",newRef:"J10"},{type:"rename-net",name:oldNet,newName:"SIGNAL"});
+    const p=state.document.project;
+    assert.equal(p.name,"Changed coupon");
+    assert.deepEqual(p.board,{width:50,height:35,...(four?{copperLayerCount:4}:{})});
+    assert.equal(p.components[0].ref,"J10");
+    assert.equal(p.nets[0].name,"SIGNAL");
+    assert.ok(p.nets[0].pins.some(q=>q.ref==="J10"));
+    assert.ok(p.nets[0].schematicWires?.some(w=>w.from.ref==="J10"||w.to.ref==="J10"));
+    assert.deepEqual(p.routes[0],{...previous.document.project.routes[0],from:pin("J10","2"),net:"SIGNAL"});
+    assert.deepEqual(state.report.preview.segments,previous.report.preview.segments);
+    assert.deepEqual(state.report.expectedVias,previous.report.expectedVias.map(v=>({...v,net:"SIGNAL"})));
+    assert.equal(state.report.orderReady,false);
+    assert.equal(openLocalThtCommonReviewDocument(base,clone(state.document)).report.board,state.report.board);
+    assert.equal(JSON.stringify(previous.document),before);
+    const snapshot=JSON.stringify(state.document);
+    for(const invalid of [{type:"board",width:5,height:5},{type:"rename-component",ref:"J10",newRef:"R10"},
+      {type:"rename-net",name:"SIGNAL",newName:"bad name"},{type:"rename-net",name:"missing",newName:"OK"},
+      {type:"board",width:50,height:35,copperLayerCount:2}]){
+      assert.throws(()=>runLocalCommand(base,state.document,{type:"edit",edits:[{type:"rename",name:"Rollback"},invalid]}));
+      assert.equal(JSON.stringify(state.document),snapshot);
+    }
+    const tables=exportLocalThtAssemblyReview(base,state.document);
+    assert.ok(tables.partsCsv.includes('"J10"')&&tables.placementCsv.includes('"J10"'));
+  }
+});
