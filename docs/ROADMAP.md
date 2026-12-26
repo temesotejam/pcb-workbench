@@ -1,3 +1,9 @@
+### Offline local THT four-layer fabrication review (2026-12-26 JST)
+
+- PR #552 final head 00494f0c passed build/Chromium 51910441421, hosted container 51910441309 and manufacturing 51910441334; squash merged eb765501. Previous CI does not independently verify the local four-layer output.
+- Candidate: explicit offline `node scripts/common-drill-review.mjs INPUT.json --local-tht-four-layer --gerbers --drc --zip NEW.zip` reuses the common independent KiCad DRC, four-layer copper/plot, Excellon drill, serialized net and ZIP digest audit. Distinct manifest scope, 8 Gerber + 1 drill files, no zones, bottom SMD, parts tables or hosted admission; existing two-layer requests still reject version 2. Also fixed CLI upgrade-four-layer CURRENT argument handling.
+- 33 isolated assertions passed (22 actual committed model assertions/CLI dispatch parity across 15 repository modules and real catalog on THT-only and mixed coupons with both inner layers; 11 actual option parser/guard assertions). The first fixture attempt revealed non-quantized floating via coordinates, fixed to six decimals and reran successfully. ESM/JSON clone/UTF-8/assertion adaptations; not real KiCad or process-level CLI test. Added both actual four-layer fabrication regressions to existing CI and CLI subprocess regression. Local Git DNS failed; Node 22.16.0 available, Bun/KiCad CLI absent. Require final-head CI before merge. Next: independent actual four-layer manufacturing checks, then separate hosted capability and real browser four-layer interaction. No supplier claims, existing user design edits, order approval or payments.
+
 ### Local THT four-layer common editing draft (2026-12-26 JST)
 
 - PR #551 final head fc5bcddd passed build/Chromium 51904639159, independent manufacturing 51904639130 and hosted container 51904639262; squash merged 9d30f57a. The live Chromium-to-KiCad manufacturing step passed.
