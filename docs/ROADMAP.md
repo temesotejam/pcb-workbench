@@ -1,3 +1,9 @@
+### Local THT hosted parts capability regression repair (2026-12-26 JST)
+
+- PR #549 head b29a0e56: hosted container 51885228885 and independent manufacturing 51885228866 passed; build 51885228871 failed Python test `test_all_legacy_capabilities_match_get_and_head` (56 registered versus 55 expected, 327 tests run, 1 failure and 1 skip). Chromium was not reached.
+- Repair ec6433b4 adds the explicit new ZIP endpoint to the exhaustive expected capability map and exercises its separate mock runner, origin rejection, attachment name and source/bundle hashes in the existing HTTP dispatch test. All existing endpoint assertions preserved, no production verification or approval changes.
+- Static actual-source comparison after repair: 14/14 assertions passed, exact 56-entry registry/expected map parity, unique paths, separate dispatch and review-only flags. Not a local HTTP test; direct Git DNS failed again, Node 22.16.0 available, Bun/KiCad CLI unavailable. Require all three final-head workflows before merge; next actual authenticated Chromium success-path for both generic coupons, then broader geometry/layers. No user design edits, orders, or payments.
+ 
 ### Local THT hosted independently audited parts archive (2026-12-26 JST)
 
 - PR #548 final head 31d9d09b passed build/Chromium 51878771350, independent manufacturing 51878771361 and hosted container 51878771387; squash merged aac9f2f6.
