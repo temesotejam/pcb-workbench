@@ -2548,7 +2548,7 @@ for(const target of [doc,mixed]){
       const hosted=JSON.parse(execFileSync("python3",["-c",`
 import hashlib, io, json, pathlib, sys, threading, urllib.request, urllib.error, zipfile
 from http.server import HTTPServer
-from scripts.manufacturing_server import make_handler, LOCAL_THT_API, LOCAL_THT_FILENAME, COMMON_API
+from scripts.manufacturing_server import make_handler, LOCAL_THT_API, LOCAL_THT_FILENAME, COMMON_API, LOCAL_THT_PARTS_API, LOCAL_THT_PARTS_FILENAME, common_review_delivery, Rejected
 source = pathlib.Path(sys.argv[1]).read_bytes()
 with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Path("."))) as server:
     origin = "http://127.0.0.1:" + str(server.server_port)
@@ -2560,11 +2560,16 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
             info = json.load(response)
             assert info["service"] == "pcbwb-local-tht-fabrication-review-v1"
             assert info["orderReady"] is False and info["partsReview"] is False
+        with urllib.request.urlopen(origin + LOCAL_THT_PARTS_API, timeout=10) as response:
+            info = json.load(response)
+            assert info["service"] == "pcbwb-local-tht-parts-review-v1"
+            assert info["orderReady"] is False and info["partsReview"] is True and info["manifestFiles"] == 14
         def post(endpoint, body, sender):
             return urllib.request.urlopen(urllib.request.Request(origin + endpoint, body,
                 {"Origin": sender, "Content-Type": "application/json"}), timeout=190)
         for endpoint, body, sender, status in ((LOCAL_THT_API, source, "https://other.test", 403),
-                (LOCAL_THT_API, b"{}", origin, 422), (COMMON_API, source, origin, 422)):
+                (LOCAL_THT_API, b"{}", origin, 422), (COMMON_API, source, origin, 422),
+                (LOCAL_THT_PARTS_API, b"{}", origin, 422), (LOCAL_THT_PARTS_API, source, "https://other.test", 403)):
             try:
                 with post(endpoint, body, sender):
                     raise AssertionError("accepted invalid local THT HTTP request")
@@ -2579,11 +2584,51 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
             assert len(z.namelist()) == 12 and z.testzip() is None
             assert json.loads(z.read("design.json")) == json.loads(source)
             manifest = json.loads(z.read("review-manifest.json"))
+        with post(LOCAL_THT_PARTS_API, source, origin) as response:
+            parts_data = response.read()
+            assert LOCAL_THT_PARTS_FILENAME in response.headers["Content-Disposition"]
+            assert response.headers["X-PCBWB-Source-SHA256"] == hashlib.sha256(source).hexdigest()
+            assert response.headers["X-PCBWB-Bundle-SHA256"] == hashlib.sha256(parts_data).hexdigest()
+        with zipfile.ZipFile(io.BytesIO(parts_data)) as z:
+            assert len(z.namelist()) == 15 and z.testzip() is None
+            assert json.loads(z.read("design.json")) == json.loads(source)
+            parts_manifest = json.loads(z.read("review-manifest.json"))
+            assert parts_manifest["format"] == "pcbwb-local-tht-parts-review"
+            assert parts_manifest["orderReady"] is False
+            assert parts_manifest["assemblyReview"]["anchorParity"] is True
+            assert parts_manifest["assemblyReview"]["centroidVerified"] is False
+            payload = {name: z.read(name) for name in z.namelist()}
+        # Expanded archive must not pass the old Gerber-only delivery scope.
+        temp = pathlib.Path(sys.argv[1]).with_name("hosted-parts-test.zip")
+        temp.write_bytes(parts_data)
+        def reject_delivery(**opts):
+            try:
+                common_review_delivery(temp, source, **opts)
+            except Rejected:
+                return
+            raise AssertionError("accepted invalid delivery")
+        reject_delivery(local_tht=True)
+        assert common_review_delivery(temp, source, local_tht=True, local_tht_parts=True) == parts_data
+        # Even an internally rehashed report must not change model anchors or approval.
+        for key, value in (("modelXmm", 999), ("kiCadRotationDeg", 123), ("side", "Bottom")):
+            changed = json.loads(payload["REVIEW_ONLY-anchor-audit.json"])
+            changed["placements"][0][key] = value
+            contents = dict(payload)
+            raw = json.dumps(changed).encode()
+            contents["REVIEW_ONLY-anchor-audit.json"] = raw
+            altered = json.loads(payload["review-manifest.json"])
+            altered["files"]["REVIEW_ONLY-anchor-audit.json"] = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+            contents["review-manifest.json"] = json.dumps(altered).encode()
+            with zipfile.ZipFile(temp, "w") as z:
+                for name, content in contents.items():
+                    z.writestr(name, content)
+            reject_delivery(local_tht=True, local_tht_parts=True)
+        temp.unlink()
         print(json.dumps(manifest))
     finally:
         server.shutdown()
         worker.join()
-`,input],{encoding:"utf8",timeout:210000,maxBuffer:4*1024*1024}));
+`,input],{encoding:"utf8",timeout:400000,maxBuffer:4*1024*1024}));
       assert.equal(hosted.documentSha256,manifest.documentSha256);
       assert.equal(hosted.boardSha256,manifest.boardSha256);
       assert.deepEqual(hosted.localThtReview,manifest.localThtReview);
