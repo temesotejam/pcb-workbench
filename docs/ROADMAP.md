@@ -1,3 +1,9 @@
+### Exact half-micron Excellon parity repair (2026-12-26 JST)
+
+- PR #553 head f2139e3f: build/Chromium 51916818973 and hosted container 51916818990 passed; independent manufacturing 51916818969 failed the real four-layer coupon at job 160514552585. Model tie 102.5675 mm expected 102.568; KiCad emitted 102.567. No independent four-layer success claimed yet.
+- Repair d61cbbcf: classified drill comparison admits either equally near grid coordinate only at an exact decimal half-micron tie. Retains exact diameter, hole class and multiplicity; rejects overlapping candidate centers, wrong non-tie coordinates and extra/missing holes. No model mutation, no general tolerance or approval changes. Added two/four-layer parser regressions (7244561e) for positive and negative ties, adjacent non-tie errors, ambiguity and duplicate hits.
+- Local isolated Python: 17 assertions passed for the coordinate index and normalization logic with synthetic Counter inputs (not the complete parser or actual KiCad). Direct Git DNS failed; Node 22.16.0 present, Bun/KiCad CLI unavailable. Require all final-head workflows before merge. Next: verify both real four-layer coupon archives, then add separate authenticated hosted/browser scope. No user-design edits, dependencies, supplier claims, orders or payments.
+
 ### Offline local THT four-layer fabrication review (2026-12-26 JST)
 
 - PR #552 final head 00494f0c passed build/Chromium 51910441421, hosted container 51910441309 and manufacturing 51910441334; squash merged eb765501. Previous CI does not independently verify the local four-layer output.
