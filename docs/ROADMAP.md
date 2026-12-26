@@ -1,3 +1,9 @@
+### Hosted four-layer local THT parts and anchor review (2026-12-26 JST)
+
+- PR #556 final head d09ea7eb passed build/Chromium 51949506716, independent manufacturing 51949506702 (real KiCad 10 manufacture job 160618028992) and hosted container 51949506647; squash merged f01e913e. Both generic offline four-layer parts coupon regressions are in the successful suite.
+- Candidate: separate same-origin /api/local-tht-four-layer-parts-review endpoint with explicit v2/schema-4 input, 16 manifest files plus manifest, exact four-copper-layer inventory and existing independent DRC, net, drill and plot audit. Invoke existing --local-tht-four-layer --gerbers --drc --parts-review CLI, replay strict local anchor table audit in four-layer mode. Existing two-layer parts and four-layer Gerber-only scopes remain distinct. No supplier, centroid, assembly or order qualification.
+- Added exhaustive capability/dispatch coverage and actual KiCad HTTP archive and rehashed anchor tamper regressions for both generic coupons. Local actual-source static checks: 11/11 capability/flags/dispatch assertions, 12/12 wiring and test assertions (58 registry and expected endpoints matched). Local git DNS still fails; Node 22.16.0 available, Bun/KiCad CLI absent. Full new HTTP/KiCad tests pending CI; require all final-head workflows before merge. Next: integrate separate browser ZIP validator and button with actual authenticated Chromium tests, then broaden local footprints/zones. JLCPCB official BOM/CPL requires actual part identity and centroid/orientation; reference-only tables remain intentionally distinct. No new dependencies, user design edits, stock claims, orders or payments.
+
 ### Offline local THT four-layer parts/anchor review (2026-12-26 JST)
 
 - PR #555 final head d69d23ee passed build/Chromium 51943167791, independent manufacturing 51943167817 and hosted container 51943167808; squash merged f74886ce.
