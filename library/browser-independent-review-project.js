@@ -266,6 +266,9 @@ export function hostedCommonLocalReviewSummary(bytes,source){
 export function hostedLocalThtReviewSummary(bytes,source){
   return hostedFabricationSummary(bytes,source,false,true,false,true);
 }
+export function hostedLocalThtPartsReviewSummary(bytes,source,expectedTables){
+  return hostedFabricationSummary(bytes,source,true,true,false,true,expectedTables);
+}
 // Shared review-only model-datum verification. Mixed sides are explicitly opted in.
 function validateModelDatumReviewParts(m,files,sourceDoc,decoder,parse,record,reject,{localEvidence=false,allowMixedSides=false}={}){
   const bom="REVIEW_ONLY-parts.csv",pos="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
@@ -318,7 +321,39 @@ function validateModelDatumReviewParts(m,files,sourceDoc,decoder,parse,record,re
   return count;
 }
 
-async function hostedFabricationSummary(bytes,source,partsReview,commonReview,localEvidence=false,localTht=false){
+// The expected CSV strings are generated from the current browser snapshot
+// and catalog, using the same canonical CSV writer as the CLI.
+function validateLocalThtModelDatumParts(m,files,sourceDoc,decoder,parse,record,reject,expectedTables){
+  const bom="REVIEW_ONLY-parts.csv",pos="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
+  const a=m.assemblyReview,p=parse(audit),rev=record["design.json"].sha256,cs=sourceDoc.project.components;
+  const count=cs.length;
+  if(!Number.isInteger(count)||count<1||count>100||
+     !expectedTables||typeof expectedTables.partsCsv!=="string"||typeof expectedTables.placementCsv!=="string"||
+     decoder.decode(files[bom])!==expectedTables.partsCsv||decoder.decode(files[pos])!==expectedTables.placementCsv||
+     a?.scope!=="local-tht-model-datum-only-not-jlcpcb-cpl"||a.revisionSha256!==rev||a.count!==count||
+     ["sourceAuthenticityVerified","partIdentityVerified"].some(k=>a[k]!==false)||
+     !Array.isArray(a.files)||a.files.length!==3||new Set(a.files).size!==3||[bom,pos,audit].some(n=>!a.files.includes(n))||
+     p?.format!=="pcbwb-detached-review-anchor-audit"||p.version!==1||p.revisionSha256!==rev||
+     p.reviewPartsCount!==count||p.reviewPartsPlacementParity!==true||
+     p.boardSha256!==record["reference.kicad_pcb"].sha256||p.reviewPartsSha256!==record[bom].sha256||
+     p.placementSha256!==record[pos].sha256||typeof p.kiCadPositionsSha256!=="string"||! /^[0-9a-f]{64}$/.test(p.kiCadPositionsSha256)||
+     [a,p].some(v=>v.anchorParity!==true||v.modelAngleParity!==true||["centroidVerified","rotationVerified","assemblyVerified","orderReady"].some(k=>v[k]!==false))||
+     !Array.isArray(p.placements)||p.placements.length!==count)reject();
+  const byRef=new Map(p.placements.map(v=>[v?.ref,v]));
+  if(byRef.size!==count||new Set(cs.map(c=>c.ref)).size!==count)reject();
+  const near=(v,w)=>Number.isFinite(v)&&Math.abs(v-w)<=0.000002;
+  for(const c of cs){
+    const v=byRef.get(c.ref),pcb=c.pcb;
+    if(!v||!pcb||!Number.isFinite(pcb.x)||!Number.isFinite(pcb.y)||
+       ![0,90,180,270].includes(pcb.rotation)||(pcb.side??"top")!=="top"||v.side!=="Top"||
+       v.modelXmm!==pcb.x||v.modelYmm!==pcb.y||v.modelRotationDeg!==pcb.rotation||
+       !near(v.kiCadXmm,100+pcb.x)||!near(v.kiCadYmm,pcb.y-100)||
+       !Number.isFinite(v.kiCadRotationDeg)||Math.abs(((v.kiCadRotationDeg-pcb.rotation+180)%360+360)%360-180)>0.000002)reject();
+  }
+  return count;
+}
+
+async function hostedFabricationSummary(bytes,source,partsReview,commonReview,localEvidence=false,localTht=false,expectedTables=null){
   const max=32*1024*1024, individual=4*1024*1024;
   const reject=()=>{throw Error("混在参考ZIPの内容照合に失敗しました")};
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
@@ -352,7 +387,7 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
   const sourceDoc=JSON.parse(decoder.decode(source));
   if(stable(parse("design.json"))!==stable(sourceDoc))reject();
   const m=parse("review-manifest.json"),record=m?.files;
-  if(m?.format!==(localTht?"pcbwb-local-tht-fabrication-review":commonReview?"pcbwb-common-fabrication-review":"pcbwb-mixed-fabrication-review")||m.version!==1||m.status!=="review-only"||
+  if(m?.format!==(localTht?(partsReview?"pcbwb-local-tht-parts-review":"pcbwb-local-tht-fabrication-review"):commonReview?"pcbwb-common-fabrication-review":"pcbwb-mixed-fabrication-review")||m.version!==1||m.status!=="review-only"||
      (commonReview&&m.independentDrcExecuted!==true)||
      m.orderReady!==false||m.manufacturingQualified!==false||
      !record||typeof record!=="object"||Array.isArray(record)||
@@ -423,7 +458,8 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
     summary.localPartIds=[...m.localThtReview.partIds];
   }
   if(partsReview){
-    summary.partsCount=validateModelDatumReviewParts(m,files,sourceDoc,decoder,parse,record,reject,{localEvidence});
+    summary.partsCount=localTht?validateLocalThtModelDatumParts(m,files,sourceDoc,decoder,parse,record,reject,expectedTables):
+      validateModelDatumReviewParts(m,files,sourceDoc,decoder,parse,record,reject,{localEvidence});
     if(localEvidence)summary.localPartIds=[...m.localEvidenceReview.partIds];
   }
   return summary;
