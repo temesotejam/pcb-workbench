@@ -79,7 +79,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <label>充填結果の表示層<select id="local-tht-fill-layer" disabled></select></label>
   <p id="local-tht-fill-status" role="status">未充填：製造レビュー後に実際の銅箔形状を表示します。</p>
   <h3>矩形銅箔ゾーン（設計輪郭）</h3>
-  <p>輪郭のみ表示。導通・クリアランス未検証。未充填のKiCad基板と通常の製造ZIPは出力できません。配線済み設計は専用の銅箔充填レビューを利用できます。</p>
+  <p>設計輪郭とレビュー済みの実充填形状は別表示です。未充填のKiCad基板と通常の製造ZIPは出力できません。配線済み設計は専用の銅箔充填レビューを利用できます。</p>
   <label>ゾーン<select id="local-tht-zone-select"></select></label>
   <label>ネット<select id="local-tht-zone-net"></select></label>
   <label>層<select id="local-tht-zone-layer"></select></label>
