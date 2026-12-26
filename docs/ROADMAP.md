@@ -1,3 +1,9 @@
+### Browser local THT filled-zone plots (2026-12-27 JST)
+
+- PR #562 final head 38c403c9 passed Build/Chromium 51991530171, manufacturing 51991530145 and hosted container 51991530216; squash merged b3a8acc8.
+- Candidate: dedicated browser review button for fully routed local identity documents with nonempty zones. Select explicit 2/4-layer HTTP scope; validate capability, bounded ZIP response, request/archive hashes, exact source document, local identity and layer scope, zone/net/region parity, DRC and file inventory using existing browser zone verifier. Unfilled board and ordinary/parts ZIP remain blocked. Reuse cancel and stale snapshot gates. Outline remains a draft; actual filled geometry preview is not yet implemented. No production approval.
+- Actual extracted validator: 24/24 V8 assertions on synthetic archive, UTF-8 and digest adapters (not actual ZIP/hash/KiCad); changed editor/validator syntax parsed. Added actual KiCad archive positives/negative scope and tamper tests and authenticated Chromium downloads for two generic coupons in 2/4-layer configurations; new integrated tests not yet executed here. Local Git DNS failed, Node 22.16.0 available, Bun and KiCad CLI absent. Require all final-head CI before merge. Next: repair any CI failures, then render actual filled polygon geometry with strict snapshot binding and expand footprint coverage. No dependencies, user designs, stock claims, orders or payments.
+
 ### Hosted local THT filled-zone plot review (2026-12-27 JST)
 
 - PR #561 final head a76a06c6 passed Build/Chromium 51984512809, independent manufacturing 51984512770 and hosted container 51984512709; squash merged ce9a4539. Real manufacture job 160728392816 logged successful local identity filled-zone plot review for THT-only and mixed coupons in both 2/4 layers (38 tests passed, zero failed).
