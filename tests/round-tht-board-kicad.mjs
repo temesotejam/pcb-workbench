@@ -1165,7 +1165,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
 }
 
  
-import {commonZoneInput,commonFourLayerZoneInput,commonZoneSilkInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
+import {localThtZoneInput,commonZoneInput,commonFourLayerZoneInput,commonZoneSilkInput,reviewCommonZones} from "../scripts/common-zone-review.mjs";
 // Synthetic-only local identity; no assertion about any actual supplier part.
 import {importReviewedPart} from "../library/reviewed-part-import.js";
 import {partReviewRequest,searchResults} from "../site/live-part-search.js";
@@ -2541,6 +2541,44 @@ for(const target of [doc,mixed]){
       assert.ok(fourManifest.gerber.layers["In1.Cu"].tracks>0&&fourManifest.gerber.layers["In2.Cu"].tracks>0);
       assert.equal(Object.keys(fourManifest.files).filter(p=>p.startsWith("plots/")).length,9);
       assert.equal(readFileSync(fourInput,"utf8"),fourSnapshot);
+      // Real KiCad filled-zone plot review on both generic local identity boards,
+      // in both layer counts. Existing bare export must continue to refuse.
+      for(const [source,isFour] of [[state.document,false],[four.document,true]]){
+        const zoned=editLocalThtCommonReviewDocument(catalog,source,{type:"add-zone",
+          net:source.project.routes[0].net,layer:isFour?"inner1":"top",clearance:.2,
+          bounds:{xMin:-13,xMax:13,yMin:-10.5,yMax:10.5}}).document;
+        const zoneBefore=JSON.stringify(zoned);
+        const zPath=join(dir,isFour?"local-zone-four.json":"local-zone-two.json");
+        const zZip=join(dir,isFour?"local-zone-four.zip":"local-zone-two.zip");
+        const zOpts={localTht:true,fourLayer:isFour,includeGerbers:true};
+        writeFileSync(zPath,zoneBefore);
+        const candidate=localThtZoneInput(catalog,zoned,zOpts);
+        assert.deepEqual(candidate.document,zoned);
+        assert.equal(candidate.board,isFour?fourPrepared.report.board:prepared.report.board);
+        assert.throws(()=>localThtZoneInput(catalog,zoned,{fourLayer:!isFour}));
+        assert.throws(()=>localThtZoneInput(catalog,source,zOpts));
+        assert.throws(()=>localThtZoneInput(catalog,{...zoned,project:{...zoned.project,routes:[]}},zOpts),/unrouted/);
+        for(const bad of [{includeGerbers:false},{localEvidence:true},{partsReview:true},{includeSilk:true},{mixedSides:true}]){
+          assert.throws(()=>reviewCommonZones(zPath,zZip,{...zOpts,...bad}),/Gerber-only/);
+          assert.equal(existsSync(zZip),false);
+        }
+        assert.throws(()=>reviewCommonDrills(zPath,isFour?fourOpts:options),/fill verification/);
+        const filled=reviewCommonZones(zPath,zZip,zOpts);
+        assert.equal(filled.format,isFour?"pcbwb-local-tht-four-layer-zone-plot-review":"pcbwb-local-tht-zone-plot-review");
+        assert.equal(filled.localTht,true);
+        assert.equal(filled.copperLayers,isFour?4:2);
+        assert.equal(filled.drc.errors,0);
+        assert.equal(filled.drc.unconnected,0);
+        assert.equal(filled.gerberVerified,true);
+        assert.equal(filled.sourceModelParityVerified,false);
+        assert.equal(filled.orderReady,false);
+        assert.equal(filled.zoneParity.length,1);
+        assert.ok(filled.zoneParity[0].polygonAreaMm2>0);
+        assert.ok(filled.plotEvidence.gerber.layers[isFour?"In1.Cu":"F.Cu"].regions>0);
+        assert.equal(readFileSync(zPath,"utf8"),zoneBefore);
+        assert.throws(()=>reviewCommonZones(zPath,zZip,zOpts),/existing/);
+        console.log("Local identity zone fill and plot:",target===mixed?"mixed":"THT",isFour?"4 layer":"2 layer");
+      }
       const manifest=reviewCommonDrills(input,options);
       assert.equal(manifest.format,"pcbwb-local-tht-fabrication-review");
       assert.equal(manifest.orderReady,false);
