@@ -75,6 +75,19 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <button type="button" id="local-tht-cancel">選択・仮配線を解除</button>
   <p id="local-tht-selection" aria-live="polite"></p>
   <svg id="local-tht-preview" role="group" aria-label="PCB端子と配線" style="display:block;width:100%;max-width:720px;height:320px;background:#152d25;touch-action:manipulation"></svg>
+  <h3>矩形銅箔ゾーン（未充填の輪郭）</h3>
+  <p>輪郭のみ表示。導通・クリアランス未検証。ゾーンがある間はKiCad基板と製造ZIPの出力を停止します。</p>
+  <label>ゾーン<select id="local-tht-zone-select"></select></label>
+  <label>ネット<select id="local-tht-zone-net"></select></label>
+  <label>層<select id="local-tht-zone-layer"></select></label>
+  <label>X最小 mm<input id="local-tht-zone-xMin" type="number" step="any" value="-5"></label>
+  <label>X最大 mm<input id="local-tht-zone-xMax" type="number" step="any" value="5"></label>
+  <label>Y最小 mm<input id="local-tht-zone-yMin" type="number" step="any" value="-5"></label>
+  <label>Y最大 mm<input id="local-tht-zone-yMax" type="number" step="any" value="5"></label>
+  <label>クリアランス mm<input id="local-tht-zone-clearance" type="number" step="any" value="0.2"></label>
+  <button type="button" id="local-tht-zone-add">輪郭を追加</button>
+  <button type="button" id="local-tht-zone-update">選択した輪郭を更新</button>
+  <button type="button" id="local-tht-zone-remove">選択した輪郭を削除</button>
   <h3>部品・ネット・配線</h3><pre id="local-tht-inspect" style="white-space:pre-wrap"></pre>
   </fieldset>`;
   parent.append(panel);
@@ -109,6 +122,12 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     const preview=state.report.preview;
     svg.setAttribute("viewBox",[-w/2,-h/2,w,h].join(" "));
     node("rect",{x:-w/2,y:-h/2,width:w,height:h,fill:"#23573f"});
+    for(const z of state.document.project.zones??[]){
+      const b=z.bounds;
+      const outline=node("rect",{x:b.xMin,y:-b.yMax,width:b.xMax-b.xMin,height:b.yMax-b.yMin,
+        fill:"none",stroke:layerColor(z.layer),"stroke-width":.15,"stroke-dasharray":".6 .4","pointer-events":"none","data-local-zone":z.id});
+      const label=node("title",{},outline);label.textContent=z.id+" "+z.net+" "+layerName(z.layer)+" (未充填)";
+    }
     const line=(a,b,attrs)=>node("line",{x1:a.x,y1:-a.y,x2:b.x,y2:-b.y,...attrs});
     for(const s of preview.ratlines)line(s.from,s.to,{stroke:"#ddd7a4","stroke-width":.12,"stroke-dasharray":".5 .4","pointer-events":"none","data-local-ratline":""});
     for(const s of preview.segments)line(s.from,s.to,{stroke:layerColor(s.layer),"stroke-width":s.width,"stroke-linecap":"round","pointer-events":"none","data-local-segment":""});
@@ -223,6 +242,20 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   $("part-remove").onclick=()=>attempt(()=>{
     if(confirmReplace())runEdit({type:"remove-local-tht",id:picker.value});
   });
+  const zoneFields=["xMin","xMax","yMin","yMax"];
+  const loadZoneFields=()=>{
+    const z=state?.document.project.zones?.find(z=>z.id===$("zone-select").value);
+    if(!z)return;
+    $("zone-net").value=z.net;$("zone-layer").value=z.layer;$("zone-clearance").value=z.clearance;
+    for(const k of zoneFields)$("zone-"+k).value=z.bounds[k];
+  };
+  $("zone-select").onchange=loadZoneFields;
+  const zoneEdit=type=>({type,...(type==="update-zone"?{id:$("zone-select").value}:{}),
+    net:$("zone-net").value,layer:$("zone-layer").value,clearance:$("zone-clearance").valueAsNumber,
+    bounds:Object.fromEntries(zoneFields.map(k=>[k,$("zone-"+k).valueAsNumber]))});
+  $("zone-add").onclick=()=>attempt(()=>runEdit(zoneEdit("add-zone")));
+  $("zone-update").onclick=()=>attempt(()=>runEdit(zoneEdit("update-zone")));
+  $("zone-remove").onclick=()=>attempt(()=>runEdit({type:"remove-zone",id:$("zone-select").value}));
   const render=()=>{
     $("controls").disabled=!state;
     $("board").disabled=!state?.report.board;
@@ -254,12 +287,21 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       if(items.includes(previous))select.value=previous;
       $(button).disabled=!items.length;
     }
+    for(const [id,items] of [["zone-select",(project.zones??[]).map(z=>z.id)],["zone-net",project.nets.map(n=>n.name)],["zone-layer",layers]]){
+      const select=$(id),previous=select.value;
+      select.replaceChildren(...items.map(v=>new Option(id==="zone-layer"?layerName(v):v,v)));
+      if(items.includes(previous))select.value=previous;
+    }
+    $("zone-add").disabled=!project.nets.length||(project.zones?.length??0)>=16;
+    $("zone-update").disabled=$("zone-remove").disabled=!project.zones?.length;
+    loadZoneFields();
     $("inspect").textContent=JSON.stringify({name:project.name,board:project.board,
       localParts:localParts.map(p=>({id:p.id,manufacturerPart:p.reference.manufacturerPart,pins:p.reference.pads.map(x=>x.pin)})),
       components:project.components,nets:project.nets,routes:project.routes,
+      ...(project.zones?{zones:project.zones}:{}),
       platedHoles:state.report.expectedDrills?.length??0,orderReady:false},null,2);
   };
-  const replace=next=>{state=next;epoch++;clearDraft();render();$("fabrication-status").textContent=four()?"4層設計は独立検証未実行・発注不可":"現在の設計は独立検証未実行・発注不可";status("変更反映済み（独立DRC未実行・発注不可）")};
+  const replace=next=>{state=next;epoch++;clearDraft();render();$("fabrication-status").textContent=state.document.project.zones?.length?"銅箔ゾーン未充填・基板と製造ZIPの出力不可":four()?"4層設計は独立検証未実行・発注不可":"現在の設計は独立検証未実行・発注不可";status("変更反映済み（独立DRC未実行・発注不可）")};
   const attempt=fn=>{try{fn()}catch(e){status("拒否（以前の設計を保持）: "+e.message)}};
   $("new").onclick=()=>attempt(()=>{
     const next=runLocalCommand(catalog(),null,{type:"new",name:$("name").value,width:$("width").valueAsNumber,height:$("height").valueAsNumber});
