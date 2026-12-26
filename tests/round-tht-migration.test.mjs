@@ -1640,6 +1640,17 @@ test("local four-layer draft upgrades old via copper and permits inner routing w
     edit(localGraphicEdit("route",pin("J1","2"),end,oldPoints,.25,"top"));
     const previous=state, snapshot=JSON.stringify(previous.document);
     state=runLocalCommand(base,state.document,{type:"upgrade-four-layer"});
+    const dir=localTmp(localJoin(localTmpdir(),"pcbwb-local-upgrade-"));
+    try{
+      const cat=localJoin(dir,"catalog.json"),command=localJoin(dir,"upgrade.json"),current=localJoin(dir,"current.json");
+      localWrite(cat,JSON.stringify(base));localWrite(command,JSON.stringify({type:"upgrade-four-layer"}));localWrite(current,snapshot);
+      const cli=localUrlPath(new URL("../scripts/local-tht-command.mjs",import.meta.url));
+      const exec=(...args)=>localSpawn(process.execPath,[cli,cat,command,...args],{encoding:"utf8",timeout:15000});
+      const upgraded=exec(current);assert.equal(upgraded.status,0,upgraded.stderr);
+      assert.deepEqual(JSON.parse(upgraded.stdout),state.document);
+      assert.notEqual(exec().status,0);
+      assert.equal(readFileSync(current,"utf8"),snapshot);
+    }finally{localRm(dir,{recursive:true,force:true})}
     assert.equal(state.document.version,2);
     assert.equal(state.document.project.schemaVersion,4);
     assert.equal(state.document.project.board.copperLayerCount,4);

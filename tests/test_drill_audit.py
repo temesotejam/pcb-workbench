@@ -178,6 +178,41 @@ class ClassifiedDrillAuditTest(unittest.TestCase):
             path.write_text(plot)
             return audit_classified_drills([path], components, vias, hole_class=hole_class)
 
+    def test_half_micron_coordinate_ties(self):
+        # Real KiCad CI printed 102.567 for the exact 102.5675 mm model coordinate.
+        # Both equally near grid points are valid, with no tolerance away from ties.
+        for layers in (2, 4):
+            header = HEADER.replace("MixedPlating,1,2", f"MixedPlating,1,{layers}")
+            via = dict(self.via, x=2.5675, y=-0.0005, drill=.4)
+            with tempfile.TemporaryDirectory() as d:
+                path = pathlib.Path(d) / "board.drl"
+                def audit(points, rows=None, tool="ViaDrill", diameter="0.400"):
+                    path.write_text(header + VIA.replace("ViaDrill", tool) +
+                                    f"T1C{diameter}\n%\nG90\nG05\nT1\n" +
+                                    points + "M30\n")
+                    return audit_classified_drills([path], [], [via] if rows is None else rows,
+                                                    hole_class="via-only", copper_layers=layers)
+                for x in ("102.567", "102.568"):
+                    for y in ("-100.000", "-100.001"):
+                        with self.subTest(layers=layers, x=x, y=y):
+                            self.assertEqual(audit(f"X{x}Y{y}\n")["platedViaHoles"], 1)
+                good = "X102.567Y-100.000\n"
+                for bad in ("X102.566Y-100.000\n", "X102.569Y-100.000\n",
+                            "X102.567Y-100.002\n", "", good * 2,
+                            good + "X102.568Y-100.001\n"):
+                    with self.subTest(layers=layers, bad=bad), self.assertRaisesRegex(ValueError, "parity mismatch"):
+                        audit(bad)
+                with self.assertRaisesRegex(ValueError, "parity mismatch"):
+                    audit(good, diameter="0.401")
+                with self.assertRaisesRegex(ValueError, "parity mismatch"):
+                    audit(good, tool="ComponentDrill")
+                with self.assertRaisesRegex(ValueError, "parity mismatch"):
+                    audit(good, [dict(via, x=2.567501)])
+                with self.assertRaisesRegex(ValueError, "parity mismatch"):
+                    audit("X102.568Y-100.000\n", [dict(via, x=2.567499)])
+                with self.assertRaisesRegex(ValueError, "ambiguous quantization"):
+                    audit(good, [via, dict(via, x=2.567, y=0)])
+
     def test_explicit_four_layer_classified_drill(self):
         with tempfile.TemporaryDirectory() as d:
             path = pathlib.Path(d) / "board.drl"

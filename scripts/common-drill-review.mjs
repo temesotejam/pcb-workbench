@@ -7,7 +7,7 @@ import {fileURLToPath,pathToFileURL} from "node:url";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {readJson} from "./workspace-json.mjs";
-import {openPersistentMixedReviewDocument,prepareCommonSingleMountReviewBoard,prepareLocalThtFabricationReview,exportLocalThtAssemblyReview} from "../site/round-tht-migration.js";
+import {openPersistentMixedReviewDocument,prepareCommonSingleMountReviewBoard,prepareLocalThtFabricationReview,prepareLocalThtFourLayerFabricationReview,exportLocalThtAssemblyReview} from "../site/round-tht-migration.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
 import {commonAssemblyReviewTables,commonSingleMountFourLayerAssemblyReviewTables} from "../site/assembly-review.js";
@@ -63,9 +63,9 @@ export function checkCommonGerberAudit(result,preview,{fourLayer=false,mixedSide
   }
 }
 export function parseCommonReviewOptions(extra){
-  if(!Array.isArray(extra)||new Set(extra).size!==extra.length||extra.some(v=>!["--gerbers","--drc","--parts-review","--local-evidence","--local-tht"].includes(v)))
+  if(!Array.isArray(extra)||new Set(extra).size!==extra.length||extra.some(v=>!["--gerbers","--drc","--parts-review","--local-evidence","--local-tht","--local-tht-four-layer"].includes(v)))
     throw Error("Invalid common review options");
-  return {includeGerbers:extra.includes("--gerbers"),includeDrc:extra.includes("--drc"),...(extra.includes("--parts-review")?{partsReview:true}:{}),...(extra.includes("--local-evidence")?{localEvidence:true}:{}),...(extra.includes("--local-tht")?{localTht:true}:{})};
+  return {includeGerbers:extra.includes("--gerbers"),includeDrc:extra.includes("--drc"),...(extra.includes("--parts-review")?{partsReview:true}:{}),...(extra.includes("--local-evidence")?{localEvidence:true}:{}),...(extra.includes("--local-tht")?{localTht:true}:{}),...(extra.includes("--local-tht-four-layer")?{localThtFourLayer:true}:{})};
 }
 // Retain the existing strict gate; expose the KiCad finding types on rejection.
 // Do not return a successful report or omit physical violations.
@@ -109,8 +109,10 @@ export function checkCommonAssemblyAudit(anchor,expected){
      ["centroidVerified","rotationVerified","assemblyVerified","orderReady"].some(k=>anchor[k]!==false))
     throw Error("Common review anchor audit mismatch");
 }
-export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=false,outputPath,partsReview=false,localEvidence=false,singleMountFourLayer=false,localTht=false}={}){
-  if(typeof includeGerbers!=="boolean"||typeof includeDrc!=="boolean"||typeof partsReview!=="boolean"||typeof localEvidence!=="boolean"||typeof singleMountFourLayer!=="boolean"||typeof localTht!=="boolean")throw Error("Invalid common review option");
+export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=false,outputPath,partsReview=false,localEvidence=false,singleMountFourLayer=false,localTht=false,localThtFourLayer=false}={}){
+  if(typeof includeGerbers!=="boolean"||typeof includeDrc!=="boolean"||typeof partsReview!=="boolean"||typeof localEvidence!=="boolean"||typeof singleMountFourLayer!=="boolean"||typeof localTht!=="boolean"||typeof localThtFourLayer!=="boolean")throw Error("Invalid common review option");
+  if(localThtFourLayer&&(!includeGerbers||!includeDrc||localTht||localEvidence||singleMountFourLayer||partsReview))
+    throw Error("Four-layer local THT offline review requires Gerbers and DRC; no other mode or parts review");
   if(localTht&&(!includeGerbers||!includeDrc||localEvidence||singleMountFourLayer))
     throw Error("Local THT fabrication review requires Gerbers and DRC; no other identity mode");
   if(singleMountFourLayer&&(!includeGerbers||!includeDrc||localEvidence))throw Error("Single-mount four-layer review requires Gerbers and DRC, registered parts only");
@@ -124,10 +126,10 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
   const catalogBytes=readFileSync(join(root,"library/catalog.json"));
   const catalog=JSON.parse(catalogBytes.toString("utf8"));
   const source=readJson(inputPath);
-  const {document,report,partIds}=localTht?prepareLocalThtFabricationReview(catalog,source):singleMountFourLayer?prepareCommonSingleMountReviewBoard(catalog,source):openPersistentMixedReviewDocument(catalog,source,{includeSingleMountBoard:true,
+  const {document,report,partIds}=localThtFourLayer?prepareLocalThtFourLayerFabricationReview(catalog,source):localTht?prepareLocalThtFabricationReview(catalog,source):singleMountFourLayer?prepareCommonSingleMountReviewBoard(catalog,source):openPersistentMixedReviewDocument(catalog,source,{includeSingleMountBoard:true,
     ...(localEvidence?{localImporter:importReviewedPart}:{})});
   const board=singleMountFourLayer?report.singleMountReviewBoard:report.board;
-  const layerOptions={fourLayer:singleMountFourLayer,mixedSides:singleMountFourLayer};
+  const layerOptions={fourLayer:singleMountFourLayer||localThtFourLayer,mixedSides:singleMountFourLayer};
   const usedIds=new Set(document.project.components.map(c=>c.lcsc));
   const localPartIds=document.evidence.filter(e=>e.registeredDraft!==true&&usedIds.has(e.candidate.lcsc)).map(e=>e.candidate.lcsc).sort();
   if(localEvidence&&!localPartIds.length)throw Error("Local evidence review requires a used design-local part");
@@ -149,24 +151,24 @@ export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=fa
     }
     run("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute",
       "--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"]);
-    const drill=JSON.parse(run("python3",[join(root,"scripts/verify_round_tht_drills.py"),plot],{input:JSON.stringify(singleMountFourLayer?{...expected,copperLayers:4}:expected)}));
+    const drill=JSON.parse(run("python3",[join(root,"scripts/verify_round_tht_drills.py"),plot],{input:JSON.stringify(layerOptions.fourLayer?{...expected,copperLayers:4}:expected)}));
     checkCommonDrillAudit(drill,expected);
     let gerber;
     if(includeGerbers){
-      run("kicad-cli",["pcb","export","gerbers","--layers",singleMountFourLayer?"F.Cu,In1.Cu,In2.Cu,B.Cu,Edge.Cuts,F.Paste,B.Paste,F.Mask,B.Mask":"F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask",
+      run("kicad-cli",["pcb","export","gerbers","--layers",singleMountFourLayer?"F.Cu,In1.Cu,In2.Cu,B.Cu,Edge.Cuts,F.Paste,B.Paste,F.Mask,B.Mask":localThtFourLayer?"F.Cu,In1.Cu,In2.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask":"F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask",
         "-o",plot+"/","reference.kicad_pcb"]);
-      gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot,...((singleMountFourLayer||localTht)?[join(dir,"reference.kicad_pcb")]:[])],{cwd:root,
+      gerber=JSON.parse(run("python3",["-m","scripts.mixed_copper_audit",plot,...((singleMountFourLayer||localTht||localThtFourLayer)?[join(dir,"reference.kicad_pcb")]:[])],{cwd:root,
         input:JSON.stringify({board:{width:document.project.board.width,height:document.project.board.height},preview:report.preview,
-          verifyPaste:true,verifyMask:true,commonMountReview:true,...(singleMountFourLayer?{fourLayer:true,verifyBackPaste:true}:{})})}));
+          verifyPaste:true,verifyMask:true,commonMountReview:true,...(layerOptions.fourLayer?{fourLayer:true}:{}),...(singleMountFourLayer?{verifyBackPaste:true}:{})})}));
       checkCommonGerberAudit(gerber,report.preview,layerOptions);
       // Both explicit zone-free modes pass the exact serialized board to the
       // region auditor. Missing counts are not equivalent to zero.
-      if((singleMountFourLayer||localTht)&&Object.values(gerber.layers).some(layer=>layer.regions!==0))
+      if((singleMountFourLayer||localTht||localThtFourLayer)&&Object.values(gerber.layers).some(layer=>layer.regions!==0))
         throw Error("Unexpected or missing copper region count in zone-free review");
     }
     if(sha(readFileSync(join(dir,"reference.kicad_pcb")))!==sha(board))throw Error("Reviewed board bytes changed");
     let netAudit;
-    if(singleMountFourLayer||localTht){
+    if(singleMountFourLayer||localTht||localThtFourLayer){
       // Independently compare actual serialized pad/track/via net identities and geometry.
       const preview={...report.preview,vias:report.preview.vias??[]};
       netAudit=JSON.parse(run("python3",["-c",`import json,sys
@@ -181,8 +183,8 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
          netAudit.tracks!==preview.segments.length||netAudit.vias!==preview.vias.length)
         throw Error("Serialized net audit mismatch");
     }
-    const result={format:localTht?"pcbwb-local-tht-fabrication-audit":singleMountFourLayer?"pcbwb-common-single-mount-four-layer-drill-review":"pcbwb-common-drill-review",version:1,documentSha256:sha(JSON.stringify(document)),
-      boardSha256:sha(board),...(localTht?{localThtReview:{partIds,sourceAuthenticityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false}}:{}),...(localEvidence?{localEvidenceReview:{partIds:localPartIds,sourceAuthenticityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false}}:{}),drill:{...drill,sha256:sha(readFileSync(join(plot,drill.file)))},
+    const result={format:localThtFourLayer?"pcbwb-local-tht-four-layer-fabrication-audit":localTht?"pcbwb-local-tht-fabrication-audit":singleMountFourLayer?"pcbwb-common-single-mount-four-layer-drill-review":"pcbwb-common-drill-review",version:1,documentSha256:sha(JSON.stringify(document)),
+      boardSha256:sha(board),...((localTht||localThtFourLayer)?{localThtReview:{partIds,sourceAuthenticityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false}}:{}),...(localEvidence?{localEvidenceReview:{partIds:localPartIds,sourceAuthenticityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false}}:{}),drill:{...drill,sha256:sha(readFileSync(join(plot,drill.file)))},
       ...(includeGerbers?{gerber}:{}),...(includeDrc?{drc}:{}),...(netAudit?{netAudit}:{}),independentDrcExecuted:includeDrc,manufacturingQualified:false,orderReady:false};
     if(output===undefined)return result;
     const plotHashes=commonReviewPlotInventory(result.drill,gerber,readdirSync(plot),layerOptions);
@@ -227,10 +229,10 @@ print(json.dumps(audit_local_files(*(Path(p) for p in sys.argv[1:5]),sys.argv[5]
       if(hash!==expectedHashes[p])throw Error("Audited common review file changed: "+p);
       return [p,{bytes:stat.size,sha256:hash}];
     }));
-    const manifest={...result,format:localTht?(partsReview?"pcbwb-local-tht-parts-review":"pcbwb-local-tht-fabrication-review"):singleMountFourLayer?(partsReview?"pcbwb-common-single-mount-four-layer-parts-review":"pcbwb-common-single-mount-four-layer-fabrication-review"):"pcbwb-common-fabrication-review",status:"review-only",
+    const manifest={...result,format:localThtFourLayer?"pcbwb-local-tht-four-layer-fabrication-review":localTht?(partsReview?"pcbwb-local-tht-parts-review":"pcbwb-local-tht-fabrication-review"):singleMountFourLayer?(partsReview?"pcbwb-common-single-mount-four-layer-parts-review":"pcbwb-common-single-mount-four-layer-fabrication-review"):"pcbwb-common-fabrication-review",status:"review-only",
       catalogSha256:sha(catalogBytes),files,...(assemblyReview?{assemblyReview}:{}),limitations:["No silkscreen or zone export",
         partsReview?"Review parts/model anchors only; no production BOM/CPL or assembly qualification":"No production BOM/CPL or assembly qualification","Unaudited Gerber job metadata omitted",
-        "DRC warnings retained",...((localEvidence||localTht)?["Design-local evidence is caller-supplied; source authenticity and part identity not independently verified"]:[]),"No production or order approval"]};
+        "DRC warnings retained",...((localEvidence||localTht||localThtFourLayer)?["Design-local evidence is caller-supplied; source authenticity and part identity not independently verified"]:[]),"No production or order approval"]};
     writeFileSync(join(dir,"review-manifest.json"),JSON.stringify(manifest,null,2)+"\n");
     // Standard-library ZIP; explicit names only, never overwrite a user file.
     const archive=join(dir,"review.zip");
@@ -242,7 +244,7 @@ print(json.dumps(audit_local_files(*(Path(p) for p in sys.argv[1:5]),sys.argv[5]
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
   const [input,...extra]=process.argv.slice(2);
-  if(!input)throw Error("Usage: node scripts/common-drill-review.mjs INPUT.json [--gerbers] [--drc] [--parts-review] [--local-evidence] [--local-tht] [--single-mount-four-layer] [--zip NEW.zip]");
+  if(!input)throw Error("Usage: node scripts/common-drill-review.mjs INPUT.json [--gerbers] [--drc] [--parts-review] [--local-evidence] [--local-tht] [--local-tht-four-layer] [--single-mount-four-layer] [--zip NEW.zip]");
   const i=extra.indexOf("--zip");
   let outputPath;
   if(i!==-1){

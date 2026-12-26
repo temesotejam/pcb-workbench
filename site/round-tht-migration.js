@@ -812,6 +812,14 @@ export function openLocalThtCommonReviewDocument(base,source){
 // Explicit fabrication review input; never admit local identities to supplier/order paths.
 export function prepareLocalThtFabricationReview(base,source){
   if(source?.version!==1)fail("local THT fabrication requires the verified two-layer scope");
+  return prepareLocalThtReviewInternal(base,source);
+}
+// Separate opt-in: existing hosted two-layer callers cannot admit version 2.
+export function prepareLocalThtFourLayerFabricationReview(base,source){
+  if(source?.version!==2)fail("explicit four-layer local THT draft required");
+  return prepareLocalThtReviewInternal(base,source);
+}
+function prepareLocalThtReviewInternal(base,source){
   const {document,projection}=localThtCommonContext(base,source,true);
   const report=projection.report;
   const partIds=[...new Set(document.project.components.map(c=>c.localPartId).filter(Boolean))].sort();
