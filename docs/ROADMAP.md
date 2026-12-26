@@ -1,3 +1,9 @@
+### Offline local THT four-layer parts/anchor review (2026-12-26 JST)
+
+- PR #555 final head d69d23ee passed build/Chromium 51943167791, independent manufacturing 51943167817 and hosted container 51943167808; squash merged f74886ce.
+- Candidate: explicit offline --local-tht-four-layer --gerbers --drc --parts-review --zip NEW.zip. Reuse four-layer geometry/net/DRC checks and existing local reference CSV and independent KiCad position auditor. Explicit v2/schema-4/four-layer admission in anchor audit; default remains v1. Distinct four-layer parts manifest (16 hashed members plus manifest); no hosted capability or UI admission change, supplier/centroid/rotation/assembly/order flags false. Existing two-layer scope unchanged.
+- Added Python scope/coordinate negatives and real KiCad archive tests on both generic THT-only and mixed coupons, including hash binding, source preservation, no overwrite, and hosted validator rejection. Actual extracted JS option guard 9/9 assertions passed (not full execution); local Git DNS failed, Node 22.16.0 present, Bun and KiCad CLI absent. Full candidate CI not yet verified; require all final-head workflows before merge. Next: verify offline archive then distinct hosted delivery and browser integration. No user design edits, dependencies, stock assertions, production approvals, orders or payments.
+
 ### Browser local THT four-layer fabrication review (2026-12-26 JST)
 
 - PR #554 final head a9517155 passed build/Chromium 51936125348, independent manufacturing 51936125384 and hosted container 51936125445; squash merged 7919265c.
