@@ -7,7 +7,7 @@ import {fileURLToPath,pathToFileURL} from "node:url";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {readJson} from "./workspace-json.mjs";
-import {openPersistentMixedReviewDocument,prepareCommonSingleMountReviewBoard,prepareLocalThtFabricationReview} from "../site/round-tht-migration.js";
+import {openPersistentMixedReviewDocument,prepareCommonSingleMountReviewBoard,prepareLocalThtFabricationReview,exportLocalThtAssemblyReview} from "../site/round-tht-migration.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
 import {commonAssemblyReviewTables,commonSingleMountFourLayerAssemblyReviewTables} from "../site/assembly-review.js";
@@ -111,8 +111,8 @@ export function checkCommonAssemblyAudit(anchor,expected){
 }
 export function reviewCommonDrills(inputPath,{includeGerbers=false,includeDrc=false,outputPath,partsReview=false,localEvidence=false,singleMountFourLayer=false,localTht=false}={}){
   if(typeof includeGerbers!=="boolean"||typeof includeDrc!=="boolean"||typeof partsReview!=="boolean"||typeof localEvidence!=="boolean"||typeof singleMountFourLayer!=="boolean"||typeof localTht!=="boolean")throw Error("Invalid common review option");
-  if(localTht&&(!includeGerbers||!includeDrc||localEvidence||singleMountFourLayer||partsReview))
-    throw Error("Local THT fabrication review requires Gerbers and DRC; no other identity or assembly mode");
+  if(localTht&&(!includeGerbers||!includeDrc||localEvidence||singleMountFourLayer))
+    throw Error("Local THT fabrication review requires Gerbers and DRC; no other identity mode");
   if(singleMountFourLayer&&(!includeGerbers||!includeDrc||localEvidence))throw Error("Single-mount four-layer review requires Gerbers and DRC, registered parts only");
   if(outputPath!==undefined&&(typeof outputPath!=="string"||!outputPath.trim()||
      !outputPath.endsWith(".zip")||!includeGerbers||!includeDrc))throw Error("Common ZIP requires Gerber and DRC review");
@@ -196,19 +196,26 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
       // Derive the effective catalog from the already re-admitted evidence, never from caller-supplied catalog data.
       const partsCatalog=localEvidence?resolveWorkspace(catalog,workspaceDocument({...document.project,schemaVersion:1,routes:[]},document.evidence),
         importReviewedPart,false,{allowIndependentLocal:true}).catalog:catalog;
-      const tables=(singleMountFourLayer?commonSingleMountFourLayerAssemblyReviewTables:commonAssemblyReviewTables)(document.project,partsCatalog,revision);
+      const tables=localTht?(()=>{const local=exportLocalThtAssemblyReview(catalog,document);
+        return {bom:local.partsCsv,placement:local.placementCsv,count:document.project.components.length};
+      })():(singleMountFourLayer?commonSingleMountFourLayerAssemblyReviewTables:commonAssemblyReviewTables)(document.project,partsCatalog,revision);
       const bom="REVIEW_ONLY-parts.csv",placement="REVIEW_ONLY-placement.csv",audit="REVIEW_ONLY-anchor-audit.json";
       writeFileSync(join(dir,bom),tables.bom);
       writeFileSync(join(dir,placement),tables.placement);
-      const anchor=JSON.parse(run("python3",["-m","scripts.workspace_assembly_position","--detached",
+      const anchor=localTht?JSON.parse(run("python3",["-c",`import json,sys
+from pathlib import Path
+from scripts.local_tht_assembly_position import audit_local_files
+print(json.dumps(audit_local_files(*(Path(p) for p in sys.argv[1:5]),sys.argv[5])))`,
+        join(dir,"reference.kicad_pcb"),join(dir,bom),join(dir,placement),join(dir,"design.json"),revision],{cwd:root})):
+        JSON.parse(run("python3",["-m","scripts.workspace_assembly_position","--detached",
         join(dir,"reference.kicad_pcb"),join(dir,bom),join(dir,placement),revision,String(tables.count)],{cwd:root}));
       checkCommonAssemblyAudit(anchor,{revision,boardSha256:result.boardSha256,
         partsSha256:sha(tables.bom),placementSha256:sha(tables.placement),count:tables.count});
       const auditBytes=JSON.stringify(anchor,null,2)+"\n";
       writeFileSync(join(dir,audit),auditBytes);
       Object.assign(expectedHashes,{[bom]:sha(tables.bom),[placement]:sha(tables.placement),[audit]:sha(auditBytes)});
-      assemblyReview={scope:localEvidence?"local-evidence-model-datum-only-not-jlcpcb-cpl":"model-datum-only-not-jlcpcb-cpl",revisionSha256:revision,count:tables.count,
-        ...(localEvidence?{sourceAuthenticityVerified:false,partIdentityVerified:false}:{}),
+      assemblyReview={scope:localTht?"local-tht-model-datum-only-not-jlcpcb-cpl":localEvidence?"local-evidence-model-datum-only-not-jlcpcb-cpl":"model-datum-only-not-jlcpcb-cpl",revisionSha256:revision,count:tables.count,
+        ...((localEvidence||localTht)?{sourceAuthenticityVerified:false,partIdentityVerified:false}:{}),
         anchorParity:true,modelAngleParity:true,centroidVerified:false,rotationVerified:false,assemblyVerified:false,orderReady:false,
         files:[bom,placement,audit]};
     }
@@ -220,7 +227,7 @@ print(json.dumps(audit_detached_net_assignments(Path(sys.argv[1]).read_text(),r[
       if(hash!==expectedHashes[p])throw Error("Audited common review file changed: "+p);
       return [p,{bytes:stat.size,sha256:hash}];
     }));
-    const manifest={...result,format:localTht?"pcbwb-local-tht-fabrication-review":singleMountFourLayer?(partsReview?"pcbwb-common-single-mount-four-layer-parts-review":"pcbwb-common-single-mount-four-layer-fabrication-review"):"pcbwb-common-fabrication-review",status:"review-only",
+    const manifest={...result,format:localTht?(partsReview?"pcbwb-local-tht-parts-review":"pcbwb-local-tht-fabrication-review"):singleMountFourLayer?(partsReview?"pcbwb-common-single-mount-four-layer-parts-review":"pcbwb-common-single-mount-four-layer-fabrication-review"):"pcbwb-common-fabrication-review",status:"review-only",
       catalogSha256:sha(catalogBytes),files,...(assemblyReview?{assemblyReview}:{}),limitations:["No silkscreen or zone export",
         partsReview?"Review parts/model anchors only; no production BOM/CPL or assembly qualification":"No production BOM/CPL or assembly qualification","Unaudited Gerber job metadata omitted",
         "DRC warnings retained",...((localEvidence||localTht)?["Design-local evidence is caller-supplied; source authenticity and part identity not independently verified"]:[]),"No production or order approval"]};
