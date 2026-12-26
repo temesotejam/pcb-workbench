@@ -8,7 +8,7 @@ import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import {openCommonSilkReviewDocument} from "../site/common-silk-review.js";
 import {readJson} from "./workspace-json.mjs";
-import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument,openCommonMixedSideFourLayerReviewDocument,prepareCommonSingleMountReviewBoard,prepareCommonSingleMountZoneReview,checkCommonZoneConnectivityCandidate} from "../site/round-tht-migration.js";
+import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument,openCommonMixedSideFourLayerReviewDocument,prepareCommonSingleMountReviewBoard,prepareCommonSingleMountZoneReview,checkCommonZoneConnectivityCandidate,openLocalThtCommonReviewDocument,prepareLocalThtFabricationReview,prepareLocalThtFourLayerFabricationReview} from "../site/round-tht-migration.js";
 import {resolveWorkspace,workspaceDocument} from "../site/draft-workspace.js";
 import {validateProject} from "../site/project-model.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
@@ -124,11 +124,30 @@ export function commonSingleMountZoneSilkInput(catalog,source){
   return {document,board:appendReferenceSilkscreen(zone.board,document.project.silkscreen),report:zone.report,silkStrokes:silk.report.silkStrokes};
 }
 
+// Local identities stay in a separate opt-in review scope. Require complete
+// routed copper before adding zones; do not infer connections from outlines.
+export function localThtZoneInput(catalog,source,{fourLayer=false}={}){
+  if(typeof fourLayer!=="boolean"||source?.version!==(fourLayer?2:1)||
+     source?.format!=="pcbwb-local-tht-common-review"||!Array.isArray(source.project?.zones)||!source.project.zones.length)
+    throw Error("Explicit local THT zoned review document required");
+  const {document}=openLocalThtCommonReviewDocument(catalog,source);
+  const bare=structuredClone(document);
+  delete bare.project.zones;
+  const admitted=(fourLayer?prepareLocalThtFourLayerFabricationReview:prepareLocalThtFabricationReview)(catalog,bare);
+  if(!isDeepStrictEqual(admitted.document,bare))throw Error("Local THT zoned projection changed");
+  return {document,board:admitted.report.board,report:admitted.report};
+}
+
 export function reviewCommonZones(inputPath,outputPath,options={}){
   if(typeof outputPath!=="string"||!outputPath.endsWith(".zip"))throw Error("New review ZIP path required");
   if(options.includeGerbers!==undefined&&typeof options.includeGerbers!=="boolean")throw Error("Invalid zone plot option");
   if(options.fourLayer!==undefined&&typeof options.fourLayer!=="boolean")throw Error("Invalid four-layer zone option");
   const fourLayer=options.fourLayer===true;
+  if(options.localTht!==undefined&&typeof options.localTht!=="boolean")throw Error("Invalid local THT zone option");
+  const localTht=options.localTht===true;
+  if(localTht&&(options.localEvidence===true||options.mixedSides===true||options.singleMountFourLayer===true||
+    options.includeSilk===true||options.silkPreview===true||options.partsReview===true||options.includeGerbers!==true))
+    throw Error("Local THT zones require explicit Gerber-only review");
   if(options.includeSilk!==undefined&&typeof options.includeSilk!=="boolean")throw Error("Invalid combined silk option");
   const includeSilk=options.includeSilk===true;
   if(options.silkPreview!==undefined&&typeof options.silkPreview!=="boolean")throw Error("Invalid silk preview option");
@@ -155,7 +174,7 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
   const output=resolve(outputPath);
   try{lstatSync(output);throw Error("Refusing existing zone review output");}catch(e){if(e.code!=="ENOENT")throw e;}
   const catalogBytes=readFileSync(join(root,"library/catalog.json"));
-  const {document,board,report,silkStrokes}=(singleMountFourLayer?(includeSilk?commonSingleMountZoneSilkInput:prepareCommonSingleMountZoneReview):includeSilk?commonZoneSilkInput:fourLayer?commonFourLayerZoneInput:commonZoneInput)(JSON.parse(catalogBytes),readJson(inputPath),options);
+  const {document,board,report,silkStrokes}=(localTht?localThtZoneInput:singleMountFourLayer?(includeSilk?commonSingleMountZoneSilkInput:prepareCommonSingleMountZoneReview):includeSilk?commonZoneSilkInput:fourLayer?commonFourLayerZoneInput:commonZoneInput)(JSON.parse(catalogBytes),readJson(inputPath),options);
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-common-zone-"));
   try{
     const run=(cmd,args,extra={})=>execFileSync(cmd,args,{cwd:dir,encoding:"utf8",timeout:120000,
@@ -289,9 +308,10 @@ export function reviewCommonZones(inputPath,outputPath,options={}){
       "REVIEW ONLY: nominal plotted geometry and DRC; no full-board model parity, process or assembly approval.\n":
       "REVIEW ONLY: no Gerber or independent full-board parity.\n");
     const files=Object.fromEntries(paths.map(p=>{const data=bounded(join(dir,p));return [p,{bytes:data.length,sha256:sha(data)}]}));
-    const identity=zoneReviewManifestIdentity({fourLayer,mixedSides,singleMount:singleMountFourLayer,includeSilk,includeParts:partsReview,includeGerbers:!!plotEvidence,silkPreview});
+    const identity=localTht?{format:fourLayer?"pcbwb-local-tht-four-layer-zone-plot-review":"pcbwb-local-tht-zone-plot-review",scope:"filled-board-plot-review-only"}:zoneReviewManifestIdentity({fourLayer,mixedSides,singleMount:singleMountFourLayer,includeSilk,includeParts:partsReview,includeGerbers:!!plotEvidence,silkPreview});
     const manifest={...identity,version:1,
       ...(includeSilk?{copperLayers:fourLayer?4:2,silkQualified:false}:{}),
+      ...(localTht?{localTht:true,copperLayers:fourLayer?4:2}:{}),
       catalogSha256:sha(catalogBytes),localEvidence:options.localEvidence===true,drc,zoneParity:parity,files,
       ...(plotEvidence?{plotEvidence}:{}),...(assemblyReview?{assemblyReview}:{}),gerberVerified:!!plotEvidence,sourceModelParityVerified:false,partIdentityVerified:false,assemblyVerified:false,orderReady:false};
     writeFileSync(join(dir,"review-manifest.json"),JSON.stringify(manifest,null,2)+"\n");
@@ -319,7 +339,7 @@ with zipfile.ZipFile("review.zip") as z:
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
   const [input,output,...extra]=process.argv.slice(2);
-  if(!input||!output||new Set(extra).size!==extra.length||extra.some(v=>!["--local-evidence","--gerbers","--four-layer","--silk","--parts-review","--mixed-sides","--silk-preview","--single-mount-four-layer"].includes(v)))
-    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--gerbers] [--four-layer] [--silk] [--parts-review] [--mixed-sides] [--silk-preview] [--single-mount-four-layer]");
-  console.log(JSON.stringify(reviewCommonZones(input,output,{localEvidence:extra.includes("--local-evidence"),includeGerbers:extra.includes("--gerbers"),fourLayer:extra.includes("--four-layer"),mixedSides:extra.includes("--mixed-sides"),singleMountFourLayer:extra.includes("--single-mount-four-layer"),includeSilk:extra.includes("--silk")||extra.includes("--silk-preview"),silkPreview:extra.includes("--silk-preview"),partsReview:extra.includes("--parts-review")}),null,2));
+  if(!input||!output||new Set(extra).size!==extra.length||extra.some(v=>!["--local-evidence","--local-tht","--gerbers","--four-layer","--silk","--parts-review","--mixed-sides","--silk-preview","--single-mount-four-layer"].includes(v)))
+    throw Error("Usage: node scripts/common-zone-review.mjs INPUT.json NEW.zip [--local-evidence] [--local-tht] [--gerbers] [--four-layer] [--silk] [--parts-review] [--mixed-sides] [--silk-preview] [--single-mount-four-layer]");
+  console.log(JSON.stringify(reviewCommonZones(input,output,{localTht:extra.includes("--local-tht"),localEvidence:extra.includes("--local-evidence"),includeGerbers:extra.includes("--gerbers"),fourLayer:extra.includes("--four-layer"),mixedSides:extra.includes("--mixed-sides"),singleMountFourLayer:extra.includes("--single-mount-four-layer"),includeSilk:extra.includes("--silk")||extra.includes("--silk-preview"),silkPreview:extra.includes("--silk-preview"),partsReview:extra.includes("--parts-review")}),null,2));
 }
