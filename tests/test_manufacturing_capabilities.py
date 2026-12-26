@@ -31,6 +31,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             local_tht_runner=runner("local-tht", b"local-tht"),
             local_tht_parts_runner=runner("local-tht-parts", b"local-tht-parts"),
             local_tht_four_runner=runner("local-tht-four", b"local-tht-four"),
+            local_tht_four_parts_runner=runner("local-tht-four-parts", b"local-tht-four-parts"),
             reference_runner=runner("reference", b'{"orderReady":false}'))
         self.thread = threading.Thread(target=self.http.serve_forever, daemon=True)
         self.thread.start()
@@ -84,6 +85,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             server.LOCAL_THT_API: "zip",
             server.LOCAL_THT_PARTS_API: "zip",
             server.LOCAL_THT_FOUR_API: "zip",
+            server.LOCAL_THT_FOUR_PARTS_API: "zip",
             server.MIXED_API: "zip",
             server.COMMON_FOUR_ROUTE_API: "json",
             server.MIXED_ROUTE_API: "json",
@@ -138,6 +140,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
                 (server.LOCAL_THT_API, "local-tht", server.LOCAL_THT_FILENAME),
                 (server.LOCAL_THT_PARTS_API, "local-tht-parts", server.LOCAL_THT_PARTS_FILENAME),
                 (server.LOCAL_THT_FOUR_API, "local-tht-four", server.LOCAL_THT_FOUR_FILENAME),
+                (server.LOCAL_THT_FOUR_PARTS_API, "local-tht-four-parts", server.LOCAL_THT_FOUR_PARTS_FILENAME),
                 (server.REFERENCE_API, "reference", None))
         for path, name, filename in cases:
             with self.subTest(path=path):
