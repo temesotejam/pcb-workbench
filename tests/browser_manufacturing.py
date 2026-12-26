@@ -91,12 +91,14 @@ def check_local_identity_browser(context, origin, fixture_dir):
             expect(lt("preview").locator("[data-local-ratline]")).to_have_count(0)
         expect(lt("preview").locator("[data-local-segment]")).to_have_count(3)
         endpoint = origin + "/api/local-tht-parts-review"
+        two_layer_documents = []
         for mixed in (False, True):
             if mixed:
                 fixture = fixture_dir / "identity-tht-mixed.json"
                 lt("load").set_input_files(fixture)
                 expect(lt("preview").locator('[data-local-pad="R1:1"]')).to_have_count(1)
             expected = save()
+            two_layer_documents.append(expected)
             assert len(expected["project"]["components"]) == 2
             assert sum("localPartId" in c for c in expected["project"]["components"]) == (1 if mixed else 2)
             via_count = sum("via" in point for route in expected["project"]["routes"] for point in route["waypoints"])
@@ -182,6 +184,86 @@ def check_local_identity_browser(context, origin, fixture_dir):
         assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial
         assert not errors, errors
         print("Chromium local identity explicit cancellation verified (synthetic POST)", flush=True)
+
+        endpoint = origin + "/api/local-tht-four-layer-fabrication-review"
+        for previous in two_layer_documents:
+            lt("load").set_input_files({"name":"two.json","mimeType":"application/json",
+                                        "buffer":json.dumps(previous).encode()})
+            lt("upgrade-four").click()
+            expect(lt("status")).to_contain_text("変更反映済み")
+            expected = save()
+            assert expected["version"] == 2 and expected["project"]["schemaVersion"] == 4
+            assert expected["project"]["board"]["copperLayerCount"] == 4
+            expect(lt("fabrication")).to_be_enabled()
+            expect(lt("fabrication-parts")).to_be_disabled()
+            with page.expect_download(timeout=390000) as event:
+                with page.expect_response(lambda response: response.url == endpoint
+                                          and response.request.method == "POST", timeout=390000) as received:
+                    lt("fabrication").click()
+                response = received.value
+                assert response.status == 200, response.text()[:1000]
+            result = event.value
+            assert result.suggested_filename == "PCBWB-LOCAL-THT-FOUR-LAYER-REVIEW-DO-NOT-ORDER.zip"
+            submitted = response.request.post_data_buffer
+            payload = Path(result.path()).read_bytes()
+            assert json.loads(submitted) == expected
+            assert response.headers["x-pcbwb-source-sha256"] == hashlib.sha256(submitted).hexdigest()
+            assert response.headers["x-pcbwb-bundle-sha256"] == hashlib.sha256(payload).hexdigest()
+            with zipfile.ZipFile(result.path()) as archive:
+                assert archive.testzip() is None
+                manifest = json.loads(archive.read("review-manifest.json"))
+                assert manifest["format"] == "pcbwb-local-tht-four-layer-fabrication-review"
+                assert manifest["orderReady"] is False and manifest["manufacturingQualified"] is False
+                assert manifest["independentDrcExecuted"] is True
+                assert manifest["drc"]["errors"] == manifest["drc"]["unconnected"] == 0
+                assert set(manifest["gerber"]["layers"]) == {"F.Cu","In1.Cu","In2.Cu","B.Cu"}
+                assert "assemblyReview" not in manifest
+                assert len(manifest["files"]) == 13
+                assert set(archive.namelist()) == set(manifest["files"]) | {"review-manifest.json"}
+                assert json.loads(archive.read("design.json")) == expected
+                for name, record in manifest["files"].items():
+                    data = archive.read(name)
+                    assert len(data) == record["bytes"]
+                    assert hashlib.sha256(data).hexdigest() == record["sha256"]
+            expect(lt("fabrication-status")).to_contain_text("4層独立照合済み参考ZIP取得")
+            expect(lt("fabrication-cancel")).to_be_disabled()
+            assert save() == expected
+            assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial
+            print("Live Chromium four-layer local identity archive verified", flush=True)
+        # Only this POST is synthetic: observe the actual browser AbortSignal while
+        # keeping real capability discovery and the prior real ZIP successes.
+        page.evaluate("""() => {
+            const original = window.fetch;
+            window.__localThtCancelTest = {original, started:false, aborted:false};
+            window.fetch = function(input, init) {
+                if (new URL(input, location.href).pathname !== "/api/local-tht-four-layer-fabrication-review"
+                    || init?.method !== "POST") return original.call(this,input,init);
+                window.__localThtCancelTest.started = true;
+                return new Promise((resolve,reject) => {
+                    init.signal.addEventListener("abort", () => {
+                        window.__localThtCancelTest.aborted = true;
+                        reject(new DOMException("Aborted","AbortError"));
+                    }, {once:true});
+                });
+            };
+        }""")
+        count = len(downloads)
+        lt("fabrication").click()
+        page.wait_for_function("()=>window.__localThtCancelTest.started")
+        expect(lt("fabrication-cancel")).to_be_enabled()
+        expect(lt("fabrication")).to_be_disabled()
+        lt("fabrication-cancel").click()
+        expect(lt("fabrication-status")).to_contain_text("取得を中止しました")
+        expect(lt("fabrication-cancel")).to_be_disabled()
+        expect(lt("fabrication")).to_be_enabled()
+        assert page.evaluate("()=>window.__localThtCancelTest.aborted")
+        assert len(downloads) == count
+        page.evaluate("()=>{window.fetch=window.__localThtCancelTest.original;delete window.__localThtCancelTest}")
+        assert save() == expected
+        assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial
+        assert not errors, errors
+        print("Chromium four-layer explicit cancellation verified (synthetic POST)", flush=True)
+        assert not errors, errors
     finally:
         page.close()
 

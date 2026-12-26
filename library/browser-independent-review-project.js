@@ -266,6 +266,9 @@ export function hostedCommonLocalReviewSummary(bytes,source){
 export function hostedLocalThtReviewSummary(bytes,source){
   return hostedFabricationSummary(bytes,source,false,true,false,true);
 }
+export function hostedLocalThtFourLayerReviewSummary(bytes,source){
+  return hostedFabricationSummary(bytes,source,false,true,false,true,null,true);
+}
 export function hostedLocalThtPartsReviewSummary(bytes,source,expectedTables){
   return hostedFabricationSummary(bytes,source,true,true,false,true,expectedTables);
 }
@@ -353,7 +356,8 @@ function validateLocalThtModelDatumParts(m,files,sourceDoc,decoder,parse,record,
   return count;
 }
 
-async function hostedFabricationSummary(bytes,source,partsReview,commonReview,localEvidence=false,localTht=false,expectedTables=null){
+async function hostedFabricationSummary(bytes,source,partsReview,commonReview,localEvidence=false,localTht=false,expectedTables=null,localThtFour=false){
+  if(localThtFour&&(!localTht||!commonReview||partsReview||localEvidence))throw Error("Invalid local four-layer scope");
   const max=32*1024*1024, individual=4*1024*1024;
   const reject=()=>{throw Error("混在参考ZIPの内容照合に失敗しました")};
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
@@ -361,7 +365,7 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
   const fixed=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json"];
   if(typeof partsReview!=="boolean")reject();
   if(partsReview)fixed.push("REVIEW_ONLY-parts.csv","REVIEW_ONLY-placement.csv","REVIEW_ONLY-anchor-audit.json");
-  const fileCount=partsReview?14:11;
+  const fileCount=localThtFour?13:partsReview?14:11;
   const extra=commonReview?["review-manifest.json"]:["review-manifest.json","submitted-design.json","DO_NOT_ORDER.txt"];
   const zipCount=fileCount+extra.length;
   const seen=new Map();let total=0;
@@ -387,7 +391,7 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
   const sourceDoc=JSON.parse(decoder.decode(source));
   if(stable(parse("design.json"))!==stable(sourceDoc))reject();
   const m=parse("review-manifest.json"),record=m?.files;
-  if(m?.format!==(localTht?(partsReview?"pcbwb-local-tht-parts-review":"pcbwb-local-tht-fabrication-review"):commonReview?"pcbwb-common-fabrication-review":"pcbwb-mixed-fabrication-review")||m.version!==1||m.status!=="review-only"||
+  if(m?.format!==(localTht?(localThtFour?"pcbwb-local-tht-four-layer-fabrication-review":partsReview?"pcbwb-local-tht-parts-review":"pcbwb-local-tht-fabrication-review"):commonReview?"pcbwb-common-fabrication-review":"pcbwb-mixed-fabrication-review")||m.version!==1||m.status!=="review-only"||
      (commonReview&&m.independentDrcExecuted!==true)||
      m.orderReady!==false||m.manufacturingQualified!==false||
      !record||typeof record!=="object"||Array.isArray(record)||
@@ -400,7 +404,8 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
     if(localTht){
       const scope=m.localThtReview,defs=sourceDoc.localParts;
       const localIds=[...new Set(components.filter(c=>Object.hasOwn(c,"localPartId")).map(c=>c.localPartId))].sort();
-      if(sourceDoc.format!=="pcbwb-local-tht-common-review"||sourceDoc.version!==1||sourceDoc.project.schemaVersion!==3||
+      if(sourceDoc.format!=="pcbwb-local-tht-common-review"||sourceDoc.version!==(localThtFour?2:1)||sourceDoc.project.schemaVersion!==(localThtFour?4:3)||
+         (localThtFour&&sourceDoc.project.board?.copperLayerCount!==4)||
          !Array.isArray(defs)||!localIds.length||localIds.some(id=>typeof id!=="string"||!defs.some(p=>p.id===id))||
          ids.length||Object.hasOwn(m,"localEvidenceReview")||!scope||
          stable(scope.partIds)!==stable(localIds)||["sourceAuthenticityVerified","partIdentityVerified","assemblyVerified","orderReady"].some(k=>scope[k]!==false))reject();
@@ -415,11 +420,11 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
   }
   const g=m.gerber,d=m.drill;
   if(g?.outlineGeometryVerified!==true||g.orderReady!==false||d?.orderReady!==false||d.platingQualified!==false||
-     Object.keys(g.layers??{}).sort().join(",")!=="B.Cu,F.Cu"||
+     Object.keys(g.layers??{}).sort().join(",")!==(localThtFour?"B.Cu,F.Cu,In1.Cu,In2.Cu":"B.Cu,F.Cu")||
      Object.keys(g.maskGeometry??{}).sort().join(",")!=="B.Mask,F.Mask")reject();
   const audited=[g.outlineIdentity,g.frontPasteGeometry,...Object.values(g.layers),...Object.values(g.maskGeometry)];
   const names=[d.file,...audited.map(v=>v?.file)];
-  if(new Set(names).size!==7||names.some(n=>typeof n!=="string"||!Object.hasOwn(record,"plots/"+n))||
+  if(new Set(names).size!==(localThtFour?9:7)||names.some(n=>typeof n!=="string"||!Object.hasOwn(record,"plots/"+n))||
      d.sha256!==record["plots/"+d.file]?.sha256||
      audited.some(v=>v?.sha256!==record["plots/"+v?.file]?.sha256))reject();
   const routes=sourceDoc?.project?.routes;
@@ -448,6 +453,13 @@ async function hostedFabricationSummary(bytes,source,partsReview,commonReview,lo
      report.violations.some(v=>v?.severity!=="warning")||drc?.errors!==0||drc.unconnected!==0||
      drc.findings!==report.violations.length||(!commonReview&&!decoder.decode(files["DO_NOT_ORDER.txt"]).includes("REVIEW ONLY")))reject();
   const summary={findings:drc.findings,files:fileCount,componentHoles:holes,viaHoles:vias};
+  if(localThtFour){
+    for(const layer of ["In1.Cu","In2.Cu"]){
+      const c=g.layers[layer];
+      if(c.smdPadFlashes!==0||!Number.isSafeInteger(c.tracks)||c.tracks<0)reject();
+    }
+    summary.copperLayers=4;
+  }
   if(localTht){
     const net=m.netAudit,layers=Object.values(g.layers);
     if(holes<1||net?.serializedNetAssignmentsVerified!==true||net.gerberNetAttributesVerified!==false||
