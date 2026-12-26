@@ -768,7 +768,7 @@ function localThtCommonContext(base,source,includeRouteIdentity=false){
   const four=source?.version===2;
   if(!exact(source,"evidence,format,localParts,project,version")||
      source.format!=="pcbwb-local-tht-common-review"||(!four&&source.version!==1)||
-     !exact(source.project,"board,components,name,nets,routes,schemaVersion")||
+     !exact(source.project,"board,components,name,nets,routes,schemaVersion"+(Object.hasOwn(source.project??{},"zones")?",zones":""))||
      source.project.schemaVersion!==(four?4:3)||!Array.isArray(source.project.components)||
      !exact(source.project.board,four?"copperLayerCount,height,width":"height,width")||
      (four&&source.project.board.copperLayerCount!==4)||
@@ -777,6 +777,10 @@ function localThtCommonContext(base,source,includeRouteIdentity=false){
        e?.preview?.source!==INDEPENDENT_PREVIEW_SOURCE||!/^C[0-9]+$/.test(e?.candidate?.lcsc??""))||
      new TextEncoder().encode(JSON.stringify(source)).length>2000000)
     fail("invalid explicit local THT common review envelope");
+  if(Object.hasOwn(source.project,"zones")){
+    checkCommonZoneShape(source.project.zones);
+    if(!source.project.zones.length)fail("omit empty local zone collection");
+  }
   const document=copy(source),localThtReferences=new Map(),parts=[];
   for(const item of document.localParts){
     if(!exact(item,"id,reference")||!localThtId(item.id))fail("invalid local part identity");
@@ -788,6 +792,7 @@ function localThtCommonContext(base,source,includeRouteIdentity=false){
       manufacturerPart:item.reference.manufacturerPart,package:item.reference.package});
   }
   const project=copy(document.project);
+  const zones=project.zones;delete project.zones;
   project.components=project.components.map(c=>{
     if(exact(c,"localPartId,pcb,ref,schematic")){
       const key=localThtKey(c.localPartId);
@@ -803,6 +808,11 @@ function localThtCommonContext(base,source,includeRouteIdentity=false){
     workspaceDocument(logical,document.evidence),null);
   const projection=persistentMixedProjection(project,active.catalog,workspaceEditingFootprints(null,active.evidence),
     active.evidence,true,false,false,four,includeRouteIdentity,false,false,false,localThtReferences);
+  if(zones){
+    validateProject({...logical,schemaVersion:four?2:1,board:project.board,zones},active.catalog,four);
+    // Outlines are not conductive geometry. Preserve the ratlines, and never expose the bare board.
+    projection.report.board=null;
+  }
   return {document,project,catalog:active.catalog,projection,localThtReferences};
 }
 export function openLocalThtCommonReviewDocument(base,source){
@@ -820,6 +830,7 @@ export function prepareLocalThtFourLayerFabricationReview(base,source){
   return prepareLocalThtReviewInternal(base,source);
 }
 function prepareLocalThtReviewInternal(base,source){
+  if(source?.project?.zones!==undefined)fail("local copper zones require independent fill verification");
   const {document,projection}=localThtCommonContext(base,source,true);
   const report=projection.report;
   const partIds=[...new Set(document.project.components.map(c=>c.localPartId).filter(Boolean))].sort();
@@ -861,9 +872,16 @@ export function editLocalThtCommonReviewDocument(base,source,edit){
   const {document,project,catalog,projection,localThtReferences}=localThtCommonContext(base,source);
   const routed=ref=>project.routes.some(r=>r.from.ref===ref||r.to.ref===ref);
   const four=document.version===2;
-  let logical={...project,schemaVersion:1,board:{width:project.board.width,height:project.board.height},routes:[]};
-  const apply=e=>{logical=applyEdit(logical,e,catalog)};
+  let logical={...project,schemaVersion:four?2:1,board:copy(project.board),routes:[],
+    ...(document.project.zones?{zones:copy(document.project.zones)}:{})};
+  const apply=e=>{logical=applyEdit(logical,e,catalog,four)};
   switch(edit?.type){
+    case "add-zone":case "update-zone":case "remove-zone":{
+      const keys=edit.type==="remove-zone"?"id,type":edit.type==="update-zone"?"bounds,clearance,id,layer,net,type":"bounds,clearance,layer,net,type";
+      if(!exact(edit,keys)||(edit.type!=="remove-zone"&&!exact(edit.bounds,zoneBoundsKeys)))
+        fail("explicit rectangular zone edit required");
+      apply(edit);break;
+    }
     case "rename":
       if(!exact(edit,"name,type"))fail("explicit project name required");
       apply(edit);break;
@@ -953,6 +971,7 @@ export function editLocalThtCommonReviewDocument(base,source,edit){
       project.routes=removeReviewRoute(projection.doc,edit.id).routes;break;
     default:fail("unsupported local THT common edit");
   }
+  if(!logical.zones?.length)delete logical.zones;
   document.project={...logical,schemaVersion:four?4:3,board:project.board,routes:project.routes,
     components:logical.components.map(c=>{
       if(!localThtReferences.has(c.lcsc))return c;
