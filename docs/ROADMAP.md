@@ -1,3 +1,9 @@
+### Local THT rectangular copper zone outline drafts (2026-12-27 JST)
+
+- PR #559 final head 88e5483e passed Build/Chromium 51970517150, independent manufacturing 51970517174 and hosted container 51970517168; squash merged 1bb4bf61.
+- Candidate: bounded optional rectangle zone outlines on local THT-only and mixed two-/four-layer documents, shared add/update/remove JSON commands, browser numeric entry and dashed layer-colored outlines. Reuse existing logical zone validation, preserve routes/ratlines and net rename semantics; reject invalid bounds, layers, unknown net, duplicate IDs, invalid clearance and failed atomic edits. Never serialize an unfilled board for export: report.board null, explicit manufacturing admission refusal, browser export controls disabled. Remove all zones to restore the previous bare-board review path. No fill/clearance/connection or manufacturing approval claim.
+- Actual isolated execution of the new committed model regression: 124 assertions passed on four generic board configurations (15 repository modules and actual catalog, adapted ESM loader/UTF-8/clone/assertion shims). Browser source syntax parsed; added actual Chromium editing and export-denial regression, not yet run locally. Git DNS failed again; Node 22.16.0 available, Bun/KiCad CLI unavailable. Require all final-head workflows before merge. Next: separate independent KiCad fill/plot/DRC and connectivity verification for local identities, then hosted/browser zoned review; broaden footprint geometry. No new dependencies, existing user-design edits, supplier claims, orders or payments.
+
 ### Local THT routed design identity and board edits (2026-12-27 JST)
 
 - PR #558 final head 20278bd3 passed build/Chromium 51962765593, independent manufacturing 51962765588 and hosted container 51962765619; squash merged b1e84db5.
