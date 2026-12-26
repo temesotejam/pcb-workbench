@@ -26,6 +26,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <button type="button" id="local-tht-board">KiCad参考基板保存</button>
   <button type="button" id="local-tht-fabrication">独立DRC・Gerber・ドリル参考ZIP取得</button>
   <button type="button" id="local-tht-fabrication-parts">独立照合済み部品表・配置表を含む参考ZIP取得</button>
+  <button type="button" id="local-tht-fabrication-cancel" disabled>製造ZIP取得を中止</button>
   <p id="local-tht-fabrication-status" role="status">同一オリジンの製造レビューサービスが必要です。GitHub Pages単体では実行できません。</p>
   <h3>独自THT部品を登録・配置（参考形状）</h3>
   <p>メーカー図面等を参照して入力してください。寸法・実在性の認証や製造承認は行いません。</p>
@@ -59,7 +60,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   </fieldset>`;
   parent.append(panel);
   const $=id=>panel.querySelector("#local-tht-"+id);
-  let state=null,epoch=0,selected=null,points=[],fabricationBusy=false;
+  let state=null,epoch=0,selected=null,points=[],fabricationBusy=false,fabricationController=null;
   const status=message=>{$("status").textContent=message};
   const svg=$("preview");
   const node=(tag,attrs,parent=svg)=>{
@@ -185,6 +186,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     $("board").disabled=!state?.report.board;
     $("parts-review").disabled=$("placement-review").disabled=!state?.document.project.components.length;
     $("fabrication").disabled=$("fabrication-parts").disabled=fabricationBusy||!state?.report.board||!!state.report.preview.ratlines.length||!state.document.project.components.some(c=>c.localPartId);
+    $("fabrication-cancel").disabled=!fabricationBusy||!fabricationController||fabricationController.signal.aborted;
     renderPreview();renderParts();
     if(!state)return;
     const schematic=localThtSchematicView(catalog(),state.document);
@@ -244,11 +246,13 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   });
   const requestFabrication=async(partsReview)=>{
     if(fabricationBusy||$(partsReview?"fabrication-parts":"fabrication").disabled)return;
-    const snapshot=state,token=epoch,base=catalog(),current=()=>token===epoch&&snapshot===state&&base===catalog();
+    const snapshot=state,token=epoch,base=catalog(),sameDesign=()=>token===epoch&&snapshot===state&&base===catalog();
     const message=$("fabrication-status");
     if(!window.confirm("独自部品の資料・型番・実装適合性は未検証です。発注不可の参考ZIPを取得するため、設計と資料を同一オリジンのサービスに送信しますか？")){
       message.textContent="送信をキャンセルしました";return;
     }
+    const controller=new AbortController();fabricationController=controller;
+    const current=()=>sameDesign()&&!controller.signal.aborted;
     fabricationBusy=true;render();message.textContent="製造レビューサービス確認中…";
     try{
       if(!globalThis.crypto?.subtle)throw Error("ZIP照合にはHTTPSまたはlocalhostが必要です");
@@ -259,14 +263,14 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       const endpoint=new URL(partsReview?"/api/local-tht-parts-review":"/api/local-tht-fabrication-review",location.origin);
       if(!current())return;
       const {readManufacturingCapability}=await import("./manufacturing-capabilities.js");
-      const info=await readManufacturingCapability(endpoint,"zip",{cache:"no-store",redirect:"error"},current,readServiceJson);
+      const info=await readManufacturingCapability(endpoint,"zip",{cache:"no-store",redirect:"error",signal:controller.signal},current,readServiceJson);
       if(info?.service!==(partsReview?"pcbwb-local-tht-parts-review-v1":"pcbwb-local-tht-fabrication-review-v1")||info.orderReady!==false||
          info.independentDrc!==true||info.copperLayers!==2||info.gerberLayers!==6||info.partsReview!==partsReview||
          info.assemblyVerified!==false||info.sourceAuthenticityVerified!==false||info.partIdentityVerified!==false||info.manifestFiles!==(partsReview?14:11))
         throw Error("未対応の独自THT製造レビューサービス");
       if(!current())return;
       message.textContent="独立DRC・Gerber・ドリル・ネット照合中…";
-      const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error"});
+      const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:source,cache:"no-store",redirect:"error",signal:controller.signal});
       if(!current()){await response.body?.cancel();return;}
       const max=32*1024*1024,declared=response.headers.get("Content-Length");
       if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max)){await response.body?.cancel();throw Error("レスポンスサイズが不正です")}
@@ -302,7 +306,15 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
       message.textContent="独立照合済み参考ZIP取得（発注不可） · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · 部品穴 "+summary.componentHoles+" / ビア穴 "+summary.viaHoles+(partsReview?" · 参考部品・配置 "+summary.partsCount+" 件":"")+" · 独自部品の資料・型番未検証 · 正式BOM/CPL・シルク未対応";
     }catch(e){if(current())message.textContent="取得不可: "+e.message}
-    finally{fabricationBusy=false;render();if(!current())message.textContent="設計変更のため以前の出力結果を破棄しました"}
+    finally{
+      fabricationBusy=false;fabricationController=null;render();
+      if(!sameDesign())message.textContent="設計変更のため以前の出力結果を破棄しました";
+      else if(controller.signal.aborted)message.textContent="取得を中止しました（サーバー側の処理が継続する場合があります）";
+    }
+  };
+  $("fabrication-cancel").onclick=()=>{
+    if(!fabricationController||fabricationController.signal.aborted)return;
+    fabricationController.abort();render();$("fabrication-status").textContent="取得を中止しています…";
   };
   $("fabrication").onclick=()=>requestFabrication(false);
   $("fabrication-parts").onclick=()=>requestFabrication(true);
