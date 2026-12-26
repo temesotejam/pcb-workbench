@@ -2,7 +2,7 @@
 Not a general Excellon reader: slots, other tools and alternate modes are rejected.
 """
 from collections import Counter
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, ROUND_FLOOR, ROUND_CEILING
 import re
 
 NUM = r"[+-]?\d+(?:\.\d+)?"
@@ -11,6 +11,33 @@ MICRON = Decimal("0.001")
 
 def micron(value):
     return Decimal(str(value)).quantize(MICRON, rounding=ROUND_HALF_UP)
+
+
+def drill_coordinate_candidates(value):
+    """At an exact half-micron both adjacent plot coordinates are equally near."""
+    nearest = micron(value)
+    if abs(value - nearest) != MICRON / 2:
+        return (nearest,)
+    return (value.quantize(MICRON, rounding=ROUND_FLOOR),
+            value.quantize(MICRON, rounding=ROUND_CEILING))
+
+
+def index_hole(centers, expected, x, y, drill, kind):
+    canonical = (micron(x), micron(y), micron(drill), kind)
+    for cx in drill_coordinate_candidates(x):
+        for cy in drill_coordinate_candidates(y):
+            if (cx, cy) in centers:
+                raise ValueError("Duplicate nominal mixed drill center or ambiguous quantization")
+            centers[cx, cy] = canonical[:2]
+    expected[canonical] += 1
+
+
+def normalize_hole_hits(actual, centers):
+    normalized = Counter()
+    for (x, y, diameter, kind), count in actual.items():
+        cx, cy = centers.get((x, y), (x, y))
+        normalized[cx, cy, diameter, kind] += count
+    return normalized
 
 
 def parse_via_drills(text, *, copper_layers=2):
@@ -185,7 +212,7 @@ def _audit_classified_drills(plotted, components, vias, hole_class, *, copper_la
                else "via-only" if vias else "drill-free")
     if hole_class != derived:
         raise ValueError("Invalid mixed drill expectations: hole class mismatch")
-    expected, keys, centers = Counter(), set(), set()
+    expected, keys, centers = Counter(), set(), {}
     for kind, rows in (("ComponentDrill", components), ("ViaDrill", vias)):
         for p in rows:
             fields = {"ref", "pin", "x", "y", "drill"} if kind == "ComponentDrill" else {"x", "y", "drill", "diameter", "net"}
@@ -204,21 +231,21 @@ def _audit_classified_drills(plotted, components, vias, hole_class, *, copper_la
                   or type(p["diameter"]) not in (int, float)
                   or not p["drill"] < p["diameter"] <= 100):
                 raise ValueError("Invalid via identity or diameter")
-            x = micron(100 + Decimal(str(p["x"])))
-            y = micron(-100 + Decimal(str(p["y"])))
-            if (x, y) in centers:
-                raise ValueError("Duplicate nominal mixed drill center")
-            centers.add((x, y))
-            expected[(x, y, micron(p["drill"]), kind)] += 1
+            # The pinned plot uses a 1 um decimal grid. Binary floating-point
+            # formatting may choose either neighbor at an exact half-grid tie.
+            # Never allow an adjacent coordinate away from such a tie.
+            index_hole(centers, expected, 100 + Decimal(str(p["x"])),
+                       -100 + Decimal(str(p["y"])), p["drill"], kind)
     path = files[0]
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 32 * 1024 * 1024:
         raise ValueError("Invalid mixed drill file")
     actual = _parse_round_drills(path.read_text(encoding="ascii"), copper_layers=copper_layers, tool_kind=None,
                                  require_no_tools=hole_class == "drill-free")
-    if actual != expected:
+    normalized = normalize_hole_hits(actual, centers)
+    if normalized != expected:
         raise ValueError("Plated mixed drill parity mismatch: missing " +
-                         str(list((expected-actual).elements())[:10]) +
-                         "; extra " + str(list((actual-expected).elements())[:10]))
+                         str(list((expected-normalized).elements())[:10]) +
+                         "; extra " + str(list((normalized-expected).elements())[:10]))
     return {"file": path.name, "platedComponentHoles": len(components), "platedViaHoles": len(vias),
             "resolutionMm": 0.001, "coordinateSystem": "absolute metric; x=100+x_model, y=-100+y_model",
             "platingQualified": False, "orderReady": False}
