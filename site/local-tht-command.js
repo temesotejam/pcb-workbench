@@ -1,6 +1,6 @@
 // Shared, explicit command boundary for the local-THT common review.
 // No file writes, supplier authentication, or manufacturing admission.
-import {createLocalThtCommonReviewDocument,openLocalThtCommonReviewDocument,editLocalThtCommonReviewDocument,importLocalThtLogicalBundle} from "./round-tht-migration.js";
+import {createLocalThtCommonReviewDocument,openLocalThtCommonReviewDocument,editLocalThtCommonReviewDocument,importLocalThtLogicalBundle,upgradeLocalThtFourLayerDraft} from "./round-tht-migration.js";
 import {mixedReviewWaypoint} from "./round-tht-board.js";
 const exact=(o,k)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join(",")===k;
 export const LOCAL_COMMAND_LIMIT=2000000;
@@ -17,6 +17,9 @@ export function runLocalCommand(catalog,current,command){
     case "open":
       if(!exact(command,"document,type"))throw Error("Explicit document required");
       return openLocalThtCommonReviewDocument(catalog,command.document);
+    case "upgrade-four-layer":
+      if(!current||!exact(command,"type"))throw Error("Open a two-layer draft first");
+      return upgradeLocalThtFourLayerDraft(catalog,current);
     case "import-logical":
       if(!exact(command,"bundle,type"))throw Error("Explicit logical bundle required");
       return importLocalThtLogicalBundle(catalog,command.bundle);
@@ -32,13 +35,13 @@ export function runLocalCommand(catalog,current,command){
 }
 
 // Convert graphical pin selection into the same explicit atomic command as CLI.
-export function localGraphicEdit(mode,from,to,waypoints=[],width=.25,layer="top"){
+export function localGraphicEdit(mode,from,to,waypoints=[],width=.25,layer="top",fourLayer=false){
   const endpoint=p=>p&&typeof p.ref==="string"&&typeof p.pin==="string";
   if(!endpoint(from)||!endpoint(to)||(from.ref===to.ref&&from.pin===to.pin))throw Error("異なる端子を選択してください");
   const a={ref:from.ref,pin:from.pin},b={ref:to.ref,pin:to.pin};
   if(mode==="connect")return {type:"connect-pins",from:a,to:b,waypoints:[]};
-  if(mode!=="route"||!Number.isFinite(width)||width<.05||width>5||!["top","bottom"].includes(layer)||
+  if(mode!=="route"||!Number.isFinite(width)||width<.05||width>5||!(fourLayer?["top","inner1","inner2","bottom"]:["top","bottom"]).includes(layer)||
      !Array.isArray(waypoints)||waypoints.length>100||
-     waypoints.some(p=>!mixedReviewWaypoint(p,true)))throw Error("配線設定が不正です");
-  return {type:"add-route",from:a,to:b,layer,width,waypoints:waypoints.map(p=>({x:p.x,y:p.y,...(p.via?{via:{diameter:p.via.diameter,drill:p.via.drill}}:{})}))};
+     waypoints.some(p=>!mixedReviewWaypoint(p,true,fourLayer)))throw Error("配線設定が不正です");
+  return {type:"add-route",from:a,to:b,layer,width,waypoints:waypoints.map(p=>({x:p.x,y:p.y,...(p.via?{via:{diameter:p.via.diameter,drill:p.via.drill,...(fourLayer?{toLayer:p.via.toLayer}:{})}}:{})}))};
 }
