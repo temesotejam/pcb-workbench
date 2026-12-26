@@ -2557,9 +2557,35 @@ for(const target of [doc,mixed]){
       assert.equal(Object.keys(manifest.files).filter(p=>p.startsWith("plots/")).length,7);
       assert.ok(!Object.keys(manifest.files).some(p=>/BOM|CPL/i.test(p)));
       const originalZip=readFileSync(output);
-      const {hostedLocalThtReviewSummary,hostedLocalThtPartsReviewSummary,hostedCommonReviewSummary}=await import("../library/browser-independent-review-project.js");
+      const {hostedLocalThtReviewSummary,hostedLocalThtPartsReviewSummary,hostedCommonReviewSummary,hostedLocalThtFourLayerReviewSummary}=await import("../library/browser-independent-review-project.js");
       const {zipSync,unzipSync,strToU8}=await import("fflate");
       const sourceBytes=new TextEncoder().encode(snapshot);
+      const fourBytes=new TextEncoder().encode(fourSnapshot),fourData=readFileSync(fourZip);
+      const fourSummary=await hostedLocalThtFourLayerReviewSummary(fourData,fourBytes);
+      assert.equal(fourSummary.copperLayers,4);
+      assert.equal(fourSummary.files,13);
+      assert.equal(fourSummary.componentHoles,four.report.expectedDrills.length);
+      assert.equal(fourSummary.viaHoles,four.report.expectedVias.length);
+      await assert.rejects(()=>hostedLocalThtReviewSummary(fourData,fourBytes));
+      await assert.rejects(()=>hostedLocalThtFourLayerReviewSummary(originalZip,sourceBytes));
+      await assert.rejects(()=>hostedLocalThtFourLayerReviewSummary(fourData,sourceBytes));
+      for(const mutate of [
+        m=>delete m.gerber.layers["In2.Cu"],
+        m=>m.gerber.layers["In1.Cu"].smdPadFlashes=1,
+        m=>m.gerber.layers["In1.Cu"].viaFlashes++,
+        m=>m.gerber.layers["In2.Cu"].regions=1,
+        m=>m.gerber.layers["In2.Cu"].tracks=-1,
+        m=>m.orderReady=true,
+        m=>m.localThtReview.partIds=["wrong"]
+      ]){
+        const f=unzipSync(fourData),m=JSON.parse(new TextDecoder().decode(f["review-manifest.json"]));
+        mutate(m);f["review-manifest.json"]=strToU8(JSON.stringify(m));
+        await assert.rejects(()=>hostedLocalThtFourLayerReviewSummary(zipSync(f),fourBytes));
+      }
+      const alteredFour=unzipSync(fourData);
+      const innerFile="plots/"+fourManifest.gerber.layers["In1.Cu"].file;
+      alteredFour[innerFile][0]^=1;
+      await assert.rejects(()=>hostedLocalThtFourLayerReviewSummary(zipSync(alteredFour),fourBytes));
       // Explicit offline archive; the ordinary hosted format must remain unchanged.
       assert.throws(()=>reviewCommonDrills(input,{...options,partsReview:true,outputPath:undefined}),/Parts review requires/);
       const tablesOutput=join(dir,"DO_NOT_ORDER-local-tht-tables.zip");
