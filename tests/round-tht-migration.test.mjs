@@ -1619,3 +1619,49 @@ test("graphical local through-via commands preserve dimensions and share atomic 
   assert.throws(()=>runLocalCommand(base,state.document,{type:"edit",edits:[invalid]}));
   assert.equal(JSON.stringify(state.document),before);
 });
+
+import {prepareLocalThtFabricationReview} from "../site/round-tht-migration.js";
+test("local four-layer draft upgrades old via copper and permits inner routing without fabrication admission",()=>{
+  for(const mixed of [false,true]){
+    const base=mixed?realCatalog:{version:1,parts:[]};
+    let state=createLocalThtCommonReviewDocument(base,"Local four-layer coupon",40,30);
+    if(mixed){
+      const part=base.parts.find(p=>p.lcsc==="C17414");
+      const reference={...clone(smd),lcsc:part.lcsc,manufacturerPart:part.manufacturerPart,package:part.package};
+      state=openLocalThtCommonReviewDocument(base,{...state.document,evidence:enableUnusedIndependentRegisteredDraftBatch(base,{...state.document.project,schemaVersion:1},[],[reference])});
+    }
+    const end=mixed?pin("R1","1"):pin("J2","2");
+    const edit=e=>{state=runLocalCommand(base,state.document,{type:"edit",edits:[e]})};
+    edit({type:"register-local-tht",id:"header",reference:tht});
+    edit({type:"add-local-component",id:"header",x:-8,y:0,rotation:0});
+    edit(mixed?{type:"add-component",lcsc:"C17414",x:8,y:0,rotation:0}:{type:"add-local-component",id:"header",x:8,y:0,rotation:0});
+    edit({type:"connect-pins",from:pin("J1","2"),to:end,waypoints:[]});
+    const oldPoints=[{x:-2,y:1,via:{diameter:.8,drill:.4}},...(mixed?[{x:2,y:1,via:{diameter:.8,drill:.4}}]:[])];
+    edit(localGraphicEdit("route",pin("J1","2"),end,oldPoints,.25,"top"));
+    const previous=state, snapshot=JSON.stringify(previous.document);
+    state=runLocalCommand(base,state.document,{type:"upgrade-four-layer"});
+    assert.equal(state.document.version,2);
+    assert.equal(state.document.project.schemaVersion,4);
+    assert.equal(state.document.project.board.copperLayerCount,4);
+    assert.deepEqual(state.report.preview.segments,previous.report.preview.segments);
+    assert.deepEqual(state.report.expectedVias,previous.report.expectedVias);
+    assert.equal(JSON.stringify(previous.document),snapshot);
+    assert.throws(()=>runLocalCommand(base,state.document,{type:"upgrade-four-layer"}));
+    edit({type:"remove-route",id:"T1"});
+    const points=[{x:-2,y:1,via:{diameter:.8,drill:.4,toLayer:"inner1"}},{x:2,y:1,via:{diameter:.8,drill:.4,toLayer:mixed?"top":"inner2"}}];
+    edit(localGraphicEdit("route",pin("J1","2"),end,points,.25,"top",true));
+    assert.deepEqual(state.report.preview.segments.map(s=>s.layer),["top","inner1",mixed?"top":"inner2"]);
+    assert.equal(state.report.expectedVias.length,2);
+    assert.equal(state.report.orderReady,false);
+    assert.equal(state.report.independentDrcExecuted,false);
+    assert.equal(openLocalThtCommonReviewDocument(base,clone(state.document)).report.board,state.report.board);
+    assert.ok(state.report.board.includes("In1.Cu"));
+    assert.throws(()=>prepareLocalThtFabricationReview(base,state.document),/two-layer/);
+    const before=JSON.stringify(state.document);
+    const bad={...localGraphicEdit("route",pin("J1","2"),end,points,.25,"top",true),waypoints:[{x:0,y:0,via:{diameter:.8,drill:.4,toLayer:"top"}}]};
+    assert.throws(()=>runLocalCommand(base,state.document,{type:"edit",edits:[{type:"remove-route",id:"T1"},bad]}));
+    assert.equal(JSON.stringify(state.document),before);
+    assert.equal(exportLocalThtLogicalBundle(base,state.document).orderReady,false);
+    assert.equal(exportLocalThtAssemblyReview(base,state.document).orderReady,false);
+  }
+});
