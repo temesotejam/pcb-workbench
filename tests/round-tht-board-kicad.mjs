@@ -2506,7 +2506,7 @@ for(const target of [doc,mixed]){
       assert.equal(Object.keys(manifest.files).filter(p=>p.startsWith("plots/")).length,7);
       assert.ok(!Object.keys(manifest.files).some(p=>/BOM|CPL/i.test(p)));
       const originalZip=readFileSync(output);
-      const {hostedLocalThtReviewSummary,hostedCommonReviewSummary}=await import("../library/browser-independent-review-project.js");
+      const {hostedLocalThtReviewSummary,hostedLocalThtPartsReviewSummary,hostedCommonReviewSummary}=await import("../library/browser-independent-review-project.js");
       const {zipSync,unzipSync,strToU8}=await import("fflate");
       const sourceBytes=new TextEncoder().encode(snapshot);
       // Explicit offline archive; the ordinary hosted format must remain unchanged.
@@ -2529,6 +2529,20 @@ for(const target of [doc,mixed]){
         assert.equal(createHash("sha256").update(payload[name]).digest("hex"),tablesManifest.files[name].sha256);
       assert.ok(new TextDecoder().decode(payload["REVIEW_ONLY-parts.csv"]).includes('"local","local-header",""'));
       await assert.rejects(()=>hostedLocalThtReviewSummary(tablesZip,sourceBytes));
+      const {exportLocalThtAssemblyReview}=await import("../site/round-tht-migration.js");
+      const expectedTables=exportLocalThtAssemblyReview(catalog,state.document);
+      const partsSummary=await hostedLocalThtPartsReviewSummary(tablesZip,sourceBytes,expectedTables);
+      assert.equal(partsSummary.partsCount,state.document.project.components.length);
+      await assert.rejects(()=>hostedLocalThtPartsReviewSummary(originalZip,sourceBytes,expectedTables));
+      await assert.rejects(()=>hostedLocalThtPartsReviewSummary(tablesZip,sourceBytes,{...expectedTables,partsCsv:"wrong"}));
+      const altered=unzipSync(tablesZip),alteredReport=JSON.parse(new TextDecoder().decode(altered["REVIEW_ONLY-anchor-audit.json"]));
+      alteredReport.placements[0].modelXmm++;
+      altered["REVIEW_ONLY-anchor-audit.json"]=strToU8(JSON.stringify(alteredReport));
+      const alteredManifest=JSON.parse(new TextDecoder().decode(altered["review-manifest.json"]));
+      const data=altered["REVIEW_ONLY-anchor-audit.json"];
+      alteredManifest.files["REVIEW_ONLY-anchor-audit.json"]={bytes:data.length,sha256:createHash("sha256").update(data).digest("hex")};
+      altered["review-manifest.json"]=strToU8(JSON.stringify(alteredManifest));
+      await assert.rejects(()=>hostedLocalThtPartsReviewSummary(zipSync(altered),sourceBytes,expectedTables));
       const summary=await hostedLocalThtReviewSummary(originalZip,sourceBytes);
       assert.deepEqual(summary.localPartIds,["local-header"]);
       assert.equal(summary.componentHoles,report.expectedDrills.length);
