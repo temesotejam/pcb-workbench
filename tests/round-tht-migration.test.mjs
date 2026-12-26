@@ -1620,7 +1620,7 @@ test("graphical local through-via commands preserve dimensions and share atomic 
   assert.equal(JSON.stringify(state.document),before);
 });
 
-import {prepareLocalThtFabricationReview} from "../site/round-tht-migration.js";
+import {prepareLocalThtFabricationReview,prepareLocalThtFourLayerFabricationReview} from "../site/round-tht-migration.js";
 test("local four-layer draft upgrades old via copper and permits inner routing without fabrication admission",()=>{
   for(const mixed of [false,true]){
     const base=mixed?realCatalog:{version:1,parts:[]};
@@ -1722,5 +1722,60 @@ test("local board dimensions and identity edits preserve routed copper in two an
     }
     const tables=exportLocalThtAssemblyReview(base,state.document);
     assert.ok(tables.partsCsv.includes('"J10"')&&tables.placementCsv.includes('"J10"'));
+  }
+});
+
+test("local rectangular zone outlines preserve routes and block unfilled manufacturing in two and four layers",()=>{
+  for(const mixed of [false,true])for(const four of [false,true]){
+    const base=mixed?realCatalog:{version:1,parts:[]};
+    let state=createLocalThtCommonReviewDocument(base,"Zone coupon",40,30);
+    if(mixed){
+      const part=base.parts.find(p=>p.lcsc==="C17414");
+      const reference={...clone(smd),lcsc:part.lcsc,manufacturerPart:part.manufacturerPart,package:part.package};
+      state=openLocalThtCommonReviewDocument(base,{...state.document,evidence:enableUnusedIndependentRegisteredDraftBatch(base,{...state.document.project,schemaVersion:1},[],[reference])});
+    }
+    const end=mixed?pin("R1","1"):pin("J2","2");
+    const edit=(...edits)=>{state=runLocalCommand(base,state.document,{type:"edit",edits})};
+    edit({type:"register-local-tht",id:"header",reference:tht},
+      {type:"add-local-component",id:"header",x:-8,y:0,rotation:0},
+      mixed?{type:"add-component",lcsc:"C17414",x:8,y:0,rotation:0}:{type:"add-local-component",id:"header",x:8,y:0,rotation:0},
+      {type:"connect-pins",from:pin("J1","2"),to:end,waypoints:[]});
+    if(four)state=runLocalCommand(base,state.document,{type:"upgrade-four-layer"});
+    const net=state.document.project.nets[0].name;
+    const zone={type:"add-zone",net,layer:four?"inner1":"bottom",clearance:.2,bounds:{xMin:-12,xMax:12,yMin:-4,yMax:4}};
+    const unrouted=state;
+    edit(zone);
+    assert.equal(state.report.board,null);
+    assert.deepEqual(state.report.preview.ratlines,unrouted.report.preview.ratlines);
+    assert.ok(state.report.preview.ratlines.length);
+    edit(localGraphicEdit("route",pin("J1","2"),end,[],.25,"top",four));
+    const routed=state;
+    assert.equal(state.report.preview.ratlines.length,0);
+    const snapshot=JSON.stringify(state.document);
+    assert.deepEqual(openLocalThtCommonReviewDocument(base,clone(state.document)).document,state.document);
+    const prepare=four?prepareLocalThtFourLayerFabricationReview:prepareLocalThtFabricationReview;
+    assert.throws(()=>prepare(base,state.document),/fill verification/);
+    assert.equal(state.report.board,null);
+    assert.equal(state.report.orderReady,false);
+    for(const invalid of [{...zone,layer:four?"inner3":"inner1"},{...zone,net:"UNKNOWN"},
+      {...zone,bounds:{...zone.bounds,xMax:21}},{...zone,clearance:0},
+      {...zone,bounds:{...zone.bounds,extra:0}},{type:"remove-zone",id:"Z2"},
+      {type:"board",width:20,height:30}]){
+      assert.throws(()=>runLocalCommand(base,state.document,{type:"edit",edits:[{type:"rename",name:"Rollback"},invalid]}));
+      assert.equal(JSON.stringify(state.document),snapshot);
+    }
+    const bad=clone(state.document);bad.project.zones.push(clone(bad.project.zones[0]));
+    assert.throws(()=>openLocalThtCommonReviewDocument(base,bad));
+    edit({type:"update-zone",id:"Z1",net,layer:"top",clearance:.3,bounds:{...zone.bounds,yMax:6}},
+      {type:"rename-net",name:net,newName:"PLANE"});
+    assert.equal(state.document.project.zones[0].net,"PLANE");
+    assert.equal(state.document.project.zones[0].clearance,.3);
+    assert.equal(state.document.project.routes[0].net,"PLANE");
+    assert.deepEqual(state.report.preview.segments,routed.report.preview.segments);
+    edit({type:"remove-zone",id:"Z1"});
+    assert.equal(Object.hasOwn(state.document.project,"zones"),false);
+    assert.ok(state.report.board);
+    assert.equal(state.report.orderReady,false);
+    assert.equal(JSON.stringify(routed.document),snapshot);
   }
 });
