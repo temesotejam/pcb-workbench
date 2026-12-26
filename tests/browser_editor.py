@@ -6798,6 +6798,19 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert local_doc["project"]["components"][1]["schematic"]["y"] != 0
             assert local_doc["project"]["nets"][0]["schematicWires"][0]["from"] == start
             assert "@local-tht/" not in json.dumps(local_doc)
+            import csv, io
+            for mode, expected in [("parts-review", "Local part ID"), ("placement-review", "Model anchor X (mm)")]:
+                with local_page.expect_download() as output:
+                    lt(mode).click()
+                assert output.value.suggested_filename == "DO_NOT_ORDER-local-tht-"+mode+".csv"
+                rows = list(csv.DictReader(io.StringIO(Path(output.value.path()).read_text())))
+                assert [row["Designator"] for row in rows] == ["J1","J2"]
+                assert all(row["Review scope"] == "DO_NOT_ORDER_REFERENCE_ONLY" for row in rows)
+                assert expected in rows[0]
+                if mode == "parts-review":
+                    assert all(row["Local part ID"] == "header" and row["Catalog LCSC (unverified)"] == "" for row in rows)
+                else:
+                    assert [float(row["Model anchor X (mm)"]) for row in rows] == [-8,8]
             expect(lt("fabrication")).to_be_enabled()
             endpoint = "/api/local-tht-fabrication-review"
             info = {"service":"pcbwb-local-tht-fabrication-review-v1","orderReady":False,
@@ -6833,6 +6846,8 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert "thru_hole" in Path(output.value.path()).read_text()
             lt("new").click()
             expect(lt("board")).to_be_disabled()
+            expect(lt("parts-review")).to_be_disabled()
+            expect(lt("placement-review")).to_be_disabled()
             lt("load").set_input_files({"name":"local.json","mimeType":"application/json","buffer":json.dumps(local_doc).encode()})
             expect(lt("board")).to_be_enabled()
             # Use graphical pins for a second net and route; validate against the same JSON.
