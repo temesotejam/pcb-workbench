@@ -1,6 +1,7 @@
 // Shared, explicit command boundary for the local-THT common review.
 // No file writes, supplier authentication, or manufacturing admission.
 import {createLocalThtCommonReviewDocument,openLocalThtCommonReviewDocument,editLocalThtCommonReviewDocument,importLocalThtLogicalBundle} from "./round-tht-migration.js";
+import {mixedReviewWaypoint} from "./round-tht-board.js";
 const exact=(o,k)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join(",")===k;
 export const LOCAL_COMMAND_LIMIT=2000000;
 export function parseLocalCommand(text){
@@ -36,8 +37,8 @@ export function localGraphicEdit(mode,from,to,waypoints=[],width=.25,layer="top"
   if(!endpoint(from)||!endpoint(to)||(from.ref===to.ref&&from.pin===to.pin))throw Error("異なる端子を選択してください");
   const a={ref:from.ref,pin:from.pin},b={ref:to.ref,pin:to.pin};
   if(mode==="connect")return {type:"connect-pins",from:a,to:b,waypoints:[]};
-  if(mode!=="route"||!Number.isFinite(width)||width<=0||!["top","bottom"].includes(layer)||
+  if(mode!=="route"||!Number.isFinite(width)||width<.05||width>5||!["top","bottom"].includes(layer)||
      !Array.isArray(waypoints)||waypoints.length>100||
-     waypoints.some(p=>!Number.isFinite(p?.x)||!Number.isFinite(p?.y)))throw Error("配線設定が不正です");
-  return {type:"add-route",from:a,to:b,layer,width,waypoints:waypoints.map(p=>({x:p.x,y:p.y}))};
+     waypoints.some(p=>!mixedReviewWaypoint(p,true)))throw Error("配線設定が不正です");
+  return {type:"add-route",from:a,to:b,layer,width,waypoints:waypoints.map(p=>({x:p.x,y:p.y,...(p.via?{via:{diameter:p.via.diameter,drill:p.via.drill}}:{})}))};
 }

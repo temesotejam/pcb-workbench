@@ -1,5 +1,6 @@
 // Opt-in working copy mounted in the normal editor. Never writes autosave.
 import {parseLocalCommand,runLocalCommand,LOCAL_COMMAND_LIMIT,localGraphicEdit} from "./local-tht-command.js";
+import {appendRouteWaypoint,routeDraftCopper} from "./route-geometry.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {localThtSchematicView,exportLocalThtLogicalBundle,exportLocalThtAssemblyReview} from "./round-tht-migration.js";
 export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,readServiceJson}){
@@ -51,8 +52,12 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <svg id="local-tht-schematic" role="group" aria-label="回路図端子と配線" style="display:block;width:100%;max-width:720px;height:320px;background:#19232e;color:#e5e7eb;touch-action:none"></svg>
   <h3>PCB上で編集（上面視・参考）</h3>
   <label>操作<select id="local-tht-mode"><option value="connect">端子間の論理接続</option><option value="route">手動配線</option><option value="move">部品移動</option></select></label>
-  <label>配線幅 mm<input id="local-tht-route-width" type="number" value="0.25" min="0.01" step="0.05"></label>
-  <label>銅箔層<select id="local-tht-layer"><option value="top">表</option><option value="bottom">裏</option></select></label>
+  <label>配線幅 mm<input id="local-tht-route-width" type="number" value="0.25" min="0.05" max="5" step="0.05"></label>
+  <label>開始銅箔層<select id="local-tht-layer"><option value="top">表</option><option value="bottom">裏</option></select></label>
+  <label>ビア外径 mm<input id="local-tht-via-diameter" type="number" value="0.8" step="any"></label>
+  <label>ビア穴径 mm<input id="local-tht-via-drill" type="number" value="0.4" step="any"></label>
+  <label><input type="checkbox" id="local-tht-via-next">次の経由点に貫通ビアを追加（表裏切替）</label>
+  <button type="button" id="local-tht-undo-point">最後の仮経由点を削除</button>
   <button type="button" id="local-tht-cancel">選択・仮配線を解除</button>
   <p id="local-tht-selection" aria-live="polite"></p>
   <svg id="local-tht-preview" role="group" aria-label="PCB端子と配線" style="display:block;width:100%;max-width:720px;height:320px;background:#152d25;touch-action:manipulation"></svg>
@@ -68,7 +73,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));
     parent.append(n);return n;
   };
-  const clearDraft=()=>{selected=null;points=[]};
+  const clearDraft=()=>{selected=null;points=[];$("via-next").checked=false};
   const runEdit=edit=>replace(runLocalCommand(catalog(),state.document,{type:"edit",edits:[edit]}));
   // Same existing schematic UI and atomic edit path as the other editor.
   const renderSchematic=attachGraphicEditor($("schematic"),"schematic",change=>attempt(()=>{
@@ -78,6 +83,9 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   }),status);
   const renderPreview=()=>{
     svg.replaceChildren();
+    const routing=!!state&&!!selected&&$("mode").value==="route";
+    for(const id of ["via-next","via-diameter","via-drill"])$(id).disabled=!routing;
+    $("undo-point").disabled=!routing||!points.length;
     if(!state)return;
     const {width:w,height:h}=state.document.project.board;
     const preview=state.report.preview;
@@ -90,9 +98,15 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       node("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#cba34e","pointer-events":"none"});
       node("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#172620","pointer-events":"none"});
     }
-    if(selected&&$("mode").value==="route"){
-      let previous=selected;
-      for(const p of points){line(previous,p,{stroke:"#fff","stroke-width":.12,"stroke-dasharray":".4 .3","pointer-events":"none"});previous=p}
+    let activeLayer=$("layer").value;
+    if(routing){
+      const draft=routeDraftCopper({start:selected,waypoints:points,width:$("route-width").valueAsNumber,startLayer:activeLayer});
+      activeLayer=draft.layer;
+      for(const s of draft.segments)line(s.from,s.to,{stroke:s.layer==="top"?"#e9a35c":"#76b9ef","stroke-width":.16,"stroke-dasharray":".4 .3","pointer-events":"none","data-local-draft-layer":s.layer});
+      for(const v of draft.vias){
+        node("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#cba34e",stroke:"#fff","stroke-width":.1,"pointer-events":"none","data-local-draft-via":""});
+        node("circle",{cx:v.x,cy:-v.y,r:v.drill/2,fill:"#172620","pointer-events":"none"});
+      }
     }
     for(const p of preview.pads){
       const active=selected?.ref===p.ref&&selected?.pin===p.pin;
@@ -105,17 +119,19 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       }else node("rect",{x:-p.width/2,y:-p.height/2,width:p.width,height:p.height,rx:p.shape==="pill"?p.radius:0,...style},group);
       const label=node("title",{},group);label.textContent=p.ref+":"+p.pin;
       const choose=()=>{
-        if(!selected||$("mode").value==="move"){selected=p;points=[];renderPreview();return}
+        if(!selected||$("mode").value==="move"){selected=p;points=[];$("via-next").checked=false;renderPreview();return}
         attempt(()=>runEdit(localGraphicEdit($("mode").value,selected,p,points,$("route-width").valueAsNumber,$("layer").value)));
       };
       group.addEventListener("click",e=>{e.stopPropagation();choose()});
       group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();choose()}});
     }
-    $("selection").textContent=selected?selected.ref+":"+selected.pin+" 選択中 / 仮経由点 "+points.length:
+    $("selection").textContent=selected?selected.ref+":"+selected.pin+" 選択中 / 仮経由点 "+points.length+(routing?" / 現在層 "+(activeLayer==="top"?"表":"裏"):""):
       "端子を選択してください。移動は端子選択後に基板上をクリック。";
   };
   $("mode").onchange=()=>{clearDraft();renderPreview()};
   $("layer").onchange=()=>{clearDraft();renderPreview()};
+  $("route-width").onchange=()=>{clearDraft();renderPreview()};
+  $("undo-point").onclick=()=>{if(points.length){points.pop();$("via-next").checked=false;renderPreview()}};
   $("cancel").onclick=()=>{clearDraft();renderPreview()};
   svg.onclick=e=>{
     if(!state||!selected)return;
@@ -125,7 +141,14 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     const point={x:snap(q.x),y:snap(-q.y)};
     const {width,height}=state.document.project.board;
     if(Math.abs(point.x)>width/2||Math.abs(point.y)>height/2)return;
-    if($("mode").value==="route"&&points.length<100){points.push(point);renderPreview()}
+    if($("mode").value==="route")attempt(()=>{
+      const width=$("route-width").valueAsNumber;
+      if(!Number.isFinite(width)||width<.05||width>5)throw Error("配線幅は0.05～5 mmです");
+      const via=$("via-next").checked||e.shiftKey?
+        {diameter:$("via-diameter").valueAsNumber,drill:$("via-drill").valueAsNumber}:undefined;
+      const next=appendRouteWaypoint(state.document.project,{start:selected,waypoints:points,width},q,via);
+      points=next.waypoints;$("via-next").checked=false;renderPreview();
+    })
     else if($("mode").value==="move"){
       const c=state.document.project.components.find(c=>c.ref===selected.ref);
       if(c)attempt(()=>runEdit({type:"place",view:"pcb",ref:c.ref,rotation:c.pcb.rotation,...point}));

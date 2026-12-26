@@ -1,3 +1,10 @@
+### Graphical local THT through-via routing (2026-12-26 JST)
+
+- PR #550 final head 8c4ba1d3 passed build/Chromium 51898209531, hosted container 51898209521 and independent manufacturing 51898209554; squash merged 5ab5f854. Actual manufacturing job log confirmed authenticated live Chromium THT-only and mixed parts archives, plus synthetic POST cancellation.
+- Candidate: use existing two-layer route geometry to insert explicit through-vias from the local common PCB editor with one-shot checkbox or Shift-click, editable drill/outer diameter, layer-aware draft colors, active-layer label and undo-last-point. Preserve the via in the shared graphical command; final model still rejects invalid geometry or disconnected endpoints. No manufacturing admission changes.
+- Actual-source isolated V8 geometry/command assertions 16/16 passed (imports adapted, not full model/DOM); editor syntax parsed. Added shared model regression and extended authenticated real Chromium/KiCad THT-only route to include a graphical via, undo and invalid dimension rejection, with exact saved waypoint and independent plated-via count assertions. Mixed fixture remains a second end-to-end case. Full candidate CI pending. Local Git DNS still fails, Bun and KiCad CLI absent; no local browser integration claimed.
+- Next: verify final-head CI and repair failures, then widen local common stack/geometry profiles using existing detached four-layer support. Public deployment and JLCPCB assembly verification remain outstanding. No dependencies, existing user designs, orders or payments changed.
+
 ### Local THT authenticated browser success and cancel (2026-12-26 JST)
 
 - PR #549 final head 7748cc9f passed build/Chromium 51891922968, manufacturing 51891922982 and hosted container 51891922953; squash merged eb5bfec1. Existing real KiCad HTTP tests passed; explicit browser success for local THT parts archives was still absent.

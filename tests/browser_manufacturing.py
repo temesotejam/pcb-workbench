@@ -65,9 +65,31 @@ def check_local_identity_browser(context, origin, fixture_dir):
             lt("mode").select_option("route")
             lt("layer").select_option(layer)
             lt("preview").locator('[data-local-pad="J1:'+number+'"]').click()
+            if number == "1":
+                def via_point():
+                    lt("preview").scroll_into_view_if_needed()
+                    xy = lt("preview").evaluate("(svg)=>{const p=new DOMPoint(0,1.25).matrixTransform(svg.getScreenCTM());return [p.x,p.y]}")
+                    page.mouse.click(*xy)
+                # A malformed via is rejected without adding a draft point.
+                lt("via-drill").fill("0.8")
+                lt("via-next").check()
+                via_point()
+                expect(lt("status")).to_contain_text("拒否")
+                expect(lt("preview").locator("[data-local-draft-via]")).to_have_count(0)
+                lt("via-drill").fill("0.4")
+                via_point()
+                expect(lt("preview").locator("[data-local-draft-via]")).to_have_count(1)
+                expect(lt("selection")).to_contain_text("現在層 裏")
+                expect(lt("via-next")).not_to_be_checked()
+                lt("undo-point").click()
+                expect(lt("preview").locator("[data-local-draft-via]")).to_have_count(0)
+                expect(lt("selection")).to_contain_text("現在層 表")
+                lt("via-next").check()
+                via_point()
+                expect(lt("preview").locator("[data-local-draft-via]")).to_have_count(1)
             lt("preview").locator('[data-local-pad="J2:'+number+'"]').click()
             expect(lt("preview").locator("[data-local-ratline]")).to_have_count(0)
-        expect(lt("preview").locator("[data-local-segment]")).to_have_count(2)
+        expect(lt("preview").locator("[data-local-segment]")).to_have_count(3)
         endpoint = origin + "/api/local-tht-parts-review"
         for mixed in (False, True):
             if mixed:
@@ -77,6 +99,10 @@ def check_local_identity_browser(context, origin, fixture_dir):
             expected = save()
             assert len(expected["project"]["components"]) == 2
             assert sum("localPartId" in c for c in expected["project"]["components"]) == (1 if mixed else 2)
+            via_count = sum("via" in point for route in expected["project"]["routes"] for point in route["waypoints"])
+            if not mixed:
+                assert via_count == 1
+                assert expected["project"]["routes"][0]["waypoints"] == [{"x": 0, "y": -1.25, "via": {"diameter": 0.8, "drill": 0.4}}]
             expect(lt("fabrication-parts")).to_be_enabled()
             count = len(downloads)
             with page.expect_download(timeout=390000) as event:
@@ -102,6 +128,7 @@ def check_local_identity_browser(context, origin, fixture_dir):
                 assert manifest["independentDrcExecuted"] is True
                 assert manifest["drc"]["errors"] == manifest["drc"]["unconnected"] == 0
                 assert manifest["drill"]["platedComponentHoles"] == (2 if mixed else 4)
+                assert manifest["drill"]["platedViaHoles"] == via_count
                 assert manifest["netAudit"]["serializedNetAssignmentsVerified"] is True
                 assert json.loads(archive.read("design.json")) == expected
                 assert len(manifest["files"]) == 14
