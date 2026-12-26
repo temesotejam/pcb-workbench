@@ -2466,8 +2466,8 @@ for(const target of [doc,mixed]){
   let four=upgradeLocalThtFourLayerDraft(catalog,state.document);
   const first=four.document.project.routes[0];
   const segment=four.report.preview.segments[0];
-  const at=(t,toLayer)=>({x:segment.from.x+(segment.to.x-segment.from.x)*t,
-    y:segment.from.y+(segment.to.y-segment.from.y)*t,via:{diameter:.8,drill:.4,toLayer}});
+  const at=(t,toLayer)=>({x:Number((segment.from.x+(segment.to.x-segment.from.x)*t).toFixed(6)),
+    y:Number((segment.from.y+(segment.to.y-segment.from.y)*t).toFixed(6)),via:{diameter:.8,drill:.4,toLayer}});
   four=editLocalThtCommonReviewDocument(catalog,four.document,{type:"remove-route",id:first.id});
   const incomplete=four.document;
   assert.throws(()=>prepareLocalThtFourLayerFabricationReview(catalog,incomplete),/unrouted local THT/);
