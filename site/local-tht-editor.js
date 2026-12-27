@@ -32,6 +32,8 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <label>接続済み端子<select id="local-tht-disconnect-pin"></select></label>
   <button type="button" id="local-tht-disconnect">選択端子を切断</button>
   <label>配線<select id="local-tht-route-select"></select></label>
+  <label>選択配線の幅 mm<input id="local-tht-edit-route-width" type="number" min="0.05" max="5" step="any"></label>
+  <button type="button" id="local-tht-update-route-width" disabled>選択配線の幅を変更</button>
   <button type="button" id="local-tht-remove-route">選択配線を削除</button>
   <p>配線削除は論理接続を保持します。部品削除には先に配線と論理接続を解除してください。登録部品定義は保持します。</p>
   <label>ネット<select id="local-tht-net-select"></select></label>
@@ -287,6 +289,16 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     if(routes.some(r=>r.id===routePrevious))routeSelect.value=routePrevious;
     $("remove-route").disabled=!routes.some(r=>r.id===routeSelect.value);
   };
+  const loadRouteWidth=()=>{
+    const route=state?.document.project.routes.find(r=>r.id===$("route-select").value);
+    $("edit-route-width").value=route?String(route.width):"";
+    $("edit-route-width").disabled=$("update-route-width").disabled=!route;
+  };
+  $("route-select").onchange=loadRouteWidth;
+  $("update-route-width").onclick=()=>attempt(()=>{
+    if(!$("update-route-width").disabled)runEdit({type:"update-route-width",id:$("route-select").value,
+      width:$("edit-route-width").valueAsNumber});
+  });
   $("ref-select").onchange=updateRemovalControls;
   $("disconnect-pin").onchange=updateRemovalControls;
   const render=()=>{
@@ -336,7 +348,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     $("zone-add").disabled=!project.nets.length||(project.zones?.length??0)>=16;
     $("zone-update").disabled=$("zone-remove").disabled=!project.zones?.length;
     loadZoneFields();
-    updateRemovalControls();
+    updateRemovalControls();loadRouteWidth();
     $("inspect").textContent=JSON.stringify({name:project.name,board:project.board,
       localParts:localParts.map(p=>({id:p.id,manufacturerPart:p.reference.manufacturerPart,pins:p.reference.pads.map(x=>x.pin)})),
       components:project.components,nets:project.nets,routes:project.routes,

@@ -6924,7 +6924,22 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(lt("remove-ref")).to_be_disabled()
                 expect(lt("disconnect")).to_be_disabled()
                 lt("route-select").select_option("T1")
+                before_width = json.loads(lt("inspect").text_content())
+                old_width = before_width["routes"][0]["width"]
+                expect(lt("edit-route-width")).to_have_value(str(old_width))
+                lt("edit-route-width").fill("0.35")
+                lt("update-route-width").click()
+                expect(lt("status")).to_contain_text("変更反映済み")
+                expected_width = json.loads(json.dumps(before_width))
+                expected_width["routes"][0]["width"] = 0.35
+                assert json.loads(lt("inspect").text_content()) == expected_width
+                assert all(float(s.get_attribute("stroke-width")) == 0.35 for s in lt("preview").locator("[data-local-segment]").all())
+                lt("edit-route-width").fill("0.01")
+                lt("update-route-width").click()
+                expect(lt("status")).to_contain_text("以前の設計を保持")
+                assert json.loads(lt("inspect").text_content()) == expected_width
                 lt("remove-route").click()
+                expect(lt("update-route-width")).to_be_disabled()
                 expect(lt("preview").locator("[data-local-segment]")).to_have_count(0)
                 expect(lt("preview").locator("[data-local-ratline]")).to_have_count(1)
                 expect(lt("fabrication")).to_be_disabled()

@@ -1,3 +1,9 @@
+### Local THT route width editing (2026-12-27 JST)
+
+- PR #565 head 954c8810 passed Build/Chromium 52033020575, manufacturing 52033020586 and hosted container 52033020578; squash merged f962af96.
+- Candidate: explicit shared `update-route-width` command and browser selected-route width field. Preserve ID, endpoints, net, waypoints, via geometry and all other objects. Reopen/revalidate the whole copy, including board bounds and via diameter; reject malformed width/unknown ID/extra fields atomically. Existing geometry and fabrication gates stay unchanged; a committed change invalidates old filled review.
+- Executed 92 assertions from the actual added model regression across four generic 2/4-layer THT-only/mixed cases, using 15 actual source modules and actual catalog with adapted ESM/UTF-8/clone/assert shims. Browser module syntax parsed. Added actual Chromium width-change/rollback/removal regression on 2/4-layer coupons; full CI pending. Direct Git DNS failed; Node available, Bun/KiCad CLI absent. Require final-head CI before merge. Next: widen footprint shape support and zone-based connection with independent DRC. No user-design, supplier, approval, order or payment changes.
+
 ### Local THT verified filled copper display (2026-12-27 JST)
 
 - PR #563 final head 59f08326 passed Build/Chromium 52020065424, hosted container 52020065500 and independent manufacturing 52020065523; squash merged be55c920. Actual manufacture job 160842115723 logs show four successful live Chromium local zoned downloads (two THT/mixed coupons in 2/4 layers).

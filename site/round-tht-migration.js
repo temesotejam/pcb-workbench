@@ -966,6 +966,13 @@ export function editLocalThtCommonReviewDocument(base,source,edit){
       }
       break;
     }
+    case "update-route-width":{
+      if(!exact(edit,"id,type,width")||!Number.isFinite(edit.width)||edit.width<.05||edit.width>5||
+         Number(edit.width.toFixed(6))!==edit.width)fail("explicit bounded route width required");
+      const route=project.routes.find(r=>r.id===edit.id);
+      if(!route)fail("unknown route identity");
+      route.width=edit.width;break;
+    }
     case "remove-route":
       if(!exact(edit,"id,type"))fail("explicit route identity required");
       project.routes=removeReviewRoute(projection.doc,edit.id).routes;break;
