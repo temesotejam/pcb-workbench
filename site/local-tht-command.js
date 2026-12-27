@@ -45,3 +45,14 @@ export function localGraphicEdit(mode,from,to,waypoints=[],width=.25,layer="top"
      waypoints.some(p=>!mixedReviewWaypoint(p,true,fourLayer)))throw Error("配線設定が不正です");
   return {type:"add-route",from:a,to:b,layer,width,waypoints:waypoints.map(p=>({x:p.x,y:p.y,...(p.via?{via:{diameter:p.via.diameter,drill:p.via.drill,...(fourLayer?{toLayer:p.via.toLayer}:{})}}:{})}))};
 }
+
+// Move one existing waypoint without changing via dimensions, layer transitions or net identity.
+// Board bounds, copper geometry and all other invariants are checked by the atomic model.
+export function localMoveRouteWaypoint(route,index,point){
+  if(!route||typeof route.id!=="string"||!Array.isArray(route.waypoints)||
+     !Number.isInteger(index)||index<0||index>=route.waypoints.length||
+     !point||!Number.isFinite(point.x)||!Number.isFinite(point.y))throw Error("経由点・移動先が不正です");
+  const waypoints=route.waypoints.map((p,i)=>({...p,...(p.via?{via:{...p.via}}:{}),
+    ...(i===index?{x:point.x,y:point.y}:{})}));
+  return {type:"update-route-geometry",id:route.id,layer:route.layer,waypoints};
+}
