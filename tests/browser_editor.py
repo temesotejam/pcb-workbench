@@ -6952,6 +6952,25 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 lt("update-route-geometry").click()
                 expect(lt("status")).to_contain_text("以前の設計を保持")
                 assert json.loads(lt("inspect").text_content()) == expected_path
+                lt("mode").select_option("edit-route")
+                handle = lt("preview").locator('[data-local-route-point="0"]')
+                expect(handle).to_have_count(1)
+                handle.click()
+                expect(handle).to_have_attribute("aria-pressed", "true")
+                lt("cancel").click()
+                expect(handle).to_have_attribute("aria-pressed", "false")
+                assert json.loads(lt("inspect").text_content()) == expected_path
+                handle.click()
+                xy = lt("preview").evaluate("(svg) => {const p=new DOMPoint(1,-4).matrixTransform(svg.getScreenCTM());return {x:p.x,y:p.y}}")
+                local_page.mouse.click(xy["x"],xy["y"])
+                expect(lt("status")).to_contain_text("変更反映済み")
+                expected_path["routes"][0]["waypoints"] = [{"x":1,"y":4}]
+                assert json.loads(lt("inspect").text_content()) == expected_path
+                expect(handle).to_have_attribute("aria-pressed","false")
+                expect(handle).to_have_attribute("cx","1")
+                expect(handle).to_have_attribute("cy","-4")
+                lt("mode").select_option("connect")
+                expect(handle).to_have_count(0)
                 lt("remove-route").click()
                 expect(lt("update-route-width")).to_be_disabled()
                 expect(lt("update-route-geometry")).to_be_disabled()
