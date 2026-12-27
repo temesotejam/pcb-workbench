@@ -160,8 +160,39 @@ def check_local_identity_browser(context, origin, fixture_dir):
             expect(lt("fabrication")).to_be_disabled()
             expect(lt("preview").locator("[data-local-ratline]")).not_to_have_count(0)
             expect(lt("fill-layer")).to_be_disabled()
+            expect(lt("show-trace-gaps")).to_be_disabled()
+            gap_count = lt("preview").locator("[data-local-ratline]").count()
+            assert gap_count > 0
+            zone_only = save()
+            with page.expect_download(timeout=390000) as event:
+                with page.expect_response(lambda response: response.url == origin + "/api/" + scope
+                                          and response.request.method == "POST", timeout=390000) as received:
+                    lt("fabrication-zone").click()
+                response = received.value
+                assert response.status == 200, response.text()[:1000]
+            assert json.loads(response.request.post_data_buffer) == zone_only
+            with zipfile.ZipFile(event.value.path()) as archive:
+                manifest = json.loads(archive.read("review-manifest.json"))
+                assert manifest["drc"]["errors"] == manifest["drc"]["unconnected"] == 0
+                assert manifest["orderReady"] is False
+                assert json.loads(archive.read("design.json")) == zone_only
+            expect(lt("fill-status")).to_contain_text("独立DRC：未接続 0")
+            expect(lt("preview").locator("[data-local-ratline]")).to_have_count(0)
+            expect(lt("show-trace-gaps")).to_be_enabled()
+            expect(lt("show-trace-gaps")).not_to_be_checked()
+            lt("show-trace-gaps").check()
+            expect(lt("preview").locator("[data-local-trace-only]")).to_have_count(gap_count)
+            lt("show-trace-gaps").uncheck()
+            expect(lt("preview").locator("[data-local-ratline]")).to_have_count(0)
+            assert save() == zone_only
+            expect(lt("fabrication")).to_be_disabled()
             lt("zone-remove").click()
+            expect(lt("show-trace-gaps")).to_be_disabled()
+            expect(lt("preview").locator("[data-local-ratline]")).to_have_count(gap_count)
+            expect(lt("preview").locator("[data-local-trace-only]")).to_have_count(0)
+            expect(lt("fill-layer")).to_be_disabled()
             expect(lt("fabrication-zone")).to_be_disabled()
+            print("Live Chromium zone-mediated connectivity and invalidation verified:", 4 if four else 2, flush=True)
             lt("load").set_input_files({"name":"restored.json","mimeType":"application/json",
                                         "buffer":json.dumps(expected).encode()})
             expect(lt("fabrication")).to_be_enabled()

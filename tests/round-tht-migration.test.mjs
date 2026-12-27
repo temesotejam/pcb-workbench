@@ -1904,3 +1904,29 @@ test("local existing route geometry edits preserve identity and revalidate vias"
     }
   }
 });
+
+// A filled review changes presentation only; identity is exact, not structural.
+import {localThtConnectivityView} from "../site/local-tht-command.js";
+for(const four of [false,true])for(const mixed of [false,true]){
+  const base={},ratlines=[{net:"GND"},{net:"VCC"}],zones=[{id:"Z1",layer:four?"inner1":"top"}];
+  const state={document:{version:four?2:1,mixed},report:{preview:{ratlines}}},review={snapshot:state,base,zones};
+  for(const [s,b,f,t,verified,visible,count] of [
+    [state,base,null,false,false,2,2],
+    [state,base,review,false,true,0,2],
+    [state,base,review,true,true,2,2],
+    [{...state},base,review,true,false,2,2],
+    [state,{},review,false,false,2,2],
+    [null,base,review,false,false,0,0]
+  ]){
+    const v=localThtConnectivityView(s,b,f,t);
+    assert.equal(v.verified,verified);
+    assert.equal(v.ratlines.length,visible);
+    assert.equal(v.gapCount,count);
+    assert.equal(v.canShowTraceGaps,verified&&count>0);
+    assert.equal(v.zones.length,verified?1:0);
+  }
+  const complete={...state,report:{preview:{ratlines:[]}}};
+  const v=localThtConnectivityView(complete,base,{...review,snapshot:complete});
+  assert.ok(v.verified&&!v.canShowTraceGaps);
+  assert.equal(state.report.preview.ratlines,ratlines);
+}
