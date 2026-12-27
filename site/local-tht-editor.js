@@ -90,6 +90,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <p id="local-tht-selection" aria-live="polite"></p>
   <svg id="local-tht-preview" role="group" aria-label="PCB端子と配線" style="display:block;width:100%;max-width:720px;height:320px;background:#152d25;touch-action:manipulation"></svg>
   <label>充填結果の表示層<select id="local-tht-fill-layer" disabled></select></label>
+  <label><input type="checkbox" id="local-tht-show-trace-gaps" disabled> 検証済み設計でも配線のみの未接続線を表示</label>
   <p id="local-tht-fill-status" role="status">未充填：製造レビュー後に実際の銅箔形状を表示します。</p>
   <h3>矩形銅箔ゾーン（設計輪郭）</h3>
   <p>設計輪郭とレビュー済みの実充填形状は別表示です。未充填のKiCad基板と通常の製造ZIPは出力できません。配線済み設計は専用の銅箔充填レビューを利用できます。</p>
@@ -109,6 +110,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   parent.append(panel);
   const $=id=>panel.querySelector("#local-tht-"+id);
   let state=null,epoch=0,selected=null,points=[],routePoint=null,fabricationBusy=false,fabricationController=null,filledReview=null;
+  const currentFill=()=>filledReview?.snapshot===state&&filledReview.base===catalog()?filledReview:null;
   const status=message=>{$("status").textContent=message};
   const svg=$("preview");
   const node=(tag,attrs,parent=svg)=>{
@@ -141,7 +143,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     const preview=state.report.preview;
     svg.setAttribute("viewBox",[-w/2,-h/2,w,h].join(" "));
     node("rect",{x:-w/2,y:-h/2,width:w,height:h,fill:"#23573f"});
-    const filled=filledReview?.snapshot===state&&filledReview.base===catalog()?filledReview.zones:[];
+    const verified=currentFill(),filled=verified?.zones??[];
     for(const z of filled.filter(z=>z.layer===$("fill-layer").value)){
       const d=z.contours.map(points=>points.map(([x,y],i)=>(i?"L":"M")+x+" "+(-y)).join(" ")+" Z").join(" ");
       const shape=node("path",{d,fill:layerColor(z.layer),"fill-opacity":.48,"fill-rule":"evenodd","pointer-events":"none","data-local-filled-zone":z.id,"data-local-filled-layer":z.layer});
@@ -154,7 +156,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       const label=node("title",{},outline);label.textContent=z.id+" "+z.net+" "+layerName(z.layer)+" (設計輪郭)";
     }
     const line=(a,b,attrs)=>node("line",{x1:a.x,y1:-a.y,x2:b.x,y2:-b.y,...attrs});
-    for(const s of preview.ratlines)line(s.from,s.to,{stroke:"#ddd7a4","stroke-width":.12,"stroke-dasharray":".5 .4","pointer-events":"none","data-local-ratline":""});
+    if(!verified||$("show-trace-gaps").checked)for(const s of preview.ratlines)line(s.from,s.to,{stroke:"#ddd7a4","stroke-width":.12,"stroke-dasharray":".5 .4","pointer-events":"none","data-local-ratline":"",...(verified?{"data-local-trace-only":""}:{})});
     for(const s of preview.segments)line(s.from,s.to,{stroke:layerColor(s.layer),"stroke-width":s.width,"stroke-linecap":"round","pointer-events":"none","data-local-segment":""});
     for(const v of preview.vias??[]){
       node("circle",{cx:v.x,cy:-v.y,r:v.diameter/2,fill:"#cba34e","pointer-events":"none"});
@@ -211,6 +213,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       "端子を選択してください。移動は端子選択後に基板上をクリック。";
   };
   $("fill-layer").onchange=renderPreview;
+  $("show-trace-gaps").onchange=renderPreview;
   $("mode").onchange=()=>{clearDraft();renderPreview()};
   $("layer").onchange=()=>{clearDraft();renderPreview()};
   $("route-width").onchange=()=>{clearDraft();renderPreview()};
@@ -380,12 +383,16 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     $("fabrication-parts").disabled=$("fabrication").disabled;
     $("fabrication-parts").textContent=(four()?"4層":"")+"独立照合済み部品表・配置表を含む参考ZIP取得";
     $("fabrication-cancel").disabled=!fabricationBusy||!fabricationController||fabricationController.signal.aborted;
-    const fillLayers=filledReview?.snapshot===state&&filledReview.base===catalog()?[...new Set(filledReview.zones.map(z=>z.layer))]:[];
+    const verified=currentFill(),fillLayers=verified?[...new Set(verified.zones.map(z=>z.layer))]:[];
+    const gaps=state?.report.preview.ratlines.length??0;
+    $("show-trace-gaps").disabled=!verified||!gaps;
+    if(!verified||!gaps)$("show-trace-gaps").checked=false;
     const fillSelect=$("fill-layer"),previousFill=fillSelect.value;
     fillSelect.replaceChildren(...fillLayers.map(l=>new Option(layerName(l),l)));
     if(fillLayers.includes(previousFill))fillSelect.value=previousFill;
     fillSelect.disabled=!fillLayers.length;
     $("fill-status").textContent=fillLayers.length?"実充填形状（参考・発注不可）。選択層の銅箔のみ表示、配線・パッドは設計表示。":"未充填：製造レビュー後に実際の銅箔形状を表示します。";
+    if(verified&&gaps)$("fill-status").textContent+=" 独立DRC：未接続 0。配線のみの未接続線 "+gaps+" 本は参考表示に切替可能です（全層の充填結果で接続確認）。";
     renderParts();
     if(!state){renderPreview();return;}
     const schematic=localThtSchematicView(catalog(),state.document);
@@ -491,7 +498,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     }
     const controller=new AbortController();fabricationController=controller;
     const current=()=>sameDesign()&&!controller.signal.aborted;
-    if(zoneReview)filledReview=null;
+    if(zoneReview){filledReview=null;$("show-trace-gaps").checked=false;}
     fabricationBusy=true;render();message.textContent="製造レビューサービス確認中…";
     try{
       if(!globalThis.crypto?.subtle)throw Error("ZIP照合にはHTTPSまたはlocalhostが必要です");
