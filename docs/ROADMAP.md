@@ -1,3 +1,9 @@
+### Standalone shaped THT footprint reference (2026-12-27 JST)
+
+- PR #571 final head f69dc3ac passed Build/Chromium 52069944806, independent manufacturing 52069944843 and hosted container 52069944824; squash merged 8ed5e452.
+- Candidate: explicit pcbwb-shaped-tht-reference v1 with axis-aligned circle/rectangle/oval copper, round centered plated drills, bounded dimensions, numbered pins, nominal ring and conservative bounding-box clearance. Serialize standalone KiCad module, audit parsed shape, center, dimensions, orthogonal orientation, drill and layers, reuse existing CLI KiCad 10 round-trip under a distinct report format. Existing board/workspace and manufacturing admission deliberately unchanged; no supplier or approval claims. CLI: node scripts/verify-round-tht.mjs REFERENCE.json.
+- 48 isolated assertions passed against actual candidate and existing KiCad parser in V8, on synthetic three-pin and six-pin references with tamper/invalid geometry tests. Added build regression and real KiCad upgrade tests to existing suites; full CI pending. Next: explicitly integrate validated shapes into local identity model, pad preview and board serializer, then exact Gerber/net/DRC audits before admitting shaped boards to manufacturing. No dependencies, user-design changes, orders or payments.
+
 ### Local THT verified zone-connectivity view (2026-12-27 JST)
 
 - PR #570 final head c9e5ec4e passed Build/Chromium 52064062564, independent manufacturing 52064062583 (manufacture job 160983506825) and hosted container 52064062625; squash merged fedce68a. The manufacturing job passed, including the new actual KiCad positive/negative zone-only tests.
