@@ -1,3 +1,9 @@
+### Local THT graphical plain waypoint insertion and removal (2026-12-27 JST)
+
+- PR #568 final head 431cdcd2 passed build/Chromium 52052079134, manufacturing 52052079371 and hosted container 52052079157; squash merged 73945868.
+- Candidate: explicit graphical insertion mode adds a plain waypoint after the selected waypoint (or route start when none selected), and selected plain waypoint deletion in edit mode. Via removal intentionally rejected to preserve subsequent layer transitions; existing JSON editing remains available. Reuse atomic update-route-geometry, preserve identity and prior state on rejection, invalidate stale manufacturing review on success. No footprint expansion, gate relaxation, dependencies or existing design changes.
+- 48 isolated assertions against actual new command helpers using synthetic two-/four-layer route cases, plus two adapted production JS syntax checks passed. Added actual model round-trip cases for four generic boards and 2/4-layer Chromium insertion/removal regression; full CI pending. Next: verify CI, then prioritize broader footprint shapes and zone-mediated connectivity rather than more small UI edits. No orders/payments or supplier claims.
+
 ### Local THT graphical existing waypoint move (2026-12-27 JST)
 
 - PR #567 final head 91d9181a passed Build/Chromium 52045576343, manufacturing 52045576279 and hosted container 52045576350; squash merged 8e1ea77d.

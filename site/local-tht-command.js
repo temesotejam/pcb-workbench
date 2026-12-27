@@ -56,3 +56,21 @@ export function localMoveRouteWaypoint(route,index,point){
     ...(i===index?{x:point.x,y:point.y}:{})}));
   return {type:"update-route-geometry",id:route.id,layer:route.layer,waypoints};
 }
+
+// Insert a plain waypoint at a specified gap, or remove a plain waypoint.
+// Via removal is deliberately excluded: it can change subsequent copper layers.
+export function localInsertRouteWaypoint(route,index,point){
+  if(!route||typeof route.id!=="string"||!Array.isArray(route.waypoints)||
+     route.waypoints.length>=100||!Number.isInteger(index)||index<0||index>route.waypoints.length||
+     !point||!Number.isFinite(point.x)||!Number.isFinite(point.y))throw Error("経由点・追加位置が不正です");
+  const waypoints=route.waypoints.map(p=>({...p,...(p.via?{via:{...p.via}}:{})}));
+  waypoints.splice(index,0,{x:point.x,y:point.y});
+  return {type:"update-route-geometry",id:route.id,layer:route.layer,waypoints};
+}
+export function localRemoveRouteWaypoint(route,index){
+  if(!route||typeof route.id!=="string"||!Array.isArray(route.waypoints)||
+     !Number.isInteger(index)||index<0||index>=route.waypoints.length||
+     route.waypoints[index].via)throw Error("通常の経由点のみ削除できます（ビアは経路JSONで編集）");
+  const waypoints=route.waypoints.filter((_,i)=>i!==index).map(p=>({...p,...(p.via?{via:{...p.via}}:{})}));
+  return {type:"update-route-geometry",id:route.id,layer:route.layer,waypoints};
+}
