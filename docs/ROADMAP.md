@@ -1,3 +1,9 @@
+### Local THT verified filled copper display (2026-12-27 JST)
+
+- PR #563 final head 59f08326 passed Build/Chromium 52020065424, hosted container 52020065500 and independent manufacturing 52020065523; squash merged be55c920. Actual manufacture job 160842115723 logs show four successful live Chromium local zoned downloads (two THT/mixed coupons in 2/4 layers).
+- Candidate: opt-in actual filled polygon extraction from the hash-checked reference.kicad_pcb in the existing local THT plot review archive, using existing bounded KiCad parser/geometry checks. Render selected copper layer behind the draft track/pad display with explicit read-only/DO NOT ORDER labeling. Clear on any committed edit, new zoned request or stale snapshot/catalog; no persistence or model changes. Existing ZIP validation and release gates retained. Unsupported preview geometry fails closed.
+- Executed 28 assertions on the actual existing extracted parser and geometry function with synthetic four-layer coordinate/identity/bounds/count/missing-zone cases, plus syntax parse of both changed JavaScript modules (30 checks total). Added actual KiCad archive geometry assertions and rehashed missing-zone rejection, and live Chromium overlay/invalidation regressions on the existing four configurations. Direct Git DNS fails; Node 22.16.0 available, Bun and KiCad CLI absent, so new full integration tests await CI. Require final-head green workflows before merge. Next: verify CI, extend footprint shape coverage and zone-dependent connectivity with independent DRC. No new dependencies, user design changes, supplier claims, orders or payments.
+
 ### Browser local THT filled-zone plots (2026-12-27 JST)
 
 - PR #562 final head 38c403c9 passed Build/Chromium 51991530171, manufacturing 51991530145 and hosted container 51991530216; squash merged b3a8acc8.

@@ -104,6 +104,8 @@ def check_local_identity_browser(context, origin, fixture_dir):
             expect(lt("status")).to_contain_text("変更反映済み")
             zoned = save()
             assert len(zoned["project"]["zones"]) == 1
+            expect(lt("fill-layer")).to_be_disabled()
+            expect(lt("preview").locator("[data-local-filled-zone]")).to_have_count(0)
             expect(lt("board")).to_be_disabled()
             expect(lt("fabrication")).to_be_disabled()
             expect(lt("fabrication-parts")).to_be_disabled()
@@ -131,9 +133,20 @@ def check_local_identity_browser(context, origin, fixture_dir):
                 assert manifest["zoneParity"][0]["filledPolygons"] > 0
                 assert json.loads(archive.read("design.json")) == zoned
             expect(lt("fabrication-status")).to_contain_text("銅箔充填・独立照合済み参考ZIP取得")
+            expect(lt("fill-layer")).to_be_enabled()
+            expect(lt("fill-layer")).to_have_value(zoned["project"]["zones"][0]["layer"])
+            shape = lt("preview").locator("[data-local-filled-zone]")
+            expect(shape).to_have_count(1)
+            expect(shape).to_have_attribute("data-local-filled-zone", zoned["project"]["zones"][0]["id"])
+            path_data = shape.get_attribute("d")
+            assert path_data.startswith("M") and path_data.endswith(" Z")
+            assert path_data.count(" Z") == manifest["zoneParity"][0]["filledPolygons"]
+            expect(lt("fill-status")).to_contain_text("実充填形状")
             assert save() == zoned
             lt("zone-remove").click()
             assert save() == expected
+            expect(lt("fill-layer")).to_be_disabled()
+            expect(lt("preview").locator("[data-local-filled-zone]")).to_have_count(0)
             expect(lt("fabrication-zone")).to_be_disabled()
             print("Live Chromium local identity zoned archive verified:", 4 if four else 2, flush=True)
 
