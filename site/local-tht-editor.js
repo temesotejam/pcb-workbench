@@ -1,5 +1,5 @@
 // Opt-in working copy mounted in the normal editor. Never writes autosave.
-import {parseLocalCommand,runLocalCommand,LOCAL_COMMAND_LIMIT,localGraphicEdit,localMoveRouteWaypoint,localInsertRouteWaypoint,localRemoveRouteWaypoint,localThtConnectivityView} from "./local-tht-command.js";
+import {parseLocalCommand,runLocalCommand,LOCAL_COMMAND_LIMIT,localGraphicEdit,localMoveRouteWaypoint,localInsertRouteWaypoint,localRemoveRouteWaypoint,localThtConnectivityView,localThtRegistrationPads} from "./local-tht-command.js";
 import {appendRouteWaypoint,routeDraftCopper} from "./route-geometry.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {localThtSchematicView,exportLocalThtLogicalBundle,exportLocalThtAssemblyReview,checkCommonZoneConnectivityCandidate} from "./round-tht-migration.js";
@@ -56,7 +56,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <button type="button" id="local-tht-fabrication-cancel" disabled>製造ZIP取得を中止</button>
   <p id="local-tht-fabrication-status" role="status">同一オリジンの製造レビューサービスが必要です。GitHub Pages単体では実行できません。</p>
   <h3>独自THT部品を登録・配置（参考形状）</h3>
-  <p>メーカー図面等を参照して入力してください。寸法・実在性の認証や製造承認は行いません。矩形・長円形は共通JSON登録で利用でき、配置・配線の参考表示に限定します。</p>
+  <p>メーカー図面等を参照して入力してください。寸法・実在性の認証や製造承認は行いません。矩形・長円形は配置・配線の参考表示に限定します。円形のみの登録は従来形式のままです。</p>
   <label>部品ID<input id="local-tht-part-id" maxlength="40"></label>
   <label>型番・名称<input id="local-tht-part-name" maxlength="512"></label>
   <label>パッケージ<input id="local-tht-part-package" maxlength="512"></label>
@@ -64,7 +64,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <label>図面番号・版<input id="local-tht-part-drawing" maxlength="512"></label>
   <label>座標基準・上面視<input id="local-tht-part-datum" maxlength="512"></label>
   <label>ピン数<select id="local-tht-part-count"></select></label>
-  <table><thead><tr><th>Pin</th><th>X mm</th><th>Y mm</th><th>銅箔径 mm</th><th>穴径 mm</th></tr></thead>
+  <table><thead><tr><th>Pin</th><th>X mm</th><th>Y mm</th><th>形状</th><th>銅箔幅・径 mm</th><th>高さ mm（円形以外）</th><th>穴径 mm</th></tr></thead>
   <tbody id="local-tht-part-pads"></tbody></table>
   <button type="button" id="local-tht-register">参考部品を登録</button>
   <label>登録部品<select id="local-tht-part-picker"></select></label>
@@ -265,12 +265,22 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     while(body.rows.length<n){
       const row=body.insertRow(),pin=body.rows.length;
       row.insertCell().textContent=String(pin);
-      for(const key of ["x","y","diameter","drill"]){
+      const dimension=key=>{
         const input=document.createElement("input");
         input.type="number";input.step="any";
         input.setAttribute("aria-label","Pin "+pin+" "+key+" mm");
-        input.dataset.dimension=key;row.insertCell().append(input);
-      }
+        input.dataset.dimension=key;row.insertCell().append(input);return input;
+      };
+      dimension("x");dimension("y");
+      const shape=document.createElement("select");
+      shape.setAttribute("aria-label","Pin "+pin+" shape");
+      for(const [value,label] of [["circle","円形"],["rect","矩形"],["oval","長円形"]])
+        shape.add(new Option(label,value));
+      row.insertCell().append(shape);
+      dimension("diameter");
+      const height=dimension("height");
+      shape.onchange=()=>{height.disabled=shape.value==="circle";};
+      shape.onchange();dimension("drill");
     }
   };
   count.onchange=resizePads;resizePads();
@@ -289,15 +299,15 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   };
   $("register").onclick=()=>attempt(()=>{
     const id=$("part-id").value.trim();
-    const pads=[...body.rows].map((row,i)=>{
-      const p={pin:String(i+1)};
+    const rows=[...body.rows].map(row=>{
+      const p={shape:row.querySelector("select").value};
       for(const input of row.querySelectorAll("input"))p[input.dataset.dimension]=input.valueAsNumber;
       return p;
     });
-    const reference={format:"pcbwb-round-tht-reference",version:1,units:"mm",
+    const reference={...localThtRegistrationPads(rows),version:1,units:"mm",
       manufacturerPart:$("part-name").value.trim(),package:$("part-package").value.trim(),
       source:$("part-source").value.trim(),drawing:$("part-drawing").value.trim(),
-      datum:$("part-datum").value.trim(),pads};
+      datum:$("part-datum").value.trim()};
     runEdit({type:"register-local-tht",id,reference});
     picker.value=id;updatePartButtons();
   });
