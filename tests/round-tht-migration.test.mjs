@@ -1930,3 +1930,46 @@ for(const four of [false,true])for(const mixed of [false,true]){
   assert.ok(v.verified&&!v.canShowTraceGaps);
   assert.equal(state.report.preview.ratlines,ratlines);
 }
+
+import {upgradeLocalThtFourLayerDraft} from "../site/round-tht-migration.js";
+
+
+test("local shaped plated preview preserves identity, routing and export denial",()=>{
+  const base={version:1,parts:[]};
+  const reference={...clone(tht),format:"pcbwb-shaped-tht-reference",pads:[
+    {pin:"1",x:0,y:-3,shape:"rect",width:2,height:1.6,drill:1},
+    {pin:"2",x:0,y:0,shape:"oval",width:1.6,height:2.4,drill:.8},
+    {pin:"3",x:0,y:3,shape:"circle",width:1.8,height:1.8,drill:1}]};
+  for(const four of [false,true]){
+    let state=createLocalThtCommonReviewDocument(base,"Shaped draft",40,30);
+    const edit=e=>{state=editLocalThtCommonReviewDocument(base,state.document,e)};
+    if(four)state=upgradeLocalThtFourLayerDraft(base,state.document);
+    edit({type:"register-local-tht",id:"shaped",reference});
+    edit({type:"add-local-component",id:"shaped",x:-8,y:0,rotation:90});
+    edit({type:"add-local-component",id:"shaped",x:8,y:0,rotation:0});
+    assert.equal(state.report.shapedPlatedPreview,true);
+    assert.equal(state.report.board,null);
+    assert.equal(state.report.expectedDrills.length,6);
+    const p=state.report.preview.pads.find(p=>p.ref==="J1"&&p.pin==="1");
+    assert.deepEqual([p.x,p.y,p.rotation,p.shape,p.width,p.height,p.drill],[-5,0,90,"rect",2,1.6,1]);
+    const q=state.report.preview.pads.find(p=>p.ref==="J2"&&p.pin==="2");
+    assert.deepEqual([q.shape,q.radius,q.width,q.height,q.drill],["pill",.8,1.6,2.4,.8]);
+    edit({type:"connect-pins",from:pin("J1","1"),to:pin("J2","2"),waypoints:[]});
+    edit({type:"add-route",from:pin("J1","1"),to:pin("J2","2"),layer:four?"inner1":"bottom",width:.25,waypoints:[]});
+    assert.equal(state.report.preview.ratlines.length,0);
+    assert.equal(state.report.preview.segments[0].layer,four?"inner1":"bottom");
+    assert.equal(state.report.board,null);
+    assert.equal(state.report.orderReady,false);
+    const before=JSON.stringify(state.document);
+    assert.deepEqual(openLocalThtCommonReviewDocument(base,JSON.parse(before)).report,state.report);
+    assert.throws(()=>(four?prepareLocalThtFourLayerFabricationReview:prepareLocalThtFabricationReview)(base,state.document));
+    const bad=JSON.parse(before);bad.localParts[0].reference.pads[0].width=.2;
+    assert.throws(()=>openLocalThtCommonReviewDocument(base,bad));
+    assert.equal(JSON.stringify(state.document),before);
+    assert.ok(exportLocalThtAssemblyReview(base,state.document).partsCsv.includes('"THT"'));
+    edit({type:"remove-route",id:"T1"});
+    edit({type:"disconnect-schematic-pin",ref:"J1",pin:"1"});
+    edit({type:"remove-component",ref:"J1"});
+    assert.equal(state.report.expectedDrills.length,3);
+  }
+});
