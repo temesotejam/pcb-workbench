@@ -83,3 +83,17 @@ export function localThtConnectivityView(state,base,filledReview,showTraceGaps=f
     canShowTraceGaps:verified&&ratlines.length>0,
     ratlines:!verified||showTraceGaps?ratlines:[]};
 }
+
+/** Keep the legacy round-only format; mixed shapes use the explicit shaped reference.
+ * The shared model validates dimensions, source, hole and separation atomically. */
+export function localThtRegistrationPads(rows){
+  if(!Array.isArray(rows)||rows.length<2||rows.length>16||
+     rows.some(p=>!p||!["circle","rect","oval"].includes(p.shape)))throw Error("パッド形状が不正です");
+  const shaped=rows.some(p=>p.shape!=="circle");
+  return {format:shaped?"pcbwb-shaped-tht-reference":"pcbwb-round-tht-reference",
+    pads:rows.map((p,i)=>{
+      const base={pin:String(i+1),x:p.x,y:p.y,drill:p.drill};
+      return shaped?{...base,shape:p.shape,width:p.diameter,height:p.shape==="circle"?p.diameter:p.height}:
+        {...base,diameter:p.diameter};
+    })};
+}
