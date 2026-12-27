@@ -48,7 +48,9 @@ def point(row):
 
 
 def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=frozenset(), four_layer=False,
-                      allow_bottom_smd=False):
+                      allow_bottom_smd=False, allow_shaped_plated=False):
+    if type(allow_shaped_plated) is not bool or (allow_shaped_plated and common_mount_review is not True):
+        raise ValueError("Explicit shaped plated review required")
     if type(allow_bottom_smd) is not bool or (allow_bottom_smd and common_mount_review is not True):
         raise ValueError("Explicit common bottom SMD review required")
     if type(four_layer) is not bool:
@@ -71,6 +73,7 @@ def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=fr
     through = Counter()
     via_flashes = Counter()
     identities = set()
+    shaped_count = 0
     base = {"ref", "pin", "x", "y", "rotation", "layer", "shape"}
     for p in pads:
         if (not isinstance(p, dict) or not base.issubset(p) or
@@ -99,6 +102,24 @@ def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=fr
                     raise ValueError("Invalid plated pad")
                 through[(point(p), size)] += 1
                 continue
+        elif allow_shaped_plated and p["shape"] in ("rect", "pill") and "drill" in p:
+            fields = base | {"width", "height", "drill"}
+            if p["shape"] == "pill":
+                fields |= {"radius"}
+            if set(p) != fields or p["layer"] != "top":
+                raise ValueError("Invalid shaped plated pad fields")
+            w, h = positive(p["width"]), positive(p["height"])
+            if positive(p["drill"]) >= min(w, h):
+                raise ValueError("Invalid shaped plated drill")
+            if p["shape"] == "pill":
+                if w == h or type(p["radius"]) not in (int, float) or positive(p["radius"] * 2) != min(w, h):
+                    raise ValueError("Invalid obround plated radius")
+            if p["rotation"] in (90, 270):
+                w, h = h, w
+            size = ("oval", w, h) if p["shape"] == "pill" else (w, h)
+            through[(point(p), size)] += 1
+            shaped_count += 1
+            continue
         elif p["shape"] in ("rect", "rotated_rect") and set(p) == base | {"width", "height"}:
             size = (positive(p["width"]), positive(p["height"]))
             if p["rotation"] in (90, 270):
@@ -106,6 +127,8 @@ def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=fr
         else:
             raise ValueError("Unsupported mixed pad geometry")
         flashes[p["layer"]][(point(p), size)] += 1
+    if allow_shaped_plated and not shaped_count:
+        raise ValueError("Expected shaped plated pad")
     if not through and common_mount_review is not True:
         raise ValueError("Expected at least one round plated pad")
     if common_mount_review is True and not through and not any(flashes.values()):
@@ -187,11 +210,15 @@ def audit_mixed_mask(pads, through, gerber, *, side):
 
 def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, verify_mask=False,
                        common_mount_review=False, filled_board=None, four_layer=False,
-                       verify_back_paste=False):
+                       verify_back_paste=False, allow_shaped_plated=False):
+    if type(allow_shaped_plated) is not bool or (allow_shaped_plated and (
+            common_mount_review is not True or verify_paste is not True or verify_mask is not True
+            or filled_board is not None or verify_back_paste is not False)):
+        raise ValueError("Explicit unfilled shaped plated geometry review required")
     if type(verify_back_paste) is not bool or (verify_back_paste and (
             common_mount_review is not True or verify_paste is not True or verify_mask is not True)):
         raise ValueError("Explicit common dual-side paste and mask review required")
-    if type(four_layer) is not bool or (four_layer and (common_mount_review is not True or filled_board is None)):
+    if type(four_layer) is not bool or (four_layer and (common_mount_review is not True or (filled_board is None and not allow_shaped_plated))):
         raise ValueError("Explicit common four-layer filled review required")
     layer_map = FOUR_LAYERS if four_layer else LAYERS
     if filled_board is not None and (common_mount_review is not True or not isinstance(filled_board, str)):
@@ -228,12 +255,12 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
                 filled_zone_nets.add(table.get(net, net))
     tracks, pads, through, vias = expected_geometry(
         preview, common_mount_review=common_mount_review, filled_zone_nets=filled_zone_nets,
-        four_layer=four_layer, allow_bottom_smd=verify_back_paste)
+        four_layer=four_layer, allow_bottom_smd=verify_back_paste, allow_shaped_plated=allow_shaped_plated)
     result = {}
     for side, layer in layer_map.items():
         regions = Counter() if filled_board is not None else None
         actual_tracks, actual_flashes = parse_inner(
-            by_name[layers[side]["file"]].read_text(encoding="ascii"), allow_rect=True, regions=regions)
+            by_name[layers[side]["file"]].read_text(encoding="ascii"), allow_rect=True, allow_oval=allow_shaped_plated, regions=regions)
         if regions is not None and regions != expected_regions(filled_board, layer):
             raise ValueError("Common filled polygon mismatch: " + layer)
         if actual_tracks != tracks[side] or actual_flashes != pads[side] + through + vias:
@@ -280,6 +307,8 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
         has_smd = bool(pads["top"] or pads["bottom"])
         report["mountClass"] = ("mixed" if has_smd and through else
                                 "smd-only" if has_smd else "tht-only")
+    if allow_shaped_plated:
+        report["scope"] += "; explicit shaped plated aperture geometry"
     return report
 
 

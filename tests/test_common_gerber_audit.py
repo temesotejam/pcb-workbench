@@ -2,6 +2,7 @@ import unittest
 from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from scripts.shaped_plated_gerber_audit import audit_shaped_plated
 from scripts.mixed_copper_audit import (
     expected_geometry, audit_mixed_paste, audit_mixed_copper, audit_explicit_side_paste,
 )
@@ -198,6 +199,63 @@ class CommonGerberAuditTests(unittest.TestCase):
                     back.write_text(bad, encoding="ascii")
                     with self.assertRaises(ValueError):
                         audit()
+
+    def test_shaped_plated_all_layers_and_masks(self):
+        rect = dict(ref="J1", pin="1", x=-3, y=0, rotation=90,
+                    layer="top", shape="rect", width=2, height=1.6, drill=1)
+        oval = dict(rect, pin="2", x=3, shape="pill", width=1.6, height=2.4,
+                    radius=.8, drill=.8)
+        preview = self.preview(rect, oval, dict(self.tht, ref="J2", x=0))
+        with self.assertRaises(ValueError):
+            expected_geometry(preview, common_mount_review=True)
+        for invalid in (dict(oval, radius=.7), dict(oval, drill=1.6),
+                        dict(oval, layer="bottom"), dict(oval, rotation=45)):
+            with self.assertRaises(ValueError):
+                expected_geometry(self.preview(rect, invalid), common_mount_review=True,
+                                  allow_shaped_plated=True)
+        flashes = ("%ADD10R,1.6X2*%\n%ADD11O,2.4X1.6*%\n%ADD12C,2*%\n"
+                   "D10*\nX97000000Y-100000000D03*\n"
+                   "D11*\nX103000000Y-100000000D03*\n"
+                   "D12*\nX100000000Y-100000000D03*\n")
+        outline = ("%ADD10C,0.05*%\nD10*\nX85000000Y-87500000D02*\n"
+                   "G01*\nX115000000Y-87500000D01*\nX115000000Y-112500000D01*\n"
+                   "X85000000Y-112500000D01*\nX85000000Y-87500000D01*\n")
+        def plot(tag, commands, polarity="Positive"):
+            return ("%TF.FileFunction," + tag + "*%\n%TF.FilePolarity," + polarity + "*%\n"
+                    + self.empty_paste.replace("M02*", commands + "M02*"))
+        for four in (False, True):
+            with self.subTest(four=four), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                files = {
+                    "top.gtl": plot("Copper,L1,Top", flashes),
+                    "bottom.gbl": plot("Copper,L4,Bot" if four else "Copper,L2,Bot", flashes),
+                    "outline.gm1": plot("Profile,NP", outline),
+                    "top.gtp": plot("Paste,Top", ""),
+                    "top.gts": plot("Soldermask,Top", flashes, "Negative"),
+                    "bottom.gbs": plot("Soldermask,Bot", flashes, "Negative"),
+                }
+                if four:
+                    files.update({"inner1.g1": plot("Copper,L2,Inr", flashes),
+                                  "inner2.g2": plot("Copper,L3,Inr", flashes)})
+                for name, content in files.items():
+                    (root / name).write_text(content, encoding="ascii")
+                def audit():
+                    return audit_shaped_plated(preview, list(root.iterdir()),
+                                               {"width": 30, "height": 25}, four_layer=four)
+                report = audit()
+                self.assertFalse(report["orderReady"])
+                self.assertEqual(len(report["layers"]), 4 if four else 2)
+                self.assertTrue(all(layer["platedPadFlashes"] == 3 for layer in report["layers"].values()))
+                self.assertEqual(report["frontPasteGeometry"]["padFlashes"], 0)
+                for name in ("top.gtl", "bottom.gbs", *(("inner2.g2",) if four else ())):
+                    for old, new in (("O,2.4X1.6", "R,2.4X1.6"),
+                                     ("O,2.4X1.6", "O,1.6X2.4"),
+                                     ("X103000000", "X103001000")):
+                        (root / name).write_text(files[name].replace(old, new), encoding="ascii")
+                        with self.assertRaises(ValueError):
+                            audit()
+                    (root / name).write_text(files[name], encoding="ascii")
+                self.assertFalse(audit()["orderReady"])
 
 
 if __name__ == "__main__":

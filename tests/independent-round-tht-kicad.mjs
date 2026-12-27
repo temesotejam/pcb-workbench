@@ -79,7 +79,7 @@ for(const reference of [shapedReference,shapedHeader]){
 import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {parseKicadBoard} from "../scripts/imported-kicad-outlines.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
-import {mkdtempSync,writeFileSync,readFileSync,rmSync} from "node:fs";
+import {mkdtempSync,writeFileSync,readFileSync,rmSync,mkdirSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {execFileSync} from "node:child_process";
@@ -150,6 +150,17 @@ for(const result of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadB
     assert.equal(drc.unconnected_items.length,0);
     assert.deepEqual(drc.violations.filter(v=>v.severity==="error"||
       ["shorting_items","clearance","copper_edge_clearance","track_width","tracks_crossing","hole_clearance","hole_to_hole","annular_width"].includes(v.type)),[]);
+    const four=result.scope.startsWith("four-layer"),plot=join(dir,"plots");
+    mkdirSync(plot);
+    execFileSync("kicad-cli",["pcb","export","gerbers","--layers",
+      four?"F.Cu,In1.Cu,In2.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask":"F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask",
+      "-o",plot+"/","reference.kicad_pcb"],{cwd:dir,timeout:60000,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
+    const parity=JSON.parse(execFileSync("python3",["-m","scripts.shaped_plated_gerber_audit",plot],
+      {input:JSON.stringify({board:{width:40,height:40},preview:result.preview,fourLayer:four}),encoding:"utf8",timeout:60000}));
+    assert.equal(parity.orderReady,false);
+    assert.equal(Object.keys(parity.layers).length,four?4:2);
+    assert.ok(Object.values(parity.layers).every(layer=>layer.platedPadFlashes===6));
+    assert.equal(parity.frontPasteGeometry.padFlashes,0);
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
-console.log("Eight shaped plated board reference geometry and KiCad DRC cases passed");
+console.log("Eight shaped plated board reference geometry, KiCad DRC and Gerber aperture cases passed");
