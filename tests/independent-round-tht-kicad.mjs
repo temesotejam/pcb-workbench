@@ -102,7 +102,7 @@ function shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBoard){
       components:["J1","J2"].map((ref,i)=>({ref,reference,pcb:{x:vertical?0:(i?8:-8),y:vertical?(i?8:-8):0,rotation}})),
       nets,routes:nets.map((n,i)=>({id:"T"+(i+1),net:n.name,from:n.pins[0],to:n.pins[1],
         layer:(four?["top","inner1","bottom"]:["top","bottom","top"])[i],width:.3,waypoints:[]}))};
-    const before=JSON.stringify(doc),options={allowFourLayer:true,allowShapedPlated:true,editingOnly:true,includePreview:true};
+    const before=JSON.stringify(doc),options={allowFourLayer:true,allowShapedPlated:true,editingOnly:true,includePreview:true,includeRouteIdentity:true};
     const preview=buildRoundThtReviewBoard(doc,options);
     assert.equal(preview.board,null);
     assert.equal(preview.shapedReviewBoard,undefined);
@@ -134,12 +134,12 @@ function shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBoard){
         assert.equal(one(p,"net")[2],JSON.stringify("N"+expected.pin));
       }
     }
-    cases.push(result);
+    cases.push({result,doc});
   }
   return cases;
 }
 
-for(const result of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBoard)){
+for(const {result,doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBoard)){
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-shaped-board-"));
   try{
     writeFileSync(join(dir,"reference.kicad_pcb"),result.shapedReviewBoard);
@@ -161,6 +161,40 @@ for(const result of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadB
     assert.equal(Object.keys(parity.layers).length,four?4:2);
     assert.ok(Object.values(parity.layers).every(layer=>layer.platedPadFlashes===6));
     assert.equal(parity.frontPasteGeometry.padFlashes,0);
+    execFileSync("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute",
+      "--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"],
+      {cwd:dir,timeout:60000,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
+    const request={source:result.shapedReviewBoard,model:doc,preview:result.preview,
+      segmentNets:result.clearanceSegments.map(s=>s.net)};
+    const audit=(req=request)=>JSON.parse(execFileSync("python3",["-m","scripts.shaped_plated_review_audit",plot],
+      {input:JSON.stringify(req),encoding:"utf8",timeout:60000,stdio:["pipe","pipe","pipe"]}));
+    const checked=audit();
+    assert.equal(checked.orderReady,false);
+    assert.equal(checked.nets.serializedNetAssignmentsVerified,true);
+    assert.equal(checked.nets.gerberNetAttributesVerified,false);
+    assert.equal(checked.nets.pads,6);
+    assert.equal(checked.nets.tracks,3);
+    assert.equal(checked.drills.platedComponentHoles,6);
+    assert.equal(checked.drills.platedViaHoles,0);
+    assert.deepEqual(checked.gerber,parity);
+    for(const source of [
+      request.source.replace('(net 1 "N1") (uuid','(net 2 "N2") (uuid'),
+      request.source.replace(/(\(segment [^\n]+\(net )1\)/,(_,prefix)=>prefix+'2)'),
+      request.source.replace('(drill 1)','(drill 0.9)')
+    ]){
+      assert.notEqual(source,request.source);
+      assert.throws(()=>audit({...request,source}));
+    }
+    const drillPath=join(plot,checked.drills.file),original=readFileSync(drillPath,"ascii");
+    for(const changed of [
+      original.replace("Plated,PTH,ComponentDrill","Plated,PTH,ViaDrill"),
+      original.replace(/(^X[^\r\n]+)\r?\n/m,"")
+    ]){
+      assert.notEqual(changed,original);
+      writeFileSync(drillPath,changed);
+      try{assert.throws(()=>audit());}finally{writeFileSync(drillPath,original);}
+    }
+    assert.deepEqual(audit(),checked);
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
-console.log("Eight shaped plated board reference geometry, KiCad DRC and Gerber aperture cases passed");
+console.log("Eight shaped plated board reference geometry, KiCad DRC, Gerber, serialized net and Excellon parity cases passed");

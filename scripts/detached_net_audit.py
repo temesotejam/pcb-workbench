@@ -46,7 +46,9 @@ def track(net, layer, a, b, width):
     return (net, layer, *sorted((a, b)), width)
 
 
-def audit_detached_net_assignments(source, model, preview, segment_nets, *, allow_mixed=False):
+def audit_detached_net_assignments(source, model, preview, segment_nets, *, allow_mixed=False, allow_shaped_plated=False):
+    if type(allow_shaped_plated) is not bool or (allow_shaped_plated and allow_mixed is not True):
+        raise ValueError("Explicit shaped plated net review required")
     if len(source) > 4*1024*1024:
         raise ValueError("Net audit board too large")
     root = parse_board(source)
@@ -78,6 +80,7 @@ def audit_detached_net_assignments(source, model, preview, segment_nets, *, allo
         return name
 
     expected_pads = {}
+    expected_shapes = {}
     for p in preview["pads"]:
         key = (p["ref"], p["pin"])
         if key in expected_pads:
@@ -86,6 +89,17 @@ def audit_detached_net_assignments(source, model, preview, segment_nets, *, allo
         if plated and p["layer"] != "top":
             raise ValueError("Plated pad requires top datum")
         expected_pads[key] = (owners.get(key), "*.Cu" if plated else LAYERS[p["layer"]], model_point(p))
+        if allow_shaped_plated and plated:
+            shape = {"circle": "circle", "rect": "rect", "pill": "oval"}.get(p["shape"])
+            if shape is None:
+                raise ValueError("Unsupported expected plated shape")
+            w = h = 2 * number(p["radius"]) if shape == "circle" else None
+            if shape != "circle":
+                w, h = number(p["width"]), number(p["height"])
+            expected_shapes[key] = (shape, w, h, number(p["drill"]),
+                                    None if shape == "circle" else number(p["rotation"]))
+    if allow_shaped_plated and not any(v[0] != "circle" for v in expected_shapes.values()):
+        raise ValueError("Expected shaped plated net inventory")
     if not set(owners) <= set(expected_pads):
         raise ValueError("Unknown model net endpoint")
     actual_pads = {}
@@ -114,15 +128,21 @@ def audit_detached_net_assignments(source, model, preview, segment_nets, *, allo
                 raise ValueError("Duplicate serialized pad")
             local = one(p, "at")
             plated = p[2] == "thru_hole"
-            if len(local) != (3 if plated else 4):
+            shaped = plated and allow_shaped_plated and p[3] in ("rect", "oval")
+            if len(local) != (3 if plated and not shaped else 4):
                 raise ValueError("Invalid local pad placement")
             x, y = map(number, local[1:3])
             dx, dy = {0: (x,y), 90: (y,-x), 180: (-x,-y), 270: (-y,x)}[angle]
             layers = one(p, "layers")[1:]
             if plated:
-                if side != "F.Cu" or p[3] != "circle" or layers != ["*.Cu", "*.Mask"]:
+                if side != "F.Cu" or (p[3] != "circle" and not shaped) or layers != ["*.Cu", "*.Mask"]:
                     raise ValueError("Plated pad copper scope mismatch")
-                scalar(p, "drill")
+                drill = scalar(p, "drill")
+                if allow_shaped_plated:
+                    actual_shape = (p[3], *xy(p, "size"), number(drill),
+                                    number(local[3]) if shaped else None)
+                    if actual_shape != expected_shapes.get(key):
+                        raise ValueError("Shaped plated pad geometry mismatch")
             elif side not in layers or (allow_mixed and set(layers) !=
                     {side, side[0]+".Paste", side[0]+".Mask"}):
                 raise ValueError("Pad copper side mismatch")
