@@ -35,3 +35,42 @@ export function createRoundThtCandidate(reference){
     manufacturerPart:reference.manufacturerPart,package:reference.package,pads,moduleName,moduleText,
     sourceAuthenticated:false,geometryReviewed:false,platingQualified:false,orderReady:false};
 }
+
+/** Explicit standalone shaped plated-pad reference, not admitted by existing
+ * board or manufacturing models. Axis-aligned copper, centered round drill. */
+export function createShapedThtCandidate(reference){
+  if(reference?.format!=="pcbwb-shaped-tht-reference"||reference.version!==1||
+     !Array.isArray(reference.pads)||reference.pads.length<2||reference.pads.length>64)
+    throw Error("Invalid shaped THT reference");
+  const pads=reference.pads.map(p=>{
+    if(!exact(p,"drill,height,pin,shape,width,x,y")||
+       !["circle","rect","oval"].includes(p.shape)||
+       ![p.x,p.y,p.width,p.height,p.drill].every(mm)||
+       p.width>10||p.height>10||p.drill<.2||
+       Math.min(p.width,p.height)-p.drill<.3-1e-9||
+       (p.shape==="circle"&&p.width!==p.height)||
+       (p.shape==="oval"&&p.width===p.height))
+      throw Error("Invalid shaped plated pad or nominal annular ring");
+    return {...p,x:p.x||0,y:p.y||0};
+  }).sort((a,b)=>Number(a.pin)-Number(b.pin));
+  const legacy=createRoundThtCandidate({...reference,format:"pcbwb-round-tht-reference",
+    pads:pads.map(p=>({pin:p.pin,x:p.x,y:p.y,diameter:Math.min(p.width,p.height),drill:p.drill}))});
+  for(let i=0;i<pads.length;i++)for(let j=0;j<i;j++){
+    const a=pads[i],b=pads[j];
+    const dx=Math.max(0,Math.abs(a.x-b.x)-(a.width+b.width)/2);
+    const dy=Math.max(0,Math.abs(a.y-b.y)-(a.height+b.height)/2);
+    // Conservative bounding-box clearance, not board-level DRC.
+    if(Math.hypot(dx,dy)<.2-1e-9)
+      throw Error("Shaped plated pad bounding boxes lack nominal separation");
+  }
+  const moduleName="PCBWB_SHAPED_THT_REVIEW";
+  const lines=legacy.moduleText.split("\n").flatMap(line=>
+    line.startsWith("  (pad ")?[]:[line.replaceAll(q(legacy.moduleName),q(moduleName))]);
+  lines.splice(lines.lastIndexOf(")"),0,...pads.map(p=>'  (pad '+q(p.pin)+' thru_hole '+p.shape+
+    ' (at '+f(p.x)+' '+f(-p.y)+') (size '+f(p.width)+' '+f(p.height)+
+    ') (drill '+f(p.drill)+') (layers "*.Cu" "*.Mask"))'));
+  return {format:"pcbwb-shaped-tht-candidate",version:1,scope:"nominal-shaped-plated-pad-only-review",
+    manufacturerPart:reference.manufacturerPart,package:reference.package,pads,moduleName,
+    moduleText:lines.join("\n"),sourceAuthenticated:false,geometryReviewed:false,
+    platingQualified:false,orderReady:false};
+}

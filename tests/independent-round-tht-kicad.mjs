@@ -50,3 +50,28 @@ for(const code of ["C158012","C144395"]){
   assert.equal(report.platingQualified,false);
   console.log(JSON.stringify({registeredTht:code,parity:report.parity,kicadVersion:report.kicadVersion}));
 }
+
+import {verifyShapedTht} from "../scripts/verify-round-tht.mjs";
+
+const shapedReference={format:"pcbwb-shaped-tht-reference",version:1,units:"mm",
+  manufacturerPart:"SYNTHETIC",package:"three-pin nominal",source:"https://example.invalid/drawing",
+  drawing:"Synthetic only",datum:"mounting view +Y up",pads:[
+    {pin:"1",x:-3,y:1,shape:"rect",width:2,height:1.6,drill:1},
+    {pin:"2",x:0,y:-1,shape:"oval",width:1.6,height:2.4,drill:.8},
+    {pin:"3",x:3,y:1,shape:"circle",width:1.8,height:1.8,drill:1}]};
+const shapedHeader={...shapedReference,package:"2x3 nominal",pads:Array.from({length:6},(_,i)=>({
+  pin:String(i+1),x:(i<3?-1:1)*1.5,y:(i%3-1)*3,
+  shape:i===0?"rect":"oval",width:i===0?2:1.6,height:2.2,drill:1}))};
+
+for(const reference of [shapedReference,shapedHeader]){
+  const report=verifyShapedTht(reference);
+  assert.equal(report.format,"pcbwb-shaped-tht-roundtrip");
+  assert.match(report.kicadVersion,/^10\./);
+  assert.equal(report.parity.matched,reference.pads.length);
+  assert.deepEqual(report.parity.issues,[]);
+  assert.equal(report.orderReady,false);
+  assert.equal(report.platingQualified,false);
+  assert.equal(report.sourceAuthenticated,false);
+  assert.notEqual(report.candidateSha256,report.upgradedSha256);
+  console.log(JSON.stringify({shapedTht:reference.package,parity:report.parity,kicadVersion:report.kicadVersion}));
+}

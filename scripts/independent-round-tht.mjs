@@ -1,6 +1,6 @@
 import {parseKicadBoard} from "./imported-kicad-outlines.js";
-import {createRoundThtCandidate} from "../site/round-tht-reference.js";
-export {createRoundThtCandidate};
+import {createRoundThtCandidate,createShapedThtCandidate} from "../site/round-tht-reference.js";
+export {createRoundThtCandidate,createShapedThtCandidate};
 const near=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=1e-6;
 const children=(node,key)=>node.filter(e=>Array.isArray(e)&&e[0]===key);
 const one=(node,key)=>{const xs=children(node,key);if(xs.length!==1)throw Error("Expected one "+key);return xs[0];};
@@ -8,7 +8,12 @@ const atom=s=>typeof s==="string"&&s.startsWith('"')?s.slice(1,-1):s;
 const num=s=>typeof s==="string"&&/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(s)?Number(s):NaN;
 // Parse actual serialized KiCad module using existing direct-child parser.
 export function auditRoundThtModule(text,reference){
-  const candidate=createRoundThtCandidate(reference);
+  return auditPlatedModule(text,createRoundThtCandidate(reference));
+}
+export function auditShapedThtModule(text,reference){
+  return auditPlatedModule(text,createShapedThtCandidate(reference),true);
+}
+function auditPlatedModule(text,candidate,shaped=false){
   const report={expected:candidate.pads.length,matched:0,issues:[],platingQualified:false,orderReady:false};
   try{
     if(typeof text!=="string"||text.length>4*1024*1024)throw Error("Module size");
@@ -27,9 +32,14 @@ export function auditRoundThtModule(text,reference){
       const found=pads.filter(a=>atom(a[1])===p.pin);
       if(found.length!==1)throw Error("Pin identity mismatch: "+p.pin);
       const a=found[0],loc=one(a,"at"),size=one(a,"size"),drill=one(a,"drill"),layers=one(a,"layers");
-      if(atom(a[2])!=="thru_hole"||atom(a[3])!=="circle"||
+      const angle=loc.length===4?num(loc[3]):0;
+      const orthogonal=Number.isFinite(angle)&&near(angle,Math.round(angle/90)*90);
+      const swapped=orthogonal&&Math.abs(Math.round(angle/90)%2)===1;
+      const w=shaped?p.width:p.diameter,h=shaped?p.height:p.diameter;
+      if(atom(a[2])!=="thru_hole"||atom(a[3])!==(shaped?p.shape:"circle")||
+         (shaped&&(!orthogonal||["rect_delta","roundrect_rratio","primitives"].some(k=>children(a,k).length)))||
          ![3,4].includes(loc.length)||!near(num(loc[1]),p.x)||!near(num(loc[2]),-p.y)||
-         size.length!==3||!near(num(size[1]),p.diameter)||!near(num(size[2]),p.diameter)||
+         size.length!==3||!near(num(size[1]),shaped&&swapped?h:w)||!near(num(size[2]),shaped&&swapped?w:h)||
          drill.length!==2||!near(num(drill[1]),p.drill)||
          layers.slice(1).map(atom).sort().join(",")!=="*.Cu,*.Mask"||
          ["padstack","zone_layer_connections","net","offset"].some(k=>children(a,k).length)||

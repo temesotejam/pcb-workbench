@@ -205,3 +205,46 @@ test("blank board and resizing preserve identity and reject invalid dimensions",
    assert.throws(()=>createBlankReviewBoard(w,h));assert.throws(()=>resizeReviewBoard(blank,w,h));
  }
 });
+
+import {createShapedThtCandidate,createRoundThtCandidate} from "../site/round-tht-reference.js";
+import {auditShapedThtModule} from "../scripts/independent-round-tht.mjs";
+test("standalone shaped plated references and strict parity",()=>{
+
+const shapedReference={format:"pcbwb-shaped-tht-reference",version:1,units:"mm",
+  manufacturerPart:"SYNTHETIC",package:"three-pin nominal",source:"https://example.invalid/drawing",
+  drawing:"Synthetic only",datum:"mounting view +Y up",pads:[
+    {pin:"1",x:-3,y:1,shape:"rect",width:2,height:1.6,drill:1},
+    {pin:"2",x:0,y:-1,shape:"oval",width:1.6,height:2.4,drill:.8},
+    {pin:"3",x:3,y:1,shape:"circle",width:1.8,height:1.8,drill:1}]};
+const shapedHeader={...shapedReference,package:"2x3 nominal",pads:Array.from({length:6},(_,i)=>({
+  pin:String(i+1),x:(i<3?-1:1)*1.5,y:(i%3-1)*3,
+  shape:i===0?"rect":"oval",width:i===0?2:1.6,height:2.2,drill:1}))};
+
+for(const reference of [shapedReference,shapedHeader]){
+  const before=JSON.stringify(reference),c=createShapedThtCandidate(reference);
+  assert.equal(JSON.stringify(reference),before);
+  for(const k of ["orderReady","platingQualified","geometryReviewed","sourceAuthenticated"])assert.equal(c[k],false);
+  assert.equal(c.format,"pcbwb-shaped-tht-candidate");
+  assert.equal(c.pads.length,reference.pads.length);
+  assert.deepEqual(auditShapedThtModule(c.moduleText,reference),{
+    expected:reference.pads.length,matched:reference.pads.length,issues:[],platingQualified:false,orderReady:false});
+  assert.throws(()=>createRoundThtCandidate(reference));
+  for(const [from,to] of [
+    ["thru_hole rect","thru_hole oval"],
+    ["(size 2 1.6)","(size 2.1 1.6)"],["(size 2 2.2)","(size 2.1 2.2)"],
+    ["(drill 1)","(drill 0.9)"],["(drill 1)","(drill 1 (offset 0.1 0))"],
+    ['"*.Mask"','"F.Mask"'],["thru_hole rect","np_thru_hole rect"],['(pad "2"','(pad "1"']
+  ]){
+    if(c.moduleText.includes(from))assert.ok(auditShapedThtModule(c.moduleText.replace(from,to),reference).issues.length);
+  }
+}
+const shapedModule=createShapedThtCandidate(shapedReference).moduleText;
+assert.ok(auditShapedThtModule(shapedModule.replace("(at -3 -1)","(at -3 -1 90)"),shapedReference).issues.length);
+assert.deepEqual(auditShapedThtModule(shapedModule.replace("(at -3 -1) (size 2 1.6)","(at -3 -1 90) (size 1.6 2)"),shapedReference).issues,[]);
+for(const change of [
+  {shape:"roundrect"},{shape:"circle"},{shape:"oval",width:1.6},{width:1.2},{height:0},
+  {drill:0},{drill:1.5},{x:0,y:-1},{pin:"2"},{rotation:90},{width:Infinity},
+  {width:10.1},{x:0,y:0.5}
+])assert.throws(()=>createShapedThtCandidate({...shapedReference,pads:[{...shapedReference.pads[0],...change},...shapedReference.pads.slice(1)]}));
+assert.throws(()=>createShapedThtCandidate({...shapedReference,source:"http://example.invalid/drawing"}));
+});
