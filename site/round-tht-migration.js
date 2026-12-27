@@ -2,7 +2,7 @@
 // No catalog registration, physical approval or source mutation.
 // Version 2 admits only existing planar routes with exact supplied source pad geometry.
 import {validateProject,designPartSpec,applyEdit,createProject,exportLogicalNetlist,importLogicalNetlist} from "./project-model.js";
-import {createRoundThtCandidate} from "./round-tht-reference.js";
+import {createRoundThtCandidate,createShapedThtCandidate} from "./round-tht-reference.js";
 import {buildRoundThtReviewBoard,mixedReviewWaypoint} from "./round-tht-board.js";
 import {registeredRoundThtReference,ordinaryDisplayFootprint} from "./registered-round-tht.js";
 import {INDEPENDENT_PREVIEW_SOURCE,validateDraftPreview,resolveWorkspace,workspaceDocument,workspaceEditingFootprints,enableUnusedIndependentRegisteredDraftBatch,pruneUnusedRegisteredDrafts,createLocalIndependentDraftEvidence} from "./draft-workspace.js";
@@ -14,7 +14,7 @@ const copy=v=>JSON.parse(JSON.stringify(v));
 const fail=m=>{throw Error("THT workspace import: "+m);};
 
 export function migrateRoundThtProject(bundle){return migrateRoundThtProjectInternal(bundle,false);}
-function migrateRoundThtProjectInternal(bundle,editingOnly){
+function migrateRoundThtProjectInternal(bundle,editingOnly,allowShapedPlated=false){
   const routed=bundle?.version===2;
   if(!exact(bundle,routed?"additionalTht,catalog,footprints,format,project,references,version":"additionalTht,catalog,format,project,references,version")||
      bundle.format!=="pcbwb-round-tht-import"||(!routed&&bundle.version!==1))
@@ -57,7 +57,7 @@ function migrateRoundThtProjectInternal(bundle,editingOnly){
        new Set(reference.pads.map(p=>p?.pin)).size!==spec.pins.length||
        !reference.pads.every(p=>spec.pins.includes(p?.pin)))
       fail("reference identity or pin set mismatch: "+c.ref);
-    if(reference.format==="pcbwb-round-tht-reference"){
+    if(reference.format==="pcbwb-round-tht-reference"||(allowShapedPlated&&reference.format==="pcbwb-shaped-tht-reference")){
       if(part.kind!=="connector"||part.designOnly!==true||part.assembly!=="tht")
         fail("placed THT requires explicit logical-only THT catalog identity: "+c.ref);
     }else if(reference.format!=="pcbwb-exact-footprint-reference"||
@@ -98,7 +98,7 @@ function migrateRoundThtProjectInternal(bundle,editingOnly){
   // labels remain in the original project; this detached format has no schematic.
   const doc={format:"pcbwb-detached-round-tht-board",version:1,board:copy(project.board),
     components,nets:project.nets.map(n=>({name:n.name,pins:n.pins.map(p=>({ref:p.ref,pin:p.pin}))})),routes};
-  buildRoundThtReviewBoard(doc,{editingOnly});
+  buildRoundThtReviewBoard(doc,{editingOnly,allowShapedPlated});
   return doc;
 }
 
@@ -138,7 +138,7 @@ function copyOrdinaryRoundThtReviewInternal(project,catalog,footprints,evidence,
   }
   const routed=Boolean(project.routes?.length);
   return migrateRoundThtProjectInternal({format:"pcbwb-round-tht-import",version:routed?2:1,
-    project,catalog,references,additionalTht:[],...(routed?{footprints:{parts}}:{})},editingOnly);
+    project,catalog,references,additionalTht:[],...(routed?{footprints:{parts}}:{})},editingOnly,localThtReferences!==null);
 }
 
 // Produce the same review board as the detached editor from the active workspace.
@@ -179,7 +179,7 @@ function persistentMixedProjection(project,catalog,footprints,evidence,editingOn
     pairs.add(pair);
   }
   doc.routes=copy(project.routes);
-  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true,editingOnly,includeSingleMountBoard,allowFourLayer:fourLayer,includeRouteIdentity,allowMixedSides:mixedSides,allowIncompleteMixedDraft,includeSingleMountReviewBoard});
+  const report=buildRoundThtReviewBoard(doc,{includePreview:true,allowVias:true,editingOnly,includeSingleMountBoard,allowFourLayer:fourLayer,includeRouteIdentity,allowMixedSides:mixedSides,allowIncompleteMixedDraft,includeSingleMountReviewBoard,allowShapedPlated:localThtReferences!==null});
   return {doc,report};
 }
 
@@ -784,7 +784,7 @@ function localThtCommonContext(base,source,includeRouteIdentity=false){
   const document=copy(source),localThtReferences=new Map(),parts=[];
   for(const item of document.localParts){
     if(!exact(item,"id,reference")||!localThtId(item.id))fail("invalid local part identity");
-    const key=localThtKey(item.id),candidate=createRoundThtCandidate(item.reference);
+    const key=localThtKey(item.id),candidate=item.reference?.format==="pcbwb-shaped-tht-reference"?createShapedThtCandidate(item.reference):createRoundThtCandidate(item.reference);
     if(localThtReferences.has(key)||base.parts.some(p=>p.lcsc===key)||candidate.pads.length>16)
       fail("duplicate local identity or unsupported pin count");
     localThtReferences.set(key,item.reference);
@@ -971,7 +971,7 @@ export function editLocalThtCommonReviewDocument(base,source,edit){
         project.routes.push({id:"T"+i,net:net.name,from:copy(edit.from),to:copy(edit.to),
           layer:edit.layer,width:edit.width,waypoints:copy(edit.waypoints)});
       }else{
-        const next=addReviewRoute(projection.doc,edit.from,edit.to,edit.layer,edit.width,{layerTransitions:edit.waypoints.some(p=>p.via)});
+        const next=addReviewRoute(projection.doc,edit.from,edit.to,edit.layer,edit.width,{layerTransitions:edit.waypoints.some(p=>p.via),allowShapedPlated:true});
         next.routes.at(-1).waypoints=copy(edit.waypoints);project.routes=next.routes;
       }
       break;
@@ -1087,7 +1087,7 @@ export function exportLocalThtAssemblyReview(base,source){
   for(const {ref,reference,pcb} of projection.doc.components){
     const c=identities.get(ref),local=Object.hasOwn(c,"localPartId");
     parts.push([scope,ref,local?"local":"catalog",local?c.localPartId:"",local?"":c.lcsc,
-      reference.manufacturerPart,reference.package,reference.format==="pcbwb-round-tht-reference"?"THT":"SMD",
+      reference.manufacturerPart,reference.package,["pcbwb-round-tht-reference","pcbwb-shaped-tht-reference"].includes(reference.format)?"THT":"SMD",
       reference.source,reference.drawing,reference.datum]);
     placement.push([scope,ref,pcb.x,pcb.y,pcb.rotation,"Top","Board center; Y up; model datum, not centroid",reference.datum]);
   }
