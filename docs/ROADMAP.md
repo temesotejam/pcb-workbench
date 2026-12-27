@@ -1,3 +1,9 @@
+### Local THT verified zone-connectivity view (2026-12-27 JST)
+
+- PR #570 final head c9e5ec4e passed Build/Chromium 52064062564, independent manufacturing 52064062583 (manufacture job 160983506825) and hosted container 52064062625; squash merged fedce68a. The manufacturing job passed, including the new actual KiCad positive/negative zone-only tests.
+- Candidate: hide trace-only gaps only after the existing hash-checked filled-board independent DRC returns zero errors/unconnected, for the exact in-memory source and catalog. Provide explicit opt-in to see trace-only ratlines, maintain the underlying logical/routes model and show all-layer connectivity explanation. Editing/reload/retry invalidates verification; bare output and production approval remain blocked. Added live Chromium/HTTP/KiCad zone-only download and invalidation tests on 2/4-layer local THT and mixed coupons.
+- 128 isolated assertions executed on the actual new production selector in V8 with synthetic state objects (four layer/mount configurations, no real DOM or KiCad). Added same checks to the existing model regression; full CI pending. Direct Git DNS failed, Node available, Bun and KiCad CLI absent. Require all final-head workflows before merge. Next: broader plated footprint geometry across reference, model, preview, serialization and independent mixed copper/net audits (currently circle-only), then verified supplier/BOM/CPL path. No dependencies, user design changes, supplier claims, orders or payments.
+
 ### Local THT zone-mediated connectivity candidate (2026-12-27 JST)
 
 - PR #569 final head f978003f passed Build/Chromium 52057602976, manufacturing 52057603132 and hosted container 52057602939; squash merged 5b20150b.
