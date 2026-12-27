@@ -1444,7 +1444,7 @@ test("local THT and frozen registered SMD share a common net and physical route"
   assert.throws(()=>openPersistentMixedReviewDocument(realCatalog,state.document));
 });
 
-import {runLocalCommand,parseLocalCommand,localGraphicEdit,localMoveRouteWaypoint} from "../site/local-tht-command.js";
+import {runLocalCommand,parseLocalCommand,localGraphicEdit,localMoveRouteWaypoint,localInsertRouteWaypoint,localRemoveRouteWaypoint} from "../site/local-tht-command.js";
 import {spawnSync as localSpawn} from "node:child_process";
 import {mkdtempSync as localTmp,writeFileSync as localWrite,rmSync as localRm} from "node:fs";
 import {tmpdir as localTmpdir} from "node:os";
@@ -1871,6 +1871,15 @@ test("local existing route geometry edits preserve identity and revalidate vias"
     assert.equal(JSON.stringify(moved.document),movedJson);
     edit(localMoveRouteWaypoint(state.document.project.routes[0],0,points[0]));
     assert.deepEqual(state.document,unmoved.document);
+    const preInsert=state;
+    const inserted=localInsertRouteWaypoint(state.document.project.routes[0],1,{x:0,y:2});
+    assert.deepEqual(inserted.waypoints,[points[0],{x:0,y:2},points[1]]);
+    edit(inserted);
+    assert.equal(state.report.expectedVias.length,2);
+    assert.deepEqual(state.document.project.nets,preInsert.document.project.nets);
+    assert.throws(()=>localRemoveRouteWaypoint(state.document.project.routes[0],0));
+    edit(localRemoveRouteWaypoint(state.document.project.routes[0],1));
+    assert.deepEqual(state.document,preInsert.document);
     const snapshot=JSON.stringify(state.document);
     for(const invalid of [{layer:"invalid",waypoints:points},{layer:"top",waypoints:[{x:99,y:1}]},
       {layer:"top",waypoints:[{x:0,y:1,via:{diameter:.1,drill:.2,...(four?{toLayer:"bottom"}:{})}}]},
@@ -1882,6 +1891,10 @@ test("local existing route geometry edits preserve identity and revalidate vias"
     edit({type:"update-route-geometry",id,layer:"top",waypoints:[]});
     assert.deepEqual(state.document,previous.document);
     assert.equal(state.report.expectedVias,undefined);
+    edit(localInsertRouteWaypoint(state.document.project.routes[0],0,{x:0,y:3}));
+    assert.deepEqual(state.document.project.routes[0].waypoints,[{x:0,y:3}]);
+    edit(localRemoveRouteWaypoint(state.document.project.routes[0],0));
+    assert.deepEqual(state.document,previous.document);
     if(!mixed){
       const layer=four?"inner2":"bottom";
       edit({type:"update-route-geometry",id,layer,waypoints:[{x:0,y:3}]});

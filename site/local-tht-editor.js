@@ -1,5 +1,5 @@
 // Opt-in working copy mounted in the normal editor. Never writes autosave.
-import {parseLocalCommand,runLocalCommand,LOCAL_COMMAND_LIMIT,localGraphicEdit,localMoveRouteWaypoint} from "./local-tht-command.js";
+import {parseLocalCommand,runLocalCommand,LOCAL_COMMAND_LIMIT,localGraphicEdit,localMoveRouteWaypoint,localInsertRouteWaypoint,localRemoveRouteWaypoint} from "./local-tht-command.js";
 import {appendRouteWaypoint,routeDraftCopper} from "./route-geometry.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {localThtSchematicView,exportLocalThtLogicalBundle,exportLocalThtAssemblyReview} from "./round-tht-migration.js";
@@ -77,7 +77,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <p>端子を2つ選択して結線、Shift+空白クリックで経由点を追加。部品のドラッグ・矢印キーで移動、Rで回転。線のDeleteは図形のみ削除（ネットは保持）、端子のShift+Deleteは電気的切断（接続済みPCB配線があれば拒否）。ラベル・分岐・電気的な線分分割はこのモードでは未対応です。</p>
   <svg id="local-tht-schematic" role="group" aria-label="回路図端子と配線" style="display:block;width:100%;max-width:720px;height:320px;background:#19232e;color:#e5e7eb;touch-action:none"></svg>
   <h3>PCB上で編集（上面視・参考）</h3>
-  <label>操作<select id="local-tht-mode"><option value="connect">端子間の論理接続</option><option value="route">手動配線</option><option value="move">部品移動</option><option value="edit-route">既存配線の経由点移動</option></select></label>
+  <label>操作<select id="local-tht-mode"><option value="connect">端子間の論理接続</option><option value="route">手動配線</option><option value="move">部品移動</option><option value="edit-route">既存配線の経由点移動・削除</option><option value="insert-route">既存配線の経由点追加</option></select></label>
   <label>配線幅 mm<input id="local-tht-route-width" type="number" value="0.25" min="0.05" max="5" step="0.05"></label>
   <label>開始銅箔層<select id="local-tht-layer"><option value="top">表</option><option value="bottom">裏</option></select></label>
   <label>ビア外径 mm<input id="local-tht-via-diameter" type="number" value="0.8" step="any"></label>
@@ -85,6 +85,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <label><input type="checkbox" id="local-tht-via-next">次の経由点に貫通ビアを追加</label>
   <label id="local-tht-via-target-label" hidden>ビア移動先<select id="local-tht-via-target"><option value="top">表</option><option value="inner1">内層1</option><option value="inner2">内層2</option><option value="bottom">裏</option></select></label>
   <button type="button" id="local-tht-undo-point">最後の仮経由点を削除</button>
+  <button type="button" id="local-tht-remove-point" disabled>選択した通常経由点を削除</button>
   <button type="button" id="local-tht-cancel">選択・仮配線を解除</button>
   <p id="local-tht-selection" aria-live="polite"></p>
   <svg id="local-tht-preview" role="group" aria-label="PCB端子と配線" style="display:block;width:100%;max-width:720px;height:320px;background:#152d25;touch-action:manipulation"></svg>
@@ -119,6 +120,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   const currentRoute=()=>state?.document.project.routes.find(r=>r.id===$("route-select").value);
   const layerName=l=>({top:"表",inner1:"内層1",inner2:"内層2",bottom:"裏"})[l];
   const layerColor=l=>({top:"#e9a35c",inner1:"#f0d96b",inner2:"#cd99ef",bottom:"#76b9ef"})[l];
+  const editingRoute=()=>["edit-route","insert-route"].includes($("mode").value);
   const clearDraft=()=>{selected=null;points=[];routePoint=null;$("via-next").checked=false};
   const runEdit=edit=>replace(runLocalCommand(catalog(),state.document,{type:"edit",edits:[edit]}));
   // Same existing schematic UI and atomic edit path as the other editor.
@@ -132,6 +134,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     const routing=!!state&&!!selected&&$("mode").value==="route";
     for(const id of ["via-next","via-diameter","via-drill"])$(id).disabled=!routing;
     $("undo-point").disabled=!routing||!points.length;
+    $("remove-point").disabled=true;
     $("via-target-label").hidden=!four();$("via-target").disabled=!routing||!four();
     if(!state)return;
     const {width:w,height:h}=state.document.project.board;
@@ -178,15 +181,18 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       }else node("rect",{x:-p.width/2,y:-p.height/2,width:p.width,height:p.height,rx:p.shape==="pill"?p.radius:0,...style},group);
       const label=node("title",{},group);label.textContent=p.ref+":"+p.pin;
       const choose=()=>{
-        if($("mode").value==="edit-route")return;
+        if(editingRoute())return;
         if(!selected||$("mode").value==="move"){selected=p;points=[];$("via-next").checked=false;renderPreview();return}
         attempt(()=>runEdit(localGraphicEdit($("mode").value,selected,p,points,$("route-width").valueAsNumber,$("layer").value,four())));
       };
       group.addEventListener("click",e=>{e.stopPropagation();choose()});
       group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();choose()}});
     }
-    if($("mode").value==="edit-route"){
+    if(editingRoute()){
       const route=currentRoute();
+      const inserting=$("mode").value==="insert-route";
+      const picked=routePoint?.id===route?.id?route?.waypoints[routePoint.index]:null;
+      $("remove-point").disabled=inserting||!picked||!!picked.via;
       for(const [i,p] of (route?.waypoints??[]).entries()){
         const active=routePoint?.id===route.id&&routePoint.index===i;
         const handle=node("circle",{cx:p.x,cy:-p.y,r:.45,fill:active?"#fff":"#173426",stroke:"#fff",
@@ -196,8 +202,9 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
         handle.addEventListener("click",e=>{e.stopPropagation();choose()});
         handle.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();choose()}});
       }
-      $("selection").textContent=!route?"配線を選択してください":!route.waypoints.length?
-        "経由点なし：経路JSONで追加できます":routePoint?"移動先の基板上をクリック（0.25 mm格子）":"移動する経由点を選択してください";
+      $("selection").textContent=!route?"配線を選択してください":inserting?
+        (picked?"選択経由点の直後":"始点の直後")+"に追加：基板上をクリック（0.25 mm格子）":!route.waypoints.length?
+        "経由点なし：経由点追加モードを選択してください":picked?"移動先をクリック、または通常経由点を削除":"移動・削除する経由点を選択してください";
       return;
     }
     $("selection").textContent=selected?selected.ref+":"+selected.pin+" 選択中 / 仮経由点 "+points.length+(routing?" / 現在層 "+layerName(activeLayer):""):
@@ -209,15 +216,26 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   $("route-width").onchange=()=>{clearDraft();renderPreview()};
   $("undo-point").onclick=()=>{if(points.length){points.pop();$("via-next").checked=false;renderPreview()}};
   $("cancel").onclick=()=>{clearDraft();renderPreview()};
+  $("remove-point").onclick=()=>attempt(()=>{
+    const route=currentRoute();
+    if($("remove-point").disabled||!route||route.id!==routePoint?.id)return;
+    runEdit(localRemoveRouteWaypoint(route,routePoint.index));
+  });
   svg.onclick=e=>{
-    if(!state||(!selected&&!(routePoint&&$("mode").value==="edit-route")))return;
+    const inserting=$("mode").value==="insert-route";
+    if(!state||(!selected&&!(editingRoute()&&(routePoint||inserting))))return;
     const matrix=svg.getScreenCTM();if(!matrix)return;
     const q=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
     const snap=n=>Math.round(n*4)/4;
     const point={x:snap(q.x),y:snap(-q.y)};
     const {width,height}=state.document.project.board;
     if(Math.abs(point.x)>width/2||Math.abs(point.y)>height/2)return;
-    if($("mode").value==="edit-route")attempt(()=>{
+    if(inserting)attempt(()=>{
+      const route=currentRoute();
+      if(!route||(routePoint&&route.id!==routePoint.id))throw Error("配線を選択し直してください");
+      runEdit(localInsertRouteWaypoint(route,routePoint?routePoint.index+1:0,point));
+    })
+    else if($("mode").value==="edit-route")attempt(()=>{
       const route=currentRoute();
       if(!route||route.id!==routePoint?.id)throw Error("配線を選択し直してください");
       runEdit(localMoveRouteWaypoint(route,routePoint.index,point));
