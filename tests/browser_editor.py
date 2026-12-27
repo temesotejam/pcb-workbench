@@ -6913,6 +6913,36 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert calls == [local_doc]
             local_page.unroute("**/api/manufacturing-capabilities")
             local_page.unroute("**"+endpoint)
+            # Explicit destructive controls use the shared model; no hidden cascading deletes.
+            for layer_count in (2,4):
+                lt("load").set_input_files({"name":"local-removal.json","mimeType":"application/json","buffer":json.dumps(local_doc).encode()})
+                expect(lt("status")).to_contain_text("変更反映済み")
+                if layer_count == 4:
+                    lt("upgrade-four").click()
+                    expect(lt("upgrade-four")).to_be_disabled()
+                lt("ref-select").select_option("J1")
+                expect(lt("remove-ref")).to_be_disabled()
+                expect(lt("disconnect")).to_be_disabled()
+                lt("route-select").select_option("T1")
+                lt("remove-route").click()
+                expect(lt("preview").locator("[data-local-segment]")).to_have_count(0)
+                expect(lt("preview").locator("[data-local-ratline]")).to_have_count(1)
+                expect(lt("fabrication")).to_be_disabled()
+                expect(lt("remove-ref")).to_be_disabled()
+                expect(lt("disconnect")).to_be_enabled()
+                lt("disconnect").click()
+                expect(lt("preview").locator("[data-local-ratline]")).to_have_count(0)
+                expect(lt("remove-ref")).to_be_enabled()
+                lt("remove-ref").click()
+                expect(schematic.locator('[data-ref="J1"]')).to_have_count(0)
+                expect(lt("preview").locator('[data-local-pad^="J1:"]')).to_have_count(0)
+                removed = json.loads(lt("inspect").text_content())
+                assert [c["ref"] for c in removed["components"]] == ["J2"]
+                assert removed["localParts"] == original["localParts"]
+                assert removed["routes"] == []
+                assert local_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == initial_storage
+            lt("load").set_input_files({"name":"local-restore.json","mimeType":"application/json","buffer":json.dumps(local_doc).encode()})
+            expect(lt("status")).to_contain_text("変更反映済み")
             local_edit([{"type":"remove-route","id":"T1"},{"type":"remove-component","ref":"J1"}])
             expect(lt("status")).to_contain_text("以前の設計を保持")
             with local_page.expect_download() as output:
