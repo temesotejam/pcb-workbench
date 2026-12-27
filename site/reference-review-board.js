@@ -65,7 +65,7 @@ export function serializeSideAwareReferenceBoard(project,parts){
 }
 
 // Detached review only; workspace/native serializers never opt in.
-export function serializeDetachedRoundThtBoard(project,parts,report,thtIds,{fourLayer=false,sideAware=false}={}){
+export function serializeDetachedRoundThtBoard(project,parts,report,thtIds,{fourLayer=false,sideAware=false,allowShapedPlated=false}={}){
   if(!(thtIds instanceof Set)||!thtIds.size||[...thtIds].some(id=>!project.components.some(c=>c.lcsc===id)))
     throw Error("Missing explicit plated pad identities");
   if(fourLayer===true&&(project.schemaVersion!==2||project.board.copperLayerCount!==4))
@@ -73,9 +73,9 @@ export function serializeDetachedRoundThtBoard(project,parts,report,thtIds,{four
   if(fourLayer!==true&&(project.schemaVersion!==1||project.board.copperLayerCount!==undefined))
     throw Error("Explicit two-layer plated review stack required");
   if(sideAware===true&&fourLayer!==true)throw Error("Explicit four-layer mixed side-aware review required");
-  return serializeBoard(project,parts,report,undefined,fourLayer===true?4:2,sideAware===true,undefined,thtIds);
+  return serializeBoard(project,parts,report,undefined,fourLayer===true?4:2,sideAware===true,undefined,thtIds,allowShapedPlated===true);
 }
-function serializeBoard(project,parts,report,settings,copperLayerCount,allowBottom,reviewLibraryIds,thtIds){
+function serializeBoard(project,parts,report,settings,copperLayerCount,allowBottom,reviewLibraryIds,thtIds,allowShapedPlated=false){
   if(reviewLibraryIds!==undefined&&(!(reviewLibraryIds instanceof Map)||[...reviewLibraryIds].some(([id,name])=>!/^C[1-9]\d{0,11}$/.test(id)||name!=="PCBWB_Review:PCBWB_REVIEW_"+id||!project.components.some(c=>c.lcsc===id))))
     throw Error("Invalid review library identity mapping");
   if(![2,4].includes(copperLayerCount))throw Error("Unsupported review copper stack");
@@ -125,10 +125,14 @@ function serializeBoard(project,parts,report,settings,copperLayerCount,allowBott
       const w=p.shape==="circle"?2*p.radius:p.width,h=p.shape==="circle"?2*p.radius:p.height;
       if(!(w>=.000001&&h>=.000001))throw Error("Review pad below serialization resolution");
       if(plated){
-        if(shape!=="circle"||!Number.isFinite(p.drill)||p.drill<.2||w-p.drill<.3-1e-9)
+        const platedShape=p.shape==="circle"?"circle":
+          allowShapedPlated===true&&p.shape==="rect"?"rect":
+          allowShapedPlated===true&&p.shape==="pill"&&w!==h&&p.radius===Math.min(w,h)/2?"oval":null;
+        if(!platedShape||!Number.isFinite(p.drill)||p.drill<.2||Math.min(w,h)-p.drill<.3-1e-9||
+           (platedShape!=="circle"&&![0,90,180,270].includes(angle)))
           throw Error("Invalid detached plated pad");
         const net=owners.get(c.ref+":"+p.pin);
-        out.push('(pad '+q(p.pin)+' thru_hole circle (at '+xy(a.x,a.y)+') (size '+xy(w,h)+') (drill '+f(p.drill)+') (layers "*.Cu" "*.Mask")'+
+        out.push('(pad '+q(p.pin)+' thru_hole '+platedShape+' (at '+xy(a.x,a.y)+(platedShape==="circle"?"":" "+f(angle))+') (size '+xy(w,h)+') (drill '+f(p.drill)+') (layers "*.Cu" "*.Mask")'+
           (net?' (net '+ids.get(net)+' '+q(net)+')':'')+' '+uuid()+')');
         continue;
       }

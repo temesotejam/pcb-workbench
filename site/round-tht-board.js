@@ -17,7 +17,7 @@ export function mixedReviewWaypoint(p,allowVias=false,fourLayer=false){
   return allowVias===true&&exact(p,"via,x,y")&&exact(p.via,fourLayer?"diameter,drill,toLayer":"diameter,drill")&&
     (!fourLayer||["top","inner1","inner2","bottom"].includes(p.via.toLayer))&&mm(p.via.diameter)&&mm(p.via.drill);
 }
-export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false,includeSingleMountBoard=false,allowFourLayer=false,includeRouteIdentity=false,allowMixedSides=false,allowIncompleteMixedDraft=false,includeSingleMountReviewBoard=false,allowShapedPlated=false}={}){
+export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=false,editingOnly=false,includeSingleMountBoard=false,allowFourLayer=false,includeRouteIdentity=false,allowMixedSides=false,allowIncompleteMixedDraft=false,includeSingleMountReviewBoard=false,allowShapedPlated=false,includeShapedReviewBoard=false}={}){
   const four=allowFourLayer===true&&doc?.version===2;
   const sideAware=allowMixedSides===true;
   if(sideAware&&!four)fail("explicit four-layer mixed side-aware review required");
@@ -100,9 +100,15 @@ export function buildRoundThtReviewBoard(doc,{includePreview=false,allowVias=fal
   const singleMountReviewBoard=includeSingleMountReviewBoard===true?
     (thtIds.size?serializeDetachedRoundThtBoard(project,parts,{paths},thtIds,{fourLayer:true,sideAware:true}):
       serializeSideAwareReferenceBoard({...project,routes:doc.routes},parts)):undefined;
+  // A separate opt-in reference artifact. Never populate the nominal board
+  // or allow a shaped draft into the existing fabrication gate.
+  if(includeShapedReviewBoard===true&&(!shapedPlatedPreview||incompleteDraft))
+    fail("explicit nonempty shaped plated review required");
+  const shapedReviewBoard=includeShapedReviewBoard===true?
+    serializeDetachedRoundThtBoard(project,parts,{paths},thtIds,{fourLayer:four,sideAware,allowShapedPlated:true}):undefined;
   const expectedVias=paths.flatMap(p=>p.vias.map(v=>({...v,net:p.net})));
   return {format:"pcbwb-detached-round-tht-review",version:1,scope:four?"four-layer-detached-review-only":"two-layer-detached-review-only",
-    board,...(shapedPlatedPreview?{shapedPlatedPreview:true}:{}),...(singleMountReviewBoard!==undefined?{singleMountReviewBoard}:{}),expectedDrills,...(expectedVias.length?{expectedVias}:{}),components:components.length,segments:paths.reduce((n,p)=>n+p.segments.length,0),
+    board,...(shapedPlatedPreview?{shapedPlatedPreview:true}:{}),...(singleMountReviewBoard!==undefined?{singleMountReviewBoard}:{}),...(shapedReviewBoard!==undefined?{shapedReviewBoard}:{}),expectedDrills,...(expectedVias.length?{expectedVias}:{}),components:components.length,segments:paths.reduce((n,p)=>n+p.segments.length,0),
     ...(includePreview?{preview:{pads:components.flatMap(c=>parts[c.ref].pads.map(p=>({ref:c.ref,pin:p.pin,...placedPadGeometry(c.pcb,p),shape:p.shape,...(p.shape==="circle"?{radius:p.radius,drill:p.drill}:{width:p.width,height:p.height,...(p.drill!==undefined?{drill:p.drill}:{}),...(p.shape==="pill"?{radius:p.radius}:{})})}))),segments:paths.flatMap(p=>p.segments),...(expectedVias.length?{vias:expectedVias}:{}),ratlines:pcbPadLinks(project,{parts},doc.routes).map(l=>({net:l.name,from:placedPadGeometry(components.find(c=>c.ref===l.from.ref).pcb,l.from.pad),to:placedPadGeometry(components.find(c=>c.ref===l.to.ref).pcb,l.to.pad)}))}}:{}),
     ...(includePreview&&includeRouteIdentity===true?{clearanceSegments:paths.flatMap((p,i)=>p.segments.map(s=>({...s,net:p.net,routeId:doc.routes[i].id})))}:{}),
     independentDrcExecuted:false,drillParityVerified:false,sourceAuthenticated:false,platingQualified:false,orderReady:false};
