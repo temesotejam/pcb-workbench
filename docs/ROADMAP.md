@@ -1,3 +1,9 @@
+### Local THT existing route path editing (2026-12-27 JST)
+
+- PR #566 final head 32d622ab passed Build/Chromium 52039763028, manufacturing 52039763034 and hosted container 52039763115; squash merged 19d94ec5.
+- Candidate: shared atomic update-route-geometry command and selected-route layer/waypoint JSON controls. Preserve ID, logical net, endpoints, width and other objects; bounded explicit via geometry, whole-document revalidation and rejection without mutation. Existing independent DRC and review-only gates remain intact; accepted edits invalidate old fill output.
+- 114 isolated assertions from the actual new regression using 15 source modules and actual catalog, adapted ESM, clone, UTF-8 and assertion shims; browser syntax parsed. Added Chromium regressions for existing 2/4-layer THT route path and rollback. Full CI pending. Local direct Git DNS failed, Bun/KiCad CLI unavailable. Next: footprint geometry expansion and zone-mediated connectivity with independent DRC. No dependencies, existing user-design edits, supplier qualification, orders or payments.
+
 ### Local THT route width editing (2026-12-27 JST)
 
 - PR #565 head 954c8810 passed Build/Chromium 52033020575, manufacturing 52033020586 and hosted container 52033020578; squash merged f962af96.

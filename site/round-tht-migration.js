@@ -966,6 +966,15 @@ export function editLocalThtCommonReviewDocument(base,source,edit){
       }
       break;
     }
+    case "update-route-geometry":{
+      if(!exact(edit,"id,layer,type,waypoints")||
+         !(four?["top","inner1","inner2","bottom"]:["top","bottom"]).includes(edit.layer)||
+         !Array.isArray(edit.waypoints)||edit.waypoints.length>100||
+         edit.waypoints.some(p=>!mixedReviewWaypoint(p,true,four)))fail("explicit bounded route geometry required");
+      const route=project.routes.find(r=>r.id===edit.id);
+      if(!route)fail("unknown route identity");
+      route.layer=edit.layer;route.waypoints=copy(edit.waypoints);break;
+    }
     case "update-route-width":{
       if(!exact(edit,"id,type,width")||!Number.isFinite(edit.width)||edit.width<.05||edit.width>5||
          Number(edit.width.toFixed(6))!==edit.width)fail("explicit bounded route width required");

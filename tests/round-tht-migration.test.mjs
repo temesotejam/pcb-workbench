@@ -1822,3 +1822,56 @@ test("local selected route width updates preserve endpoints, copper path and via
     assert.deepEqual(state.document,previous.document);
   }
 });
+
+test("local existing route geometry edits preserve identity and revalidate vias",()=>{
+  for(const mixed of [false,true])for(const four of [false,true]){
+    const base=mixed?realCatalog:{version:1,parts:[]};
+    let state=createLocalThtCommonReviewDocument(base,"Path coupon",40,30);
+    if(mixed){
+      const part=base.parts.find(p=>p.lcsc==="C17414");
+      const reference={...clone(smd),lcsc:part.lcsc,manufacturerPart:part.manufacturerPart,package:part.package};
+      state=openLocalThtCommonReviewDocument(base,{...state.document,evidence:enableUnusedIndependentRegisteredDraftBatch(base,{...state.document.project,schemaVersion:1},[],[reference])});
+    }
+    const end=mixed?pin("R1","1"):pin("J2","2");
+    const edit=(...edits)=>{state=runLocalCommand(base,state.document,{type:"edit",edits})};
+    edit({type:"register-local-tht",id:"header",reference:tht},
+      {type:"add-local-component",id:"header",x:-8,y:0,rotation:0},
+      mixed?{type:"add-component",lcsc:"C17414",x:8,y:0,rotation:0}:{type:"add-local-component",id:"header",x:8,y:0,rotation:0},
+      {type:"connect-pins",from:pin("J1","2"),to:end,waypoints:[]});
+    if(four)state=runLocalCommand(base,state.document,{type:"upgrade-four-layer"});
+    edit(localGraphicEdit("route",pin("J1","2"),end,[],.25,"top",four));
+    const previous=state,before=JSON.stringify(state.document),route=state.document.project.routes[0],id=route.id;
+    const points=four?[{x:-2,y:1,via:{diameter:.8,drill:.4,toLayer:"inner1"}},{x:2,y:1,via:{diameter:.8,drill:.4,toLayer:"top"}}]:
+      [{x:-2,y:1,via:{diameter:.8,drill:.4}},{x:2,y:1,via:{diameter:.8,drill:.4}}];
+    edit({type:"update-route-geometry",id,layer:"top",waypoints:points});
+    assert.deepEqual(state.document.project.routes,[{...route,waypoints:points}]);
+    assert.deepEqual(state.document.project.nets,previous.document.project.nets);
+    assert.deepEqual(state.document.project.components,previous.document.project.components);
+    assert.deepEqual(state.report.expectedDrills,previous.report.expectedDrills);
+    assert.equal(state.report.expectedVias.length,2);
+    assert.equal(state.report.preview.segments.length,3);
+    assert.equal(state.report.preview.segments[1].layer,four?"inner1":"bottom");
+    assert.equal(state.report.preview.ratlines.length,0);
+    assert.equal(state.report.orderReady,false);
+    assert.equal(openLocalThtCommonReviewDocument(base,clone(state.document)).report.board,state.report.board);
+    assert.equal(JSON.stringify(previous.document),before);
+    const snapshot=JSON.stringify(state.document);
+    for(const invalid of [{layer:"invalid",waypoints:points},{layer:"top",waypoints:[{x:99,y:1}]},
+      {layer:"top",waypoints:[{x:0,y:1,via:{diameter:.1,drill:.2,...(four?{toLayer:"bottom"}:{})}}]},
+      {layer:"top",waypoints:[{x:0,y:1,extra:1}]},{layer:"top",waypoints:Array.from({length:101},()=>({x:0,y:1}))},
+      {layer:"top",waypoints:[],id:"missing"},{layer:"top",waypoints:[],net:"OTHER"}]){
+      assert.throws(()=>runLocalCommand(base,state.document,{type:"edit",edits:[{type:"rename",name:"Rollback"},{type:"update-route-geometry",id,...invalid}]}));
+      assert.equal(JSON.stringify(state.document),snapshot);
+    }
+    edit({type:"update-route-geometry",id,layer:"top",waypoints:[]});
+    assert.deepEqual(state.document,previous.document);
+    assert.equal(state.report.expectedVias,undefined);
+    if(!mixed){
+      const layer=four?"inner2":"bottom";
+      edit({type:"update-route-geometry",id,layer,waypoints:[{x:0,y:3}]});
+      assert.equal(state.document.project.routes[0].layer,layer);
+      assert.ok(state.report.preview.segments.every(s=>s.layer===layer));
+      assert.equal(state.report.preview.ratlines.length,0);
+    }
+  }
+});
