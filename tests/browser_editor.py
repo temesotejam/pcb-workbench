@@ -7088,6 +7088,49 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 lt("logical").click()
             assert json.loads(Path(output.value.path()).read_text()) == bundle
             assert local_page.evaluate("(k)=>localStorage.getItem(k)", KEY) == initial_storage
+
+            # Form-only mixed shape registration, atomic rejection and export denial.
+            lt("new").click()
+            lt("part-id").fill("shaped-header")
+            lt("part-count").select_option("3")
+            for pin,y,shape,width,height,drill in [
+                ("1",-3,"rect",2,1.6,1),("2",0,"oval",1.6,2.4,.8),("3",3,"circle",1.8,1.8,1)
+            ]:
+                fields=lt("part-pads")
+                fields.get_by_label("Pin "+pin+" shape",exact=True).select_option(shape)
+                for key,value in [("x",0),("y",y),("diameter",width),("drill",drill)]:
+                    fields.get_by_label("Pin "+pin+" "+key+" mm",exact=True).fill(str(value))
+                height_input=fields.get_by_label("Pin "+pin+" height mm",exact=True)
+                if shape=="circle":
+                    expect(height_input).to_be_disabled()
+                else:
+                    height_input.fill(str(height))
+            lt("part-pads").get_by_label("Pin 2 height mm",exact=True).fill("")
+            lt("register").click()
+            expect(lt("status")).to_contain_text("以前の設計を保持")
+            expect(lt("part-picker").locator("option")).to_have_count(1)
+            lt("part-pads").get_by_label("Pin 2 height mm",exact=True).fill("2.4")
+            lt("register").click()
+            expect(lt("part-picker")).to_have_value("shaped-header")
+            lt("part-x").fill("-8")
+            lt("part-place").click()
+            lt("part-x").fill("8")
+            lt("part-place").click()
+            local_edit([{"type":"connect-pins","from":start,"to":end,"waypoints":[]},
+                        {"type":"add-route","from":start,"to":end,"layer":"bottom","width":.25,"waypoints":[]}])
+            expect(lt("status")).to_contain_text("変更反映済み")
+            expect(lt("board")).to_be_disabled()
+            expect(lt("fabrication")).to_be_disabled()
+            expect(lt("fabrication-parts")).to_be_disabled()
+            with local_page.expect_download() as output:
+                lt("save").click()
+            shaped_doc=json.loads(Path(output.value.path()).read_text())
+            shaped_ref=shaped_doc["localParts"][0]["reference"]
+            assert shaped_ref["format"]=="pcbwb-shaped-tht-reference"
+            assert [p["shape"] for p in shaped_ref["pads"]]==["rect","oval","circle"]
+            assert [(p["width"],p["height"]) for p in shaped_ref["pads"]]==[(2,1.6),(1.6,2.4),(1.8,1.8)]
+            assert shaped_doc["project"]["routes"][0]["layer"]=="bottom"
+            assert local_page.evaluate("(k)=>localStorage.getItem(k)", KEY)==initial_storage
             local_context.close()
             assert not errors, errors
             browser.close()

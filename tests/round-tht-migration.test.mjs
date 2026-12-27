@@ -1973,3 +1973,29 @@ test("local shaped plated preview preserves identity, routing and export denial"
     assert.equal(state.report.expectedDrills.length,3);
   }
 });
+
+import {localThtRegistrationPads} from "../site/local-tht-command.js";
+import {createRoundThtCandidate as roundRegistrationCandidate,createShapedThtCandidate as shapedRegistrationCandidate} from "../site/round-tht-reference.js";
+test("browser pad form keeps legacy round geometry and admits explicit mixed shapes",()=>{
+  const rows=[{shape:"circle",x:0,y:-3,diameter:1.8,height:NaN,drill:1},
+    {shape:"rect",x:0,y:0,diameter:2,height:1.6,drill:1},
+    {shape:"oval",x:0,y:3,diameter:1.6,height:2.4,drill:.8}];
+  const shaped=localThtRegistrationPads(rows);
+  assert.equal(shaped.format,"pcbwb-shaped-tht-reference");
+  assert.deepEqual(shaped.pads[0],{pin:"1",shape:"circle",x:0,y:-3,width:1.8,height:1.8,drill:1});
+  assert.deepEqual(shaped.pads[1],{pin:"2",shape:"rect",x:0,y:0,width:2,height:1.6,drill:1});
+  assert.deepEqual(shaped.pads[2],{pin:"3",shape:"oval",x:0,y:3,width:1.6,height:2.4,drill:.8});
+  assert.equal(shapedRegistrationCandidate({...tht,...shaped}).pads.length,3);
+  const round=localThtRegistrationPads(rows.map(p=>({...p,shape:"circle"})));
+  assert.equal(round.format,"pcbwb-round-tht-reference");
+  assert.deepEqual(round.pads[0],{pin:"1",x:0,y:-3,diameter:1.8,drill:1});
+  assert.equal(roundRegistrationCandidate({...tht,...round}).pads.length,3);
+  for(const height of [NaN,.2,1.6]){
+    const changed=rows.map((p,i)=>i===2?{...p,height}:p);
+    assert.throws(()=>shapedRegistrationCandidate({...tht,...localThtRegistrationPads(changed)}));
+  }
+  assert.throws(()=>localThtRegistrationPads([{...rows[0],shape:"unknown"},rows[1]]));
+  assert.throws(()=>localThtRegistrationPads([rows[0]]));
+  assert.equal(rows[0].shape,"circle");
+  assert.ok(Number.isNaN(rows[0].height));
+});
