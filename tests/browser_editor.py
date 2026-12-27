@@ -6938,8 +6938,23 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 lt("update-route-width").click()
                 expect(lt("status")).to_contain_text("以前の設計を保持")
                 assert json.loads(lt("inspect").text_content()) == expected_width
+                assert json.loads(lt("edit-route-points").input_value()) == expected_width["routes"][0]["waypoints"]
+                new_layer = "inner2" if layer_count == 4 else "bottom"
+                lt("edit-route-layer").select_option(new_layer)
+                lt("edit-route-points").fill('[{"x":0,"y":3}]')
+                lt("update-route-geometry").click()
+                expect(lt("status")).to_contain_text("変更反映済み")
+                expected_path = json.loads(json.dumps(expected_width))
+                expected_path["routes"][0].update(layer=new_layer,waypoints=[{"x":0,"y":3}])
+                assert json.loads(lt("inspect").text_content()) == expected_path
+                expect(lt("preview").locator("[data-local-segment]")).to_have_count(2)
+                lt("edit-route-points").fill('[{"x":99,"y":3}]')
+                lt("update-route-geometry").click()
+                expect(lt("status")).to_contain_text("以前の設計を保持")
+                assert json.loads(lt("inspect").text_content()) == expected_path
                 lt("remove-route").click()
                 expect(lt("update-route-width")).to_be_disabled()
+                expect(lt("update-route-geometry")).to_be_disabled()
                 expect(lt("preview").locator("[data-local-segment]")).to_have_count(0)
                 expect(lt("preview").locator("[data-local-ratline]")).to_have_count(1)
                 expect(lt("fabrication")).to_be_disabled()
