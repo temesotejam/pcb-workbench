@@ -1,3 +1,9 @@
+### Local shaped plated editing preview (2026-12-27 JST)
+
+- PR #572 head 4c976585 passed Build/Chromium 52076906828, independent manufacturing 52076906803 and hosted container 52076906805; squash merged a68d8fed.
+- Candidate: local-only explicit shaped references registered via shared JSON, placed with true rectangular/oval copper and centered drill preview; schematic connectivity and routing on plated layers reuse existing model. No nominal board or hosted fabrication (including zones) for any placed shaped reference. Existing round and detached paths remain unchanged. Assembly reference CSV labels THT correctly; no order approval.
+- 30 isolated assertions passed against 14 actual modules in V8 (ESM adapter, UTF-8 and clone shims) on synthetic 2/4-layer drafts; UI syntax parsed. Added model regression; full CI pending. Local Git DNS unavailable, Bun and KiCad CLI absent. Next: exact shaped KiCad board serialization and independent Gerber/net/drill/DRC parity before manufacturing admission. No dependencies, user design changes or orders.
+
 ### Standalone shaped THT footprint reference (2026-12-27 JST)
 
 - PR #571 final head f69dc3ac passed Build/Chromium 52069944806, independent manufacturing 52069944843 and hosted container 52069944824; squash merged 8ed5e452.
