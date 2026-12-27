@@ -75,3 +75,81 @@ for(const reference of [shapedReference,shapedHeader]){
   assert.notEqual(report.candidateSha256,report.upgradedSha256);
   console.log(JSON.stringify({shapedTht:reference.package,parity:report.parity,kicadVersion:report.kicadVersion}));
 }
+
+import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
+import {parseKicadBoard} from "../scripts/imported-kicad-outlines.js";
+import {referenceReviewRules} from "../site/reference-review-board.js";
+import {mkdtempSync,writeFileSync,readFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {execFileSync} from "node:child_process";
+
+function shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBoard){
+  const reference={format:"pcbwb-shaped-tht-reference",version:1,units:"mm",manufacturerPart:"SYNTHETIC",
+    package:"three-pin nominal",source:"https://example.invalid/drawing",drawing:"Synthetic only",datum:"top view +Y up",pads:[
+      {pin:"1",x:0,y:-3,shape:"rect",width:2,height:1.6,drill:1},
+      {pin:"2",x:0,y:0,shape:"oval",width:1.6,height:2.4,drill:.8},
+      {pin:"3",x:0,y:3,shape:"circle",width:1.8,height:1.8,drill:1}]};
+  const child=(v,k)=>v.filter(a=>Array.isArray(a)&&a[0]===k);
+  const one=(v,k)=>child(v,k)[0];
+  const cases=[];
+  for(const four of [false,true])for(const rotation of [0,90,180,270]){
+    const vertical=rotation===90||rotation===270;
+    const endpoint=(ref,pin)=>({ref,pin});
+    const nets=reference.pads.map(p=>({name:"N"+p.pin,pins:[endpoint("J1",p.pin),endpoint("J2",p.pin)]}));
+    const doc={format:"pcbwb-detached-round-tht-board",version:four?2:1,
+      board:{width:40,height:40,...(four?{copperLayerCount:4}:{})},
+      components:["J1","J2"].map((ref,i)=>({ref,reference,pcb:{x:vertical?0:(i?8:-8),y:vertical?(i?8:-8):0,rotation}})),
+      nets,routes:nets.map((n,i)=>({id:"T"+(i+1),net:n.name,from:n.pins[0],to:n.pins[1],
+        layer:(four?["top","inner1","bottom"]:["top","bottom","top"])[i],width:.3,waypoints:[]}))};
+    const before=JSON.stringify(doc),options={allowFourLayer:true,allowShapedPlated:true,editingOnly:true,includePreview:true};
+    const preview=buildRoundThtReviewBoard(doc,options);
+    assert.equal(preview.board,null);
+    assert.equal(preview.shapedReviewBoard,undefined);
+    assert.throws(()=>buildRoundThtReviewBoard(doc,{allowFourLayer:true,includeShapedReviewBoard:true}));
+    const result=buildRoundThtReviewBoard(doc,{...options,includeShapedReviewBoard:true});
+    assert.equal(JSON.stringify(doc),before);
+    assert.equal(result.board,null);
+    assert.equal(result.orderReady,false);
+    assert.equal(result.independentDrcExecuted,false);
+    assert.equal(result.drillParityVerified,false);
+    assert.equal(result.expectedDrills.length,6);
+    assert.equal(result.preview.ratlines.length,0);
+    const board=parseKicadBoard(result.shapedReviewBoard);
+    const footprints=child(board,"footprint");
+    assert.equal(footprints.length,2);
+    assert.equal(child(board,"segment").length,3);
+    for(const footprint of footprints){
+      const pads=child(footprint,"pad");
+      assert.equal(pads.length,3);
+      for(let i=0;i<pads.length;i++){
+        const p=pads[i],expected=reference.pads[i];
+        assert.equal(p[1],JSON.stringify(expected.pin));
+        assert.equal(p[2],"thru_hole");
+        assert.equal(p[3],expected.shape);
+        assert.deepEqual(one(p,"at").slice(1).map(Number),[expected.x,-expected.y,...(expected.shape==="circle"?[]:[rotation])].map(v=>v||0));
+        assert.deepEqual(one(p,"size").slice(1).map(Number),[expected.width,expected.height]);
+        assert.equal(Number(one(p,"drill")[1]),expected.drill);
+        assert.deepEqual(one(p,"layers").slice(1),['"*.Cu"','"*.Mask"']);
+        assert.equal(one(p,"net")[2],JSON.stringify("N"+expected.pin));
+      }
+    }
+    cases.push(result);
+  }
+  return cases;
+}
+
+for(const result of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBoard)){
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-shaped-board-"));
+  try{
+    writeFileSync(join(dir,"reference.kicad_pcb"),result.shapedReviewBoard);
+    writeFileSync(join(dir,"reference.kicad_dru"),referenceReviewRules);
+    execFileSync("kicad-cli",["pcb","drc","--severity-all","--format","json","-o","drc.json","reference.kicad_pcb"],
+      {cwd:dir,timeout:60000,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
+    const drc=JSON.parse(readFileSync(join(dir,"drc.json"),"utf8"));
+    assert.equal(drc.unconnected_items.length,0);
+    assert.deepEqual(drc.violations.filter(v=>v.severity==="error"||
+      ["shorting_items","clearance","copper_edge_clearance","track_width","tracks_crossing","hole_clearance","hole_to_hole","annular_width"].includes(v.type)),[]);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
+console.log("Eight shaped plated board reference geometry and KiCad DRC cases passed");
