@@ -1,3 +1,9 @@
+### Local THT graphical existing waypoint move (2026-12-27 JST)
+
+- PR #567 final head 91d9181a passed Build/Chromium 52045576343, manufacturing 52045576279 and hosted container 52045576350; squash merged 8e1ea77d.
+- Candidate: explicit PCB mode selects an existing route from the dropdown, then selects a waypoint/via handle and clicks a new position on the 0.25 mm grid. Cancel/mode/route changes clear selection. Reuse update-route-geometry atomic validation, preserve via geometry and layer/net identity, invalidate stale review on commit. No drag, waypoint creation, new supplier or approval support.
+- 42 isolated checks of actual new helper and production-module syntax passed (40 helper checks on synthetic 2/4-layer THT/mixed route shapes, 2 syntax checks). Added full model regressions in four coupon cases and real Chromium interaction regression in 2/4-layer boards; full CI pending. No changes to fabrication gates, dependencies, user designs, orders or payments. Next: footprint geometry expansion and zone-mediated connectivity, then complete graphical route operations.
+
 ### Local THT existing route path editing (2026-12-27 JST)
 
 - PR #566 final head 32d622ab passed Build/Chromium 52039763028, manufacturing 52039763034 and hosted container 52039763115; squash merged 19d94ec5.

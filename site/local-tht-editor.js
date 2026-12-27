@@ -1,5 +1,5 @@
 // Opt-in working copy mounted in the normal editor. Never writes autosave.
-import {parseLocalCommand,runLocalCommand,LOCAL_COMMAND_LIMIT,localGraphicEdit} from "./local-tht-command.js";
+import {parseLocalCommand,runLocalCommand,LOCAL_COMMAND_LIMIT,localGraphicEdit,localMoveRouteWaypoint} from "./local-tht-command.js";
 import {appendRouteWaypoint,routeDraftCopper} from "./route-geometry.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
 import {localThtSchematicView,exportLocalThtLogicalBundle,exportLocalThtAssemblyReview} from "./round-tht-migration.js";
@@ -77,7 +77,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <p>端子を2つ選択して結線、Shift+空白クリックで経由点を追加。部品のドラッグ・矢印キーで移動、Rで回転。線のDeleteは図形のみ削除（ネットは保持）、端子のShift+Deleteは電気的切断（接続済みPCB配線があれば拒否）。ラベル・分岐・電気的な線分分割はこのモードでは未対応です。</p>
   <svg id="local-tht-schematic" role="group" aria-label="回路図端子と配線" style="display:block;width:100%;max-width:720px;height:320px;background:#19232e;color:#e5e7eb;touch-action:none"></svg>
   <h3>PCB上で編集（上面視・参考）</h3>
-  <label>操作<select id="local-tht-mode"><option value="connect">端子間の論理接続</option><option value="route">手動配線</option><option value="move">部品移動</option></select></label>
+  <label>操作<select id="local-tht-mode"><option value="connect">端子間の論理接続</option><option value="route">手動配線</option><option value="move">部品移動</option><option value="edit-route">既存配線の経由点移動</option></select></label>
   <label>配線幅 mm<input id="local-tht-route-width" type="number" value="0.25" min="0.05" max="5" step="0.05"></label>
   <label>開始銅箔層<select id="local-tht-layer"><option value="top">表</option><option value="bottom">裏</option></select></label>
   <label>ビア外径 mm<input id="local-tht-via-diameter" type="number" value="0.8" step="any"></label>
@@ -107,7 +107,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   </fieldset>`;
   parent.append(panel);
   const $=id=>panel.querySelector("#local-tht-"+id);
-  let state=null,epoch=0,selected=null,points=[],fabricationBusy=false,fabricationController=null,filledReview=null;
+  let state=null,epoch=0,selected=null,points=[],routePoint=null,fabricationBusy=false,fabricationController=null,filledReview=null;
   const status=message=>{$("status").textContent=message};
   const svg=$("preview");
   const node=(tag,attrs,parent=svg)=>{
@@ -116,9 +116,10 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     parent.append(n);return n;
   };
   const four=()=>state?.document.version===2;
+  const currentRoute=()=>state?.document.project.routes.find(r=>r.id===$("route-select").value);
   const layerName=l=>({top:"表",inner1:"内層1",inner2:"内層2",bottom:"裏"})[l];
   const layerColor=l=>({top:"#e9a35c",inner1:"#f0d96b",inner2:"#cd99ef",bottom:"#76b9ef"})[l];
-  const clearDraft=()=>{selected=null;points=[];$("via-next").checked=false};
+  const clearDraft=()=>{selected=null;points=[];routePoint=null;$("via-next").checked=false};
   const runEdit=edit=>replace(runLocalCommand(catalog(),state.document,{type:"edit",edits:[edit]}));
   // Same existing schematic UI and atomic edit path as the other editor.
   const renderSchematic=attachGraphicEditor($("schematic"),"schematic",change=>attempt(()=>{
@@ -177,11 +178,27 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       }else node("rect",{x:-p.width/2,y:-p.height/2,width:p.width,height:p.height,rx:p.shape==="pill"?p.radius:0,...style},group);
       const label=node("title",{},group);label.textContent=p.ref+":"+p.pin;
       const choose=()=>{
+        if($("mode").value==="edit-route")return;
         if(!selected||$("mode").value==="move"){selected=p;points=[];$("via-next").checked=false;renderPreview();return}
         attempt(()=>runEdit(localGraphicEdit($("mode").value,selected,p,points,$("route-width").valueAsNumber,$("layer").value,four())));
       };
       group.addEventListener("click",e=>{e.stopPropagation();choose()});
       group.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();choose()}});
+    }
+    if($("mode").value==="edit-route"){
+      const route=currentRoute();
+      for(const [i,p] of (route?.waypoints??[]).entries()){
+        const active=routePoint?.id===route.id&&routePoint.index===i;
+        const handle=node("circle",{cx:p.x,cy:-p.y,r:.45,fill:active?"#fff":"#173426",stroke:"#fff",
+          "stroke-width":.12,tabindex:0,role:"button","aria-pressed":active,"aria-label":route.id+" 経由点 "+(i+1),
+          "data-local-route-point":i,style:"cursor:pointer"});
+        const choose=()=>{routePoint={id:route.id,index:i};renderPreview()};
+        handle.addEventListener("click",e=>{e.stopPropagation();choose()});
+        handle.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();choose()}});
+      }
+      $("selection").textContent=!route?"配線を選択してください":!route.waypoints.length?
+        "経由点なし：経路JSONで追加できます":routePoint?"移動先の基板上をクリック（0.25 mm格子）":"移動する経由点を選択してください";
+      return;
     }
     $("selection").textContent=selected?selected.ref+":"+selected.pin+" 選択中 / 仮経由点 "+points.length+(routing?" / 現在層 "+layerName(activeLayer):""):
       "端子を選択してください。移動は端子選択後に基板上をクリック。";
@@ -193,14 +210,19 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   $("undo-point").onclick=()=>{if(points.length){points.pop();$("via-next").checked=false;renderPreview()}};
   $("cancel").onclick=()=>{clearDraft();renderPreview()};
   svg.onclick=e=>{
-    if(!state||!selected)return;
+    if(!state||(!selected&&!(routePoint&&$("mode").value==="edit-route")))return;
     const matrix=svg.getScreenCTM();if(!matrix)return;
     const q=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
     const snap=n=>Math.round(n*4)/4;
     const point={x:snap(q.x),y:snap(-q.y)};
     const {width,height}=state.document.project.board;
     if(Math.abs(point.x)>width/2||Math.abs(point.y)>height/2)return;
-    if($("mode").value==="route")attempt(()=>{
+    if($("mode").value==="edit-route")attempt(()=>{
+      const route=currentRoute();
+      if(!route||route.id!==routePoint?.id)throw Error("配線を選択し直してください");
+      runEdit(localMoveRouteWaypoint(route,routePoint.index,point));
+    })
+    else if($("mode").value==="route")attempt(()=>{
       const width=$("route-width").valueAsNumber;
       if(!Number.isFinite(width)||width<.05||width>5)throw Error("配線幅は0.05～5 mmです");
       const via=$("via-next").checked||e.shiftKey?
@@ -303,7 +325,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     $("edit-route-points").value=route?JSON.stringify(route.waypoints,null,2):"";
     $("edit-route-layer").disabled=$("edit-route-points").disabled=$("update-route-geometry").disabled=!route;
   };
-  $("route-select").onchange=loadRouteWidth;
+  $("route-select").onchange=()=>{routePoint=null;loadRouteWidth();renderPreview()};
   $("update-route-geometry").onclick=()=>attempt(()=>{
     if($("update-route-geometry").disabled)return;
     const input=$("edit-route-points").value;
@@ -341,8 +363,8 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     if(fillLayers.includes(previousFill))fillSelect.value=previousFill;
     fillSelect.disabled=!fillLayers.length;
     $("fill-status").textContent=fillLayers.length?"実充填形状（参考・発注不可）。選択層の銅箔のみ表示、配線・パッドは設計表示。":"未充填：製造レビュー後に実際の銅箔形状を表示します。";
-    renderPreview();renderParts();
-    if(!state)return;
+    renderParts();
+    if(!state){renderPreview();return;}
     const schematic=localThtSchematicView(catalog(),state.document);
     renderSchematic(schematic.project,schematic.catalog);
     const {project,localParts}=state.document;
@@ -364,7 +386,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     $("zone-add").disabled=!project.nets.length||(project.zones?.length??0)>=16;
     $("zone-update").disabled=$("zone-remove").disabled=!project.zones?.length;
     loadZoneFields();
-    updateRemovalControls();loadRouteWidth();
+    updateRemovalControls();loadRouteWidth();renderPreview();
     $("inspect").textContent=JSON.stringify({name:project.name,board:project.board,
       localParts:localParts.map(p=>({id:p.id,manufacturerPart:p.reference.manufacturerPart,pins:p.reference.pads.map(x=>x.pin)})),
       components:project.components,nets:project.nets,routes:project.routes,
