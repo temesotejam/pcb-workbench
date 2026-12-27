@@ -34,6 +34,10 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <label>配線<select id="local-tht-route-select"></select></label>
   <label>選択配線の幅 mm<input id="local-tht-edit-route-width" type="number" min="0.05" max="5" step="any"></label>
   <button type="button" id="local-tht-update-route-width" disabled>選択配線の幅を変更</button>
+  <label>選択配線の開始銅箔層<select id="local-tht-edit-route-layer" disabled></select></label>
+  <label>選択配線の経由点・ビア（JSON、基板中心 mm）<textarea id="local-tht-edit-route-points" rows="5" spellcheck="false" disabled></textarea></label>
+  <p>例: [{"x":0,"y":3}]。ビアは既存と同じ形式です。空の配列は直線。端子・ネット・配線幅は保持します。</p>
+  <button type="button" id="local-tht-update-route-geometry" disabled>選択配線の経路を変更</button>
   <button type="button" id="local-tht-remove-route">選択配線を削除</button>
   <p>配線削除は論理接続を保持します。部品削除には先に配線と論理接続を解除してください。登録部品定義は保持します。</p>
   <label>ネット<select id="local-tht-net-select"></select></label>
@@ -293,8 +297,20 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     const route=state?.document.project.routes.find(r=>r.id===$("route-select").value);
     $("edit-route-width").value=route?String(route.width):"";
     $("edit-route-width").disabled=$("update-route-width").disabled=!route;
+    const layers=four()?["top","inner1","inner2","bottom"]:["top","bottom"];
+    $("edit-route-layer").replaceChildren(...layers.map(l=>new Option(layerName(l),l)));
+    $("edit-route-layer").value=route?.layer??"";
+    $("edit-route-points").value=route?JSON.stringify(route.waypoints,null,2):"";
+    $("edit-route-layer").disabled=$("edit-route-points").disabled=$("update-route-geometry").disabled=!route;
   };
   $("route-select").onchange=loadRouteWidth;
+  $("update-route-geometry").onclick=()=>attempt(()=>{
+    if($("update-route-geometry").disabled)return;
+    const input=$("edit-route-points").value;
+    if(input.length>65536)throw Error("経由点JSONが長すぎます");
+    runEdit({type:"update-route-geometry",id:$("route-select").value,
+      layer:$("edit-route-layer").value,waypoints:JSON.parse(input)});
+  });
   $("update-route-width").onclick=()=>attempt(()=>{
     if(!$("update-route-width").disabled)runEdit({type:"update-route-width",id:$("route-select").value,
       width:$("edit-route-width").valueAsNumber});
