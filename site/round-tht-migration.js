@@ -829,14 +829,24 @@ export function prepareLocalThtFourLayerFabricationReview(base,source){
   if(source?.version!==2)fail("explicit four-layer local THT draft required");
   return prepareLocalThtReviewInternal(base,source);
 }
-function prepareLocalThtReviewInternal(base,source){
+// Explicit fill-only candidate. The outline is not copper; retain all ratlines.
+export function prepareLocalThtZoneConnectivityReview(base,source){
+  const {document}=openLocalThtCommonReviewDocument(base,source);
+  const zones=document.project.zones;
+  if(!zones?.length)fail("explicit local copper zones required");
+  const bare=copy(document);delete bare.project.zones;
+  const admitted=prepareLocalThtReviewInternal(base,bare,true);
+  checkCommonZoneConnectivityCandidate(zones,admitted.report.preview.ratlines);
+  return {document,board:admitted.report.board,report:admitted.report};
+}
+function prepareLocalThtReviewInternal(base,source,fillCandidate=false){
   if(source?.project?.zones!==undefined)fail("local copper zones require independent fill verification");
   const {document,projection}=localThtCommonContext(base,source,true);
   const report=projection.report;
   const partIds=[...new Set(document.project.components.map(c=>c.localPartId).filter(Boolean))].sort();
   if(!partIds.length||!report.board||!report.expectedDrills.length)
     fail("fabrication review requires a placed local THT part");
-  if(report.preview.ratlines.length)fail("unrouted local THT fabrication review");
+  if(!fillCandidate&&report.preview.ratlines.length)fail("unrouted local THT fabrication review");
   return {document,report,partIds};
 }
 // Read-only adapter for the existing schematic renderer. The compatibility

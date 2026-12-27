@@ -8,7 +8,7 @@ import {createHash} from "node:crypto";
 import {isDeepStrictEqual} from "node:util";
 import {openCommonSilkReviewDocument} from "../site/common-silk-review.js";
 import {readJson} from "./workspace-json.mjs";
-import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument,openCommonMixedSideFourLayerReviewDocument,prepareCommonSingleMountReviewBoard,prepareCommonSingleMountZoneReview,checkCommonZoneConnectivityCandidate,openLocalThtCommonReviewDocument,prepareLocalThtFabricationReview,prepareLocalThtFourLayerFabricationReview} from "../site/round-tht-migration.js";
+import {openPersistentMixedReviewDocument,openCommonFourLayerReviewDocument,openCommonMixedSideFourLayerReviewDocument,prepareCommonSingleMountReviewBoard,prepareCommonSingleMountZoneReview,checkCommonZoneConnectivityCandidate,prepareLocalThtZoneConnectivityReview} from "../site/round-tht-migration.js";
 import {resolveWorkspace,workspaceDocument} from "../site/draft-workspace.js";
 import {validateProject} from "../site/project-model.js";
 import {importReviewedPart} from "../library/reviewed-part-import.js";
@@ -124,18 +124,13 @@ export function commonSingleMountZoneSilkInput(catalog,source){
   return {document,board:appendReferenceSilkscreen(zone.board,document.project.silkscreen),report:zone.report,silkStrokes:silk.report.silkStrokes};
 }
 
-// Local identities stay in a separate opt-in review scope. Require complete
-// routed copper before adding zones; do not infer connections from outlines.
+// Local identities stay in a separate opt-in fill review scope. Missing trace
+// links must have a matching zone; fresh independent post-fill DRC is mandatory.
 export function localThtZoneInput(catalog,source,{fourLayer=false}={}){
   if(typeof fourLayer!=="boolean"||source?.version!==(fourLayer?2:1)||
      source?.format!=="pcbwb-local-tht-common-review"||!Array.isArray(source.project?.zones)||!source.project.zones.length)
     throw Error("Explicit local THT zoned review document required");
-  const {document}=openLocalThtCommonReviewDocument(catalog,source);
-  const bare=structuredClone(document);
-  delete bare.project.zones;
-  const admitted=(fourLayer?prepareLocalThtFourLayerFabricationReview:prepareLocalThtFabricationReview)(catalog,bare);
-  if(!isDeepStrictEqual(admitted.document,bare))throw Error("Local THT zoned projection changed");
-  return {document,board:admitted.report.board,report:admitted.report};
+  return prepareLocalThtZoneConnectivityReview(catalog,source);
 }
 
 export function reviewCommonZones(inputPath,outputPath,options={}){

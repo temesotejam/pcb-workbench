@@ -2432,7 +2432,7 @@ with HTTPServer(("127.0.0.1", 0), make_handler("http://127.0.0.1:0", pathlib.Pat
   }
 }
 
-import {createLocalThtCommonReviewDocument,openLocalThtCommonReviewDocument,editLocalThtCommonReviewDocument,prepareLocalThtFabricationReview,prepareLocalThtFourLayerFabricationReview,upgradeLocalThtFourLayerDraft} from "../site/round-tht-migration.js";
+import {createLocalThtCommonReviewDocument,openLocalThtCommonReviewDocument,editLocalThtCommonReviewDocument,prepareLocalThtFabricationReview,prepareLocalThtFourLayerFabricationReview,upgradeLocalThtFourLayerDraft,prepareLocalThtZoneConnectivityReview} from "../site/round-tht-migration.js";
 import {enableUnusedIndependentRegisteredDraftBatch} from "../site/draft-workspace.js";
 // Independent KiCad DRC and actual Excellon parity on common local-part authoring.
 for(const target of [doc,mixed]){
@@ -2484,6 +2484,28 @@ for(const target of [doc,mixed]){
   assert.throws(()=>prepareLocalThtFourLayerFabricationReview(catalog,state.document),/four-layer/);
   assert.equal(JSON.stringify(state.document),snapshot);
   assert.equal(JSON.stringify(four.document),fourSnapshot);
+  // Preserve ratlines before independent fill, and never admit the bare unrouted board.
+  for(const [source,isFour] of [[state.document,false],[four.document,true]]){
+    const first=source.project.routes[0];
+    const open=editLocalThtCommonReviewDocument(catalog,source,{type:"remove-route",id:first.id}).document;
+    const zoned=editLocalThtCommonReviewDocument(catalog,open,{type:"add-zone",net:first.net,
+      layer:"top",clearance:.2,bounds:{xMin:-13,xMax:13,yMin:-10.5,yMax:10.5}}).document;
+    const before=JSON.stringify(zoned);
+    const admitted=prepareLocalThtZoneConnectivityReview(catalog,zoned);
+    assert.deepEqual(admitted.document,zoned);
+    assert.ok(admitted.report.preview.ratlines.length>0);
+    assert.equal(admitted.report.orderReady,false);
+    assert.equal(admitted.report.independentDrcExecuted,false);
+    assert.equal(JSON.stringify(zoned),before);
+    const strict=isFour?prepareLocalThtFourLayerFabricationReview:prepareLocalThtFabricationReview;
+    assert.throws(()=>strict(catalog,open),/unrouted/);
+    assert.throws(()=>strict(catalog,zoned),/fill verification/);
+    assert.throws(()=>prepareLocalThtZoneConnectivityReview(catalog,open),/zones required/);
+    if(target===doc){
+      const missing={...zoned,project:{...zoned.project,routes:[]}};
+      assert.throws(()=>prepareLocalThtZoneConnectivityReview(catalog,missing),/Unrouted net without a matching copper zone/);
+    }
+  }
   const baseline=buildRoundThtReviewBoard(target,{includePreview:true});
   assert.deepEqual(report.expectedDrills,baseline.expectedDrills);
   assert.equal(report.segments,baseline.segments);
@@ -2557,7 +2579,26 @@ for(const target of [doc,mixed]){
         assert.equal(candidate.board,isFour?fourPrepared.report.board:prepared.report.board);
         assert.throws(()=>localThtZoneInput(catalog,zoned,{fourLayer:!isFour}));
         assert.throws(()=>localThtZoneInput(catalog,source,zOpts));
-        assert.throws(()=>localThtZoneInput(catalog,{...zoned,project:{...zoned.project,routes:[]}},zOpts),/unrouted/);
+        if(target===doc)assert.throws(()=>localThtZoneInput(catalog,{...zoned,project:{...zoned.project,routes:[]}},zOpts),/Unrouted net/);
+        // A real pour must connect the removed route; top copper reaches both
+        // plated and SMD endpoints. A remote same-net outline must still fail.
+        const zoneOnly={...zoned,project:{...zoned.project,
+          routes:zoned.project.routes.slice(1),zones:zoned.project.zones.map(z=>({...z,layer:"top"}))}};
+        const zoneOnlyPath=join(dir,isFour?"zone-connect-four.json":"zone-connect-two.json");
+        const zoneOnlyZip=join(dir,isFour?"zone-connect-four.zip":"zone-connect-two.zip");
+        const noContact={...zoneOnly,project:{...zoneOnly.project,zones:zoneOnly.project.zones.map(z=>({...z,
+          bounds:{xMin:-2,xMax:2,yMin:7,yMax:10}}))}};
+        writeFileSync(zoneOnlyPath,JSON.stringify(noContact));
+        assert.ok(localThtZoneInput(catalog,noContact,zOpts).report.preview.ratlines.length);
+        assert.throws(()=>reviewCommonZones(zoneOnlyPath,zoneOnlyZip,zOpts));
+        assert.equal(existsSync(zoneOnlyZip),false);
+        writeFileSync(zoneOnlyPath,JSON.stringify(zoneOnly));
+        const connected=reviewCommonZones(zoneOnlyPath,zoneOnlyZip,zOpts);
+        assert.equal(connected.drc.errors,0);
+        assert.equal(connected.drc.unconnected,0);
+        assert.equal(connected.orderReady,false);
+        assert.equal(connected.gerberVerified,true);
+        assert.equal(readFileSync(zoneOnlyPath,"utf8"),JSON.stringify(zoneOnly));
         for(const bad of [{includeGerbers:false},{localEvidence:true},{partsReview:true},{includeSilk:true},{mixedSides:true}]){
           assert.throws(()=>reviewCommonZones(zPath,zZip,{...zOpts,...bad}),/Gerber-only/);
           assert.equal(existsSync(zZip),false);

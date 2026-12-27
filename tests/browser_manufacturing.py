@@ -149,6 +149,24 @@ def check_local_identity_browser(context, origin, fixture_dir):
             expect(lt("preview").locator("[data-local-filled-zone]")).to_have_count(0)
             expect(lt("fabrication-zone")).to_be_disabled()
             print("Live Chromium local identity zoned archive verified:", 4 if four else 2, flush=True)
+            # A zone on the same net permits fill review, not ordinary export.
+            edit([{"type":"remove-route","id":first["id"]}])
+            expect(lt("preview").locator("[data-local-ratline]")).not_to_have_count(0)
+            expect(lt("fabrication-zone")).to_be_disabled()
+            lt("zone-net").select_option(first["net"])
+            lt("zone-layer").select_option("top")
+            lt("zone-add").click()
+            expect(lt("fabrication-zone")).to_be_enabled()
+            expect(lt("fabrication")).to_be_disabled()
+            expect(lt("preview").locator("[data-local-ratline]")).not_to_have_count(0)
+            expect(lt("fill-layer")).to_be_disabled()
+            lt("zone-remove").click()
+            expect(lt("fabrication-zone")).to_be_disabled()
+            lt("load").set_input_files({"name":"restored.json","mimeType":"application/json",
+                                        "buffer":json.dumps(expected).encode()})
+            expect(lt("fabrication")).to_be_enabled()
+            assert save() == expected
+
 
         endpoint = origin + "/api/local-tht-parts-review"
         two_layer_documents = []
