@@ -74,3 +74,12 @@ export function localRemoveRouteWaypoint(route,index){
   const waypoints=route.waypoints.filter((_,i)=>i!==index).map(p=>({...p,...(p.via?{via:{...p.via}}:{})}));
   return {type:"update-route-geometry",id:route.id,layer:route.layer,waypoints};
 }
+
+// Presentation only: a verified fill is valid solely for its exact in-memory design and catalog.
+export function localThtConnectivityView(state,base,filledReview,showTraceGaps=false){
+  const ratlines=state?.report?.preview?.ratlines??[];
+  const verified=!!state&&filledReview?.snapshot===state&&filledReview.base===base;
+  return {verified,zones:verified?filledReview.zones:[],gapCount:ratlines.length,
+    canShowTraceGaps:verified&&ratlines.length>0,
+    ratlines:!verified||showTraceGaps?ratlines:[]};
+}
