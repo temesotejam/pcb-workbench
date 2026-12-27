@@ -93,8 +93,9 @@ def audit_detached_net_assignments(source, model, preview, segment_nets, *, allo
             shape = {"circle": "circle", "rect": "rect", "pill": "oval"}.get(p["shape"])
             if shape is None:
                 raise ValueError("Unsupported expected plated shape")
-            w = h = 2 * number(p["radius"]) if shape == "circle" else None
-            if shape != "circle":
+            if shape == "circle":
+                w = h = number(2 * p["radius"])
+            else:
                 w, h = number(p["width"]), number(p["height"])
             expected_shapes[key] = (shape, w, h, number(p["drill"]),
                                     None if shape == "circle" else number(p["rotation"]))
