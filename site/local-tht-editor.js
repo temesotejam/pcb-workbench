@@ -2,7 +2,7 @@
 import {parseLocalCommand,runLocalCommand,LOCAL_COMMAND_LIMIT,localGraphicEdit,localMoveRouteWaypoint,localInsertRouteWaypoint,localRemoveRouteWaypoint} from "./local-tht-command.js";
 import {appendRouteWaypoint,routeDraftCopper} from "./route-geometry.js";
 import {attachGraphicEditor} from "./editor-graphics.js";
-import {localThtSchematicView,exportLocalThtLogicalBundle,exportLocalThtAssemblyReview} from "./round-tht-migration.js";
+import {localThtSchematicView,exportLocalThtLogicalBundle,exportLocalThtAssemblyReview,checkCommonZoneConnectivityCandidate} from "./round-tht-migration.js";
 export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,readServiceJson}){
   const panel=document.createElement("details");
   panel.id="local-tht-common-panel";
@@ -370,7 +370,12 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     $("parts-review").disabled=$("placement-review").disabled=!state?.document.project.components.length;
     $("fabrication").disabled=fabricationBusy||!state?.report.board||!!state.report.preview.ratlines.length||!state.document.project.components.some(c=>c.localPartId);
     $("fabrication").textContent=four()?"4層独立DRC・Gerber・ドリル参考ZIP取得":"独立DRC・Gerber・ドリル参考ZIP取得";
-    $("fabrication-zone").disabled=fabricationBusy||!state?.document.project.zones?.length||!!state.report.preview.ratlines.length||!state.document.project.components.some(c=>c.localPartId);
+    let zoneCandidate=false;
+    if(state?.document.project.zones?.length&&state.document.project.components.some(c=>c.localPartId)){
+      try{checkCommonZoneConnectivityCandidate(state.document.project.zones,state.report.preview.ratlines);zoneCandidate=true;}catch{}
+    }
+    $("fabrication-zone").disabled=fabricationBusy||!zoneCandidate;
+    $("fabrication-zone").title="未配線ネットには同名のゾーンが必要です。接続は充填後の独立DRCで確認します。";
     $("fabrication-zone").textContent=(four()?"4層":"")+"銅箔充填・独立DRC・製造参考ZIP取得";
     $("fabrication-parts").disabled=$("fabrication").disabled;
     $("fabrication-parts").textContent=(four()?"4層":"")+"独立照合済み部品表・配置表を含む参考ZIP取得";

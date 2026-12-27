@@ -1,3 +1,8 @@
+### Local THT zone-mediated connectivity candidate (2026-12-27 JST)
+
+- PR #569 final head f978003f passed Build/Chromium 52057602976, manufacturing 52057603132 and hosted container 52057602939; squash merged 5b20150b.
+- Candidate: permit missing trace links only in the explicit local-THT fill review if all missing nets have a matching zone. Retain ratlines and the strict bare export denial; fresh filled-board DRC and all plot/drill audits stay mandatory. Browser uses the same matching-net precheck, never claims outline continuity. Added model and real KiCad positive/negative cases across 2/4-layer THT and mixed boards. Full CI pending. No user designs, production approval, orders or payments. Next: check actual fill and browser CI, then expand footprint shapes.
+
 ### Local THT graphical plain waypoint insertion and removal (2026-12-27 JST)
 
 - PR #568 final head 431cdcd2 passed build/Chromium 52052079134, manufacturing 52052079371 and hosted container 52052079157; squash merged 73945868.
