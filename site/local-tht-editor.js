@@ -28,6 +28,12 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <label>部品番号<select id="local-tht-ref-select"></select></label>
   <label>新しい部品番号<input id="local-tht-ref-name" maxlength="7"></label>
   <button type="button" id="local-tht-rename-ref">部品番号を変更</button>
+  <button type="button" id="local-tht-remove-ref">選択部品を削除</button>
+  <label>接続済み端子<select id="local-tht-disconnect-pin"></select></label>
+  <button type="button" id="local-tht-disconnect">選択端子を切断</button>
+  <label>配線<select id="local-tht-route-select"></select></label>
+  <button type="button" id="local-tht-remove-route">選択配線を削除</button>
+  <p>配線削除は論理接続を保持します。部品削除には先に配線と論理接続を解除してください。登録部品定義は保持します。</p>
   <label>ネット<select id="local-tht-net-select"></select></label>
   <label>新しいネット名<input id="local-tht-net-name" maxlength="32"></label>
   <button type="button" id="local-tht-rename-net">ネット名を変更</button>
@@ -266,6 +272,23 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   $("zone-add").onclick=()=>attempt(()=>runEdit(zoneEdit("add-zone")));
   $("zone-update").onclick=()=>attempt(()=>runEdit(zoneEdit("update-zone")));
   $("zone-remove").onclick=()=>attempt(()=>runEdit({type:"remove-zone",id:$("zone-select").value}));
+  const updateRemovalControls=()=>{
+    const project=state?.document.project,ref=$("ref-select").value;
+    const pins=[...new Set((project?.nets??[]).flatMap(n=>n.pins.filter(p=>p.ref===ref).map(p=>p.pin)))];
+    const routes=project?.routes??[];
+    const attached=routes.flatMap(r=>[r.from,r.to]).filter(p=>p.ref===ref);
+    const select=$("disconnect-pin"),previous=select.value;
+    select.replaceChildren(...pins.map(p=>new Option(p,p)));
+    if(pins.includes(previous))select.value=previous;
+    $("disconnect").disabled=!pins.includes(select.value)||attached.some(p=>p.pin===select.value);
+    $("remove-ref").disabled=!project?.components.some(c=>c.ref===ref)||pins.length>0||attached.length>0;
+    const routeSelect=$("route-select"),routePrevious=routeSelect.value;
+    routeSelect.replaceChildren(...routes.map(r=>new Option(r.id+" — "+r.net+" ("+r.from.ref+":"+r.from.pin+" → "+r.to.ref+":"+r.to.pin+")",r.id)));
+    if(routes.some(r=>r.id===routePrevious))routeSelect.value=routePrevious;
+    $("remove-route").disabled=!routes.some(r=>r.id===routeSelect.value);
+  };
+  $("ref-select").onchange=updateRemovalControls;
+  $("disconnect-pin").onchange=updateRemovalControls;
   const render=()=>{
     $("controls").disabled=!state;
     $("board").disabled=!state?.report.board;
@@ -313,6 +336,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     $("zone-add").disabled=!project.nets.length||(project.zones?.length??0)>=16;
     $("zone-update").disabled=$("zone-remove").disabled=!project.zones?.length;
     loadZoneFields();
+    updateRemovalControls();
     $("inspect").textContent=JSON.stringify({name:project.name,board:project.board,
       localParts:localParts.map(p=>({id:p.id,manufacturerPart:p.reference.manufacturerPart,pins:p.reference.pads.map(x=>x.pin)})),
       components:project.components,nets:project.nets,routes:project.routes,
@@ -352,6 +376,15 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   ]})));
   $("rename-ref").onclick=()=>attempt(()=>runEdit({type:"rename-component",ref:$("ref-select").value,newRef:$("ref-name").value.trim()}));
   $("rename-net").onclick=()=>attempt(()=>runEdit({type:"rename-net",name:$("net-select").value,newName:$("net-name").value.trim()}));
+  $("remove-route").onclick=()=>attempt(()=>{
+    if(!$("remove-route").disabled&&confirmReplace())runEdit({type:"remove-route",id:$("route-select").value});
+  });
+  $("disconnect").onclick=()=>attempt(()=>{
+    if(!$("disconnect").disabled&&confirmReplace())runEdit({type:"disconnect-schematic-pin",ref:$("ref-select").value,pin:$("disconnect-pin").value});
+  });
+  $("remove-ref").onclick=()=>attempt(()=>{
+    if(!$("remove-ref").disabled&&confirmReplace())runEdit({type:"remove-component",ref:$("ref-select").value});
+  });
   $("upgrade-four").onclick=()=>attempt(()=>{
     if(state&&confirmReplace())replace(runLocalCommand(catalog(),state.document,{type:"upgrade-four-layer"}));
   });
