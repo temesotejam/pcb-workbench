@@ -3,7 +3,7 @@ import {placedPadGeometry,pcbPlacementSide} from "./footprint-preview.js";
 // Coordinates are model millimetres, with positive Y up. No inferred pads.
 // Plated endpoints require an explicit, caller-validated per-instance identity set.
 // Four-layer plated geometry requires a separate explicit opt-in; neither is workspace admission.
-export function routeEndpointGeometry(project,footprints,pin,{allowBottom=false,platedRefs,allowFourLayerPlated=false}={}){
+export function routeEndpointGeometry(project,footprints,pin,{allowBottom=false,platedRefs,allowFourLayerPlated=false,allowShapedPlated=false}={}){
   const four=allowFourLayerPlated===true&&project.schemaVersion===2&&project.board.copperLayerCount===4;
   if(platedRefs!==undefined&&(!(platedRefs instanceof Set)||!platedRefs.size||
      (!four&&(project.schemaVersion!==1||project.board.copperLayerCount!==undefined))||(allowBottom&&!four)))
@@ -13,8 +13,11 @@ export function routeEndpointGeometry(project,footprints,pin,{allowBottom=false,
   if(!c||!pad||!Number.isFinite(pad.x)||!Number.isFinite(pad.y))throw new Error("Exact pad unavailable: "+pin.ref+":"+pin.pin);
   const p=placedPadGeometry(c.pcb,pad);
   if(platedRefs?.has(c.ref)){
-    if(p.layer!=="top"||pad.shape!=="circle"||!Number.isFinite(pad.radius)||!Number.isFinite(pad.drill)||
-       pad.drill<.2||pad.radius>5||2*pad.radius-pad.drill<.3-1e-9)
+    const circle=pad.shape==="circle"&&Number.isFinite(pad.radius)&&pad.radius<=5;
+    const shaped=allowShapedPlated===true&&["rect","pill"].includes(pad.shape)&&[pad.width,pad.height].every(n=>Number.isFinite(n)&&n>0&&n<=10)&&
+      (pad.shape!=="pill"||pad.radius===Math.min(pad.width,pad.height)/2);
+    const land=circle?2*pad.radius:shaped?Math.min(pad.width,pad.height):0;
+    if(p.layer!=="top"||!(circle||shaped)||!Number.isFinite(pad.drill)||pad.drill<.2||land-pad.drill<.3-1e-9)
       throw Error("Invalid explicit plated endpoint geometry");
     return {x:p.x,y:p.y,layers:four?["top","inner1","inner2","bottom"]:["top","bottom"]};
   }
@@ -68,8 +71,8 @@ function copperPath(points,width,explicit=false,startLayer="top"){
 }
 
 // Low-level opt-in only: existing editor/model/export remain top-only.
-export function routeCopper(project,footprints,route,{allowBottom=false,platedRefs,allowFourLayerPlated=false}={}){
-  const options={allowBottom,platedRefs,allowFourLayerPlated};
+export function routeCopper(project,footprints,route,{allowBottom=false,platedRefs,allowFourLayerPlated=false,allowShapedPlated=false}={}){
+  const options={allowBottom,platedRefs,allowFourLayerPlated,allowShapedPlated};
   const points=routePoints(project,footprints,route,options);
   const explicit=project.schemaVersion===2&&project.board.copperLayerCount===4;
   if(platedRefs!==undefined){

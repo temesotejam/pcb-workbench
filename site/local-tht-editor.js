@@ -7,7 +7,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   const panel=document.createElement("details");
   panel.id="local-tht-common-panel";
   panel.innerHTML=`<summary>独自THT部品の回路図・PCB共通設計（2層・4層ドラフト）</summary>
-  <p>独立した作業コピー。LCSC番号を持たない丸形めっきスルーホールを登録し、論理接続・配置・配線を編集できます。JSON操作は人間・AIで共通です。独立DRC未実行、発注不可。</p>
+  <p>独立した作業コピー。LCSC番号を持たないめっきスルーホールを登録し、論理接続・配置・配線を編集できます。JSON操作は人間・AIで共通です。独立DRC未実行、発注不可。</p>
   <label>設計名<input id="local-tht-name" value="Local board" maxlength="100"></label>
   <label>幅 mm<input id="local-tht-width" type="number" value="40" step="any"></label>
   <label>高さ mm<input id="local-tht-height" type="number" value="30" step="any"></label>
@@ -56,7 +56,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <button type="button" id="local-tht-fabrication-cancel" disabled>製造ZIP取得を中止</button>
   <p id="local-tht-fabrication-status" role="status">同一オリジンの製造レビューサービスが必要です。GitHub Pages単体では実行できません。</p>
   <h3>独自THT部品を登録・配置（参考形状）</h3>
-  <p>メーカー図面等を参照して入力してください。寸法・実在性の認証や製造承認は行いません。</p>
+  <p>メーカー図面等を参照して入力してください。寸法・実在性の認証や製造承認は行いません。矩形・長円形は共通JSON登録で利用でき、配置・配線の参考表示に限定します。</p>
   <label>部品ID<input id="local-tht-part-id" maxlength="40"></label>
   <label>型番・名称<input id="local-tht-part-name" maxlength="512"></label>
   <label>パッケージ<input id="local-tht-part-package" maxlength="512"></label>
@@ -178,8 +178,8 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       const style={fill:"#cba34e",stroke:active?"#fff":"#87652c","stroke-width":active ? .22 : .06};
       if(p.shape==="circle"){
         node("circle",{r:p.radius,...style},group);
-        node("circle",{r:p.drill/2,fill:"#172620","pointer-events":"none"},group);
       }else node("rect",{x:-p.width/2,y:-p.height/2,width:p.width,height:p.height,rx:p.shape==="pill"?p.radius:0,...style},group);
+      if(Number.isFinite(p.drill))node("circle",{r:p.drill/2,fill:"#172620","pointer-events":"none"},group);
       const label=node("title",{},group);label.textContent=p.ref+":"+p.pin;
       const choose=()=>{
         if(editingRoute())return;
@@ -373,7 +373,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     $("fabrication").disabled=fabricationBusy||!state?.report.board||!!state.report.preview.ratlines.length||!state.document.project.components.some(c=>c.localPartId);
     $("fabrication").textContent=four()?"4層独立DRC・Gerber・ドリル参考ZIP取得":"独立DRC・Gerber・ドリル参考ZIP取得";
     let zoneCandidate=false;
-    if(state?.document.project.zones?.length&&state.document.project.components.some(c=>c.localPartId)){
+    if(!state?.report.shapedPlatedPreview&&state?.document.project.zones?.length&&state.document.project.components.some(c=>c.localPartId)){
       try{checkCommonZoneConnectivityCandidate(state.document.project.zones,state.report.preview.ratlines);zoneCandidate=true;}catch{}
     }
     $("fabrication-zone").disabled=fabricationBusy||!zoneCandidate;
@@ -422,7 +422,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       ...(project.zones?{zones:project.zones}:{}),
       platedHoles:state.report.expectedDrills?.length??0,orderReady:false},null,2);
   };
-  const replace=next=>{filledReview=null;state=next;epoch++;clearDraft();render();$("fabrication-status").textContent=state.document.project.zones?.length?"銅箔ゾーン未充填・通常出力不可（専用レビューを利用）":four()?"4層設計は独立検証未実行・発注不可":"現在の設計は独立検証未実行・発注不可";status("変更反映済み（独立DRC未実行・発注不可）")};
+  const replace=next=>{filledReview=null;state=next;epoch++;clearDraft();render();$("fabrication-status").textContent=state.report.shapedPlatedPreview?"新パッド形状は編集参考のみ・基板出力不可":state.document.project.zones?.length?"銅箔ゾーン未充填・通常出力不可（専用レビューを利用）":four()?"4層設計は独立検証未実行・発注不可":"現在の設計は独立検証未実行・発注不可";status("変更反映済み（独立DRC未実行・発注不可）")};
   const attempt=fn=>{try{fn()}catch(e){status("拒否（以前の設計を保持）: "+e.message)}};
   $("new").onclick=()=>attempt(()=>{
     const next=runLocalCommand(catalog(),null,{type:"new",name:$("name").value,width:$("width").valueAsNumber,height:$("height").valueAsNumber});
