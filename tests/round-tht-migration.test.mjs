@@ -1444,7 +1444,7 @@ test("local THT and frozen registered SMD share a common net and physical route"
   assert.throws(()=>openPersistentMixedReviewDocument(realCatalog,state.document));
 });
 
-import {runLocalCommand,parseLocalCommand,localGraphicEdit} from "../site/local-tht-command.js";
+import {runLocalCommand,parseLocalCommand,localGraphicEdit,localMoveRouteWaypoint} from "../site/local-tht-command.js";
 import {spawnSync as localSpawn} from "node:child_process";
 import {mkdtempSync as localTmp,writeFileSync as localWrite,rmSync as localRm} from "node:fs";
 import {tmpdir as localTmpdir} from "node:os";
@@ -1855,6 +1855,22 @@ test("local existing route geometry edits preserve identity and revalidate vias"
     assert.equal(state.report.orderReady,false);
     assert.equal(openLocalThtCommonReviewDocument(base,clone(state.document)).report.board,state.report.board);
     assert.equal(JSON.stringify(previous.document),before);
+    const unmoved=state,unmovedJson=JSON.stringify(state.document);
+    const move=localMoveRouteWaypoint(state.document.project.routes[0],0,{x:-3,y:2});
+    assert.deepEqual(move.waypoints,[{...points[0],x:-3,y:2},points[1]]);
+    assert.notEqual(move.waypoints[0].via,state.document.project.routes[0].waypoints[0].via);
+    edit(move);
+    assert.deepEqual(state.document.project.routes,[{...route,waypoints:move.waypoints}]);
+    assert.deepEqual(state.document.project.nets,unmoved.document.project.nets);
+    assert.equal(state.report.expectedVias.length,2);
+    assert.equal(JSON.stringify(unmoved.document),unmovedJson);
+    assert.throws(()=>localMoveRouteWaypoint(state.document.project.routes[0],-1,{x:0,y:0}));
+    assert.throws(()=>localMoveRouteWaypoint(state.document.project.routes[0],0,{x:NaN,y:0}));
+    const moved=state, movedJson=JSON.stringify(state.document);
+    assert.throws(()=>edit(localMoveRouteWaypoint(state.document.project.routes[0],0,{x:99,y:0})));
+    assert.equal(JSON.stringify(moved.document),movedJson);
+    edit(localMoveRouteWaypoint(state.document.project.routes[0],0,points[0]));
+    assert.deepEqual(state.document,unmoved.document);
     const snapshot=JSON.stringify(state.document);
     for(const invalid of [{layer:"invalid",waypoints:points},{layer:"top",waypoints:[{x:99,y:1}]},
       {layer:"top",waypoints:[{x:0,y:1,via:{diameter:.1,drill:.2,...(four?{toLayer:"bottom"}:{})}}]},
