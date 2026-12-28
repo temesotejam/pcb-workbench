@@ -176,3 +176,61 @@ def audit_detached_net_assignments(source, model, preview, segment_nets, *, allo
             "tracks": sum(actual_tracks.values()), "vias": sum(actual_vias.values()),
             "serializedNetAssignmentsVerified": True, "gerberNetAttributesVerified": False,
             "orderReady": False}
+
+
+def audit_filled_route_parity(bare_source, filled_source):
+    """Compare the previously model-audited bare routes with KiCad's saved fill.
+
+    KiCad may reorder routes, reverse segment endpoints or serialize net names
+    instead of numeric IDs. Compare exact micrometre geometry and named nets,
+    not bytes or UUIDs. Pad/outline/zone parity is deliberately separate.
+    """
+    for source in (bare_source, filled_source):
+        if not isinstance(source, str) or len(source.encode("utf-8")) > 32*1024*1024:
+            raise ValueError("Invalid filled route audit board size")
+    bare, filled = map(parse_board, (bare_source, filled_source))
+    if children(bare, "zone") or not children(filled, "zone"):
+        raise ValueError("Expected bare and filled zone boards")
+    names = set(net_table(bare).values())
+    if not names or "" in names:
+        raise ValueError("Missing bare route net inventory")
+
+    def inventory(root):
+        if children(root, "arc"):
+            raise ValueError("Unsupported filled route arc")
+        table = net_table(root)
+        if not set(table.values()) <= names or len(set(table.values())) != len(table):
+            raise ValueError("Unexpected filled route net table")
+
+        def net(node):
+            value = scalar(node, "net")
+            # Old KiCad uses indexed net IDs, newer versions use names.
+            name = table.get(value, value)
+            if name not in names:
+                raise ValueError("Unknown filled route net")
+            if value in table and value in names and name != value:
+                raise ValueError("Ambiguous filled route net")
+            return name
+
+        tracks, vias = Counter(), Counter()
+        for s in children(root, "segment"):
+            layer = scalar(s, "layer")
+            if layer not in LAYERS.values():
+                raise ValueError("Invalid filled route layer")
+            tracks[track(net(s), layer, xy(s, "start"), xy(s, "end"),
+                         number(scalar(s, "width")))] += 1
+        for v in children(root, "via"):
+            if one(v, "layers")[1:] != ["F.Cu", "B.Cu"]:
+                raise ValueError("Unsupported filled route via span")
+            vias[(net(v), xy(v, "at"), number(scalar(v, "size")),
+                  number(scalar(v, "drill")))] += 1
+        return tracks, vias
+
+    before_tracks, before_vias = inventory(bare)
+    after_tracks, after_vias = inventory(filled)
+    if before_tracks != after_tracks:
+        raise ValueError("Post-fill track net/geometry mismatch")
+    if before_vias != after_vias:
+        raise ValueError("Post-fill via net/geometry mismatch")
+    return {"tracks": sum(after_tracks.values()), "vias": sum(after_vias.values()),
+            "serializedRouteParityVerified": True, "orderReady": False}
