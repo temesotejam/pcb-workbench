@@ -92,6 +92,13 @@ export function exportShapedZoneReview(inputPath,outputPath,{includeGerbers=fals
     const parity=JSON.parse(run("python3",["-c","import sys,json; from pathlib import Path; from scripts.zone_fill import audit_filled_zones; print(json.dumps(audit_filled_zones(Path('reference.kicad_pcb').read_text(),json.load(sys.stdin),native_four_layer=True)))"],{input:json(zones)}));
     if(!Array.isArray(parity)||parity.length!==zones.length||sha(bounded(join(dir,"reference.kicad_pcb")))!==filledHash||
        Object.entries(sources).some(([n,v])=>sha(bounded(join(dir,n)))!==sha(v)))throw Error("Shaped zone parity or source mismatch");
+    const filledRouteParity=JSON.parse(run("python3",["-c",
+      "import json; from pathlib import Path; from scripts.detached_net_audit import audit_filled_route_parity; print(json.dumps(audit_filled_route_parity(Path('bare.kicad_pcb').read_text(),Path('reference.kicad_pcb').read_text())))"]));
+    if(filledRouteParity.serializedRouteParityVerified!==true||filledRouteParity.orderReady!==false||
+       filledRouteParity.tracks!==nets.tracks||filledRouteParity.vias!==nets.vias||
+       sha(bounded(join(dir,"reference.kicad_pcb")))!==filledHash||
+       sha(bounded(join(dir,"bare.kicad_pcb")))!==sha(sources["bare.kicad_pcb"]))
+      throw Error("Filled shaped route parity mismatch");
     const paths=[...Object.keys(sources),"reference.kicad_pcb","drc.json"];
     const record=n=>{const b=bounded(join(dir,n));return {bytes:b.length,sha256:sha(b)};};
     let plotEvidence;
@@ -135,8 +142,8 @@ print(json.dumps({"format":"pcbwb-shaped-plated-parity","version":1,"nets":r["ne
     }
     const files=Object.fromEntries(paths.map(n=>[n,record(n)]));
     const manifest={format:includeGerbers?"pcbwb-shaped-zone-plot-review":"pcbwb-shaped-zone-fill-review",version:1,status:"review-only",orderReady:false,manufacturingQualified:false,
-      copperLayers:design.version===2?4:2,independentDrcExecuted:true,bareNetParity:nets,zoneParity:parity,drc,files,
-      ...(plotEvidence?{plotEvidence}:{}),limitations:[includeGerbers?"Nominal plots and exact filled contours only; no post-fill full-board geometry/net parity":"No Gerber or drill output; no post-fill full-board geometry parity","Fully routed detached top-side design only","No supplier, assembly or order qualification"]};
+      copperLayers:design.version===2?4:2,independentDrcExecuted:true,bareNetParity:nets,filledRouteParity:{...filledRouteParity,filledBoardSha256:filledHash},zoneParity:parity,drc,files,
+      ...(plotEvidence?{plotEvidence}:{}),limitations:[includeGerbers?"Nominal plots, filled contours and saved route parity; no post-fill pad or full-board geometry/net parity":"No Gerber or drill output; saved route parity only, no post-fill pad or full-board geometry parity","Fully routed detached top-side design only","No supplier, assembly or order qualification"]};
     writeFileSync(join(dir,"review-manifest.json"),json(manifest));
     writeFileSync(join(dir,"DO_NOT_ORDER.txt"),"REVIEW ONLY — no manufacturing or order approval.\n");
     mkdirSync(output);created=true;if(includeGerbers)mkdirSync(join(output,"plots"));
