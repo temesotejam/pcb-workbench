@@ -257,6 +257,30 @@ try:
         raise AssertionError("tampered drill accepted")
 finally:
     p.write_bytes(original)
+# Rename a verified copper plot to an incorrect Protel layer extension and
+# consistently update the manifest (bytes/hashes remain valid). Delivery
+# must reject the mismatched layer, not merely the changed inventory.
+mp=d/"review-manifest.json"
+original_manifest=mp.read_bytes()
+m=json.loads(original_manifest)
+item=m["audit"]["gerber"]["layers"]["F.Cu"]
+old_name=item["file"]
+bad_name="reference-wrong-front.gbl"
+old_path,new_path=d/"plots"/old_name,d/"plots"/bad_name
+old_path.rename(new_path)
+try:
+    item["file"]=bad_name
+    m["files"]["plots/"+bad_name]=m["files"].pop("plots/"+old_name)
+    mp.write_text(json.dumps(m))
+    try:
+        package_shaped_review(d,doc,32*1024*1024)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("mismatched Protel layer accepted")
+finally:
+    new_path.rename(old_path)
+    mp.write_bytes(original_manifest)
 `;
     execFileSync("python3",["-c",delivery,output,input],{cwd:new URL("../",import.meta.url)});
     const records=Object.fromEntries(Object.entries(manifest.files).filter(([n])=>n.startsWith("plots/")).map(([n,r])=>[n.slice(6),r]));
