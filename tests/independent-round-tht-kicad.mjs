@@ -507,6 +507,32 @@ for(const {doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBo
     const plotDir=join(dir,"plot-review");
     const plotted=exportShapedZoneReview(src,plotDir,{includeGerbers:true});
     assert.equal(plotted.format,"pcbwb-shaped-zone-plot-review");
+    assert.equal(plotted.assemblyReference,undefined);
+    assert.equal(plotted.independentAnchorEvidence,undefined);
+    const zoneAssemblyDir=join(dir,"zone-assembly");
+    assert.throws(()=>exportShapedZoneReview(src,zoneAssemblyDir,{assemblyReference:true}));
+    assert.equal(existsSync(zoneAssemblyDir),false);
+    const zoneAssembly=exportShapedZoneReview(src,zoneAssemblyDir,{includeGerbers:true,assemblyReference:true});
+    assert.equal(zoneAssembly.format,"pcbwb-shaped-zone-assembly-review");
+    assert.equal(zoneAssembly.drc.errors,0);
+    assert.equal(zoneAssembly.drc.unconnected,0);
+    assert.equal(zoneAssembly.orderReady,false);
+    const anchor=zoneAssembly.independentAnchorEvidence;
+    assert.equal(anchor.format,"pcbwb-shaped-filled-independent-anchor-audit");
+    assert.equal(anchor.boardSha256,zoneAssembly.files["reference.kicad_pcb"].sha256);
+    assert.equal(anchor.bareBoardSha256,zoneAssembly.files["bare.kicad_pcb"].sha256);
+    assert.equal(anchor.designSha256,zoneAssembly.files["design.json"].sha256);
+    assert.equal(anchor.components,doc.components.length);
+    assert.equal(anchor.anchorParity,true);
+    for(const flag of ["supplierAuthenticated","centroidVerified","rotationQualified","assemblyVerified","orderReady"])
+      assert.equal(anchor[flag],false);
+    for(const [name,key] of [["REFERENCE_ONLY-parts.csv","partsSha256"],["REFERENCE_ONLY-placement.csv","placementSha256"]]){
+      const bytes=readFileSync(join(zoneAssemblyDir,name));
+      assert.equal(createHash("sha256").update(bytes).digest("hex"),anchor[key]);
+      assert.equal(anchor[key],zoneAssembly.files[name].sha256);
+      assert.ok(bytes.toString("utf8").includes("DO_NOT_ORDER_REFERENCE_ONLY"));
+    }
+    assert.equal(readFileSync(src,"utf8"),snapshot);
     assert.equal(plotted.orderReady,false);
     assert.equal(plotted.manufacturingQualified,false);
     assert.equal(plotted.drc.errors,0);

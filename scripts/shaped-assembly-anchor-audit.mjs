@@ -52,6 +52,18 @@ const decode=b=>new TextDecoder("utf-8",{fatal:true}).decode(b);
 const equalFields=(a,b)=>a&&typeof a==="object"&&Object.keys(a).length===Object.keys(b).length&&
   Object.entries(b).every(([k,v])=>Object.hasOwn(a,k)&&a[k]===v);
 
+// Shared independent position adapter for both bare and filled review boards.
+export function auditShapedPositionBoard(model,board){
+  if(!Buffer.isBuffer(board)||!board.length||board.length>32*1024*1024)throw Error("Invalid shaped position board");
+  // Reuse the independent KiCad CLI adapter, not the board serializer or JS anchor parser.
+  const result=JSON.parse(execFileSync("python3",["-c",
+    "import json,sys; from scripts.workspace_assembly_position import export_positions,rows,POS_HEADER,digest; v,b=export_positions(sys.stdin.buffer.read()); print(json.dumps({'version':v,'positions':rows(b,POS_HEADER),'sha256':digest(b)}))"],
+    {cwd:root,input:board,encoding:"utf8",timeout:90000,maxBuffer:limit,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}}));
+  if(!/^10\./.test(result.version)||!/^[a-f0-9]{64}$/.test(result.sha256))throw Error("Invalid KiCad position evidence");
+  const positions=verifyShapedPositionRows(model,result.positions);
+  return {positions,kiCadVersion:result.version,kiCadPositionsSha256:result.sha256};
+}
+
 export function auditShapedAssemblyDirectory(directory){
   const raw=readBounded(directory,"review-manifest.json"),manifest=JSON.parse(decode(raw));
   if(manifest.format!=="pcbwb-shaped-plated-fabrication-review"||manifest.version!==1||
@@ -71,15 +83,10 @@ export function auditShapedAssemblyDirectory(directory){
   const {partsCsv,placementCsv,...expected}=shapedAssemblyReference(model,decode(board),revision);
   if(!equalFields(manifest.assemblyReference,expected)||decode(parts)!==partsCsv||decode(placement)!==placementCsv)
     throw Error("Shaped assembly reference differs from design and board");
-  // Reuse the independent KiCad CLI adapter, not the board serializer or JS anchor parser.
-  const result=JSON.parse(execFileSync("python3",["-c",
-    "import json,sys; from scripts.workspace_assembly_position import export_positions,rows,POS_HEADER,digest; v,b=export_positions(sys.stdin.buffer.read()); print(json.dumps({'version':v,'positions':rows(b,POS_HEADER),'sha256':digest(b)}))"],
-    {cwd:root,input:board,encoding:"utf8",timeout:90000,maxBuffer:limit,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}}));
-  if(!/^10\./.test(result.version)||!/^[a-f0-9]{64}$/.test(result.sha256))throw Error("Invalid KiCad position evidence");
-  const positions=verifyShapedPositionRows(model,result.positions);
+  const {positions,kiCadVersion,kiCadPositionsSha256}=auditShapedPositionBoard(model,board);
   return {format:"pcbwb-shaped-independent-anchor-audit",version:1,designSha256:revision,boardSha256:sha(board),
-    manifestSha256:sha(raw),partsSha256:sha(parts),placementSha256:sha(placement),kiCadPositionsSha256:result.sha256,
-    kiCadVersion:result.version,components:positions.length,positions,anchorParity:true,modelAngleParity:true,
+    manifestSha256:sha(raw),partsSha256:sha(parts),placementSha256:sha(placement),kiCadPositionsSha256,
+    kiCadVersion,components:positions.length,positions,anchorParity:true,modelAngleParity:true,
     supplierAuthenticated:false,centroidVerified:false,rotationQualified:false,assemblyVerified:false,orderReady:false};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
