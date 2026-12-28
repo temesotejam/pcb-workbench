@@ -6913,6 +6913,101 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
             assert calls == [local_doc]
             local_page.unroute("**/api/manufacturing-capabilities")
             local_page.unroute("**"+endpoint)
+            # Shaped-only path: exercise real Chromium ZIP/digest handling with a
+            # synthetic service response. Real KiCad archives are tested separately.
+            import hashlib, zipfile
+            shaped = json.loads(json.dumps(local_doc))
+            reference = shaped["localParts"][0]["reference"]
+            reference["format"] = "pcbwb-shaped-tht-reference"
+            reference["pads"] = [
+                {"pin":p["pin"],"x":p["x"],"y":p["y"],"shape":"rect" if i==0 else "circle",
+                 "width":p["diameter"],"height":p["diameter"],"drill":p["drill"]}
+                for i,p in enumerate(reference["pads"])]
+            for layer_count in (2,4):
+                lt("load").set_input_files({"name":"shaped.json","mimeType":"application/json","buffer":json.dumps(shaped).encode()})
+                expect(lt("status")).to_contain_text("変更反映済み")
+                if layer_count == 4:
+                    lt("upgrade-four").click()
+                    expect(lt("upgrade-four")).to_be_disabled()
+                expect(lt("board")).to_be_disabled()
+                expect(lt("fabrication")).to_be_disabled()
+                expect(lt("fabrication-parts")).to_be_disabled()
+                expect(lt("fabrication-zone")).to_be_disabled()
+                expect(lt("fabrication-shaped")).to_be_enabled()
+                before_shaped = json.loads(lt("inspect").text_content())
+                endpoint = "/api/shaped-plated-review"
+                info = {"service":"pcbwb-shaped-plated-review-v1","orderReady":False,
+                        "copperLayers":[2,4],"shapedPlated":True,"assemblyVerified":False}
+                calls.clear()
+                tampered = False
+                def shaped_fabrication(route):
+                    raw = route.request.post_data.encode()
+                    submitted = json.loads(raw)
+                    calls.append(submitted)
+                    assert submitted["format"] == "pcbwb-detached-round-tht-board"
+                    assert submitted["version"] == (2 if layer_count == 4 else 1)
+                    assert submitted["routes"] == before_shaped["routes"]
+                    assert all("schematic" not in c and "reference" in c for c in submitted["components"])
+                    assert submitted["components"][0]["reference"]["pads"][0]["shape"] == "rect"
+                    def sha(b): return hashlib.sha256(b).hexdigest()
+                    def js(v): return json.dumps(v).encode()
+                    members = {"design.json":js(submitted),"reference.kicad_pcb":b"synthetic board",
+                               "reference.kicad_dru":b"synthetic rules",
+                               "drc.json":js({"violations":[],"unconnected_items":[]}),
+                               "plots/reference-PTH.drl":b"synthetic drill"}
+                    def plot(name,ext):
+                        file = "reference-"+name+ext
+                        data = ("synthetic "+name).encode()
+                        members["plots/"+file] = data
+                        return {"file":file,"sha256":sha(data)}
+                    layers = {"F.Cu":plot("F_Cu",".gtl"),"B.Cu":plot("B_Cu",".gbl")}
+                    if layer_count == 4:
+                        layers.update({"In1.Cu":plot("In1_Cu",".g1"),"In2.Cu":plot("In2_Cu",".g2")})
+                    gerber = {"orderReady":False,"outlineGeometryVerified":True,"layers":layers,
+                              "maskGeometry":{"F.Mask":plot("F_Mask",".gts"),"B.Mask":plot("B_Mask",".gbs")},
+                              "outlineIdentity":plot("Edge_Cuts",".gm1"),"frontPasteGeometry":plot("F_Paste",".gtp")}
+                    manifest = {"format":"pcbwb-shaped-plated-fabrication-review","version":1,"status":"review-only",
+                                "orderReady":False,"manufacturingQualified":False,"independentDrcExecuted":True,
+                                "copperLayers":layer_count,"drc":{"errors":0,"unconnected":0,"findings":0},
+                                "audit":{"format":"pcbwb-shaped-plated-parity","version":1,"orderReady":False,
+                                         "nets":{"serializedNetAssignmentsVerified":True,"gerberNetAttributesVerified":False},
+                                         "drills":{"file":"reference-PTH.drl","platedComponentHoles":4,"platedViaHoles":0,
+                                                   "orderReady":False,"platingQualified":False},"gerber":gerber},
+                                "files":{n:{"bytes":len(b),"sha256":sha(b)} for n,b in members.items()}}
+                    members["review-manifest.json"] = js(manifest)
+                    members["DO_NOT_ORDER.txt"] = b"REVIEW ONLY"
+                    if tampered:
+                        members["plots/reference-PTH.drl"] += b"tampered"
+                    out = io.BytesIO()
+                    with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED) as z:
+                        for n,b in members.items(): z.writestr(n,b)
+                    body = out.getvalue()
+                    route.fulfill(status=200,headers={"Content-Type":"application/zip",
+                                  "X-PCBWB-Source-SHA256":sha(raw),"X-PCBWB-Bundle-SHA256":sha(body)},body=body)
+                local_page.route("**/api/manufacturing-capabilities", local_capabilities)
+                local_page.route("**"+endpoint, shaped_fabrication)
+                try:
+                    info["orderReady"] = True
+                    lt("fabrication-shaped").click()
+                    expect(lt("fabrication-status")).to_contain_text("取得不可")
+                    assert calls == []
+                    info["orderReady"] = False
+                    with local_page.expect_download() as output:
+                        lt("fabrication-shaped").click()
+                    assert output.value.suggested_filename == "PCBWB-SHAPED-PLATED-DO-NOT-ORDER.zip"
+                    expect(lt("fabrication-status")).to_contain_text("独立照合済み参考ZIP取得")
+                    assert len(calls) == 1
+                    assert json.loads(lt("inspect").text_content()) == before_shaped
+                    tampered = True
+                    lt("fabrication-shaped").click()
+                    expect(lt("fabrication-status")).to_contain_text("内部照合に失敗")
+                    assert len(calls) == 2
+                    lt("route-select").select_option("T1")
+                    lt("remove-route").click()
+                    expect(lt("fabrication-shaped")).to_be_disabled()
+                finally:
+                    local_page.unroute("**/api/manufacturing-capabilities")
+                    local_page.unroute("**"+endpoint)
             # Explicit destructive controls use the shared model; no hidden cascading deletes.
             for layer_count in (2,4):
                 lt("load").set_input_files({"name":"local-removal.json","mimeType":"application/json","buffer":json.dumps(local_doc).encode()})
