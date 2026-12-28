@@ -1334,3 +1334,51 @@ export async function hostedCommonMixedZonedCombinedSummary(bytes,source,cached)
   const tables=Object.fromEntries(assemblyNames.map(n=>[n,files[asm+n]]));
   return hostedCommonMixedZonedSilkCorrectionSummary(zipSync(tables),req.corrections,cached.snapshot);
 }
+
+
+// Shaped plated review: bound exact detached copper request and every audited
+// member. This validates delivery integrity, not fresh geometry or qualification.
+export async function hostedShapedPlatedReviewSummary(bytes,source){
+  const reject=()=>{throw Error("新パッド形状参考ZIP内部照合に失敗しました")};
+  const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
+  if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
+     !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
+  const req=JSON.parse(dec.decode(source));
+  if(req?.format!=="pcbwb-detached-round-tht-board"||![1,2].includes(req.version))reject();
+  const four=req.version===2;
+  const manifest="review-manifest.json",marker="DO_NOT_ORDER.txt";
+  const fixed=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json"];
+  const {files,seen}=readCombinedFourInventory(bytes,[...fixed,manifest,marker],
+    /^plots\/reference[A-Za-z0-9_.-]*$/,four?15:13,max,reject);
+  const parse=n=>JSON.parse(dec.decode(files[n]));
+  const m=parse(manifest),a=m?.audit,g=a?.gerber,d=a?.drills;
+  const layers=four?["F.Cu","In1.Cu","In2.Cu","B.Cu"]:["F.Cu","B.Cu"];
+  if(m?.format!=="pcbwb-shaped-plated-fabrication-review"||m.version!==1||m.status!=="review-only"||
+     m.orderReady!==false||m.manufacturingQualified!==false||m.independentDrcExecuted!==true||
+     m.copperLayers!==(four?4:2)||m.drc?.errors!==0||m.drc.unconnected!==0||
+     a?.format!=="pcbwb-shaped-plated-parity"||a.version!==1||a.orderReady!==false||
+     a.nets?.serializedNetAssignmentsVerified!==true||a.nets.gerberNetAttributesVerified!==false||
+     d?.orderReady!==false||d.platingQualified!==false||g?.orderReady!==false||g.outlineGeometryVerified!==true||
+     Object.keys(g.layers??{}).sort().join()!==layers.slice().sort().join()||
+     Object.keys(g.maskGeometry??{}).sort().join()!=="B.Mask,F.Mask")reject();
+  const layerItems={...g.layers,...g.maskGeometry,"Edge.Cuts":g.outlineIdentity,"F.Paste":g.frontPasteGeometry};
+  const ext={"F.Cu":".gtl","B.Cu":".gbl","In1.Cu":".g1","In2.Cu":".g2",
+    "F.Mask":".gts","B.Mask":".gbs","Edge.Cuts":".gm1","F.Paste":".gtp"};
+  const names=[d.file,...Object.values(layerItems).map(p=>p?.file)];
+  if(new Set(names).size!==(four?9:7)||names.some(n=>typeof n!=="string"||!/^reference[A-Za-z0-9_.-]*$/.test(n)||!seen.has("plots/"+n))||
+     !d.file.toLowerCase().endsWith(".drl")||Object.entries(layerItems).some(([k,p])=>
+       ![".gbr",ext[k]].some(s=>p.file.toLowerCase().endsWith(s))||p.sha256!==m.files?.["plots/"+p.file]?.sha256))reject();
+  if(!dec.decode(files[marker]).includes("REVIEW ONLY"))reject();
+  const sha=async v=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",v)),x=>x.toString(16).padStart(2,"0")).join("");
+  const hashed=new Map(seen);hashed.delete(marker);
+  await verifyCombinedFourDigests(m.files,files,hashed,manifest,sha,reject);
+  const stable=v=>v===null||typeof v!=="object"?JSON.stringify(v):Array.isArray(v)?
+    "["+v.map(stable).join(",")+"]":"{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+stable(v[k])).join(",")+"}";
+  if(stable(parse("design.json"))!==stable(req))reject();
+  const drc=parse("drc.json");
+  if(!Array.isArray(drc.violations)||!Array.isArray(drc.unconnected_items)||drc.unconnected_items.length||
+     drc.violations.length!==m.drc.findings||drc.violations.some(v=>v.severity!=="warning")||
+     !Number.isSafeInteger(d.platedComponentHoles)||d.platedComponentHoles<1||
+     !Number.isSafeInteger(d.platedViaHoles)||d.platedViaHoles<0)reject();
+  return {findings:m.drc.findings,componentHoles:d.platedComponentHoles,viaHoles:d.platedViaHoles,layers:m.copperLayers,orderReady:false};
+}

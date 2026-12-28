@@ -819,6 +819,15 @@ export function openLocalThtCommonReviewDocument(base,source){
   const {document,projection}=localThtCommonContext(base,source);
   return {document,report:projection.report};
 }
+// Explicit detached copper projection for the shaped review endpoint only.
+// The full local document remains authoritative, including schematic and definitions.
+export function prepareLocalShapedPlatedReview(base,source){
+  const {document,projection}=localThtCommonContext(base,source);
+  if(document.project.zones?.length||projection.report.shapedPlatedPreview!==true||
+     projection.report.board!==null||projection.report.preview.ratlines.length)
+    fail("fully routed non-zoned shaped plated review required");
+  return projection.doc;
+}
 // Explicit fabrication review input; never admit local identities to supplier/order paths.
 export function prepareLocalThtFabricationReview(base,source){
   if(source?.version!==1)fail("local THT fabrication requires the verified two-layer scope");
