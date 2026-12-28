@@ -437,23 +437,29 @@ def check_local_identity_browser(context, origin, fixture_dir):
                 lt("zone-"+field).fill(str(value))
             lt("zone-add").click()
             expect(lt("fabrication-shaped-zone")).to_be_enabled()
+            expect(lt("fabrication-shaped-zone-parts")).to_be_enabled()
             expect(lt("fabrication-shaped")).to_be_disabled()
             gap_count = lt("preview").locator("[data-local-ratline]").count()
             assert gap_count > 0
             expect(lt("fill-layer")).to_be_disabled()
             before = save()
+            endpoint = "/api/shaped-plated-zone-assembly-reference" if four else "/api/shaped-plated-zone-plots"
             with page.expect_download(timeout=390000) as event:
-                with page.expect_response(lambda response: response.url == origin + "/api/shaped-plated-zone-plots"
+                with page.expect_response(lambda response: response.url == origin + endpoint
                                           and response.request.method == "POST", timeout=390000) as received:
-                    lt("fabrication-shaped-zone").click()
+                    lt("fabrication-shaped-zone-parts" if four else "fabrication-shaped-zone").click()
                 assert received.value.status == 200, received.value.text()[:1000]
-            assert event.value.suggested_filename == "PCBWB-SHAPED-ZONE-PLOTS-DO-NOT-ORDER.zip"
+            assert event.value.suggested_filename == ("PCBWB-SHAPED-ZONE-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip" if four else "PCBWB-SHAPED-ZONE-PLOTS-DO-NOT-ORDER.zip")
             with zipfile.ZipFile(event.value.path()) as archive:
                 manifest = json.loads(archive.read("review-manifest.json"))
                 assert manifest["drc"]["errors"] == manifest["drc"]["unconnected"] == 0
                 assert manifest["copperLayers"] == (4 if four else 2)
                 assert manifest["orderReady"] is False
                 assert json.loads(archive.read("design.json")) == json.loads(received.value.request.post_data_buffer)
+            if four:
+                assert manifest["independentAnchorEvidence"]["bareBoardSha256"] == manifest["files"]["bare.kicad_pcb"]["sha256"]
+                assert manifest["assemblyReference"]["centroidVerified"] is False
+                expect(lt("fabrication-status")).to_contain_text("KiCad配置基準点照合済み")
             expect(lt("fill-status")).to_contain_text("独立DRC：未接続 0")
             shape = lt("preview").locator("[data-local-filled-zone]")
             expect(shape).to_have_count(1)
@@ -464,6 +470,7 @@ def check_local_identity_browser(context, origin, fixture_dir):
             lt("show-trace-gaps").uncheck()
             assert save() == before
             lt("zone-remove").click()
+            expect(lt("fabrication-shaped-zone-parts")).to_be_disabled()
             expect(shape).to_have_count(0)
             expect(lt("fill-layer")).to_be_disabled()
             expect(lt("show-trace-gaps")).to_be_disabled()

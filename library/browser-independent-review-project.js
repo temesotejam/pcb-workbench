@@ -1344,8 +1344,8 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
      !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
   const envelope=JSON.parse(dec.decode(source));
-  if(typeof withGeometry!=="boolean"||(withGeometry&&!filledZone))reject();
-  if(filledZone&&(assemblyReference||envelope?.format!=="pcbwb-shaped-zone-review"||envelope.version!==1))reject();
+  if(typeof assemblyReference!=="boolean"||typeof filledZone!=="boolean"||typeof withGeometry!=="boolean"||(withGeometry&&!filledZone))reject();
+  if(filledZone&&(envelope?.format!=="pcbwb-shaped-zone-review"||envelope.version!==1))reject();
   const req=filledZone?envelope.design:envelope;
   if(req?.format!=="pcbwb-detached-round-tht-board"||![1,2].includes(req.version))reject();
   const four=req.version===2;
@@ -1360,7 +1360,7 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
   const a=filledZone?{format:"pcbwb-shaped-plated-parity",version:1,orderReady:false,nets:m?.bareNetParity,gerber:m?.plotEvidence?.gerber,drills:m?.plotEvidence?.drill}:m?.audit;
   const g=a?.gerber,d=a?.drills;
   const layers=four?["F.Cu","In1.Cu","In2.Cu","B.Cu"]:["F.Cu","B.Cu"];
-  if(m?.format!==(filledZone?"pcbwb-shaped-zone-plot-review":"pcbwb-shaped-plated-fabrication-review")||m.version!==1||m.status!=="review-only"||
+  if(m?.format!==(filledZone?(assemblyReference?"pcbwb-shaped-zone-assembly-review":"pcbwb-shaped-zone-plot-review"):"pcbwb-shaped-plated-fabrication-review")||m.version!==1||m.status!=="review-only"||
      m.orderReady!==false||m.manufacturingQualified!==false||m.independentDrcExecuted!==true||
      m.copperLayers!==(four?4:2)||m.drc?.errors!==0||m.drc.unconnected!==0||
      a?.format!=="pcbwb-shaped-plated-parity"||a.version!==1||a.orderReady!==false||
@@ -1393,7 +1393,7 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
   if(assemblyReference){
     partsCount=validateShapedAssemblyReference(req,m,dec.decode(files["REFERENCE_ONLY-parts.csv"]),
       dec.decode(files["REFERENCE_ONLY-placement.csv"]),reject);
-    validateShapedIndependentAnchor(req.components,m,reject);
+    validateShapedIndependentAnchor(req.components,m,reject,filledZone);
   }else if(Object.hasOwn(m,"assemblyReference")||Object.hasOwn(m,"independentAnchorEvidence"))reject();
   // The detached shaped envelope stores zones beside the design, not inside it.
   // Reuse the bounded parser only after exact request, archive digests and DRC pass.
@@ -1405,7 +1405,7 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
 // Check the trusted server evidence against the exact requested zone identities and archived board.
 function validateShapedFilledZoneEvidence(envelope,m,layers,reject){
   const hash=m.files["reference.kicad_pcb"].sha256,e=m.plotEvidence,n=m.bareNetParity;
-  if(e.filledBoardSha256!==hash||e.drill.sha256!==m.files["plots/"+e.drill.file]?.sha256||Object.hasOwn(m,"assemblyReference"))reject();
+  if(e.filledBoardSha256!==hash||e.drill.sha256!==m.files["plots/"+e.drill.file]?.sha256 )reject();
   const [r,p,o]=[m.filledRouteParity,m.filledPadParity,m.filledOutlineParity];
   for(const [v,k] of [[r,"serializedRouteParityVerified"],[p,"serializedPadParityVerified"],[o,"serializedOutlineParityVerified"]])
     if(v?.[k]!==true||v.orderReady!==false||v.filledBoardSha256!==hash)reject();
@@ -1426,10 +1426,10 @@ function validateShapedFilledZoneEvidence(envelope,m,layers,reject){
 }
 
 // Bind independent KiCad POS evidence to the same validated design and CSV bytes.
-function validateShapedIndependentAnchor(components,m,reject){
+function validateShapedIndependentAnchor(components,m,reject,filledZone=false){
   const e=m.independentAnchorEvidence;
   if(!Array.isArray(components)||!components.length||components.length>64||
-     e?.format!=="pcbwb-shaped-independent-anchor-audit"||e.version!==1||
+     e?.format!==(filledZone?"pcbwb-shaped-filled-independent-anchor-audit":"pcbwb-shaped-independent-anchor-audit")||e.version!==1||
      e.components!==components.length||!Array.isArray(e.positions)||e.positions.length!==components.length||
      e.anchorParity!==true||e.modelAngleParity!==true||
      ["supplierAuthenticated","centroidVerified","rotationQualified","assemblyVerified","orderReady"].some(k=>e[k]!==false)||
@@ -1439,6 +1439,7 @@ function validateShapedIndependentAnchor(components,m,reject){
   for(const [key,name] of [["designSha256","design.json"],["boardSha256","reference.kicad_pcb"],
       ["partsSha256","REFERENCE_ONLY-parts.csv"],["placementSha256","REFERENCE_ONLY-placement.csv"]])
     if(e[key]!==m.files[name].sha256)reject();
+  if(filledZone?e.bareBoardSha256!==m.files["bare.kicad_pcb"].sha256:Object.hasOwn(e,"bareBoardSha256"))reject();
   const near=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=.000002;
   const seen=new Set();
   for(let i=0;i<components.length;i++){
