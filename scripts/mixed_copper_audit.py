@@ -210,10 +210,14 @@ def audit_mixed_mask(pads, through, gerber, *, side):
 
 def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, verify_mask=False,
                        common_mount_review=False, filled_board=None, four_layer=False,
-                       verify_back_paste=False, allow_shaped_plated=False):
+                       verify_back_paste=False, allow_shaped_plated=False, allow_shaped_filled=False):
+    if type(allow_shaped_filled) is not bool or (allow_shaped_filled and (
+            allow_shaped_plated is not True or not isinstance(filled_board, str)
+            or preview.get("ratlines") != [])):
+        raise ValueError("Explicit fully routed shaped filled geometry review required")
     if type(allow_shaped_plated) is not bool or (allow_shaped_plated and (
             common_mount_review is not True or verify_paste is not True or verify_mask is not True
-            or filled_board is not None or verify_back_paste is not False)):
+            or (filled_board is not None and not allow_shaped_filled) or verify_back_paste is not False)):
         raise ValueError("Explicit unfilled shaped plated geometry review required")
     if type(verify_back_paste) is not bool or (verify_back_paste and (
             common_mount_review is not True or verify_paste is not True or verify_mask is not True)):

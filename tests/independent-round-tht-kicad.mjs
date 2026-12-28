@@ -450,6 +450,56 @@ for(const {doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBo
     assert.equal(m.zoneParity[0].layer,four?"In1.Cu":"F.Cu");
     assert.ok(m.zoneParity[0].polygonAreaMm2>0);
     assert.equal(existsSync(join(out,"plots")),false);
+    const plotDir=join(dir,"plot-review");
+    const plotted=exportShapedZoneReview(src,plotDir,{includeGerbers:true});
+    assert.equal(plotted.format,"pcbwb-shaped-zone-plot-review");
+    assert.equal(plotted.orderReady,false);
+    assert.equal(plotted.manufacturingQualified,false);
+    assert.equal(plotted.drc.errors,0);
+    assert.equal(plotted.drc.unconnected,0);
+    assert.equal(plotted.plotEvidence.filledBoardSha256,plotted.files["reference.kicad_pcb"].sha256);
+    assert.equal(plotted.plotEvidence.drill.platedComponentHoles,6);
+    assert.equal(plotted.plotEvidence.drill.platedViaHoles,candidate.report.expectedVias?.length??0);
+    assert.equal(Object.keys(plotted.files).filter(n=>n.startsWith("plots/")).length,four?9:7);
+    for(const [layer,record] of Object.entries(plotted.plotEvidence.gerber.layers)){
+      assert.equal(record.regions,plotted.zoneParity.filter(z=>z.layer===layer).reduce((n,z)=>n+z.filledPolygons,0));
+      assert.equal(record.sha256,plotted.files["plots/"+record.file].sha256);
+    }
+    for(const [name,record] of Object.entries(plotted.files)){
+      const bytes=readFileSync(join(plotDir,name));
+      assert.equal(bytes.length,record.bytes);
+      assert.equal(createHash("sha256").update(bytes).digest("hex"),record.sha256);
+    }
+    const verifyPlot=`
+import json,sys
+from pathlib import Path
+from scripts.mixed_copper_audit import audit_mixed_copper
+p=Path(sys.argv[1]); r=json.load(sys.stdin)
+paths=[x for x in (p/"plots").iterdir() if x.suffix.lower()!=".drl"]
+filled=(p/"reference.kicad_pcb").read_text()
+kwargs=dict(board=r["board"],verify_paste=True,verify_mask=True,common_mount_review=True,
+    filled_board=filled,four_layer=r["four"],allow_shaped_plated=True)
+def reject(fn):
+    try: fn()
+    except ValueError: return
+    raise AssertionError("invalid shaped filled plot admitted")
+reject(lambda: audit_mixed_copper(r["preview"],paths,**kwargs))
+reject(lambda: audit_mixed_copper(dict(r["preview"],ratlines=[{"net":"N1"}]),paths,allow_shaped_filled=True,**kwargs))
+report=audit_mixed_copper(r["preview"],paths,allow_shaped_filled=True,**kwargs)
+layer=r["layer"]; copper=p/"plots"/report["layers"][layer]["file"]
+original=copper.read_bytes()
+try:
+    # A filled region cannot be silently dropped or ignored.
+    start=original.index(b"G36*"); end=original.index(b"G37*",start)+4
+    copper.write_bytes(original[:start]+original[end:])
+    reject(lambda: audit_mixed_copper(r["preview"],paths,allow_shaped_filled=True,**kwargs))
+finally: copper.write_bytes(original)
+`;
+    execFileSync("python3",["-c",verifyPlot,plotDir],{cwd:new URL("../",import.meta.url),
+      input:JSON.stringify({board:{width:doc.board.width,height:doc.board.height},preview:candidate.report.preview,four,layer:four?"In1.Cu":"F.Cu"})});
+    assert.throws(()=>exportShapedZoneReview(src,plotDir,{includeGerbers:true}));
+    assert.throws(()=>exportShapedZoneReview(src,join(dir,"invalid-option"),{includeGerbers:1}));
+    assert.equal(existsSync(join(dir,"invalid-option")),false);
     for(const [name,record] of Object.entries(m.files)){
       const bytes=readFileSync(join(out,name));
       assert.equal(bytes.length,record.bytes);
