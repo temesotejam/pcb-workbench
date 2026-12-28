@@ -10,6 +10,7 @@ import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
 import {shapedPlotNames} from "./shaped-plated-review-export.mjs";
+import {checkCommonZoneConnectivityCandidate} from "../site/round-tht-migration.js";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
@@ -40,9 +41,13 @@ export function prepareShapedZoneReview(input){
   const design=input.design;
   const report=buildRoundThtReviewBoard(design,{allowFourLayer:true,allowVias:true,editingOnly:true,
     allowShapedPlated:true,includeShapedReviewBoard:true,includePreview:true,includeRouteIdentity:true});
-  if(report.board!==null||typeof report.shapedReviewBoard!=="string"||report.preview.ratlines.length)
-    throw Error("Fully routed shaped zone candidate required");
-  return {design,zones:validateShapedZoneIntent(design,input.zones),report};
+  if(report.board!==null||typeof report.shapedReviewBoard!=="string")
+    throw Error("Explicit shaped zone candidate required");
+  const zones=validateShapedZoneIntent(design,input.zones);
+  // Matching net is only an admission condition. Keep gaps in the preview;
+  // the independent DRC below must establish actual post-fill connectivity.
+  checkCommonZoneConnectivityCandidate(zones,report.preview.ratlines);
+  return {design,zones,report};
 }
 // Preserve the independent rejection gate while exposing bounded, non-design diagnostics.
 export function checkShapedZoneDrc(drc){
@@ -139,7 +144,7 @@ vias=preview["vias"]
 drills=audit_classified_drills(paths,components,vias,hole_class="mixed" if vias else "component-only",copper_layers=4 if four else 2)
 gerber=audit_mixed_copper(preview,[p for p in paths if p.suffix.lower()!=".drl"],board=r["board"],
     verify_paste=True,verify_mask=True,common_mount_review=True,filled_board=Path("reference.kicad_pcb").read_text(),
-    four_layer=four,allow_shaped_plated=True,allow_shaped_filled=True)
+    four_layer=four,allow_shaped_plated=True,allow_shaped_filled=True,allow_shaped_zone_connectivity=True)
 print(json.dumps({"format":"pcbwb-shaped-plated-parity","version":1,"nets":r["nets"],"drills":drills,"gerber":gerber,"orderReady":False}))
 `],{input:json({preview:{...report.preview,vias:report.preview.vias??[]},four,nets,
         board:{width:design.board.width,height:design.board.height}})}));
@@ -158,7 +163,7 @@ print(json.dumps({"format":"pcbwb-shaped-plated-parity","version":1,"nets":r["ne
     const files=Object.fromEntries(paths.map(n=>[n,record(n)]));
     const manifest={format:includeGerbers?"pcbwb-shaped-zone-plot-review":"pcbwb-shaped-zone-fill-review",version:1,status:"review-only",orderReady:false,manufacturingQualified:false,
       copperLayers:design.version===2?4:2,independentDrcExecuted:true,bareNetParity:nets,filledRouteParity:{...filledRouteParity,filledBoardSha256:filledHash},filledPadParity:{...filledPadParity,filledBoardSha256:filledHash},filledOutlineParity:{...filledOutlineParity,filledBoardSha256:filledHash},zoneParity:parity,drc,files,
-      ...(plotEvidence?{plotEvidence}:{}),limitations:[includeGerbers?"Nominal plots, filled contours and saved route/pad/rectangular outline parity; no post-fill full-board geometry/net parity":"No Gerber or drill output; saved route/pad/rectangular outline parity, no post-fill full-board geometry parity","Fully routed detached top-side design only","No supplier, assembly or order qualification"]};
+      ...(plotEvidence?{plotEvidence}:{}),limitations:[includeGerbers?"Nominal plots, filled contours and saved route/pad/rectangular outline parity; no post-fill full-board geometry/net parity":"No Gerber or drill output; saved route/pad/rectangular outline parity, no post-fill full-board geometry parity","Detached top-side design; matching zone names are admission only, connectivity checked by independent filled-board DRC","No supplier, assembly or order qualification"]};
     writeFileSync(join(dir,"review-manifest.json"),json(manifest));
     writeFileSync(join(dir,"DO_NOT_ORDER.txt"),"REVIEW ONLY — no manufacturing or order approval.\n");
     mkdirSync(output);created=true;if(includeGerbers)mkdirSync(join(output,"plots"));
