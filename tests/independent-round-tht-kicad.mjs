@@ -446,6 +446,11 @@ for(const {doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBo
     assert.equal(m.drc.errors,0);
     assert.equal(m.drc.unconnected,0);
     assert.equal(m.bareNetParity.pads,6);
+    assert.equal(m.filledRouteParity.serializedRouteParityVerified,true);
+    assert.equal(m.filledRouteParity.orderReady,false);
+    assert.equal(m.filledRouteParity.tracks,m.bareNetParity.tracks);
+    assert.equal(m.filledRouteParity.vias,m.bareNetParity.vias);
+    assert.equal(m.filledRouteParity.filledBoardSha256,m.files["reference.kicad_pcb"].sha256);
     assert.equal(m.zoneParity.length,1);
     assert.equal(m.zoneParity[0].layer,four?"In1.Cu":"F.Cu");
     assert.ok(m.zoneParity[0].polygonAreaMm2>0);
@@ -457,6 +462,10 @@ for(const {doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBo
     assert.equal(plotted.manufacturingQualified,false);
     assert.equal(plotted.drc.errors,0);
     assert.equal(plotted.drc.unconnected,0);
+    assert.equal(plotted.filledRouteParity.serializedRouteParityVerified,true);
+    assert.equal(plotted.filledRouteParity.filledBoardSha256,plotted.files["reference.kicad_pcb"].sha256);
+    assert.equal(plotted.filledRouteParity.tracks,plotted.bareNetParity.tracks);
+    assert.equal(plotted.filledRouteParity.vias,plotted.bareNetParity.vias);
     assert.equal(plotted.plotEvidence.filledBoardSha256,plotted.files["reference.kicad_pcb"].sha256);
     assert.equal(plotted.plotEvidence.drill.platedComponentHoles,6);
     assert.equal(plotted.plotEvidence.drill.platedViaHoles,candidate.report.expectedVias?.length??0);
@@ -470,10 +479,12 @@ for(const {doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBo
       assert.equal(bytes.length,record.bytes);
       assert.equal(createHash("sha256").update(bytes).digest("hex"),record.sha256);
     }
-    const verifyPlot=`
+    const verifyPlot=String.raw`
 import json,sys
 from pathlib import Path
 from scripts.mixed_copper_audit import audit_mixed_copper
+from scripts.detached_net_audit import audit_filled_route_parity
+import re
 p=Path(sys.argv[1]); r=json.load(sys.stdin)
 paths=[x for x in (p/"plots").iterdir() if x.suffix.lower()!=".drl"]
 filled=(p/"reference.kicad_pcb").read_text()
@@ -483,6 +494,18 @@ def reject(fn):
     try: fn()
     except ValueError: return
     raise AssertionError("invalid shaped filled plot admitted")
+bare=(p/"bare.kicad_pcb").read_text()
+route_report=audit_filled_route_parity(bare,filled)
+assert route_report["serializedRouteParityVerified"] is True
+# Modify a real saved segment, retaining syntactically valid KiCad data.
+bad,n=re.subn(r'(\(segment\b.*?\(width\s+)([0-9.]+)(\))',
+    lambda m:m[1]+str(float(m[2])+0.01)+m[3],filled,count=1,flags=re.S)
+assert n==1
+reject(lambda: audit_filled_route_parity(bare,bad))
+bad,n=re.subn(r'(\(segment\b.*?\(net\s+)(?:"[^"]+"|[0-9]+)(\))',
+    lambda m:m[1]+'"UNKNOWN_TEST_NET"'+m[2],filled,count=1,flags=re.S)
+assert n==1
+reject(lambda: audit_filled_route_parity(bare,bad))
 reject(lambda: audit_mixed_copper(r["preview"],paths,**kwargs))
 reject(lambda: audit_mixed_copper(dict(r["preview"],ratlines=[{"net":"N1"}]),paths,allow_shaped_filled=True,**kwargs))
 report=audit_mixed_copper(r["preview"],paths,allow_shaped_filled=True,**kwargs)
