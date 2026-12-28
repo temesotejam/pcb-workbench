@@ -7046,6 +7046,17 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     expect(lt("fabrication-status")).to_contain_text("内部照合に失敗")
                     assert len(calls) == 4
                     assert json.loads(lt("inspect").text_content()) == before_shaped
+                    expect(lt("fabrication-shaped-zone")).to_be_disabled()
+                    lt("zone-net").select_option(before_shaped["nets"][0]["name"])
+                    lt("zone-layer").select_option("bottom")
+                    lt("zone-add").click()
+                    expect(lt("status")).to_contain_text("変更反映済み")
+                    expect(lt("fabrication-shaped")).to_be_disabled()
+                    expect(lt("fabrication-shaped-parts")).to_be_disabled()
+                    expect(lt("fabrication-shaped-zone")).to_be_enabled()
+                    lt("zone-remove").click()
+                    expect(lt("fabrication-shaped-zone")).to_be_disabled()
+                    expect(lt("fabrication-shaped")).to_be_enabled()
                     lt("route-select").select_option("T1")
                     lt("remove-route").click()
                     expect(lt("fabrication-shaped")).to_be_disabled()
