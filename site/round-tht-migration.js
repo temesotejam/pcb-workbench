@@ -821,12 +821,12 @@ export function openLocalThtCommonReviewDocument(base,source){
 }
 // Explicit detached copper projection for the shaped review endpoint only.
 // The full local document remains authoritative, including schematic and definitions.
-export function prepareLocalShapedPlatedReview(base,source){
+export function prepareLocalShapedPlatedReview(base,source,{filledZone=false}={}){
   const {document,projection}=localThtCommonContext(base,source);
-  if(document.project.zones?.length||projection.report.shapedPlatedPreview!==true||
+  if(Boolean(document.project.zones?.length)!==filledZone||projection.report.shapedPlatedPreview!==true||
      projection.report.board!==null||projection.report.preview.ratlines.length)
-    fail("fully routed non-zoned shaped plated review required");
-  return projection.doc;
+    fail("fully routed shaped plated review with matching zone scope required");
+  return filledZone?{format:"pcbwb-shaped-zone-review",version:1,design:projection.doc,zones:copy(document.project.zones)}:projection.doc;
 }
 // Explicit fabrication review input; never admit local identities to supplier/order paths.
 export function prepareLocalThtFabricationReview(base,source){
