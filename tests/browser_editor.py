@@ -7054,6 +7054,26 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     expect(lt("fabrication-shaped")).to_be_disabled()
                     expect(lt("fabrication-shaped-parts")).to_be_disabled()
                     expect(lt("fabrication-shaped-zone")).to_be_enabled()
+                    zoned_shaped = json.loads(lt("inspect").text_content())
+                    local_page.unroute("**"+endpoint)
+                    endpoint = "/api/shaped-plated-zone-plots"
+                    info = {"service":"pcbwb-shaped-plated-zone-plots-v1","orderReady":False,
+                            "copperLayers":[2,4],"shapedPlated":True,"assemblyVerified":False,"filledZones":False}
+                    local_page.route("**"+endpoint, local_fabrication)
+                    lt("fabrication-shaped-zone").click()
+                    expect(lt("fabrication-status")).to_contain_text("取得不可")
+                    assert len(calls) == 4
+                    info["filledZones"] = True
+                    lt("fabrication-shaped-zone").click()
+                    expect(lt("fabrication-status")).to_contain_text("ハッシュ照合に失敗")
+                    assert len(calls) == 5
+                    envelope = calls[-1]
+                    assert envelope["format"] == "pcbwb-shaped-zone-review" and envelope["version"] == 1
+                    assert envelope["design"]["version"] == (2 if layer_count == 4 else 1)
+                    assert envelope["design"]["routes"] == before_shaped["routes"]
+                    assert envelope["zones"] == zoned_shaped["zones"]
+                    assert all("schematic" not in c for c in envelope["design"]["components"])
+                    assert json.loads(lt("inspect").text_content()) == zoned_shaped
                     lt("zone-remove").click()
                     expect(lt("fabrication-shaped-zone")).to_be_disabled()
                     expect(lt("fabrication-shaped")).to_be_enabled()
