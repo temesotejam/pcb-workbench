@@ -56,7 +56,7 @@ export function auditShapedAssemblyDirectory(directory){
   const raw=readBounded(directory,"review-manifest.json"),manifest=JSON.parse(decode(raw));
   if(manifest.format!=="pcbwb-shaped-plated-fabrication-review"||manifest.version!==1||
      manifest.status!=="review-only"||manifest.orderReady!==false||manifest.manufacturingQualified!==false||
-     manifest.independentDrcExecuted!==true||manifest.drc?.unconnected!==0||
+     manifest.independentDrcExecuted!==true||manifest.drc?.errors!==0||manifest.drc?.unconnected!==0||
      !manifest.assemblyReference)throw Error("Explicit shaped assembly reference review required");
   const get=name=>{
     const b=readBounded(directory,name);

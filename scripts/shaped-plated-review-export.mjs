@@ -10,6 +10,7 @@ import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
 import {shapedAssemblyReference} from "./shaped-assembly-reference.mjs";
+import {auditShapedAssemblyDirectory} from "./shaped-assembly-anchor-audit.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const sha=bytes=>createHash("sha256").update(bytes).digest("hex");
@@ -89,6 +90,19 @@ export function exportShapedReview(inputPath,outputPath,{assemblyReference=false
       drc,audit,files,...(assembly?{assemblyReference:assembly}:{}),limitations:["No Gerber X2 net attribute verification","No filled zones, bottom SMD or silkscreen export",
         "No JLCPCB upload BOM/CPL or supplier, plating, stackup, assembly or order qualification","Unaudited Gerber job metadata omitted"]};
     writeFileSync(join(dir,"review-manifest.json"),json(manifest));
+    if(assemblyReference===true){
+      // Audit the staged exact board/CSVs before publishing any output. Omit the
+      // preliminary manifest digest to avoid a self-referential final manifest.
+      const {manifestSha256:stagedManifestSha256,...evidence}=auditShapedAssemblyDirectory(dir);
+      if(stagedManifestSha256!==fileRecord(join(dir,"review-manifest.json")).sha256||
+         evidence.boardSha256!==files["reference.kicad_pcb"].sha256||
+         evidence.designSha256!==files["design.json"].sha256||
+         evidence.partsSha256!==files["REFERENCE_ONLY-parts.csv"].sha256||
+         evidence.placementSha256!==files["REFERENCE_ONLY-placement.csv"].sha256)
+        throw Error("Shaped independent anchor evidence changed");
+      manifest.independentAnchorEvidence=evidence;
+      writeFileSync(join(dir,"review-manifest.json"),json(manifest));
+    }
     writeFileSync(join(dir,"DO_NOT_ORDER.txt"),"REVIEW ONLY — no manufacturing or order approval.\n");
     mkdirSync(output);created=true;mkdirSync(join(output,"plots"));
     for(const n of [...paths,"review-manifest.json","DO_NOT_ORDER.txt"])

@@ -7,6 +7,43 @@ import re
 import zipfile
 
 
+def validate_independent_anchor_evidence(m, components):
+    """Check the trusted position exporter evidence against the bound design and files."""
+    e = m["independentAnchorEvidence"]
+    def require(condition):
+        if not condition:
+            raise ValueError("Invalid independent shaped anchor evidence")
+    require(isinstance(e, dict) and e.get("format") == "pcbwb-shaped-independent-anchor-audit"
+            and type(e.get("version")) is int and e["version"] == 1
+            and type(e.get("components")) is int and e["components"] == len(components)
+            and 0 < len(components) <= 64
+            and all(e.get(k) is True for k in ("anchorParity", "modelAngleParity"))
+            and all(e.get(k) is False for k in ("supplierAuthenticated", "centroidVerified",
+                "rotationQualified", "assemblyVerified", "orderReady"))
+            and isinstance(e.get("kiCadVersion"), str) and re.match(r"^10\.", e["kiCadVersion"])
+            and isinstance(e.get("kiCadPositionsSha256"), str)
+            and re.fullmatch(r"[a-f0-9]{64}", e["kiCadPositionsSha256"])
+            and "manifestSha256" not in e)
+    for key, name in (("designSha256", "design.json"), ("boardSha256", "reference.kicad_pcb"),
+                      ("partsSha256", "REFERENCE_ONLY-parts.csv"), ("placementSha256", "REFERENCE_ONLY-placement.csv")):
+        require(e.get(key) == m["files"][name]["sha256"])
+    positions = e.get("positions")
+    require(isinstance(positions, list) and len(positions) == len(components))
+    def near(a, b):
+        return type(a) in (int, float) and type(b) in (int, float) and abs(a-b) <= 0.000002
+    seen = set()
+    for c, p in zip(components, positions):
+        ref, pcb = c["ref"], c["pcb"]
+        require(isinstance(p, dict) and ref not in seen and p.get("ref") == ref and p.get("side") == "Top"
+                and near(p.get("modelXmm"), pcb["x"]) and near(p.get("modelYmm"), pcb["y"])
+                and near(p.get("modelRotationDeg"), pcb["rotation"])
+                and near(p.get("kiCadXmm"), 100+pcb["x"]) and near(p.get("kiCadYmm"), pcb["y"]-100))
+        angle = p.get("kiCadRotationDeg")
+        require(type(angle) in (int, float) and abs(angle) <= 10100
+                and min((angle-pcb["rotation"]) % 360, (pcb["rotation"]-angle) % 360) <= 0.000002)
+        seen.add(ref)
+
+
 def package_shaped_review(directory, document, limit, *, assembly_reference=False, filled_zone=False):
     """Bind exact file inventory, design and audit records before ZIP delivery.
 
@@ -130,9 +167,10 @@ def package_shaped_review(directory, document, limit, *, assembly_reference=Fals
                 and summary["serializedAnchorParity"] is True
                 and all(summary[k] is False for k in ("orderReady", "supplierAuthenticated",
                     "centroidVerified", "rotationQualified")))
+        validate_independent_anchor_evidence(m, document["components"])
         fixed |= assembly_names
     else:
-        require("assemblyReference" not in m)
+        require("assemblyReference" not in m and "independentAnchorEvidence" not in m)
     require(set(records) == fixed | {"plots/" + n for n in names}
             and {p.name for p in directory.iterdir()} == fixed | {"plots", "review-manifest.json", "DO_NOT_ORDER.txt"})
     plots = directory / "plots"

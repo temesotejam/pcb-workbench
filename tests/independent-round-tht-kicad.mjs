@@ -334,6 +334,9 @@ finally:
     assert.equal(independentAnchor.orderReady,false);
     assert.equal(independentAnchor.centroidVerified,false);
     assert.equal(independentAnchor.positions.find(p=>p.ref==="R1").kiCadYmm,-97);
+    const {manifestSha256,...positionEvidence}=independentAnchor;
+    assert.deepEqual(assembly.independentAnchorEvidence,positionEvidence);
+    assert.equal(Object.hasOwn(manifest,"independentAnchorEvidence"),false);
     assert.throws(()=>execFileSync("node",["scripts/shaped-assembly-anchor-audit.mjs",output],
       {cwd:new URL("../",import.meta.url),stdio:"pipe",timeout:120000}));
     assert.ok(partsCsv.includes('"THT"')&&partsCsv.includes('"SMD"'));
@@ -380,6 +383,12 @@ try:
     for flag in ("orderReady","supplierAuthenticated","centroidVerified","rotationQualified"):
         m=json.loads(manifest); m["assemblyReference"][flag]=True
         mp.write_text(json.dumps(m)); reject(package)
+    for change in (lambda e: e.pop("kiCadPositionsSha256"), lambda e: e.update(boardSha256="0"*64),
+                   lambda e: e["positions"][0].update(kiCadXmm=999), lambda e: e.update(orderReady=True)):
+        m=json.loads(manifest); change(m["independentAnchorEvidence"])
+        mp.write_text(json.dumps(m)); reject(package)
+    m=json.loads(manifest); m.pop("independentAnchorEvidence")
+    mp.write_text(json.dumps(m)); reject(package)
 finally:
     p.write_bytes(original); mp.write_bytes(manifest)
 assert package()
@@ -408,6 +417,13 @@ assert package()
     }
     for(const flag of ["orderReady","supplierAuthenticated","centroidVerified","rotationQualified"]){
       const changed=structuredClone(assembly);changed.assemblyReference[flag]=true;
+      await assert.rejects(()=>hostedShapedPlatedReviewSummary(zipSync({...asmMembers,"review-manifest.json":strToU8(JSON.stringify(changed))}),source,opt));
+    }
+    for(const change of [m=>delete m.independentAnchorEvidence,
+      m=>m.independentAnchorEvidence.boardSha256="0".repeat(64),
+      m=>m.independentAnchorEvidence.positions[0].kiCadYmm+=1,
+      m=>m.independentAnchorEvidence.assemblyVerified=true]){
+      const changed=structuredClone(assembly);change(changed);
       await assert.rejects(()=>hostedShapedPlatedReviewSummary(zipSync({...asmMembers,"review-manifest.json":strToU8(JSON.stringify(changed))}),source,opt));
     }
     assert.throws(()=>shapedAssemblyReference(doc,boardText.replace('(at 114 97)','(at 114.1 97)'),rev),/anchor mismatch/);

@@ -1393,7 +1393,8 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
   if(assemblyReference){
     partsCount=validateShapedAssemblyReference(req,m,dec.decode(files["REFERENCE_ONLY-parts.csv"]),
       dec.decode(files["REFERENCE_ONLY-placement.csv"]),reject);
-  }else if(Object.hasOwn(m,"assemblyReference"))reject();
+    validateShapedIndependentAnchor(req.components,m,reject);
+  }else if(Object.hasOwn(m,"assemblyReference")||Object.hasOwn(m,"independentAnchorEvidence"))reject();
   // The detached shaped envelope stores zones beside the design, not inside it.
   // Reuse the bounded parser only after exact request, archive digests and DRC pass.
   const filledZones=withGeometry?filledZoneGeometry(dec.decode(files["reference.kicad_pcb"]),{zones:envelope.zones},m.zoneParity):null;
@@ -1422,6 +1423,33 @@ function validateShapedFilledZoneEvidence(envelope,m,layers,reject){
     seen.add(z.id);totals.set(z.layer,totals.get(z.layer)+z.filledPolygons);
   }
   for(const [layer,total] of totals)if(e.gerber.layers[layer].regions!==total)reject();
+}
+
+// Bind independent KiCad POS evidence to the same validated design and CSV bytes.
+function validateShapedIndependentAnchor(components,m,reject){
+  const e=m.independentAnchorEvidence;
+  if(!Array.isArray(components)||!components.length||components.length>64||
+     e?.format!=="pcbwb-shaped-independent-anchor-audit"||e.version!==1||
+     e.components!==components.length||!Array.isArray(e.positions)||e.positions.length!==components.length||
+     e.anchorParity!==true||e.modelAngleParity!==true||
+     ["supplierAuthenticated","centroidVerified","rotationQualified","assemblyVerified","orderReady"].some(k=>e[k]!==false)||
+     typeof e.kiCadVersion!=="string"||!/^10\./.test(e.kiCadVersion)||
+     typeof e.kiCadPositionsSha256!=="string"||!/^[a-f0-9]{64}$/.test(e.kiCadPositionsSha256)||
+     Object.hasOwn(e,"manifestSha256"))reject();
+  for(const [key,name] of [["designSha256","design.json"],["boardSha256","reference.kicad_pcb"],
+      ["partsSha256","REFERENCE_ONLY-parts.csv"],["placementSha256","REFERENCE_ONLY-placement.csv"]])
+    if(e[key]!==m.files[name].sha256)reject();
+  const near=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=.000002;
+  const seen=new Set();
+  for(let i=0;i<components.length;i++){
+    const {ref,pcb}=components[i],p=e.positions[i],angle=p?.kiCadRotationDeg;
+    if(!p||seen.has(ref)||p.ref!==ref||p.side!=="Top"||
+       !near(p.modelXmm,pcb.x)||!near(p.modelYmm,pcb.y)||!near(p.modelRotationDeg,pcb.rotation)||
+       !near(p.kiCadXmm,100+pcb.x)||!near(p.kiCadYmm,pcb.y-100)||
+       !Number.isFinite(angle)||Math.abs(angle)>10100||
+       Math.min(((angle-pcb.rotation)%360+360)%360,((pcb.rotation-angle)%360+360)%360)>.000002)reject();
+    seen.add(ref);
+  }
 }
 
 // Internal CSV scope and source parity, not physical centroid or supplier qualification.
