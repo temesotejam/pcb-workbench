@@ -1934,6 +1934,7 @@ for(const four of [false,true])for(const mixed of [false,true]){
 import {upgradeLocalThtFourLayerDraft} from "../site/round-tht-migration.js";
 
 
+import {prepareLocalShapedPlatedReview} from "../site/round-tht-migration.js";
 test("local shaped plated preview preserves identity, routing and export denial",()=>{
   const base={version:1,parts:[]};
   const reference={...clone(tht),format:"pcbwb-shaped-tht-reference",pads:[
@@ -1961,6 +1962,12 @@ test("local shaped plated preview preserves identity, routing and export denial"
     assert.equal(state.report.board,null);
     assert.equal(state.report.orderReady,false);
     const before=JSON.stringify(state.document);
+    const detached=prepareLocalShapedPlatedReview(base,state.document);
+    assert.equal(detached.format,"pcbwb-detached-round-tht-board");
+    assert.equal(detached.version,four?2:1);
+    assert.deepEqual(detached.routes,state.document.project.routes);
+    assert.deepEqual(buildRoundThtReviewBoard(detached,{editingOnly:true,allowShapedPlated:true,allowVias:true,allowFourLayer:true,includePreview:true}).preview,state.report.preview);
+    assert.equal(JSON.stringify(state.document),before);
     assert.deepEqual(openLocalThtCommonReviewDocument(base,JSON.parse(before)).report,state.report);
     assert.throws(()=>(four?prepareLocalThtFourLayerFabricationReview:prepareLocalThtFabricationReview)(base,state.document));
     const bad=JSON.parse(before);bad.localParts[0].reference.pads[0].width=.2;
@@ -1968,6 +1975,7 @@ test("local shaped plated preview preserves identity, routing and export denial"
     assert.equal(JSON.stringify(state.document),before);
     assert.ok(exportLocalThtAssemblyReview(base,state.document).partsCsv.includes('"THT"'));
     edit({type:"remove-route",id:"T1"});
+    assert.throws(()=>prepareLocalShapedPlatedReview(base,state.document));
     edit({type:"disconnect-schematic-pin",ref:"J1",pin:"1"});
     edit({type:"remove-component",ref:"J1"});
     assert.equal(state.report.expectedDrills.length,3);

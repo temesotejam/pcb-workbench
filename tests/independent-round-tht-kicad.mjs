@@ -283,6 +283,24 @@ finally:
     mp.write_bytes(original_manifest)
 `;
     execFileSync("python3",["-c",delivery,output,input],{cwd:new URL("../",import.meta.url)});
+    const archive=new Uint8Array(execFileSync("python3",["-c",
+      "from pathlib import Path; import json,sys; from scripts.hosted_shaped_review import package_shaped_review; sys.stdout.buffer.write(package_shaped_review(Path(sys.argv[1]),json.loads(Path(sys.argv[2]).read_bytes()),32*1024*1024))",
+      output,input],{cwd:new URL("../",import.meta.url),maxBuffer:32*1024*1024}));
+    const {hostedShapedPlatedReviewSummary}=await import("../library/browser-independent-review-project.js");
+    const {unzipSync,zipSync,strToU8}=await import("fflate");
+    const source=strToU8(snapshot);
+    const summary=await hostedShapedPlatedReviewSummary(archive,source);
+    assert.deepEqual(summary,{findings:manifest.drc.findings,componentHoles:6,viaHoles:1,layers:four?4:2,orderReady:false});
+    const alteredSource=structuredClone(doc);alteredSource.board.width+=1;
+    await assert.rejects(()=>hostedShapedPlatedReviewSummary(archive,strToU8(JSON.stringify(alteredSource))));
+    const members=unzipSync(archive);
+    for(const name of ["design.json","drc.json","plots/"+manifest.audit.drills.file]){
+      const changed={...members,[name]:strToU8("tampered")};
+      await assert.rejects(()=>hostedShapedPlatedReviewSummary(zipSync(changed),source));
+    }
+    const alteredManifest=structuredClone(manifest);alteredManifest.orderReady=true;
+    await assert.rejects(()=>hostedShapedPlatedReviewSummary(zipSync({...members,"review-manifest.json":strToU8(JSON.stringify(alteredManifest))}),source));
+    await assert.rejects(()=>hostedShapedPlatedReviewSummary(zipSync({...members,"unexpected.txt":strToU8("extra")}),source));
     const records=Object.fromEntries(Object.entries(manifest.files).filter(([n])=>n.startsWith("plots/")).map(([n,r])=>[n.slice(6),r]));
     assert.equal(shapedPlotNames(manifest.audit,records,four).length,four?9:7);
     assert.throws(()=>shapedPlotNames(manifest.audit,{...records,"unexpected.gbr":{bytes:1,sha256:"0"}},four));
