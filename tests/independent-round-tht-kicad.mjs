@@ -371,6 +371,31 @@ finally:
 assert package()
 `;
     execFileSync("python3",["-c",assemblyDelivery,assemblyDir,output,input],{cwd:new URL("../",import.meta.url)});
+    const assemblyArchive=new Uint8Array(execFileSync("python3",["-c",
+      "from pathlib import Path; import json,sys; from scripts.hosted_shaped_review import package_shaped_review; sys.stdout.buffer.write(package_shaped_review(Path(sys.argv[1]),json.loads(Path(sys.argv[2]).read_bytes()),32*1024*1024,assembly_reference=True))",
+      assemblyDir,input],{cwd:new URL("../",import.meta.url),maxBuffer:32*1024*1024}));
+    const opt={assemblyReference:true};
+    assert.deepEqual(await hostedShapedPlatedReviewSummary(assemblyArchive,source,opt),
+      {findings:assembly.drc.findings,componentHoles:6,viaHoles:1,layers:four?4:2,orderReady:false,partsCount:3});
+    await assert.rejects(()=>hostedShapedPlatedReviewSummary(archive,source,opt));
+    await assert.rejects(()=>hostedShapedPlatedReviewSummary(assemblyArchive,source));
+    const asmMembers=unzipSync(assemblyArchive);
+    const rehash=async(name,content)=>{
+      const changed=structuredClone(assembly),bytes=strToU8(content);
+      changed.files[name]={bytes:bytes.length,sha256:createHash("sha256").update(bytes).digest("hex")};
+      return zipSync({...asmMembers,[name]:bytes,"review-manifest.json":strToU8(JSON.stringify(changed))});
+    };
+    for(const [name,content] of [
+      ["REFERENCE_ONLY-parts.csv",partsCsv.replace('"DO_NOT_ORDER_REFERENCE_ONLY"','"ORDER_READY"')],
+      ["REFERENCE_ONLY-parts.csv",partsCsv.replace('"THT"','"SMD"')],
+      ["REFERENCE_ONLY-placement.csv",placementCsv.replace('"114","97"','"115","97"')],
+      ["REFERENCE_ONLY-placement.csv",placementCsv.replace('"Top"','"Bottom"')]]){
+      await assert.rejects(async()=>hostedShapedPlatedReviewSummary(await rehash(name,content),source,opt));
+    }
+    for(const flag of ["orderReady","supplierAuthenticated","centroidVerified","rotationQualified"]){
+      const changed=structuredClone(assembly);changed.assemblyReference[flag]=true;
+      await assert.rejects(()=>hostedShapedPlatedReviewSummary(zipSync({...asmMembers,"review-manifest.json":strToU8(JSON.stringify(changed))}),source,opt));
+    }
     assert.throws(()=>shapedAssemblyReference(doc,boardText.replace('(at 114 97)','(at 114.1 97)'),rev),/anchor mismatch/);
     assert.throws(()=>shapedAssemblyReference(doc,boardText.replace('(attr smd)','(attr through_hole)'),rev),/mount or side mismatch/);
     assert.throws(()=>exportShapedReview(input,assemblyDir,{assemblyReference:true}));

@@ -6934,7 +6934,9 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                 expect(lt("fabrication-parts")).to_be_disabled()
                 expect(lt("fabrication-zone")).to_be_disabled()
                 expect(lt("fabrication-shaped")).to_be_enabled()
+                expect(lt("fabrication-shaped-parts")).to_be_enabled()
                 before_shaped = json.loads(lt("inspect").text_content())
+                assembly_mode = False
                 endpoint = "/api/shaped-plated-review"
                 info = {"service":"pcbwb-shaped-plated-review-v1","orderReady":False,
                         "copperLayers":[2,4],"shapedPlated":True,"assemblyVerified":False}
@@ -6974,9 +6976,31 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                                          "drills":{"file":"reference-PTH.drl","platedComponentHoles":4,"platedViaHoles":0,
                                                    "orderReady":False,"platingQualified":False},"gerber":gerber},
                                 "files":{n:{"bytes":len(b),"sha256":sha(b)} for n,b in members.items()}}
+                    if assembly_mode:
+                        revision = sha(members["design.json"])
+                        parts = [["Scope","Design SHA-256","Designator","Declared LCSC (unverified)","Manufacturer part","Package","Mount","Reference URL","Drawing","Datum","Quantity"]]
+                        placement = [["Scope","Design SHA-256","Designator","Model anchor X (mm)","Model anchor Y (mm)","Model rotation (deg)","KiCad anchor X (mm)","KiCad anchor Y (mm)","KiCad rotation (deg)","Side","Datum"]]
+                        def safe(v):
+                            return "'"+v if isinstance(v,str) and v.lstrip().startswith(("=","+","-","@")) else v
+                        for c in submitted["components"]:
+                            ref, p = c["reference"], c["pcb"]
+                            plated = ref["format"] in ("pcbwb-round-tht-reference","pcbwb-shaped-tht-reference")
+                            scope = ["DO_NOT_ORDER_REFERENCE_ONLY",revision,c["ref"]]
+                            parts.append(scope+["" if plated else ref["lcsc"],ref["manufacturerPart"],ref["package"],"THT" if plated else "SMD",ref["source"],ref["drawing"],ref["datum"],1])
+                            placement.append(scope+[p["x"],p["y"],p["rotation"],100+p["x"],100-p["y"],p["rotation"],"Top",ref["datum"]])
+                        if tampered:
+                            placement[1][6] += 1
+                        for n, rows in (("REFERENCE_ONLY-parts.csv",parts),("REFERENCE_ONLY-placement.csv",placement)):
+                            buf = io.StringIO(newline="")
+                            csv.writer(buf,quoting=csv.QUOTE_ALL).writerows([[safe(v) for v in row] for row in rows])
+                            members[n] = buf.getvalue().encode()
+                            manifest["files"][n] = {"bytes":len(members[n]),"sha256":sha(members[n])}
+                        manifest["assemblyReference"] = {"format":"pcbwb-shaped-assembly-reference","version":1,
+                            "components":len(submitted["components"]),"designSha256":revision,"serializedAnchorParity":True,
+                            "orderReady":False,"supplierAuthenticated":False,"centroidVerified":False,"rotationQualified":False}
                     members["review-manifest.json"] = js(manifest)
                     members["DO_NOT_ORDER.txt"] = b"REVIEW ONLY"
-                    if tampered:
+                    if tampered and not assembly_mode:
                         members["plots/reference-PTH.drl"] += b"tampered"
                     out = io.BytesIO()
                     with zipfile.ZipFile(out,"w",compression=zipfile.ZIP_DEFLATED) as z:
@@ -7002,9 +7026,30 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     lt("fabrication-shaped").click()
                     expect(lt("fabrication-status")).to_contain_text("内部照合に失敗")
                     assert len(calls) == 2
+                    local_page.unroute("**"+endpoint)
+                    assembly_mode = True
+                    endpoint = "/api/shaped-plated-assembly-reference"
+                    info.update(service="pcbwb-shaped-plated-assembly-reference-v1",assemblyReference=False)
+                    local_page.route("**"+endpoint, shaped_fabrication)
+                    tampered = False
+                    lt("fabrication-shaped-parts").click()
+                    expect(lt("fabrication-status")).to_contain_text("取得不可")
+                    assert len(calls) == 2
+                    info["assemblyReference"] = True
+                    with local_page.expect_download() as output:
+                        lt("fabrication-shaped-parts").click()
+                    assert output.value.suggested_filename == "PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip"
+                    expect(lt("fabrication-status")).to_contain_text("参考部品・配置 2 件")
+                    assert len(calls) == 3
+                    tampered = True
+                    lt("fabrication-shaped-parts").click()
+                    expect(lt("fabrication-status")).to_contain_text("内部照合に失敗")
+                    assert len(calls) == 4
+                    assert json.loads(lt("inspect").text_content()) == before_shaped
                     lt("route-select").select_option("T1")
                     lt("remove-route").click()
                     expect(lt("fabrication-shaped")).to_be_disabled()
+                    expect(lt("fabrication-shaped-parts")).to_be_disabled()
                 finally:
                     local_page.unroute("**/api/manufacturing-capabilities")
                     local_page.unroute("**"+endpoint)
