@@ -27,8 +27,12 @@ if not __package__:
     sys.path.insert(0, str(ROOT))
     __package__ = "scripts"
 from .hosted_common_correction import CorrectionSession
+from .hosted_shaped_review import package_shaped_review
 API = "/api/manufacture"
 CAPABILITIES_API = "/api/manufacturing-capabilities"
+SHAPED_REVIEW_API = "/api/shaped-plated-review"
+SHAPED_REVIEW_INFO = b'{"service":"pcbwb-shaped-plated-review-v1","orderReady":false,"copperLayers":[2,4],"shapedPlated":true,"assemblyVerified":false}'
+SHAPED_REVIEW_FILENAME = "PCBWB-SHAPED-PLATED-DO-NOT-ORDER.zip"
 MIXED_API = "/api/mixed-review-fabrication"
 COMMON_API = "/api/common-review-fabrication"
 COMMON_SINGLE_FOUR_API = "/api/common-single-mount-four-layer-plots"
@@ -3163,6 +3167,30 @@ def common_zone_plots(source, *, four_layer=False, include_silk=False, include_p
         return common_zone_plot_delivery(archive, document, request["localEvidence"], four_layer=four_layer, include_silk=include_silk, include_parts=include_parts, mixed_sides=mixed_sides, single_mount=single_mount)
 
 
+def shaped_plated_review(source):
+    """Fresh explicit detached shaped review, not ordinary manufacturing."""
+    try:
+        document = json.loads(source)
+        if (not isinstance(document, dict)
+                or document.get("format") != "pcbwb-detached-round-tht-board"
+                or type(document.get("version")) is not int
+                or document["version"] not in (1, 2)):
+            raise ValueError()
+        with tempfile.TemporaryDirectory(prefix="pcbwb-hosted-shaped-review-") as directory:
+            work = Path(directory)
+            snapshot, output = work / "input.json", work / "review"
+            snapshot.write_bytes(source)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+            env["QT_QPA_PLATFORM"] = "offscreen"
+            if run_stage(["node", str(ROOT / "scripts/shaped-plated-review-export.mjs"),
+                          str(snapshot), str(output)], work, env):
+                raise Rejected("Shaped plated geometry, DRC or plot audit rejected")
+            return package_shaped_review(output, document, MAX_RESULT)
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError,
+            ArithmeticError, IndexError, zipfile.BadZipFile) as exc:
+        raise Rejected("Shaped plated review input or delivery rejected") from exc
+
+
 def local_tht_zone_plots(source, *, four_layer=False):
     """Explicit local-identity zoned input; no supplier or assembly approval."""
     document = local_tht_review_input(source, four_layer=four_layer, zoned=True)
@@ -3455,7 +3483,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  local_tht_four_runner=lambda source: local_tht_review_fabrication(source, four_layer=True),
                  local_tht_four_parts_runner=lambda source: local_tht_review_fabrication(source, four_layer=True, parts_review=True),
                   local_tht_zone_runner=local_tht_zone_plots,
-                  local_tht_four_zone_runner=lambda source: local_tht_zone_plots(source, four_layer=True)):
+                  local_tht_four_zone_runner=lambda source: local_tht_zone_plots(source, four_layer=True),
+                   shaped_review_runner=shaped_plated_review):
     authority = urlsplit(origin).netloc
     manufacturing_slot = threading.BoundedSemaphore(1)
     correction_session = CorrectionSession()
@@ -3480,6 +3509,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
     # One allowlist for capability discovery, execution and attachment names.
     # A None filename means JSON; each runner still owns its admission/audit.
     endpoints = {
+        SHAPED_REVIEW_API: (SHAPED_REVIEW_INFO, shaped_review_runner, SHAPED_REVIEW_FILENAME),
         API: (b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}', runner, "PCBWB-DRAFT-DO-NOT-ORDER.zip"),
         COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API: (COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_INFO, common_mixed_four_zoned_silk_preview_runner, None),
         COMMON_MIXED_FOUR_ZONE_API: (COMMON_MIXED_FOUR_ZONE_INFO, common_mixed_four_zone_runner, None),

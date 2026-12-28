@@ -234,6 +234,55 @@ for(const {doc:original} of shapedBoardCases(assert,buildRoundThtReviewBoard,par
       assert.equal(b.length,r.bytes);
       assert.equal(createHash("sha256").update(b).digest("hex"),r.sha256);
     }
+    // Real KiCad output must also pass the hosted delivery boundary.
+    const delivery = `import io,json,sys,zipfile
+from pathlib import Path
+from scripts.hosted_shaped_review import package_shaped_review
+d=Path(sys.argv[1]); doc=json.loads(Path(sys.argv[2]).read_bytes())
+body=package_shaped_review(d,doc,32*1024*1024)
+with zipfile.ZipFile(io.BytesIO(body)) as z:
+    assert z.testzip() is None
+    assert json.loads(z.read("design.json")) == doc
+    assert json.loads(z.read("review-manifest.json"))["orderReady"] is False
+    assert len(z.namelist()) == (15 if doc["version"]==2 else 13)
+p=d/"plots"/json.loads((d/"review-manifest.json").read_bytes())["audit"]["drills"]["file"]
+original=p.read_bytes()
+try:
+    p.write_bytes(original+b"tampered")
+    try:
+        package_shaped_review(d,doc,32*1024*1024)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("tampered drill accepted")
+finally:
+    p.write_bytes(original)
+# Rename a verified copper plot to an incorrect Protel layer extension and
+# consistently update the manifest (bytes/hashes remain valid). Delivery
+# must reject the mismatched layer, not merely the changed inventory.
+mp=d/"review-manifest.json"
+original_manifest=mp.read_bytes()
+m=json.loads(original_manifest)
+item=m["audit"]["gerber"]["layers"]["F.Cu"]
+old_name=item["file"]
+bad_name="reference-wrong-front.gbl"
+old_path,new_path=d/"plots"/old_name,d/"plots"/bad_name
+old_path.rename(new_path)
+try:
+    item["file"]=bad_name
+    m["files"]["plots/"+bad_name]=m["files"].pop("plots/"+old_name)
+    mp.write_text(json.dumps(m))
+    try:
+        package_shaped_review(d,doc,32*1024*1024)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("mismatched Protel layer accepted")
+finally:
+    new_path.rename(old_path)
+    mp.write_bytes(original_manifest)
+`;
+    execFileSync("python3",["-c",delivery,output,input],{cwd:new URL("../",import.meta.url)});
     const records=Object.fromEntries(Object.entries(manifest.files).filter(([n])=>n.startsWith("plots/")).map(([n,r])=>[n.slice(6),r]));
     assert.equal(shapedPlotNames(manifest.audit,records,four).length,four?9:7);
     assert.throws(()=>shapedPlotNames(manifest.audit,{...records,"unexpected.gbr":{bytes:1,sha256:"0"}},four));
