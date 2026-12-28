@@ -9,6 +9,7 @@ import {readJson} from "./workspace-json.mjs";
 import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
+import {shapedAssemblyReference} from "./shaped-assembly-reference.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const sha=bytes=>createHash("sha256").update(bytes).digest("hex");
@@ -38,7 +39,7 @@ export function shapedPlotNames(audit,records,four){
     throw Error("Unexpected or changed shaped plot inventory");
   return names;
 }
-export function exportShapedReview(inputPath,outputPath){
+export function exportShapedReview(inputPath,outputPath,{assemblyReference=false}={}){
   const model=readJson(inputPath);
   const report=buildRoundThtReviewBoard(model,{allowFourLayer:true,allowVias:true,editingOnly:true,
     allowShapedPlated:true,includeShapedReviewBoard:true,includePreview:true,includeRouteIdentity:true});
@@ -72,12 +73,21 @@ export function exportShapedReview(inputPath,outputPath){
        audit.nets.pads!==report.preview.pads.length||audit.nets.tracks!==report.segments||
        audit.nets.vias!==(report.expectedVias?.length??0))
       throw Error("Shaped review parity or file identity mismatch");
-    const paths=[...Object.keys(sources),"drc.json",...names.map(n=>"plots/"+n)];
+    let assembly;
+    const assemblyPaths=[];
+    if(assemblyReference===true){
+      const {partsCsv,placementCsv,...summary}=shapedAssemblyReference(model,sources["reference.kicad_pcb"],sha(sources["design.json"]));
+      assembly=summary;
+      for(const [name,content] of Object.entries({"REFERENCE_ONLY-parts.csv":partsCsv,"REFERENCE_ONLY-placement.csv":placementCsv})){
+        writeFileSync(join(dir,name),content);assemblyPaths.push(name);
+      }
+    }
+    const paths=[...Object.keys(sources),"drc.json",...names.map(n=>"plots/"+n),...assemblyPaths];
     const files=Object.fromEntries(paths.sort().map(n=>[n,fileRecord(join(dir,n))]));
     const manifest={format:"pcbwb-shaped-plated-fabrication-review",version:1,status:"review-only",
       orderReady:false,manufacturingQualified:false,independentDrcExecuted:true,copperLayers:four?4:2,
-      drc,audit,files,limitations:["No Gerber X2 net attribute verification","No filled zones, bottom SMD or silkscreen export",
-        "No BOM/CPL or supplier, plating, stackup, assembly or order qualification","Unaudited Gerber job metadata omitted"]};
+      drc,audit,files,...(assembly?{assemblyReference:assembly}:{}),limitations:["No Gerber X2 net attribute verification","No filled zones, bottom SMD or silkscreen export",
+        "No JLCPCB upload BOM/CPL or supplier, plating, stackup, assembly or order qualification","Unaudited Gerber job metadata omitted"]};
     writeFileSync(join(dir,"review-manifest.json"),json(manifest));
     writeFileSync(join(dir,"DO_NOT_ORDER.txt"),"REVIEW ONLY — no manufacturing or order approval.\n");
     mkdirSync(output);created=true;mkdirSync(join(output,"plots"));
@@ -91,6 +101,7 @@ export function exportShapedReview(inputPath,outputPath){
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
-  if(process.argv.length!==4)throw Error("Usage: node scripts/shaped-plated-review-export.mjs DESIGN.json NEW_DIRECTORY");
-  console.log(json(exportShapedReview(process.argv[2],process.argv[3])));
+  if(process.argv.length!==4&&!(process.argv.length===5&&process.argv[4]==="--assembly-reference"))
+    throw Error("Usage: node scripts/shaped-plated-review-export.mjs DESIGN.json NEW_DIRECTORY [--assembly-reference]");
+  console.log(json(exportShapedReview(process.argv[2],process.argv[3],{assemblyReference:process.argv[4]==="--assembly-reference"})));
 }catch(e){console.error(e.message);process.exitCode=1;}

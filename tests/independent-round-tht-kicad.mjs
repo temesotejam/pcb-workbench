@@ -200,6 +200,7 @@ for(const {result,doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parse
 console.log("Eight shaped plated board reference geometry, KiCad DRC, Gerber, serialized net and Excellon parity cases passed");
 
 import {exportShapedReview,shapedPlotNames} from "../scripts/shaped-plated-review-export.mjs";
+import {shapedAssemblyReference} from "../scripts/shaped-assembly-reference.mjs";
 import {existsSync,readdirSync} from "node:fs";
 import {createHash} from "node:crypto";
 for(const {doc:original} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBoard).filter(c=>c.doc.components[0].pcb.rotation===0)){
@@ -308,6 +309,31 @@ finally:
     bad[manifest.audit.gerber.outlineIdentity.file].sha256="bad";
     assert.throws(()=>shapedPlotNames(manifest.audit,bad,four));
     assert.throws(()=>exportShapedReview(input,output));
+    const assemblyDir=join(dir,"assembly-review");
+    const assembly=exportShapedReview(input,assemblyDir,{assemblyReference:true});
+    const designBytes=readFileSync(join(assemblyDir,"design.json"));
+    const boardText=readFileSync(join(assemblyDir,"reference.kicad_pcb"),"utf8");
+    const rev=createHash("sha256").update(designBytes).digest("hex");
+    const {partsCsv,placementCsv,...assemblySummary}=shapedAssemblyReference(doc,boardText,rev);
+    assert.deepEqual(assembly.assemblyReference,assemblySummary);
+    assert.equal(assemblySummary.components,3);
+    assert.equal(assemblySummary.serializedAnchorParity,true);
+    assert.equal(assemblySummary.centroidVerified,false);
+    assert.equal(assemblySummary.rotationQualified,false);
+    assert.equal(assemblySummary.orderReady,false);
+    assert.equal(assemblySummary.designSha256,assembly.files["design.json"].sha256);
+    assert.ok(partsCsv.includes('"THT"')&&partsCsv.includes('"SMD"'));
+    assert.ok(placementCsv.includes('"14","3","0","114","97","0","Top"'));
+    for(const [name,expected] of [["REFERENCE_ONLY-parts.csv",partsCsv],["REFERENCE_ONLY-placement.csv",placementCsv]]){
+      const bytes=readFileSync(join(assemblyDir,name));
+      assert.equal(bytes.toString("utf8"),expected);
+      assert.equal(assembly.files[name].sha256,createHash("sha256").update(bytes).digest("hex"));
+      assert.equal(assembly.files[name].bytes,bytes.length);
+      assert.equal(existsSync(join(output,name)),false);
+    }
+    assert.throws(()=>shapedAssemblyReference(doc,boardText.replace('(at 114 97)','(at 114.1 97)'),rev),/anchor mismatch/);
+    assert.throws(()=>shapedAssemblyReference(doc,boardText.replace('(attr smd)','(attr through_hole)'),rev),/mount or side mismatch/);
+    assert.throws(()=>exportShapedReview(input,assemblyDir,{assemblyReference:true}));
     assert.equal(readFileSync(input,"utf8"),snapshot);
     const unrouted=structuredClone(doc);unrouted.routes.pop();
     writeFileSync(input,JSON.stringify(unrouted));

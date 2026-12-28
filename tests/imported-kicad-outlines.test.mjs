@@ -166,3 +166,46 @@ test("nominal rectangular paste coverage is per pin and orientation aware, not a
     assert.equal(rectangularPasteCoverage(placement,rects.map(q=>({...q,shape:"pill"})),apertures).complete,false);
   }
 });
+
+import {shapedAssemblyReference} from "../scripts/shaped-assembly-reference.mjs";
+
+test("shaped assembly reference preserves signed anchors, rotation and scope; rejects altered instances",()=>{
+  const revision="ab".repeat(32);
+  const model={components:[
+    {ref:"J1",reference:{format:"pcbwb-shaped-tht-reference",manufacturerPart:"=2+2",package:'2"pin',
+      source:"https://example.invalid/tht",drawing:" @SUM(1)",datum:"Top view"},pcb:{x:-3,y:4,rotation:90}},
+    {ref:"R1",reference:{format:"pcbwb-exact-footprint-reference",lcsc:"C123",manufacturerPart:"SYNTHETIC",
+      package:"0603",source:"https://example.invalid/smd",drawing:"Synthetic",datum:"Top view"},pcb:{x:5,y:-2,rotation:270}}
+  ]};
+  const j='(footprint "J" (layer "F.Cu") (at 97 96 90) (attr through_hole) (fp_text reference "J1"))';
+  const r='(footprint "R" (layer "F.Cu") (at 105 102 270) (attr smd) (fp_text reference "R1"))';
+  const board='(kicad_pcb '+j+' '+r+')';
+  const before=JSON.stringify(model),result=shapedAssemblyReference(model,board,revision);
+  assert.equal(result.components,2);
+  assert.equal(result.designSha256,revision);
+  assert.equal(result.serializedAnchorParity,true);
+  for(const flag of ["orderReady","supplierAuthenticated","centroidVerified","rotationQualified"])assert.equal(result[flag],false);
+  assert.ok(result.partsCsv.includes('"J1","","\'=2+2","2""pin","THT"'));
+  assert.ok(result.partsCsv.includes('"\' @SUM(1)"'));
+  assert.ok(result.partsCsv.includes('"R1","C123","SYNTHETIC","0603","SMD"'));
+  assert.ok(result.placementCsv.includes('"J1","-3","4","90","97","96","90","Top"'));
+  assert.ok(result.placementCsv.includes('"R1","5","-2","270","105","102","270","Top"'));
+  for(const table of [result.partsCsv,result.placementCsv]){
+    assert.equal(table.split("\r\n").length,4);
+    assert.equal(table.split("DO_NOT_ORDER_REFERENCE_ONLY").length,3);
+  }
+  assert.deepEqual(shapedAssemblyReference(model,'(kicad_pcb '+r+' '+j+')',revision),result);
+  for(const bad of [
+    board.replace("(at 97 96 90)","(at 97.01 96 90)"),
+    board.replace("(at 97 96 90)","(at 97 96 0)"),
+    board.replace('(layer "F.Cu")','(layer "B.Cu")'),
+    board.replace("(attr through_hole)","(attr smd)"),
+    board.replace('reference "J1"','reference "R1"'),
+    board.replace('reference "J1"','reference "X1"'),
+    board.replace(j,""), board.replace(j,j+" "+j),
+    board.replace("(at 97 96 90)","(at NaN 96 90)"),
+    board.replace("(at 97 96 90)","(at 97 96 90) (at 97 96 90)")
+  ])assert.throws(()=>shapedAssemblyReference(model,bad,revision));
+  assert.throws(()=>shapedAssemblyReference(model,board,"not-a-digest"));
+  assert.equal(JSON.stringify(model),before);
+});
