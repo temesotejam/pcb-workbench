@@ -50,6 +50,17 @@ export {validateTemplate,editTemplate,prefillTemplate};
 
 /** Validate a fresh hosted calculation against the exact submitted evidence and
  * the previously checked ZIP anchor. This is review only, not factory approval. */
+// Top-side local X right, Y up; CCW. No factory qualification.
+export function topPlacementCorrection(a,e){
+ if(![0,90,180,270].includes(a?.modelRotationDeg)||
+    ![a.kiCadXmm,a.kiCadYmm,e?.offsetXmm,e?.offsetYmm,e?.angleOffsetDeg].every(Number.isFinite))
+   throw Error("Invalid top-side placement correction");
+ const x=e.offsetXmm,y=e.offsetYmm;
+ const [dx,dy]=[[x,y],[-y,x],[-x,-y],[y,-x]][a.modelRotationDeg/90];
+ return {candidateXmm:a.kiCadXmm+dx,candidateYmm:a.kiCadYmm+dy,
+   candidateRotationDeg:((a.modelRotationDeg+e.angleOffsetDeg)%360+360)%360};
+}
+
 function validateHostedCorrection(report,doc,anchor,requestSha){
  const input=validateTemplate(doc,true), invalid=()=>{throw Error("実装補正の再検証結果が一致しません")};
  const falseFlags=["orderReady","sourceAuthenticated","centroidVerified","rotationVerified","assemblyVerified"];
@@ -86,12 +97,10 @@ function validateHostedCorrection(report,doc,anchor,requestSha){
     ![0,90,180,270].includes(a.modelRotationDeg)||
     !exact(p.correction,Object.keys(e))||Object.keys(e).some(k=>p.correction[k]!==e[k])||
     ![p.candidateXmm,p.candidateYmm,p.candidateRotationDeg].every(Number.isFinite))invalid();
-  const x=e.offsetXmm,y=e.offsetYmm;
-  const [dx,dy]=[[x,y],[-y,x],[-x,-y],[y,-x]][a.modelRotationDeg/90];
-  const angle=((a.modelRotationDeg+e.angleOffsetDeg)%360+360)%360;
-  if(Math.abs(p.candidateXmm-(a.kiCadXmm+dx))>0.000001||
-     Math.abs(p.candidateYmm-(a.kiCadYmm+dy))>0.000001||
-     Math.abs(p.candidateRotationDeg-angle)>0.000001)invalid();
+  const expected=topPlacementCorrection(a,e);
+  if(Math.abs(p.candidateXmm-expected.candidateXmm)>0.000001||
+     Math.abs(p.candidateYmm-expected.candidateYmm)>0.000001||
+     Math.abs(p.candidateRotationDeg-expected.candidateRotationDeg)>0.000001)invalid();
   seen.add(p.ref);
  }
  return report;
