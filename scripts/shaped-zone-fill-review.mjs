@@ -10,6 +10,8 @@ import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
 import {shapedPlotNames} from "./shaped-plated-review-export.mjs";
+import {shapedAssemblyReference} from "./shaped-assembly-reference.mjs";
+import {auditShapedPositionBoard} from "./shaped-assembly-anchor-audit.mjs";
 import {checkCommonZoneConnectivityCandidate} from "../site/round-tht-migration.js";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
@@ -75,8 +77,9 @@ function bounded(path){
   if(b.length!==s.size)throw Error("Shaped zone review file changed");
   return b;
 }
-export function exportShapedZoneReview(inputPath,outputPath,{includeGerbers=false}={}){
-  if(typeof includeGerbers!=="boolean")throw Error("Explicit shaped zone plot option required");
+export function exportShapedZoneReview(inputPath,outputPath,{includeGerbers=false,assemblyReference=false}={}){
+  if(typeof includeGerbers!=="boolean"||typeof assemblyReference!=="boolean"||(assemblyReference&&!includeGerbers))
+    throw Error("Explicit shaped zone plot and assembly options required");
   const input=readJson(inputPath),{design,zones,report}=prepareShapedZoneReview(input);
   const output=resolve(outputPath),dir=mkdtempSync(join(tmpdir(),"pcbwb-shaped-zone-"));
   let created=false;
@@ -160,10 +163,35 @@ print(json.dumps({"format":"pcbwb-shaped-plated-parity","version":1,"nets":r["ne
       paths.push(...names.map(n=>"plots/"+n));
       plotEvidence={drill:{...audit.drills,sha256:plots[audit.drills.file].sha256},gerber:audit.gerber,filledBoardSha256:filledHash};
     }
+    // Use the already verified bare footprint datum for the reference CSVs.
+    // The saved filled board has passed pad/route parity and its actual KiCad
+    // positions must independently agree with the design, not the bare parser.
+    let assembly,independentAnchorEvidence;
+    if(assemblyReference){
+      const board=bounded(join(dir,"reference.kicad_pcb")),bare=bounded(join(dir,"bare.kicad_pcb"));
+      const revision=sha(sources["design.json"]);
+      if(sha(board)!==filledHash||sha(bare)!==sha(sources["bare.kicad_pcb"]))
+        throw Error("Shaped zone assembly board identity mismatch");
+      const {partsCsv,placementCsv,...summary}=shapedAssemblyReference(design,bare.toString("utf8"),revision);
+      const {positions,kiCadVersion,kiCadPositionsSha256}=auditShapedPositionBoard(design,board);
+      for(const [name,content] of Object.entries({"REFERENCE_ONLY-parts.csv":partsCsv,"REFERENCE_ONLY-placement.csv":placementCsv})){
+        writeFileSync(join(dir,name),content);paths.push(name);
+      }
+      if(sha(bounded(join(dir,"reference.kicad_pcb")))!==filledHash||
+         Object.entries(sources).some(([n,v])=>record(n).sha256!==sha(v)))
+        throw Error("Shaped zone assembly source changed");
+      assembly=summary;
+      independentAnchorEvidence={format:"pcbwb-shaped-filled-independent-anchor-audit",version:1,
+        designSha256:revision,boardSha256:filledHash,bareBoardSha256:sha(bare),
+        partsSha256:record("REFERENCE_ONLY-parts.csv").sha256,placementSha256:record("REFERENCE_ONLY-placement.csv").sha256,
+        kiCadVersion,kiCadPositionsSha256,components:positions.length,positions,
+        anchorParity:true,modelAngleParity:true,supplierAuthenticated:false,centroidVerified:false,
+        rotationQualified:false,assemblyVerified:false,orderReady:false};
+    }
     const files=Object.fromEntries(paths.map(n=>[n,record(n)]));
-    const manifest={format:includeGerbers?"pcbwb-shaped-zone-plot-review":"pcbwb-shaped-zone-fill-review",version:1,status:"review-only",orderReady:false,manufacturingQualified:false,
+    const manifest={format:assemblyReference?"pcbwb-shaped-zone-assembly-review":includeGerbers?"pcbwb-shaped-zone-plot-review":"pcbwb-shaped-zone-fill-review",version:1,status:"review-only",orderReady:false,manufacturingQualified:false,
       copperLayers:design.version===2?4:2,independentDrcExecuted:true,bareNetParity:nets,filledRouteParity:{...filledRouteParity,filledBoardSha256:filledHash},filledPadParity:{...filledPadParity,filledBoardSha256:filledHash},filledOutlineParity:{...filledOutlineParity,filledBoardSha256:filledHash},zoneParity:parity,drc,files,
-      ...(plotEvidence?{plotEvidence}:{}),limitations:[includeGerbers?"Nominal plots, filled contours and saved route/pad/rectangular outline parity; no post-fill full-board geometry/net parity":"No Gerber or drill output; saved route/pad/rectangular outline parity, no post-fill full-board geometry parity","Detached top-side design; matching zone names are admission only, connectivity checked by independent filled-board DRC","No supplier, assembly or order qualification"]};
+      ...(plotEvidence?{plotEvidence}:{}),...(assembly?{assemblyReference:assembly,independentAnchorEvidence}:{}),limitations:[includeGerbers?"Nominal plots, filled contours and saved route/pad/rectangular outline parity; no post-fill full-board geometry/net parity":"No Gerber or drill output; saved route/pad/rectangular outline parity, no post-fill full-board geometry parity","Detached top-side design; matching zone names are admission only, connectivity checked by independent filled-board DRC","No supplier, assembly or order qualification"]};
     writeFileSync(join(dir,"review-manifest.json"),json(manifest));
     writeFileSync(join(dir,"DO_NOT_ORDER.txt"),"REVIEW ONLY — no manufacturing or order approval.\n");
     mkdirSync(output);created=true;if(includeGerbers)mkdirSync(join(output,"plots"));
@@ -174,6 +202,8 @@ print(json.dumps({"format":"pcbwb-shaped-plated-parity","version":1,"nets":r["ne
   finally{rmSync(dir,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
-  if(process.argv.length!==4&&!(process.argv.length===5&&process.argv[4]==="--gerbers"))throw Error("Usage: node scripts/shaped-zone-fill-review.mjs INPUT.json NEW_DIRECTORY [--gerbers]");
-  console.log(json(exportShapedZoneReview(process.argv[2],process.argv[3],{includeGerbers:process.argv[4]==="--gerbers"})));
+  const mode=process.argv[4];
+  if(process.argv.length!==4&&!(process.argv.length===5&&["--gerbers","--assembly-reference"].includes(mode)))
+    throw Error("Usage: node scripts/shaped-zone-fill-review.mjs INPUT.json NEW_DIRECTORY [--gerbers|--assembly-reference]");
+  console.log(json(exportShapedZoneReview(process.argv[2],process.argv[3],{includeGerbers:mode!==undefined,assemblyReference:mode==="--assembly-reference"})));
 }catch(e){console.error(e.message);process.exitCode=1;}
