@@ -7,13 +7,14 @@ import re
 import zipfile
 
 
-def validate_independent_anchor_evidence(m, components):
+def validate_independent_anchor_evidence(m, components, *, filled_zone=False):
     """Check the trusted position exporter evidence against the bound design and files."""
     e = m["independentAnchorEvidence"]
     def require(condition):
         if not condition:
             raise ValueError("Invalid independent shaped anchor evidence")
-    require(isinstance(e, dict) and e.get("format") == "pcbwb-shaped-independent-anchor-audit"
+    require(isinstance(e, dict) and e.get("format") == ("pcbwb-shaped-filled-independent-anchor-audit"
+                                 if filled_zone else "pcbwb-shaped-independent-anchor-audit")
             and type(e.get("version")) is int and e["version"] == 1
             and type(e.get("components")) is int and e["components"] == len(components)
             and 0 < len(components) <= 64
@@ -27,6 +28,10 @@ def validate_independent_anchor_evidence(m, components):
     for key, name in (("designSha256", "design.json"), ("boardSha256", "reference.kicad_pcb"),
                       ("partsSha256", "REFERENCE_ONLY-parts.csv"), ("placementSha256", "REFERENCE_ONLY-placement.csv")):
         require(e.get(key) == m["files"][name]["sha256"])
+    if filled_zone:
+        require(e.get("bareBoardSha256") == m["files"]["bare.kicad_pcb"]["sha256"])
+    else:
+        require("bareBoardSha256" not in e)
     positions = e.get("positions")
     require(isinstance(positions, list) and len(positions) == len(components))
     def near(a, b):
@@ -72,18 +77,19 @@ def package_shaped_review(directory, document, limit, *, assembly_reference=Fals
     require(not directory.is_symlink() and directory.is_dir())
     manifest_bytes = take(directory / "review-manifest.json")
     m = json.loads(manifest_bytes)
-    require(not (assembly_reference and filled_zone))
+    require(type(assembly_reference) is bool and type(filled_zone) is bool)
     if filled_zone:
         require(document["format"] == "pcbwb-shaped-zone-review"
                 and type(document["version"]) is int and document["version"] == 1
-                and "plotEvidence" in m and "assemblyReference" not in m)
+                and "plotEvidence" in m)
     else:
         require("plotEvidence" not in m)
     model = document["design"] if filled_zone else document
     require(model["format"] == "pcbwb-detached-round-tht-board"
             and type(model["version"]) is int and model["version"] in (1, 2))
     four = model["version"] == 2
-    expected_format = "pcbwb-shaped-zone-plot-review" if filled_zone else "pcbwb-shaped-plated-fabrication-review"
+    expected_format = ("pcbwb-shaped-zone-assembly-review" if assembly_reference else
+                       "pcbwb-shaped-zone-plot-review") if filled_zone else "pcbwb-shaped-plated-fabrication-review"
     require(m["format"] == expected_format
             and type(m["version"]) is int and m["version"] == 1
             and m["status"] == "review-only"
@@ -162,12 +168,12 @@ def package_shaped_review(directory, document, limit, *, assembly_reference=Fals
         require(type(summary["version"]) is int and summary["version"] == 1
                 and summary["format"] == "pcbwb-shaped-assembly-reference"
                 and type(summary["components"]) is int
-                and 0 < summary["components"] == len(document["components"]) <= 64
+                and 0 < summary["components"] == len(model["components"]) <= 64
                 and summary["designSha256"] == records["design.json"]["sha256"]
                 and summary["serializedAnchorParity"] is True
                 and all(summary[k] is False for k in ("orderReady", "supplierAuthenticated",
                     "centroidVerified", "rotationQualified")))
-        validate_independent_anchor_evidence(m, document["components"])
+        validate_independent_anchor_evidence(m, model["components"], filled_zone=filled_zone)
         fixed |= assembly_names
     else:
         require("assemblyReference" not in m and "independentAnchorEvidence" not in m)
@@ -187,7 +193,7 @@ def package_shaped_review(directory, document, limit, *, assembly_reference=Fals
     require(json.loads(files["design.json"]) == document
             and all(p["sha256"] == records["plots/" + p["file"]]["sha256"] for p in items))
     if assembly_reference:
-        refs = [c["ref"] for c in document["components"]]
+        refs = [c["ref"] for c in model["components"]]
         for name, header in (
             ("REFERENCE_ONLY-parts.csv", ["Scope", "Design SHA-256", "Designator",
                 "Declared LCSC (unverified)", "Manufacturer part", "Package", "Mount",

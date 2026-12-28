@@ -532,6 +532,33 @@ for(const {doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBo
       assert.equal(anchor[key],zoneAssembly.files[name].sha256);
       assert.ok(bytes.toString("utf8").includes("DO_NOT_ORDER_REFERENCE_ONLY"));
     }
+    execFileSync("python3",["-c",`
+import io,json,sys,zipfile
+from pathlib import Path
+from scripts.hosted_shaped_review import package_shaped_review
+d,p,src=map(Path,sys.argv[1:]); doc=json.loads(src.read_bytes())
+limit=32*1024*1024
+def package():
+    return package_shaped_review(d,doc,limit,filled_zone=True,assembly_reference=True)
+def reject(fn):
+    try: fn()
+    except (ValueError,KeyError): return
+    raise AssertionError("Unexpected shaped zone assembly admission")
+with zipfile.ZipFile(io.BytesIO(package())) as z:
+    assert z.read("REFERENCE_ONLY-parts.csv") == (d/"REFERENCE_ONLY-parts.csv").read_bytes()
+    assert z.read("REFERENCE_ONLY-placement.csv") == (d/"REFERENCE_ONLY-placement.csv").read_bytes()
+reject(lambda: package_shaped_review(d,doc,limit,filled_zone=True))
+reject(lambda: package_shaped_review(p,doc,limit,filled_zone=True,assembly_reference=True))
+m=d/"review-manifest.json"; original=m.read_bytes()
+for key,value in [("bareBoardSha256","0"*64),("designSha256","0"*64),("boardSha256","0"*64),
+                  ("orderReady",True),("format","pcbwb-shaped-independent-anchor-audit")]:
+    mutated=json.loads(original)
+    mutated["independentAnchorEvidence"][key]=value
+    m.write_text(json.dumps(mutated))
+    reject(package)
+m.write_bytes(original)
+assert package()
+`,zoneAssemblyDir,plotDir,src],{cwd:new URL("../",import.meta.url)});
     assert.equal(readFileSync(src,"utf8"),snapshot);
     assert.equal(plotted.orderReady,false);
     assert.equal(plotted.manufacturingQualified,false);
