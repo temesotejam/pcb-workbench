@@ -408,3 +408,51 @@ assert package()
     console.log("Shaped mixed via review export passed",four?4:2);
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
+
+
+import {prepareShapedZoneReview,exportShapedZoneReview} from "../scripts/shaped-zone-fill-review.mjs";
+for(const {doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBoard).filter(c=>c.doc.components[0].pcb.rotation===0)){
+  const four=doc.version===2;
+  const z={id:"Z1",net:four?"N2":"N1",layer:four?"inner1":"top",clearance:.2,
+    bounds:{xMin:-10,xMax:10,yMin:four?-1.4:-4.4,yMax:four?1.4:-1.6}};
+  const input={format:"pcbwb-shaped-zone-review",version:1,design:doc,zones:[z]};
+  const snapshot=JSON.stringify(input);
+  const candidate=prepareShapedZoneReview(input);
+  assert.equal(candidate.report.board,null);
+  assert.equal(candidate.report.preview.ratlines.length,0);
+  assert.deepEqual(candidate.zones,[z]);
+  assert.notEqual(candidate.zones,input.zones);
+  assert.equal(JSON.stringify(input),snapshot);
+  for(const bad of [{...z,id:1},{...z,net:"unknown"},{...z,layer:"inner9"},{...z,clearance:.01},
+    {...z,bounds:{...z.bounds,xMax:21}},{...z,bounds:{...z.bounds,yMax:z.bounds.yMin}}, {...z,extra:true}])
+    assert.throws(()=>prepareShapedZoneReview({...input,zones:[bad]}));
+  assert.throws(()=>prepareShapedZoneReview({...input,zones:[]}));
+  assert.throws(()=>prepareShapedZoneReview({...input,zones:[z,z]}));
+  assert.throws(()=>prepareShapedZoneReview({...input,design:{...doc,routes:doc.routes.slice(1)}}),/Fully routed/);
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-shaped-zone-test-"));
+  try{
+    const src=join(dir,"design.json"),out=join(dir,"review");
+    writeFileSync(src,snapshot);
+    const m=exportShapedZoneReview(src,out);
+    assert.equal(m.orderReady,false);
+    assert.equal(m.copperLayers,four?4:2);
+    assert.equal(m.drc.errors,0);
+    assert.equal(m.drc.unconnected,0);
+    assert.equal(m.bareNetParity.pads,6);
+    assert.equal(m.zoneParity.length,1);
+    assert.equal(m.zoneParity[0].layer,four?"In1.Cu":"F.Cu");
+    assert.ok(m.zoneParity[0].polygonAreaMm2>0);
+    assert.equal(existsSync(join(out,"plots")),false);
+    for(const [name,record] of Object.entries(m.files)){
+      const bytes=readFileSync(join(out,name));
+      assert.equal(bytes.length,record.bytes);
+      assert.equal(createHash("sha256").update(bytes).digest("hex"),record.sha256);
+    }
+    assert.throws(()=>exportShapedZoneReview(src,out));
+    assert.equal(readFileSync(src,"utf8"),snapshot);
+    writeFileSync(src,JSON.stringify({...input,zones:[z,{...z,id:"Z2"}]}));
+    assert.throws(()=>exportShapedZoneReview(src,join(dir,"denied")));
+    assert.equal(existsSync(join(dir,"denied")),false);
+    console.log("Shaped zone fill candidate passed",four?4:2);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
