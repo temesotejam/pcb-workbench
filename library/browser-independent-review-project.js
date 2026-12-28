@@ -1338,23 +1338,28 @@ export async function hostedCommonMixedZonedCombinedSummary(bytes,source,cached)
 
 // Shaped plated review: bound exact detached copper request and every audited
 // member. This validates delivery integrity, not fresh geometry or qualification.
-export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference=false}={}){
+export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference=false,filledZone=false}={}){
   const reject=()=>{throw Error("新パッド形状参考ZIP内部照合に失敗しました")};
   const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
      !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
-  const req=JSON.parse(dec.decode(source));
+  const envelope=JSON.parse(dec.decode(source));
+  if(filledZone&&(assemblyReference||envelope?.format!=="pcbwb-shaped-zone-review"||envelope.version!==1))reject();
+  const req=filledZone?envelope.design:envelope;
   if(req?.format!=="pcbwb-detached-round-tht-board"||![1,2].includes(req.version))reject();
   const four=req.version===2;
   const manifest="review-manifest.json",marker="DO_NOT_ORDER.txt";
   const fixed=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json"];
   if(assemblyReference)fixed.push("REFERENCE_ONLY-parts.csv","REFERENCE_ONLY-placement.csv");
+  if(filledZone)fixed.push("bare.kicad_pcb");
   const {files,seen}=readCombinedFourInventory(bytes,[...fixed,manifest,marker],
-    /^plots\/reference[A-Za-z0-9_.-]*$/,(four?15:13)+(assemblyReference?2:0),max,reject);
+    /^plots\/reference[A-Za-z0-9_.-]*$/,(four?15:13)+(assemblyReference?2:0)+(filledZone?1:0),max,reject);
   const parse=n=>JSON.parse(dec.decode(files[n]));
-  const m=parse(manifest),a=m?.audit,g=a?.gerber,d=a?.drills;
+  const m=parse(manifest);
+  const a=filledZone?{format:"pcbwb-shaped-plated-parity",version:1,orderReady:false,nets:m?.bareNetParity,gerber:m?.plotEvidence?.gerber,drills:m?.plotEvidence?.drill}:m?.audit;
+  const g=a?.gerber,d=a?.drills;
   const layers=four?["F.Cu","In1.Cu","In2.Cu","B.Cu"]:["F.Cu","B.Cu"];
-  if(m?.format!=="pcbwb-shaped-plated-fabrication-review"||m.version!==1||m.status!=="review-only"||
+  if(m?.format!==(filledZone?"pcbwb-shaped-zone-plot-review":"pcbwb-shaped-plated-fabrication-review")||m.version!==1||m.status!=="review-only"||
      m.orderReady!==false||m.manufacturingQualified!==false||m.independentDrcExecuted!==true||
      m.copperLayers!==(four?4:2)||m.drc?.errors!==0||m.drc.unconnected!==0||
      a?.format!=="pcbwb-shaped-plated-parity"||a.version!==1||a.orderReady!==false||
@@ -1375,7 +1380,9 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
   await verifyCombinedFourDigests(m.files,files,hashed,manifest,sha,reject);
   const stable=v=>v===null||typeof v!=="object"?JSON.stringify(v):Array.isArray(v)?
     "["+v.map(stable).join(",")+"]":"{"+Object.keys(v).sort().map(k=>JSON.stringify(k)+":"+stable(v[k])).join(",")+"}";
-  if(stable(parse("design.json"))!==stable(req))reject();
+  if(stable(parse("design.json"))!==stable(envelope))reject();
+  if(!filledZone&&Object.hasOwn(m,"plotEvidence"))reject();
+  if(filledZone)validateShapedFilledZoneEvidence(envelope,m,layers,reject);
   const drc=parse("drc.json");
   if(!Array.isArray(drc.violations)||!Array.isArray(drc.unconnected_items)||drc.unconnected_items.length||
      drc.violations.length!==m.drc.findings||drc.violations.some(v=>v.severity!=="warning")||
@@ -1387,7 +1394,30 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
       dec.decode(files["REFERENCE_ONLY-placement.csv"]),reject);
   }else if(Object.hasOwn(m,"assemblyReference"))reject();
   return {findings:m.drc.findings,componentHoles:d.platedComponentHoles,viaHoles:d.platedViaHoles,layers:m.copperLayers,orderReady:false,
-    ...(assemblyReference?{partsCount}:{})};
+    ...(assemblyReference?{partsCount}:{}),...(filledZone?{zoneCount:m.zoneParity.length}:{})};
+}
+
+// Check the trusted server evidence against the exact requested zone identities and archived board.
+function validateShapedFilledZoneEvidence(envelope,m,layers,reject){
+  const hash=m.files["reference.kicad_pcb"].sha256,e=m.plotEvidence,n=m.bareNetParity;
+  if(e.filledBoardSha256!==hash||e.drill.sha256!==m.files["plots/"+e.drill.file]?.sha256||Object.hasOwn(m,"assemblyReference"))reject();
+  const [r,p,o]=[m.filledRouteParity,m.filledPadParity,m.filledOutlineParity];
+  for(const [v,k] of [[r,"serializedRouteParityVerified"],[p,"serializedPadParityVerified"],[o,"serializedOutlineParityVerified"]])
+    if(v?.[k]!==true||v.orderReady!==false||v.filledBoardSha256!==hash)reject();
+  if(["tracks","vias"].some(k=>!Number.isSafeInteger(r[k])||r[k]<0||r[k]!==n[k])||
+     ["pads","unassignedPads"].some(k=>!Number.isSafeInteger(p[k])||p[k]<0||p[k]!==n[k])||
+     p.footprints!==envelope.design.components.length||o.outlineCount!==1)reject();
+  const zones=envelope.zones,parity=m.zoneParity,map={top:"F.Cu",bottom:"B.Cu",inner1:"In1.Cu",inner2:"In2.Cu"};
+  if(!Array.isArray(zones)||!zones.length||zones.length>16||!Array.isArray(parity)||parity.length!==zones.length)reject();
+  const expected=new Map(zones.map(z=>[z.id,z])),seen=new Set(),totals=new Map(layers.map(l=>[l,0]));
+  if(expected.size!==zones.length)reject();
+  for(const z of parity){
+    const intent=expected.get(z?.id);
+    if(!intent||seen.has(z.id)||intent.net!==z.net||map[intent.layer]!==z.layer||!totals.has(z.layer)||
+       !Number.isSafeInteger(z.filledPolygons)||z.filledPolygons<1||!Number.isFinite(z.polygonAreaMm2)||z.polygonAreaMm2<=0||z.polygonAreaMm2>10000)reject();
+    seen.add(z.id);totals.set(z.layer,totals.get(z.layer)+z.filledPolygons);
+  }
+  for(const [layer,total] of totals)if(e.gerber.layers[layer].regions!==total)reject();
 }
 
 // Internal CSV scope and source parity, not physical centroid or supplier qualification.
