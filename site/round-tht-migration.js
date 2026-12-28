@@ -824,8 +824,9 @@ export function openLocalThtCommonReviewDocument(base,source){
 export function prepareLocalShapedPlatedReview(base,source,{filledZone=false}={}){
   const {document,projection}=localThtCommonContext(base,source);
   if(Boolean(document.project.zones?.length)!==filledZone||projection.report.shapedPlatedPreview!==true||
-     projection.report.board!==null||projection.report.preview.ratlines.length)
-    fail("fully routed shaped plated review with matching zone scope required");
+     projection.report.board!==null||(!filledZone&&projection.report.preview.ratlines.length))
+    fail("fully routed shaped plated review or explicit zone scope required");
+  if(filledZone)checkCommonZoneConnectivityCandidate(document.project.zones,projection.report.preview.ratlines);
   return filledZone?{format:"pcbwb-shaped-zone-review",version:1,design:projection.doc,zones:copy(document.project.zones)}:projection.doc;
 }
 // Explicit fabrication review input; never admit local identities to supplier/order paths.
