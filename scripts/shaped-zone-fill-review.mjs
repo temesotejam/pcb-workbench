@@ -1,5 +1,5 @@
 // Explicit detached shaped plated + rectangular zone fill review. No manufacturing admission.
-import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync,lstatSync,copyFileSync,constants} from "node:fs";
+import {readFileSync,writeFileSync,mkdtempSync,mkdirSync,rmSync,readdirSync,lstatSync,copyFileSync,constants} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,resolve} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
@@ -9,6 +9,7 @@ import {readJson} from "./workspace-json.mjs";
 import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
+import {shapedPlotNames} from "./shaped-plated-review-export.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
@@ -69,7 +70,8 @@ function bounded(path){
   if(b.length!==s.size)throw Error("Shaped zone review file changed");
   return b;
 }
-export function exportShapedZoneReview(inputPath,outputPath){
+export function exportShapedZoneReview(inputPath,outputPath,{includeGerbers=false}={}){
+  if(typeof includeGerbers!=="boolean")throw Error("Explicit shaped zone plot option required");
   const input=readJson(inputPath),{design,zones,report}=prepareShapedZoneReview(input);
   const output=resolve(outputPath),dir=mkdtempSync(join(tmpdir(),"pcbwb-shaped-zone-"));
   let created=false;
@@ -91,13 +93,53 @@ export function exportShapedZoneReview(inputPath,outputPath){
     if(!Array.isArray(parity)||parity.length!==zones.length||sha(bounded(join(dir,"reference.kicad_pcb")))!==filledHash||
        Object.entries(sources).some(([n,v])=>sha(bounded(join(dir,n)))!==sha(v)))throw Error("Shaped zone parity or source mismatch");
     const paths=[...Object.keys(sources),"reference.kicad_pcb","drc.json"];
-    const files=Object.fromEntries(paths.map(n=>{const b=bounded(join(dir,n));return [n,{bytes:b.length,sha256:sha(b)}];}));
-    const manifest={format:"pcbwb-shaped-zone-fill-review",version:1,status:"review-only",orderReady:false,manufacturingQualified:false,
+    const record=n=>{const b=bounded(join(dir,n));return {bytes:b.length,sha256:sha(b)};};
+    let plotEvidence;
+    if(includeGerbers){
+      const before=Object.fromEntries(paths.map(n=>[n,record(n)]));
+      const four=design.version===2,plot=join(dir,"plots");mkdirSync(plot);
+      run("kicad-cli",["pcb","export","gerbers","--layers",four?
+        "F.Cu,In1.Cu,In2.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask":
+        "F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask","-o",plot+"/","reference.kicad_pcb"]);
+      run("kicad-cli",["pcb","export","drill","--format","excellon","--drill-origin","absolute",
+        "--excellon-units","mm","--excellon-zeros-format","decimal","-o",plot+"/","reference.kicad_pcb"]);
+      const inventory=()=>Object.fromEntries(readdirSync(plot).sort().map(n=>[n,record("plots/"+n)]));
+      const plots=inventory();
+      const audit=JSON.parse(run("python3",["-c",`
+import json,sys
+from pathlib import Path
+from scripts.drill_audit import audit_classified_drills
+from scripts.mixed_copper_audit import audit_mixed_copper
+r=json.load(sys.stdin); preview=r["preview"]; four=r["four"]
+paths=list(Path("plots").iterdir())
+components=[{k:p[k] for k in ("ref","pin","x","y","drill")} for p in preview["pads"] if "drill" in p]
+vias=preview["vias"]
+drills=audit_classified_drills(paths,components,vias,hole_class="mixed" if vias else "component-only",copper_layers=4 if four else 2)
+gerber=audit_mixed_copper(preview,[p for p in paths if p.suffix.lower()!=".drl"],board=r["board"],
+    verify_paste=True,verify_mask=True,common_mount_review=True,filled_board=Path("reference.kicad_pcb").read_text(),
+    four_layer=four,allow_shaped_plated=True,allow_shaped_filled=True)
+print(json.dumps({"format":"pcbwb-shaped-plated-parity","version":1,"nets":r["nets"],"drills":drills,"gerber":gerber,"orderReady":False}))
+`],{input:json({preview:{...report.preview,vias:report.preview.vias??[]},four,nets,
+        board:{width:design.board.width,height:design.board.height}})}));
+      const names=shapedPlotNames(audit,plots,four);
+      if(audit.drills.platedComponentHoles!==report.expectedDrills.length||
+         audit.drills.platedViaHoles!==(report.expectedVias?.length??0))throw Error("Shaped zone drill parity mismatch");
+      for(const [layer,entry] of Object.entries(audit.gerber.layers)){
+        const expected=parity.filter(z=>z.layer===layer).reduce((n,z)=>n+z.filledPolygons,0);
+        if(entry.regions!==expected)throw Error("Shaped zone region count mismatch: "+layer);
+      }
+      if(json(inventory())!==json(plots)||Object.entries(before).some(([n,v])=>json(record(n))!==json(v)))
+        throw Error("Shaped zone plot or source identity mismatch");
+      paths.push(...names.map(n=>"plots/"+n));
+      plotEvidence={drill:{...audit.drills,sha256:plots[audit.drills.file].sha256},gerber:audit.gerber,filledBoardSha256:filledHash};
+    }
+    const files=Object.fromEntries(paths.map(n=>[n,record(n)]));
+    const manifest={format:includeGerbers?"pcbwb-shaped-zone-plot-review":"pcbwb-shaped-zone-fill-review",version:1,status:"review-only",orderReady:false,manufacturingQualified:false,
       copperLayers:design.version===2?4:2,independentDrcExecuted:true,bareNetParity:nets,zoneParity:parity,drc,files,
-      limitations:["No Gerber or drill output; no post-fill full-board geometry parity","Fully routed detached top-side design only","No supplier, assembly or order qualification"]};
+      ...(plotEvidence?{plotEvidence}:{}),limitations:[includeGerbers?"Nominal plots and exact filled contours only; no post-fill full-board geometry/net parity":"No Gerber or drill output; no post-fill full-board geometry parity","Fully routed detached top-side design only","No supplier, assembly or order qualification"]};
     writeFileSync(join(dir,"review-manifest.json"),json(manifest));
     writeFileSync(join(dir,"DO_NOT_ORDER.txt"),"REVIEW ONLY — no manufacturing or order approval.\n");
-    mkdirSync(output);created=true;
+    mkdirSync(output);created=true;if(includeGerbers)mkdirSync(join(output,"plots"));
     for(const n of [...paths,"review-manifest.json","DO_NOT_ORDER.txt"])copyFileSync(join(dir,n),join(output,n),constants.COPYFILE_EXCL);
     for(const n of paths)if(sha(bounded(join(output,n)))!==files[n].sha256)throw Error("Copied shaped zone review changed");
     return manifest;
@@ -105,6 +147,6 @@ export function exportShapedZoneReview(inputPath,outputPath){
   finally{rmSync(dir,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
-  if(process.argv.length!==4)throw Error("Usage: node scripts/shaped-zone-fill-review.mjs INPUT.json NEW_DIRECTORY");
-  console.log(json(exportShapedZoneReview(process.argv[2],process.argv[3])));
+  if(process.argv.length!==4&&!(process.argv.length===5&&process.argv[4]==="--gerbers"))throw Error("Usage: node scripts/shaped-zone-fill-review.mjs INPUT.json NEW_DIRECTORY [--gerbers]");
+  console.log(json(exportShapedZoneReview(process.argv[2],process.argv[3],{includeGerbers:process.argv[4]==="--gerbers"})));
 }catch(e){console.error(e.message);process.exitCode=1;}
