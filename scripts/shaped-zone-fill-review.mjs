@@ -43,6 +43,25 @@ export function prepareShapedZoneReview(input){
     throw Error("Fully routed shaped zone candidate required");
   return {design,zones:validateShapedZoneIntent(design,input.zones),report};
 }
+// Preserve the independent rejection gate while exposing bounded, non-design diagnostics.
+export function checkShapedZoneDrc(drc){
+  try{return checkMixedReviewDrc(drc);}
+  catch(error){
+    const violations=Array.isArray(drc?.violations)?drc.violations:[];
+    const unconnected=Array.isArray(drc?.unconnected_items)?drc.unconnected_items.length:null;
+    const counts=new Map();
+    for(const v of violations){
+      const type=typeof v?.type==="string"&&/^[a-z][a-z0-9_]{0,79}$/.test(v.type)?v.type:"invalid_type";
+      const severity=["error","warning"].includes(v?.severity)?v.severity:"invalid_severity";
+      const key=severity+":"+type;
+      if(counts.has(key)||counts.size<32)counts.set(key,(counts.get(key)??0)+1);
+    }
+    const detail=Array.from(counts,([key,n])=>key+"="+n).join(", ");
+    throw Error("Independent shaped zone DRC rejected (unconnected="+(unconnected??"invalid")+
+      "; violations="+violations.length+(detail?"; "+detail:"")+")",{cause:error});
+  }
+}
+
 function bounded(path){
   const s=lstatSync(path);
   if(!s.isFile()||!s.size||s.size>32*1024*1024)throw Error("Invalid shaped zone review file");
@@ -67,7 +86,7 @@ export function exportShapedZoneReview(inputPath,outputPath){
     run("python3",["-c","import sys,json; from pathlib import Path; from scripts.zone_fill import inject_zones; Path('reference.kicad_pcb').write_text(inject_zones(Path('bare.kicad_pcb').read_text(),json.load(sys.stdin),native_four_layer=True,deterministic_ids=True),encoding='utf8')"],{input:json(zones)});
     run("kicad-cli",["pcb","drc","--severity-all","--format","json","--refill-zones","--save-board","-o","drc.json","reference.kicad_pcb"]);
     const filledHash=sha(bounded(join(dir,"reference.kicad_pcb")));
-    const drc=checkMixedReviewDrc(JSON.parse(bounded(join(dir,"drc.json"))));
+    const drc=checkShapedZoneDrc(JSON.parse(bounded(join(dir,"drc.json"))));
     const parity=JSON.parse(run("python3",["-c","import sys,json; from pathlib import Path; from scripts.zone_fill import audit_filled_zones; print(json.dumps(audit_filled_zones(Path('reference.kicad_pcb').read_text(),json.load(sys.stdin),native_four_layer=True)))"],{input:json(zones)}));
     if(!Array.isArray(parity)||parity.length!==zones.length||sha(bounded(join(dir,"reference.kicad_pcb")))!==filledHash||
        Object.entries(sources).some(([n,v])=>sha(bounded(join(dir,n)))!==sha(v)))throw Error("Shaped zone parity or source mismatch");
