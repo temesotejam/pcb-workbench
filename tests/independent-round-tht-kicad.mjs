@@ -410,11 +410,18 @@ assert package()
 }
 
 
-import {prepareShapedZoneReview,exportShapedZoneReview} from "../scripts/shaped-zone-fill-review.mjs";
+import {prepareShapedZoneReview,exportShapedZoneReview,checkShapedZoneDrc} from "../scripts/shaped-zone-fill-review.mjs";
+assert.deepEqual(checkShapedZoneDrc({violations:[],unconnected_items:[]}),{findings:0,unconnected:0,errors:0});
+assert.throws(()=>checkShapedZoneDrc({violations:[{type:"clearance",severity:"warning"}],unconnected_items:[]}),/warning:clearance=1/);
+assert.throws(()=>checkShapedZoneDrc({violations:[{type:"thermal_relief_bridge",severity:"error"}],unconnected_items:[]}),/error:thermal_relief_bridge=1/);
+assert.throws(()=>checkShapedZoneDrc({violations:[],unconnected_items:[{}]}),/unconnected=1/);
+assert.throws(()=>checkShapedZoneDrc({violations:[{type:"bad\nprivate text",severity:"error"}],unconnected_items:[]}),
+  e=>e.message.includes("error:invalid_type=1")&&!e.message.includes("private text"));
 for(const {doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBoard).filter(c=>c.doc.components[0].pcb.rotation===0)){
   const four=doc.version===2;
   const z={id:"Z1",net:four?"N2":"N1",layer:four?"inner1":"top",clearance:.2,
-    bounds:{xMin:-10,xMax:10,yMin:four?-1.4:-4.4,yMax:four?1.4:-1.6}};
+    // Give the inner plane room around both oval pads for thermal relief and foreign-net antipads.
+    bounds:{xMin:four?-12:-10,xMax:four?12:10,yMin:four?-5:-4.4,yMax:four?5:-1.6}};
   const input={format:"pcbwb-shaped-zone-review",version:1,design:doc,zones:[z]};
   const snapshot=JSON.stringify(input);
   const candidate=prepareShapedZoneReview(input);
