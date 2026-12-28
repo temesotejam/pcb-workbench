@@ -530,6 +530,22 @@ finally:
 assert package()
 `;
     execFileSync("python3",["-c",verifyDelivery,plotDir,src],{cwd:new URL("../",import.meta.url)});
+    const zoneArchive=new Uint8Array(execFileSync("python3",["-c",
+      "from pathlib import Path; import json,sys; from scripts.hosted_shaped_review import package_shaped_review; sys.stdout.buffer.write(package_shaped_review(Path(sys.argv[1]),json.loads(Path(sys.argv[2]).read_bytes()),32*1024*1024,filled_zone=True))",
+      plotDir,src],{cwd:new URL("../",import.meta.url),maxBuffer:32*1024*1024}));
+    const {hostedShapedPlatedReviewSummary:validateZoneZip}=await import("../library/browser-independent-review-project.js");
+    const {unzipSync:unzipZone,zipSync:zipZone,strToU8:zoneBytes}=await import("fflate");
+    const zoneSource=new Uint8Array(readFileSync(src)),zoneOptions={filledZone:true};
+    assert.deepEqual(await validateZoneZip(zoneArchive,zoneSource,zoneOptions),
+      {findings:plotted.drc.findings,componentHoles:6,viaHoles:candidate.report.expectedVias?.length??0,layers:four?4:2,orderReady:false,zoneCount:1});
+    await assert.rejects(()=>validateZoneZip(zoneArchive,zoneSource));
+    const zoneMembers=unzipZone(zoneArchive);
+    for(const mutate of [m=>m.zoneParity[0].filledPolygons++,m=>m.zoneParity[0].net="wrong",
+      m=>m.filledPadParity.filledBoardSha256="0".repeat(64),m=>m.plotEvidence.drill.sha256="0".repeat(64),
+      m=>m.orderReady=true]){
+      const changed=structuredClone(plotted);mutate(changed);
+      await assert.rejects(()=>validateZoneZip(zipZone({...zoneMembers,"review-manifest.json":zoneBytes(JSON.stringify(changed))}),zoneSource,zoneOptions));
+    }
     const verifyPlot=String.raw`
 import json,sys
 from pathlib import Path
