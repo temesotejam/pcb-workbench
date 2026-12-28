@@ -6998,6 +6998,19 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                         manifest["assemblyReference"] = {"format":"pcbwb-shaped-assembly-reference","version":1,
                             "components":len(submitted["components"]),"designSha256":revision,"serializedAnchorParity":True,
                             "orderReady":False,"supplierAuthenticated":False,"centroidVerified":False,"rotationQualified":False}
+                        # Synthetic transport evidence only; real KiCad generation is tested separately.
+                        manifest["independentAnchorEvidence"] = {"format":"pcbwb-shaped-independent-anchor-audit","version":1,
+                            "designSha256":revision,"boardSha256":sha(members["reference.kicad_pcb"]),
+                            "partsSha256":sha(members["REFERENCE_ONLY-parts.csv"]),
+                            "placementSha256":sha(members["REFERENCE_ONLY-placement.csv"]),
+                            "kiCadPositionsSha256":"a"*64,"kiCadVersion":"10.0.9",
+                            "components":len(submitted["components"]),"anchorParity":True,"modelAngleParity":True,
+                            "supplierAuthenticated":False,"centroidVerified":False,"rotationQualified":False,
+                            "assemblyVerified":False,"orderReady":False,
+                            "positions":[{"ref":c["ref"],"modelXmm":c["pcb"]["x"],"modelYmm":c["pcb"]["y"],
+                                "modelRotationDeg":c["pcb"]["rotation"],"kiCadXmm":100+c["pcb"]["x"],
+                                "kiCadYmm":c["pcb"]["y"]-100,"kiCadRotationDeg":c["pcb"]["rotation"],"side":"Top"}
+                                for c in submitted["components"]]}
                     members["review-manifest.json"] = js(manifest)
                     members["DO_NOT_ORDER.txt"] = b"REVIEW ONLY"
                     if tampered and not assembly_mode:
@@ -7040,6 +7053,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                         lt("fabrication-shaped-parts").click()
                     assert output.value.suggested_filename == "PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip"
                     expect(lt("fabrication-status")).to_contain_text("参考部品・配置 2 件")
+                    expect(lt("fabrication-status")).to_contain_text("KiCad配置基準点照合済み")
                     assert len(calls) == 3
                     tampered = True
                     lt("fabrication-shaped-parts").click()
