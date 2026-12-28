@@ -576,13 +576,13 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       if(!current())return;
       const {hostedLocalThtReviewSummary,hostedLocalThtPartsReviewSummary,hostedLocalThtFourLayerReviewSummary,hostedLocalThtFourLayerPartsReviewSummary,hostedLocalThtZonePlotSummary,hostedShapedPlatedReviewSummary}=await import("./browser-independent-review-project.js");
       const tables=partsReview&&!shapedReview?exportLocalThtAssemblyReview(base,snapshot.document):null;
-      const summary=shapedReview?await hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference:partsReview,filledZone:zoneReview}):zoneReview?await hostedLocalThtZonePlotSummary(bytes,source,{fourLayer,withGeometry:true}):fourLayer?(partsReview?await hostedLocalThtFourLayerPartsReviewSummary(bytes,source,tables):await hostedLocalThtFourLayerReviewSummary(bytes,source)):
+      const summary=shapedReview?await hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference:partsReview,filledZone:zoneReview,withGeometry:zoneReview}):zoneReview?await hostedLocalThtZonePlotSummary(bytes,source,{fourLayer,withGeometry:true}):fourLayer?(partsReview?await hostedLocalThtFourLayerPartsReviewSummary(bytes,source,tables):await hostedLocalThtFourLayerReviewSummary(bytes,source)):
         partsReview?await hostedLocalThtPartsReviewSummary(bytes,source,tables):await hostedLocalThtReviewSummary(bytes,source);
       if(!current())return;
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=document.createElement("a");
       a.href=url;a.download=shapedReview?(zoneReview?"PCBWB-SHAPED-ZONE-PLOTS-DO-NOT-ORDER.zip":partsReview?"PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip":"PCBWB-SHAPED-PLATED-DO-NOT-ORDER.zip"):zoneReview?(fourLayer?"PCBWB-LOCAL-THT-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip":"PCBWB-LOCAL-THT-ZONED-DO-NOT-ORDER.zip"):fourLayer?(partsReview?"PCBWB-LOCAL-THT-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip":"PCBWB-LOCAL-THT-FOUR-LAYER-REVIEW-DO-NOT-ORDER.zip"):partsReview?"PCBWB-LOCAL-THT-PARTS-DO-NOT-ORDER.zip":"PCBWB-LOCAL-THT-REVIEW-DO-NOT-ORDER.zip";document.body.append(a);
       a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-      if(zoneReview&&!shapedReview)filledReview={snapshot,base,zones:summary.filledZones};
+      if(zoneReview)filledReview={snapshot,base,zones:summary.filledZones};
       message.textContent=zoneReview?(fourLayer?"4層":"")+"銅箔充填・独立照合済み参考ZIP取得（発注不可） · ゾーン "+summary.zoneCount+" 件 · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · 正式BOM/CPL・シルク未対応":(fourLayer?"4層":"")+"独立照合済み参考ZIP取得（発注不可） · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · 部品穴 "+summary.componentHoles+" / ビア穴 "+summary.viaHoles+(partsReview?" · 参考部品・配置 "+summary.partsCount+" 件":"")+" · 独自部品の資料・型番未検証 · 正式BOM/CPL・シルク未対応";
     }catch(e){if(current())message.textContent="取得不可: "+e.message}
     finally{

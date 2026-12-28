@@ -546,6 +546,14 @@ assert package()
     const zoneSource=new Uint8Array(readFileSync(src)),zoneOptions={filledZone:true};
     assert.deepEqual(await validateZoneZip(zoneArchive,zoneSource,zoneOptions),
       {findings:plotted.drc.findings,componentHoles:6,viaHoles:candidate.report.expectedVias?.length??0,layers:four?4:2,orderReady:false,zoneCount:1});
+    const shapePreview=await validateZoneZip(zoneArchive,zoneSource,{...zoneOptions,withGeometry:true});
+    assert.equal(shapePreview.filledZones.length,1);
+    assert.equal(shapePreview.filledZones[0].id,z.id);
+    assert.equal(shapePreview.filledZones[0].layer,z.layer);
+    assert.equal(shapePreview.filledZones[0].net,z.net);
+    assert.equal(shapePreview.filledZones[0].contours.length,plotted.zoneParity[0].filledPolygons);
+    assert.ok(shapePreview.filledZones[0].contours.every(c=>c.length>=3&&c.every(([x,y])=>x>=z.bounds.xMin-1e-5&&x<=z.bounds.xMax+1e-5&&y>=z.bounds.yMin-1e-5&&y<=z.bounds.yMax+1e-5)));
+    await assert.rejects(()=>validateZoneZip(zoneArchive,zoneSource,{withGeometry:true}));
     await assert.rejects(()=>validateZoneZip(zoneArchive,zoneSource));
     const zoneMembers=unzipZone(zoneArchive);
     for(const mutate of [m=>m.zoneParity[0].filledPolygons++,m=>m.zoneParity[0].net="wrong",
@@ -646,6 +654,16 @@ finally: copper.write_bytes(original)
     const gapSummary=await validateZoneZip(gapZip,new Uint8Array(readFileSync(gapPath)),zoneOptions);
     assert.equal(gapSummary.zoneCount,1);
     assert.equal(gapSummary.orderReady,false);
+    const gapPreview=await validateZoneZip(gapZip,new Uint8Array(readFileSync(gapPath)),{...zoneOptions,withGeometry:true});
+    assert.equal(gapPreview.filledZones.length,1);
+    assert.equal(gapPreview.filledZones[0].contours.length,connected.zoneParity[0].filledPolygons);
+    const {localThtConnectivityView}=await import("../site/local-tht-command.js");
+    const previewSnapshot={report:gapCandidate.report},base={};
+    const review={snapshot:previewSnapshot,base,zones:gapPreview.filledZones};
+    assert.equal(localThtConnectivityView(previewSnapshot,base,review).ratlines.length,0);
+    assert.equal(localThtConnectivityView(previewSnapshot,base,review,true).ratlines.length,1);
+    assert.equal(localThtConnectivityView({...previewSnapshot},base,review).ratlines.length,1);
+    assert.equal(localThtConnectivityView(previewSnapshot,{},review).zones.length,0);
     assert.equal(readFileSync(gapPath,"utf8"),gapSource);
     // Same net label but the zone cannot touch either pad. A name match alone
     // must never admit a manufacturing archive.

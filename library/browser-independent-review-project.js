@@ -1338,12 +1338,13 @@ export async function hostedCommonMixedZonedCombinedSummary(bytes,source,cached)
 
 // Shaped plated review: bound exact detached copper request and every audited
 // member. This validates delivery integrity, not fresh geometry or qualification.
-export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference=false,filledZone=false}={}){
+export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference=false,filledZone=false,withGeometry=false}={}){
   const reject=()=>{throw Error("新パッド形状参考ZIP内部照合に失敗しました")};
   const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
      !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
   const envelope=JSON.parse(dec.decode(source));
+  if(typeof withGeometry!=="boolean"||(withGeometry&&!filledZone))reject();
   if(filledZone&&(assemblyReference||envelope?.format!=="pcbwb-shaped-zone-review"||envelope.version!==1))reject();
   const req=filledZone?envelope.design:envelope;
   if(req?.format!=="pcbwb-detached-round-tht-board"||![1,2].includes(req.version))reject();
@@ -1393,8 +1394,11 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
     partsCount=validateShapedAssemblyReference(req,m,dec.decode(files["REFERENCE_ONLY-parts.csv"]),
       dec.decode(files["REFERENCE_ONLY-placement.csv"]),reject);
   }else if(Object.hasOwn(m,"assemblyReference"))reject();
+  // The detached shaped envelope stores zones beside the design, not inside it.
+  // Reuse the bounded parser only after exact request, archive digests and DRC pass.
+  const filledZones=withGeometry?filledZoneGeometry(dec.decode(files["reference.kicad_pcb"]),{zones:envelope.zones},m.zoneParity):null;
   return {findings:m.drc.findings,componentHoles:d.platedComponentHoles,viaHoles:d.platedViaHoles,layers:m.copperLayers,orderReady:false,
-    ...(assemblyReference?{partsCount}:{}),...(filledZone?{zoneCount:m.zoneParity.length}:{})};
+    ...(assemblyReference?{partsCount}:{}),...(filledZone?{zoneCount:m.zoneParity.length}:{}),...(withGeometry?{filledZones}:{})};
 }
 
 // Check the trusted server evidence against the exact requested zone identities and archived board.

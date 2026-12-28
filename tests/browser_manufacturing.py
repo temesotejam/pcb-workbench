@@ -412,6 +412,65 @@ def check_local_identity_browser(context, origin, fixture_dir):
         assert not errors, errors
         print("Chromium four-layer explicit cancellation verified (synthetic POST)", flush=True)
         assert not errors, errors
+        # Reuse the known live two-net coupon, changing only the declared
+        # first plated pad shape. The first net must connect via real copper.
+        shaped = json.loads(json.dumps(two_layer_documents[0]))
+        reference = shaped["localParts"][0]["reference"]
+        reference["format"] = "pcbwb-shaped-tht-reference"
+        reference["pads"] = [
+            {"pin":p["pin"],"x":p["x"],"y":p["y"],"shape":"rect" if i==0 else "circle",
+             "width":p["diameter"],"height":p["diameter"],"drill":p["drill"]}
+            for i,p in enumerate(reference["pads"])]
+        for four in (False, True):
+            lt("load").set_input_files({"name":"shaped-live.json","mimeType":"application/json",
+                                        "buffer":json.dumps(shaped).encode()})
+            expect(lt("status")).to_contain_text("変更反映済み")
+            if four:
+                lt("upgrade-four").click()
+                expect(lt("upgrade-four")).to_be_disabled()
+            expect(lt("fabrication-shaped")).to_be_enabled()
+            first = save()["project"]["routes"][0]
+            edit([{"type":"remove-route","id":first["id"]}])
+            lt("zone-net").select_option(first["net"])
+            lt("zone-layer").select_option("top")
+            for field,value in (("xMin",-10),("xMax",10),("yMin",-4),("yMax",0)):
+                lt("zone-"+field).fill(str(value))
+            lt("zone-add").click()
+            expect(lt("fabrication-shaped-zone")).to_be_enabled()
+            expect(lt("fabrication-shaped")).to_be_disabled()
+            gap_count = lt("preview").locator("[data-local-ratline]").count()
+            assert gap_count > 0
+            expect(lt("fill-layer")).to_be_disabled()
+            before = save()
+            with page.expect_download(timeout=390000) as event:
+                with page.expect_response(lambda response: response.url == origin + "/api/shaped-plated-zone-plots"
+                                          and response.request.method == "POST", timeout=390000) as received:
+                    lt("fabrication-shaped-zone").click()
+                assert received.value.status == 200, received.value.text()[:1000]
+            assert event.value.suggested_filename == "PCBWB-SHAPED-ZONE-PLOTS-DO-NOT-ORDER.zip"
+            with zipfile.ZipFile(event.value.path()) as archive:
+                manifest = json.loads(archive.read("review-manifest.json"))
+                assert manifest["drc"]["errors"] == manifest["drc"]["unconnected"] == 0
+                assert manifest["copperLayers"] == (4 if four else 2)
+                assert manifest["orderReady"] is False
+                assert json.loads(archive.read("design.json")) == json.loads(received.value.request.post_data_buffer)
+            expect(lt("fill-status")).to_contain_text("独立DRC：未接続 0")
+            shape = lt("preview").locator("[data-local-filled-zone]")
+            expect(shape).to_have_count(1)
+            assert shape.get_attribute("d").count(" Z") == manifest["zoneParity"][0]["filledPolygons"]
+            expect(lt("preview").locator("[data-local-ratline]")).to_have_count(0)
+            lt("show-trace-gaps").check()
+            expect(lt("preview").locator("[data-local-trace-only]")).to_have_count(gap_count)
+            lt("show-trace-gaps").uncheck()
+            assert save() == before
+            lt("zone-remove").click()
+            expect(shape).to_have_count(0)
+            expect(lt("fill-layer")).to_be_disabled()
+            expect(lt("show-trace-gaps")).to_be_disabled()
+            expect(lt("preview").locator("[data-local-ratline]")).to_have_count(gap_count)
+            assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial
+            print("Live Chromium shaped filled copper preview verified:", 4 if four else 2, flush=True)
+        assert not errors, errors
     finally:
         page.close()
 
