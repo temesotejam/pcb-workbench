@@ -234,3 +234,99 @@ def audit_filled_route_parity(bare_source, filled_source):
         raise ValueError("Post-fill via net/geometry mismatch")
     return {"tracks": sum(after_tracks.values()), "vias": sum(after_vias.values()),
             "serializedRouteParityVerified": True, "orderReady": False}
+
+
+def audit_filled_pad_parity(bare_source, filled_source):
+    """Compare saved footprint placement and supported pad geometry/net identity.
+
+    Only the detached top-side circle/rect/oval PTH and rectangular SMD
+    scope is admitted. Ignore UUIDs, reference text formatting and ordering.
+    This does not compare board outline, artwork or thermal settings.
+    """
+    for source in (bare_source, filled_source):
+        if not isinstance(source, str) or len(source.encode("utf-8")) > 32*1024*1024:
+            raise ValueError("Invalid filled pad audit board size")
+    bare, filled = map(parse_board, (bare_source, filled_source))
+    if children(bare, "zone") or not children(filled, "zone"):
+        raise ValueError("Expected bare and filled zone boards")
+    names = set(net_table(bare).values())
+    if not names or "" in names:
+        raise ValueError("Missing bare pad net inventory")
+
+    def pose(node, period):
+        at = one(node, "at")
+        if len(at) not in (3, 4):
+            raise ValueError("Invalid filled pad/footprint pose")
+        angle = number(at[3]) if len(at) == 4 else 0
+        return (*map(number, at[1:3]), (angle % period + period) % period)
+
+    def inventory(root):
+        table = net_table(root)
+        if not set(table.values()) <= names or len(set(table.values())) != len(table):
+            raise ValueError("Unexpected filled pad net table")
+
+        def pad_net(p):
+            fields = children(p, "net")
+            if not fields:
+                return None
+            n = one(p, "net")
+            if n[1:] in ([""], ["0"], ["0", ""]):
+                return None
+            if len(n) not in (2, 3):
+                raise ValueError("Invalid filled pad net")
+            value = n[1]
+            name = table.get(value, value)
+            if (name not in names or (value in table and value in names and name != value)
+                    or (len(n) == 3 and (value not in table or n[2] != name))):
+                raise ValueError("Unknown or ambiguous filled pad net")
+            return name
+
+        footprints, pads = {}, {}
+        for fp in children(root, "footprint"):
+            refs = [t[2] for t in children(fp, "fp_text") if len(t) >= 3 and t[1] == "reference"]
+            refs += [t[2] for t in children(fp, "property") if len(t) >= 3 and t[1] == "Reference"]
+            if len(refs) != 1 or not refs[0] or refs[0] in footprints:
+                raise ValueError("Missing or duplicate filled footprint reference")
+            ref = refs[0]
+            side = scalar(fp, "layer")
+            if side != "F.Cu":
+                raise ValueError("Unsupported filled footprint side")
+            footprints[ref] = (side, pose(fp, 360))
+            for p in children(fp, "pad"):
+                if len(p) < 4 or not p[1] or (ref, p[1]) in pads:
+                    raise ValueError("Invalid or duplicate filled pad identity")
+                mount, shape = p[2:4]
+                layers = tuple(sorted(one(p, "layers")[1:]))
+                size = xy(p, "size")
+                if min(size) <= 0 or any(children(p, k) for k in ("offset", "primitives", "padstack")):
+                    raise ValueError("Unsupported filled pad geometry")
+                drill = None
+                if mount == "thru_hole" and shape in ("circle", "rect", "oval"):
+                    if layers != ("*.Cu", "*.Mask"):
+                        raise ValueError("Unsupported filled plated pad layers")
+                    drill = number(scalar(p, "drill"))
+                    if drill <= 0 or drill >= min(size):
+                        raise ValueError("Invalid filled plated pad drill")
+                    if shape == "circle" and size[0] != size[1]:
+                        raise ValueError("Invalid circular filled pad")
+                elif mount == "smd" and shape == "rect":
+                    if layers != ("F.Cu", "F.Mask", "F.Paste") or children(p, "drill"):
+                        raise ValueError("Unsupported filled SMD pad layers or drill")
+                else:
+                    raise ValueError("Unsupported filled pad mount or shape")
+                x, y, angle = pose(p, 180)
+                pads[(ref, p[1])] = (mount, shape, layers, size, drill, x, y,
+                                      None if shape == "circle" else angle, pad_net(p))
+        if not footprints or not pads:
+            raise ValueError("Missing filled footprint/pad inventory")
+        return footprints, pads
+
+    before_fp, before_pads = inventory(bare)
+    after_fp, after_pads = inventory(filled)
+    if before_fp != after_fp:
+        raise ValueError("Post-fill footprint reference/placement mismatch")
+    if before_pads != after_pads:
+        raise ValueError("Post-fill pad identity/net/geometry mismatch")
+    return {"footprints": len(after_fp), "pads": len(after_pads),
+            "unassignedPads": sum(p[-1] is None for p in after_pads.values()),
+            "serializedPadParityVerified": True, "orderReady": False}
