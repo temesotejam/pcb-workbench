@@ -1,4 +1,5 @@
 """Bounded delivery of a fresh, isolated shaped plated review; never approval."""
+import csv
 import hashlib
 import io
 import json
@@ -6,7 +7,7 @@ import re
 import zipfile
 
 
-def package_shaped_review(directory, document, limit):
+def package_shaped_review(directory, document, limit, *, assembly_reference=False):
     """Bind exact file inventory, design and audit records before ZIP delivery.
 
     The trusted exporter already ran independent DRC and geometry audits.
@@ -71,6 +72,20 @@ def package_shaped_review(directory, document, limit):
                     for layer, p in layer_items.items()))
     fixed = {"design.json", "reference.kicad_pcb", "reference.kicad_dru", "drc.json"}
     records = m["files"]
+    assembly_names = {"REFERENCE_ONLY-parts.csv", "REFERENCE_ONLY-placement.csv"}
+    if assembly_reference:
+        summary = m["assemblyReference"]
+        require(type(summary["version"]) is int and summary["version"] == 1
+                and summary["format"] == "pcbwb-shaped-assembly-reference"
+                and type(summary["components"]) is int
+                and 0 < summary["components"] == len(document["components"]) <= 64
+                and summary["designSha256"] == records["design.json"]["sha256"]
+                and summary["serializedAnchorParity"] is True
+                and all(summary[k] is False for k in ("orderReady", "supplierAuthenticated",
+                    "centroidVerified", "rotationQualified")))
+        fixed |= assembly_names
+    else:
+        require("assemblyReference" not in m)
     require(set(records) == fixed | {"plots/" + n for n in names}
             and {p.name for p in directory.iterdir()} == fixed | {"plots", "review-manifest.json", "DO_NOT_ORDER.txt"})
     plots = directory / "plots"
@@ -86,6 +101,26 @@ def package_shaped_review(directory, document, limit):
         files[name] = data
     require(json.loads(files["design.json"]) == document
             and all(p["sha256"] == records["plots/" + p["file"]]["sha256"] for p in items))
+    if assembly_reference:
+        refs = [c["ref"] for c in document["components"]]
+        for name, header in (
+            ("REFERENCE_ONLY-parts.csv", ["Scope", "Design SHA-256", "Designator",
+                "Declared LCSC (unverified)", "Manufacturer part", "Package", "Mount",
+                "Reference URL", "Drawing", "Datum", "Quantity"]),
+            ("REFERENCE_ONLY-placement.csv", ["Scope", "Design SHA-256", "Designator",
+                "Model anchor X (mm)", "Model anchor Y (mm)", "Model rotation (deg)",
+                "KiCad anchor X (mm)", "KiCad anchor Y (mm)", "KiCad rotation (deg)",
+                "Side", "Datum"]),
+        ):
+            try:
+                rows = list(csv.reader(io.StringIO(files[name].decode("utf-8"), newline=""), strict=True))
+            except csv.Error as exc:
+                raise ValueError("Invalid shaped assembly CSV") from exc
+            require(len(rows) == len(refs) + 1 and rows[0] == header
+                    and all(len(row) == len(header) for row in rows[1:])
+                    and [row[2] for row in rows[1:]] == refs
+                    and all(row[:2] == ["DO_NOT_ORDER_REFERENCE_ONLY", summary["designSha256"]]
+                            for row in rows[1:]))
     drc = json.loads(files["drc.json"])
     require(isinstance(drc["violations"], list) and drc["unconnected_items"] == []
             and len(drc["violations"]) == m["drc"]["findings"]
