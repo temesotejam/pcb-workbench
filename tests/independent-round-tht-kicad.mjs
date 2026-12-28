@@ -314,14 +314,14 @@ finally:
     const designBytes=readFileSync(join(assemblyDir,"design.json"));
     const boardText=readFileSync(join(assemblyDir,"reference.kicad_pcb"),"utf8");
     const rev=createHash("sha256").update(designBytes).digest("hex");
-    const {partsCsv,placementCsv,...summary}=shapedAssemblyReference(doc,boardText,rev);
-    assert.deepEqual(assembly.assemblyReference,summary);
-    assert.equal(summary.components,3);
-    assert.equal(summary.serializedAnchorParity,true);
-    assert.equal(summary.centroidVerified,false);
-    assert.equal(summary.rotationQualified,false);
-    assert.equal(summary.orderReady,false);
-    assert.equal(summary.designSha256,assembly.files["design.json"].sha256);
+    const {partsCsv,placementCsv,...assemblySummary}=shapedAssemblyReference(doc,boardText,rev);
+    assert.deepEqual(assembly.assemblyReference,assemblySummary);
+    assert.equal(assemblySummary.components,3);
+    assert.equal(assemblySummary.serializedAnchorParity,true);
+    assert.equal(assemblySummary.centroidVerified,false);
+    assert.equal(assemblySummary.rotationQualified,false);
+    assert.equal(assemblySummary.orderReady,false);
+    assert.equal(assemblySummary.designSha256,assembly.files["design.json"].sha256);
     assert.ok(partsCsv.includes('"THT"')&&partsCsv.includes('"SMD"'));
     assert.ok(placementCsv.includes('"14","3","0","114","97","0","Top"'));
     for(const [name,expected] of [["REFERENCE_ONLY-parts.csv",partsCsv],["REFERENCE_ONLY-placement.csv",placementCsv]]){
