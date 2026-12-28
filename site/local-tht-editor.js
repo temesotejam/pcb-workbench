@@ -54,7 +54,8 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <button type="button" id="local-tht-fabrication-parts">独立照合済み部品表・配置表を含む参考ZIP取得</button>
   <button type="button" id="local-tht-fabrication-zone" disabled>銅箔充填・独立DRC・製造参考ZIP取得</button>
   <button type="button" id="local-tht-fabrication-shaped" disabled>新パッド形状：独立DRC・Gerber・ドリル参考ZIP取得</button>
-  <p>矩形・長円形を含む配線済み・ゾーンなし設計専用。PCB投影のみを送信します。正式BOM/CPL・シルク・実装資格なし、発注不可。</p>
+  <button type="button" id="local-tht-fabrication-shaped-parts" disabled>新パッド形状：部品・配置参考CSVを含むZIP取得</button>
+  <p>矩形・長円形を含む配線済み・ゾーンなし設計専用。PCB投影のみを送信します。参考CSVは基準点であり、実装重心・実装回転・供給元未検証。正式BOM/CPL・シルク・実装資格なし、発注不可。</p>
   <button type="button" id="local-tht-fabrication-cancel" disabled>製造ZIP取得を中止</button>
   <p id="local-tht-fabrication-status" role="status">同一オリジンの製造レビューサービスが必要です。GitHub Pages単体では実行できません。</p>
   <h3>独自THT部品を登録・配置（参考形状）</h3>
@@ -391,6 +392,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     $("fabrication-zone").disabled=fabricationBusy||!zoneCandidate;
     $("fabrication-shaped").disabled=fabricationBusy||state?.report.shapedPlatedPreview!==true||
       !!state.document.project.zones?.length||!!state.report.preview.ratlines.length;
+    $("fabrication-shaped-parts").disabled=$("fabrication-shaped").disabled;
     $("fabrication-zone").title="未配線ネットには同名のゾーンが必要です。接続は充填後の独立DRCで確認します。";
     $("fabrication-zone").textContent=(four()?"4層":"")+"銅箔充填・独立DRC・製造参考ZIP取得";
     $("fabrication-parts").disabled=$("fabrication").disabled;
@@ -502,7 +504,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     download("DO_NOT_ORDER-local-tht.kicad_pcb",state.report.board);
   });
   const requestFabrication=async(partsReview,zoneReview=false,shapedReview=false)=>{
-    if(fabricationBusy||$(shapedReview?"fabrication-shaped":zoneReview?"fabrication-zone":partsReview?"fabrication-parts":"fabrication").disabled)return;
+    if(fabricationBusy||$(shapedReview?(partsReview?"fabrication-shaped-parts":"fabrication-shaped"):zoneReview?"fabrication-zone":partsReview?"fabrication-parts":"fabrication").disabled)return;
     const fourLayer=four();
     const snapshot=state,token=epoch,base=catalog(),sameDesign=()=>token===epoch&&snapshot===state&&base===catalog();
     const message=$("fabrication-status");
@@ -519,15 +521,16 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
       if(source.length>2000000)throw Error("送信JSONは2 MB以下にしてください");
       const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
       const sourceHash=await sha(source);
-      const scope=shapedReview?"shaped-plated-review":"local-tht-"+(fourLayer?"four-layer-":"")+(zoneReview?"zone-plots":(partsReview?"parts":"fabrication")+"-review");
+      const scope=shapedReview?(partsReview?"shaped-plated-assembly-reference":"shaped-plated-review"):"local-tht-"+(fourLayer?"four-layer-":"")+(zoneReview?"zone-plots":(partsReview?"parts":"fabrication")+"-review");
       const endpoint=new URL("/api/"+scope,location.origin);
       if(!current())return;
       const {readManufacturingCapability}=await import("./manufacturing-capabilities.js");
       const info=await readManufacturingCapability(endpoint,"zip",{cache:"no-store",redirect:"error",signal:controller.signal},current,readServiceJson);
       if(shapedReview?(
-         info?.service!=="pcbwb-shaped-plated-review-v1"||info.orderReady!==false||
+         info?.service!==("pcbwb-"+scope+"-v1")||info.orderReady!==false||
          !Array.isArray(info.copperLayers)||info.copperLayers.join()!=="2,4"||
-         info.shapedPlated!==true||info.assemblyVerified!==false):
+         info.shapedPlated!==true||info.assemblyVerified!==false||
+         (partsReview?info.assemblyReference!==true:Object.hasOwn(info,"assemblyReference"))):
          (info?.service!==("pcbwb-"+scope+"-v1")||info.orderReady!==false||
          info.copperLayers!==(fourLayer?4:2)||info.gerberLayers!==(fourLayer?8:6)||
          info.assemblyVerified!==false||info.partIdentityVerified!==false||
@@ -564,12 +567,12 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
          response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("参考ZIPのハッシュ照合に失敗しました");
       if(!current())return;
       const {hostedLocalThtReviewSummary,hostedLocalThtPartsReviewSummary,hostedLocalThtFourLayerReviewSummary,hostedLocalThtFourLayerPartsReviewSummary,hostedLocalThtZonePlotSummary,hostedShapedPlatedReviewSummary}=await import("./browser-independent-review-project.js");
-      const tables=partsReview?exportLocalThtAssemblyReview(base,snapshot.document):null;
-      const summary=shapedReview?await hostedShapedPlatedReviewSummary(bytes,source):zoneReview?await hostedLocalThtZonePlotSummary(bytes,source,{fourLayer,withGeometry:true}):fourLayer?(partsReview?await hostedLocalThtFourLayerPartsReviewSummary(bytes,source,tables):await hostedLocalThtFourLayerReviewSummary(bytes,source)):
+      const tables=partsReview&&!shapedReview?exportLocalThtAssemblyReview(base,snapshot.document):null;
+      const summary=shapedReview?await hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference:partsReview}):zoneReview?await hostedLocalThtZonePlotSummary(bytes,source,{fourLayer,withGeometry:true}):fourLayer?(partsReview?await hostedLocalThtFourLayerPartsReviewSummary(bytes,source,tables):await hostedLocalThtFourLayerReviewSummary(bytes,source)):
         partsReview?await hostedLocalThtPartsReviewSummary(bytes,source,tables):await hostedLocalThtReviewSummary(bytes,source);
       if(!current())return;
       const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"})),a=document.createElement("a");
-      a.href=url;a.download=shapedReview?"PCBWB-SHAPED-PLATED-DO-NOT-ORDER.zip":zoneReview?(fourLayer?"PCBWB-LOCAL-THT-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip":"PCBWB-LOCAL-THT-ZONED-DO-NOT-ORDER.zip"):fourLayer?(partsReview?"PCBWB-LOCAL-THT-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip":"PCBWB-LOCAL-THT-FOUR-LAYER-REVIEW-DO-NOT-ORDER.zip"):partsReview?"PCBWB-LOCAL-THT-PARTS-DO-NOT-ORDER.zip":"PCBWB-LOCAL-THT-REVIEW-DO-NOT-ORDER.zip";document.body.append(a);
+      a.href=url;a.download=shapedReview?(partsReview?"PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip":"PCBWB-SHAPED-PLATED-DO-NOT-ORDER.zip"):zoneReview?(fourLayer?"PCBWB-LOCAL-THT-FOUR-LAYER-ZONED-DO-NOT-ORDER.zip":"PCBWB-LOCAL-THT-ZONED-DO-NOT-ORDER.zip"):fourLayer?(partsReview?"PCBWB-LOCAL-THT-FOUR-LAYER-PARTS-DO-NOT-ORDER.zip":"PCBWB-LOCAL-THT-FOUR-LAYER-REVIEW-DO-NOT-ORDER.zip"):partsReview?"PCBWB-LOCAL-THT-PARTS-DO-NOT-ORDER.zip":"PCBWB-LOCAL-THT-REVIEW-DO-NOT-ORDER.zip";document.body.append(a);
       a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
       if(zoneReview)filledReview={snapshot,base,zones:summary.filledZones};
       message.textContent=zoneReview?(fourLayer?"4層":"")+"銅箔充填・独立照合済み参考ZIP取得（発注不可） · ゾーン "+summary.zoneCount+" 件 · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · 正式BOM/CPL・シルク未対応":(fourLayer?"4層":"")+"独立照合済み参考ZIP取得（発注不可） · 警告 "+summary.findings+" 件 · エラー 0 / 未接続 0 · 部品穴 "+summary.componentHoles+" / ビア穴 "+summary.viaHoles+(partsReview?" · 参考部品・配置 "+summary.partsCount+" 件":"")+" · 独自部品の資料・型番未検証 · 正式BOM/CPL・シルク未対応";
@@ -588,5 +591,6 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   $("fabrication-parts").onclick=()=>requestFabrication(true);
   $("fabrication-zone").onclick=()=>requestFabrication(false,true);
   $("fabrication-shaped").onclick=()=>requestFabrication(false,false,true);
+  $("fabrication-shaped-parts").onclick=()=>requestFabrication(true,false,true);
   render();
 }
