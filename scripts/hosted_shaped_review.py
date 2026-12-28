@@ -54,14 +54,21 @@ def package_shaped_review(directory, document, limit):
             and a["drills"]["orderReady"] is False and a["drills"]["platingQualified"] is False
             and g["orderReady"] is False and g["outlineGeometryVerified"] is True
             and set(g["layers"]) == layers and set(g["maskGeometry"]) == {"F.Mask", "B.Mask"})
-    items = [g["outlineIdentity"], g["frontPasteGeometry"],
-             *g["layers"].values(), *g["maskGeometry"].values()]
+    # KiCad uses Protel extensions by default; the upstream geometry audit
+    # independently checks the X2 FileFunction against the same layer mapping.
+    layer_items = {**g["layers"], **g["maskGeometry"],
+                   "Edge.Cuts": g["outlineIdentity"], "F.Paste": g["frontPasteGeometry"]}
+    extensions = {"F.Cu": ".gtl", "B.Cu": ".gbl", "In1.Cu": ".g1",
+                  "In2.Cu": ".g2", "F.Mask": ".gts", "B.Mask": ".gbs",
+                  "Edge.Cuts": ".gm1", "F.Paste": ".gtp"}
+    items = list(layer_items.values())
     drill = a["drills"]["file"]
     names = [drill, *(p["file"] for p in items)]
     require(len(set(names)) == (9 if four else 7)
             and all(isinstance(n, str) and re.fullmatch(r"reference[\w.-]*", n) for n in names)
-            and drill.endswith(".drl")
-            and all(n.endswith(".gbr") for n in names[1:]))
+            and drill.lower().endswith(".drl")
+            and all(p["file"].lower().endswith((".gbr", extensions[layer]))
+                    for layer, p in layer_items.items()))
     fixed = {"design.json", "reference.kicad_pcb", "reference.kicad_dru", "drc.json"}
     records = m["files"]
     require(set(records) == fixed | {"plots/" + n for n in names}
