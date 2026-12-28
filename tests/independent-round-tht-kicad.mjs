@@ -457,6 +457,11 @@ for(const {doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBo
     assert.equal(m.filledPadParity.unassignedPads,m.bareNetParity.unassignedPads);
     assert.equal(m.filledPadParity.footprints,doc.components.length);
     assert.equal(m.filledPadParity.filledBoardSha256,m.files["reference.kicad_pcb"].sha256);
+    assert.equal(m.filledOutlineParity.serializedOutlineParityVerified,true);
+    assert.equal(m.filledOutlineParity.orderReady,false);
+    assert.equal(m.filledOutlineParity.outlineCount,1);
+    assert.deepEqual(m.filledOutlineParity.boundsMm,[100-doc.board.width/2,100-doc.board.height/2,100+doc.board.width/2,100+doc.board.height/2]);
+    assert.equal(m.filledOutlineParity.filledBoardSha256,m.files["reference.kicad_pcb"].sha256);
     assert.equal(m.zoneParity.length,1);
     assert.equal(m.zoneParity[0].layer,four?"In1.Cu":"F.Cu");
     assert.ok(m.zoneParity[0].polygonAreaMm2>0);
@@ -476,6 +481,9 @@ for(const {doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBo
     assert.equal(plotted.filledPadParity.filledBoardSha256,plotted.files["reference.kicad_pcb"].sha256);
     assert.equal(plotted.filledPadParity.pads,plotted.bareNetParity.pads);
     assert.equal(plotted.filledPadParity.footprints,doc.components.length);
+    assert.equal(plotted.filledOutlineParity.serializedOutlineParityVerified,true);
+    assert.deepEqual(plotted.filledOutlineParity.boundsMm,m.filledOutlineParity.boundsMm);
+    assert.equal(plotted.filledOutlineParity.filledBoardSha256,plotted.files["reference.kicad_pcb"].sha256);
     assert.equal(plotted.plotEvidence.filledBoardSha256,plotted.files["reference.kicad_pcb"].sha256);
     assert.equal(plotted.plotEvidence.drill.platedComponentHoles,6);
     assert.equal(plotted.plotEvidence.drill.platedViaHoles,candidate.report.expectedVias?.length??0);
@@ -494,6 +502,7 @@ import json,sys
 from pathlib import Path
 from scripts.mixed_copper_audit import audit_mixed_copper
 from scripts.detached_net_audit import audit_filled_route_parity, audit_filled_pad_parity
+from scripts.filled_outline_audit import audit_filled_outline_parity
 import re
 p=Path(sys.argv[1]); r=json.load(sys.stdin)
 paths=[x for x in (p/"plots").iterdir() if x.suffix.lower()!=".drl"]
@@ -509,6 +518,15 @@ route_report=audit_filled_route_parity(bare,filled)
 assert route_report["serializedRouteParityVerified"] is True
 pad_report=audit_filled_pad_parity(bare,filled)
 assert pad_report["serializedPadParityVerified"] is True
+outline_report=audit_filled_outline_parity(bare,filled,r["board"])
+assert outline_report["serializedOutlineParityVerified"] is True
+bad,n=re.subn(r'(\(gr_rect\b\s*\(start\s+)([-0-9.]+)(\s+)',
+    lambda m:m[1]+str(float(m[2])+0.01)+m[3],filled,count=1)
+assert n==1
+reject(lambda: audit_filled_outline_parity(bare,bad,r["board"]))
+bad=filled.rstrip()[:-1]+' (gr_line (start 80 80) (end 81 81) (stroke (width 0.05) (type default)) (layer "Edge.Cuts")))'
+reject(lambda: audit_filled_outline_parity(bare,bad,r["board"]))
+reject(lambda: audit_filled_outline_parity(bare,filled,dict(r["board"],width=r["board"]["width"]+0.01)))
 # Alter actual saved pad dimensions or net assignments, not the source model.
 bad,n=re.subn(r'(\(pad\b.*?\(size\s+)([0-9.]+)(\s+)',
     lambda m:m[1]+str(float(m[2])+0.01)+m[3],filled,count=1,flags=re.S)
