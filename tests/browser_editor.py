@@ -7081,6 +7081,24 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     lt("remove-route").click()
                     expect(lt("fabrication-shaped")).to_be_disabled()
                     expect(lt("fabrication-shaped-parts")).to_be_disabled()
+                    # A matching zone makes the candidate requestable, not
+                    # connected: the trace gap and ordinary denial must remain.
+                    expect(lt("fabrication-shaped-zone")).to_be_disabled()
+                    gap_net = next(route["net"] for route in before_shaped["routes"] if route["id"] == "T1")
+                    lt("zone-net").select_option(gap_net)
+                    lt("zone-add").click()
+                    expect(lt("fabrication-shaped-zone")).to_be_enabled()
+                    expect(lt("fabrication-shaped")).to_be_disabled()
+                    expect(lt("fabrication-shaped-parts")).to_be_disabled()
+                    gap_project = json.loads(lt("inspect").text_content())
+                    lt("fabrication-shaped-zone").click()
+                    expect(lt("fabrication-status")).to_contain_text("ハッシュ照合に失敗")
+                    assert len(calls) == 6
+                    assert calls[-1]["design"]["routes"] == gap_project["routes"]
+                    assert calls[-1]["zones"] == gap_project["zones"]
+                    assert json.loads(lt("inspect").text_content()) == gap_project
+                    lt("zone-remove").click()
+                    expect(lt("fabrication-shaped-zone")).to_be_disabled()
                 finally:
                     local_page.unroute("**/api/manufacturing-capabilities")
                     local_page.unroute("**"+endpoint)

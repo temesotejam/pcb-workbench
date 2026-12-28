@@ -210,10 +210,16 @@ def audit_mixed_mask(pads, through, gerber, *, side):
 
 def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, verify_mask=False,
                        common_mount_review=False, filled_board=None, four_layer=False,
-                       verify_back_paste=False, allow_shaped_plated=False, allow_shaped_filled=False):
+                       verify_back_paste=False, allow_shaped_plated=False, allow_shaped_filled=False,
+                        allow_shaped_zone_connectivity=False):
+    # Explicit geometry-only extension. A matching actual filled net is not
+    # a proof of continuity; the exporting caller must separately pass DRC.
+    if type(allow_shaped_zone_connectivity) is not bool or (allow_shaped_zone_connectivity and
+            allow_shaped_filled is not True):
+        raise ValueError("Explicit shaped zone connectivity geometry review required")
     if type(allow_shaped_filled) is not bool or (allow_shaped_filled and (
             allow_shaped_plated is not True or not isinstance(filled_board, str)
-            or preview.get("ratlines") != [])):
+            or (not allow_shaped_zone_connectivity and preview.get("ratlines") != []))):
         raise ValueError("Explicit fully routed shaped filled geometry review required")
     if type(allow_shaped_plated) is not bool or (allow_shaped_plated and (
             common_mount_review is not True or verify_paste is not True or verify_mask is not True

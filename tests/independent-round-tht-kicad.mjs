@@ -435,7 +435,15 @@ for(const {doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBo
     assert.throws(()=>prepareShapedZoneReview({...input,zones:[bad]}));
   assert.throws(()=>prepareShapedZoneReview({...input,zones:[]}));
   assert.throws(()=>prepareShapedZoneReview({...input,zones:[z,z]}));
-  assert.throws(()=>prepareShapedZoneReview({...input,design:{...doc,routes:doc.routes.slice(1)}}),/Fully routed/);
+  const gapDoc={...doc,routes:doc.routes.filter(route=>route.net!==z.net)};
+  const gapInput={...input,design:gapDoc};
+  const gapCandidate=prepareShapedZoneReview(gapInput);
+  assert.equal(gapCandidate.report.board,null);
+  assert.equal(gapCandidate.report.independentDrcExecuted,false);
+  assert.equal(gapCandidate.report.preview.ratlines.length,1);
+  assert.equal(gapCandidate.report.preview.ratlines[0].net,z.net);
+  const missingOther={...doc,routes:doc.routes.filter(route=>route.net===z.net)};
+  assert.throws(()=>prepareShapedZoneReview({...input,design:missingOther}),/Unrouted net without a matching copper zone/);
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-shaped-zone-test-"));
   try{
     const src=join(dir,"design.json"),out=join(dir,"review");
@@ -621,6 +629,31 @@ finally: copper.write_bytes(original)
     writeFileSync(src,JSON.stringify({...input,zones:[z,{...z,id:"Z2"}]}));
     assert.throws(()=>exportShapedZoneReview(src,join(dir,"denied")));
     assert.equal(existsSync(join(dir,"denied")),false);
-    console.log("Shaped zone fill candidate passed",four?4:2);
+    // The same shaped reference and 2/4-layer fixture now uses copper rather
+    // than a trace for one net. Real independent DRC must resolve that gap.
+    const gapPath=join(dir,"gap-design.json"),gapOut=join(dir,"gap-plots");
+    const gapSource=JSON.stringify({...gapInput,zones:[four?z:{...z,bounds:{xMin:-12,xMax:12,yMin:-5,yMax:-1.5}}]});
+    writeFileSync(gapPath,gapSource);
+    const connected=exportShapedZoneReview(gapPath,gapOut,{includeGerbers:true});
+    assert.equal(connected.drc.unconnected,0);
+    assert.equal(connected.drc.errors,0);
+    assert.equal(connected.orderReady,false);
+    assert.equal(connected.bareNetParity.tracks,plotted.bareNetParity.tracks-1);
+    assert.equal(connected.filledRouteParity.tracks,connected.bareNetParity.tracks);
+    const gapZip=new Uint8Array(execFileSync("python3",["-c",
+      "from pathlib import Path; import json,sys; from scripts.hosted_shaped_review import package_shaped_review; sys.stdout.buffer.write(package_shaped_review(Path(sys.argv[1]),json.loads(Path(sys.argv[2]).read_bytes()),32*1024*1024,filled_zone=True))",
+      gapOut,gapPath],{cwd:new URL("../",import.meta.url),maxBuffer:32*1024*1024}));
+    const gapSummary=await validateZoneZip(gapZip,new Uint8Array(readFileSync(gapPath)),zoneOptions);
+    assert.equal(gapSummary.zoneCount,1);
+    assert.equal(gapSummary.orderReady,false);
+    assert.equal(readFileSync(gapPath,"utf8"),gapSource);
+    // Same net label but the zone cannot touch either pad. A name match alone
+    // must never admit a manufacturing archive.
+    writeFileSync(gapPath,JSON.stringify({...gapInput,zones:[{...z,bounds:{xMin:-1,xMax:1,yMin:10,yMax:12}}]}));
+    assert.equal(prepareShapedZoneReview(JSON.parse(readFileSync(gapPath,"utf8"))).report.preview.ratlines.length,1);
+    const isolatedOut=join(dir,"isolated-zone");
+    assert.throws(()=>exportShapedZoneReview(gapPath,isolatedOut,{includeGerbers:true}),/Independent shaped zone DRC rejected/);
+    assert.equal(existsSync(isolatedOut),false);
+    console.log("Shaped zone fill and zone-only connectivity candidate passed",four?4:2);
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
