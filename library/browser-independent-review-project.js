@@ -1338,7 +1338,7 @@ export async function hostedCommonMixedZonedCombinedSummary(bytes,source,cached)
 
 // Shaped plated review: bound exact detached copper request and every audited
 // member. This validates delivery integrity, not fresh geometry or qualification.
-export async function hostedShapedPlatedReviewSummary(bytes,source){
+export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference=false}={}){
   const reject=()=>{throw Error("新パッド形状参考ZIP内部照合に失敗しました")};
   const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
@@ -1348,8 +1348,9 @@ export async function hostedShapedPlatedReviewSummary(bytes,source){
   const four=req.version===2;
   const manifest="review-manifest.json",marker="DO_NOT_ORDER.txt";
   const fixed=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json"];
+  if(assemblyReference)fixed.push("REFERENCE_ONLY-parts.csv","REFERENCE_ONLY-placement.csv");
   const {files,seen}=readCombinedFourInventory(bytes,[...fixed,manifest,marker],
-    /^plots\/reference[A-Za-z0-9_.-]*$/,four?15:13,max,reject);
+    /^plots\/reference[A-Za-z0-9_.-]*$/,(four?15:13)+(assemblyReference?2:0),max,reject);
   const parse=n=>JSON.parse(dec.decode(files[n]));
   const m=parse(manifest),a=m?.audit,g=a?.gerber,d=a?.drills;
   const layers=four?["F.Cu","In1.Cu","In2.Cu","B.Cu"]:["F.Cu","B.Cu"];
@@ -1380,5 +1381,41 @@ export async function hostedShapedPlatedReviewSummary(bytes,source){
      drc.violations.length!==m.drc.findings||drc.violations.some(v=>v.severity!=="warning")||
      !Number.isSafeInteger(d.platedComponentHoles)||d.platedComponentHoles<1||
      !Number.isSafeInteger(d.platedViaHoles)||d.platedViaHoles<0)reject();
-  return {findings:m.drc.findings,componentHoles:d.platedComponentHoles,viaHoles:d.platedViaHoles,layers:m.copperLayers,orderReady:false};
+  let partsCount;
+  if(assemblyReference){
+    partsCount=validateShapedAssemblyReference(req,m,dec.decode(files["REFERENCE_ONLY-parts.csv"]),
+      dec.decode(files["REFERENCE_ONLY-placement.csv"]),reject);
+  }else if(Object.hasOwn(m,"assemblyReference"))reject();
+  return {findings:m.drc.findings,componentHoles:d.platedComponentHoles,viaHoles:d.platedViaHoles,layers:m.copperLayers,orderReady:false,
+    ...(assemblyReference?{partsCount}:{})};
+}
+
+// Internal CSV scope and source parity, not physical centroid or supplier qualification.
+function validateShapedAssemblyReference(req,m,partsCsv,placementCsv,reject){
+  const a=m.assemblyReference,components=req.components;
+  if(!Array.isArray(components)||!components.length||components.length>64||
+     a?.format!=="pcbwb-shaped-assembly-reference"||a.version!==1||
+     a.components!==components.length||a.designSha256!==m.files["design.json"].sha256||
+     a.serializedAnchorParity!==true||["orderReady","supplierAuthenticated","centroidVerified","rotationQualified"].some(k=>a[k]!==false))reject();
+  const parts=parseReviewParts(partsCsv,["Scope","Design SHA-256","Designator","Declared LCSC (unverified)",
+    "Manufacturer part","Package","Mount","Reference URL","Drawing","Datum","Quantity"]);
+  const positions=parseReviewParts(placementCsv,["Scope","Design SHA-256","Designator","Model anchor X (mm)",
+    "Model anchor Y (mm)","Model rotation (deg)","KiCad anchor X (mm)","KiCad anchor Y (mm)","KiCad rotation (deg)","Side","Datum"]);
+  if(parts.length!==components.length||positions.length!==components.length||
+     new Set(components.map(c=>c.ref)).size!==components.length)reject();
+  const safe=v=>{const s=String(v??"");return typeof v==="string"&&/^[\s\uFEFF]*[=+\-@]/u.test(s)?"'"+s:s;};
+  const near=(s,v)=>typeof s==="string"&&/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?$/i.test(s)&&
+    Number.isFinite(v)&&Math.abs(Number(s)-v)<=1e-6;
+  for(let i=0;i<components.length;i++){
+    const {ref,reference,pcb}=components[i],p=parts[i],q=positions[i];
+    const plated=["pcbwb-shaped-tht-reference","pcbwb-round-tht-reference"].includes(reference?.format);
+    if(!plated&&reference?.format!=="pcbwb-exact-footprint-reference")reject();
+    const expected=["DO_NOT_ORDER_REFERENCE_ONLY",a.designSha256,ref,plated?"":reference.lcsc,reference.manufacturerPart,
+      reference.package,plated?"THT":"SMD",reference.source,reference.drawing,reference.datum,1].map(safe);
+    if(p.some((v,j)=>v!==expected[j])||q[0]!==expected[0]||q[1]!==a.designSha256||q[2]!==safe(ref)||
+       !near(q[3],pcb.x)||!near(q[4],pcb.y)||!near(q[5],pcb.rotation)||
+       !near(q[6],100+pcb.x)||!near(q[7],100-pcb.y)||!near(q[8],pcb.rotation)||
+       q[9]!=="Top"||q[10]!==safe(reference.datum))reject();
+  }
+  return components.length;
 }
