@@ -331,6 +331,46 @@ finally:
       assert.equal(assembly.files[name].bytes,bytes.length);
       assert.equal(existsSync(join(output,name)),false);
     }
+    const assemblyDelivery = `import hashlib,io,json,sys,zipfile
+from pathlib import Path
+from scripts.hosted_shaped_review import package_shaped_review
+d,ordinary,source=map(Path,sys.argv[1:]); doc=json.loads(source.read_bytes())
+limit=32*1024*1024
+def reject(fn):
+    try:
+        fn()
+    except (ValueError, KeyError):
+        return
+    raise AssertionError("invalid assembly delivery accepted")
+def package():
+    return package_shaped_review(d,doc,limit,assembly_reference=True)
+with zipfile.ZipFile(io.BytesIO(package())) as z:
+    assert z.testzip() is None
+    assert len(z.namelist()) == (17 if doc["version"]==2 else 15)
+    assert z.read("REFERENCE_ONLY-parts.csv") == (d/"REFERENCE_ONLY-parts.csv").read_bytes()
+    assert z.read("REFERENCE_ONLY-placement.csv") == (d/"REFERENCE_ONLY-placement.csv").read_bytes()
+reject(lambda: package_shaped_review(d,doc,limit))
+reject(lambda: package_shaped_review(ordinary,doc,limit,assembly_reference=True))
+p=d/"REFERENCE_ONLY-parts.csv"; mp=d/"review-manifest.json"
+original=p.read_bytes(); manifest=mp.read_bytes()
+try:
+    p.write_bytes(original+b"tampered")
+    reject(package)
+    changed=original.replace(b"DO_NOT_ORDER_REFERENCE_ONLY",b"ORDER_READY")
+    p.write_bytes(changed)
+    m=json.loads(manifest)
+    m["files"][p.name]={"bytes":len(changed),"sha256":hashlib.sha256(changed).hexdigest()}
+    mp.write_text(json.dumps(m))
+    reject(package)
+    p.write_bytes(original)
+    for flag in ("orderReady","supplierAuthenticated","centroidVerified","rotationQualified"):
+        m=json.loads(manifest); m["assemblyReference"][flag]=True
+        mp.write_text(json.dumps(m)); reject(package)
+finally:
+    p.write_bytes(original); mp.write_bytes(manifest)
+assert package()
+`;
+    execFileSync("python3",["-c",assemblyDelivery,assemblyDir,output,input],{cwd:new URL("../",import.meta.url)});
     assert.throws(()=>shapedAssemblyReference(doc,boardText.replace('(at 114 97)','(at 114.1 97)'),rev),/anchor mismatch/);
     assert.throws(()=>shapedAssemblyReference(doc,boardText.replace('(attr smd)','(attr through_hole)'),rev),/mount or side mismatch/);
     assert.throws(()=>exportShapedReview(input,assemblyDir,{assemblyReference:true}));
