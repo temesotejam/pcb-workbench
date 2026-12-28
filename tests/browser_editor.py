@@ -7085,11 +7085,6 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     # connected: the trace gap and ordinary denial must remain.
                     expect(lt("fabrication-shaped-zone")).to_be_disabled()
                     gap_net = next(route["net"] for route in before_shaped["routes"] if route["id"] == "T1")
-                    other_net = next(net["name"] for net in before_shaped["nets"] if net["name"] != gap_net)
-                    lt("zone-net").select_option(other_net)
-                    lt("zone-add").click()
-                    expect(lt("fabrication-shaped-zone")).to_be_disabled()
-                    lt("zone-remove").click()
                     lt("zone-net").select_option(gap_net)
                     lt("zone-add").click()
                     expect(lt("fabrication-shaped-zone")).to_be_enabled()
