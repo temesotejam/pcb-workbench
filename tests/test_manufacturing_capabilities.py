@@ -35,6 +35,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             local_tht_zone_runner=runner("local-tht-zone", b"local-tht-zone"),
             local_tht_four_zone_runner=runner("local-tht-four-zone", b"local-tht-four-zone"),
             shaped_review_runner=runner("shaped", b"shaped"),
+            shaped_assembly_runner=runner("shaped-assembly", b"shaped-assembly"),
             reference_runner=runner("reference", b'{"orderReady":false}'))
         self.thread = threading.Thread(target=self.http.serve_forever, daemon=True)
         self.thread.start()
@@ -61,6 +62,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
         expected = {
             server.API: "zip",
             server.SHAPED_REVIEW_API: "zip",
+            server.SHAPED_ASSEMBLY_API: "zip",
             server.COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API: "json",
             server.COMMON_MIXED_FOUR_ZONE_API: "json",
             server.COMMON_FOUR_ZONE_API: "json",
@@ -141,6 +143,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
         headers = {"Origin": self.origin, "Content-Type": "application/json"}
         cases = (
                 (server.SHAPED_REVIEW_API, "shaped", server.SHAPED_REVIEW_FILENAME),
+                (server.SHAPED_ASSEMBLY_API, "shaped-assembly", server.SHAPED_ASSEMBLY_FILENAME),
                 (server.COMMON_SINGLE_FOUR_API, "single", server.COMMON_SINGLE_FOUR_FILENAME),
                 (server.COMMON_SINGLE_FOUR_COMBINED_API, "combined", server.COMMON_SINGLE_FOUR_COMBINED_FILENAME),
                 (server.COMMON_MIXED_FOUR_API, "mixed", server.COMMON_MIXED_FOUR_FILENAME),
