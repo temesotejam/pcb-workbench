@@ -638,6 +638,29 @@ assert package()
     assert.ok(shapePreview.filledZones[0].contours.every(c=>c.length>=3&&c.every(([x,y])=>x>=z.bounds.xMin-1e-5&&x<=z.bounds.xMax+1e-5&&y>=z.bounds.yMin-1e-5&&y<=z.bounds.yMax+1e-5)));
     await assert.rejects(()=>validateZoneZip(zoneArchive,zoneSource,{withGeometry:true}));
     await assert.rejects(()=>validateZoneZip(zoneArchive,zoneSource));
+    const filledAssemblyArchive=new Uint8Array(execFileSync("python3",["-c",
+      "from pathlib import Path; import json,sys; from scripts.hosted_shaped_review import package_shaped_review; sys.stdout.buffer.write(package_shaped_review(Path(sys.argv[1]),json.loads(Path(sys.argv[2]).read_bytes()),32*1024*1024,filled_zone=True,assembly_reference=True))",
+      zoneAssemblyDir,src],{cwd:new URL("../",import.meta.url),maxBuffer:32*1024*1024}));
+    const combinedOptions={filledZone:true,assemblyReference:true,withGeometry:true};
+    const combined=await validateZoneZip(filledAssemblyArchive,zoneSource,combinedOptions);
+    assert.equal(combined.partsCount,doc.components.length);
+    assert.equal(combined.zoneCount,1);
+    assert.equal(combined.filledZones[0].id,z.id);
+    assert.equal(combined.orderReady,false);
+    await assert.rejects(()=>validateZoneZip(filledAssemblyArchive,zoneSource,zoneOptions));
+    await assert.rejects(()=>validateZoneZip(zoneArchive,zoneSource,combinedOptions));
+    await assert.rejects(()=>validateZoneZip(filledAssemblyArchive,zoneSource,{assemblyReference:true}));
+    const combinedMembers=unzipZone(filledAssemblyArchive);
+    for(const mutate of [m=>delete m.independentAnchorEvidence,
+      m=>m.independentAnchorEvidence.bareBoardSha256="0".repeat(64),
+      m=>m.independentAnchorEvidence.boardSha256="0".repeat(64),
+      m=>m.independentAnchorEvidence.format="pcbwb-shaped-independent-anchor-audit",
+      m=>m.independentAnchorEvidence.positions[0].kiCadXmm+=1,
+      m=>m.assemblyReference.centroidVerified=true,
+      m=>m.filledPadParity.filledBoardSha256="0".repeat(64)]){
+      const changed=structuredClone(zoneAssembly);mutate(changed);
+      await assert.rejects(()=>validateZoneZip(zipZone({...combinedMembers,"review-manifest.json":zoneBytes(JSON.stringify(changed))}),zoneSource,combinedOptions));
+    }
     const zoneMembers=unzipZone(zoneArchive);
     for(const mutate of [m=>m.zoneParity[0].filledPolygons++,m=>m.zoneParity[0].net="wrong",
       m=>m.filledPadParity.filledBoardSha256="0".repeat(64),m=>m.plotEvidence.drill.sha256="0".repeat(64),
