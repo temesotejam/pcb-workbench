@@ -56,7 +56,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <button type="button" id="local-tht-fabrication-shaped" disabled>新パッド形状：独立DRC・Gerber・ドリル参考ZIP取得</button>
   <button type="button" id="local-tht-fabrication-shaped-parts" disabled>新パッド形状：部品・配置参考CSVを含むZIP取得</button>
   <button type="button" id="local-tht-fabrication-shaped-zone" disabled>新パッド形状：銅箔充填・製造参考ZIP取得</button>
-  <p>矩形・長円形を含む配線済み設計専用（ゾーンありは専用ボタン）。PCB投影のみを送信します。参考CSVは基準点であり、実装重心・実装回転・供給元未検証。正式BOM/CPL・シルク・実装資格なし、発注不可。</p>
+  <p>矩形・長円形を含む設計専用（ゾーンなしは配線済み必須、ゾーンありは独立充填・接続検証）。PCB投影のみを送信します。参考CSVは基準点であり、実装重心・実装回転・供給元未検証。正式BOM/CPL・シルク・実装資格なし、発注不可。</p>
   <button type="button" id="local-tht-fabrication-cancel" disabled>製造ZIP取得を中止</button>
   <p id="local-tht-fabrication-status" role="status">同一オリジンの製造レビューサービスが必要です。GitHub Pages単体では実行できません。</p>
   <h3>独自THT部品を登録・配置（参考形状）</h3>
@@ -394,8 +394,12 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     $("fabrication-shaped").disabled=fabricationBusy||state?.report.shapedPlatedPreview!==true||
       !!state.document.project.zones?.length||!!state.report.preview.ratlines.length;
     $("fabrication-shaped-parts").disabled=$("fabrication-shaped").disabled;
-    $("fabrication-shaped-zone").disabled=fabricationBusy||state?.report.shapedPlatedPreview!==true||
-      !state.document.project.zones?.length||!!state.report.preview.ratlines.length;
+    let shapedZoneCandidate=false;
+    if(state?.report.shapedPlatedPreview===true&&state.document.project.zones?.length){
+      try{checkCommonZoneConnectivityCandidate(state.document.project.zones,state.report.preview.ratlines);shapedZoneCandidate=true;}catch{}
+    }
+    $("fabrication-shaped-zone").disabled=fabricationBusy||!shapedZoneCandidate;
+    $("fabrication-shaped-zone").title="未配線ネットには同名のゾーンが必要です。接続は充填後の独立DRCで確認します。";
     $("fabrication-zone").title="未配線ネットには同名のゾーンが必要です。接続は充填後の独立DRCで確認します。";
     $("fabrication-zone").textContent=(four()?"4層":"")+"銅箔充填・独立DRC・製造参考ZIP取得";
     $("fabrication-parts").disabled=$("fabrication").disabled;
