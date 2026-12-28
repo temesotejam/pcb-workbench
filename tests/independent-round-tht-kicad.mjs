@@ -198,3 +198,55 @@ for(const {result,doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parse
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
 console.log("Eight shaped plated board reference geometry, KiCad DRC, Gerber, serialized net and Excellon parity cases passed");
+
+import {exportShapedReview,shapedPlotNames} from "../scripts/shaped-plated-review-export.mjs";
+import {existsSync,readdirSync} from "node:fs";
+import {createHash} from "node:crypto";
+for(const {doc:original} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBoard).filter(c=>c.doc.components[0].pcb.rotation===0)){
+  const four=original.version===2,doc=structuredClone(original);
+  // Mixed top SMD with a plated via escape: no synthetic supplier or placement approval.
+  const passive=JSON.parse(readFileSync(new URL("./fixtures/uniroyal-independent-land-pattern.json",import.meta.url),"utf8"));
+  doc.components.push({ref:"R1",reference:passive,pcb:{x:14,y:3,rotation:0}});
+  const endpoint={ref:"R1",pin:"1"};
+  doc.nets[2].pins.push(endpoint);
+  doc.routes.push({id:"T4",net:"N3",from:{ref:"J2",pin:"3"},to:endpoint,layer:"top",width:.3,waypoints:[]});
+  doc.routes[0].waypoints=[{x:0,y:-3,via:{diameter:.8,drill:.4,...(four?{toLayer:"bottom"}:{})}}];
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-shaped-export-test-"));
+  try{
+    const input=join(dir,"input.json"),output=join(dir,"review"),snapshot=JSON.stringify(doc);
+    writeFileSync(input,snapshot);
+    const manifest=exportShapedReview(input,output);
+    assert.equal(manifest.orderReady,false);
+    assert.equal(manifest.manufacturingQualified,false);
+    assert.equal(manifest.independentDrcExecuted,true);
+    assert.equal(manifest.drc.unconnected,0);
+    assert.equal(manifest.copperLayers,four?4:2);
+    assert.equal(manifest.audit.drills.platedComponentHoles,6);
+    assert.equal(manifest.audit.drills.platedViaHoles,1);
+    assert.equal(manifest.audit.nets.pads,8);
+    assert.equal(manifest.audit.nets.vias,1);
+    assert.equal(manifest.audit.gerber.mountClass,"mixed");
+    assert.equal(manifest.audit.gerber.frontPasteGeometry.padFlashes,2);
+    assert.equal(readdirSync(join(output,"plots")).length,four?9:7);
+    assert.ok(existsSync(join(output,"DO_NOT_ORDER.txt")));
+    for(const [n,r] of Object.entries(manifest.files)){
+      const b=readFileSync(join(output,n));
+      assert.equal(b.length,r.bytes);
+      assert.equal(createHash("sha256").update(b).digest("hex"),r.sha256);
+    }
+    const records=Object.fromEntries(Object.entries(manifest.files).filter(([n])=>n.startsWith("plots/")).map(([n,r])=>[n.slice(6),r]));
+    assert.equal(shapedPlotNames(manifest.audit,records,four).length,four?9:7);
+    assert.throws(()=>shapedPlotNames(manifest.audit,{...records,"unexpected.gbr":{bytes:1,sha256:"0"}},four));
+    const bad=structuredClone(records);
+    bad[manifest.audit.gerber.outlineIdentity.file].sha256="bad";
+    assert.throws(()=>shapedPlotNames(manifest.audit,bad,four));
+    assert.throws(()=>exportShapedReview(input,output));
+    assert.equal(readFileSync(input,"utf8"),snapshot);
+    const unrouted=structuredClone(doc);unrouted.routes.pop();
+    writeFileSync(input,JSON.stringify(unrouted));
+    const denied=join(dir,"denied");
+    assert.throws(()=>exportShapedReview(input,denied),/Fully routed/);
+    assert.equal(existsSync(denied),false);
+    console.log("Shaped mixed via review export passed",four?4:2);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
