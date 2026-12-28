@@ -658,12 +658,12 @@ finally: copper.write_bytes(original)
     assert.equal(gapPreview.filledZones.length,1);
     assert.equal(gapPreview.filledZones[0].contours.length,connected.zoneParity[0].filledPolygons);
     const {localThtConnectivityView}=await import("../site/local-tht-command.js");
-    const snapshot={report:gapCandidate.report},base={};
-    const review={snapshot,base,zones:gapPreview.filledZones};
-    assert.equal(localThtConnectivityView(snapshot,base,review).ratlines.length,0);
-    assert.equal(localThtConnectivityView(snapshot,base,review,true).ratlines.length,1);
-    assert.equal(localThtConnectivityView({...snapshot},base,review).ratlines.length,1);
-    assert.equal(localThtConnectivityView(snapshot,{},review).zones.length,0);
+    const previewSnapshot={report:gapCandidate.report},base={};
+    const review={snapshot:previewSnapshot,base,zones:gapPreview.filledZones};
+    assert.equal(localThtConnectivityView(previewSnapshot,base,review).ratlines.length,0);
+    assert.equal(localThtConnectivityView(previewSnapshot,base,review,true).ratlines.length,1);
+    assert.equal(localThtConnectivityView({...previewSnapshot},base,review).ratlines.length,1);
+    assert.equal(localThtConnectivityView(previewSnapshot,{},review).zones.length,0);
     assert.equal(readFileSync(gapPath,"utf8"),gapSource);
     // Same net label but the zone cannot touch either pad. A name match alone
     // must never admit a manufacturing archive.
