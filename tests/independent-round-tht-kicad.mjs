@@ -497,6 +497,39 @@ for(const {doc} of shapedBoardCases(assert,buildRoundThtReviewBoard,parseKicadBo
       assert.equal(bytes.length,record.bytes);
       assert.equal(createHash("sha256").update(bytes).digest("hex"),record.sha256);
     }
+    const verifyDelivery=String.raw`
+import io,json,sys,zipfile
+from pathlib import Path
+from scripts.hosted_shaped_review import package_shaped_review
+p=Path(sys.argv[1]); doc=json.loads(Path(sys.argv[2]).read_bytes())
+limit=32*1024*1024
+def package(): return package_shaped_review(p,doc,limit,filled_zone=True)
+def reject(fn):
+    try: fn()
+    except ValueError: return
+    raise AssertionError("invalid filled shaped delivery admitted")
+with zipfile.ZipFile(io.BytesIO(package())) as z:
+    assert set(z.namelist()) == set(json.loads((p/"review-manifest.json").read_bytes())["files"]) | {"review-manifest.json","DO_NOT_ORDER.txt"}
+reject(lambda: package_shaped_review(p,doc["design"],limit))
+mfile=p/"review-manifest.json"; original=mfile.read_bytes()
+try:
+    for field in ("filledRouteParity","filledPadParity","filledOutlineParity","plotEvidence"):
+        m=json.loads(original); m[field]["filledBoardSha256"]="0"*64
+        mfile.write_text(json.dumps(m))
+        reject(package)
+    m=json.loads(original); m["zoneParity"][0]["filledPolygons"]+=1
+    mfile.write_text(json.dumps(m)); reject(package)
+finally:
+    mfile.write_bytes(original)
+board=p/"reference.kicad_pcb"; raw=board.read_bytes()
+try:
+    board.write_bytes(raw+b" ")
+    reject(package)
+finally:
+    board.write_bytes(raw)
+assert package()
+`;
+    execFileSync("python3",["-c",verifyDelivery,plotDir,src],{cwd:new URL("../",import.meta.url)});
     const verifyPlot=String.raw`
 import json,sys
 from pathlib import Path

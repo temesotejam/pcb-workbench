@@ -7,7 +7,7 @@ import re
 import zipfile
 
 
-def package_shaped_review(directory, document, limit, *, assembly_reference=False):
+def package_shaped_review(directory, document, limit, *, assembly_reference=False, filled_zone=False):
     """Bind exact file inventory, design and audit records before ZIP delivery.
 
     The trusted exporter already ran independent DRC and geometry audits.
@@ -35,17 +35,31 @@ def package_shaped_review(directory, document, limit, *, assembly_reference=Fals
     require(not directory.is_symlink() and directory.is_dir())
     manifest_bytes = take(directory / "review-manifest.json")
     m = json.loads(manifest_bytes)
-    require(document["format"] == "pcbwb-detached-round-tht-board"
-            and type(document["version"]) is int and document["version"] in (1, 2))
-    four = document["version"] == 2
-    require(m["format"] == "pcbwb-shaped-plated-fabrication-review"
+    require(not (assembly_reference and filled_zone))
+    if filled_zone:
+        require(document["format"] == "pcbwb-shaped-zone-review"
+                and type(document["version"]) is int and document["version"] == 1
+                and "plotEvidence" in m and "assemblyReference" not in m)
+    else:
+        require("plotEvidence" not in m)
+    model = document["design"] if filled_zone else document
+    require(model["format"] == "pcbwb-detached-round-tht-board"
+            and type(model["version"]) is int and model["version"] in (1, 2))
+    four = model["version"] == 2
+    expected_format = "pcbwb-shaped-zone-plot-review" if filled_zone else "pcbwb-shaped-plated-fabrication-review"
+    require(m["format"] == expected_format
             and type(m["version"]) is int and m["version"] == 1
             and m["status"] == "review-only"
             and m["orderReady"] is False and m["manufacturingQualified"] is False
             and m["independentDrcExecuted"] is True
             and m["copperLayers"] == (4 if four else 2)
             and m["drc"]["errors"] == 0 and m["drc"]["unconnected"] == 0)
-    a = m["audit"]
+    if filled_zone:
+        evidence = m["plotEvidence"]
+        a = {"format": "pcbwb-shaped-plated-parity", "version": 1, "orderReady": False,
+             "nets": m["bareNetParity"], "gerber": evidence["gerber"], "drills": evidence["drill"]}
+    else:
+        a = m["audit"]
     g = a["gerber"]
     layers = {"F.Cu", "B.Cu"} | ({"In1.Cu", "In2.Cu"} if four else set())
     require(a["format"] == "pcbwb-shaped-plated-parity" and a["version"] == 1
@@ -72,6 +86,39 @@ def package_shaped_review(directory, document, limit, *, assembly_reference=Fals
                     for layer, p in layer_items.items()))
     fixed = {"design.json", "reference.kicad_pcb", "reference.kicad_dru", "drc.json"}
     records = m["files"]
+    if filled_zone:
+        fixed.add("bare.kicad_pcb")
+        filled_hash = records["reference.kicad_pcb"]["sha256"]
+        require(evidence["filledBoardSha256"] == filled_hash
+                and evidence["drill"]["sha256"] == records["plots/" + drill]["sha256"])
+        for key, flag in (("filledRouteParity", "serializedRouteParityVerified"),
+                          ("filledPadParity", "serializedPadParityVerified"),
+                          ("filledOutlineParity", "serializedOutlineParityVerified")):
+            parity = m[key]
+            require(parity[flag] is True and parity["orderReady"] is False
+                    and parity["filledBoardSha256"] == filled_hash)
+        route, pad, outline = (m[k] for k in ("filledRouteParity", "filledPadParity", "filledOutlineParity"))
+        require(all(type(route[k]) is int and route[k] == a["nets"][k] for k in ("tracks", "vias"))
+                and all(type(pad[k]) is int and pad[k] == a["nets"][k] for k in ("pads", "unassignedPads"))
+                and pad["footprints"] == len(model["components"])
+                and outline["outlineCount"] == 1)
+        from .zone_fill import zone_specs
+        specs = zone_specs(document["zones"], native_four_layer=True)
+        zones = m["zoneParity"]
+        require(isinstance(zones, list) and len(zones) == len(specs))
+        seen = set()
+        totals = dict.fromkeys(layers, 0)
+        for z in zones:
+            ident = z["id"]
+            require(ident in specs)
+            net, layer, _, _ = specs[ident]
+            require(ident not in seen and z["net"] == net and z["layer"] == layer
+                    and layer in totals and type(z["filledPolygons"]) is int and z["filledPolygons"] > 0
+                    and type(z["polygonAreaMm2"]) in (int, float) and 0 < z["polygonAreaMm2"] <= 10000)
+            seen.add(ident)
+            totals[layer] += z["filledPolygons"]
+        require(all(type(g["layers"][layer]["regions"]) is int
+                    and g["layers"][layer]["regions"] == total for layer, total in totals.items()))
     assembly_names = {"REFERENCE_ONLY-parts.csv", "REFERENCE_ONLY-placement.csv"}
     if assembly_reference:
         summary = m["assemblyReference"]
