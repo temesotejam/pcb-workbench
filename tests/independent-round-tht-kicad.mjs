@@ -322,6 +322,20 @@ finally:
     assert.equal(assemblySummary.rotationQualified,false);
     assert.equal(assemblySummary.orderReady,false);
     assert.equal(assemblySummary.designSha256,assembly.files["design.json"].sha256);
+    // Independent KiCad-generated position rows, not just serialized anchor parsing.
+    const independentAnchor=JSON.parse(execFileSync("node",["scripts/shaped-assembly-anchor-audit.mjs",assemblyDir],
+      {cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}));
+    assert.equal(independentAnchor.anchorParity,true);
+    assert.equal(independentAnchor.modelAngleParity,true);
+    assert.equal(independentAnchor.components,3);
+    assert.equal(independentAnchor.designSha256,rev);
+    assert.equal(independentAnchor.boardSha256,assembly.files["reference.kicad_pcb"].sha256);
+    assert.equal(independentAnchor.placementSha256,assembly.files["REFERENCE_ONLY-placement.csv"].sha256);
+    assert.equal(independentAnchor.orderReady,false);
+    assert.equal(independentAnchor.centroidVerified,false);
+    assert.equal(independentAnchor.positions.find(p=>p.ref==="R1").kiCadYmm,-97);
+    assert.throws(()=>execFileSync("node",["scripts/shaped-assembly-anchor-audit.mjs",output],
+      {cwd:new URL("../",import.meta.url),stdio:"pipe",timeout:120000}));
     assert.ok(partsCsv.includes('"THT"')&&partsCsv.includes('"SMD"'));
     assert.ok(placementCsv.includes('"14","3","0","114","97","0","Top"'));
     for(const [name,expected] of [["REFERENCE_ONLY-parts.csv",partsCsv],["REFERENCE_ONLY-placement.csv",placementCsv]]){
