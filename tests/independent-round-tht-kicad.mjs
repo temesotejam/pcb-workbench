@@ -348,6 +348,37 @@ finally:
       assert.equal(assembly.files[name].bytes,bytes.length);
       assert.equal(existsSync(join(output,name)),false);
     }
+    {
+    // Explicit supplier/physical-offset evidence on the fresh exact review snapshot.
+    const ev=JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",assemblyDir],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}));
+    assert.equal(ev.filledZone,false);
+    assert.equal(ev.placements.length,doc.components.length);
+    const evidencePath=join(dir,"bare-correction.json");
+    const originalEvidence=JSON.stringify(ev);
+    for(const [i,p] of ev.placements.entries()){
+      assert.equal(p.supplierLcsc,null);
+      assert.equal(p.offsetXmm,null);
+      const code=p.declaredLcsc??("C999999"+(i+1));
+      Object.assign(p,{supplierLcsc:code,supplierUrl:"https://jlcpcb.com/partdetail/"+code,supplierSource:"Synthetic CI fixture only",offsetXmm:.125,offsetYmm:-.25,angleOffsetDeg:15,datumSource:"Synthetic datum only",orientationSource:"Synthetic orientation only"});
+    }
+    writeFileSync(evidencePath,JSON.stringify(ev));
+    const evaluated=JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",assemblyDir,evidencePath],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}));
+    assert.equal(evaluated.freshIndependentPosAudit,true);
+    assert.equal(evaluated.orderReady,false);
+    assert.equal(evaluated.supplierAuthenticated,false);
+    assert.equal(evaluated.placements.length,doc.components.length);
+    assert.equal(evaluated.freshIndependentDrc,false);
+    const anchorByRef=new Map(independentAnchor.positions.map(p=>[p.ref,p]));
+    for(const p of evaluated.placements){
+      const a=anchorByRef.get(p.ref),[dx,dy]=[[.125,-.25],[.25,.125],[-.125,.25],[-.25,-.125]][a.modelRotationDeg/90];
+      assert.ok(Math.abs(p.candidateXmm-(a.kiCadXmm+dx))<.000001);
+      assert.ok(Math.abs(p.candidateYmm-(a.kiCadYmm+dy))<.000001);
+      assert.equal(p.candidateRotationDeg,(a.modelRotationDeg+15)%360);
+    }
+    // Reuse template admission to check the same archived source without modifying it.
+    assert.equal(JSON.stringify(JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",assemblyDir],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}))),originalEvidence);
+
+    }
     const assemblyDelivery = `import hashlib,io,json,sys,zipfile
 from pathlib import Path
 from scripts.hosted_shaped_review import package_shaped_review
@@ -638,6 +669,37 @@ assert package()
     assert.ok(shapePreview.filledZones[0].contours.every(c=>c.length>=3&&c.every(([x,y])=>x>=z.bounds.xMin-1e-5&&x<=z.bounds.xMax+1e-5&&y>=z.bounds.yMin-1e-5&&y<=z.bounds.yMax+1e-5)));
     await assert.rejects(()=>validateZoneZip(zoneArchive,zoneSource,{withGeometry:true}));
     await assert.rejects(()=>validateZoneZip(zoneArchive,zoneSource));
+    {
+    // Explicit supplier/physical-offset evidence on the fresh exact review snapshot.
+    const ev=JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",zoneAssemblyDir],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}));
+    assert.equal(ev.filledZone,true);
+    assert.equal(ev.placements.length,doc.components.length);
+    const evidencePath=join(dir,"filled-correction.json");
+    const originalEvidence=JSON.stringify(ev);
+    for(const [i,p] of ev.placements.entries()){
+      assert.equal(p.supplierLcsc,null);
+      assert.equal(p.offsetXmm,null);
+      const code=p.declaredLcsc??("C999999"+(i+1));
+      Object.assign(p,{supplierLcsc:code,supplierUrl:"https://jlcpcb.com/partdetail/"+code,supplierSource:"Synthetic CI fixture only",offsetXmm:.125,offsetYmm:-.25,angleOffsetDeg:15,datumSource:"Synthetic datum only",orientationSource:"Synthetic orientation only"});
+    }
+    writeFileSync(evidencePath,JSON.stringify(ev));
+    const evaluated=JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",zoneAssemblyDir,evidencePath],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}));
+    assert.equal(evaluated.freshIndependentPosAudit,true);
+    assert.equal(evaluated.orderReady,false);
+    assert.equal(evaluated.supplierAuthenticated,false);
+    assert.equal(evaluated.placements.length,doc.components.length);
+    assert.equal(evaluated.freshIndependentDrc,false);
+    const anchorByRef=new Map(anchor.positions.map(p=>[p.ref,p]));
+    for(const p of evaluated.placements){
+      const a=anchorByRef.get(p.ref),[dx,dy]=[[.125,-.25],[.25,.125],[-.125,.25],[-.25,-.125]][a.modelRotationDeg/90];
+      assert.ok(Math.abs(p.candidateXmm-(a.kiCadXmm+dx))<.000001);
+      assert.ok(Math.abs(p.candidateYmm-(a.kiCadYmm+dy))<.000001);
+      assert.equal(p.candidateRotationDeg,(a.modelRotationDeg+15)%360);
+    }
+    // Reuse template admission to check the same archived source without modifying it.
+    assert.equal(JSON.stringify(JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",zoneAssemblyDir],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}))),originalEvidence);
+
+    }
     const filledAssemblyArchive=new Uint8Array(execFileSync("python3",["-c",
       "from pathlib import Path; import json,sys; from scripts.hosted_shaped_review import package_shaped_review; sys.stdout.buffer.write(package_shaped_review(Path(sys.argv[1]),json.loads(Path(sys.argv[2]).read_bytes()),32*1024*1024,filled_zone=True,assembly_reference=True))",
       zoneAssemblyDir,src],{cwd:new URL("../",import.meta.url),maxBuffer:32*1024*1024}));

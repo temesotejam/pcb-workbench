@@ -220,3 +220,51 @@ test("portable project: malformed archives and foreign refs rejected before open
  assert.throws(()=>createCommonVariantProject(d,t,null));
  assert.throws(()=>readCommonVariantProject("x".repeat(4000001)));
 });
+
+
+import {shapedEvidenceTemplate,shapedEvidenceReview} from "../site/shaped-assembly-evidence.js";
+test("shaped assembly evidence requires exact source identity and explicit supplier/offset evidence",()=>{
+ for(const filledZone of [false,true])for(const angle of [0,90,180,270]){
+  const binding={designSha256:"1".repeat(64),boardSha256:"2".repeat(64),manifestSha256:"3".repeat(64),
+    partsSha256:"4".repeat(64),placementSha256:"5".repeat(64),bareBoardSha256:filledZone?"6".repeat(64):null,filledZone};
+  const model={version:filledZone?2:1,components:[
+    {ref:"J1",reference:{format:"pcbwb-shaped-tht-reference",manufacturerPart:"SYNTHETIC J",package:"TEST J"},pcb:{x:-2,y:3,rotation:angle}},
+    {ref:"R1",reference:{format:"pcbwb-exact-footprint-reference",lcsc:"C123",manufacturerPart:"SYNTHETIC R",package:"TEST R"},pcb:{x:5,y:-4,rotation:angle}}
+  ]};
+  const positions=model.components.map(c=>({ref:c.ref,side:"Top",modelXmm:c.pcb.x,modelYmm:c.pcb.y,
+    modelRotationDeg:angle,kiCadXmm:100+c.pcb.x,kiCadYmm:c.pcb.y-100,kiCadRotationDeg:angle}));
+  const t=shapedEvidenceTemplate(model,binding),original=JSON.stringify(t);
+  assert.equal(t.placements[0].declaredLcsc,null);
+  assert.equal(t.placements[1].declaredLcsc,"C123");
+  assert.ok(t.placements.every(p=>p.supplierLcsc===null&&p.offsetXmm===null&&p.datumSource===null));
+  assert.throws(()=>shapedEvidenceReview(model,binding,positions,t));
+  const e=JSON.parse(original);
+  for(const p of e.placements){
+   const code=p.ref==="J1"?"C456":"C123";
+   Object.assign(p,{supplierLcsc:code,supplierUrl:"https://jlcpcb.com/partdetail/"+code,
+    supplierSource:"Synthetic fixture only",offsetXmm:1,offsetYmm:2,angleOffsetDeg:-90,
+    datumSource:"Synthetic datum",orientationSource:"Synthetic angle"});
+  }
+  const before=JSON.stringify(e),out=shapedEvidenceReview(model,binding,positions,e);
+  const [dx,dy]=[[1,2],[-2,1],[-1,-2],[2,-1]][angle/90];
+  assert.equal(out.placements[0].candidateXmm,98+dx);
+  assert.equal(out.placements[0].candidateYmm,-97+dy);
+  assert.equal(out.placements[0].candidateRotationDeg,(angle+270)%360);
+  for(const f of ["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady"])assert.equal(out[f],false);
+  assert.equal(JSON.stringify(t),original);
+  assert.equal(JSON.stringify(e),before);
+  for(const mutate of [
+    q=>q.designSha256="0".repeat(64),q=>q.boardSha256="0".repeat(64),q=>q.manifestSha256="0".repeat(64),
+    q=>q.partsSha256="0".repeat(64),q=>q.placementSha256="0".repeat(64),q=>q.bareBoardSha256="0".repeat(64),
+    q=>q.filledZone=!q.filledZone,q=>q.placements.pop(),q=>q.placements.push(q.placements[0]),
+    q=>q.placements[0].manufacturerPart="DIFFERENT",q=>q.placements[0].mount="SMD",q=>q.placements[0].side="Bottom",
+    q=>q.placements[0].supplierLcsc="C123",q=>q.placements[1].supplierLcsc="C999",
+    q=>q.placements[0].supplierUrl="https://example.invalid/",q=>q.placements[0].supplierSource=" ",
+    q=>q.placements[0].offsetXmm=101,q=>q.placements[0].angleOffsetDeg=361,q=>q.placements[0].datumSource=null,
+    q=>q.placements[0].orderReady=true]){
+   const bad=JSON.parse(before);mutate(bad);assert.throws(()=>shapedEvidenceReview(model,binding,positions,bad));
+  }
+  const bad=JSON.parse(JSON.stringify(positions));bad[0].kiCadXmm+=.01;
+  assert.throws(()=>shapedEvidenceReview(model,binding,bad,e));
+ }
+});
