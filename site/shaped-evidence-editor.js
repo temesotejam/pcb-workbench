@@ -138,6 +138,7 @@ $("fresh-open").onclick=async()=>{
   if(!stagedSource&&!$("fresh-source").files[0]){status("検証用JSONを選択してください");return;}
   if(!window.confirm("現在のレビュー用設計スナップショットを同一オリジンの検証サービスへ送信しますか？ 発注は行いません。"))return;
   busy=true;freshController=new AbortController();const controller=freshController;
+  if(stagedSource)$("fresh-source-note").textContent="設計画面から受信したスナップショットを検証に使用します。以後の編集は反映されません。";
   resetSession();status("新規独立検証中（サーバー）…");
   try{
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(390000)]);
