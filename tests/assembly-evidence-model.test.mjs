@@ -268,3 +268,45 @@ test("shaped assembly evidence requires exact source identity and explicit suppl
   assert.throws(()=>shapedEvidenceReview(model,binding,bad,e));
  }
 });
+
+import {observeShapedSuppliers} from "../site/shaped-supplier-observation.js";
+test("shaped supplier observation: exact ID only, deduplicated and review-only",async()=>{
+ const hash="1".repeat(64),row=(ref,id,mpn="TEST",pkg="0603")=>({ref,supplierLcsc:id,manufacturerPart:mpn,package:pkg,mount:"SMD",supplierUrl:"https://jlcpcb.com/partdetail/"+id});
+ const flags=["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady"];
+ const review={format:"pcbwb-shaped-assembly-evidence-review",version:1,userSuppliedEvidenceOnly:true,
+   designSha256:hash,boardSha256:hash,manifestSha256:hash,evidenceSha256:hash,
+   ...Object.fromEntries(flags.map(k=>[k,false])),
+   placements:[row("R1","C123"),row("R2","C123"),row("R3","C456"),row("R4","C789"),row("R5","C111"),row("R6","C222"),row("R7","C333")]};
+ const original=JSON.stringify(review),requests=[];
+ const fetcher=async(url,opts)=>{
+   requests.push({url,opts});
+   const id=new URL(url).searchParams.get("q");
+   if(id==="C333")throw Error("network");
+   const values={C123:[{lcsc:123,mfr:"TEST",package:"0603",stock:999}],
+    C456:[{lcsc:456,mfr:"OTHER",package:"0603"}],
+    C789:[{lcsc:789,mfr:"TEST",package:"0603"},{lcsc:789,mfr:"OTHER",package:"0603"}],
+    C111:[{lcsc:123,mfr:"TEST",package:"0603"}],C222:[{lcsc:222,mfr:"TEST"}]};
+   return {ok:true,json:async()=>({components:values[id]})};
+ };
+ const now=()=>"2026-12-29T00:36:00.000Z", result=await observeShapedSuppliers(review,{fetcher,now});
+ assert.deepEqual(result.observations.map(o=>o.status),["identity-match","identity-mismatch","ambiguous","not-returned","incomplete","unavailable"]);
+ assert.equal(requests.length,6);assert.deepEqual(result.observations[0].refs,["R1","R2"]);
+ assert.equal(result.allIdentityMatches,false);assert.equal(JSON.stringify(review),original);
+ assert.equal("stock" in result.observations[0],false);assert.equal(result.evidenceSha256,hash);
+ for(const flag of flags)assert.equal(result[flag],false);
+ for(const q of requests){
+  assert.match(q.url,/^https:\/\/jlcsearch\.tscircuit\.com\/api\/search\?q=C\d+&limit=30&full=true$/);
+  assert.equal(q.opts.credentials,"omit");
+ }
+ for(const bad of [{...review,orderReady:true},{...review,evidenceSha256:"invalid"},
+   {...review,placements:[row("R1","C123"),row("r1","C456")]},
+   {...review,placements:[row("R1","C123"),row("R2","C123","OTHER")]},
+   {...review,placements:[{...row("R1","C123"),supplierUrl:"https://example.invalid/"}]}])
+   await assert.rejects(observeShapedSuppliers(bad,{fetcher,now}));
+ assert.equal(requests.length,6);
+ const one={...review,placements:[row("R1","C123")]};
+ assert.equal((await observeShapedSuppliers(one,{fetcher,now})).allIdentityMatches,true);
+ const controller=new AbortController();controller.abort();
+ const stopped=await observeShapedSuppliers(one,{fetcher,now,signal:controller.signal});
+ assert.equal(stopped.observations[0].status,"unavailable");assert.equal(requests.length,7);
+});
