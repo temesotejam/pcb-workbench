@@ -79,7 +79,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
  let geometryPath;
  if(args.length===4&&args[2]==="--compare-footprints")geometryPath=args.splice(2,2)[1];
  if(![1,2].includes(args.length)||((observe||geometryPath!==undefined)&&args.length!==2)||args.some(x=>x.startsWith("--"))||geometryPath?.startsWith("--")||((datasheets||preview)&&geometryPath===undefined))
-   throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--compare-footprints GEOMETRY.json] [--observe-suppliers] [--fetch-datasheets] [--preview-jlcpcb]]");
+   throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--compare-footprints GEOMETRY.json] [--observe-suppliers] [--fetch-datasheets] [--preview-jlcpcb] [--audit-pin-connections]]");
  const report=reviewShapedEvidence(args[0],args[1],geometryPath,{preview,auditPins});
  if(observe)report.supplierObservation=await observeShapedSuppliers(report,{
    fetcher:boundedShapedSupplierFetcher(),signal:AbortSignal.timeout(45000)});
