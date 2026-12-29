@@ -457,6 +457,11 @@ assert package()
     {
       const {importShapedAssemblyEvidence}=await import("../library/browser-independent-review-project.js");
       const session=await importShapedAssemblyEvidence(assemblyArchive);
+      const submittedSource=source;
+      assert.deepEqual((await importShapedAssemblyEvidence(assemblyArchive,submittedSource)).template,session.template);
+      const changedSource=JSON.parse(new TextDecoder().decode(submittedSource));
+      (changedSource.design??changedSource).board.width+=1;
+      await assert.rejects(()=>importShapedAssemblyEvidence(assemblyArchive,new TextEncoder().encode(JSON.stringify(changedSource))));
       const raw=new Uint8Array(readFileSync(join(dir,"bare-correction.json"))),geometry=new Uint8Array(readFileSync(join(dir,"bare-geometry.json")));
       const expected=JSON.parse(Buffer.from(raw).toString("utf8"));
       assert.equal(session.template.designSha256,expected.designSha256);
@@ -808,6 +813,11 @@ assert package()
     {
       const {importShapedAssemblyEvidence}=await import("../library/browser-independent-review-project.js");
       const session=await importShapedAssemblyEvidence(filledAssemblyArchive);
+      const submittedSource=new Uint8Array(readFileSync(src));
+      assert.deepEqual((await importShapedAssemblyEvidence(filledAssemblyArchive,submittedSource)).template,session.template);
+      const changedSource=JSON.parse(new TextDecoder().decode(submittedSource));
+      (changedSource.design??changedSource).board.width+=1;
+      await assert.rejects(()=>importShapedAssemblyEvidence(filledAssemblyArchive,new TextEncoder().encode(JSON.stringify(changedSource))));
       assert.equal(session.template.filledZone,true);
       const raw=new Uint8Array(readFileSync(join(dir,"filled-correction.json"))),geometry=new Uint8Array(readFileSync(join(dir,"filled-geometry.json")));
       const result=await session.review(raw,geometry);
