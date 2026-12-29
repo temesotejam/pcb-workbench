@@ -9,6 +9,7 @@ import {shapedAssemblyReference} from "./shaped-assembly-reference.mjs";
 import {auditShapedPositionBoard} from "./shaped-assembly-anchor-audit.mjs";
 import {shapedEvidenceTemplate,shapedEvidenceReview} from "../site/shaped-assembly-evidence.js";
 import {observeShapedSuppliers} from "../site/shaped-supplier-observation.js";
+import {compareShapedFootprintEvidence} from "../site/shaped-footprint-evidence.js";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const sha=v=>createHash("sha256").update(v).digest("hex");
@@ -39,13 +40,21 @@ export function freshShapedEvidenceSnapshot(directory){
  if(!isDeepStrictEqual(JSON.parse(JSON.stringify(fresh.positions)),m.independentAnchorEvidence.positions))fail();
  return {model,binding,positions:fresh.positions,kiCadVersion:fresh.kiCadVersion,kiCadPositionsSha256:fresh.kiCadPositionsSha256};
 }
-export function reviewShapedEvidence(directory,evidencePath){
+export function reviewShapedEvidence(directory,evidencePath,geometryPath){
  const s=freshShapedEvidenceSnapshot(directory);
- if(evidencePath===undefined)return shapedEvidenceTemplate(s.model,s.binding);
+ if(evidencePath===undefined){
+   if(geometryPath!==undefined)fail();
+   return shapedEvidenceTemplate(s.model,s.binding);
+ }
  const raw=readEvidence(evidencePath);
  const result=shapedEvidenceReview(s.model,s.binding,s.positions,JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw)));
- return {...result,evidenceSha256:sha(raw),freshIndependentPosAudit:true,kiCadVersion:s.kiCadVersion,
+ const report={...result,evidenceSha256:sha(raw),freshIndependentPosAudit:true,kiCadVersion:s.kiCadVersion,
    kiCadPositionsSha256:s.kiCadPositionsSha256,freshIndependentDrc:false,freshGerberAudit:false};
+ if(geometryPath!==undefined){
+   const geometry=readEvidence(geometryPath);
+   report.footprintComparison={...compareShapedFootprintEvidence(s.model,report,JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(geometry))),geometryEvidenceSha256:sha(geometry)};
+ }
+ return report;
 }
 // Limit the optional network operation; no credentials, redirects or unbounded body.
 async function boundedSupplierFetch(url,options){
@@ -69,9 +78,11 @@ async function boundedSupplierFetch(url,options){
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)try{
  const args=process.argv.slice(2), observe=args.at(-1)==="--observe-suppliers";
  if(observe)args.pop();
- if(![1,2].includes(args.length)||(observe&&args.length!==2)||args.some(x=>x.startsWith("--")))
-   throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--observe-suppliers]]");
- const report=reviewShapedEvidence(args[0],args[1]);
+ let geometryPath;
+ if(args.length===4&&args[2]==="--compare-footprints")geometryPath=args.splice(2,2)[1];
+ if(![1,2].includes(args.length)||((observe||geometryPath!==undefined)&&args.length!==2)||args.some(x=>x.startsWith("--"))||geometryPath?.startsWith("--"))
+   throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--compare-footprints GEOMETRY.json] [--observe-suppliers]]");
+ const report=reviewShapedEvidence(args[0],args[1],geometryPath);
  if(observe)report.supplierObservation=await observeShapedSuppliers(report,{
    fetcher:boundedSupplierFetch,signal:AbortSignal.timeout(45000)});
  console.log(JSON.stringify(report,null,2));
