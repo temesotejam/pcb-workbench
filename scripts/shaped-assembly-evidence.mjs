@@ -11,6 +11,7 @@ import {shapedEvidenceTemplate,shapedEvidenceReview} from "../site/shaped-assemb
 import {observeShapedSuppliers,boundedShapedSupplierFetcher} from "../site/shaped-supplier-observation.js";
 import {compareShapedFootprintEvidence} from "../site/shaped-footprint-evidence.js";
 import {observeShapedDatasheets} from "./shaped-datasheet-observation.mjs";
+import {shapedJlcpcbPreview} from "./shaped-jlcpcb-preview.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const sha=v=>createHash("sha256").update(v).digest("hex");
@@ -22,10 +23,10 @@ function readEvidence(path){
  if(bytes.length!==stat.size)fail();
  return bytes;
 }
-export function freshShapedEvidenceSnapshot(directory){
+export function freshShapedEvidenceSnapshot(directory,{verifyOutline=false}={}){
  // Reuse existing inventory, digests, DRC-record and archived anchor checks.
  // Read the actual packaged snapshot, rather than reopening checked files.
- const data=JSON.parse(execFileSync("python3",["-c","import io,json,sys,zipfile\nfrom pathlib import Path\nfrom scripts.hosted_shaped_review import package_shaped_review\nfrom scripts.workspace_assembly_position import read_bounded\nd=Path(sys.argv[1])\ndoc=json.loads(read_bounded(d/\"design.json\"))\nfilled=doc.get(\"format\")==\"pcbwb-shaped-zone-review\"\narchive=package_shaped_review(d,doc,32*1024*1024,assembly_reference=True,filled_zone=filled)\nnames=[\"design.json\",\"reference.kicad_pcb\",\"review-manifest.json\",\"REFERENCE_ONLY-parts.csv\",\"REFERENCE_ONLY-placement.csv\"]\nif filled: names.append(\"bare.kicad_pcb\")\nwith zipfile.ZipFile(io.BytesIO(archive)) as z:\n    print(json.dumps({n:z.read(n).decode(\"utf-8\") for n in names},ensure_ascii=False))\n",resolve(directory)],{cwd:root,encoding:"utf8",timeout:120000,maxBuffer:96*1024*1024}));
+ const data=JSON.parse(execFileSync("python3",["-c","import io,json,sys,zipfile\nfrom pathlib import Path\nfrom scripts.hosted_shaped_review import package_shaped_review\nfrom scripts.workspace_assembly_position import read_bounded\nd=Path(sys.argv[1])\ndoc=json.loads(read_bounded(d/\"design.json\"))\nfilled=doc.get(\"format\")==\"pcbwb-shaped-zone-review\"\narchive=package_shaped_review(d,doc,32*1024*1024,assembly_reference=True,filled_zone=filled)\nnames=[\"design.json\",\"reference.kicad_pcb\",\"review-manifest.json\",\"REFERENCE_ONLY-parts.csv\",\"REFERENCE_ONLY-placement.csv\"]\nif filled: names.append(\"bare.kicad_pcb\")\nwith zipfile.ZipFile(io.BytesIO(archive)) as z:\n    data={n:z.read(n).decode(\"utf-8\") for n in names}\n    if sys.argv[2]==\"yes\":\n        from scripts.mixed_copper_audit import audit_mixed_outline\n        import hashlib,re\n        m=json.loads(data[\"review-manifest.json\"])\n        g=m[\"plotEvidence\"][\"gerber\"] if filled else m[\"audit\"][\"gerber\"]\n        name=\"plots/\"+g[\"outlineIdentity\"][\"file\"]\n        raw=z.read(name); h=hashlib.sha256(raw).hexdigest()\n        gerber=raw.decode(\"ascii\")\n        tags=re.findall(r\"TF\\\\.FileFunction,([^*]+)\\\\*\",gerber)\n        if h!=g[\"outlineIdentity\"][\"sha256\"] or len(tags)!=1 or not re.fullmatch(r\"Profile,(?:NP|P)\",tags[0]): raise ValueError(\"Shaped outline identity mismatch\")\n        model=doc[\"design\"] if filled else doc\n        geometry=audit_mixed_outline({k:model[\"board\"][k] for k in (\"width\",\"height\")},gerber)\n        if geometry!=g[\"outlineGeometry\"]: raise ValueError(\"Shaped outline geometry mismatch\")\n        data[\"outlineFrame\"]={\"sha256\":h,\"file\":name,\"outlineGeometry\":geometry,\"modelCenterInPosAndGerberMm\":[100,-100],\"posAndGerberOutlineFrameVerified\":True,\"factoryOriginVerified\":False}\n    print(json.dumps(data,ensure_ascii=False))\n",resolve(directory),verifyOutline?"yes":"no"],{cwd:root,encoding:"utf8",timeout:120000,maxBuffer:96*1024*1024}));
  const document=JSON.parse(data["design.json"]),m=JSON.parse(data["review-manifest.json"]);
  const filledZone=document.format==="pcbwb-shaped-zone-review",model=filledZone?document.design:document;
  const board=Buffer.from(data["reference.kicad_pcb"],"utf8");
@@ -39,10 +40,12 @@ export function freshShapedEvidenceSnapshot(directory){
  // Fresh actual POS on the exact board, not an archived verification claim.
  const fresh=auditShapedPositionBoard(model,board);
  if(!isDeepStrictEqual(JSON.parse(JSON.stringify(fresh.positions)),m.independentAnchorEvidence.positions))fail();
- return {model,binding,positions:fresh.positions,kiCadVersion:fresh.kiCadVersion,kiCadPositionsSha256:fresh.kiCadPositionsSha256};
+ return {model,binding,positions:fresh.positions,kiCadVersion:fresh.kiCadVersion,kiCadPositionsSha256:fresh.kiCadPositionsSha256,
+   ...(verifyOutline?{outlineFrame:{...data.outlineFrame,designSha256:binding.designSha256,boardSha256:binding.boardSha256,manifestSha256:binding.manifestSha256}}:{})};
 }
-export function reviewShapedEvidence(directory,evidencePath,geometryPath){
- const s=freshShapedEvidenceSnapshot(directory);
+export function reviewShapedEvidence(directory,evidencePath,geometryPath,{preview=false}={}){
+ if(preview&&(evidencePath===undefined||geometryPath===undefined))fail();
+ const s=freshShapedEvidenceSnapshot(directory,{verifyOutline:preview});
  if(evidencePath===undefined){
    if(geometryPath!==undefined)fail();
    return shapedEvidenceTemplate(s.model,s.binding);
@@ -55,18 +58,25 @@ export function reviewShapedEvidence(directory,evidencePath,geometryPath){
    const geometry=readEvidence(geometryPath);
    report.footprintComparison={...compareShapedFootprintEvidence(s.model,report,JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(geometry))),geometryEvidenceSha256:sha(geometry)};
  }
+ if(preview){
+   report.gerberOutlineFrame=s.outlineFrame;
+   report.freshGerberOutlineAudit=true;
+   report.jlcpcbPreview=shapedJlcpcbPreview(report,s.model,s.outlineFrame);
+ }
  return report;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)try{
- const args=process.argv.slice(2), datasheets=args.at(-1)==="--fetch-datasheets";
+ const args=process.argv.slice(2), preview=args.at(-1)==="--preview-jlcpcb";
+ if(preview)args.pop();
+ const datasheets=args.at(-1)==="--fetch-datasheets";
  if(datasheets)args.pop();
  const observe=args.at(-1)==="--observe-suppliers";
  if(observe)args.pop();
  let geometryPath;
  if(args.length===4&&args[2]==="--compare-footprints")geometryPath=args.splice(2,2)[1];
- if(![1,2].includes(args.length)||((observe||geometryPath!==undefined)&&args.length!==2)||args.some(x=>x.startsWith("--"))||geometryPath?.startsWith("--")||(datasheets&&geometryPath===undefined))
-   throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--compare-footprints GEOMETRY.json] [--observe-suppliers] [--fetch-datasheets]]");
- const report=reviewShapedEvidence(args[0],args[1],geometryPath);
+ if(![1,2].includes(args.length)||((observe||geometryPath!==undefined)&&args.length!==2)||args.some(x=>x.startsWith("--"))||geometryPath?.startsWith("--")||((datasheets||preview)&&geometryPath===undefined))
+   throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--compare-footprints GEOMETRY.json] [--observe-suppliers] [--fetch-datasheets] [--preview-jlcpcb]]");
+ const report=reviewShapedEvidence(args[0],args[1],geometryPath,{preview});
  if(observe)report.supplierObservation=await observeShapedSuppliers(report,{
    fetcher:boundedShapedSupplierFetcher(),signal:AbortSignal.timeout(45000)});
  if(datasheets)report.datasheetObservation=await observeShapedDatasheets(report);
