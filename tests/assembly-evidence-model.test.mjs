@@ -348,3 +348,43 @@ test("shaped drawing comparison: mixed mount, exact datum and numbered geometry 
   assert.throws(()=>compareShapedFootprintEvidence(model,{...review,orderReady:true},e));
  }
 });
+
+import {observeShapedDatasheets} from "../scripts/shaped-datasheet-observation.mjs";
+import {createHash as datasheetHash} from "node:crypto";
+test("shaped datasheet observation: explicit direct URLs, bytes and bounded review scope",async()=>{
+ const h="a".repeat(64),flags=["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady","independentSourceAuthenticated","physicalDatumAuthenticated","geometryReviewed"];
+ const hashes={designSha256:h,boardSha256:h,manifestSha256:h,evidenceSha256:h};
+ const url=n=>"https://datasheet.lcsc.com/datasheet/pdf/"+String(n).repeat(32)+".pdf";
+ const sources=[url(1)+"?productCode=C123",url(1),url(2),url(3),url(4),url(5),url(6),url(7)+"?productCode=C999","https://datasheet.lcsc.com.evil.invalid/datasheet/pdf/"+h.slice(0,32)+".pdf",null,url(8),url(9)];
+ const report={format:"pcbwb-shaped-assembly-evidence-review",version:1,userSuppliedEvidenceOnly:true,...hashes,
+  ...Object.fromEntries(flags.map(k=>[k,false])),
+  placements:sources.map((_,i)=>({ref:"R"+(i+1),supplierLcsc:"C"+(123+i)})),
+  footprintComparison:{format:"pcbwb-shaped-footprint-comparison",version:1,...hashes,geometryEvidenceSha256:h,
+   ...Object.fromEntries(flags.map(k=>[k,false])),
+   comparisons:sources.map((s,i)=>({ref:"R"+(i+1),supplierLcsc:"C"+(123+i),status:s===null?"missing":"numeric-match",evidenceSource:s}))}};
+ const original=JSON.stringify(report),requests=[];
+ const bytes=new Uint8Array([37,80,68,70,45,49,46,55,10]);
+ const fetcher=async(u,opts)=>{
+   requests.push({u,opts});
+   if(u===url(6))throw Error("network");
+   const chunks=u===url(3)?[new Uint8Array([1,2,3])]:u===url(8)?[new Uint8Array(8*1024*1024+1)]:[bytes.slice(0,2),bytes.slice(2)];
+   let i=0;
+   return {ok:u!==url(5),redirected:u===url(9),url:u,
+    headers:{get:k=>k==="content-type"?(u===url(2)?"text/html":"application/pdf"):u===url(4)?"9000000":null},
+    body:{cancel:async()=>{},getReader:()=>({read:async()=>i<chunks.length?{done:false,value:chunks[i++]}:{done:true},cancel:async()=>{}})}};
+ };
+ const now=()=>"2026-12-29T02:38:00.000Z",result=await observeShapedDatasheets(report,{fetcher,now});
+ assert.deepEqual(result.observations.map(o=>o.status),["pdf-bytes-observed","pdf-bytes-observed","not-pdf","not-pdf","size-limit","unavailable","unavailable","unsupported-source","unsupported-source","missing","size-limit","unavailable"]);
+ assert.equal(result.observations[0].sha256,datasheetHash("sha256").update(bytes).digest("hex"));
+ assert.equal(result.observations[1].sha256,result.observations[0].sha256);
+ assert.equal(result.observations[0].byteLength,bytes.length);
+ assert.equal(requests.length,8);
+ for(const q of requests){assert.equal(q.opts.redirect,"error");assert.equal(q.opts.credentials,"omit");assert.ok(!q.u.includes("?"));}
+ for(const f of [...flags,"datasheetContentVerified"])assert.equal(result[f],false);
+ assert.equal(JSON.stringify(report),original);
+ for(const bad of [{...report,orderReady:true},{...report,footprintComparison:{...report.footprintComparison,geometryEvidenceSha256:"bad"}},
+   {...report,footprintComparison:{...report.footprintComparison,designSha256:"b".repeat(64)}},
+   {...report,footprintComparison:{...report.footprintComparison,comparisons:report.footprintComparison.comparisons.map(c=>({...c,ref:"R1"}))}}])
+   await assert.rejects(observeShapedDatasheets(bad,{fetcher,now}));
+ assert.equal(requests.length,8);
+});
