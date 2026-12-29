@@ -10,6 +10,7 @@ import {shapedEvidenceTemplate,shapedEvidenceReview} from "../site/shaped-assemb
 import {compareShapedFootprintEvidence} from "../site/shaped-footprint-evidence.js";
 import {drawingRows} from "../site/shaped-drawing-form.js";
 import {archivedShapedJlcpcbPreview} from "../site/shaped-jlcpcb-preview.js";
+import {readManufacturingCapability} from "../site/manufacturing-capabilities.js";
 
 export async function browserIndependentReviewZip(base,doc,footprints,importer){
   const {board,references,covered,uncovered}=independentReviewProjectInput(base,doc,footprints,importer);
@@ -1496,7 +1497,7 @@ function validateShapedAssemblyReference(req,m,partsCsv,placementCsv,reject){
 // A detached ZIP is untrusted input. Validate the entire bounded inventory and
 // embedded design/anchor parity before exposing a local read-only evidence session.
 // This is not a fresh KiCad execution or authentication of an external archive.
-export async function importShapedAssemblyEvidence(bytes){
+export async function importShapedAssemblyEvidence(bytes,expectedSource){
   const max=32*1024*1024, sourceMax=2000000;
   const reject=()=>{throw Error("実装参考ZIPを読み込めません")};
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max)reject();
@@ -1513,9 +1514,11 @@ export async function importShapedAssemblyEvidence(bytes){
   }});
   const source=preliminary["design.json"];
   if(!found||!(source instanceof Uint8Array)||!source.length||source.length>sourceMax)reject();
-  const envelope=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(source));
+  const submitted=expectedSource===undefined?source:expectedSource;
+  if(!(submitted instanceof Uint8Array)||!submitted.length||submitted.length>sourceMax)reject();
+  const envelope=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(submitted));
   const filledZone=envelope?.format==="pcbwb-shaped-zone-review";
-  const {evidenceContext}=await hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference:true,filledZone,withEvidence:true});
+  const {evidenceContext}=await hostedShapedPlatedReviewSummary(bytes,submitted,{assemblyReference:true,filledZone,withEvidence:true});
   const {model,binding,positions,outlineRecord}=evidenceContext;
   const template=shapedEvidenceTemplate(model,binding);
   const copy=raw=>{
@@ -1570,4 +1573,61 @@ export async function importShapedAssemblyEvidence(bytes){
     }
     return zipSync(output);
   }};
+}
+
+/** Explicit same-origin acquisition. Never accepts a caller-selected endpoint or
+ * promotes the returned review archive to assembly/manufacturing qualification. */
+export async function requestShapedAssemblyEvidence(raw,{signal,fetcher=fetch}={}){
+  const max=32*1024*1024,sourceMax=2000000;
+  if(!(raw instanceof Uint8Array)||!raw.length||raw.length>sourceMax)throw Error("設計JSONは2 MB以下にしてください");
+  const source=new Uint8Array(raw),dec=new TextDecoder("utf-8",{fatal:true});
+  const envelope=JSON.parse(dec.decode(source));
+  const filledZone=envelope?.format==="pcbwb-shaped-zone-review";
+  if(filledZone&&(envelope.version!==1||!Array.isArray(envelope.zones)||!envelope.zones.length))throw Error("未対応のゾーン入力");
+  const model=filledZone?envelope.design:envelope;
+  if(model?.format!=="pcbwb-detached-round-tht-board"||![1,2].includes(model.version))throw Error("独立設計の検証用JSONを選択してください");
+  if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
+  const scope=filledZone?"shaped-plated-zone-assembly-reference":"shaped-plated-assembly-reference";
+  const endpoint=new URL("/api/"+scope,location.origin);
+  const current=()=>!signal?.aborted;
+  const opts={cache:"no-store",redirect:"error",mode:"same-origin",credentials:"same-origin",signal};
+  const sha=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+  async function readBounded(response,limit){
+    const declared=response.headers.get("Content-Length");
+    if(!current()||!response.ok||!response.body||(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>limit))){
+      await response.body?.cancel();throw Error("HTTP "+response.status+" または応答サイズ・中断");
+    }
+    const reader=response.body.getReader(),chunks=[];let size=0;
+    try{
+      for(;;){
+        const {done,value}=await reader.read();
+        if(!current()){if(!done)await reader.cancel();throw Error("取得中断");}
+        if(done)break;
+        if((size+=value.byteLength)>limit){await reader.cancel();throw Error("応答サイズ超過");}
+        chunks.push(value);
+      }
+    }finally{reader.releaseLock();}
+    const bytes=new Uint8Array(size);let offset=0;
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+    return bytes;
+  }
+  const info=await readManufacturingCapability(endpoint,"zip",opts,current,async(response,limit)=>{
+    if(!response.headers.get("content-type")?.startsWith("application/json")){await response.body?.cancel();throw Error("製造機能一覧がJSONではありません");}
+    return JSON.parse(dec.decode(await readBounded(response,limit)));
+  },fetcher);
+  if(info?.service!=="pcbwb-"+scope+"-v1"||info.orderReady!==false||!Array.isArray(info.copperLayers)||info.copperLayers.join()!=="2,4"||
+     info.shapedPlated!==true||info.assemblyReference!==true||info.assemblyVerified!==false||
+     (filledZone?info.filledZones!==true:Object.hasOwn(info,"filledZones")))throw Error("未対応の実装参考サービス");
+  const sourceHash=await sha(source);
+  if(!current())throw Error("取得中断");
+  const response=await fetcher(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:source});
+  if(!response.headers.get("content-type")?.startsWith("application/zip")||response.headers.get("X-PCBWB-Source-SHA256")!==sourceHash){
+    await response.body?.cancel();throw Error("参考ZIPの応答・送信ハッシュ照合に失敗しました");
+  }
+  const bytes=await readBounded(response,max);
+  if(bytes.length<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||
+     response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("参考ZIPのハッシュ照合に失敗しました");
+  const session=await importShapedAssemblyEvidence(bytes,source);
+  if(!current())throw Error("取得中断");
+  return session;
 }
