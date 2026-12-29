@@ -11,6 +11,7 @@ import {shapedEvidenceTemplate,shapedEvidenceReview} from "../site/shaped-assemb
 import {observeShapedSuppliers,boundedShapedSupplierFetcher} from "../site/shaped-supplier-observation.js";
 import {compareShapedFootprintEvidence} from "../site/shaped-footprint-evidence.js";
 import {observeShapedDatasheets} from "./shaped-datasheet-observation.mjs";
+import {auditShapedPinConnections} from "../site/shaped-pin-connections.js";
 import {shapedJlcpcbPreview} from "./shaped-jlcpcb-preview.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
@@ -43,8 +44,8 @@ export function freshShapedEvidenceSnapshot(directory,{verifyOutline=false}={}){
  return {model,binding,positions:fresh.positions,kiCadVersion:fresh.kiCadVersion,kiCadPositionsSha256:fresh.kiCadPositionsSha256,
    ...(verifyOutline?{outlineFrame:{...data.outlineFrame,designSha256:binding.designSha256,boardSha256:binding.boardSha256,manifestSha256:binding.manifestSha256}}:{})};
 }
-export function reviewShapedEvidence(directory,evidencePath,geometryPath,{preview=false}={}){
- if(preview&&(evidencePath===undefined||geometryPath===undefined))fail();
+export function reviewShapedEvidence(directory,evidencePath,geometryPath,{preview=false,auditPins=false}={}){
+ if((preview&&(evidencePath===undefined||geometryPath===undefined))||(auditPins&&evidencePath===undefined))fail();
  const s=freshShapedEvidenceSnapshot(directory,{verifyOutline:preview});
  if(evidencePath===undefined){
    if(geometryPath!==undefined)fail();
@@ -54,6 +55,7 @@ export function reviewShapedEvidence(directory,evidencePath,geometryPath,{previe
  const result=shapedEvidenceReview(s.model,s.binding,s.positions,JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw)));
  const report={...result,evidenceSha256:sha(raw),freshIndependentPosAudit:true,kiCadVersion:s.kiCadVersion,
    kiCadPositionsSha256:s.kiCadPositionsSha256,freshIndependentDrc:false,freshGerberAudit:false};
+ if(auditPins)report.pinConnections={...auditShapedPinConnections(s.model,JSON.parse(readFileSync(resolve(root,"library/catalog.json"),"utf8"))),designSha256:s.binding.designSha256,boardSha256:s.binding.boardSha256};
  if(geometryPath!==undefined){
    const geometry=readEvidence(geometryPath);
    report.footprintComparison={...compareShapedFootprintEvidence(s.model,report,JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(geometry))),geometryEvidenceSha256:sha(geometry)};
@@ -66,7 +68,9 @@ export function reviewShapedEvidence(directory,evidencePath,geometryPath,{previe
  return report;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)try{
- const args=process.argv.slice(2), preview=args.at(-1)==="--preview-jlcpcb";
+ const args=process.argv.slice(2), auditPins=args.at(-1)==="--audit-pin-connections";
+ if(auditPins)args.pop();
+ const preview=args.at(-1)==="--preview-jlcpcb";
  if(preview)args.pop();
  const datasheets=args.at(-1)==="--fetch-datasheets";
  if(datasheets)args.pop();
@@ -76,7 +80,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
  if(args.length===4&&args[2]==="--compare-footprints")geometryPath=args.splice(2,2)[1];
  if(![1,2].includes(args.length)||((observe||geometryPath!==undefined)&&args.length!==2)||args.some(x=>x.startsWith("--"))||geometryPath?.startsWith("--")||((datasheets||preview)&&geometryPath===undefined))
    throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--compare-footprints GEOMETRY.json] [--observe-suppliers] [--fetch-datasheets] [--preview-jlcpcb]]");
- const report=reviewShapedEvidence(args[0],args[1],geometryPath,{preview});
+ const report=reviewShapedEvidence(args[0],args[1],geometryPath,{preview,auditPins});
  if(observe)report.supplierObservation=await observeShapedSuppliers(report,{
    fetcher:boundedShapedSupplierFetcher(),signal:AbortSignal.timeout(45000)});
  if(datasheets)report.datasheetObservation=await observeShapedDatasheets(report);
