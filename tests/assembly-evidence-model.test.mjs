@@ -411,3 +411,37 @@ test("shaped structured correction draft preserves identity and distinguishes bl
  assert.equal(shapedFormValue("supplierLcsc","C123"),"C123");assert.throws(()=>shapedFormValue("supplierLcsc","C0"));
  assert.throws(()=>shapedFormValue("supplierUrl","https://example.com/C123"));assert.throws(()=>shapedFormValue("datumSource","x".repeat(501)));
 });
+
+import {drawingRows,buildDrawingInput} from "../site/shaped-drawing-form.js";
+test("blank second-drawing transcription feeds the existing strict mixed geometry comparison",()=>{
+ const common={version:1,units:"mm",manufacturerPart:"SYNTHETIC",package:"TEST",source:"https://example.invalid/a",drawing:"A",datum:"top view +Y up"};
+ const refs=[
+   {...common,format:"pcbwb-exact-footprint-reference",lcsc:"C123",pads:[{pin:"1",x:-2,y:0,width:1,height:1,shape:"rect",rotation:0},{pin:"2",x:2,y:0,width:1,height:1,shape:"pill",rotation:0,radius:.5}]},
+   {...common,format:"pcbwb-round-tht-reference",pads:[{pin:"1",x:-2,y:0,diameter:1.8,drill:1},{pin:"2",x:2,y:0,diameter:1.8,drill:1}]},
+   {...common,format:"pcbwb-shaped-tht-reference",pads:[{pin:"1",x:-2,y:0,width:1.6,height:1.6,shape:"rect",drill:1},{pin:"2",x:2,y:0,width:1.6,height:2,shape:"oval",drill:1}]}
+ ];
+ for(const version of [1,2]){
+  const model={version,components:refs.map((reference,i)=>({ref:"P"+i,reference}))};
+  const rows=drawingRows(model);
+  assert.deepEqual(rows.map(r=>r.pins),[["1","2"],["1","2"],["1","2"]]);
+  assert.ok(rows.every(r=>!Object.hasOwn(r,"pads")&&!Object.hasOwn(r,"source")&&!Object.hasOwn(r,"datum")));
+  const review={format:"pcbwb-shaped-assembly-evidence-review",version:1,userSuppliedEvidenceOnly:true,
+   ...Object.fromEntries(["designSha256","boardSha256","manifestSha256","evidenceSha256"].map(k=>[k,"a".repeat(64)])),
+   ...Object.fromEntries(["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady"].map(k=>[k,false])),
+   placements:rows.map((r,i)=>({ref:r.ref,manufacturerPart:r.manufacturerPart,package:r.package,supplierLcsc:"C"+(123+i),mount:i?"THT":"SMD"}))};
+  const draft=rows.map((r,i)=>({ref:r.ref,include:true,source:"https://example.invalid/b",drawing:"B",datum:common.datum,
+   pads:refs[i].pads.map(p=>({radius:"",...Object.fromEntries(Object.entries(p).map(([k,v])=>[k,String(v)]))}))}));
+  const run=d=>compareShapedFootprintEvidence(model,review,buildDrawingInput(review,rows,d));
+  assert.equal(run(draft).allNumericMatches,true);assert.equal(run(draft).orderReady,false);
+  const mutate=fn=>{const d=structuredClone(draft);fn(d);return d;};
+  assert.equal(run(mutate(d=>{d[0].pads[0].width="1.1";})).comparisons[0].status,"geometry-mismatch");
+  assert.equal(run(mutate(d=>{d[1].include=false;})).comparisons[1].status,"missing");
+  for(const value of [""," ","0x10","NaN","Infinity","0.1234567"])assert.throws(()=>run(mutate(d=>{d[0].pads[0].x=value;})));
+  assert.throws(()=>run(mutate(d=>{d[0].pads[0].pin="3";})));
+  assert.throws(()=>run(mutate(d=>{d[0].pads[0].radius=".4";})));
+  assert.throws(()=>run(mutate(d=>{d[2].pads[0].drill="2";})));
+  assert.throws(()=>run(mutate(d=>{d[0].source="http://example.invalid";})));
+  assert.throws(()=>run(mutate(d=>{d.forEach(x=>x.include=false);})));
+  assert.throws(()=>buildDrawingInput({...review,evidenceSha256:"bad"},rows,draft));
+ }
+});
