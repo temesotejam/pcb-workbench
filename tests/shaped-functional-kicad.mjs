@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {readFileSync,writeFileSync,mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {createHash} from "node:crypto";
+import {auditShapedTopologyDirectory} from "../scripts/shaped-serialized-topology-audit.mjs";
 import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {auditCircuitTopology} from "../site/shaped-topology-contract.js";
 import {auditShapedPinConnections} from "../site/shaped-pin-connections.js";
@@ -51,6 +53,44 @@ for(const {id,doc,contract} of functionalShapedFixtures(references,resistor)){
     assert.equal(lands.selectedComponents,id.startsWith("schmitt")?2:1);
     assert.deepEqual(lands.unreviewedComponents,["J1","J2"]);
     assert.equal(lands.orderReady,false);
+    // The separate contract must match actual serialized pad ownership, not
+    // just the original source. Hashes are evidence binding, not authenticity.
+    const contractPath=join(dir,"contract.json");
+    writeFileSync(contractPath,JSON.stringify(contract));
+    const topology=auditShapedTopologyDirectory(output,contractPath);
+    assert.equal(topology.allMatch,true);
+    assert.deepEqual(topology.design,result);
+    assert.equal(topology.serialized.coveredPads,result.coveredPads);
+    assert.equal(topology.physicalContinuityVerified,false);
+    assert.equal(topology.orderReady,false);
+    const sha=b=>createHash("sha256").update(b).digest("hex");
+    const boardPath=join(output,"reference.kicad_pcb"),manifestPath=join(output,"review-manifest.json");
+    const board=readFileSync(boardPath,"utf8"),manifestRaw=readFileSync(manifestPath,"utf8");
+    assert.equal(topology.boardSha256,sha(board));
+    assert.equal(topology.manifestSha256,sha(manifestRaw));
+    assert.equal(topology.contractSha256,sha(readFileSync(contractPath)));
+    const alteredContract=structuredClone(contract);
+    alteredContract.unconnected.push(alteredContract.groups[0].pop());
+    writeFileSync(contractPath,JSON.stringify(alteredContract));
+    assert.equal(auditShapedTopologyDirectory(output,contractPath).allMatch,false);
+    writeFileSync(contractPath,JSON.stringify(contract));
+    // Remove one real pad assignment without touching the net table/tracks.
+    // Even a modified manifest with matching file digest cannot hide this.
+    const firstPad=board.indexOf("(pad ");
+    assert.ok(firstPad>0);
+    const changed=board.slice(0,firstPad)+board.slice(firstPad).replace(/\(net\s+[1-9]\d*\s+"[^"]+"\)/,"");
+    assert.notEqual(changed,board);
+    writeFileSync(boardPath,changed);
+    assert.throws(()=>auditShapedTopologyDirectory(output,contractPath),/file identity mismatch/);
+    const changedManifest=JSON.parse(manifestRaw);
+    changedManifest.files["reference.kicad_pcb"]={bytes:Buffer.byteLength(changed),sha256:sha(changed)};
+    writeFileSync(manifestPath,JSON.stringify(changedManifest));
+    const mismatch=auditShapedTopologyDirectory(output,contractPath);
+    assert.equal(mismatch.design.allMatch,true);
+    assert.equal(mismatch.serialized.allMatch,false);
+    assert.equal(mismatch.allMatch,false);
+    console.log(id+" independent exported pad topology contract passed");
+
     console.log(id+" functional topology and independent manufacturing review passed");
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
