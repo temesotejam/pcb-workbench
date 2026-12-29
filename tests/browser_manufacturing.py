@@ -1,5 +1,6 @@
 """Live Chromium download through the actual independent manufacturing service."""
 import hashlib
+import io
 import difflib
 import itertools
 import re
@@ -450,7 +451,22 @@ def check_local_identity_browser(context, origin, fixture_dir):
                 expect(review.locator("#status")).to_contain_text("新規検証応答の内部整合性確認済み", timeout=390000)
                 expect(review.locator("#review")).to_be_enabled()
                 template = json.loads(review.locator("#evidence").input_value())
-                assert template["designSha256"] == hashlib.sha256(raw).hexdigest()
+                # The HTTP digest binds the original compact request bytes;
+                # the template binds the separately serialized archive design.json.
+                headers = response.value.headers
+                assert headers["x-pcbwb-source-sha256"] == hashlib.sha256(raw).hexdigest()
+                bundle = response.value.body()
+                assert headers["x-pcbwb-bundle-sha256"] == hashlib.sha256(bundle).hexdigest()
+                with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+                    design = archive.read("design.json")
+                    manifest = json.loads(archive.read("review-manifest.json"))
+                    archived_hash = hashlib.sha256(design).hexdigest()
+                    assert json.loads(design) == expected_source
+                    assert manifest["files"]["design.json"]["sha256"] == archived_hash
+                    assert manifest["independentAnchorEvidence"]["designSha256"] == archived_hash
+                    assert template["designSha256"] == archived_hash
+                expect(review.locator("#fresh-source-note")).to_contain_text(headers["x-pcbwb-source-sha256"])
+                expect(review.locator("#fresh-source-note")).to_contain_text(archived_hash)
                 assert len(template["placements"]) == 2
                 assert sent == [origin + endpoint]
                 assert save() == before_review
