@@ -10,6 +10,7 @@ import {auditShapedPositionBoard} from "./shaped-assembly-anchor-audit.mjs";
 import {shapedEvidenceTemplate,shapedEvidenceReview} from "../site/shaped-assembly-evidence.js";
 import {observeShapedSuppliers} from "../site/shaped-supplier-observation.js";
 import {compareShapedFootprintEvidence} from "../site/shaped-footprint-evidence.js";
+import {observeShapedDatasheets} from "./shaped-datasheet-observation.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const sha=v=>createHash("sha256").update(v).digest("hex");
@@ -76,14 +77,17 @@ async function boundedSupplierFetch(url,options){
  return {ok:true,json:async()=>data};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)try{
- const args=process.argv.slice(2), observe=args.at(-1)==="--observe-suppliers";
+ const args=process.argv.slice(2), datasheets=args.at(-1)==="--fetch-datasheets";
+ if(datasheets)args.pop();
+ const observe=args.at(-1)==="--observe-suppliers";
  if(observe)args.pop();
  let geometryPath;
  if(args.length===4&&args[2]==="--compare-footprints")geometryPath=args.splice(2,2)[1];
- if(![1,2].includes(args.length)||((observe||geometryPath!==undefined)&&args.length!==2)||args.some(x=>x.startsWith("--"))||geometryPath?.startsWith("--"))
-   throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--compare-footprints GEOMETRY.json] [--observe-suppliers]]");
+ if(![1,2].includes(args.length)||((observe||geometryPath!==undefined)&&args.length!==2)||args.some(x=>x.startsWith("--"))||geometryPath?.startsWith("--")||(datasheets&&geometryPath===undefined))
+   throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--compare-footprints GEOMETRY.json] [--observe-suppliers] [--fetch-datasheets]]");
  const report=reviewShapedEvidence(args[0],args[1],geometryPath);
  if(observe)report.supplierObservation=await observeShapedSuppliers(report,{
    fetcher:boundedSupplierFetch,signal:AbortSignal.timeout(45000)});
+ if(datasheets)report.datasheetObservation=await observeShapedDatasheets(report);
  console.log(JSON.stringify(report,null,2));
 }catch(e){console.error(e.message);process.exitCode=1;}
