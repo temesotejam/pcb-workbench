@@ -8,6 +8,7 @@ import {isDeepStrictEqual} from "node:util";
 import {shapedAssemblyReference} from "./shaped-assembly-reference.mjs";
 import {auditShapedPositionBoard} from "./shaped-assembly-anchor-audit.mjs";
 import {shapedEvidenceTemplate,shapedEvidenceReview} from "../site/shaped-assembly-evidence.js";
+import {observeShapedSuppliers} from "../site/shaped-supplier-observation.js";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const sha=v=>createHash("sha256").update(v).digest("hex");
@@ -46,7 +47,32 @@ export function reviewShapedEvidence(directory,evidencePath){
  return {...result,evidenceSha256:sha(raw),freshIndependentPosAudit:true,kiCadVersion:s.kiCadVersion,
    kiCadPositionsSha256:s.kiCadPositionsSha256,freshIndependentDrc:false,freshGerberAudit:false};
 }
+// Limit the optional network operation; no credentials, redirects or unbounded body.
+async function boundedSupplierFetch(url,options){
+ const signal=AbortSignal.any([options.signal,AbortSignal.timeout(6000)].filter(Boolean));
+ const response=await fetch(url,{...options,signal,redirect:"error"});
+ if(!response.ok)return {ok:false,status:response.status};
+ const reader=response.body?.getReader();
+ if(!reader)throw Error("Missing supplier response body");
+ const chunks=[];let size=0;
+ try{
+   while(true){
+     const {done,value}=await reader.read();if(done)break;
+     size+=value.byteLength;
+     if(size>1024*1024)throw Error("Supplier response too large");
+     chunks.push(Buffer.from(value));
+   }
+ }finally{await reader.cancel().catch(()=>{});}
+ const data=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks)));
+ return {ok:true,json:async()=>data};
+}
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)try{
- if(![3,4].includes(process.argv.length))throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json]");
- console.log(JSON.stringify(reviewShapedEvidence(process.argv[2],process.argv[3]),null,2));
+ const args=process.argv.slice(2), observe=args.at(-1)==="--observe-suppliers";
+ if(observe)args.pop();
+ if(![1,2].includes(args.length)||(observe&&args.length!==2)||args.some(x=>x.startsWith("--")))
+   throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--observe-suppliers]]");
+ const report=reviewShapedEvidence(args[0],args[1]);
+ if(observe)report.supplierObservation=await observeShapedSuppliers(report,{
+   fetcher:boundedSupplierFetch,signal:AbortSignal.timeout(45000)});
+ console.log(JSON.stringify(report,null,2));
 }catch(e){console.error(e.message);process.exitCode=1;}
