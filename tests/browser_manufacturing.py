@@ -437,6 +437,8 @@ def check_local_identity_browser(context, origin, fixture_dir):
             try:
                 expect(review.locator("#fresh-source-note")).to_contain_text("未送信", timeout=30000)
                 expect(review.locator("#review")).to_be_disabled()
+                expect(review.locator("#pin-audit")).to_be_disabled()
+                expect(review.locator("#pin-save")).to_be_disabled()
                 review.once("dialog", lambda dialog: dialog.dismiss())
                 review.locator("#fresh-open").click()
                 expect(review.locator("#fresh-source-note")).to_contain_text("未送信")
@@ -468,6 +470,33 @@ def check_local_identity_browser(context, origin, fixture_dir):
                 expect(review.locator("#fresh-source-note")).to_contain_text(headers["x-pcbwb-source-sha256"])
                 expect(review.locator("#fresh-source-note")).to_contain_text(archived_hash)
                 assert len(template["placements"]) == 2
+                expect(review.locator("#pin-audit")).to_be_enabled()
+                review.locator("#pin-audit").click()
+                expect(review.locator("#pin-status")).to_contain_text("ERC未実施・発注不可")
+                expect(review.locator("#pin-save")).to_be_enabled()
+                with review.expect_download() as pin_file:
+                    review.locator("#pin-save").click()
+                diagnostic = json.loads(Path(pin_file.value.path()).read_text(encoding="utf8"))
+                model = expected_source["design"] if expected_source.get("format") == "pcbwb-shaped-zone-review" else expected_source
+                expected_nets = {(pin["ref"], pin["pin"]): net["name"] for net in model["nets"] for pin in net["pins"]}
+                assert diagnostic["designSha256"] == archived_hash
+                assert diagnostic["boardSha256"] == template["boardSha256"]
+                assert diagnostic["manifestSha256"] == template["manifestSha256"]
+                assert diagnostic["orderReady"] is False and diagnostic["ercPassed"] is False and diagnostic["archiveAuthenticated"] is False
+                assert [r["ref"] for r in diagnostic["rows"]] == [c["ref"] for c in model["components"]]
+                for row, component in zip(diagnostic["rows"], model["components"]):
+                    assert {p["pin"] for p in row["pins"]} == {p["pin"] for p in component["reference"]["pads"]}
+                    for pin in row["pins"]:
+                        assert pin["net"] == expected_nets.get((row["ref"], pin["pin"]))
+                # Selecting an offline archive clears the previous result, and
+                # the same archive can be diagnosed without a second POST.
+                review.locator("#archive").set_input_files({"name":"review.zip","mimeType":"application/zip","buffer":bundle})
+                expect(review.locator("#pin-save")).to_be_disabled()
+                expect(review.locator("#pin-result")).to_have_text("")
+                review.locator("#open").click()
+                expect(review.locator("#pin-audit")).to_be_enabled(timeout=30000)
+                review.locator("#pin-audit").click()
+                expect(review.locator("#pin-status")).to_contain_text("ERC未実施・発注不可")
                 assert sent == [origin + endpoint]
                 assert save() == before_review
                 assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial

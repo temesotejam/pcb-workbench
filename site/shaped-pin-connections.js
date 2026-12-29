@@ -59,3 +59,18 @@ export function auditShapedPinConnections(model,catalog){
    scope:"catalog-documented-numbered-pin-to-logical-net-only",sourceAuthenticated:false,
    electricalFunctionVerified:false,ercPassed:false,orderReady:false};
 }
+
+// Bind the optional diagnostic to the archive's independently checked identity.
+// This does not turn the catalog or archive into authenticated evidence.
+export function boundShapedPinConnections(model,catalog,binding){
+ const keys=["designSha256","boardSha256","manifestSha256"];
+ if(keys.some(k=>typeof binding?.[k]!=="string"||!/^[0-9a-f]{64}$/.test(binding[k])))fail();
+ return {...auditShapedPinConnections(model,catalog),...Object.fromEntries(keys.map(k=>[k,binding[k]])),archiveAuthenticated:false};
+}
+export function describeShapedPinConnections(report){
+ const labels={"documented":"資料記載あり","undocumented":"資料未登録","no-declared-supplier-id":"供給元番号未登録","ambiguous-catalog-identity":"部品番号重複","identity-mismatch":"部品識別不一致","pin-set-mismatch":"端子集合不一致","invalid-catalog-evidence":"資料情報不正"};
+ const advisory={"connected-do-not-use":"DNU接続（使用禁止端子）","connected-no-internal-connection":"NC接続（資料を確認）"};
+ return report.rows.map(r=>[ [r.ref,r.manufacturerPart,r.package,r.lcsc??"—",labels[r.status]??r.status].join(" · "),
+   ...(r.source?[r.source+" · "+r.reference]:[]),
+   ...r.pins.map(p=>[p.pin,p.role??"機能未確認",p.net??"未接続",...(p.advisory?[advisory[p.advisory]]:[])].join(" · "))].join("\n")).join("\n\n");
+}
