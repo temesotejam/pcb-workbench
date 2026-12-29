@@ -1,5 +1,6 @@
 """Live Chromium download through the actual independent manufacturing service."""
 import hashlib
+import io
 import difflib
 import itertools
 import re
@@ -421,6 +422,59 @@ def check_local_identity_browser(context, origin, fixture_dir):
             {"pin":p["pin"],"x":p["x"],"y":p["y"],"shape":"rect" if i==0 else "circle",
              "width":p["diameter"],"height":p["diameter"],"drill":p["drill"]}
             for i,p in enumerate(reference["pads"])]
+        def direct_shaped_review(endpoint):
+            # Real service, exact editor snapshot, no intermediate file is loaded by the review page.
+            before_review = save()
+            with page.expect_download() as exported:
+                lt("shaped-review-source").click()
+            expected_source = json.loads(Path(exported.value.path()).read_text(encoding="utf8"))
+            with page.expect_popup() as opened:
+                lt("shaped-review-direct").click()
+            review = opened.value
+            review.on("pageerror", lambda error: errors.append(str(error)))
+            sent = []
+            review.on("request", lambda request: sent.append(request.url) if request.method == "POST" else None)
+            try:
+                expect(review.locator("#fresh-source-note")).to_contain_text("未送信", timeout=30000)
+                expect(review.locator("#review")).to_be_disabled()
+                review.once("dialog", lambda dialog: dialog.dismiss())
+                review.locator("#fresh-open").click()
+                expect(review.locator("#fresh-source-note")).to_contain_text("未送信")
+                assert not sent, sent
+                review.once("dialog", lambda dialog: dialog.accept())
+                with review.expect_response(lambda response: response.url == origin + endpoint
+                                            and response.request.method == "POST", timeout=390000) as response:
+                    review.locator("#fresh-open").click()
+                assert response.value.status == 200
+                raw = response.value.request.post_data_buffer
+                assert json.loads(raw) == expected_source
+                expect(review.locator("#status")).to_contain_text("新規検証応答の内部整合性確認済み", timeout=390000)
+                expect(review.locator("#review")).to_be_enabled()
+                template = json.loads(review.locator("#evidence").input_value())
+                # The HTTP digest binds the original compact request bytes;
+                # the template binds the separately serialized archive design.json.
+                headers = response.value.headers
+                assert headers["x-pcbwb-source-sha256"] == hashlib.sha256(raw).hexdigest()
+                bundle = response.value.body()
+                assert headers["x-pcbwb-bundle-sha256"] == hashlib.sha256(bundle).hexdigest()
+                with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+                    design = archive.read("design.json")
+                    manifest = json.loads(archive.read("review-manifest.json"))
+                    archived_hash = hashlib.sha256(design).hexdigest()
+                    assert json.loads(design) == expected_source
+                    assert manifest["files"]["design.json"]["sha256"] == archived_hash
+                    assert manifest["independentAnchorEvidence"]["designSha256"] == archived_hash
+                    assert template["designSha256"] == archived_hash
+                expect(review.locator("#fresh-source-note")).to_contain_text(headers["x-pcbwb-source-sha256"])
+                expect(review.locator("#fresh-source-note")).to_contain_text(archived_hash)
+                assert len(template["placements"]) == 2
+                assert sent == [origin + endpoint]
+                assert save() == before_review
+                assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial
+                print("Live direct shaped evidence snapshot:", endpoint, flush=True)
+            finally:
+                review.close()
+
         for four in (False, True):
             lt("load").set_input_files({"name":"shaped-live.json","mimeType":"application/json",
                                         "buffer":json.dumps(shaped).encode()})
@@ -429,6 +483,8 @@ def check_local_identity_browser(context, origin, fixture_dir):
                 lt("upgrade-four").click()
                 expect(lt("upgrade-four")).to_be_disabled()
             expect(lt("fabrication-shaped")).to_be_enabled()
+            if not four:
+                direct_shaped_review("/api/shaped-plated-assembly-reference")
             first = save()["project"]["routes"][0]
             edit([{"type":"remove-route","id":first["id"]}])
             lt("zone-net").select_option(first["net"])
@@ -443,6 +499,8 @@ def check_local_identity_browser(context, origin, fixture_dir):
             assert gap_count > 0
             expect(lt("fill-layer")).to_be_disabled()
             before = save()
+            if four:
+                direct_shaped_review("/api/shaped-plated-zone-assembly-reference")
             endpoint = "/api/shaped-plated-zone-assembly-reference" if four else "/api/shaped-plated-zone-plots"
             with page.expect_download(timeout=390000) as event:
                 with page.expect_response(lambda response: response.url == origin + endpoint

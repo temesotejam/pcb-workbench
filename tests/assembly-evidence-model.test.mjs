@@ -475,3 +475,44 @@ test("shaped JLCPCB table preview: matched reference, bounded center and no appr
   for(const f of [{...frame,factoryOriginVerified:true},{...frame,boardSha256:"0".repeat(64)},{...frame,outlineGeometry:{segments:4,widthMm:"21",heightMm:"20"}}])assert.throws(()=>shapedJlcpcbPreview(report,model,f));
  }
 });
+
+import {offerShapedReview,receiveShapedReview} from "../site/shaped-review-handoff.js";
+test("one-shot shaped snapshot handoff checks both windows and origins, preserves bytes, and times out",()=>{
+  function fake(href){
+    const events=new Set(),timers=new Map();let id=0;
+    return {location:{href,origin:new URL(href).origin},opener:null,events,timers,
+      addEventListener:(_,f)=>events.add(f),removeEventListener:(_,f)=>events.delete(f),
+      setTimeout:f=>{timers.set(++id,f);return id;},clearTimeout:i=>timers.delete(i),
+      emit:e=>[...events].forEach(f=>f(e))};
+  }
+  for(const filled of [false,true]){
+    const parent=fake("https://pcb.example/editor.html"),child=fake("https://pcb.example/shaped-evidence-editor.html?from-editor=1");
+    const source=JSON.stringify({format:filled?"pcbwb-shaped-zone-review":"pcbwb-detached-round-tht-board",name:"基板"});
+    let received=[],fail=0,sent=0;
+    parent.open=()=>child;child.opener=parent;
+    child.postMessage=(data,origin)=>{assert.equal(origin,parent.location.origin);sent++;child.emit({origin,source:parent,data});};
+    parent.postMessage=(data,origin)=>parent.emit({origin,source:child,data});
+    offerShapedReview(source,parent);
+    parent.emit({origin:"https://other.example",source:child,data:{type:"pcbwb-shaped-review-ready-v1"}});
+    parent.emit({origin:parent.location.origin,source:{},data:{type:"pcbwb-shaped-review-ready-v1"}});
+    assert.equal(sent,0);
+    assert.equal(receiveShapedReview(b=>received.push(new TextDecoder().decode(b)),()=>fail++,child),true);
+    assert.deepEqual(received,[source]);assert.equal(fail,0);assert.equal(child.opener,null);
+    assert.equal(parent.events.size,0);assert.equal(child.events.size,0);
+    assert.equal(parent.timers.size,0);assert.equal(child.timers.size,0);
+    parent.emit({origin:parent.location.origin,source:child,data:{type:"pcbwb-shaped-review-ready-v1"}});
+    assert.equal(sent,1);
+  }
+  const child=fake("https://pcb.example/shaped-evidence-editor.html?from-editor=1");
+  const parent=fake("https://pcb.example/editor.html");child.opener=parent;parent.postMessage=()=>{};
+  let fail=0,received=0;
+  assert.equal(receiveShapedReview(()=>received++,()=>fail++,child),true);
+  for(const event of [{origin:"https://other.example",source:parent},{origin:child.location.origin,source:{}}])
+    child.emit({...event,data:{type:"pcbwb-shaped-review-source-v1",source:"{}"}});
+  assert.equal(received,0);
+  [...child.timers.values()][0]();assert.equal(fail,1);assert.equal(child.opener,null);
+  assert.equal(child.events.size,0);assert.equal(child.timers.size,0);
+  assert.throws(()=>offerShapedReview("あ".repeat(666667),parent));
+  assert.throws(()=>offerShapedReview("",parent));
+  parent.open=()=>null;assert.throws(()=>offerShapedReview("{}",parent));
+});
