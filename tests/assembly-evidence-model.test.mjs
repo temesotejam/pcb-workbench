@@ -445,3 +445,22 @@ test("blank second-drawing transcription feeds the existing strict mixed geometr
   assert.throws(()=>buildDrawingInput({...review,evidenceSha256:"bad"},rows,draft));
  }
 });
+
+import {shapedJlcpcbPreview} from "../scripts/shaped-jlcpcb-preview.mjs";
+test("shaped JLCPCB table preview: matched reference, bounded center and no approval",()=>{
+ const binding=Object.fromEntries(["designSha256","boardSha256","manifestSha256","evidenceSha256"].map(k=>[k,"a".repeat(64)]));
+ const flags=Object.fromEntries(["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady"].map(k=>[k,false]));
+ for(const version of [1,2]){
+  const model={version,board:{width:20,height:20},components:[{ref:"J1",reference:{format:"pcbwb-shaped-tht-reference",manufacturerPart:"TEST, J",package:"TEST J"}},{ref:"R1",reference:{format:"pcbwb-exact-footprint-reference",lcsc:"C123",manufacturerPart:"TEST R",package:"0603"}}]};
+  const report={format:"pcbwb-shaped-assembly-evidence-review",version:1,userSuppliedEvidenceOnly:true,freshIndependentPosAudit:true,...binding,...flags,placements:[{ref:"J1",supplierLcsc:"C456",manufacturerPart:"TEST, J",package:"TEST J",mount:"THT",side:"Top",candidateXmm:98,candidateYmm:-99,candidateRotationDeg:270},{ref:"R1",supplierLcsc:"C123",manufacturerPart:"TEST R",package:"0603",mount:"SMD",side:"Top",candidateXmm:103,candidateYmm:-102,candidateRotationDeg:359.9999999}],footprintComparison:{format:"pcbwb-shaped-footprint-comparison",version:1,allNumericMatches:true,...binding,...flags,geometryEvidenceSha256:"b".repeat(64),independentSourceAuthenticated:false,physicalDatumAuthenticated:false,geometryReviewed:false,comparisons:[{ref:"R1",supplierLcsc:"C123",status:"numeric-match",differences:[]},{ref:"J1",supplierLcsc:"C456",status:"numeric-match",differences:[]}]}};
+  const frame={...binding,sha256:"c".repeat(64),posAndGerberOutlineFrameVerified:true,factoryOriginVerified:false,modelCenterInPosAndGerberMm:[100,-100],outlineGeometry:{segments:4,widthMm:"20",heightMm:"20"}};
+  const result=shapedJlcpcbPreview(report,model,frame);
+  assert.equal(result.count,2);assert.equal(result.orderReady,false);assert.equal(result.referenceParity,true);
+  assert.ok(result.files["REVIEW_ONLY-JLCPCB-BOM.csv"].includes('"TEST, J","J1","TEST J","C456"'));
+  assert.ok(result.files["REVIEW_ONLY-JLCPCB-CPL.csv"].includes('"R1","103","-102","Top","0"'));
+  for(const mutate of [x=>x.orderReady=true,x=>x.freshIndependentPosAudit=false,x=>x.footprintComparison.allNumericMatches=false,x=>x.footprintComparison.comparisons[0].status="missing",x=>x.footprintComparison.comparisons[0].differences=[{}],x=>x.placements[0].candidateXmm=111,x=>x.placements[0].candidateXmm=NaN,x=>Object.assign(x.placements[1],{candidateXmm:98.1,candidateYmm:-99}),x=>x.placements[1].supplierLcsc="C456",x=>x.placements[0].side="Bottom",x=>x.placements[0].manufacturerPart="=FORMULA",x=>x.placements[0].candidateRotationDeg=360]){
+   const q=structuredClone(report);mutate(q);assert.throws(()=>shapedJlcpcbPreview(q,model,frame));
+  }
+  for(const f of [{...frame,factoryOriginVerified:true},{...frame,boardSha256:"0".repeat(64)},{...frame,outlineGeometry:{segments:4,widthMm:"21",heightMm:"20"}}])assert.throws(()=>shapedJlcpcbPreview(report,model,f));
+ }
+});
