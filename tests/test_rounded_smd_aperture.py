@@ -3,6 +3,7 @@ from decimal import Decimal as D
 from collections import Counter
 from scripts.rounded_smd_aperture import rounded_rect_aperture, model_rounded_rect_aperture
 from scripts.mixed_copper_audit import expected_geometry
+from scripts.detached_net_audit import audit_filled_pad_parity
 
 
 class RoundedSmdApertureTests(unittest.TestCase):
@@ -36,3 +37,40 @@ class RoundedSmdApertureTests(unittest.TestCase):
             self.assertEqual(pads['top'],Counter({((100,-100),('roundrect',D('.6'),D('1.55'),D('.05'))):1}))
             self.assertEqual(sum(through.values()),1)
             self.assertEqual(sum(sum(v.values()) for v in pads.values()),1)
+
+
+class FilledRoundedSmdParityTests(unittest.TestCase):
+    def test_explicit_radius_parity(self):
+        bare = '''(kicad_pcb (net 1 "N1")
+          (footprint "U" (layer "F.Cu") (at 100 100 90)
+            (fp_text reference "U1")
+            (pad "1" smd roundrect (at 1 2 90) (size 1.55 .6)
+                 (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio .083333) (net 1 "N1"))
+            (pad "2" smd roundrect (at 1 3 90) (size 1.1 .6)
+                 (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio .083333)))
+          )'''
+        filled = bare.rstrip()[:-1] + '(zone (net "N1")))'
+        filled = (filled.replace('(fp_text reference "U1")', '(property "Reference" "U1")')
+                  .replace('(net 1 "N1")', '(net 2 "N1")')
+                  .replace('(at 1 2 90)', '(at 1 2 270)'))
+        audit = lambda b, f: audit_filled_pad_parity(b, f, allow_rounded_smd=True)
+        self.assertEqual(audit(bare, filled), dict(footprints=1, pads=2, unassignedPads=1,
+                         serializedPadParityVerified=True, orderReady=False))
+        for flag in (False, 1, "true", None):
+            with self.subTest(flag=flag), self.assertRaises(ValueError):
+                audit_filled_pad_parity(bare, filled, allow_rounded_smd=flag)
+        for value in ('.10', '0', '-.1', '.5', '.499999', 'NaN', '.0833331'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                audit(bare, filled.replace('(roundrect_rratio .083333)',
+                                          '(roundrect_rratio '+value+')', 1))
+        for bad in (filled.replace('(roundrect_rratio .083333)', '', 1),
+                    filled.replace('(roundrect_rratio .083333)', '(roundrect_rratio .083333) (roundrect_rratio .083333)', 1),
+                    filled.replace('(size 1.55 .6)', '(size 1.56 .6)', 1),
+                    filled.replace('(at 1 2 270)', '(at 1 2 0)', 1),
+                    filled.replace('smd roundrect', 'smd rect', 1),
+                    filled.replace('(net 2 "N1"))', '(net 2 "UNKNOWN"))', 1)):
+            with self.assertRaises(ValueError):
+                audit(bare, bad)
+        # The old rectangular-only scope remains available unchanged.
+        rect = lambda v: v.replace('smd roundrect', 'smd rect').replace('(roundrect_rratio .083333)', '')
+        self.assertEqual(audit_filled_pad_parity(rect(bare), rect(filled))['pads'], 2)

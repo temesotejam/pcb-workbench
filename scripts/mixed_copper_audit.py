@@ -273,8 +273,8 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
             if children(zone, "filled_polygon"):
                 net = one(zone, "net")[1]
                 filled_zone_nets.add(table.get(net, net))
-    # Filled pad parity currently supports rectangular SMD only; do not expand that gate.
-    allow_rounded_smd = allow_shaped_plated and filled_board is None
+    # Filled scope is admitted only through the existing explicit shaped-filled gate.
+    allow_rounded_smd = allow_shaped_plated and (filled_board is None or allow_shaped_filled)
     tracks, pads, through, vias = expected_geometry(
         preview, common_mount_review=common_mount_review, filled_zone_nets=filled_zone_nets,
         four_layer=four_layer, allow_bottom_smd=verify_back_paste, allow_shaped_plated=allow_shaped_plated,

@@ -8,6 +8,7 @@ This is serialized-board assignment parity, not Gerber net extraction or ERC.
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 from .zone_fill import parse_board, children, one, net_table
+from .rounded_smd_aperture import rounded_rect_aperture
 
 LAYERS = {"top": "F.Cu", "inner1": "In1.Cu", "inner2": "In2.Cu", "bottom": "B.Cu"}
 GRID = Decimal("0.000001")
@@ -236,13 +237,16 @@ def audit_filled_route_parity(bare_source, filled_source):
             "serializedRouteParityVerified": True, "orderReady": False}
 
 
-def audit_filled_pad_parity(bare_source, filled_source):
+def audit_filled_pad_parity(bare_source, filled_source, *, allow_rounded_smd=False):
     """Compare saved footprint placement and supported pad geometry/net identity.
 
     Only the detached top-side circle/rect/oval PTH and rectangular SMD
-    scope is admitted. Ignore UUIDs, reference text formatting and ordering.
+    scope is admitted by default. Rounded top SMD requires explicit opt-in.
+    Ignore UUIDs, reference text formatting and ordering.
     This does not compare board outline, artwork or thermal settings.
     """
+    if type(allow_rounded_smd) is not bool:
+        raise ValueError("Explicit rounded SMD pad parity scope required")
     for source in (bare_source, filled_source):
         if not isinstance(source, str) or len(source.encode("utf-8")) > 32*1024*1024:
             raise ValueError("Invalid filled pad audit board size")
@@ -301,6 +305,7 @@ def audit_filled_pad_parity(bare_source, filled_source):
                 if min(size) <= 0 or any(children(p, k) for k in ("offset", "primitives", "padstack")):
                     raise ValueError("Unsupported filled pad geometry")
                 drill = None
+                ratio = None
                 if mount == "thru_hole" and shape in ("circle", "rect", "oval"):
                     if layers != ("*.Cu", "*.Mask"):
                         raise ValueError("Unsupported filled plated pad layers")
@@ -309,14 +314,20 @@ def audit_filled_pad_parity(bare_source, filled_source):
                         raise ValueError("Invalid filled plated pad drill")
                     if shape == "circle" and size[0] != size[1]:
                         raise ValueError("Invalid circular filled pad")
-                elif mount == "smd" and shape == "rect":
+                elif mount == "smd" and (shape == "rect" or (allow_rounded_smd and shape == "roundrect")):
                     if layers != ("F.Cu", "F.Mask", "F.Paste") or children(p, "drill"):
                         raise ValueError("Unsupported filled SMD pad layers or drill")
+                    if shape == "roundrect":
+                        ratio = number(scalar(p, "roundrect_rratio"))
+                        if not 0 < ratio < Decimal('0.5'):
+                            raise ValueError("Unsupported filled rounded SMD ratio")
+                        radius = (min(size)/GRID*ratio).to_integral_value(rounding="ROUND_HALF_UP")*GRID
+                        rounded_rect_aperture(*size, radius)
                 else:
                     raise ValueError("Unsupported filled pad mount or shape")
                 x, y, angle = pose(p, 180)
                 pads[(ref, p[1])] = (mount, shape, layers, size, drill, x, y,
-                                      None if shape == "circle" else angle, pad_net(p))
+                                      None if shape == "circle" else angle, ratio, pad_net(p))
         if not footprints or not pads:
             raise ValueError("Missing filled footprint/pad inventory")
         return footprints, pads

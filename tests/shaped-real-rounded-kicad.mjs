@@ -6,6 +6,8 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {exportShapedReview} from "../scripts/shaped-plated-review-export.mjs";
+import {exportShapedZoneReview} from "../scripts/shaped-zone-fill-review.mjs";
+import {execFileSync} from "node:child_process";
 import {auditShapedPinConnections} from "../site/shaped-pin-connections.js";
 const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8"));
 const references=read("./fixtures/ti-independent-land-patterns.json"),catalog=read("../library/catalog.json");
@@ -55,6 +57,45 @@ for(const reference of references){
       assert.equal(report.copperLayers,version===2?4:2);
       assert.equal(report.assemblyReference.centroidVerified,false);
       console.log(reference.lcsc+" "+report.copperLayers+"-layer rounded SMD review passed");
+      // Add an isolated layer plane around a connected through contact. Keep the
+      // previously verified traces intact; independent refill DRC must pass again.
+      const net=doc.nets[0], endpoint=net.pins[1];
+      const contact=model.preview.pads.find(p=>p.ref===endpoint.ref&&p.pin===endpoint.pin);
+      assert.ok(contact);
+      const zone={id:"Z1",net:net.name,layer:version===2?"inner1":"bottom",clearance:.25,
+        bounds:{xMin:clean(contact.x-4),xMax:clean(contact.x+4),yMin:clean(contact.y-4),yMax:clean(contact.y+4)}};
+      const zi=join(dir,"zone-design.json"),zo=join(dir,"zone-output");
+      writeFileSync(zi,JSON.stringify({format:"pcbwb-shaped-zone-review",version:1,design:doc,zones:[zone]}));
+      const filled=exportShapedZoneReview(zi,zo,{includeGerbers:true});
+      assert.equal(filled.orderReady,false);
+      assert.equal(filled.drc.errors,0);assert.equal(filled.drc.unconnected,0);
+      assert.equal(filled.filledPadParity.serializedPadParityVerified,true);
+      assert.equal(filled.filledPadParity.pads,model.preview.pads.length);
+      assert.equal(filled.plotEvidence.gerber.layers["F.Cu"].smdPadFlashes,reference.pads.length);
+      assert.equal(filled.plotEvidence.gerber.frontPasteGeometry.padFlashes,reference.pads.length);
+      assert.equal(filled.plotEvidence.gerber.maskGeometry["F.Mask"].smdPadOpenings,reference.pads.length);
+      assert.ok(filled.zoneParity[0].filledPolygons>0);
+      // The saved KiCad radius must be compared, not merely pad shape or bounds.
+      execFileSync("python3",["-c",String.raw`
+import re,sys
+from pathlib import Path
+from scripts.detached_net_audit import audit_filled_pad_parity
+p=Path(sys.argv[1]); bare=(p/"bare.kicad_pcb").read_text(); filled=(p/"reference.kicad_pcb").read_text()
+def reject(fn):
+    try: fn()
+    except ValueError: return
+    raise AssertionError("Invalid rounded filled pad admitted")
+assert audit_filled_pad_parity(bare,filled,allow_rounded_smd=True)["serializedPadParityVerified"]
+reject(lambda: audit_filled_pad_parity(bare,filled))
+for value in ["0.10", "0", "0.5"]:
+    bad,n=re.subn(r'\(roundrect_rratio\s+[0-9.]+\)',"(roundrect_rratio "+value+")",filled,count=1)
+    assert n==1
+    reject(lambda: audit_filled_pad_parity(bare,bad,allow_rounded_smd=True))
+bad,n=re.subn(r'\(roundrect_rratio\s+[0-9.]+\)',"",filled,count=1)
+assert n==1
+reject(lambda: audit_filled_pad_parity(bare,bad,allow_rounded_smd=True))
+`,zo],{cwd:new URL("../",import.meta.url)});
+      console.log(reference.lcsc+" "+filled.copperLayers+"-layer filled rounded SMD review passed");
     }finally{rmSync(dir,{recursive:true,force:true});}
   }
 }
