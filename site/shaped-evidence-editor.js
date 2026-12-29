@@ -13,7 +13,7 @@ function controls(){
   for(const id of ["template","evidence","evidence-file","geometry","review"])$(id).disabled=busy||!session;
   for(const id of ["report","geometry-template","observe-suppliers"])$(id).disabled=busy||!report;
   $("observe-datasheets").disabled=busy||!report?.footprintComparison;
-  $("table-zip").disabled=busy||!report?.jlcpcbPreview||!!formDraft||!!drawingDraft;
+  $("combined-zip").disabled=$("table-zip").disabled=busy||!report?.jlcpcbPreview||!!formDraft||!!drawingDraft;
   $("form-open").disabled=busy||!session||!!formDraft||!!$("evidence-file").files[0];
   $("form-panel").hidden=!formDraft;$("form-panel").disabled=busy||!formDraft;
   $("drawing-open").disabled=busy||!report||!!formDraft||!!drawingDraft||!!$("geometry").files[0];
@@ -193,18 +193,20 @@ $("observe-datasheets").onclick=async()=>{
   }catch(e){if(report===snapshot)status("資料取得不可: "+e.message);}
   finally{busy=false;controls();}
 };
-$("table-zip").onclick=async()=>{
+async function downloadReviewZip(includeFabrication){
   if(busy||!session||!report?.jlcpcbPreview||formDraft||drawingDraft)return;
   busy=true;controls();
   try{
     const raw=$("evidence-file").files[0]?await read("evidence-file",max):encoder.encode($("evidence").value);
     const geometry=$("geometry").files[0]?await read("geometry",max):drawingBytes??undefined;
-    const bytes=await session.previewArchive(raw,geometry);
+    const bytes=await session.previewArchive(raw,geometry,{includeFabrication});
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
-    const a=document.createElement("a");a.href=url;a.download="PCBWB-SHAPED-JLCPCB-TABLES-DO-NOT-ORDER.zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    status("参考BOM・CPL ZIP保存。実KiCad再実行なし・発注不可。");
+    const a=document.createElement("a");a.href=url;a.download=includeFabrication?"PCBWB-SHAPED-COMBINED-DO-NOT-ORDER.zip":"PCBWB-SHAPED-JLCPCB-TABLES-DO-NOT-ORDER.zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    status((includeFabrication?"一括参考ZIP保存。":"参考BOM・CPL ZIP保存。")+"実KiCad再実行なし・発注不可。");
   }catch(e){status("参考ZIP保存不可: "+e.message);}
   finally{busy=false;controls();}
-};
+}
+$("table-zip").onclick=()=>downloadReviewZip(false);
+$("combined-zip").onclick=()=>downloadReviewZip(true);
 $("report").onclick=()=>{if(report&&!busy)save("PCBWB-SHAPED-EVIDENCE-DO-NOT-ORDER.json",report);};
 controls();
