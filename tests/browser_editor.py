@@ -7073,10 +7073,41 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     ep = lambda name: evidence_page.locator("#"+name)
                     expect(ep("observe-suppliers")).to_be_disabled()
                     expect(ep("observe-datasheets")).to_be_disabled()
+                    # New acquisition must bind the exact exported current design,
+                    # refuse a wrong capability before POST, and reject a tampered response.
+                    with local_page.expect_download() as source_download:
+                        lt("shaped-review-source").click()
+                    assert source_download.value.suggested_filename == "DO_NOT_ORDER-shaped-review-source.json"
+                    assert json.loads(Path(source_download.value.path()).read_text()) == calls[-1]
+                    evidence_page.on("dialog", lambda dialog: dialog.accept())
+                    evidence_page.route("**/api/manufacturing-capabilities", local_capabilities)
+                    evidence_page.route("**"+endpoint, shaped_fabrication)
+                    ep("fresh-source").set_input_files(source_download.value.path())
+                    info["assemblyReference"] = False
+                    old_count = len(calls)
+                    ep("fresh-open").click()
+                    expect(ep("status")).to_contain_text("新規検証取得不可")
+                    assert len(calls) == old_count
+                    expect(ep("review")).to_be_disabled()
+                    info["assemblyReference"] = True
+                    tampered = True
+                    ep("fresh-open").click()
+                    expect(ep("status")).to_contain_text("新規検証取得不可")
+                    expect(ep("review")).to_be_disabled()
+                    tampered = False
+                    ep("fresh-open").click()
+                    expect(ep("status")).to_contain_text("新規検証応答の内部整合性確認済み")
+                    expect(ep("review")).to_be_enabled()
+                    assert len(calls) == old_count + 2
+                    assert calls[-1] == calls[-2]
+                    del calls[old_count:]
+                    fresh_template = json.loads(ep("evidence").input_value())
                     ep("archive").set_input_files(output.value.path())
+                    expect(ep("review")).to_be_disabled()
                     ep("open").click()
                     expect(ep("status")).to_contain_text("内部整合性確認済み")
                     evidence = json.loads(ep("evidence").input_value())
+                    assert fresh_template == evidence
                     identities = {}
                     for index, item in enumerate(evidence["placements"]):
                         code = item["declaredLcsc"] or "C"+str(990000+index)
