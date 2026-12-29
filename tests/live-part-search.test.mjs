@@ -207,3 +207,32 @@ test("detached round THT resolver observations compare without routing or qualif
    assert.equal(JSON.stringify([part,raw]),before);
  }
 });
+
+test("bounded shaped supplier transport is shared with browser and keeps requests private",async()=>{
+ const {boundedShapedSupplierFetcher,observeShapedSuppliers}=await import("../site/shaped-supplier-observation.js");
+ const id="C5423",url="https://jlcsearch.tscircuit.com/api/search?q="+id+"&limit=30&full=true";
+ const row={ref:"U1",supplierLcsc:id,manufacturerPart:"LM358DR",package:"SOIC-8",mount:"SMD",supplierUrl:"https://jlcpcb.com/partdetail/"+id};
+ const review={format:"pcbwb-shaped-assembly-evidence-review",version:1,userSuppliedEvidenceOnly:true,
+   ...Object.fromEntries(["designSha256","boardSha256","manifestSha256","evidenceSha256"].map(k=>[k,"a".repeat(64)])),
+   ...Object.fromEntries(["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady"].map(k=>[k,false])),
+   placements:[row,{...row,ref:"U2"}]};
+ const before=JSON.stringify(review);let calls=0;
+ const ok=boundedShapedSupplierFetcher(async(u,o)=>{
+   calls++;assert.equal(u,url);assert.equal(o.method,"GET");assert.equal(o.credentials,"omit");
+   assert.equal(o.redirect,"error");assert.equal(o.referrerPolicy,"no-referrer");assert.equal(o.body,undefined);
+   return new Response(JSON.stringify({components:[{lcsc:id,mfr:row.manufacturerPart,package:row.package,stock:999}]}));
+ });
+ const out=await observeShapedSuppliers(review,{fetcher:ok});
+ assert.equal(calls,1);assert.equal(out.allIdentityMatches,true);assert.deepEqual(out.observations[0].refs,["U1","U2"]);
+ assert.equal(out.observations[0].status,"identity-match");assert.equal(out.orderReady,false);
+ assert.equal(out.stockVerified,false);assert.equal(Object.hasOwn(out.observations[0],"stock"),false);
+ assert.equal(JSON.stringify(review),before);
+ for(const response of [()=>new Response(new Uint8Array(1024*1024+1)),()=>new Response("{"),
+    ()=>new Response("not found",{status:404}),()=>{throw Error("CORS");}]){
+   const failed=await observeShapedSuppliers(review,{fetcher:boundedShapedSupplierFetcher(async()=>response())});
+   assert.equal(failed.observations[0].status,"unavailable");assert.equal(failed.allIdentityMatches,false);
+ }
+ const controller=new AbortController();controller.abort();
+ const aborted=await observeShapedSuppliers(review,{fetcher:ok,signal:controller.signal});
+ assert.equal(aborted.observations[0].status,"unavailable");assert.equal(calls,1);
+});

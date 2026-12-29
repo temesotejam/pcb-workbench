@@ -52,3 +52,33 @@ export async function observeShapedSuppliers(review,{fetcher,signal,now=()=>new 
    observations,allIdentityMatches:observations.every(o=>o.status==="identity-match"),
    ...Object.fromEntries(flags.map(k=>[k,false]))};
 }
+
+// Shared browser/Node transport for the explicit identity-only observation.
+// The provider is third-party; failure (including browser CORS) is unavailable.
+export function boundedShapedSupplierFetcher(fetcher=fetch){
+ return async (url,options={})=>{
+   const signal=AbortSignal.any([options.signal,AbortSignal.timeout(6000)].filter(Boolean));
+   const response=await fetcher(url,{method:"GET",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",signal});
+   if(!response.ok||response.redirected||(response.url&&response.url!==url)){
+     await response.body?.cancel().catch(()=>{});
+     return {ok:false,status:response.status};
+   }
+   const reader=response.body?.getReader();
+   if(!reader)throw Error("Missing supplier response body");
+   const chunks=[];let size=0;
+   try{
+     while(true){
+       const {done,value}=await reader.read();if(done)break;
+       if(!(value instanceof Uint8Array))throw Error("Invalid supplier response body");
+       size+=value.byteLength;
+       if(size>1024*1024)throw Error("Supplier response too large");
+       chunks.push(value);
+     }
+   }finally{await reader.cancel().catch(()=>{});}
+   if(signal.aborted)throw Error("Supplier request aborted");
+   const raw=new Uint8Array(size);let offset=0;
+   for(const chunk of chunks){raw.set(chunk,offset);offset+=chunk.byteLength;}
+   const data=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));
+   return {ok:true,json:async()=>data};
+ };
+}
