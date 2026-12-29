@@ -10,6 +10,8 @@ import {exportShapedZoneReview} from "../scripts/shaped-zone-fill-review.mjs";
 import {execFileSync} from "node:child_process";
 import {auditShapedLandDirectory,auditShapedNumberedLands} from "../scripts/shaped-numbered-land-audit.mjs";
 import {auditShapedPinConnections} from "../site/shaped-pin-connections.js";
+import {zipSync} from "fflate";
+import {importShapedAssemblyEvidence} from "../library/browser-independent-review-project.js";
 const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8"));
 const referencePath=new URL("./fixtures/ti-independent-land-patterns.json",import.meta.url);
 const references=read("./fixtures/ti-independent-land-patterns.json"),catalog=read("../library/catalog.json");
@@ -68,7 +70,7 @@ for(const reference of references){
         bounds:{xMin:clean(contact.x-4),xMax:clean(contact.x+4),yMin:clean(contact.y-4),yMax:clean(contact.y+4)}};
       const zi=join(dir,"zone-design.json"),zo=join(dir,"zone-output");
       writeFileSync(zi,JSON.stringify({format:"pcbwb-shaped-zone-review",version:1,design:doc,zones:[zone]}));
-      const filled=exportShapedZoneReview(zi,zo,{includeGerbers:true});
+      const filled=exportShapedZoneReview(zi,zo,{includeGerbers:true,assemblyReference:true});
       assert.equal(filled.orderReady,false);
       assert.equal(filled.drc.errors,0);assert.equal(filled.drc.unconnected,0);
       assert.equal(filled.filledPadParity.serializedPadParityVerified,true);
@@ -109,6 +111,21 @@ reject(lambda: audit_filled_pad_parity(bare,bad,allow_rounded_smd=True))
         assert.equal(result.archiveAuthenticated,false);
         for(const k of ["designSha256","boardSha256","manifestSha256","referencesSha256"])
           assert.match(result[k],/^[a-f0-9]{64}$/);
+        // Browser session consumes the same exact independently verified archive.
+        const manifest=JSON.parse(readFileSync(join(output,"review-manifest.json"),"utf8"));
+        const zip=zipSync(Object.fromEntries([...Object.keys(manifest.files),"review-manifest.json","DO_NOT_ORDER.txt"]
+          .map(n=>[n,readFileSync(join(output,n))])));
+        const session=await importShapedAssemblyEvidence(zip);
+        const independent=readFileSync(referencePath);
+        assert.deepEqual(await session.numberedLands(independent),result);
+        const alteredRefs=JSON.parse(independent.toString("utf8"));
+        alteredRefs.find(r=>r.lcsc===reference.lcsc).pads[0].radius=.1;
+        const alteredResult=await session.numberedLands(new TextEncoder().encode(JSON.stringify(alteredRefs)));
+        assert.equal(alteredResult.allSelectedMatch,false);
+        assert.notEqual(alteredResult.referencesSha256,result.referencesSha256);
+        assert.equal(alteredResult.boardSha256,result.boardSha256);
+        await assert.rejects(()=>session.numberedLands(new TextEncoder().encode("[]")));
+        await assert.rejects(()=>session.numberedLands(new Uint8Array(4*1024*1024+1)));
         const path=join(output,"reference.kicad_pcb"),text=readFileSync(path,"utf8");
         const altered=text.replace(/\(roundrect_rratio\s+[0-9.]+\)/,"(roundrect_rratio 0.1)");
         assert.notEqual(altered,text);
