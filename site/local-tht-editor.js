@@ -58,7 +58,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <button type="button" id="local-tht-fabrication-shaped-zone" disabled>新パッド形状：銅箔充填・製造参考ZIP取得</button>
   <button type="button" id="local-tht-fabrication-shaped-zone-parts" disabled>新パッド形状：銅箔充填・部品配置参考CSV付きZIP取得</button>
   <p>矩形・長円形を含む設計専用（ゾーンなしは配線済み必須、ゾーンありは独立充填・接続検証）。PCB投影のみを送信します。参考CSVは基準点であり、実装重心・実装回転・供給元未検証。正式BOM/CPL・シルク・実装資格なし、発注不可。</p>
-  <p><a href="shaped-evidence-editor.html">新パッド形状の実装補正・別図面照合（参考ZIPからローカル実行）</a></p>
+  <button type="button" id="local-tht-shaped-review-source" disabled>実装根拠レビュー用の検証JSONを保存</button><p><a href="shaped-evidence-editor.html">新パッド形状の実装補正・別図面照合（新規検証または参考ZIP）</a></p>
   <button type="button" id="local-tht-fabrication-cancel" disabled>製造ZIP取得を中止</button>
   <p id="local-tht-fabrication-status" role="status">同一オリジンの製造レビューサービスが必要です。GitHub Pages単体では実行できません。</p>
   <h3>独自THT部品を登録・配置（参考形状）</h3>
@@ -402,6 +402,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
     }
     $("fabrication-shaped-zone").disabled=fabricationBusy||!shapedZoneCandidate;
     $("fabrication-shaped-zone-parts").disabled=$("fabrication-shaped-zone").disabled;
+    $("shaped-review-source").disabled=$("fabrication-shaped-parts").disabled&&$("fabrication-shaped-zone-parts").disabled;
     $("fabrication-shaped-zone-parts").title="銅箔充填後の独立DRCとKiCad配置基準点照合。正式実装データではありません。";
     $("fabrication-shaped-zone").title="未配線ネットには同名のゾーンが必要です。接続は充填後の独立DRCで確認します。";
     $("fabrication-zone").title="未配線ネットには同名のゾーンが必要です。接続は充填後の独立DRCで確認します。";
@@ -606,5 +607,12 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   $("fabrication-shaped-parts").onclick=()=>requestFabrication(true,false,true);
   $("fabrication-shaped-zone").onclick=()=>requestFabrication(false,true,true);
   $("fabrication-shaped-zone-parts").onclick=()=>requestFabrication(true,true,true);
+  $("shaped-review-source").onclick=()=>attempt(()=>{
+    if($("shaped-review-source").disabled)return;
+    const filledZone=!!state.document.project.zones?.length;
+    const source=JSON.stringify(prepareLocalShapedPlatedReview(catalog(),state.document,{filledZone}));
+    if(new TextEncoder().encode(source).length>2000000)throw Error("検証JSONは2 MB以下にしてください");
+    download("DO_NOT_ORDER-shaped-review-source.json",source);
+  });
   render();
 }
