@@ -8,6 +8,7 @@ import {referenceReviewRules} from "../site/reference-review-board.js";
 import {validateTemplate,collectCommonVariant} from "../site/assembly-evidence-model.js";
 import {shapedEvidenceTemplate,shapedEvidenceReview} from "../site/shaped-assembly-evidence.js";
 import {compareShapedFootprintEvidence} from "../site/shaped-footprint-evidence.js";
+import {drawingRows} from "../site/shaped-drawing-form.js";
 
 export async function browserIndependentReviewZip(base,doc,footprints,importer){
   const {board,references,covered,uncovered}=independentReviewProjectInput(base,doc,footprints,importer);
@@ -1518,7 +1519,7 @@ export async function importShapedAssemblyEvidence(bytes){
   };
   const parse=raw=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));
   const sha=async raw=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",raw)),x=>x.toString(16).padStart(2,"0")).join("");
-  return {template,async review(evidenceBytes,geometryBytes){
+  return {template,drawingRows:()=>drawingRows(model),async review(evidenceBytes,geometryBytes){
     const evidence=copy(evidenceBytes),geometry=geometryBytes===undefined?undefined:copy(geometryBytes);
     const result=shapedEvidenceReview(model,binding,positions,parse(evidence));
     const report={...result,evidenceSha256:await sha(evidence),archiveIntegrityChecked:true,

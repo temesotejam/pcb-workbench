@@ -7137,6 +7137,50 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                         assert route.request.method == "GET" and route.request.post_data is None
                         route.fulfill(status=200,headers={"Access-Control-Allow-Origin":"*","Content-Type":"application/pdf"},body=pdf_bytes)
                     evidence_page.route(pdf_url,pdf_service)
+                    # Blank GUI transcription: no design geometry is prefilled.
+                    ep("drawing-open").click()
+                    expect(ep("drawing-panel")).to_be_visible()
+                    expect(ep("report")).to_be_disabled()
+                    expect(ep("review")).to_be_disabled()
+                    ep("drawing-apply").click()
+                    expect(ep("status")).to_contain_text("別図面入力不可")
+                    ep("drawing-cancel").click()
+                    expect(ep("drawing-panel")).to_be_hidden()
+                    ep("review").click()
+                    expect(ep("status")).to_contain_text("参考補正計算完了")
+                    ep("drawing-open").click()
+                    for entry in geometry["entries"]:
+                        group=ep("drawing-rows").locator(f'fieldset[data-ref="{entry["ref"]}"]')
+                        group.locator('input[data-field="include"]').check()
+                        ref=entry["reference"]
+                        for key in ("source","drawing","datum"):
+                            control=group.locator(f'input[data-field="{key}"]')
+                            expect(control).to_have_value("")
+                            control.fill(ref[key])
+                        for pad in ref["pads"]:
+                            item=group.locator(f'fieldset[data-pin="{pad["pin"]}"]')
+                            for key,value in pad.items():
+                                if key=="pin":
+                                    continue
+                                control=item.locator(f'[data-field="{key}"]')
+                                expect(control).to_have_value("")
+                                if key=="shape":
+                                    control.select_option(value)
+                                else:
+                                    control.fill(str(value))
+                    ep("drawing-apply").click()
+                    expect(ep("drawing-panel")).to_be_hidden()
+                    expect(ep("status")).to_contain_text("参考補正計算完了")
+                    expect(ep("observe-datasheets")).to_be_enabled()
+                    with evidence_page.expect_download() as transcribed:
+                        ep("drawing-save").click()
+                    transcribed_geometry=json.loads(Path(transcribed.value.path()).read_text())
+                    assert {e["ref"]:e for e in transcribed_geometry["entries"]} == {e["ref"]:e for e in geometry["entries"]}
+                    with evidence_page.expect_download() as compared:
+                        ep("report").click()
+                    compared_report=json.loads(Path(compared.value.path()).read_text())
+                    assert compared_report["footprintComparison"]["allNumericMatches"] is True
+                    assert compared_report["orderReady"] is False
                     ep("geometry").set_input_files({"name":"geometry.json","mimeType":"application/json","buffer":json.dumps(geometry).encode()})
                     ep("review").click()
                     expect(ep("status")).to_contain_text("参考補正計算完了")
