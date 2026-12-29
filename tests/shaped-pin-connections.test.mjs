@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {auditShapedPinConnections} from "../site/shaped-pin-connections.js";
+const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
+let count=0;
+const eq=(a,b)=>{assert.deepEqual(a,b);count++;};
+const bad=f=>{assert.throws(f);count++;};
+const part=(ref,lcsc,n,mpn,pkg)=>({ref,reference:{format:"pcbwb-exact-footprint-reference",lcsc,manufacturerPart:mpn,package:pkg,pads:Array.from({length:n},(_,i)=>({pin:String(i+1)}))}});
+const buffer=part("U1","C7836",5,"SN74LVC1G17DBVR","SOT-23-5");
+const opamp=part("U2","C5423",8,"LM358DR","SOIC-8");
+const clone=x=>JSON.parse(JSON.stringify(x));
+for(const version of [1,2]){
+ const doc={version,components:[buffer,opamp],nets:[
+  {name:"SIGNAL",pins:[{ref:"U1",pin:"4"},{ref:"U2",pin:"3"}]},
+  {name:"GND",pins:[{ref:"U1",pin:"3"},{ref:"U2",pin:"4"}]}
+ ]};
+ const before=clone(doc),cBefore=clone(catalog),r=auditShapedPinConnections(doc,catalog);
+ eq(r.documentedComponents,2);eq(r.totalComponents,2);eq(r.allDocumented,true);
+ eq(r.rows[0].pins.map(p=>p.role),["NC","A","GND","Y","VCC"]);
+ eq(r.rows[1].pins.map(p=>p.role),["OUT1","IN1_N","IN1_P","V_N","IN2_P","IN2_N","OUT2","V_P"]);
+ eq(r.rows[0].pins[3].net,"SIGNAL");eq(r.rows[1].pins[2].net,"SIGNAL");
+ eq(r.advisoryCount,0);eq(r.ercPassed,false);eq(r.orderReady,false);eq(r.electricalFunctionVerified,false);
+ eq(doc,before);eq(catalog,cBefore);
+ const nc=clone(doc);nc.nets[0].pins.push({ref:"U1",pin:"1"});
+ const nr=auditShapedPinConnections(nc,catalog);eq(nr.advisoryCount,1);
+ eq(nr.rows[0].pins[0].advisory,"connected-no-internal-connection");
+ const wrong=clone(doc);wrong.components[0].reference.manufacturerPart="wrong";
+ eq(auditShapedPinConnections(wrong,catalog).rows[0].status,"identity-mismatch");
+ const unknown=clone(doc);unknown.components[0].reference.lcsc="C999999999999";
+ eq(auditShapedPinConnections(unknown,catalog).allDocumented,false);
+ const tht=clone(doc);tht.components[0].reference.format="pcbwb-shaped-tht-reference";
+ eq(auditShapedPinConnections(tht,catalog).rows[0].status,"no-declared-supplier-id");
+ const incomplete=clone(doc);incomplete.components[0].reference.pads.pop();
+ eq(auditShapedPinConnections(incomplete,catalog).rows[0].status,"pin-set-mismatch");
+ const dup=clone(catalog);dup.parts.push(clone(dup.parts.find(p=>p.lcsc==="C7836")));
+ eq(auditShapedPinConnections(doc,dup).rows[0].status,"ambiguous-catalog-identity");
+ const broken=clone(catalog);delete broken.parts.find(p=>p.lcsc==="C7836").pinoutEvidence.pins["1"];
+ eq(auditShapedPinConnections(doc,broken).rows[0].status,"invalid-catalog-evidence");
+ const dnu=clone(catalog);dnu.parts.find(p=>p.lcsc==="C7836").pinoutEvidence.pins["1"]="DNU";
+ eq(auditShapedPinConnections(nc,dnu).rows[0].pins[0].advisory,"connected-do-not-use");
+ for(const change of [x=>x.nets[0].pins.push({ref:"U1",pin:"3"}),x=>x.nets[0].pins[0].pin="99",
+ x=>x.nets[0].pins[0].ref="absent",x=>x.nets[1].name=x.nets[0].name,
+ x=>x.components.push(x.components[0]),x=>x.components[0].reference.pads.push({pin:"1"})]){
+  const x=clone(doc);change(x);bad(()=>auditShapedPinConnections(x,catalog));
+ }
+}
+console.log(count+" shaped pin connection assertions passed");
