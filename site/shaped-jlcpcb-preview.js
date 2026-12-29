@@ -62,7 +62,7 @@ function preview(report,model,frame,archived){
    outlineSha256:frame.sha256,referenceParity:true,count:refs.size,
    files:{"REVIEW_ONLY-JLCPCB-BOM.csv":referenceCsv(bom),"REVIEW_ONLY-JLCPCB-CPL.csv":referenceCsv(cpl)},
    scope:archived?"archived-standard-header-preview-only-not-for-order":"standard-header-preview-only-not-for-order",factoryOriginVerified:false,
-   ...(archived?{archiveAuthenticated:false,freshIndependentPosAudit:false,freshGerberOutlineAudit:false}:{}),
+   ...(archived?{archiveIntegrityChecked:true,archivedPosEvidenceOnly:true,archivedOutlineRecordOnly:true,archiveAuthenticated:false,freshIndependentPosAudit:false,freshIndependentDrc:false,freshGerberAudit:false,freshGerberOutlineAudit:false}:{}),
    ...Object.fromEntries(flags.map(k=>[k,false]))};
 }
 
