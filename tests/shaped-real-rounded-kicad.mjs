@@ -141,3 +141,6 @@ reject(lambda: audit_filled_pad_parity(bare,bad,allow_rounded_smd=True))
     }finally{rmSync(dir,{recursive:true,force:true});}
   }
 }
+
+// Run functional topology cases in the same real manufacturing CI step.
+await import("./shaped-functional-kicad.mjs");
