@@ -58,6 +58,7 @@ export function mountLocalThtEditor(parent,{catalog,download,confirmReplace,read
   <button type="button" id="local-tht-fabrication-shaped-zone" disabled>新パッド形状：銅箔充填・製造参考ZIP取得</button>
   <button type="button" id="local-tht-fabrication-shaped-zone-parts" disabled>新パッド形状：銅箔充填・部品配置参考CSV付きZIP取得</button>
   <p>矩形・長円形を含む設計専用（ゾーンなしは配線済み必須、ゾーンありは独立充填・接続検証）。PCB投影のみを送信します。参考CSVは基準点であり、実装重心・実装回転・供給元未検証。正式BOM/CPL・シルク・実装資格なし、発注不可。</p>
+  <p><a href="shaped-evidence-editor.html">新パッド形状の実装補正・別図面照合（参考ZIPからローカル実行）</a></p>
   <button type="button" id="local-tht-fabrication-cancel" disabled>製造ZIP取得を中止</button>
   <p id="local-tht-fabrication-status" role="status">同一オリジンの製造レビューサービスが必要です。GitHub Pages単体では実行できません。</p>
   <h3>独自THT部品を登録・配置（参考形状）</h3>
