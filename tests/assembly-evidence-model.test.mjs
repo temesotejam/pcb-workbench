@@ -388,3 +388,26 @@ test("shaped datasheet observation: explicit direct URLs, bytes and bounded revi
    await assert.rejects(observeShapedDatasheets(bad,{fetcher,now}));
  assert.equal(requests.length,8);
 });
+
+import {fields as shapedFormFields,openForm as openShapedForm,fieldValue as shapedFormValue} from "../site/shaped-evidence-form-model.js";
+test("shaped structured correction draft preserves identity and distinguishes blank from zero",()=>{
+ const p={ref:"R1",manufacturerPart:"TEST",package:"0603",declaredLcsc:"C123",mount:"SMD",side:"Top",...Object.fromEntries(shapedFormFields.map(k=>[k,null]))};
+ for(const filledZone of [false,true]){
+  const t={format:"pcbwb-shaped-assembly-evidence-input",version:1,designSha256:"a".repeat(64),filledZone,placements:[p,{...p,ref:"J1",declaredLcsc:null,mount:"THT"}]};
+  const draft=openShapedForm(t,t);draft.placements[0].offsetXmm=shapedFormValue("offsetXmm","0");
+  assert.equal(p.offsetXmm,null);assert.equal(openShapedForm(t,draft).placements[0].offsetXmm,0);
+  assert.equal(shapedFormValue("offsetXmm",""),null);
+  assert.equal(openShapedForm(t,{...draft,placements:[...draft.placements].reverse()}).placements[0].ref,"J1");
+  for(const k of ["ref","declaredLcsc","manufacturerPart","package","mount","side"])
+   assert.throws(()=>openShapedForm(t,{...draft,placements:[{...draft.placements[0],[k]:"tamper"},draft.placements[1]]}));
+  assert.throws(()=>openShapedForm(t,{...draft,designSha256:"b".repeat(64)}));
+  assert.throws(()=>openShapedForm(t,{...draft,placements:[draft.placements[0],draft.placements[0]]}));
+  assert.throws(()=>openShapedForm(t,{...draft,placements:[{...draft.placements[0],offsetXmm:"0"},draft.placements[1]]}));
+  assert.throws(()=>openShapedForm(t,{...draft,placements:[{...draft.placements[0],extra:true},draft.placements[1]]}));
+ }
+ for(const raw of [" ","0x10","Infinity","NaN","101","-101","1,5","1e309"])assert.throws(()=>shapedFormValue("offsetXmm",raw));
+ assert.equal(shapedFormValue("offsetYmm","-1.25"),-1.25);
+ assert.equal(shapedFormValue("angleOffsetDeg","-360"),-360);assert.throws(()=>shapedFormValue("angleOffsetDeg","361"));
+ assert.equal(shapedFormValue("supplierLcsc","C123"),"C123");assert.throws(()=>shapedFormValue("supplierLcsc","C0"));
+ assert.throws(()=>shapedFormValue("supplierUrl","https://example.com/C123"));assert.throws(()=>shapedFormValue("datumSource","x".repeat(501)));
+});
