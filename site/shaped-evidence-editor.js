@@ -1,0 +1,52 @@
+import {importShapedAssemblyEvidence} from "./browser-independent-review-project.js";
+const $=id=>document.getElementById(id);
+let session=null,report=null,busy=false;
+const encoder=new TextEncoder(),max=4*1024*1024;
+const status=t=>{$("status").textContent=t;};
+function controls(){
+  $("archive").disabled=$("open").disabled=busy;
+  for(const id of ["template","evidence","evidence-file","geometry","review"])$(id).disabled=busy||!session;
+  for(const id of ["report","geometry-template"])$(id).disabled=busy||!report;
+}
+function invalidate(){
+  report=null;$("result").textContent="";controls();
+}
+async function read(id,limit){
+  const f=$(id).files[0];
+  if(!f||f.size<1||f.size>limit)throw Error("ファイルサイズまたは選択内容を確認してください");
+  return new Uint8Array(await f.arrayBuffer());
+}
+function save(name,obj){
+  const url=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)+"\n"],{type:"application/json"}));
+  const a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+$("archive").onchange=()=>{session=null;$("evidence").value="";$("evidence-file").value="";$("geometry").value="";invalidate();status("参考ZIPの再読み込みが必要です");};
+$("open").onclick=async()=>{
+  if(busy)return;busy=true;session=null;invalidate();
+  $("evidence").value="";$("evidence-file").value="";$("geometry").value="";
+  try{
+    session=await importShapedAssemblyEvidence(await read("archive",32*1024*1024));
+    $("evidence").value=JSON.stringify(session.template,null,2)+"\n";
+    status("内部整合性確認済み・記録済み配置基準点のみ。"+session.template.placements.length+" 部品。真正性未認証。");
+  }catch(e){session=null;status("読み込み不可: "+e.message);}
+  finally{busy=false;controls();}
+};
+for(const id of ["evidence","evidence-file","geometry"])$(id).addEventListener("input",()=>{invalidate();status("入力変更・再計算が必要です");});
+$("template").onclick=()=>{if(session&&!busy)save("PCBWB-SHAPED-EVIDENCE-INPUT.json",session.template);};
+$("review").onclick=async()=>{
+  if(busy||!session)return;busy=true;invalidate();
+  try{
+    const raw=$("evidence-file").files[0]?await read("evidence-file",max):encoder.encode($("evidence").value);
+    if(raw.length>max)throw Error("入力が4 MiBを超えています");
+    const geometry=$("geometry").files[0]?await read("geometry",max):undefined;
+    report=await session.review(raw,geometry);
+    $("result").textContent=report.placements.map(p=>[p.ref,p.supplierLcsc,p.candidateXmm+" mm",p.candidateYmm+" mm",p.candidateRotationDeg+"°"].join(" · ")).join("\n")+
+      (report.footprintComparison?"\n\n"+report.footprintComparison.comparisons.map(c=>c.ref+" · "+c.status+" · "+c.differences.map(d=>d.pin+": "+d.fields.join(", ")).join("; ")).join("\n"):"");
+    status("参考補正計算完了。実KiCad再実行なし・資料真正性未認証・発注不可。");
+  }catch(e){report=null;status("計算不可: "+e.message);}
+  finally{busy=false;controls();}
+};
+$("geometry-template").onclick=()=>{if(report&&!busy)save("PCBWB-SHAPED-GEOMETRY-INPUT.json",{format:"pcbwb-shaped-footprint-comparison-input",version:1,
+  ...Object.fromEntries(["designSha256","boardSha256","manifestSha256","evidenceSha256"].map(k=>[k,report[k]])),entries:[]});};
+$("report").onclick=()=>{if(report&&!busy)save("PCBWB-SHAPED-EVIDENCE-DO-NOT-ORDER.json",report);};
+controls();

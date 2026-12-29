@@ -439,6 +439,25 @@ assert package()
     const assemblyArchive=new Uint8Array(execFileSync("python3",["-c",
       "from pathlib import Path; import json,sys; from scripts.hosted_shaped_review import package_shaped_review; sys.stdout.buffer.write(package_shaped_review(Path(sys.argv[1]),json.loads(Path(sys.argv[2]).read_bytes()),32*1024*1024,assembly_reference=True))",
       assemblyDir,input],{cwd:new URL("../",import.meta.url),maxBuffer:32*1024*1024}));
+    {
+      const {importShapedAssemblyEvidence}=await import("../library/browser-independent-review-project.js");
+      const session=await importShapedAssemblyEvidence(assemblyArchive);
+      const raw=new Uint8Array(readFileSync(join(dir,"bare-correction.json"))),geometry=new Uint8Array(readFileSync(join(dir,"bare-geometry.json")));
+      const expected=JSON.parse(raw.toString?Buffer.from(raw).toString("utf8"):"");
+      assert.equal(session.template.designSha256,expected.designSha256);
+      assert.equal(session.template.manifestSha256,expected.manifestSha256);
+      const result=await session.review(raw,geometry);
+      assert.equal(result.footprintComparison.allNumericMatches,true);
+      assert.equal(result.evidenceSha256,createHash("sha256").update(raw).digest("hex"));
+      assert.equal(result.freshIndependentPosAudit,false);
+      assert.equal(result.archiveAuthenticated,false);
+      assert.equal(result.orderReady,false);
+      const changed=structuredClone(expected);changed.boardSha256="0".repeat(64);
+      await assert.rejects(()=>session.review(strToU8(JSON.stringify(changed))));
+      await assert.rejects(()=>importShapedAssemblyEvidence(archive));
+      const tampered=unzipSync(assemblyArchive);tampered["REFERENCE_ONLY-parts.csv"]=strToU8("invalid");
+      await assert.rejects(()=>importShapedAssemblyEvidence(zipSync(tampered)));
+    }
     const opt={assemblyReference:true};
     assert.deepEqual(await hostedShapedPlatedReviewSummary(assemblyArchive,source,opt),
       {findings:assembly.drc.findings,componentHoles:6,viaHoles:1,layers:four?4:2,orderReady:false,partsCount:3});
@@ -725,6 +744,20 @@ assert package()
     const filledAssemblyArchive=new Uint8Array(execFileSync("python3",["-c",
       "from pathlib import Path; import json,sys; from scripts.hosted_shaped_review import package_shaped_review; sys.stdout.buffer.write(package_shaped_review(Path(sys.argv[1]),json.loads(Path(sys.argv[2]).read_bytes()),32*1024*1024,filled_zone=True,assembly_reference=True))",
       zoneAssemblyDir,src],{cwd:new URL("../",import.meta.url),maxBuffer:32*1024*1024}));
+    {
+      const {importShapedAssemblyEvidence}=await import("../library/browser-independent-review-project.js");
+      const session=await importShapedAssemblyEvidence(filledAssemblyArchive);
+      assert.equal(session.template.filledZone,true);
+      const raw=new Uint8Array(readFileSync(join(dir,"filled-correction.json"))),geometry=new Uint8Array(readFileSync(join(dir,"filled-geometry.json")));
+      const result=await session.review(raw,geometry);
+      assert.equal(result.footprintComparison.allNumericMatches,true);
+      assert.equal(result.freshIndependentPosAudit,false);
+      assert.equal(result.freshIndependentDrc,false);
+      assert.equal(result.orderReady,false);
+      assert.equal(result.bareBoardSha256,zoneAssembly.files["bare.kicad_pcb"].sha256);
+      await assert.rejects(()=>session.review(raw,zoneBytes("{}")));
+      await assert.rejects(()=>importShapedAssemblyEvidence(zoneArchive));
+    }
     const combinedOptions={filledZone:true,assemblyReference:true,withGeometry:true};
     const combined=await validateZoneZip(filledAssemblyArchive,zoneSource,combinedOptions);
     assert.equal(combined.partsCount,doc.components.length);

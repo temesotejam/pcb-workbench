@@ -6,6 +6,8 @@ import {independentReviewProjectInput,localLibraryTable} from "../site/independe
 import {createIndependentFootprintCandidate} from "../site/independent-footprint.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {validateTemplate,collectCommonVariant} from "../site/assembly-evidence-model.js";
+import {shapedEvidenceTemplate,shapedEvidenceReview} from "../site/shaped-assembly-evidence.js";
+import {compareShapedFootprintEvidence} from "../site/shaped-footprint-evidence.js";
 
 export async function browserIndependentReviewZip(base,doc,footprints,importer){
   const {board,references,covered,uncovered}=independentReviewProjectInput(base,doc,footprints,importer);
@@ -1338,13 +1340,13 @@ export async function hostedCommonMixedZonedCombinedSummary(bytes,source,cached)
 
 // Shaped plated review: bound exact detached copper request and every audited
 // member. This validates delivery integrity, not fresh geometry or qualification.
-export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference=false,filledZone=false,withGeometry=false}={}){
+export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference=false,filledZone=false,withGeometry=false,withEvidence=false}={}){
   const reject=()=>{throw Error("新パッド形状参考ZIP内部照合に失敗しました")};
   const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
      !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
   const envelope=JSON.parse(dec.decode(source));
-  if(typeof assemblyReference!=="boolean"||typeof filledZone!=="boolean"||typeof withGeometry!=="boolean"||(withGeometry&&!filledZone))reject();
+  if(typeof assemblyReference!=="boolean"||typeof filledZone!=="boolean"||typeof withGeometry!=="boolean"||(withGeometry&&!filledZone)||typeof withEvidence!=="boolean"||(withEvidence&&!assemblyReference))reject();
   if(filledZone&&(envelope?.format!=="pcbwb-shaped-zone-review"||envelope.version!==1))reject();
   const req=filledZone?envelope.design:envelope;
   if(req?.format!=="pcbwb-detached-round-tht-board"||![1,2].includes(req.version))reject();
@@ -1398,8 +1400,12 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
   // The detached shaped envelope stores zones beside the design, not inside it.
   // Reuse the bounded parser only after exact request, archive digests and DRC pass.
   const filledZones=withGeometry?filledZoneGeometry(dec.decode(files["reference.kicad_pcb"]),{zones:envelope.zones},m.zoneParity):null;
+  const context=withEvidence?{model:req,binding:{designSha256:m.files["design.json"].sha256,boardSha256:m.files["reference.kicad_pcb"].sha256,
+    manifestSha256:await sha(files[manifest]),partsSha256:m.files["REFERENCE_ONLY-parts.csv"].sha256,
+    placementSha256:m.files["REFERENCE_ONLY-placement.csv"].sha256,bareBoardSha256:filledZone?m.files["bare.kicad_pcb"].sha256:null,filledZone},
+    positions:m.independentAnchorEvidence.positions}:null;
   return {findings:m.drc.findings,componentHoles:d.platedComponentHoles,viaHoles:d.platedViaHoles,layers:m.copperLayers,orderReady:false,
-    ...(assemblyReference?{partsCount}:{}),...(filledZone?{zoneCount:m.zoneParity.length}:{}),...(withGeometry?{filledZones}:{})};
+    ...(assemblyReference?{partsCount}:{}),...(filledZone?{zoneCount:m.zoneParity.length}:{}),...(withGeometry?{filledZones}:{}),...(withEvidence?{evidenceContext:context}:{})};
 }
 
 // Check the trusted server evidence against the exact requested zone identities and archived board.
@@ -1481,4 +1487,45 @@ function validateShapedAssemblyReference(req,m,partsCsv,placementCsv,reject){
        q[9]!=="Top"||q[10]!==safe(reference.datum))reject();
   }
   return components.length;
+}
+
+// A detached ZIP is untrusted input. Validate the entire bounded inventory and
+// embedded design/anchor parity before exposing a local read-only evidence session.
+// This is not a fresh KiCad execution or authentication of an external archive.
+export async function importShapedAssemblyEvidence(bytes){
+  const max=32*1024*1024, sourceMax=2000000;
+  const reject=()=>{throw Error("実装参考ZIPを読み込めません")};
+  if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max)reject();
+  let count=0,total=0,found=false;
+  const names=new Set();
+  const preliminary=unzipSync(bytes,{filter:e=>{
+    if(names.has(e.name)||++count>18||!Number.isSafeInteger(e.originalSize)||e.originalSize<1||e.originalSize>max)reject();
+    names.add(e.name);total+=e.originalSize;if(total>max)reject();
+    if(e.name!=="design.json")return false;
+    if(e.originalSize>sourceMax)reject();
+    found=true;return true;
+  }});
+  const source=preliminary["design.json"];
+  if(!found||!(source instanceof Uint8Array)||!source.length||source.length>sourceMax)reject();
+  const envelope=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(source));
+  const filledZone=envelope?.format==="pcbwb-shaped-zone-review";
+  const {evidenceContext}=await hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference:true,filledZone,withEvidence:true});
+  const {model,binding,positions}=evidenceContext;
+  const template=shapedEvidenceTemplate(model,binding);
+  const parse=raw=>{
+    if(!(raw instanceof Uint8Array)||!raw.length||raw.length>4*1024*1024)reject();
+    return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));
+  };
+  const sha=async raw=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",raw)),x=>x.toString(16).padStart(2,"0")).join("");
+  return {template,async review(evidenceBytes,geometryBytes){
+    const evidence=new Uint8Array(evidenceBytes instanceof Uint8Array?evidenceBytes:0);
+    const result=shapedEvidenceReview(model,binding,positions,parse(evidence));
+    const report={...result,evidenceSha256:await sha(evidence),archiveIntegrityChecked:true,
+      archivedPosEvidenceOnly:true,archiveAuthenticated:false,freshIndependentPosAudit:false,freshIndependentDrc:false,freshGerberAudit:false};
+    if(geometryBytes!==undefined){
+      const geometry=new Uint8Array(geometryBytes instanceof Uint8Array?geometryBytes:0);
+      report.footprintComparison={...compareShapedFootprintEvidence(model,report,parse(geometry)),geometryEvidenceSha256:await sha(geometry)};
+    }
+    return report;
+  }};
 }
