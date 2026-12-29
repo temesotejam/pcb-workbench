@@ -6,7 +6,7 @@ import {fields,numeric,openForm,fieldValue} from "./shaped-evidence-form-model.j
 import {drawingPadFields,shapes,buildDrawingInput} from "./shaped-drawing-form.js";
 import {describeShapedPinConnections} from "./shaped-pin-connections.js";
 const $=id=>document.getElementById(id);
-let session=null,report=null,busy=false,formDraft=null,drawingDraft=null,drawingBytes=null,freshController=null,stagedSource=null,pinReport=null;
+let session=null,report=null,busy=false,formDraft=null,drawingDraft=null,drawingBytes=null,freshController=null,stagedSource=null,pinReport=null,landReport=null;
 const fieldLabels={supplierLcsc:"LCSC番号",supplierUrl:"JLCPCB部品URL",supplierSource:"部品識別の根拠",offsetXmm:"中心補正 X (mm)",offsetYmm:"中心補正 Y (mm)",angleOffsetDeg:"回転補正 (°)",datumSource:"実装中心の根拠",orientationSource:"回転角の根拠"};
 const encoder=new TextEncoder(),max=4*1024*1024;
 const status=t=>{$("status").textContent=t;};
@@ -16,6 +16,9 @@ function controls(){
   $("fresh-cancel").disabled=!freshController||freshController.signal.aborted;
   $("pin-audit").disabled=busy||!session;
   $("pin-save").disabled=busy||!pinReport;
+  $("land-reference").disabled=busy||!session;
+  $("land-audit").disabled=busy||!session||!$("land-reference").files[0];
+  $("land-save").disabled=busy||!landReport;
   for(const id of ["template","evidence","evidence-file","geometry","review"])$(id).disabled=busy||!session;
   for(const id of ["report","geometry-template","observe-suppliers"])$(id).disabled=busy||!report;
   $("observe-datasheets").disabled=busy||!report?.footprintComparison;
@@ -133,7 +136,9 @@ function save(name,obj){
   const a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function clearPinReport(){pinReport=null;$("pin-result").textContent="";$("pin-status").textContent="未診断";}
-function resetSession(){session=null;clearPinReport();drawingBytes=null;$("evidence").value="";$("evidence-file").value="";$("geometry").value="";invalidate();}
+function clearLandReport(){landReport=null;$("land-result").textContent="";$("land-status").textContent="未照合";}
+function resetLand(){clearLandReport();$("land-reference").value="";}
+function resetSession(){session=null;clearPinReport();resetLand();drawingBytes=null;$("evidence").value="";$("evidence-file").value="";$("geometry").value="";invalidate();}
 function clearStagedSource(){stagedSource=null;$("fresh-source-note").textContent="検証JSONを選択してください。";}
 $("archive").onchange=()=>{$("fresh-source").value="";clearStagedSource();resetSession();status("参考ZIPの再読み込みが必要です");};
 $("fresh-source").onchange=()=>{$("archive").value="";clearStagedSource();resetSession();status("新規検証が必要です");};
@@ -159,7 +164,7 @@ $("fresh-open").onclick=async()=>{
 };
 $("fresh-cancel").onclick=()=>{freshController?.abort();controls();};
 $("open").onclick=async()=>{
-  if(busy)return;busy=true;session=null;clearPinReport();drawingBytes=null;invalidate();
+  if(busy)return;busy=true;session=null;clearPinReport();resetLand();drawingBytes=null;invalidate();
   $("evidence").value="";$("evidence-file").value="";$("geometry").value="";
   try{
     session=await importShapedAssemblyEvidence(await read("archive",32*1024*1024));
@@ -182,6 +187,26 @@ $("pin-audit").onclick=()=>{
   controls();
 };
 $("pin-save").onclick=()=>{if(pinReport&&session&&!busy)save("PCBWB-SHAPED-PIN-CONNECTIONS-DO-NOT-ORDER.json",pinReport);};
+$("land-reference").onchange=()=>{clearLandReport();controls();};
+$("land-audit").onclick=async()=>{
+  if(busy||!session||!$("land-reference").files[0])return;
+  clearLandReport();busy=true;controls();
+  const current=session,file=$("land-reference").files[0];
+  try{
+    const next=await current.numberedLands(await read("land-reference",max));
+    if(session!==current||$("land-reference").files[0]!==file)return;
+    $("land-result").textContent=[
+      ...next.instances.flatMap(r=>[r.ref+" · "+r.lcsc+" · "+r.matched+"/"+r.expected+" ランド",
+        ...r.issues.map(i=>(i.pin??"部品")+" · "+i.reason)]),
+      "参照未提供・対象外: "+(next.unreviewedComponents.join(", ")||"なし"),
+      "参照JSON SHA-256: "+next.referencesSha256].join("\n");
+    $("land-status").textContent=(next.allSelectedMatch?"選択部品の銅箔一致":"選択部品の銅箔不一致")+
+      " · "+next.selectedComponents+"/"+next.totalComponents+" 部品照合 · 資料・実装中心未認証・発注不可";
+    landReport=next;
+  }catch(e){if(session===current)$("land-status").textContent="照合不可: "+e.message;}
+  finally{busy=false;controls();}
+};
+$("land-save").onclick=()=>{if(landReport&&session&&!busy)save("PCBWB-SHAPED-NUMBERED-LANDS-DO-NOT-ORDER.json",landReport);};
 $("review").onclick=async()=>{
   if(busy||!session||formDraft||drawingDraft)return;busy=true;invalidate();
   try{
