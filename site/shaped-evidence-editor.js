@@ -1,4 +1,5 @@
 import {importShapedAssemblyEvidence} from "./browser-independent-review-project.js";
+import {observeShapedSuppliers,boundedShapedSupplierFetcher} from "./shaped-supplier-observation.js";
 const $=id=>document.getElementById(id);
 let session=null,report=null,busy=false;
 const encoder=new TextEncoder(),max=4*1024*1024;
@@ -6,10 +7,10 @@ const status=t=>{$("status").textContent=t;};
 function controls(){
   $("archive").disabled=$("open").disabled=busy;
   for(const id of ["template","evidence","evidence-file","geometry","review"])$(id).disabled=busy||!session;
-  for(const id of ["report","geometry-template"])$(id).disabled=busy||!report;
+  for(const id of ["report","geometry-template","observe-suppliers"])$(id).disabled=busy||!report;
 }
 function invalidate(){
-  report=null;$("result").textContent="";controls();
+  report=null;$("result").textContent="";$("supplier-result").textContent="";controls();
 }
 async function read(id,limit){
   const f=$(id).files[0];
@@ -48,5 +49,23 @@ $("review").onclick=async()=>{
 };
 $("geometry-template").onclick=()=>{if(report&&!busy)save("PCBWB-SHAPED-GEOMETRY-INPUT.json",{format:"pcbwb-shaped-footprint-comparison-input",version:1,
   ...Object.fromEntries(["designSha256","boardSha256","manifestSha256","evidenceSha256"].map(k=>[k,report[k]])),entries:[]});};
+$("observe-suppliers").onclick=async()=>{
+  if(busy||!report)return;
+  busy=true;
+  const {supplierObservation:previous,...snapshot}=report;
+  report=snapshot;$("supplier-result").textContent="";controls();
+  status("外部の非公式部品DBと照合中（部品番号のみ送信）");
+  try{
+    const observation=await observeShapedSuppliers(snapshot,{
+      fetcher:boundedShapedSupplierFetcher(),signal:AbortSignal.timeout(45000)});
+    if(report!==snapshot)return;
+    report={...snapshot,supplierObservation:observation};
+    const labels={"identity-match":"情報一致","identity-mismatch":"情報不一致",ambiguous:"情報矛盾",incomplete:"情報不足","not-returned":"検索結果なし",unavailable:"取得不能"};
+    $("supplier-result").textContent=observation.observations.map(o=>
+      [o.lcsc,o.refs.join(", "),labels[o.status],o.observedManufacturerPart??"—",o.observedPackage??"—"].join(" · ")).join("\n");
+    status("非公式部品情報の照合完了。供給元・在庫・形状の真正性未認証、発注不可。");
+  }catch(e){if(report===snapshot)status("外部照合不可: "+e.message);}
+  finally{busy=false;controls();}
+};
 $("report").onclick=()=>{if(report&&!busy)save("PCBWB-SHAPED-EVIDENCE-DO-NOT-ORDER.json",report);};
 controls();

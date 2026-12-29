@@ -7055,6 +7055,52 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     expect(lt("fabrication-status")).to_contain_text("参考部品・配置 2 件")
                     expect(lt("fabrication-status")).to_contain_text("KiCad配置基準点照合済み")
                     assert len(calls) == 3
+                    # Exercise the separate browser review page with the synthetic
+                    # 2/4-layer archive; no live service or real stock assertion.
+                    evidence_page = local_context.new_page()
+                    evidence_page.on("pageerror", lambda error: errors.append(str(error)))
+                    supplier_calls = []
+                    def supplier_service(route):
+                        supplier_calls.append(route.request.url)
+                        assert route.request.method == "GET" and route.request.post_data is None
+                        code = route.request.url.split("q=",1)[1].split("&",1)[0]
+                        item = identities[code]
+                        route.fulfill(status=200, headers={"Access-Control-Allow-Origin":"*"},
+                                      json={"components":[{"lcsc":code,"mfr":item["manufacturerPart"],"package":item["package"]}]})
+                    evidence_page.route("https://jlcsearch.tscircuit.com/api/search?**", supplier_service)
+                    evidence_page.goto(f"http://127.0.0.1:{server.server_port}/shaped-evidence-editor.html")
+                    ep = lambda name: evidence_page.locator("#"+name)
+                    expect(ep("observe-suppliers")).to_be_disabled()
+                    ep("archive").set_input_files(output.value.path())
+                    ep("open").click()
+                    expect(ep("status")).to_contain_text("内部整合性確認済み")
+                    evidence = json.loads(ep("evidence").input_value())
+                    identities = {}
+                    for index, item in enumerate(evidence["placements"]):
+                        code = item["declaredLcsc"] or "C"+str(990000+index)
+                        item.update(supplierLcsc=code,supplierUrl="https://jlcpcb.com/partdetail/"+code,
+                                    supplierSource="Synthetic test only",offsetXmm=0,offsetYmm=0,angleOffsetDeg=0,
+                                    datumSource="Synthetic datum",orientationSource="Synthetic rotation")
+                        identities[code]=item
+                    ep("evidence").fill(json.dumps(evidence))
+                    ep("review").click()
+                    expect(ep("status")).to_contain_text("参考補正計算完了")
+                    assert supplier_calls == []
+                    ep("observe-suppliers").click()
+                    expect(ep("status")).to_contain_text("非公式部品情報の照合完了")
+                    expect(ep("supplier-result")).to_contain_text("情報一致")
+                    assert len(supplier_calls)==len(identities)
+                    with evidence_page.expect_download() as observed:
+                        ep("report").click()
+                    observed_report=json.loads(Path(observed.value.path()).read_text())
+                    assert observed_report["supplierObservation"]["allIdentityMatches"] is True
+                    assert observed_report["supplierObservation"]["stockVerified"] is False
+                    assert observed_report["orderReady"] is False
+                    ep("evidence").fill(json.dumps(evidence)+" ")
+                    expect(ep("supplier-result")).to_have_text("")
+                    expect(ep("observe-suppliers")).to_be_disabled()
+                    expect(ep("report")).to_be_disabled()
+                    evidence_page.close()
                     tampered = True
                     lt("fabrication-shaped-parts").click()
                     expect(lt("fabrication-status")).to_contain_text("内部照合に失敗")

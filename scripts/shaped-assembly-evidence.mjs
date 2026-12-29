@@ -8,7 +8,7 @@ import {isDeepStrictEqual} from "node:util";
 import {shapedAssemblyReference} from "./shaped-assembly-reference.mjs";
 import {auditShapedPositionBoard} from "./shaped-assembly-anchor-audit.mjs";
 import {shapedEvidenceTemplate,shapedEvidenceReview} from "../site/shaped-assembly-evidence.js";
-import {observeShapedSuppliers} from "../site/shaped-supplier-observation.js";
+import {observeShapedSuppliers,boundedShapedSupplierFetcher} from "../site/shaped-supplier-observation.js";
 import {compareShapedFootprintEvidence} from "../site/shaped-footprint-evidence.js";
 import {observeShapedDatasheets} from "./shaped-datasheet-observation.mjs";
 
@@ -57,25 +57,6 @@ export function reviewShapedEvidence(directory,evidencePath,geometryPath){
  }
  return report;
 }
-// Limit the optional network operation; no credentials, redirects or unbounded body.
-async function boundedSupplierFetch(url,options){
- const signal=AbortSignal.any([options.signal,AbortSignal.timeout(6000)].filter(Boolean));
- const response=await fetch(url,{...options,signal,redirect:"error"});
- if(!response.ok)return {ok:false,status:response.status};
- const reader=response.body?.getReader();
- if(!reader)throw Error("Missing supplier response body");
- const chunks=[];let size=0;
- try{
-   while(true){
-     const {done,value}=await reader.read();if(done)break;
-     size+=value.byteLength;
-     if(size>1024*1024)throw Error("Supplier response too large");
-     chunks.push(Buffer.from(value));
-   }
- }finally{await reader.cancel().catch(()=>{});}
- const data=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks)));
- return {ok:true,json:async()=>data};
-}
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)try{
  const args=process.argv.slice(2), datasheets=args.at(-1)==="--fetch-datasheets";
  if(datasheets)args.pop();
@@ -87,7 +68,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
    throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--compare-footprints GEOMETRY.json] [--observe-suppliers] [--fetch-datasheets]]");
  const report=reviewShapedEvidence(args[0],args[1],geometryPath);
  if(observe)report.supplierObservation=await observeShapedSuppliers(report,{
-   fetcher:boundedSupplierFetch,signal:AbortSignal.timeout(45000)});
+   fetcher:boundedShapedSupplierFetcher(),signal:AbortSignal.timeout(45000)});
  if(datasheets)report.datasheetObservation=await observeShapedDatasheets(report);
  console.log(JSON.stringify(report,null,2));
 }catch(e){console.error(e.message);process.exitCode=1;}
