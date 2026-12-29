@@ -5,11 +5,7 @@ const children=(n,k)=>n.filter(e=>Array.isArray(e)&&e[0]===k);
 const one=(n,k)=>{const items=children(n,k);if(items.length!==1)throw Error("Assembly reference: invalid "+k);return items[0];};
 const near=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&Math.abs(a-b)<=1e-6;
 const num=s=>{if(typeof s!=="string"||!/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(s))throw Error("Assembly reference: invalid coordinate");return Number(s);};
-const csv=rows=>rows.map(row=>row.map(v=>{
-  let s=String(v??"");
-  if(typeof v==="string"&&/^[\s\uFEFF]*[=+\-@]/u.test(s))s="'"+s;
-  return '"'+s.replace(/"/g,'""')+'"';
-}).join(",")).join("\r\n")+"\r\n";
+import {csv} from "../site/shaped-jlcpcb-preview.js";
 export function shapedAssemblyReference(model,boardText,revision){
   if(!/^[a-f0-9]{64}$/.test(revision)||!Array.isArray(model?.components)||!model.components.length||
      model.components.length>64||typeof boardText!=="string"||boardText.length>8*1024*1024)
