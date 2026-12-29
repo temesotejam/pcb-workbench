@@ -369,7 +369,22 @@ finally:
       entries:ev.placements.map(p=>({ref:p.ref,supplierLcsc:p.supplierLcsc,
         reference:{...doc.components.find(c=>c.ref===p.ref).reference,source:"https://example.invalid/second-transcription",drawing:"Synthetic second transcription only"}}))};
     writeFileSync(geometryPath,JSON.stringify(geometry));
-    const evaluated=JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",assemblyDir,evidencePath,"--compare-footprints",geometryPath],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}));
+    const evaluated=JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",assemblyDir,evidencePath,"--compare-footprints",geometryPath,"--preview-jlcpcb"],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}));
+    assert.equal(evaluated.freshGerberOutlineAudit,true);
+    assert.equal(evaluated.gerberOutlineFrame.posAndGerberOutlineFrameVerified,true);
+    assert.equal(evaluated.gerberOutlineFrame.factoryOriginVerified,false);
+    const preview=evaluated.jlcpcbPreview;
+    assert.equal(preview.orderReady,false);
+    assert.equal(preview.referenceParity,true);
+    assert.equal(preview.count,doc.components.length);
+    assert.equal(preview.outlineSha256,evaluated.gerberOutlineFrame.sha256);
+    assert.ok(preview.files["REVIEW_ONLY-JLCPCB-BOM.csv"].startsWith('"Comment","Designator","Footprint","LCSC Part #"'));
+    assert.ok(preview.files["REVIEW_ONLY-JLCPCB-CPL.csv"].startsWith('"Designator","Mid X","Mid Y","Layer","Rotation"'));
+    assert.equal(preview.files["REVIEW_ONLY-JLCPCB-CPL.csv"].trim().split("\r\n").length,doc.components.length+1);
+    for(const p of evaluated.placements){
+      assert.ok(preview.files["REVIEW_ONLY-JLCPCB-BOM.csv"].includes('"'+p.ref+'"'));
+      assert.ok(preview.files["REVIEW_ONLY-JLCPCB-CPL.csv"].includes('"'+p.ref+'","'+Number(p.candidateXmm.toFixed(6))+'","'+Number(p.candidateYmm.toFixed(6))+'","Top","'+(Number(p.candidateRotationDeg.toFixed(6))%360)+'"'));
+    }
     assert.equal(evaluated.footprintComparison.allNumericMatches,true);
     assert.equal(evaluated.footprintComparison.independentSourceAuthenticated,false);
     assert.equal(evaluated.footprintComparison.orderReady,false);
@@ -724,7 +739,22 @@ assert package()
       entries:ev.placements.map(p=>({ref:p.ref,supplierLcsc:p.supplierLcsc,
         reference:{...doc.components.find(c=>c.ref===p.ref).reference,source:"https://example.invalid/second-transcription",drawing:"Synthetic second transcription only"}}))};
     writeFileSync(geometryPath,JSON.stringify(geometry));
-    const evaluated=JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",zoneAssemblyDir,evidencePath,"--compare-footprints",geometryPath],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}));
+    const evaluated=JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",zoneAssemblyDir,evidencePath,"--compare-footprints",geometryPath,"--preview-jlcpcb"],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}));
+    assert.equal(evaluated.freshGerberOutlineAudit,true);
+    assert.equal(evaluated.gerberOutlineFrame.posAndGerberOutlineFrameVerified,true);
+    assert.equal(evaluated.gerberOutlineFrame.factoryOriginVerified,false);
+    const preview=evaluated.jlcpcbPreview;
+    assert.equal(preview.orderReady,false);
+    assert.equal(preview.referenceParity,true);
+    assert.equal(preview.count,doc.components.length);
+    assert.equal(preview.outlineSha256,evaluated.gerberOutlineFrame.sha256);
+    assert.ok(preview.files["REVIEW_ONLY-JLCPCB-BOM.csv"].startsWith('"Comment","Designator","Footprint","LCSC Part #"'));
+    assert.ok(preview.files["REVIEW_ONLY-JLCPCB-CPL.csv"].startsWith('"Designator","Mid X","Mid Y","Layer","Rotation"'));
+    assert.equal(preview.files["REVIEW_ONLY-JLCPCB-CPL.csv"].trim().split("\r\n").length,doc.components.length+1);
+    for(const p of evaluated.placements){
+      assert.ok(preview.files["REVIEW_ONLY-JLCPCB-BOM.csv"].includes('"'+p.ref+'"'));
+      assert.ok(preview.files["REVIEW_ONLY-JLCPCB-CPL.csv"].includes('"'+p.ref+'","'+Number(p.candidateXmm.toFixed(6))+'","'+Number(p.candidateYmm.toFixed(6))+'","Top","'+(Number(p.candidateRotationDeg.toFixed(6))%360)+'"'));
+    }
     assert.equal(evaluated.footprintComparison.allNumericMatches,true);
     assert.equal(evaluated.footprintComparison.independentSourceAuthenticated,false);
     assert.equal(evaluated.footprintComparison.orderReady,false);
