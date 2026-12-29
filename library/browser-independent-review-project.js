@@ -10,6 +10,7 @@ import {shapedEvidenceTemplate,shapedEvidenceReview} from "../site/shaped-assemb
 import {compareShapedFootprintEvidence} from "../site/shaped-footprint-evidence.js";
 import {drawingRows} from "../site/shaped-drawing-form.js";
 import {boundShapedPinConnections} from "../site/shaped-pin-connections.js";
+import {boundShapedNumberedLands} from "./shaped-numbered-land-audit.js";
 import pinCatalog from "./catalog.json" with {type:"json"};
 import {archivedShapedJlcpcbPreview} from "../site/shaped-jlcpcb-preview.js";
 import {readManufacturingCapability} from "../site/manufacturing-capabilities.js";
@@ -1405,7 +1406,7 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
   // The detached shaped envelope stores zones beside the design, not inside it.
   // Reuse the bounded parser only after exact request, archive digests and DRC pass.
   const filledZones=withGeometry?filledZoneGeometry(dec.decode(files["reference.kicad_pcb"]),{zones:envelope.zones},m.zoneParity):null;
-  const context=withEvidence?{model:req,binding:{designSha256:m.files["design.json"].sha256,boardSha256:m.files["reference.kicad_pcb"].sha256,
+  const context=withEvidence?{model:req,boardBytes:files["reference.kicad_pcb"],binding:{designSha256:m.files["design.json"].sha256,boardSha256:m.files["reference.kicad_pcb"].sha256,
     manifestSha256:await sha(files[manifest]),partsSha256:m.files["REFERENCE_ONLY-parts.csv"].sha256,
     placementSha256:m.files["REFERENCE_ONLY-placement.csv"].sha256,bareBoardSha256:filledZone?m.files["bare.kicad_pcb"].sha256:null,filledZone},
     positions:m.independentAnchorEvidence.positions,outlineRecord:{sha256:g.outlineIdentity.sha256,outlineGeometry:g.outlineGeometry,
@@ -1521,7 +1522,7 @@ export async function importShapedAssemblyEvidence(bytes,expectedSource){
   const envelope=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(submitted));
   const filledZone=envelope?.format==="pcbwb-shaped-zone-review";
   const {evidenceContext}=await hostedShapedPlatedReviewSummary(bytes,submitted,{assemblyReference:true,filledZone,withEvidence:true});
-  const {model,binding,positions,outlineRecord}=evidenceContext;
+  const {model,binding,positions,outlineRecord,boardBytes}=evidenceContext;
   const template=shapedEvidenceTemplate(model,binding);
   const copy=raw=>{
     if(!(raw instanceof Uint8Array)||!raw.length||raw.length>4*1024*1024)reject();
@@ -1542,7 +1543,12 @@ export async function importShapedAssemblyEvidence(bytes,expectedSource){
     }
     return report;
   };
-  return {template,drawingRows:()=>drawingRows(model),pinConnections:()=>boundShapedPinConnections(model,pinCatalog,binding),review,async previewArchive(evidenceBytes,geometryBytes,{includeFabrication=false}={}){
+  const numberedLands=async referenceBytes=>{
+    const raw=copy(referenceBytes),references=parse(raw);
+    return boundShapedNumberedLands(model,new TextDecoder("utf-8",{fatal:true}).decode(boardBytes),
+      references,{...binding,referencesSha256:await sha(raw)});
+  };
+  return {template,drawingRows:()=>drawingRows(model),pinConnections:()=>boundShapedPinConnections(model,pinCatalog,binding),numberedLands,review,async previewArchive(evidenceBytes,geometryBytes,{includeFabrication=false}={}){
     if(typeof includeFabrication!=="boolean")reject();
     const evidence=copy(evidenceBytes),geometry=geometryBytes===undefined?undefined:copy(geometryBytes);
     const report=await review(evidence,geometry);

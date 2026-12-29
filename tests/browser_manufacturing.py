@@ -439,6 +439,9 @@ def check_local_identity_browser(context, origin, fixture_dir):
                 expect(review.locator("#review")).to_be_disabled()
                 expect(review.locator("#pin-audit")).to_be_disabled()
                 expect(review.locator("#pin-save")).to_be_disabled()
+                expect(review.locator("#land-reference")).to_be_disabled()
+                expect(review.locator("#land-audit")).to_be_disabled()
+                expect(review.locator("#land-save")).to_be_disabled()
                 review.once("dialog", lambda dialog: dialog.dismiss())
                 review.locator("#fresh-open").click()
                 expect(review.locator("#fresh-source-note")).to_contain_text("未送信")
@@ -488,11 +491,20 @@ def check_local_identity_browser(context, origin, fixture_dir):
                     assert {p["pin"] for p in row["pins"]} == {p["pin"] for p in component["reference"]["pads"]}
                     for pin in row["pins"]:
                         assert pin["net"] == expected_nets.get((row["ref"], pin["pin"]))
+                # The THT-only live coupon cannot be certified by unrelated SMD reference data.
+                expect(review.locator("#land-reference")).to_be_enabled()
+                review.locator("#land-reference").set_input_files(ROOT / "tests/fixtures/ti-independent-land-patterns.json")
+                expect(review.locator("#land-audit")).to_be_enabled()
+                review.locator("#land-audit").click()
+                expect(review.locator("#land-status")).to_contain_text("照合不可")
+                expect(review.locator("#land-save")).to_be_disabled()
                 # Selecting an offline archive clears the previous result, and
                 # the same archive can be diagnosed without a second POST.
                 review.locator("#archive").set_input_files({"name":"review.zip","mimeType":"application/zip","buffer":bundle})
                 expect(review.locator("#pin-save")).to_be_disabled()
                 expect(review.locator("#pin-result")).to_have_text("")
+                expect(review.locator("#land-status")).to_have_text("未照合")
+                expect(review.locator("#land-audit")).to_be_disabled()
                 review.locator("#open").click()
                 expect(review.locator("#pin-audit")).to_be_enabled(timeout=30000)
                 review.locator("#pin-audit").click()
