@@ -46,3 +46,5 @@ export function shapedAssemblyReference(model,boardText,revision){
     components:model.components.length,serializedAnchorParity:true,orderReady:false,supplierAuthenticated:false,
     centroidVerified:false,rotationQualified:false,partsCsv:csv(parts),placementCsv:csv(placement)};
 }
+
+export {csv};
