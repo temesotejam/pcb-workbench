@@ -7071,6 +7071,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     evidence_page.goto(f"http://127.0.0.1:{server.server_port}/shaped-evidence-editor.html")
                     ep = lambda name: evidence_page.locator("#"+name)
                     expect(ep("observe-suppliers")).to_be_disabled()
+                    expect(ep("observe-datasheets")).to_be_disabled()
                     ep("archive").set_input_files(output.value.path())
                     ep("open").click()
                     expect(ep("status")).to_contain_text("内部整合性確認済み")
@@ -7096,7 +7097,41 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     assert observed_report["supplierObservation"]["allIdentityMatches"] is True
                     assert observed_report["supplierObservation"]["stockVerified"] is False
                     assert observed_report["orderReady"] is False
+                    expect(ep("observe-datasheets")).to_be_disabled()
+                    with evidence_page.expect_download() as geom:
+                        ep("geometry-template").click()
+                    geometry = json.loads(Path(geom.value.path()).read_text())
+                    pdf_url = "https://datasheet.lcsc.com/datasheet/pdf/"+"b"*32+".pdf"
+                    pdf_bytes = b"%PDF-1.7\\nsynthetic"
+                    by_ref = {p["ref"]:p for p in evidence["placements"]}
+                    for component in calls[-1]["components"]:
+                        ref = json.loads(json.dumps(component["reference"]))
+                        ref["source"] = pdf_url+"?productCode="+by_ref[component["ref"]]["supplierLcsc"]
+                        ref["drawing"] = "Synthetic second drawing"
+                        geometry["entries"].append({"ref":component["ref"],"supplierLcsc":by_ref[component["ref"]]["supplierLcsc"],"reference":ref})
+                    pdf_calls = []
+                    def pdf_service(route):
+                        pdf_calls.append(route.request.url)
+                        assert route.request.method == "GET" and route.request.post_data is None
+                        route.fulfill(status=200,headers={"Access-Control-Allow-Origin":"*","Content-Type":"application/pdf"},body=pdf_bytes)
+                    evidence_page.route(pdf_url,pdf_service)
+                    ep("geometry").set_input_files({"name":"geometry.json","mimeType":"application/json","buffer":json.dumps(geometry).encode()})
+                    ep("review").click()
+                    expect(ep("status")).to_contain_text("参考補正計算完了")
+                    expect(ep("observe-datasheets")).to_be_enabled()
+                    assert pdf_calls == []
+                    ep("observe-datasheets").click()
+                    expect(ep("status")).to_contain_text("資料取得記録完了")
+                    expect(ep("datasheet-result")).to_contain_text(hashlib.sha256(pdf_bytes).hexdigest())
+                    assert pdf_calls == [pdf_url]
+                    with evidence_page.expect_download() as pdf_report:
+                        ep("report").click()
+                    pdf_result=json.loads(Path(pdf_report.value.path()).read_text())["datasheetObservation"]
+                    assert pdf_result["datasheetContentVerified"] is False and pdf_result["orderReady"] is False
+                    assert all(o["status"]=="pdf-bytes-observed" for o in pdf_result["observations"])
                     ep("evidence").fill(json.dumps(evidence)+" ")
+                    expect(ep("datasheet-result")).to_have_text("")
+                    expect(ep("observe-datasheets")).to_be_disabled()
                     expect(ep("supplier-result")).to_have_text("")
                     expect(ep("observe-suppliers")).to_be_disabled()
                     expect(ep("report")).to_be_disabled()
