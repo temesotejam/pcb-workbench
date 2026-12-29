@@ -1,10 +1,11 @@
 import {importShapedAssemblyEvidence,requestShapedAssemblyEvidence} from "./browser-independent-review-project.js";
 import {observeShapedSuppliers,boundedShapedSupplierFetcher} from "./shaped-supplier-observation.js";
 import {observeShapedDatasheets} from "./shaped-datasheet-observation.js";
+import {receiveShapedReview} from "./shaped-review-handoff.js";
 import {fields,numeric,openForm,fieldValue} from "./shaped-evidence-form-model.js";
 import {drawingPadFields,shapes,buildDrawingInput} from "./shaped-drawing-form.js";
 const $=id=>document.getElementById(id);
-let session=null,report=null,busy=false,formDraft=null,drawingDraft=null,drawingBytes=null,freshController=null;
+let session=null,report=null,busy=false,formDraft=null,drawingDraft=null,drawingBytes=null,freshController=null,stagedSource=null;
 const fieldLabels={supplierLcsc:"LCSC番号",supplierUrl:"JLCPCB部品URL",supplierSource:"部品識別の根拠",offsetXmm:"中心補正 X (mm)",offsetYmm:"中心補正 Y (mm)",angleOffsetDeg:"回転補正 (°)",datumSource:"実装中心の根拠",orientationSource:"回転角の根拠"};
 const encoder=new TextEncoder(),max=4*1024*1024;
 const status=t=>{$("status").textContent=t;};
@@ -129,17 +130,18 @@ function save(name,obj){
   const a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function resetSession(){session=null;drawingBytes=null;$("evidence").value="";$("evidence-file").value="";$("geometry").value="";invalidate();}
-$("archive").onchange=()=>{$("fresh-source").value="";resetSession();status("参考ZIPの再読み込みが必要です");};
-$("fresh-source").onchange=()=>{$("archive").value="";resetSession();status("新規検証が必要です");};
+function clearStagedSource(){stagedSource=null;$("fresh-source-note").textContent="検証JSONを選択してください。";}
+$("archive").onchange=()=>{$("fresh-source").value="";clearStagedSource();resetSession();status("参考ZIPの再読み込みが必要です");};
+$("fresh-source").onchange=()=>{$("archive").value="";clearStagedSource();resetSession();status("新規検証が必要です");};
 $("fresh-open").onclick=async()=>{
   if(busy||formDraft||drawingDraft)return;
-  if(!$("fresh-source").files[0]){status("検証用JSONを選択してください");return;}
-  if(!window.confirm("選択した設計JSONを同一オリジンの検証サービスへ送信しますか？ 発注は行いません。"))return;
+  if(!stagedSource&&!$("fresh-source").files[0]){status("検証用JSONを選択してください");return;}
+  if(!window.confirm("現在のレビュー用設計スナップショットを同一オリジンの検証サービスへ送信しますか？ 発注は行いません。"))return;
   busy=true;freshController=new AbortController();const controller=freshController;
   resetSession();status("新規独立検証中（サーバー）…");
   try{
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(390000)]);
-    session=await requestShapedAssemblyEvidence(await read("fresh-source",2000000),{signal});
+    session=await requestShapedAssemblyEvidence(stagedSource??await read("fresh-source",2000000),{signal});
     $("evidence").value=JSON.stringify(session.template,null,2)+"\n";
     status("新規検証応答の内部整合性確認済み。"+session.template.placements.length+" 部品。補正はローカル計算・真正性未認証・発注不可。");
   }catch(e){session=null;status(controller.signal.aborted?"取得を中止しました（サーバー処理が継続する場合があります）":"新規検証取得不可: "+e.message);}
@@ -229,3 +231,9 @@ $("table-zip").onclick=()=>downloadReviewZip(false);
 $("combined-zip").onclick=()=>downloadReviewZip(true);
 $("report").onclick=()=>{if(report&&!busy)save("PCBWB-SHAPED-EVIDENCE-DO-NOT-ORDER.json",report);};
 controls();
+receiveShapedReview(bytes=>{
+  if(busy||session||$("archive").files[0]||$("fresh-source").files[0])return;
+  stagedSource=bytes;resetSession();
+  $("fresh-source-note").textContent="設計画面からスナップショットを受信しました（"+bytes.length+" bytes）。以後の編集は反映されません。未送信です。";
+  status("スナップショット受信済み。新規検証を実行してください。");
+},()=>{$("fresh-source-note").textContent="引き継ぎ不可。検証JSONを選択してください。";});
