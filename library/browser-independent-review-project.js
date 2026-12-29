@@ -1512,18 +1512,18 @@ export async function importShapedAssemblyEvidence(bytes){
   const {evidenceContext}=await hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference:true,filledZone,withEvidence:true});
   const {model,binding,positions}=evidenceContext;
   const template=shapedEvidenceTemplate(model,binding);
-  const parse=raw=>{
+  const copy=raw=>{
     if(!(raw instanceof Uint8Array)||!raw.length||raw.length>4*1024*1024)reject();
-    return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));
+    return new Uint8Array(raw);
   };
+  const parse=raw=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));
   const sha=async raw=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",raw)),x=>x.toString(16).padStart(2,"0")).join("");
   return {template,async review(evidenceBytes,geometryBytes){
-    const evidence=new Uint8Array(evidenceBytes instanceof Uint8Array?evidenceBytes:0);
+    const evidence=copy(evidenceBytes),geometry=geometryBytes===undefined?undefined:copy(geometryBytes);
     const result=shapedEvidenceReview(model,binding,positions,parse(evidence));
     const report={...result,evidenceSha256:await sha(evidence),archiveIntegrityChecked:true,
       archivedPosEvidenceOnly:true,archiveAuthenticated:false,freshIndependentPosAudit:false,freshIndependentDrc:false,freshGerberAudit:false};
-    if(geometryBytes!==undefined){
-      const geometry=new Uint8Array(geometryBytes instanceof Uint8Array?geometryBytes:0);
+    if(geometry!==undefined){
       report.footprintComparison={...compareShapedFootprintEvidence(model,report,parse(geometry)),geometryEvidenceSha256:await sha(geometry)};
     }
     return report;

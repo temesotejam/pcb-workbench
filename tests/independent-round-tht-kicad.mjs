@@ -443,7 +443,7 @@ assert package()
       const {importShapedAssemblyEvidence}=await import("../library/browser-independent-review-project.js");
       const session=await importShapedAssemblyEvidence(assemblyArchive);
       const raw=new Uint8Array(readFileSync(join(dir,"bare-correction.json"))),geometry=new Uint8Array(readFileSync(join(dir,"bare-geometry.json")));
-      const expected=JSON.parse(raw.toString?Buffer.from(raw).toString("utf8"):"");
+      const expected=JSON.parse(Buffer.from(raw).toString("utf8"));
       assert.equal(session.template.designSha256,expected.designSha256);
       assert.equal(session.template.manifestSha256,expected.manifestSha256);
       const result=await session.review(raw,geometry);
@@ -454,6 +454,10 @@ assert package()
       assert.equal(result.orderReady,false);
       const changed=structuredClone(expected);changed.boardSha256="0".repeat(64);
       await assert.rejects(()=>session.review(strToU8(JSON.stringify(changed))));
+      await assert.rejects(()=>session.review(new Uint8Array(4*1024*1024+1)));
+      await assert.rejects(()=>session.review(raw,new Uint8Array(4*1024*1024+1)));
+      await assert.rejects(()=>session.review(raw,new Uint8Array(0)));
+      await assert.rejects(()=>importShapedAssemblyEvidence(new Uint8Array(0)));
       await assert.rejects(()=>importShapedAssemblyEvidence(archive));
       const tampered=unzipSync(assemblyArchive);tampered["REFERENCE_ONLY-parts.csv"]=strToU8("invalid");
       await assert.rejects(()=>importShapedAssemblyEvidence(zipSync(tampered)));
