@@ -310,3 +310,41 @@ test("shaped supplier observation: exact ID only, deduplicated and review-only",
  const stopped=await observeShapedSuppliers(one,{fetcher,now,signal:controller.signal});
  assert.equal(stopped.observations[0].status,"unavailable");assert.equal(requests.length,7);
 });
+
+import {compareShapedFootprintEvidence} from "../site/shaped-footprint-evidence.js";
+test("shaped drawing comparison: mixed mount, exact datum and numbered geometry only",()=>{
+ const common={version:1,units:"mm",manufacturerPart:"SYNTHETIC",package:"TEST",source:"https://example.invalid/a",drawing:"A",datum:"top view +Y up"};
+ const smd={...common,format:"pcbwb-exact-footprint-reference",lcsc:"C123",pads:[
+  {pin:"1",x:-2,y:0,width:1,height:1,shape:"rect",rotation:0},
+  {pin:"2",x:2,y:0,width:1,height:1,shape:"pill",radius:.5,rotation:0}]};
+ const tht={...common,format:"pcbwb-shaped-tht-reference",pads:[
+  {pin:"1",x:-2,y:0,shape:"rect",width:1.6,height:1.6,drill:1},
+  {pin:"2",x:2,y:0,shape:"oval",width:1.6,height:2,drill:1}]};
+ const round={...common,format:"pcbwb-round-tht-reference",pads:[
+  {pin:"1",x:-2,y:0,diameter:1.8,drill:1},{pin:"2",x:2,y:0,diameter:1.8,drill:1}]};
+ const flags=["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady"];
+ for(const version of [1,2]){
+  const model={version,components:[{ref:"R1",reference:smd},{ref:"J1",reference:tht},{ref:"J2",reference:round}]};
+  const hashes={designSha256:"a".repeat(64),boardSha256:"b".repeat(64),manifestSha256:"c".repeat(64),evidenceSha256:"d".repeat(64)};
+  const review={format:"pcbwb-shaped-assembly-evidence-review",version:1,userSuppliedEvidenceOnly:true,...hashes,
+   ...Object.fromEntries(flags.map(k=>[k,false])),placements:model.components.map((c,i)=>({ref:c.ref,supplierLcsc:"C"+(123+i),manufacturerPart:common.manufacturerPart,package:common.package,mount:i?"THT":"SMD"}))};
+  const e={format:"pcbwb-shaped-footprint-comparison-input",version:1,...hashes,entries:model.components.map((c,i)=>({ref:c.ref,supplierLcsc:"C"+(123+i),reference:{...structuredClone(c.reference),source:"https://example.invalid/b",drawing:"B",pads:structuredClone(c.reference.pads).reverse()}}))};
+  const before=JSON.stringify([model,review,e]),run=x=>compareShapedFootprintEvidence(model,review,x);
+  const good=run(e);
+  assert.equal(good.allNumericMatches,true);
+  for(const k of [...flags,"independentSourceAuthenticated","physicalDatumAuthenticated","geometryReviewed"])assert.equal(good[k],false);
+  assert.equal(JSON.stringify([model,review,e]),before);
+  assert.equal(run({...e,entries:[]}).comparisons[0].status,"missing");
+  const changed=(i,fn)=>{const d=structuredClone(e);fn(d.entries[i].reference);return run(d).comparisons[i];};
+  assert.equal(changed(0,r=>{r.source=common.source;r.drawing=common.drawing}).status,"same-source");
+  assert.equal(changed(1,r=>{r.datum="bottom view"}).status,"datum-mismatch");
+  for(const [i,key,value] of [[0,"width",1.1],[0,"radius",.4],[1,"drill",.9],[2,"diameter",1.9]]){
+   const result=changed(i,r=>{r.pads[0][key]=value;});
+   assert.equal(result.status,"geometry-mismatch");
+   assert.ok(result.differences[0].fields.includes(key));
+  }
+  for(const bad of [{...e,evidenceSha256:"f".repeat(64)},{...e,entries:[e.entries[0],e.entries[0]]},
+    {...e,entries:[{...e.entries[0],supplierLcsc:"C999"}]},{...e,orderReady:true}])assert.throws(()=>run(bad));
+  assert.throws(()=>compareShapedFootprintEvidence(model,{...review,orderReady:true},e));
+ }
+});
