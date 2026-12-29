@@ -13,6 +13,7 @@ from pathlib import Path
 import sys
 
 from .inner_copper_audit import edge, parse_inner
+from .rounded_smd_aperture import model_rounded_rect_aperture
 from .probe_copper_plot import audit_plot_files, audit_fabrication_plot_files, audit_four_layer_review_plots
 from .outline_audit import audit_outline_bounds
 from .solder_mask_audit import parse_mask_openings
@@ -48,7 +49,9 @@ def point(row):
 
 
 def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=frozenset(), four_layer=False,
-                      allow_bottom_smd=False, allow_shaped_plated=False):
+                      allow_bottom_smd=False, allow_shaped_plated=False, allow_rounded_smd=False):
+    if type(allow_rounded_smd) is not bool or (allow_rounded_smd and allow_shaped_plated is not True):
+        raise ValueError("Explicit shaped rounded SMD review required")
     if type(allow_shaped_plated) is not bool or (allow_shaped_plated and common_mount_review is not True):
         raise ValueError("Explicit shaped plated review required")
     if type(allow_bottom_smd) is not bool or (allow_bottom_smd and common_mount_review is not True):
@@ -120,6 +123,11 @@ def expected_geometry(preview, *, common_mount_review=False, filled_zone_nets=fr
             through[(point(p), size)] += 1
             shaped_count += 1
             continue
+        elif allow_rounded_smd and p["shape"] == "pill" and set(p) == base | {"width", "height", "radius"}:
+            w, h = positive(p["width"]), positive(p["height"])
+            if p["rotation"] in (90, 270):
+                w, h = h, w
+            size = model_rounded_rect_aperture(w, h, positive(p["radius"]))
         elif p["shape"] in ("rect", "rotated_rect") and set(p) == base | {"width", "height"}:
             size = (positive(p["width"]), positive(p["height"]))
             if p["rotation"] in (90, 270):
@@ -169,11 +177,13 @@ def audit_mixed_outline(board, gerber):
                                 Decimal("0.05"), gerber)
 
 
-def audit_mixed_paste(pads, gerber, *, common_mount_review=False):
+def audit_mixed_paste(pads, gerber, *, common_mount_review=False, allow_rounded_smd=False):
     """Zero-margin top stencil geometry from model SMD pads only."""
     if not pads and common_mount_review is not True:
         raise ValueError("No supported mixed SMD pads for paste audit")
-    strokes, flashes = parse_inner(gerber, allow_rect=True)
+    if type(allow_rounded_smd) is not bool or (allow_rounded_smd and common_mount_review is not True):
+        raise ValueError("Explicit common rounded SMD paste review required")
+    strokes, flashes = parse_inner(gerber, allow_rect=True, allow_roundrect=allow_rounded_smd)
     if strokes or flashes != pads:
         raise ValueError("Mixed front paste geometry mismatch")
     return {"padFlashes": sum(pads.values()), "pasteExpansionMm": 0,
@@ -263,14 +273,17 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
             if children(zone, "filled_polygon"):
                 net = one(zone, "net")[1]
                 filled_zone_nets.add(table.get(net, net))
+    # Filled pad parity currently supports rectangular SMD only; do not expand that gate.
+    allow_rounded_smd = allow_shaped_plated and filled_board is None
     tracks, pads, through, vias = expected_geometry(
         preview, common_mount_review=common_mount_review, filled_zone_nets=filled_zone_nets,
-        four_layer=four_layer, allow_bottom_smd=verify_back_paste, allow_shaped_plated=allow_shaped_plated)
+        four_layer=four_layer, allow_bottom_smd=verify_back_paste, allow_shaped_plated=allow_shaped_plated,
+        allow_rounded_smd=allow_rounded_smd)
     result = {}
     for side, layer in layer_map.items():
         regions = Counter() if filled_board is not None else None
         actual_tracks, actual_flashes = parse_inner(
-            by_name[layers[side]["file"]].read_text(encoding="ascii"), allow_rect=True, allow_oval=allow_shaped_plated, regions=regions)
+            by_name[layers[side]["file"]].read_text(encoding="ascii"), allow_rect=True, allow_oval=allow_shaped_plated, allow_roundrect=allow_rounded_smd, regions=regions)
         if regions is not None and regions != expected_regions(filled_board, layer):
             raise ValueError("Common filled polygon mismatch: " + layer)
         if actual_tracks != tracks[side] or actual_flashes != pads[side] + through + vias:
@@ -293,7 +306,7 @@ def audit_mixed_copper(preview, paths, *, board=_NO_BOARD, verify_paste=False, v
         paste = layers["topPaste"]
         report["frontPasteGeometry"] = {
             **paste, **audit_mixed_paste(pads["top"], by_name[paste["file"]].read_text(encoding="ascii"),
-                                      common_mount_review=common_mount_review)}
+                                      common_mount_review=common_mount_review, allow_rounded_smd=allow_rounded_smd)}
         report["scope"] = "mixed model nominal copper, rectangular outline and zero-margin front paste geometry only"
     if verify_back_paste:
         for side, layer, field, tag in (("top", "F.Paste", "frontPasteGeometry", "Top"),

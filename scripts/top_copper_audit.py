@@ -7,6 +7,7 @@ import re
 import sys
 
 from .inner_copper_audit import NUM, expected_copper, parse_inner
+from .rounded_smd_aperture import rounded_rect_aperture
 
 Q = r'"(?:[^"\\]|\\.)*"'
 UUID = r'\(uuid "[0-9a-f-]+"\)'
@@ -75,11 +76,7 @@ def expected_smd_pads(board, *, detached_outer=False):
                     if not 0 < ratio < Decimal('0.5') or w % nm or h % nm:
                         raise ValueError("Unsupported rounded pad dimensions")
                     radius = ((min(w,h)/nm)*ratio).to_integral_value(rounding=ROUND_HALF_UP)*nm
-                    hx = (width//(2*nm))*nm
-                    hy = (height//(2*nm))*nm
-                    if radius <= 0 or min(hx,hy)-radius < 10*nm:
-                        raise ValueError("Unsupported degenerate rounded pad dimensions")
-                    aperture = ("roundrect", 2*hx, 2*hy, radius)
+                    aperture = rounded_rect_aperture(width, height, radius)
                 elif m[1] == 'oval':
                     nm = Decimal('0.000001')
                     if width == height or width % nm or height % nm:
