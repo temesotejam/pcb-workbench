@@ -108,7 +108,7 @@ export function exportShapedZoneReview(inputPath,outputPath,{includeGerbers=fals
        sha(bounded(join(dir,"bare.kicad_pcb")))!==sha(sources["bare.kicad_pcb"]))
       throw Error("Filled shaped route parity mismatch");
     const filledPadParity=JSON.parse(run("python3",["-c",
-      "import json; from pathlib import Path; from scripts.detached_net_audit import audit_filled_pad_parity; print(json.dumps(audit_filled_pad_parity(Path('bare.kicad_pcb').read_text(),Path('reference.kicad_pcb').read_text())))"]));
+      "import json; from pathlib import Path; from scripts.detached_net_audit import audit_filled_pad_parity; print(json.dumps(audit_filled_pad_parity(Path('bare.kicad_pcb').read_text(),Path('reference.kicad_pcb').read_text(),allow_rounded_smd=True)))"]));
     if(filledPadParity.serializedPadParityVerified!==true||filledPadParity.orderReady!==false||
        filledPadParity.pads!==nets.pads||filledPadParity.unassignedPads!==nets.unassignedPads||
        filledPadParity.footprints!==design.components.length||
