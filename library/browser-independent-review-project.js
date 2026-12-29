@@ -1500,6 +1500,8 @@ export async function importShapedAssemblyEvidence(bytes){
   const max=32*1024*1024, sourceMax=2000000;
   const reject=()=>{throw Error("実装参考ZIPを読み込めません")};
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max)reject();
+  // Keep a private immutable-by-ownership snapshot for later combined export.
+  bytes=new Uint8Array(bytes);
   let count=0,total=0,found=false;
   const names=new Set();
   const preliminary=unzipSync(bytes,{filter:e=>{
@@ -1535,11 +1537,37 @@ export async function importShapedAssemblyEvidence(bytes){
     }
     return report;
   };
-  return {template,drawingRows:()=>drawingRows(model),review,async previewArchive(evidenceBytes,geometryBytes){
-    const report=await review(evidenceBytes,geometryBytes);
+  return {template,drawingRows:()=>drawingRows(model),review,async previewArchive(evidenceBytes,geometryBytes,{includeFabrication=false}={}){
+    if(typeof includeFabrication!=="boolean")reject();
+    const evidence=copy(evidenceBytes),geometry=geometryBytes===undefined?undefined:copy(geometryBytes);
+    const report=await review(evidence,geometry);
     if(!report.jlcpcbPreview)throw Error("BOM/CPL参考出力には全端子照合と外形記録の一致が必要です");
     const files={...report.jlcpcbPreview.files,"review.json":JSON.stringify(report,null,2)+"\n",
       "DO_NOT_ORDER.txt":"REVIEW ONLY. Archived, unauthenticated POS and outline records; no fresh KiCad, DRC or Gerber audit. No supplier, stock, physical datum or factory qualification. Do not order.\n"};
-    return zipSync(Object.fromEntries(Object.entries(files).map(([name,content])=>[name,strToU8(content)])));
+    const output=Object.fromEntries(Object.entries(files).map(([name,content])=>[name,strToU8(content)]));
+    if(includeFabrication){
+      // Reuse the exact previously validated archive bytes, never caller-owned bytes.
+      // Preserve the original manifest relative paths and avoid a second interpretation.
+      const original=unzipSync(bytes);
+      const packageFiles=Object.fromEntries(Object.entries(original).map(([name,value])=>["fabrication-review/"+name,value]));
+      Object.assign(output,packageFiles,{"evidence/correction.json":evidence,"evidence/geometry.json":geometry});
+      output["DO_NOT_ORDER.txt"]=strToU8("REVIEW ONLY. Combined archived fabrication and assembly data. No fresh KiCad, DRC or Gerber audit; no authentication, supplier, stock, physical datum or factory qualification. Do not order.\n");
+      let total=0;
+      const inventory={};
+      for(const [name,value] of Object.entries(output)){
+        if(!(value instanceof Uint8Array)||!value.length||(total+=value.length)>48*1024*1024)reject();
+        inventory[name]={bytes:value.length,sha256:await sha(value)};
+      }
+      output["combined-review-manifest.json"]=strToU8(JSON.stringify({
+        format:"pcbwb-shaped-archived-combined-review",version:1,orderReady:false,
+        manufacturingQualified:false,archiveAuthenticated:false,freshIndependentDrc:false,
+        freshIndependentPosAudit:false,freshGerberAudit:false,
+        sourceArchiveSha256:await sha(bytes),designSha256:binding.designSha256,
+        boardSha256:binding.boardSha256,manifestSha256:binding.manifestSha256,
+        evidenceSha256:report.evidenceSha256,geometryEvidenceSha256:report.footprintComparison.geometryEvidenceSha256,
+        files:inventory
+      },null,2)+"\n");
+    }
+    return zipSync(output);
   }};
 }
