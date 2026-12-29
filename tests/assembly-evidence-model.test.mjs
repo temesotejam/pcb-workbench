@@ -447,6 +447,7 @@ test("blank second-drawing transcription feeds the existing strict mixed geometr
 });
 
 import {shapedJlcpcbPreview} from "../scripts/shaped-jlcpcb-preview.mjs";
+import {archivedShapedJlcpcbPreview} from "../site/shaped-jlcpcb-preview.js";
 test("shaped JLCPCB table preview: matched reference, bounded center and no approval",()=>{
  const binding=Object.fromEntries(["designSha256","boardSha256","manifestSha256","evidenceSha256"].map(k=>[k,"a".repeat(64)]));
  const flags=Object.fromEntries(["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady"].map(k=>[k,false]));
@@ -456,6 +457,16 @@ test("shaped JLCPCB table preview: matched reference, bounded center and no appr
   const frame={...binding,sha256:"c".repeat(64),posAndGerberOutlineFrameVerified:true,factoryOriginVerified:false,modelCenterInPosAndGerberMm:[100,-100],outlineGeometry:{segments:4,widthMm:"20",heightMm:"20"}};
   const result=shapedJlcpcbPreview(report,model,frame);
   assert.equal(result.count,2);assert.equal(result.orderReady,false);assert.equal(result.referenceParity,true);
+  const archived={...report,archiveIntegrityChecked:true,archivedPosEvidenceOnly:true,archiveAuthenticated:false,freshIndependentPosAudit:false,freshIndependentDrc:false,freshGerberAudit:false};
+  const record={...frame,archivedOutlineRecordOnly:true,posAndGerberOutlineFrameVerified:false};
+  const local=archivedShapedJlcpcbPreview(archived,model,record);
+  assert.deepEqual(local.files,result.files);assert.equal(local.format,"pcbwb-shaped-archived-jlcpcb-table-preview");
+  assert.equal(local.freshIndependentPosAudit,false);assert.equal(local.freshGerberOutlineAudit,false);assert.equal(local.orderReady,false);
+  assert.throws(()=>shapedJlcpcbPreview(archived,model,record));assert.throws(()=>archivedShapedJlcpcbPreview(report,model,frame));
+  for(const key of ["archiveIntegrityChecked","archivedPosEvidenceOnly","archiveAuthenticated","freshIndependentPosAudit","freshIndependentDrc","freshGerberAudit","orderReady"])
+    assert.throws(()=>archivedShapedJlcpcbPreview({...archived,[key]:!archived[key]},model,record));
+  for(const f of [{...record,archivedOutlineRecordOnly:false},{...record,posAndGerberOutlineFrameVerified:true},{...record,outlineGeometry:undefined}])
+    assert.throws(()=>archivedShapedJlcpcbPreview(archived,model,f));
   assert.ok(result.files["REVIEW_ONLY-JLCPCB-BOM.csv"].includes('"TEST, J","J1","TEST J","C456"'));
   assert.ok(result.files["REVIEW_ONLY-JLCPCB-CPL.csv"].includes('"R1","103","-102","Top","0"'));
   for(const mutate of [x=>x.orderReady=true,x=>x.freshIndependentPosAudit=false,x=>x.footprintComparison.allNumericMatches=false,x=>x.footprintComparison.comparisons[0].status="missing",x=>x.footprintComparison.comparisons[0].differences=[{}],x=>x.placements[0].candidateXmm=111,x=>x.placements[0].candidateXmm=NaN,x=>Object.assign(x.placements[1],{candidateXmm:98.1,candidateYmm:-99}),x=>x.placements[1].supplierLcsc="C456",x=>x.placements[0].side="Bottom",x=>x.placements[0].manufacturerPart="=FORMULA",x=>x.placements[0].candidateRotationDeg=360]){

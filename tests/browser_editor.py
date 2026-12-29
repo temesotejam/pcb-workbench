@@ -6966,6 +6966,7 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     if layer_count == 4:
                         layers.update({"In1.Cu":plot("In1_Cu",".g1"),"In2.Cu":plot("In2_Cu",".g2")})
                     gerber = {"orderReady":False,"outlineGeometryVerified":True,"layers":layers,
+                              "outlineGeometry":{"segments":4,"widthMm":str(submitted["board"]["width"]),"heightMm":str(submitted["board"]["height"])},
                               "maskGeometry":{"F.Mask":plot("F_Mask",".gts"),"B.Mask":plot("B_Mask",".gbs")},
                               "outlineIdentity":plot("Edge_Cuts",".gm1"),"frontPasteGeometry":plot("F_Paste",".gtp")}
                     manifest = {"format":"pcbwb-shaped-plated-fabrication-review","version":1,"status":"review-only",
@@ -7181,6 +7182,16 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     compared_report=json.loads(Path(compared.value.path()).read_text())
                     assert compared_report["footprintComparison"]["allNumericMatches"] is True
                     assert compared_report["orderReady"] is False
+                    expect(ep("table-zip")).to_be_enabled()
+                    with evidence_page.expect_download() as tables:
+                        ep("table-zip").click()
+                    assert tables.value.suggested_filename == "PCBWB-SHAPED-JLCPCB-TABLES-DO-NOT-ORDER.zip"
+                    with zipfile.ZipFile(tables.value.path()) as table_zip:
+                        assert sorted(table_zip.namelist()) == ["DO_NOT_ORDER.txt","REVIEW_ONLY-JLCPCB-BOM.csv","REVIEW_ONLY-JLCPCB-CPL.csv","review.json"]
+                        table_report=json.loads(table_zip.read("review.json"))
+                        assert table_report["jlcpcbPreview"]["freshIndependentPosAudit"] is False
+                        assert table_report["jlcpcbPreview"]["orderReady"] is False
+                        assert table_zip.read("REVIEW_ONLY-JLCPCB-BOM.csv").decode() == compared_report["jlcpcbPreview"]["files"]["REVIEW_ONLY-JLCPCB-BOM.csv"]
                     ep("geometry").set_input_files({"name":"geometry.json","mimeType":"application/json","buffer":json.dumps(geometry).encode()})
                     ep("review").click()
                     expect(ep("status")).to_contain_text("参考補正計算完了")

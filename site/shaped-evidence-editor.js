@@ -13,6 +13,7 @@ function controls(){
   for(const id of ["template","evidence","evidence-file","geometry","review"])$(id).disabled=busy||!session;
   for(const id of ["report","geometry-template","observe-suppliers"])$(id).disabled=busy||!report;
   $("observe-datasheets").disabled=busy||!report?.footprintComparison;
+  $("table-zip").disabled=busy||!report?.jlcpcbPreview||!!formDraft||!!drawingDraft;
   $("form-open").disabled=busy||!session||!!formDraft||!!$("evidence-file").files[0];
   $("form-panel").hidden=!formDraft;$("form-panel").disabled=busy||!formDraft;
   $("drawing-open").disabled=busy||!report||!!formDraft||!!drawingDraft||!!$("geometry").files[0];
@@ -22,7 +23,7 @@ function controls(){
   if(formDraft)for(const id of ["archive","open","evidence","evidence-file","geometry","review"])$(id).disabled=true;
 }
 function invalidate(){
-  report=null;$("result").textContent="";$("supplier-result").textContent="";$("datasheet-result").textContent="";controls();
+  report=null;$("table-result").textContent="";$("result").textContent="";$("supplier-result").textContent="";$("datasheet-result").textContent="";controls();
 }
 function closeDrawing(){drawingDraft=null;$("drawing-rows").replaceChildren();controls();}
 function closeForm(){formDraft=null;$("form-rows").replaceChildren();controls();}
@@ -152,6 +153,7 @@ $("review").onclick=async()=>{
 function renderReport(){
     $("result").textContent=report.placements.map(p=>[p.ref,p.supplierLcsc,p.candidateXmm+" mm",p.candidateYmm+" mm",p.candidateRotationDeg+"°"].join(" · ")).join("\n")+
       (report.footprintComparison?"\n\n"+report.footprintComparison.comparisons.map(c=>c.ref+" · "+c.status+" · "+c.differences.map(d=>d.pin+": "+d.fields.join(", ")).join("; ")).join("\n"):"");
+    $("table-result").textContent=report.jlcpcbPreview?report.jlcpcbPreview.count+" 部品の標準CSV参考出力が可能です。発注不可。":report.jlcpcbPreviewError?"参考出力不可: "+report.jlcpcbPreviewError:"全端子の照合が必要です。";
     status("参考補正計算完了。実KiCad再実行なし・資料真正性未認証・発注不可。");
 }
 $("geometry-template").onclick=()=>{if(report&&!busy)save("PCBWB-SHAPED-GEOMETRY-INPUT.json",{format:"pcbwb-shaped-footprint-comparison-input",version:1,
@@ -189,6 +191,19 @@ $("observe-datasheets").onclick=async()=>{
       [o.ref,labels[o.status],o.byteLength===null?"—":o.byteLength+" bytes",o.sha256??"—"].join(" · ")).join("\n");
     status("資料取得記録完了。内容・部品適合性・真正性未検証、発注不可。");
   }catch(e){if(report===snapshot)status("資料取得不可: "+e.message);}
+  finally{busy=false;controls();}
+};
+$("table-zip").onclick=async()=>{
+  if(busy||!session||!report?.jlcpcbPreview||formDraft||drawingDraft)return;
+  busy=true;controls();
+  try{
+    const raw=$("evidence-file").files[0]?await read("evidence-file",max):encoder.encode($("evidence").value);
+    const geometry=$("geometry").files[0]?await read("geometry",max):drawingBytes??undefined;
+    const bytes=await session.previewArchive(raw,geometry);
+    const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
+    const a=document.createElement("a");a.href=url;a.download="PCBWB-SHAPED-JLCPCB-TABLES-DO-NOT-ORDER.zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    status("参考BOM・CPL ZIP保存。実KiCad再実行なし・発注不可。");
+  }catch(e){status("参考ZIP保存不可: "+e.message);}
   finally{busy=false;controls();}
 };
 $("report").onclick=()=>{if(report&&!busy)save("PCBWB-SHAPED-EVIDENCE-DO-NOT-ORDER.json",report);};

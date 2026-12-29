@@ -9,6 +9,7 @@ import {validateTemplate,collectCommonVariant} from "../site/assembly-evidence-m
 import {shapedEvidenceTemplate,shapedEvidenceReview} from "../site/shaped-assembly-evidence.js";
 import {compareShapedFootprintEvidence} from "../site/shaped-footprint-evidence.js";
 import {drawingRows} from "../site/shaped-drawing-form.js";
+import {archivedShapedJlcpcbPreview} from "../site/shaped-jlcpcb-preview.js";
 
 export async function browserIndependentReviewZip(base,doc,footprints,importer){
   const {board,references,covered,uncovered}=independentReviewProjectInput(base,doc,footprints,importer);
@@ -1404,7 +1405,9 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
   const context=withEvidence?{model:req,binding:{designSha256:m.files["design.json"].sha256,boardSha256:m.files["reference.kicad_pcb"].sha256,
     manifestSha256:await sha(files[manifest]),partsSha256:m.files["REFERENCE_ONLY-parts.csv"].sha256,
     placementSha256:m.files["REFERENCE_ONLY-placement.csv"].sha256,bareBoardSha256:filledZone?m.files["bare.kicad_pcb"].sha256:null,filledZone},
-    positions:m.independentAnchorEvidence.positions}:null;
+    positions:m.independentAnchorEvidence.positions,outlineRecord:{sha256:g.outlineIdentity.sha256,outlineGeometry:g.outlineGeometry,
+      archivedOutlineRecordOnly:true,posAndGerberOutlineFrameVerified:false,factoryOriginVerified:false,
+      modelCenterInPosAndGerberMm:[100,-100]}}:null;
   return {findings:m.drc.findings,componentHoles:d.platedComponentHoles,viaHoles:d.platedViaHoles,layers:m.copperLayers,orderReady:false,
     ...(assemblyReference?{partsCount}:{}),...(filledZone?{zoneCount:m.zoneParity.length}:{}),...(withGeometry?{filledZones}:{}),...(withEvidence?{evidenceContext:context}:{})};
 }
@@ -1511,7 +1514,7 @@ export async function importShapedAssemblyEvidence(bytes){
   const envelope=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(source));
   const filledZone=envelope?.format==="pcbwb-shaped-zone-review";
   const {evidenceContext}=await hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference:true,filledZone,withEvidence:true});
-  const {model,binding,positions}=evidenceContext;
+  const {model,binding,positions,outlineRecord}=evidenceContext;
   const template=shapedEvidenceTemplate(model,binding);
   const copy=raw=>{
     if(!(raw instanceof Uint8Array)||!raw.length||raw.length>4*1024*1024)reject();
@@ -1519,14 +1522,24 @@ export async function importShapedAssemblyEvidence(bytes){
   };
   const parse=raw=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw));
   const sha=async raw=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",raw)),x=>x.toString(16).padStart(2,"0")).join("");
-  return {template,drawingRows:()=>drawingRows(model),async review(evidenceBytes,geometryBytes){
+  const review=async (evidenceBytes,geometryBytes)=>{
     const evidence=copy(evidenceBytes),geometry=geometryBytes===undefined?undefined:copy(geometryBytes);
     const result=shapedEvidenceReview(model,binding,positions,parse(evidence));
     const report={...result,evidenceSha256:await sha(evidence),archiveIntegrityChecked:true,
       archivedPosEvidenceOnly:true,archiveAuthenticated:false,freshIndependentPosAudit:false,freshIndependentDrc:false,freshGerberAudit:false};
     if(geometry!==undefined){
       report.footprintComparison={...compareShapedFootprintEvidence(model,report,parse(geometry)),geometryEvidenceSha256:await sha(geometry)};
+      // An invalid or incomplete table must not hide the underlying geometry comparison.
+      try{report.jlcpcbPreview=archivedShapedJlcpcbPreview(report,model,{...outlineRecord,...binding});}
+      catch(e){report.jlcpcbPreviewError=e.message;}
     }
     return report;
+  };
+  return {template,drawingRows:()=>drawingRows(model),review,async previewArchive(evidenceBytes,geometryBytes){
+    const report=await review(evidenceBytes,geometryBytes);
+    if(!report.jlcpcbPreview)throw Error("BOM/CPL参考出力には全端子照合と外形記録の一致が必要です");
+    const files={...report.jlcpcbPreview.files,"review.json":JSON.stringify(report,null,2)+"\n",
+      "DO_NOT_ORDER.txt":"REVIEW ONLY. Archived, unauthenticated POS and outline records; no fresh KiCad, DRC or Gerber audit. No supplier, stock, physical datum or factory qualification. Do not order.\n"};
+    return zipSync(Object.fromEntries(Object.entries(files).map(([name,content])=>[name,strToU8(content)])));
   }};
 }
