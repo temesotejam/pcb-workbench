@@ -236,3 +236,38 @@ test("bounded shaped supplier transport is shared with browser and keeps request
  const aborted=await observeShapedSuppliers(review,{fetcher:ok,signal:controller.signal});
  assert.equal(aborted.observations[0].status,"unavailable");assert.equal(calls,1);
 });
+
+test("shared browser PDF observation hashes actual bytes, preserves review flags and sends only PDF URL",async()=>{
+ const {observeShapedDatasheets}=await import("../site/shaped-datasheet-observation.js");
+ const {observeShapedDatasheets:nodeObserve}=await import("../scripts/shaped-datasheet-observation.mjs");
+ const {createHash}=await import("node:crypto");
+ const flags=Object.fromEntries(["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady","independentSourceAuthenticated","physicalDatumAuthenticated","geometryReviewed"].map(k=>[k,false]));
+ const binding=Object.fromEntries(["designSha256","boardSha256","manifestSha256","evidenceSha256","geometryEvidenceSha256"].map(k=>[k,"a".repeat(64)]));
+ const url="https://datasheet.lcsc.com/datasheet/pdf/"+"b".repeat(32)+".pdf";
+ const row={ref:"J1",supplierLcsc:"C123",status:"numeric-match",evidenceSource:url+"?productCode=C123"};
+ const report={format:"pcbwb-shaped-assembly-evidence-review",version:1,userSuppliedEvidenceOnly:true,...flags,...binding,
+   placements:[{ref:"J1",supplierLcsc:"C123"},{ref:"J2",supplierLcsc:"C456"}],
+   footprintComparison:{format:"pcbwb-shaped-footprint-comparison",version:1,...flags,...binding,
+     comparisons:[row,{...row,ref:"J2",supplierLcsc:"C456",evidenceSource:url}]}};
+ const pdf=new TextEncoder().encode("%PDF-1.7\nsynthetic");
+ const now=()=>"2026-12-29T05:00:00.000Z";let calls=0;
+ const fetcher=async(u,o)=>{calls++;assert.equal(u,url);assert.equal(o.credentials,"omit");assert.equal(o.redirect,"error");
+   assert.equal(o.referrerPolicy,"no-referrer");assert.equal(o.body,undefined);return new Response(pdf,{headers:{"Content-Type":"application/pdf"}});};
+ const before=JSON.stringify(report);
+ const a=await observeShapedDatasheets(report,{fetcher,now});
+ const b=await nodeObserve(report,{fetcher,now});
+ assert.deepEqual(a,b);assert.equal(calls,2);assert.equal(a.observations.length,2);
+ for(const v of a.observations){assert.equal(v.status,"pdf-bytes-observed");assert.equal(v.byteLength,pdf.length);assert.equal(v.sha256,createHash("sha256").update(pdf).digest("hex"));}
+ for(const k of Object.keys(flags))assert.equal(a[k],false);
+ assert.equal(a.datasheetContentVerified,false);assert.equal(JSON.stringify(report),before);
+ for(const src of [url+"?productCode=C999","https://example.org/file.pdf"]){
+   const bad={...report,footprintComparison:{...report.footprintComparison,comparisons:[{...row,evidenceSource:src},{...row,ref:"J2",supplierLcsc:"C456",evidenceSource:src}]}};
+   const result=await observeShapedDatasheets(bad,{fetcher:()=>assert.fail("unexpected request"),now});
+   assert.ok(result.observations.every(o=>o.status==="unsupported-source"));
+ }
+ const denied=await observeShapedDatasheets(report,{fetcher:async()=>{throw Error("CORS");},now});
+ assert.ok(denied.observations.every(o=>o.status==="unavailable"));
+ const huge=await observeShapedDatasheets(report,{fetcher:async()=>new Response(new Uint8Array(8*1024*1024+1),{headers:{"Content-Type":"application/pdf"}}),now});
+ assert.ok(huge.observations.every(o=>o.status==="size-limit"));
+ await assert.rejects(observeShapedDatasheets({...report,orderReady:true},{fetcher,now}));
+});
