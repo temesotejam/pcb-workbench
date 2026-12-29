@@ -1,8 +1,10 @@
 import {importShapedAssemblyEvidence} from "./browser-independent-review-project.js";
 import {observeShapedSuppliers,boundedShapedSupplierFetcher} from "./shaped-supplier-observation.js";
 import {observeShapedDatasheets} from "./shaped-datasheet-observation.js";
+import {fields,numeric,openForm,fieldValue} from "./shaped-evidence-form-model.js";
 const $=id=>document.getElementById(id);
-let session=null,report=null,busy=false;
+let session=null,report=null,busy=false,formDraft=null;
+const fieldLabels={supplierLcsc:"LCSC番号",supplierUrl:"JLCPCB部品URL",supplierSource:"部品識別の根拠",offsetXmm:"中心補正 X (mm)",offsetYmm:"中心補正 Y (mm)",angleOffsetDeg:"回転補正 (°)",datumSource:"実装中心の根拠",orientationSource:"回転角の根拠"};
 const encoder=new TextEncoder(),max=4*1024*1024;
 const status=t=>{$("status").textContent=t;};
 function controls(){
@@ -10,10 +12,50 @@ function controls(){
   for(const id of ["template","evidence","evidence-file","geometry","review"])$(id).disabled=busy||!session;
   for(const id of ["report","geometry-template","observe-suppliers"])$(id).disabled=busy||!report;
   $("observe-datasheets").disabled=busy||!report?.footprintComparison;
+  $("form-open").disabled=busy||!session||!!formDraft||!!$("evidence-file").files[0];
+  $("form-panel").hidden=!formDraft;$("form-panel").disabled=busy||!formDraft;
+  if(formDraft)for(const id of ["archive","open","evidence","evidence-file","geometry","review"])$(id).disabled=true;
 }
 function invalidate(){
   report=null;$("result").textContent="";$("supplier-result").textContent="";$("datasheet-result").textContent="";controls();
 }
+function closeForm(){formDraft=null;$("form-rows").replaceChildren();controls();}
+$("form-open").onclick=()=>{
+  if(busy||!session||formDraft||$("evidence-file").files[0])return;
+  try{
+    if(encoder.encode($("evidence").value).length>max)throw Error("入力が4 MiBを超えています");
+    const draft=openForm(session.template,JSON.parse($("evidence").value));
+    const root=$("form-rows");root.replaceChildren();
+    for(const p of draft.placements){
+      const group=document.createElement("fieldset"),legend=document.createElement("legend"),identity=document.createElement("p");
+      legend.textContent=p.ref;identity.textContent=[p.manufacturerPart,p.package,p.mount,p.side,p.declaredLcsc??"設計側LCSC未登録"].join(" · ");
+      group.append(legend,identity);
+      for(const key of fields){
+        const label=document.createElement("label"),input=document.createElement("input");
+        label.textContent=fieldLabels[key];input.type="text";input.dataset.ref=p.ref;input.dataset.field=key;
+        input.value=p[key]===null?"":String(p[key]);input.autocomplete="off";
+        if(numeric.includes(key))input.inputMode="decimal";else input.maxLength=1000;
+        label.append(input);group.append(label);
+      }
+      root.append(group);
+    }
+    formDraft=draft;invalidate();status("部品別フォーム編集中・計算結果は無効です");
+  }catch(e){status("フォームを開けません: "+e.message);}
+};
+$("form-apply").onclick=()=>{
+  if(busy||!formDraft)return;
+  try{
+    const next=openForm(session.template,formDraft),byRef=new Map(next.placements.map(p=>[p.ref,p]));
+    for(const input of $("form-rows").querySelectorAll("input")){
+      try{byRef.get(input.dataset.ref)[input.dataset.field]=fieldValue(input.dataset.field,input.value);}
+      catch(e){input.focus();throw Error(input.dataset.ref+" · "+e.message);}
+    }
+    const json=JSON.stringify(next,null,2)+"\n";
+    if(encoder.encode(json).length>max)throw Error("入力が4 MiBを超えています");
+    $("evidence").value=json;closeForm();invalidate();status("フォームをJSONへ反映しました。補正計算が必要です");
+  }catch(e){status("フォーム入力不可: "+e.message);}
+};
+$("form-cancel").onclick=()=>{if(!busy&&formDraft){closeForm();invalidate();status("フォーム変更を破棄しました。補正計算が必要です");}};
 async function read(id,limit){
   const f=$(id).files[0];
   if(!f||f.size<1||f.size>limit)throw Error("ファイルサイズまたは選択内容を確認してください");
@@ -37,7 +79,7 @@ $("open").onclick=async()=>{
 for(const id of ["evidence","evidence-file","geometry"])$(id).addEventListener("input",()=>{invalidate();status("入力変更・再計算が必要です");});
 $("template").onclick=()=>{if(session&&!busy)save("PCBWB-SHAPED-EVIDENCE-INPUT.json",session.template);};
 $("review").onclick=async()=>{
-  if(busy||!session)return;busy=true;invalidate();
+  if(busy||!session||formDraft)return;busy=true;invalidate();
   try{
     const raw=$("evidence-file").files[0]?await read("evidence-file",max):encoder.encode($("evidence").value);
     if(raw.length>max)throw Error("入力が4 MiBを超えています");

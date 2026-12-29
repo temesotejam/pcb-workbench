@@ -7083,7 +7083,29 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                                     supplierSource="Synthetic test only",offsetXmm=0,offsetYmm=0,angleOffsetDeg=0,
                                     datumSource="Synthetic datum",orientationSource="Synthetic rotation")
                         identities[code]=item
-                    ep("evidence").fill(json.dumps(evidence))
+                    # Exercise the structured form against the same two/four-layer ZIPs.
+                    original_json = ep("evidence").input_value()
+                    first_ref = evidence["placements"][0]["ref"]
+                    field = lambda ref, key: evidence_page.locator(f'#form-rows input[data-ref="{ref}"][data-field="{key}"]')
+                    ep("form-open").click()
+                    expect(ep("form-panel")).to_be_visible()
+                    expect(ep("review")).to_be_disabled()
+                    expect(ep("evidence")).to_be_disabled()
+                    expect(field(first_ref,"offsetXmm")).to_have_value("")
+                    field(first_ref,"offsetXmm").fill("0x10")
+                    ep("form-apply").click()
+                    expect(ep("status")).to_contain_text("フォーム入力不可")
+                    assert ep("evidence").input_value() == original_json
+                    ep("form-cancel").click()
+                    expect(ep("form-panel")).to_be_hidden()
+                    assert ep("evidence").input_value() == original_json
+                    ep("form-open").click()
+                    for item in evidence["placements"]:
+                        for key in ("supplierLcsc","supplierUrl","supplierSource","offsetXmm","offsetYmm","angleOffsetDeg","datumSource","orientationSource"):
+                            field(item["ref"],key).fill(str(item[key]))
+                    ep("form-apply").click()
+                    expect(ep("form-panel")).to_be_hidden()
+                    assert json.loads(ep("evidence").input_value()) == evidence
                     ep("review").click()
                     expect(ep("status")).to_contain_text("参考補正計算完了")
                     assert supplier_calls == []
@@ -7129,6 +7151,15 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                     pdf_result=json.loads(Path(pdf_report.value.path()).read_text())["datasheetObservation"]
                     assert pdf_result["datasheetContentVerified"] is False and pdf_result["orderReady"] is False
                     assert all(o["status"]=="pdf-bytes-observed" for o in pdf_result["observations"])
+                    ep("form-open").click()
+                    expect(ep("report")).to_be_disabled()
+                    expect(ep("observe-datasheets")).to_be_disabled()
+                    expect(ep("datasheet-result")).to_have_text("")
+                    ep("form-cancel").click()
+                    ep("evidence-file").set_input_files({"name":"correction.json","mimeType":"application/json","buffer":json.dumps(evidence).encode()})
+                    expect(ep("form-open")).to_be_disabled()
+                    ep("evidence-file").set_input_files([])
+                    expect(ep("form-open")).to_be_enabled()
                     ep("evidence").fill(json.dumps(evidence)+" ")
                     expect(ep("datasheet-result")).to_have_text("")
                     expect(ep("observe-datasheets")).to_be_disabled()
