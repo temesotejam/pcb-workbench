@@ -8,8 +8,10 @@ import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {exportShapedReview} from "../scripts/shaped-plated-review-export.mjs";
 import {exportShapedZoneReview} from "../scripts/shaped-zone-fill-review.mjs";
 import {execFileSync} from "node:child_process";
+import {auditShapedLandDirectory,auditShapedNumberedLands} from "../scripts/shaped-numbered-land-audit.mjs";
 import {auditShapedPinConnections} from "../site/shaped-pin-connections.js";
 const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8"));
+const referencePath=new URL("./fixtures/ti-independent-land-patterns.json",import.meta.url);
 const references=read("./fixtures/ti-independent-land-patterns.json"),catalog=read("../library/catalog.json");
 const clean=x=>Number(x.toFixed(6))||0;
 for(const reference of references){
@@ -96,6 +98,29 @@ assert n==1
 reject(lambda: audit_filled_pad_parity(bare,bad,allow_rounded_smd=True))
 `,zo],{cwd:new URL("../",import.meta.url)});
       console.log(reference.lcsc+" "+filled.copperLayers+"-layer filled rounded SMD review passed");
+      for(const output of [join(dir,"output"),zo]){
+        const result=auditShapedLandDirectory(output,referencePath);
+        assert.equal(result.allSelectedMatch,true);
+        assert.equal(result.selectedComponents,1);
+        assert.equal(result.instances[0].matched,reference.pads.length);
+        assert.deepEqual(result.unreviewedComponents,["J1","J2"]);
+        assert.equal(result.allComponentsReviewed,false);
+        assert.equal(result.orderReady,false);
+        assert.equal(result.archiveAuthenticated,false);
+        for(const k of ["designSha256","boardSha256","manifestSha256","referencesSha256"])
+          assert.match(result[k],/^[a-f0-9]{64}$/);
+        const path=join(output,"reference.kicad_pcb"),text=readFileSync(path,"utf8");
+        const altered=text.replace(/\(roundrect_rratio\s+[0-9.]+\)/,"(roundrect_rratio 0.1)");
+        assert.notEqual(altered,text);
+        assert.equal(auditShapedNumberedLands(doc,altered,references).allSelectedMatch,false);
+        const swapped=text.replace('(pad "1" smd','(pad "2" smd');
+        assert.notEqual(swapped,text);
+        assert.equal(auditShapedNumberedLands(doc,swapped,references).allSelectedMatch,false);
+        writeFileSync(path,altered);
+        assert.throws(()=>auditShapedLandDirectory(output,referencePath),/file identity mismatch/);
+        writeFileSync(path,text);
+      }
+      console.log(reference.lcsc+" "+filled.copperLayers+"-layer independent numbered land audit passed");
     }finally{rmSync(dir,{recursive:true,force:true});}
   }
 }
