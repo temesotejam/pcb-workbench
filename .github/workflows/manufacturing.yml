@@ -443,6 +443,10 @@ jobs:
             node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const b="dist-native/projects/native/",read=p=>JSON.parse(fs.readFileSync(p));const p=read(process.argv[1]),s=read(b+"project.json"),r=read(b+"obstacle-route-candidate.json"),a=read(b+"manual-route-parity.json");assert.equal(s.status,"draft");assert.equal(s.orderReady,false);assert.deepEqual(s.expectedZones,p.zones);assert.deepEqual(r.project.routes.slice(0,p.routes.length),p.routes);assert.deepEqual(r.project.zones,[]);const names=p.nets.filter(n=>!p.routes.some(t=>t.net===n.name)).map(n=>n.name);assert.deepEqual(r.candidates.map(c=>c.name),names);assert.equal(a.routes,r.project.routes.length);const auto=r.candidates.flatMap(c=>c.waypoints.filter(w=>w.via)).length,total=p.routes.flatMap(t=>t.waypoints.filter(w=>w.via)).length+auto;assert.ok(p.name.endsWith("-2")?auto>=4:auto===0);assert.equal(a.vias,total);assert.equal(s.drillParity.platedViaHoles,total);assert.equal(s.zoneParity.length,1);assert.equal(s.zoneParity[0].net,"/"+p.zones[0].net);assert.equal(s.zoneParity[0].layer,p.zones[0].layer==="top"?"F.Cu":"B.Cu");assert.ok(s.zoneParity[0].polygonAreaMm2>1);for(const f of ["Gerber.zip","BOM.csv","CPL.csv"])assert.ok(fs.statSync(b+"draft/"+f).size>0);' "$fixture"
             cp -r dist-native/projects/native "qualified-chip-verification/$(basename "$fixture" .json)"
           done
+      - name: Verify real drawing rounded SMD fanout on two and four layer shaped coupons
+        run: |
+          python3 -m unittest discover -s tests -p test_rounded_smd_aperture.py -v
+          node tests/shaped-real-rounded-kicad.mjs
       - name: Verify same-origin HTTP manufacturing for independent designs
         run: PYTHONPATH=. python3 tests/manufacturing_http_smoke.py
       - name: Install pinned browser test runner
