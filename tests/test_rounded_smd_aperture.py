@@ -47,7 +47,7 @@ class FilledRoundedSmdParityTests(unittest.TestCase):
             (pad "1" smd roundrect (at 1 2 90) (size 1.55 .6)
                  (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio .083333) (net 1 "N1"))
             (pad "2" smd roundrect (at 1 3 90) (size 1.1 .6)
-                 (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio .083333))))
+                 (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio .083333)))
           )'''
         filled = bare.rstrip()[:-1] + '(zone (net "N1")))'
         filled = (filled.replace('(fp_text reference "U1")', '(property "Reference" "U1")')
