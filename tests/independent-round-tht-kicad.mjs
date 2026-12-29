@@ -362,7 +362,18 @@ finally:
       Object.assign(p,{supplierLcsc:code,supplierUrl:"https://jlcpcb.com/partdetail/"+code,supplierSource:"Synthetic CI fixture only",offsetXmm:.125,offsetYmm:-.25,angleOffsetDeg:15,datumSource:"Synthetic datum only",orientationSource:"Synthetic orientation only"});
     }
     writeFileSync(evidencePath,JSON.stringify(ev));
-    const evaluated=JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",assemblyDir,evidencePath],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}));
+    const geometryPath=join(dir,"bare-geometry.json");
+    const geometry={format:"pcbwb-shaped-footprint-comparison-input",version:1,
+      ...Object.fromEntries(["designSha256","boardSha256","manifestSha256"].map(k=>[k,ev[k]])),
+      evidenceSha256:createHash("sha256").update(readFileSync(evidencePath)).digest("hex"),
+      entries:ev.placements.map(p=>({ref:p.ref,supplierLcsc:p.supplierLcsc,
+        reference:{...doc.components.find(c=>c.ref===p.ref).reference,source:"https://example.invalid/second-transcription",drawing:"Synthetic second transcription only"}}))};
+    writeFileSync(geometryPath,JSON.stringify(geometry));
+    const evaluated=JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",assemblyDir,evidencePath,"--compare-footprints",geometryPath],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}));
+    assert.equal(evaluated.footprintComparison.allNumericMatches,true);
+    assert.equal(evaluated.footprintComparison.independentSourceAuthenticated,false);
+    assert.equal(evaluated.footprintComparison.orderReady,false);
+    assert.equal(evaluated.footprintComparison.geometryEvidenceSha256,createHash("sha256").update(readFileSync(geometryPath)).digest("hex"));
     assert.equal(evaluated.freshIndependentPosAudit,true);
     assert.equal(evaluated.orderReady,false);
     assert.equal(evaluated.supplierAuthenticated,false);
@@ -683,7 +694,18 @@ assert package()
       Object.assign(p,{supplierLcsc:code,supplierUrl:"https://jlcpcb.com/partdetail/"+code,supplierSource:"Synthetic CI fixture only",offsetXmm:.125,offsetYmm:-.25,angleOffsetDeg:15,datumSource:"Synthetic datum only",orientationSource:"Synthetic orientation only"});
     }
     writeFileSync(evidencePath,JSON.stringify(ev));
-    const evaluated=JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",zoneAssemblyDir,evidencePath],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}));
+    const geometryPath=join(dir,"filled-geometry.json");
+    const geometry={format:"pcbwb-shaped-footprint-comparison-input",version:1,
+      ...Object.fromEntries(["designSha256","boardSha256","manifestSha256"].map(k=>[k,ev[k]])),
+      evidenceSha256:createHash("sha256").update(readFileSync(evidencePath)).digest("hex"),
+      entries:ev.placements.map(p=>({ref:p.ref,supplierLcsc:p.supplierLcsc,
+        reference:{...doc.components.find(c=>c.ref===p.ref).reference,source:"https://example.invalid/second-transcription",drawing:"Synthetic second transcription only"}}))};
+    writeFileSync(geometryPath,JSON.stringify(geometry));
+    const evaluated=JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",zoneAssemblyDir,evidencePath,"--compare-footprints",geometryPath],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}));
+    assert.equal(evaluated.footprintComparison.allNumericMatches,true);
+    assert.equal(evaluated.footprintComparison.independentSourceAuthenticated,false);
+    assert.equal(evaluated.footprintComparison.orderReady,false);
+    assert.equal(evaluated.footprintComparison.geometryEvidenceSha256,createHash("sha256").update(readFileSync(geometryPath)).digest("hex"));
     assert.equal(evaluated.freshIndependentPosAudit,true);
     assert.equal(evaluated.orderReady,false);
     assert.equal(evaluated.supplierAuthenticated,false);
