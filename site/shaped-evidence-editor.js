@@ -138,14 +138,19 @@ $("fresh-open").onclick=async()=>{
   if(!stagedSource&&!$("fresh-source").files[0]){status("検証用JSONを選択してください");return;}
   if(!window.confirm("現在のレビュー用設計スナップショットを同一オリジンの検証サービスへ送信しますか？ 発注は行いません。"))return;
   busy=true;freshController=new AbortController();const controller=freshController;
-  if(stagedSource)$("fresh-source-note").textContent="設計画面から受信したスナップショットを検証に使用します。以後の編集は反映されません。";
+  $("fresh-source-note").textContent=stagedSource?"設計画面から受信したスナップショットを検証に使用します。以後の編集は反映されません。":"選択した検証JSONを検証に使用します。";
   resetSession();status("新規独立検証中（サーバー）…");
   try{
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(390000)]);
-    session=await requestShapedAssemblyEvidence(stagedSource??await read("fresh-source",2000000),{signal});
+    const source=stagedSource??await read("fresh-source",2000000);
+    const verified=await requestShapedAssemblyEvidence(source,{signal});
+    const requestHash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",source)),x=>x.toString(16).padStart(2,"0")).join("");
+    if(signal.aborted)throw Error("取得中断");
+    session=verified;
+    $("fresh-source-note").textContent="送信JSON SHA-256: "+requestHash+" / 参考ZIP内 design.json SHA-256: "+session.template.designSha256+"（JSON再整形のため異なる場合があります。内容照合済み・発注不可）";
     $("evidence").value=JSON.stringify(session.template,null,2)+"\n";
     status("新規検証応答の内部整合性確認済み。"+session.template.placements.length+" 部品。補正はローカル計算・真正性未認証・発注不可。");
-  }catch(e){session=null;status(controller.signal.aborted?"取得を中止しました（サーバー処理が継続する場合があります）":"新規検証取得不可: "+e.message);}
+  }catch(e){session=null;$("fresh-source-note").textContent="新規検証未確認。再試行または別の入力を選択してください。";status(controller.signal.aborted?"取得を中止しました（サーバー処理が継続する場合があります）":"新規検証取得不可: "+e.message);}
   finally{freshController=null;busy=false;controls();}
 };
 $("fresh-cancel").onclick=()=>{freshController?.abort();controls();};
