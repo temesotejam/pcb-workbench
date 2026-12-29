@@ -473,6 +473,23 @@ assert package()
       for(const [name,value] of Object.entries(result.jlcpcbPreview.files))assert.equal(Buffer.from(tables[name]).toString("utf8"),value);
       assert.equal(JSON.parse(Buffer.from(tables["review.json"]).toString("utf8")).jlcpcbPreview.freshIndependentPosAudit,false);
       await assert.rejects(()=>session.previewArchive(raw));
+      const all=unzipTables(await session.previewArchive(raw,geometry,{includeFabrication:true}));
+      const manifest=JSON.parse(Buffer.from(all["combined-review-manifest.json"]).toString("utf8"));
+      assert.equal(manifest.orderReady,false);
+      assert.equal(manifest.freshGerberAudit,false);
+      assert.equal(manifest.sourceArchiveSha256,createHash("sha256").update(assemblyArchive).digest("hex"));
+      for(const [name,value] of Object.entries(unzipTables(assemblyArchive)))assert.deepEqual(all["fabrication-review/"+name],value);
+      assert.deepEqual(all["evidence/correction.json"],raw);
+      assert.deepEqual(all["evidence/geometry.json"],geometry);
+      assert.deepEqual(all["REVIEW_ONLY-JLCPCB-BOM.csv"],tables["REVIEW_ONLY-JLCPCB-BOM.csv"]);
+      assert.deepEqual(all["REVIEW_ONLY-JLCPCB-CPL.csv"],tables["REVIEW_ONLY-JLCPCB-CPL.csv"]);
+      assert.deepEqual(Object.keys(manifest.files).sort(),Object.keys(all).filter(k=>k!=="combined-review-manifest.json").sort());
+      for(const [name,v] of Object.entries(manifest.files)){
+        assert.equal(v.bytes,all[name].length);
+        assert.equal(v.sha256,createHash("sha256").update(all[name]).digest("hex"));
+      }
+      await assert.rejects(()=>session.previewArchive(raw,undefined,{includeFabrication:true}));
+      await assert.rejects(()=>session.previewArchive(raw,geometry,{includeFabrication:"yes"}));
       assert.equal(result.evidenceSha256,createHash("sha256").update(raw).digest("hex"));
       assert.equal(result.freshIndependentPosAudit,false);
       assert.equal(result.archiveAuthenticated,false);
@@ -805,6 +822,23 @@ assert package()
       for(const [name,value] of Object.entries(result.jlcpcbPreview.files))assert.equal(Buffer.from(tables[name]).toString("utf8"),value);
       assert.equal(JSON.parse(Buffer.from(tables["review.json"]).toString("utf8")).jlcpcbPreview.freshIndependentPosAudit,false);
       await assert.rejects(()=>session.previewArchive(raw));
+      const all=unzipTables(await session.previewArchive(raw,geometry,{includeFabrication:true}));
+      const manifest=JSON.parse(Buffer.from(all["combined-review-manifest.json"]).toString("utf8"));
+      assert.equal(manifest.orderReady,false);
+      assert.equal(manifest.freshGerberAudit,false);
+      assert.equal(manifest.sourceArchiveSha256,createHash("sha256").update(filledAssemblyArchive).digest("hex"));
+      for(const [name,value] of Object.entries(unzipTables(filledAssemblyArchive)))assert.deepEqual(all["fabrication-review/"+name],value);
+      assert.deepEqual(all["evidence/correction.json"],raw);
+      assert.deepEqual(all["evidence/geometry.json"],geometry);
+      assert.deepEqual(all["REVIEW_ONLY-JLCPCB-BOM.csv"],tables["REVIEW_ONLY-JLCPCB-BOM.csv"]);
+      assert.deepEqual(all["REVIEW_ONLY-JLCPCB-CPL.csv"],tables["REVIEW_ONLY-JLCPCB-CPL.csv"]);
+      assert.deepEqual(Object.keys(manifest.files).sort(),Object.keys(all).filter(k=>k!=="combined-review-manifest.json").sort());
+      for(const [name,v] of Object.entries(manifest.files)){
+        assert.equal(v.bytes,all[name].length);
+        assert.equal(v.sha256,createHash("sha256").update(all[name]).digest("hex"));
+      }
+      await assert.rejects(()=>session.previewArchive(raw,undefined,{includeFabrication:true}));
+      await assert.rejects(()=>session.previewArchive(raw,geometry,{includeFabrication:"yes"}));
       assert.equal(result.freshIndependentPosAudit,false);
       assert.equal(result.freshIndependentDrc,false);
       assert.equal(result.orderReady,false);

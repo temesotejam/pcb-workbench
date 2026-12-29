@@ -7192,7 +7192,21 @@ process.stdout.write(serializeReferenceBoard(wp,parts,pp));"""
                         assert table_report["jlcpcbPreview"]["freshIndependentPosAudit"] is False
                         assert table_report["jlcpcbPreview"]["orderReady"] is False
                         assert table_zip.read("REVIEW_ONLY-JLCPCB-BOM.csv").decode() == compared_report["jlcpcbPreview"]["files"]["REVIEW_ONLY-JLCPCB-BOM.csv"]
+                    expect(ep("combined-zip")).to_be_enabled()
+                    with evidence_page.expect_download() as combined:
+                        ep("combined-zip").click()
+                    assert combined.value.suggested_filename == "PCBWB-SHAPED-COMBINED-DO-NOT-ORDER.zip"
+                    with zipfile.ZipFile(combined.value.path()) as bundle:
+                        manifest=json.loads(bundle.read("combined-review-manifest.json"))
+                        assert manifest["orderReady"] is False and manifest["freshGerberAudit"] is False
+                        assert any(n.startswith("fabrication-review/plots/") for n in bundle.namelist())
+                        assert "fabrication-review/review-manifest.json" in bundle.namelist()
+                        assert json.loads(bundle.read("evidence/geometry.json")) == transcribed_geometry
+                        for name,entry in manifest["files"].items():
+                            data=bundle.read(name)
+                            assert entry["bytes"] == len(data) and entry["sha256"] == hashlib.sha256(data).hexdigest()
                     ep("geometry").set_input_files({"name":"geometry.json","mimeType":"application/json","buffer":json.dumps(geometry).encode()})
+                    expect(ep("combined-zip")).to_be_disabled()
                     ep("review").click()
                     expect(ep("status")).to_contain_text("参考補正計算完了")
                     expect(ep("observe-datasheets")).to_be_enabled()
