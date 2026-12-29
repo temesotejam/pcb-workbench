@@ -9,6 +9,8 @@ import {validateTemplate,collectCommonVariant} from "../site/assembly-evidence-m
 import {shapedEvidenceTemplate,shapedEvidenceReview} from "../site/shaped-assembly-evidence.js";
 import {compareShapedFootprintEvidence} from "../site/shaped-footprint-evidence.js";
 import {drawingRows} from "../site/shaped-drawing-form.js";
+import {boundShapedPinConnections} from "../site/shaped-pin-connections.js";
+import pinCatalog from "./catalog.json" with {type:"json"};
 import {archivedShapedJlcpcbPreview} from "../site/shaped-jlcpcb-preview.js";
 import {readManufacturingCapability} from "../site/manufacturing-capabilities.js";
 
@@ -1540,7 +1542,7 @@ export async function importShapedAssemblyEvidence(bytes,expectedSource){
     }
     return report;
   };
-  return {template,drawingRows:()=>drawingRows(model),review,async previewArchive(evidenceBytes,geometryBytes,{includeFabrication=false}={}){
+  return {template,drawingRows:()=>drawingRows(model),pinConnections:()=>boundShapedPinConnections(model,pinCatalog,binding),review,async previewArchive(evidenceBytes,geometryBytes,{includeFabrication=false}={}){
     if(typeof includeFabrication!=="boolean")reject();
     const evidence=copy(evidenceBytes),geometry=geometryBytes===undefined?undefined:copy(geometryBytes);
     const report=await review(evidence,geometry);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {auditShapedPinConnections} from "../site/shaped-pin-connections.js";
+import {auditShapedPinConnections,boundShapedPinConnections,describeShapedPinConnections} from "../site/shaped-pin-connections.js";
 const catalog=JSON.parse(readFileSync(new URL("../library/catalog.json",import.meta.url),"utf8"));
 let count=0;
 const eq=(a,b)=>{assert.deepEqual(a,b);count++;};
@@ -43,5 +43,20 @@ for(const version of [1,2]){
  x=>x.components.push(x.components[0]),x=>x.components[0].reference.pads.push({pin:"1"})]){
   const x=clone(doc);change(x);bad(()=>auditShapedPinConnections(x,catalog));
  }
+}
+const binding={designSha256:"a".repeat(64),boardSha256:"b".repeat(64),manifestSha256:"c".repeat(64),orderReady:true};
+for(const version of [1,2]){
+ const doc={version,components:[buffer,opamp],nets:[{name:"SIGNAL",pins:[{ref:"U1",pin:"1"},{ref:"U2",pin:"3"}]}]};
+ const r=boundShapedPinConnections(doc,catalog,binding);
+ eq(r.designSha256,binding.designSha256);eq(r.boardSha256,binding.boardSha256);eq(r.manifestSha256,binding.manifestSha256);
+ eq(r.orderReady,false);eq(r.archiveAuthenticated,false);eq(r.ercPassed,false);
+ const lines=describeShapedPinConnections(r);
+ eq(lines.includes("1 · NC · SIGNAL · NC接続（資料を確認）"),true);
+ eq(lines.includes("3 · IN1_P · SIGNAL"),true);eq(lines.includes("5 · VCC · 未接続"),true);
+ eq(lines.includes(r.rows[0].source),true);
+ const unknown=clone(doc);unknown.components[0].reference.lcsc="C999999999999";
+ const u=boundShapedPinConnections(unknown,catalog,binding);eq(describeShapedPinConnections(u).includes("資料未登録"),true);
+ eq(describeShapedPinConnections(u).includes("1 · 機能未確認 · SIGNAL"),true);
+ for(const key of ["designSha256","boardSha256","manifestSha256"])bad(()=>boundShapedPinConnections(doc,catalog,{...binding,[key]:"invalid"}));
 }
 console.log(count+" shaped pin connection assertions passed");

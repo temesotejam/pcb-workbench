@@ -4,8 +4,9 @@ import {observeShapedDatasheets} from "./shaped-datasheet-observation.js";
 import {receiveShapedReview} from "./shaped-review-handoff.js";
 import {fields,numeric,openForm,fieldValue} from "./shaped-evidence-form-model.js";
 import {drawingPadFields,shapes,buildDrawingInput} from "./shaped-drawing-form.js";
+import {describeShapedPinConnections} from "./shaped-pin-connections.js";
 const $=id=>document.getElementById(id);
-let session=null,report=null,busy=false,formDraft=null,drawingDraft=null,drawingBytes=null,freshController=null,stagedSource=null;
+let session=null,report=null,busy=false,formDraft=null,drawingDraft=null,drawingBytes=null,freshController=null,stagedSource=null,pinReport=null;
 const fieldLabels={supplierLcsc:"LCSC番号",supplierUrl:"JLCPCB部品URL",supplierSource:"部品識別の根拠",offsetXmm:"中心補正 X (mm)",offsetYmm:"中心補正 Y (mm)",angleOffsetDeg:"回転補正 (°)",datumSource:"実装中心の根拠",orientationSource:"回転角の根拠"};
 const encoder=new TextEncoder(),max=4*1024*1024;
 const status=t=>{$("status").textContent=t;};
@@ -13,6 +14,8 @@ function controls(){
   $("archive").disabled=$("open").disabled=busy;
   $("fresh-source").disabled=$("fresh-open").disabled=busy||!!formDraft||!!drawingDraft;
   $("fresh-cancel").disabled=!freshController||freshController.signal.aborted;
+  $("pin-audit").disabled=busy||!session;
+  $("pin-save").disabled=busy||!pinReport;
   for(const id of ["template","evidence","evidence-file","geometry","review"])$(id).disabled=busy||!session;
   for(const id of ["report","geometry-template","observe-suppliers"])$(id).disabled=busy||!report;
   $("observe-datasheets").disabled=busy||!report?.footprintComparison;
@@ -129,7 +132,8 @@ function save(name,obj){
   const url=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)+"\n"],{type:"application/json"}));
   const a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-function resetSession(){session=null;drawingBytes=null;$("evidence").value="";$("evidence-file").value="";$("geometry").value="";invalidate();}
+function clearPinReport(){pinReport=null;$("pin-result").textContent="";$("pin-status").textContent="未診断";}
+function resetSession(){session=null;clearPinReport();drawingBytes=null;$("evidence").value="";$("evidence-file").value="";$("geometry").value="";invalidate();}
 function clearStagedSource(){stagedSource=null;$("fresh-source-note").textContent="検証JSONを選択してください。";}
 $("archive").onchange=()=>{$("fresh-source").value="";clearStagedSource();resetSession();status("参考ZIPの再読み込みが必要です");};
 $("fresh-source").onchange=()=>{$("archive").value="";clearStagedSource();resetSession();status("新規検証が必要です");};
@@ -155,7 +159,7 @@ $("fresh-open").onclick=async()=>{
 };
 $("fresh-cancel").onclick=()=>{freshController?.abort();controls();};
 $("open").onclick=async()=>{
-  if(busy)return;busy=true;session=null;drawingBytes=null;invalidate();
+  if(busy)return;busy=true;session=null;clearPinReport();drawingBytes=null;invalidate();
   $("evidence").value="";$("evidence-file").value="";$("geometry").value="";
   try{
     session=await importShapedAssemblyEvidence(await read("archive",32*1024*1024));
@@ -166,6 +170,18 @@ $("open").onclick=async()=>{
 };
 for(const id of ["evidence","evidence-file","geometry"])$(id).addEventListener("input",()=>{drawingBytes=null;invalidate();status("入力変更・再計算が必要です");});
 $("template").onclick=()=>{if(session&&!busy)save("PCBWB-SHAPED-EVIDENCE-INPUT.json",session.template);};
+$("pin-audit").onclick=()=>{
+  if(busy||!session)return;
+  clearPinReport();
+  try{
+    const next=session.pinConnections();
+    $("pin-result").textContent=describeShapedPinConnections(next);
+    $("pin-status").textContent=next.documentedComponents+"/"+next.totalComponents+" 部品に資料記載 · 注意 "+next.advisoryCount+" 件 · ERC未実施・発注不可";
+    pinReport=next;
+  }catch(e){$("pin-status").textContent="診断不可: "+e.message;}
+  controls();
+};
+$("pin-save").onclick=()=>{if(pinReport&&session&&!busy)save("PCBWB-SHAPED-PIN-CONNECTIONS-DO-NOT-ORDER.json",pinReport);};
 $("review").onclick=async()=>{
   if(busy||!session||formDraft||drawingDraft)return;busy=true;invalidate();
   try{
