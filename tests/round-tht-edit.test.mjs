@@ -256,3 +256,9 @@ test("atomic connected placement on two and four layer real-part drafts",()=>{
  const read=p=>JSON.parse(readConnectedFixture(new URL(p,import.meta.url),"utf8"));
  for(const {doc,contract} of connectedFixtures(read("./fixtures/ti-independent-land-patterns.json"),read("./fixtures/uniroyal-independent-land-pattern.json")))exerciseConnectedPlacement(doc,contract,assert);
 });
+
+import {exerciseCircuitBlock} from "./fixtures/shaped-circuit-block-checks.mjs";
+test("atomic circuit block creates components, nets and routes from an empty detached board",()=>{
+ const read=p=>JSON.parse(readConnectedFixture(new URL(p,import.meta.url),"utf8"));
+ for(const {doc,contract} of connectedFixtures(read("./fixtures/ti-independent-land-patterns.json"),read("./fixtures/uniroyal-independent-land-pattern.json")))exerciseCircuitBlock(doc,contract,assert);
+});
