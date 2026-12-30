@@ -548,6 +548,24 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                             expect(author.locator("#status")).to_contain_text("端子を論理ネットに接続")
                         assert json.loads(author.locator("#current").input_value())["nets"] == [first]
                         values = values[1:]
+                    if key == "routes":
+                        first_route = doc["routes"][0]
+                        for pin in (first_route["from"], first_route["to"]):
+                            author.locator('#block-preview [data-pad="' + pin["ref"] + ":" + pin["pin"] + '"]').press("Enter")
+                        author.locator("#route-id").fill(first_route["id"])
+                        author.locator("#route-layer").select_option(first_route["layer"])
+                        author.locator("#route-width").fill("0")
+                        author.locator("#route-waypoints").fill(json.dumps(first_route["waypoints"]))
+                        before_route = json.loads(author.locator("#current").input_value())
+                        author.locator("#add-selected-route").click()
+                        expect(author.locator("#status")).to_contain_text("変更を拒否")
+                        assert json.loads(author.locator("#current").input_value()) == before_route
+                        author.locator("#route-width").fill(str(first_route["width"]))
+                        author.locator("#add-selected-route").click()
+                        expect(author.locator("#status")).to_contain_text("手動配線を追加")
+                        assert json.loads(author.locator("#current").input_value())["routes"] == [first_route]
+                        expect(author.locator("#add-selected-route")).to_be_disabled()
+                        values = values[1:]
                     author.locator("#block").fill(json.dumps({k: values if k == key else [] for k in ("components", "nets", "routes")}))
                     author.locator("#apply").click()
                     expect(author.locator("#status")).to_contain_text("回路ブロックを追加")
