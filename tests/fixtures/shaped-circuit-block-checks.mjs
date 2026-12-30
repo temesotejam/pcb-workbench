@@ -1,6 +1,6 @@
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent} from "../../site/shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "../../site/round-tht-board.js";
-import {appendFootprintReferences} from "../../site/shaped-footprint-library.js";
+import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary} from "../../site/shaped-footprint-library.js";
 import {auditCircuitTopology} from "../../site/shaped-topology-contract.js";
 export function exerciseCircuitBlock(doc,contract,assert){
   const copy=v=>JSON.parse(JSON.stringify(v));
@@ -22,6 +22,19 @@ export function exerciseCircuitBlock(doc,contract,assert){
   assert.throws(()=>appendFootprintReferences([], [{...refs[0],pads:[]}]));
   const libPlaced=doc.components.reduce((draft,c)=>addShapedComponent(draft,c.ref,library.find(ref=>JSON.stringify(ref)===JSON.stringify(c.reference)),c.pcb),empty);
   assert.deepEqual(libPlaced,placed);
+  const snapshot=encodeFootprintLibrary(library);
+  assert.deepEqual(decodeFootprintLibrary(snapshot),library);
+  const restored=decodeFootprintLibrary(snapshot);
+  restored[0].pads[0].x=99;
+  assert.deepEqual(decodeFootprintLibrary(snapshot),library);
+  for(const bad of [null,"{"," ".repeat(2000001),JSON.stringify({...JSON.parse(snapshot),version:2}),
+    JSON.stringify({...JSON.parse(snapshot),extra:true}),JSON.stringify({...JSON.parse(snapshot),references:[]}),
+    JSON.stringify({...JSON.parse(snapshot),references:[library[0],{}]})]){
+    assert.throws(()=>decodeFootprintLibrary(bad));
+    assert.deepEqual(decodeFootprintLibrary(snapshot),library);
+  }
+  assert.throws(()=>encodeFootprintLibrary([]));
+  assert.throws(()=>encodeFootprintLibrary([{}]));
   library[0].pads[0].x=99;
   assert.equal(JSON.stringify(doc),raw);
   for(const [ref,reference,pcb] of [
