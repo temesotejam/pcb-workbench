@@ -427,9 +427,25 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         assert json.loads(page.locator("#current").input_value())["routes"] == [first_route]
                         expect(page.locator("#add-selected-route")).to_be_disabled()
                         block["routes"] = doc["routes"][1:]
-                    page.locator("#block").fill(json.dumps(block))
-                    page.locator("#apply").click()
-                    expect(page.locator("#status")).to_contain_text("回路ブロックを追加")
+                    if key == "components":
+                        page.locator("#component-reference").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":b"{}"})
+                        page.locator("#component-ref").fill("INVALID")
+                        page.locator("#add-component").click()
+                        expect(page.locator("#status")).to_contain_text("変更を拒否")
+                        assert json.loads(page.locator("#current").input_value())["components"] == []
+                        for component in doc[key]:
+                            page.locator("#component-reference").set_input_files({"name":"reference.json","mimeType":"application/json","buffer":json.dumps(component["reference"]).encode()})
+                            page.locator("#component-ref").fill(component["ref"])
+                            page.locator("#component-x").fill(str(component["pcb"]["x"]))
+                            page.locator("#component-y").fill(str(component["pcb"]["y"]))
+                            page.locator("#component-rotation").select_option(str(component["pcb"]["rotation"]))
+                            page.locator("#add-component").click()
+                            expect(page.locator("#status")).to_contain_text("部品を追加しました")
+                            expect(page.locator("#add-component")).to_be_disabled()
+                    else:
+                        page.locator("#block").fill(json.dumps(block))
+                        page.locator("#apply").click()
+                        expect(page.locator("#status")).to_contain_text("回路ブロックを追加")
                     if key != "routes":
                         expect(page.locator("#review-handoff")).to_be_disabled()
                     if key == "components":

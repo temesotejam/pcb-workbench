@@ -569,9 +569,20 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         assert json.loads(author.locator("#current").input_value())["routes"] == [first_route]
                         expect(author.locator("#add-selected-route")).to_be_disabled()
                         values = values[1:]
-                    author.locator("#block").fill(json.dumps({k: values if k == key else [] for k in ("components", "nets", "routes")}))
-                    author.locator("#apply").click()
-                    expect(author.locator("#status")).to_contain_text("回路ブロックを追加")
+                    if key == "components":
+                        for component in values:
+                            author.locator("#component-reference").set_input_files({"name":"reference.json","mimeType":"application/json","buffer":json.dumps(component["reference"]).encode()})
+                            author.locator("#component-ref").fill(component["ref"])
+                            author.locator("#component-x").fill(str(component["pcb"]["x"]))
+                            author.locator("#component-y").fill(str(component["pcb"]["y"]))
+                            author.locator("#component-rotation").select_option(str(component["pcb"]["rotation"]))
+                            author.locator("#add-component").click()
+                            expect(author.locator("#status")).to_contain_text("部品を追加しました")
+                            expect(author.locator("#add-component")).to_be_disabled()
+                    else:
+                        author.locator("#block").fill(json.dumps({k: values if k == key else [] for k in ("components", "nets", "routes")}))
+                        author.locator("#apply").click()
+                        expect(author.locator("#status")).to_contain_text("回路ブロックを追加")
                     if key == "components":
                         author.locator("#placement-ref").select_option(target["ref"])
                         author.locator("#placement-x").fill(str(target["pcb"]["x"]))
