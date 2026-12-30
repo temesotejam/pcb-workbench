@@ -537,6 +537,30 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(page.locator("#logical-pins [data-logical-pin]")).to_have_count(sum(len(c["reference"]["pads"]) for c in doc["components"]))
                         expect(page.locator("#logical-schematic [data-schematic-component]")).to_have_count(len(doc["components"]))
                         expect(page.locator("#logical-schematic [data-schematic-pin]")).to_have_count(sum(len(c["reference"]["pads"]) for c in doc["components"]))
+                        # Explicit separate schematic geometry must never change board design.
+                        layout_original = page.locator("#current").input_value()
+                        page.locator("details").filter(has=page.locator("#schematic-layout-json")).locator("summary").click()
+                        page.locator("#schematic-layout-auto").click()
+                        expect(page.locator("#logical-schematic [data-schematic-sheet]")).to_have_count(1)
+                        layout_ref = doc["components"][0]["ref"]
+                        page.locator("#schematic-layout-ref").select_option(layout_ref)
+                        page.locator("#schematic-layout-x").fill("480")
+                        page.locator("#schematic-layout-y").fill("20")
+                        page.locator("#schematic-layout-move").click()
+                        layout_block = page.locator('#logical-schematic [data-schematic-component="'+layout_ref+'"]')
+                        expect(layout_block).to_have_attribute("transform","translate(480 20)")
+                        layout_saved = page.locator("#schematic-layout-json").input_value()
+                        page.locator("#schematic-layout-x").fill("-1")
+                        page.locator("#schematic-layout-move").click()
+                        expect(page.locator("#schematic-layout-status")).to_contain_text("拒否")
+                        expect(layout_block).to_have_attribute("transform","translate(480 20)")
+                        page.locator("#schematic-layout-clear").click()
+                        expect(page.locator("#logical-schematic [data-schematic-sheet]")).to_have_count(0)
+                        page.locator("#schematic-layout-json").fill(layout_saved)
+                        page.locator("#schematic-layout-apply").click()
+                        expect(layout_block).to_have_attribute("transform","translate(480 20)")
+                        assert page.locator("#current").input_value() == layout_original
+                        page.locator("#schematic-layout-clear").click()
                         # Synthetic annotation only; exact pin set/identity, no design or ERC effect.
                         original = page.locator("#current").input_value()
                         target_component = doc["components"][0]

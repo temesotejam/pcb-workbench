@@ -215,3 +215,38 @@ export function inspectShapedElectrical(doc,maps){
   }
   return {total,known,incompleteNets,totalNets:doc.nets.length,issues};
 }
+
+// Explicit schematic presentation sidecar. Never changes PCB coordinates or connectivity.
+const schematicWidth=440, schematicLimit=30000;
+export function parseShapedSchematicLayout(doc,value){
+  const exact=(x,keys)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).sort().join(",")===keys;
+  if(!exact(value,"format,positions,version")||value.format!=="pcbwb-schematic-layout"||value.version!==1||
+     !Array.isArray(value.positions)||value.positions.length!==doc.components.length)
+    throw Error("Invalid schematic layout");
+  const heights=new Map(doc.components.map(c=>[c.ref,58+c.reference.pads.length*30]));
+  const seen=new Set(),boxes=[];
+  for(const p of value.positions){
+    if(!exact(p,"ref,x,y")||!heights.has(p.ref)||seen.has(p.ref)||
+       !Number.isSafeInteger(p.x)||!Number.isSafeInteger(p.y)||p.x<0||p.y<0||
+       p.x+schematicWidth>schematicLimit||p.y+heights.get(p.ref)>schematicLimit)
+      throw Error("Invalid schematic position");
+    seen.add(p.ref);
+    const box={x:p.x,y:p.y,w:schematicWidth,h:heights.get(p.ref)};
+    if(boxes.some(b=>box.x<b.x+b.w&&b.x<box.x+box.w&&box.y<b.y+b.h&&b.y<box.y+box.h))
+      throw Error("Overlapping schematic blocks");
+    boxes.push(box);
+  }
+  return {format:value.format,version:1,positions:value.positions.map(p=>({...p}))};
+}
+export function defaultShapedSchematicLayout(doc){
+  let y=0;
+  const positions=doc.components.map(c=>{
+    const p={ref:c.ref,x:0,y};y+=58+c.reference.pads.length*30+12;return p;
+  });
+  return parseShapedSchematicLayout(doc,{format:"pcbwb-schematic-layout",version:1,positions});
+}
+export function moveShapedSchematicBlock(doc,layout,ref,x,y){
+  const accepted=parseShapedSchematicLayout(doc,layout);
+  if(!accepted.positions.some(p=>p.ref===ref))throw Error("Unknown schematic component");
+  return parseShapedSchematicLayout(doc,{...accepted,positions:accepted.positions.map(p=>p.ref===ref?{ref,x,y}:p)});
+}

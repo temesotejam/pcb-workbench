@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,defaultShapedSchematicLayout,moveShapedSchematicBlock} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
@@ -6,7 +6,7 @@ import {offerShapedReview} from "./shaped-review-handoff.js";
 import {requestParts,uniqueLocalReferenceIndex} from "./live-part-search.js";
 const $=id=>document.getElementById(id);
 const LIMIT=2000000, options={allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true,includePreview:true};
-let current=null,epoch=0,acceptedReport=null,selectedPins=[],library=[],history=null,symbolMaps=[];
+let current=null,epoch=0,acceptedReport=null,selectedPins=[],library=[],history=null,symbolMaps=[],schematicLayout=null;
 const status=message=>{$("status").textContent=message;};
 function bounded(raw){
   if(raw.length>LIMIT||new TextEncoder().encode(raw).length>LIMIT)throw Error("JSON上限2 MB");
@@ -303,11 +303,58 @@ $("symbol-map-apply").onclick=()=>{
 $("symbol-map-clear").onclick=()=>{
   symbolMaps=[];drawSchematic();syncPinSelection();$("symbol-map-status").textContent="端子情報なし";
 };
+// Layout is an explicit separate presentation document, not part of board history or export.
+function syncSchematicLayoutControls(){
+  const select=$("schematic-layout-ref"),old=select.value;
+  select.replaceChildren();
+  for(const p of schematicLayout?.positions??[]){
+    const opt=document.createElement("option");opt.value=p.ref;opt.textContent=p.ref;select.append(opt);
+  }
+  if(schematicLayout?.positions.some(p=>p.ref===old))select.value=old;
+  $("schematic-layout-auto").disabled=!current||!current.components.length;
+  $("schematic-layout-apply").disabled=!current;
+  $("schematic-layout-clear").disabled=!schematicLayout;
+  select.disabled=$("schematic-layout-move").disabled=!schematicLayout?.positions.length;
+  loadSchematicPosition();
+}
+function loadSchematicPosition(){
+  const p=schematicLayout?.positions.find(p=>p.ref===$("schematic-layout-ref").value);
+  $("schematic-layout-x").value=p?String(p.x):"";
+  $("schematic-layout-y").value=p?String(p.y):"";
+  $("schematic-layout-x").disabled=$("schematic-layout-y").disabled=!p;
+}
+function acceptSchematicLayout(next){
+  schematicLayout=next;
+  $("schematic-layout-json").value=next?JSON.stringify(next,null,2):"";
+  drawSchematic();syncPinSelection();
+  $("schematic-layout-status").textContent=next?"回路図配置を反映（設計JSONとは別）":"自動表示に戻しました";
+}
+function editSchematicLayout(fn){
+  if(!current)return;
+  try{acceptSchematicLayout(fn());}
+  catch(e){$("schematic-layout-status").textContent="配置を拒否（以前の配置を保持）："+e.message;}
+}
+$("schematic-layout-ref").onchange=loadSchematicPosition;
+$("schematic-layout-auto").onclick=()=>editSchematicLayout(()=>defaultShapedSchematicLayout(current));
+$("schematic-layout-apply").onclick=()=>editSchematicLayout(()=>parseShapedSchematicLayout(current,bounded($("schematic-layout-json").value)));
+$("schematic-layout-clear").onclick=()=>acceptSchematicLayout(null);
+$("schematic-layout-move").onclick=()=>editSchematicLayout(()=>moveShapedSchematicBlock(current,schematicLayout,$("schematic-layout-ref").value,
+  dimension("schematic-layout-x"),dimension("schematic-layout-y")));
+
 // Generic numbered-pin schematic with explicit net labels. No inferred pin
 // functions, symbol library, electrical direction or physical wire geometry.
 function drawSchematic(){
   const root=$("logical-schematic");root.replaceChildren();
   drawElectricalReview();
+  if(schematicLayout&&current){
+    try{schematicLayout=parseShapedSchematicLayout(current,schematicLayout);}
+    catch{
+      schematicLayout=null;
+      $("schematic-layout-status").textContent="部品構成が変わったため配置を解除しました（入力JSONは保持）";
+    }
+  }
+  syncSchematicLayoutControls();
+  root.setAttribute("data-free-layout",String(!!schematicLayout));
   if(!current)return;
   function node(parent,tag,attrs,label){
     const el=document.createElementNS(NS,tag);
@@ -316,11 +363,21 @@ function drawSchematic(){
     parent.append(el);return el;
   }
   const references=new Map(current.components.map(c=>[c.ref,c.reference]));
+  const positions=new Map((schematicLayout?.positions??[]).map(p=>[p.ref,p]));
+  let canvas=null;
+  if(schematicLayout){
+    const w=Math.max(440,...schematicLayout.positions.map(p=>p.x+440));
+    const h=Math.max(100,...schematicLayout.positions.map(p=>p.y+58+references.get(p.ref).pads.length*30));
+    canvas=node(root,"svg",{width:w,height:h,viewBox:"0 0 "+w+" "+h,role:"group","aria-label":"回路図自由配置","data-schematic-sheet":"true"});
+  }
   for(const c of shapedLogicalPinView(current)){
     const mapping=matchShapedSymbolMap(references.get(c.ref),symbolMaps);
     const labels=new Map((mapping?.pins??[]).map(p=>[p.pin,p]));
     const height=58+c.pins.length*30;
-    const sheet=node(root,"svg",{viewBox:"0 0 440 "+height,role:"group","aria-label":c.ref+" "+c.part,"data-schematic-component":c.ref});
+    const attrs={role:"group","aria-label":c.ref+" "+c.part,"data-schematic-component":c.ref};
+    const p=positions.get(c.ref);
+    const sheet=canvas?node(canvas,"g",{...attrs,transform:"translate("+p.x+" "+p.y+")"}):
+      node(root,"svg",{...attrs,viewBox:"0 0 440 "+height});
     node(sheet,"title",{},c.ref+" / "+c.part+(mapping?" / 申告元（未検証）: "+mapping.source:""));
     if(mapping)sheet.setAttribute("data-symbol-map","declared");
     node(sheet,"rect",{x:8,y:8,width:174,height:height-16,rx:5,fill:"#f0f4f9",stroke:"#536b83"});
@@ -465,6 +522,7 @@ function accept({doc,raw,report},nextHistory=recordShapedHistory(history,raw)){
 }
 function replace(next){
   if(current&&!window.confirm("現在の作業コピーを置き換えます。必要なら先にJSONを保存してください。"))return;
+  schematicLayout=null;$("schematic-layout-json").value="";$("schematic-layout-status").textContent="自動表示";
   accept(next,recordShapedHistory(null,next.raw,true));status("作業コピーを検証して読み込みました。");
 }
 function navigateHistory(delta){
