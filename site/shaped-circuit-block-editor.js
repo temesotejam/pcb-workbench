@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {offerShapedReview} from "./shaped-review-handoff.js";
 const $=id=>document.getElementById(id);
@@ -16,7 +16,7 @@ function prepare(doc){
 }
 function accept({doc,raw,report}){
   current=doc;epoch++;
-  $("current").value=raw;$("save").disabled=$("apply").disabled=false;
+  $("current").value=raw;$("save").disabled=$("apply").disabled=$("replace-block").disabled=false;
   $("review-handoff").disabled=!(doc.nets.length&&report.shapedPlatedPreview&&report.preview.ratlines.length===0);
   $("summary").textContent=(doc.version===2?4:2)+"層 / 部品 "+doc.components.length+" / ネット "+doc.nets.length+
     " / 配線 "+doc.routes.length+" / 未配線リンク "+report.preview.ratlines.length+"（独立DRC未実行・発注不可）";
@@ -51,6 +51,15 @@ $("apply").onclick=()=>{
   try{
     const next=appendShapedCircuitBlock(current,bounded($("block").value));
     accept(prepare(next));status("回路ブロックを追加しました（独立DRC未実行）。");
+  }catch(e){status("変更を拒否しました（元の設計を保持）："+e.message);}
+};
+$("replace-block").onclick=()=>{
+  if(!current)return;
+  epoch++;
+  try{
+    const next=prepare(replaceShapedCircuitBlock(current,bounded($("block").value)));
+    if(!window.confirm("指定した部品・ネット・配線の削除と追加を一括反映します。続行しますか？"))return;
+    accept(next);status("回路ブロックを更新しました（独立DRC未実行）。");
   }catch(e){status("変更を拒否しました（元の設計を保持）："+e.message);}
 };
 $("save").onclick=()=>{
