@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory} from "../../site/shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet} from "../../site/shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "../../site/round-tht-board.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary} from "../../site/shaped-footprint-library.js";
 import {auditCircuitTopology} from "../../site/shaped-topology-contract.js";
@@ -102,6 +102,20 @@ export function exerciseCircuitBlock(doc,contract,assert){
   assert.throws(()=>addSelectedShapedRoute(connected,from,{ref:"MISSING",pin:"1"},routeRequest));
   assert.throws(()=>addSelectedShapedRoute(connected,from,doc.nets.find(n=>n.name!==net).pins[0],routeRequest));
   const routed=appendShapedCircuitBlock(connected,third);
+  const oldNet=routed.nets[0].name,newNet="NET_RENAME_TEST",oldRaw=JSON.stringify(routed);
+  const renamed=renameShapedNet(routed,oldNet,newNet);
+  assert.deepEqual(renamed.components,routed.components);
+  assert.deepEqual(renamed.nets,routed.nets.map(n=>n.name===oldNet?{...n,name:newNet}:n));
+  assert.deepEqual(renamed.routes,routed.routes.map(r=>r.net===oldNet?{...r,net:newNet}:r));
+  assert.equal(auditCircuitTopology(renamed,contract).allMatch,true);
+  assert.deepEqual(buildRoundThtReviewBoard(renamed,{allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true,includePreview:true}).preview.ratlines,[]);
+  assert.deepEqual(renameShapedNet(renamed,newNet,oldNet),routed);
+  for(const invalid of [oldNet,routed.nets[1].name,"","BAD-NET",null,"X".repeat(33)])
+    assert.throws(()=>renameShapedNet(routed,oldNet,invalid));
+  assert.throws(()=>renameShapedNet(routed,"MISSING",newNet));
+  assert.equal(JSON.stringify(routed),oldRaw);
+  renamed.nets[0].pins[0].pin="999";
+  assert.equal(JSON.stringify(routed),oldRaw);
   assert.deepEqual(routed,doc);
   assert.deepEqual(buildRoundThtReviewBoard(routed,{allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true,includePreview:true}).preview.ratlines,[]);
   assert.deepEqual(appendShapedCircuitBlock(empty,{...first,nets:doc.nets,routes:doc.routes}),doc);

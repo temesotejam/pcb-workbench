@@ -141,3 +141,16 @@ export function stepShapedHistory(history,delta){
   if(index<0||index>=history.entries.length)return null;
   return {entries:history.entries,index};
 }
+
+ // Rename one explicit logical net, including every physical route referencing it.
+ // No merge, net membership change, or geometry mutation is allowed.
+export function renameShapedNet(doc,oldName,newName){
+  buildRoundThtReviewBoard(doc,options);
+  if(typeof oldName!=="string"||typeof newName!=="string"||oldName===newName||
+     !doc.nets.some(n=>n.name===oldName)||doc.nets.some(n=>n.name===newName))
+    throw Error("Invalid or duplicate net name");
+  const candidate={...doc,nets:doc.nets.map(n=>n.name===oldName?{...n,name:newName}:n),
+    routes:doc.routes.map(r=>r.net===oldName?{...r,net:newName}:r)};
+  buildRoundThtReviewBoard(candidate,options);
+  return structuredClone(candidate);
+}
