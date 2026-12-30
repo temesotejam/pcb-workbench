@@ -591,9 +591,21 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 page.locator("#update-route").click()
                 expect(page.locator("#status")).to_contain_text("配線を編集")
                 assert json.loads(page.locator("#current").input_value())["routes"] == [*doc["routes"][:-1], {**last, "width": .23}]
+                changed_doc = json.loads(page.locator("#current").input_value())
+                page.locator("#undo-design").click()
+                assert json.loads(page.locator("#current").input_value()) == doc
+                expect(page.locator("#redo-design")).to_be_enabled()
+                page.locator("#redo-design").click()
+                assert json.loads(page.locator("#current").input_value()) == changed_doc
+                page.locator("#undo-design").click()
+                assert json.loads(page.locator("#current").input_value()) == doc
+                # A new accepted edit after undo drops the redo branch.
                 page.locator("#edit-route-id").select_option(last["id"])
-                page.locator("#edit-route-width").fill(str(last["width"]))
+                page.locator("#edit-route-width").fill("0.24")
                 page.locator("#update-route").click()
+                expect(page.locator("#status")).to_contain_text("配線を編集")
+                expect(page.locator("#redo-design")).to_be_disabled()
+                page.locator("#undo-design").click()
                 assert json.loads(page.locator("#current").input_value()) == doc
                 page.locator("#edit-route-id").select_option(last["id"])
                 page.once("dialog", lambda dialog: dialog.dismiss())
@@ -646,6 +658,8 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 page.locator("#load").set_input_files({"name":"saved.json","mimeType":"application/json","buffer":json.dumps(doc).encode()})
                 expect(page.locator("#status")).to_contain_text("検証して読み込み")
                 assert json.loads(page.locator("#current").input_value()) == doc
+                expect(page.locator("#undo-design")).to_be_disabled()
+                expect(page.locator("#redo-design")).to_be_disabled()
             assert page.evaluate("localStorage.length") == 0
             assert not errors, errors
             browser.close()
