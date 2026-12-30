@@ -3,6 +3,7 @@ import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
 import {offerShapedReview} from "./shaped-review-handoff.js";
+import {requestParts,uniqueLocalReferenceIndex} from "./live-part-search.js";
 const $=id=>document.getElementById(id);
 const LIMIT=2000000, options={allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true,includePreview:true};
 let current=null,epoch=0,acceptedReport=null,selectedPins=[],library=[];
@@ -45,7 +46,48 @@ function pickPin(p){
   $("route-waypoints").value="[]";
   syncPinSelection();
 }
+// Only the explicit query is sent to the existing external search service.
+let searchGeneration=0,searchController=null;
+function clearPartSearch(message="検索結果なし"){
+  ++searchGeneration;searchController?.abort();searchController=null;
+  $("part-search-results").replaceChildren();
+  $("part-search-status").textContent=message;
+}
+$("part-search-query").oninput=()=>clearPartSearch();
+$("part-search-package").oninput=()=>clearPartSearch();
+$("part-search-run").onclick=async()=>{
+  clearPartSearch("検索中…");
+  const token=searchGeneration,controller=new AbortController();
+  searchController=controller;
+  try{
+    const hits=await requestParts($("part-search-query").value,{parts:[]},{
+      signal:controller.signal,packageFilter:$("part-search-package").value
+    });
+    if(token!==searchGeneration)return;
+    for(const hit of hits){
+      const row=document.createElement("div"),label=document.createElement("span"),link=document.createElement("a");
+      row.style.overflowWrap="anywhere";
+      label.textContent=" "+(hit.identityConflict?"外部識別情報が不一致":(hit.mfr||"型番不明")+" / "+(hit.pkg||"パッケージ不明"))+
+        " / 在庫参考値: "+(hit.stock??"不明")+" ";
+      link.href="https://jlcpcb.com/partdetail/"+hit.id;link.target="_blank";link.rel="noopener noreferrer";link.textContent=hit.id;
+      row.append(link,label);
+      const i=uniqueLocalReferenceIndex(hit,library),button=document.createElement("button");
+      button.type="button";button.textContent=i<0?"一致する単一SMD参照なし":"登録済み参照を選択";
+      button.disabled=!current||i<0;
+      button.onclick=()=>{
+        if(token!==searchGeneration||!current||uniqueLocalReferenceIndex(hit,library)!==i||i<0)return;
+        $("component-library").value=String(i);$("component-library").onchange();
+        status("外部検索と一致した登録済み参照を選択しました（形状・在庫・実装適合性は未確認）。");
+      };
+      row.append(button);$("part-search-results").append(row);
+    }
+    $("part-search-status").textContent=hits.length+" 件（第三者サービスの取得結果、"+new Date().toISOString()+"）";
+  }catch(e){
+    if(token===searchGeneration)$("part-search-status").textContent="検索失敗："+e.message;
+  }finally{if(token===searchGeneration)searchController=null;}
+};
 function syncLibrary(){
+  clearPartSearch("参照・設計更新後は再検索してください");
   const select=$("component-library");
   select.replaceChildren();
   const empty=document.createElement("option");empty.value="";empty.textContent="参照を選択";select.append(empty);

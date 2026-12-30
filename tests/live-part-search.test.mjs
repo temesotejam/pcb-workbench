@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {searchResults,requestParts,partReviewRequest} from "../site/live-part-search.js";
+import {searchResults,requestParts,partReviewRequest,uniqueLocalReferenceIndex} from "../site/live-part-search.js";
 const cat={"parts":[{"lcsc":"C5423","manufacturerPart":"LM358DR","package":"SOIC-8"}]}, fake={"components":[{"lcsc":5423,"mfr":"LM358DR","package":"soic-8","stock":0},{"lcsc":"C5423","mfr":"LM358DR"},{"lcsc":99,"mfr":"x","package":"SOT","stock":-1},{"lcsc":"C0"}]};
 test("external result identity, deduplication and exact C-number gate",()=>{
  const hit=searchResults(fake,"LM",cat);
@@ -270,4 +270,21 @@ test("shared browser PDF observation hashes actual bytes, preserves review flags
  const huge=await observeShapedDatasheets(report,{fetcher:async()=>new Response(new Uint8Array(8*1024*1024+1),{headers:{"Content-Type":"application/pdf"}}),now});
  assert.ok(huge.observations.every(o=>o.status==="size-limit"));
  await assert.rejects(observeShapedDatasheets({...report,orderReady:true},{fetcher,now}));
+});
+
+
+test("external discovery can select only one exact already registered local SMD reference",()=>{
+ const ref={format:"pcbwb-exact-footprint-reference",lcsc:"C5423",manufacturerPart:"LM358DR",package:"SOIC-8"};
+ const other={...ref,lcsc:"C99"},hit=searchResults(fake,"C5423",{parts:[]})[0];
+ assert.equal(hit.selectable,false);
+ assert.equal(uniqueLocalReferenceIndex(hit,[other,ref]),1);
+ assert.equal(uniqueLocalReferenceIndex({...hit,stock:0},[ref]),0);
+ assert.equal(uniqueLocalReferenceIndex({...hit,stock:null},[ref]),0);
+ for(const h of [null,{...hit,id:"C0"},{...hit,id:"C99"},{...hit,mfr:null},{...hit,pkg:null},{...hit,mfr:"LM358D"},{...hit,pkg:"DIP-8"},{...hit,identityConflict:true}]){
+   assert.equal(uniqueLocalReferenceIndex(h,[ref]),-1);
+ }
+ for(const refs of [[],[other],[{...ref,format:"pcbwb-round-tht-reference"}],[{...ref,lcsc:undefined}],[ref,{...ref,drawing:"alternative"}],[ref,{...ref,manufacturerPart:"other"}],null]){
+   assert.equal(uniqueLocalReferenceIndex(hit,refs),-1);
+ }
+ const before=JSON.stringify([hit,ref]);uniqueLocalReferenceIndex(hit,[ref]);assert.equal(JSON.stringify([hit,ref]),before);
 });

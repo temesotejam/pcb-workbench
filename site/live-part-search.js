@@ -63,3 +63,16 @@ export function partReviewRequest(hit,query,observedAt){
   requiredReview:["official-part-identity","manufacturer-datasheet-pinout","footprint-pad-geometry"],
  };
 }
+
+
+// Match only an already validated, local SMD reference. A search result is
+// not a footprint, an approval, or evidence of stock at order time.
+export function uniqueLocalReferenceIndex(hit,references){
+ if(!hit||hit.identityConflict||!/^C[1-9][0-9]{0,11}$/.test(hit.id??"")||
+    typeof hit.mfr!=="string"||!hit.mfr||typeof hit.pkg!=="string"||!hit.pkg||!Array.isArray(references))return -1;
+ const candidates=references.map((ref,i)=>({ref,i})).filter(({ref})=>ref?.lcsc===hit.id);
+ if(candidates.length!==1)return -1;
+ const {ref,i}=candidates[0];
+ return ref.format==="pcbwb-exact-footprint-reference"&&ref.manufacturerPart===hit.mfr&&
+    typeof ref.package==="string"&&ref.package.toLowerCase()===hit.pkg.toLowerCase()?i:-1;
+}
