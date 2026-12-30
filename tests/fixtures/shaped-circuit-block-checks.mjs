@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock} from "../../site/shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock} from "../../site/shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "../../site/round-tht-board.js";
 import {auditCircuitTopology} from "../../site/shaped-topology-contract.js";
 export function exerciseCircuitBlock(doc,contract,assert){
@@ -34,5 +34,30 @@ export function exerciseCircuitBlock(doc,contract,assert){
   const isolated=appendShapedCircuitBlock(empty,first);
   isolated.components[0].pcb.x=99;
   assert.equal(JSON.stringify(doc),raw);
-  return routed;
+  const none=()=>({components:[],nets:[],routes:[]});
+  const removeAll={components:doc.components.map(c=>c.ref),nets:doc.nets.map(n=>n.name),routes:doc.routes.map(r=>r.id)};
+  const wiped=replaceShapedCircuitBlock(routed,{remove:removeAll,add:none()});
+  assert.deepEqual(wiped,empty);
+  const rebuilt=replaceShapedCircuitBlock(routed,{remove:removeAll,add:{components:doc.components,nets:doc.nets,routes:doc.routes}});
+  assert.deepEqual(rebuilt,doc);
+  const last=doc.routes.at(-1);
+  const cut=replaceShapedCircuitBlock(routed,{remove:{...none(),routes:[last.id]},add:none()});
+  assert.deepEqual(cut.routes,doc.routes.slice(0,-1));
+  assert.deepEqual(cut.nets,doc.nets);
+  assert.equal(auditCircuitTopology(cut,contract).allMatch,true);
+  assert.deepEqual(replaceShapedCircuitBlock(cut,{remove:none(),add:{...none(),routes:[last]}}),doc);
+  const original=JSON.stringify(routed);
+  for(const request of [
+    {remove:none(),add:none()},
+    {remove:{...none(),components:[doc.components[0].ref]},add:none()},
+    {remove:{...none(),nets:[doc.routes[0].net]},add:none()},
+    {remove:{...none(),routes:["UNKNOWN"]},add:none()},
+    {remove:{...none(),routes:[last.id,last.id]},add:none()},
+    {remove:{...none(),routes:[last.id]},add:{...none(),routes:[{...last,width:0}]}},
+    {remove:none(),add:{...none(),components:[doc.components[0]]}},
+    {remove:removeAll,add:{...none(),routes:doc.routes}}
+  ]){assert.throws(()=>replaceShapedCircuitBlock(routed,request));assert.equal(JSON.stringify(routed),original);}
+  rebuilt.components[0].pcb.x=99;
+  assert.equal(JSON.stringify(routed),original);
+  return replaceShapedCircuitBlock(cut,{remove:none(),add:{...none(),routes:[last]}});
 }

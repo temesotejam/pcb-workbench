@@ -19,3 +19,31 @@ export function appendShapedCircuitBlock(doc,request){
   buildRoundThtReviewBoard(candidate,options);
   return structuredClone(candidate);
 }
+
+// Explicit atomic replacement, including pure deletion. No cascading removal,
+// implicit net merge or validation of a half-completed intermediate snapshot.
+export function replaceShapedCircuitBlock(doc,request){
+  buildRoundThtReviewBoard(doc,options);
+  if(!exact(request,"add,remove")||!exact(request.remove,"components,nets,routes")||
+     !exact(request.add,"components,nets,routes"))throw Error("Invalid replacement block");
+  const keys=["components","nets","routes"], identity={components:"ref",nets:"name",routes:"id"};
+  const candidate={...doc};
+  let count=0;
+  for(const k of keys){
+    const remove=request.remove[k],add=request.add[k];
+    if(!Array.isArray(remove)||!Array.isArray(add)||remove.length>doc[k].length||
+       !remove.every(id=>typeof id==="string")||new Set(remove).size!==remove.length)
+      throw Error("Invalid removal list: "+k);
+    const existing=new Set(doc[k].map(x=>x[identity[k]]));
+    if(remove.some(id=>!existing.has(id)))throw Error("Unknown removal identity: "+k);
+    const removed=new Set(remove);
+    candidate[k]=[...doc[k].filter(x=>!removed.has(x[identity[k]])),...add];
+    count+=remove.length+add.length;
+  }
+  if(!count||candidate.components.length>64||candidate.nets.length>128||candidate.routes.length>256)
+    throw Error("Empty or oversized replacement block");
+  // Final validation rejects any remaining references to removed identities.
+  // Same-identity replacement is explicit and allowed, but never inferred.
+  buildRoundThtReviewBoard(candidate,options);
+  return structuredClone(candidate);
+}
