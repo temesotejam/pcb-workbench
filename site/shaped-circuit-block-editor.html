@@ -20,7 +20,7 @@ body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;ba
 <section><h2>追加する回路ブロック</h2>
 <p>components（ref, reference, pcb）、nets（name, pins）、routes（id, net, from, to, layer, width, waypoints）を指定します。各配列は空でも構いませんが、少なくとも1件の追加が必要です。既存ネットの結合・更新や自動配線は行いません。すべての寸法はmm。</p>
 <label for="block">追加JSON（2 MBまで）</label><textarea id="block" rows="16" maxlength="2000000" spellcheck="false">{"components":[],"nets":[],"routes":[]}</textarea>
-<button id="apply" type="button" disabled>検証して一括追加</button>
+<button id="apply" type="button" disabled>検証して一括追加</button><button id="replace-block" type="button" disabled>検証して一括更新・削除</button><p>一括更新では同じ入力欄に {"remove":{"components":[],"nets":[],"routes":[]},"add":{"components":[],"nets":[],"routes":[]}} を指定します。removeには部品番号・ネット名・配線IDを明示します。関連する削除や接続変更は自動では行わず、最終状態が不正なら全変更を拒否します。</p>
 <p id="status" role="status">空の基板を作成するか、独立設計を読み込んでください。</p></section>
 <section><h2>次の検証</h2><button id="review-handoff" type="button" disabled>現在の設計を独立レビューへ引き継ぐ（未送信）</button><p>論理ネットがあり完全配線済みの対応する新パッド形状の設計のみ、同一オリジンの別画面へ作業コピーを渡せます。別画面で明示的に検証を承認するまではサーバーへ送信しません。以後の編集は反映されません。ポップアップが使えない場合はJSON保存・読込を使用してください。</p><p>対応する新パッド形状を含む設計はJSONを保存し、<a href="shaped-evidence-editor.html">独立製造・実装根拠レビュー</a>へ読み込めます。新規検証には対応するホスト型KiCadサービスが必要です。ここでの未配線数は論理上の参考値であり、物理的導通やDRCの結果ではありません。</p></section>
 <script type="module" src="shaped-circuit-block-editor.js"></script></body></html>
