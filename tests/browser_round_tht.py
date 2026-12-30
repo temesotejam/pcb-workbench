@@ -537,6 +537,28 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(page.locator("#logical-pins [data-logical-pin]")).to_have_count(sum(len(c["reference"]["pads"]) for c in doc["components"]))
                         expect(page.locator("#logical-schematic [data-schematic-component]")).to_have_count(len(doc["components"]))
                         expect(page.locator("#logical-schematic [data-schematic-pin]")).to_have_count(sum(len(c["reference"]["pads"]) for c in doc["components"]))
+                        # Synthetic annotation only; exact pin set/identity, no design or ERC effect.
+                        original = page.locator("#current").input_value()
+                        target_component = doc["components"][0]
+                        reference = target_component["reference"]
+                        mapping = {"manufacturerPart":reference["manufacturerPart"],"package":reference["package"],"lcsc":reference.get("lcsc"),"source":"Synthetic regression only","pins":[{"pin":p["pin"],"name":"TEST_"+p["pin"],"type":"unknown"} for p in reference["pads"]]}
+                        collection = {"format":"pcbwb-symbol-pin-map","version":1,"maps":[mapping]}
+                        page.locator("details").filter(has=page.locator("#symbol-map-json")).locator("summary").click()
+                        page.locator("#symbol-map-json").fill(json.dumps(collection))
+                        page.locator("#symbol-map-apply").click()
+                        block = page.locator('#logical-schematic [data-schematic-component="'+target_component["ref"]+'"]')
+                        expect(block).to_have_attribute("data-symbol-map","declared")
+                        for pin in mapping["pins"]:
+                            expect(block.locator('[data-pin-name="'+pin["name"]+'"]')).to_have_count(1)
+                        page.locator("#symbol-map-json").fill(json.dumps({**collection,"maps":[mapping,mapping]}))
+                        page.locator("#symbol-map-apply").click()
+                        expect(page.locator("#symbol-map-status")).to_contain_text("拒否")
+                        expect(block).to_have_attribute("data-symbol-map","declared")
+                        page.locator("#symbol-map-json").fill(json.dumps({**collection,"maps":[{**mapping,"pins":mapping["pins"][:-1]}]}))
+                        page.locator("#symbol-map-apply").click()
+                        expect(block.locator("[data-pin-name]")).to_have_count(0)
+                        page.locator("#symbol-map-clear").click()
+                        assert page.locator("#current").input_value() == original
                         for pin in first:
                             key_pin = pin["ref"] + ":" + pin["pin"]
                             page.locator('#logical-schematic [data-schematic-pin="' + key_pin + '"]').click()

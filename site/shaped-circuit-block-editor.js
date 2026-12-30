@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
@@ -6,7 +6,7 @@ import {offerShapedReview} from "./shaped-review-handoff.js";
 import {requestParts,uniqueLocalReferenceIndex} from "./live-part-search.js";
 const $=id=>document.getElementById(id);
 const LIMIT=2000000, options={allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true,includePreview:true};
-let current=null,epoch=0,acceptedReport=null,selectedPins=[],library=[],history=null;
+let current=null,epoch=0,acceptedReport=null,selectedPins=[],library=[],history=null,symbolMaps=[];
 const status=message=>{$("status").textContent=message;};
 function bounded(raw){
   if(raw.length>LIMIT||new TextEncoder().encode(raw).length>LIMIT)throw Error("JSON上限2 MB");
@@ -292,6 +292,17 @@ $("rename-net").onclick=()=>{
     status("ネット名を更新しました（端子・配線形状保持、独立DRC未実行）。");
   }catch(e){status("変更を拒否しました（元の設計を保持）："+e.message);}
 };
+// Explicit session-only annotation; never infer pin functions from a part name.
+$("symbol-map-apply").onclick=()=>{
+  try{
+    const next=parseShapedSymbolMaps(bounded($("symbol-map-json").value));
+    symbolMaps=next;drawSchematic();syncPinSelection();
+    $("symbol-map-status").textContent=next.length+" 件の申告端子情報（未検証）";
+  }catch(e){$("symbol-map-status").textContent="端子情報を拒否（以前の登録を保持）："+e.message;}
+};
+$("symbol-map-clear").onclick=()=>{
+  symbolMaps=[];drawSchematic();syncPinSelection();$("symbol-map-status").textContent="端子情報なし";
+};
 // Generic numbered-pin schematic with explicit net labels. No inferred pin
 // functions, symbol library, electrical direction or physical wire geometry.
 function drawSchematic(){
@@ -303,10 +314,14 @@ function drawSchematic(){
     if(label!==undefined)el.textContent=label;
     parent.append(el);return el;
   }
+  const references=new Map(current.components.map(c=>[c.ref,c.reference]));
   for(const c of shapedLogicalPinView(current)){
+    const mapping=matchShapedSymbolMap(references.get(c.ref),symbolMaps);
+    const labels=new Map((mapping?.pins??[]).map(p=>[p.pin,p]));
     const height=58+c.pins.length*30;
     const sheet=node(root,"svg",{viewBox:"0 0 440 "+height,role:"group","aria-label":c.ref+" "+c.part,"data-schematic-component":c.ref});
-    node(sheet,"title",{},c.ref+" / "+c.part);
+    node(sheet,"title",{},c.ref+" / "+c.part+(mapping?" / 申告元（未検証）: "+mapping.source:""));
+    if(mapping)sheet.setAttribute("data-symbol-map","declared");
     node(sheet,"rect",{x:8,y:8,width:174,height:height-16,rx:5,fill:"#f0f4f9",stroke:"#536b83"});
     node(sheet,"text",{x:18,y:26,"font-size":13,"font-weight":"bold",fill:"#20344a"},c.ref.length>20?c.ref.slice(0,19)+"…":c.ref);
     node(sheet,"text",{x:18,y:41,"font-size":10,fill:"#20344a"},c.part.length>25?c.part.slice(0,24)+"…":c.part);
@@ -314,6 +329,13 @@ function drawSchematic(){
       const y=56+i*30,key=pinKey(p);
       const g=node(sheet,"g",{"data-schematic-pin":key,role:"button",tabindex:0,"aria-pressed":"false","aria-label":key+" "+(p.net??"未接続")});
       node(g,"rect",{x:132,y:y-11,width:302,height:25,rx:3,class:"schematic-hit",fill:"transparent"});
+      const info=labels.get(p.pin);
+      if(info){
+        g.setAttribute("data-pin-type",info.type);
+        g.setAttribute("aria-label",key+" "+info.name+" ("+info.type+", 申告・未検証) "+(p.net??"未接続"));
+        node(g,"title",{},info.name+" / "+info.type+" / 申告元（未検証）: "+mapping.source);
+        node(g,"text",{x:18,y:y+4,"font-size":10,fill:"#20344a","data-pin-name":info.name},info.name.length>16?info.name.slice(0,15)+"…":info.name);
+      }
       node(g,"text",{x:174,y:y+4,"text-anchor":"end","font-size":12,fill:"#20344a"},p.pin);
       node(g,"line",{x1:182,y1:y,x2:220,y2:y,stroke:p.net===null?"#87929c":"#397d60","stroke-width":2});
       node(g,"circle",{cx:220,cy:y,r:3.5,fill:p.net===null?"white":"#397d60",stroke:"#397d60"});

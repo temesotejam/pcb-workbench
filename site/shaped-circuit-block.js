@@ -154,3 +154,34 @@ export function renameShapedNet(doc,oldName,newName){
   buildRoundThtReviewBoard(candidate,options);
   return structuredClone(candidate);
 }
+
+// User-declared informational pin map; never changes connectivity or authorizes ERC.
+export function parseShapedSymbolMaps(value){
+  const exact=(x,keys)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).sort().join(",")===keys;
+  const label=(x,max)=>typeof x==="string"&&x.length>0&&x.length<=max&&x.trim()===x&&!/[\u0000-\u001f\u007f]/.test(x);
+  if(!exact(value,"format,maps,version")||value.format!=="pcbwb-symbol-pin-map"||value.version!==1||
+    !Array.isArray(value.maps)||value.maps.length>64)throw Error("Invalid symbol map collection");
+  const ids=new Set();
+  for(const m of value.maps){
+    if(!exact(m,"lcsc,manufacturerPart,package,pins,source")||!label(m.manufacturerPart,160)||!label(m.package,160)||
+       !(m.lcsc===null||typeof m.lcsc==="string"&&/^C[0-9]+$/.test(m.lcsc))||!label(m.source,500)||
+       !Array.isArray(m.pins)||!m.pins.length||m.pins.length>256)throw Error("Invalid symbol identity or source");
+    const id=JSON.stringify([m.manufacturerPart,m.package,m.lcsc]);
+    if(ids.has(id))throw Error("Duplicate symbol identity");ids.add(id);
+    const pins=new Set();
+    for(const p of m.pins){
+      if(!exact(p,"name,pin,type")||!label(p.pin,32)||!label(p.name,80)||
+        !["input","output","bidirectional","passive","power_in","power_out","open_collector","open_emitter","no_connect","unknown"].includes(p.type)||
+        pins.has(p.pin))throw Error("Invalid or duplicate symbol pin");
+      pins.add(p.pin);
+    }
+  }
+  return JSON.parse(JSON.stringify(value.maps));
+}
+export function matchShapedSymbolMap(reference,maps){
+  const match=maps.find(m=>m.manufacturerPart===reference.manufacturerPart&&m.package===reference.package&&m.lcsc===(reference.lcsc??null));
+  if(!match)return null;
+  const pads=new Set(reference.pads.map(p=>p.pin));
+  if(pads.size!==match.pins.length||match.pins.some(p=>!pads.has(p.pin)))return null;
+  return match;
+}
