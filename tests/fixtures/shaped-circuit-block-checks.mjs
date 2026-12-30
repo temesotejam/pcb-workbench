@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute} from "../../site/shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent} from "../../site/shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "../../site/round-tht-board.js";
 import {auditCircuitTopology} from "../../site/shaped-topology-contract.js";
 export function exerciseCircuitBlock(doc,contract,assert){
@@ -13,6 +13,24 @@ export function exerciseCircuitBlock(doc,contract,assert){
   assert.deepEqual(placed.nets,[]);
   assert.deepEqual(connected.routes,[]);
   assert.equal(auditCircuitTopology(connected,contract).allMatch,true);
+  const target=connected.components[0],beforeMove=JSON.stringify(connected);
+  const changedPcb={x:8,y:8,rotation:(target.pcb.rotation+90)%360};
+  const moved=moveShapedComponent(connected,target.ref,changedPcb);
+  assert.deepEqual(moved.components[0].pcb,changedPcb);
+  assert.deepEqual(moved.components.slice(1),connected.components.slice(1));
+  assert.deepEqual(moved.nets,connected.nets);
+  assert.deepEqual(moved.routes,[]);
+  assert.equal(auditCircuitTopology(moved,contract).allMatch,true);
+  assert.deepEqual(moveShapedComponent(moved,target.ref,target.pcb),connected);
+  for(const bad of [{...changedPcb,x:100},{...changedPcb,y:NaN},{...changedPcb,rotation:45},{...changedPcb,side:"bottom"}]){
+    assert.throws(()=>moveShapedComponent(connected,target.ref,bad));
+    assert.equal(JSON.stringify(connected),beforeMove);
+  }
+  assert.throws(()=>moveShapedComponent(connected,"MISSING",changedPcb));
+  assert.throws(()=>moveShapedComponent(doc,target.ref,changedPcb));
+  assert.equal(JSON.stringify(doc),raw);
+  moved.components[0].pcb.x=99;
+  assert.equal(JSON.stringify(connected),beforeMove);
   const firstRoute=doc.routes[0], {net,from,to,...routeRequest}=firstRoute;
   const authored=addSelectedShapedRoute(connected,from,to,routeRequest);
   assert.deepEqual(authored.routes,[firstRoute]);

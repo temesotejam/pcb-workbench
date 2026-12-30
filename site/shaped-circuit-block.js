@@ -63,3 +63,16 @@ export function addSelectedShapedRoute(doc,from,to,request){
     id:request.id,net:net.name,from,to,layer:request.layer,width:request.width,waypoints:request.waypoints
   }]});
 }
+
+// Reposition an existing component without changing logical identities.
+// Existing copper is deliberately not stretched or deleted implicitly.
+export function moveShapedComponent(doc,ref,pcb){
+  buildRoundThtReviewBoard(doc,options);
+  if(typeof ref!=="string"||!doc.components.some(c=>c.ref===ref)||!exact(pcb,"rotation,x,y"))
+    throw Error("Invalid component placement");
+  if(doc.routes.some(r=>r.from.ref===ref||r.to.ref===ref))
+    throw Error("Remove incident routes explicitly before moving a component");
+  const candidate={...doc,components:doc.components.map(c=>c.ref===ref?{...c,pcb}:c)};
+  buildRoundThtReviewBoard(candidate,options);
+  return structuredClone(candidate);
+}

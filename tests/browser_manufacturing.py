@@ -537,6 +537,9 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 author.locator("#new").click()
                 for key in ("components", "nets", "routes"):
                     values = doc[key]
+                    if key == "components":
+                        target = values[0]
+                        values = [{**target, "pcb": {"x":8, "y":8, "rotation":(target["pcb"]["rotation"] + 90) % 360}}, *values[1:]]
                     if key == "nets":
                         # Create the entire first logical net using graphical pad selection.
                         first = values[0]
@@ -569,6 +572,14 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                     author.locator("#block").fill(json.dumps({k: values if k == key else [] for k in ("components", "nets", "routes")}))
                     author.locator("#apply").click()
                     expect(author.locator("#status")).to_contain_text("回路ブロックを追加")
+                    if key == "components":
+                        author.locator("#placement-ref").select_option(target["ref"])
+                        author.locator("#placement-x").fill(str(target["pcb"]["x"]))
+                        author.locator("#placement-y").fill(str(target["pcb"]["y"]))
+                        author.locator("#placement-rotation").select_option(str(target["pcb"]["rotation"]))
+                        author.locator("#move-component").click()
+                        expect(author.locator("#status")).to_contain_text("部品配置を更新")
+                        assert json.loads(author.locator("#current").input_value())["components"] == doc["components"]
                 raw_source = author.locator("#current").input_value().encode()
                 assert json.loads(raw_source) == doc
                 with author.expect_popup() as opened:
