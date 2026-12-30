@@ -544,11 +544,15 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(page.locator("#logical-schematic [data-schematic-sheet]")).to_have_count(1)
                         layout_ref = doc["components"][0]["ref"]
                         page.locator("#schematic-layout-ref").select_option(layout_ref)
-                        page.locator("#schematic-layout-x").fill("480")
-                        page.locator("#schematic-layout-y").fill("20")
-                        page.locator("#schematic-layout-move").click()
                         layout_block = page.locator('#logical-schematic [data-schematic-component="'+layout_ref+'"]')
+                        surface = page.locator("[data-schematic-surface]")
+                        # No movement outside explicit click mode.
+                        surface.click(position={"x":480,"y":20})
+                        expect(layout_block).to_have_attribute("transform","translate(0 0)")
+                        page.locator("#schematic-layout-click").check()
+                        surface.click(position={"x":480,"y":20})
                         expect(layout_block).to_have_attribute("transform","translate(480 20)")
+                        expect(page.locator("#schematic-layout-click")).not_to_be_checked()
                         layout_saved = page.locator("#schematic-layout-json").input_value()
                         page.locator("#schematic-layout-x").fill("-1")
                         page.locator("#schematic-layout-move").click()
