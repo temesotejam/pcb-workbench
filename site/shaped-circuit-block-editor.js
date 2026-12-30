@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
@@ -33,7 +33,7 @@ function syncPinSelection(){
   $("clear-pins").disabled=!selectedPins.length;
   $("add-selected-route").disabled=selectedPins.length!==2;
   $("disconnect-pin").disabled=selectedPins.length!==1||!current?.nets.some(n=>n.pins.some(p=>pinKey(p)===pinKey(selectedPins[0])));
-  for(const node of $("logical-pins").querySelectorAll("[data-logical-pin]")){
+  for(const node of [...$("logical-pins").querySelectorAll("[data-logical-pin]"),...$("net-members").querySelectorAll("[data-logical-pin]")]){
     node.setAttribute("aria-pressed",String(selectedPins.some(p=>pinKey(p)===node.getAttribute("data-logical-pin"))));
   }
   for(const node of $("block-preview").querySelectorAll("[data-pad]")){
@@ -256,6 +256,42 @@ function boardPoint(e){
     throw Error("基板座標が不正です");
   return {x,y};
 }
+function drawNetMembers(){
+  const net=current?.nets.find(n=>n.name===$("inspect-net").value),root=$("net-members");
+  root.replaceChildren();
+  $("rename-net-value").value=net?.name??"";
+  $("rename-net-value").disabled=$("rename-net").disabled=!net;
+  if(!net)return;
+  for(const p of net.pins){
+    const b=document.createElement("button");
+    b.type="button";b.textContent=pinKey(p);
+    b.setAttribute("data-logical-pin",pinKey(p));
+    b.setAttribute("aria-label",pinKey(p)+" "+net.name);
+    b.onclick=()=>pickPin(p);root.append(b);
+  }
+  syncPinSelection();
+}
+function syncNetInspector(){
+  const select=$("inspect-net"),previous=select.value;
+  select.replaceChildren();
+  const empty=document.createElement("option");empty.value="";empty.textContent="ネットを選択";select.append(empty);
+  for(const net of current.nets){
+    const opt=document.createElement("option");opt.value=net.name;opt.textContent=net.name+" ("+net.pins.length+"端子)";select.append(opt);
+  }
+  select.value=current.nets.some(n=>n.name===previous)?previous:"";
+  select.disabled=!current.nets.length;drawNetMembers();
+}
+$("inspect-net").onchange=drawNetMembers;
+$("rename-net").onclick=()=>{
+  if(!current||!$("inspect-net").value)return;
+  const name=$("rename-net-value").value.trim();
+  epoch++;
+  try{
+    const next=prepare(renameShapedNet(current,$("inspect-net").value,name));
+    accept(next);$("inspect-net").value=name;drawNetMembers();
+    status("ネット名を更新しました（端子・配線形状保持、独立DRC未実行）。");
+  }catch(e){status("変更を拒否しました（元の設計を保持）："+e.message);}
+};
 function drawLogicalPins(){
   const root=$("logical-pins");root.replaceChildren();
   if(!current)return;
@@ -351,7 +387,7 @@ function accept({doc,raw,report},nextHistory=recordShapedHistory(history,raw)){
   $("undo-design").disabled=!stepShapedHistory(history,-1);
   $("redo-design").disabled=!stepShapedHistory(history,1);
   current=doc;acceptedReport=report;selectedPins=[];epoch++;
-  $("route-waypoints").value="[]";$("route-click-waypoint").checked=false;drawLogicalPins();drawPreview();syncPlacement();syncRouteEditor();resetComponentForm();
+  $("route-waypoints").value="[]";$("route-click-waypoint").checked=false;drawLogicalPins();syncNetInspector();drawPreview();syncPlacement();syncRouteEditor();resetComponentForm();
   $("current").value=raw;$("save").disabled=$("apply").disabled=$("replace-block").disabled=false;
   $("review-handoff").disabled=!(doc.nets.length&&report.shapedPlatedPreview&&report.preview.ratlines.length===0);
   $("summary").textContent=(doc.version===2?4:2)+"層 / 部品 "+doc.components.length+" / ネット "+doc.nets.length+

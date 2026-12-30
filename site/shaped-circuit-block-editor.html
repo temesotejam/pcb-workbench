@@ -3,7 +3,7 @@
 <title>PCB Workbench | 回路ブロック編集</title>
 <style>
 body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;background:#f5f7f8;color:#202a32}section{background:white;padding:16px;margin:12px 0;border:1px solid #d8dfe2;border-radius:8px}button,input,textarea,select{font:inherit;max-width:100%;margin:5px}textarea{box-sizing:border-box;width:100%;font:13px monospace}button:disabled{opacity:.55}#status{overflow-wrap:anywhere}#logical-pins{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px}#logical-pins fieldset{min-width:0;border:1px solid #d8dfe2;overflow-wrap:anywhere}#logical-pins button[aria-pressed="true"]{outline:2px solid #174d8e;background:#dbeafe}
-</style></head><body>
+#net-members{display:flex;flex-wrap:wrap;gap:4px;align-items:center;border-left:4px solid #397d60;padding-left:8px}#net-members:empty{border:0;padding:0}#net-members button[aria-pressed="true"]{outline:2px solid #174d8e;background:#dbeafe}</style></head><body>
 <a href="round-tht-editor.html">独立THT・SMDエディタへ戻る</a> · <a href="editor.html">通常エディタへ戻る</a>
 <h1>回路ブロック編集（独立試験）</h1>
 <p>AIや人間が記述した明示的な部品・論理ネット・配線を2層または4層の独立作業コピーに一括追加します。自動保存・既存プロジェクトの変更はありません。外部検索および製造検証は明示操作のみです。DRC、実在性、実装適合性は未確認で発注不可です。</p>
@@ -18,7 +18,7 @@ body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;ba
 <button id="save" type="button" disabled>現在の設計JSONを保存</button><button id="undo-design" type="button" disabled>元に戻す</button><button id="redo-design" type="button" disabled>やり直す</button><p>承認済み設計の変更履歴を最大20操作保持します（作業中のみ）。新規作成・読込を承認すると履歴をリセットします。参照ライブラリや未反映の入力は履歴対象外です。</p>
 <p id="summary">設計未選択</p></section>
 <section><h2>基板プレビュー・端子接続</h2><p>ランドをクリック（またはTabとEnter）して2端子を選択し、ネット名を指定して接続します。既存の異なるネットの結合や銅箔の追加は行いません。配線色：表面＝橙、内層1＝紫、内層2＝緑、裏面＝青。破線は未配線の論理接続です。</p><svg id="block-preview" aria-label="基板ランド・配線プレビュー" viewBox="-19 -19 38 38" style="width:100%;height:360px;background:#19232e;display:block"></svg><p>選択端子：<span id="pin-selection" aria-live="polite">未選択</span></p><label>ネット名 <input id="pin-net" maxlength="32"></label><button id="connect-pins" type="button" disabled>論理接続を反映</button><button id="clear-pins" type="button" disabled>選択解除</button><p>形状は設計モデルの参考表示であり、物理的導通やDRCは保証しません。</p>
-<h3>論理接続ビュー（端子番号・ネットラベル）</h3><p>PCB座標とは独立した部品別の論理端子表示です。端子選択は上の基板と同期し、同じネット名・論理接続ボタンを使用します。部品の電気的シンボルやERCではありません。接続解除は関連銅箔がない端子だけに適用できます。</p><div id="logical-pins"></div><button id="disconnect-pin" type="button" disabled>選択した1端子の論理接続を解除</button>
+<h3>論理接続ビュー（端子番号・ネットラベル）</h3><p>PCB座標とは独立した部品別の論理端子表示です。端子選択は上の基板と同期し、同じネット名・論理接続ボタンを使用します。部品の電気的シンボルやERCではありません。接続解除は関連銅箔がない端子だけに適用できます。</p><div id="logical-pins"></div><h4>ネット単位の論理接続</h4><p>選択したネットに属する端子を一覧表示します。端子選択はPCBと共有します。ネット名の変更は関連銅箔の名前にも反映し、端子や形状は変更しません。</p><label>ネット <select id="inspect-net" disabled><option value="">ネットを選択</option></select></label><div id="net-members"></div><label>新しいネット名 <input id="rename-net-value" maxlength="32" disabled></label><button id="rename-net" type="button" disabled>ネット名を変更</button><button id="disconnect-pin" type="button" disabled>選択した1端子の論理接続を解除</button>
 <h3>部品の新規追加</h3><p>既存の独立フットプリント参照JSON（SMD・円形THT・形状付きTHT）を選び、部品番号と配置を入力します。参照の出典情報は保持しますが、実在性・在庫・実装適合性は保証しません。</p>
 <h4>JLCPCB/LCSC部品検索（第三者サービス）</h4>
 <p>検索ボタンを押すと検索語・パッケージだけを tscircuit jlcsearch に送信します。結果は参考情報であり、在庫・実在性・購入可否を保証しません。LCSC番号・メーカー型番・パッケージが一致する単一の登録済みSMD参照だけを選択できます。未知の部品・THTの形状を自動生成しません。</p>

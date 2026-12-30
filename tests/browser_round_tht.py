@@ -592,6 +592,26 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 expect(page.locator("#status")).to_contain_text("配線を編集")
                 assert json.loads(page.locator("#current").input_value())["routes"] == [*doc["routes"][:-1], {**last, "width": .23}]
                 changed_doc = json.loads(page.locator("#current").input_value())
+                old_net = changed_doc["nets"][0]
+                page.locator("#inspect-net").select_option(old_net["name"])
+                expect(page.locator("#net-members button")).to_have_count(len(old_net["pins"]))
+                first_pin = old_net["pins"][0]
+                key_pin = first_pin["ref"] + ":" + first_pin["pin"]
+                page.locator('#net-members [data-logical-pin="' + key_pin + '"]').click()
+                expect(page.locator('#block-preview [data-pad="' + key_pin + '"]')).to_have_attribute("aria-pressed", "true")
+                page.locator("#rename-net-value").fill(changed_doc["nets"][1]["name"])
+                page.locator("#rename-net").click()
+                expect(page.locator("#status")).to_contain_text("変更を拒否")
+                assert json.loads(page.locator("#current").input_value()) == changed_doc
+                page.locator("#rename-net-value").fill("NET_RENAME_TEST")
+                page.locator("#rename-net").click()
+                expect(page.locator("#status")).to_contain_text("ネット名を更新")
+                renamed_doc = json.loads(page.locator("#current").input_value())
+                assert renamed_doc["nets"][0] == {**old_net, "name": "NET_RENAME_TEST"}
+                assert renamed_doc["routes"] == [{**route, "net": "NET_RENAME_TEST"} if route["net"] == old_net["name"] else route for route in changed_doc["routes"]]
+                expect(page.locator("#net-members button")).to_have_count(len(old_net["pins"]))
+                page.locator("#undo-design").click()
+                assert json.loads(page.locator("#current").input_value()) == changed_doc
                 page.locator("#undo-design").click()
                 assert json.loads(page.locator("#current").input_value()) == doc
                 expect(page.locator("#redo-design")).to_be_enabled()
