@@ -4,6 +4,7 @@ import http.server
 import json
 from pathlib import Path
 import threading
+import subprocess
 from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -383,6 +384,46 @@ def run():
             expect(page.locator("#save")).to_be_enabled()
             expect(page.locator("#board")).to_be_disabled()
             expect(page.locator("#route-select")).to_be_disabled()
+            assert page.evaluate("localStorage.length") == 0
+            # Use actual real-IC fixtures, not hand-coded duplicate geometry.
+            fixture_code = """import {readFileSync} from 'node:fs';
+import {functionalShapedFixtures} from './tests/fixtures/shaped-functional-circuits.mjs';
+const read=p=>JSON.parse(readFileSync(p,'utf8'));
+console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-independent-land-patterns.json'),read('tests/fixtures/uniroyal-independent-land-pattern.json'))));"""
+            fixtures = json.loads(subprocess.check_output(
+                ["node", "--input-type=module", "-e", fixture_code], cwd=ROOT, text=True))
+            page.locator('a[href="shaped-circuit-block-editor.html"]').click()
+            for fixture in fixtures:
+                doc = fixture["doc"]
+                page.locator("#width").fill(str(doc["board"]["width"]))
+                page.locator("#height").fill(str(doc["board"]["height"]))
+                page.locator("#layers").select_option("4" if doc["version"] == 2 else "2")
+                page.once("dialog", lambda dialog: dialog.accept()) if page.locator("#current").input_value() else None
+                page.locator("#new").click()
+                for key in ("components", "nets", "routes"):
+                    block = {k: doc[k] if k == key else [] for k in ("components", "nets", "routes")}
+                    page.locator("#block").fill(json.dumps(block))
+                    page.locator("#apply").click()
+                    expect(page.locator("#status")).to_contain_text("回路ブロックを追加")
+                assert json.loads(page.locator("#current").input_value()) == doc
+                expect(page.locator("#summary")).to_contain_text("未配線リンク 0")
+                page.locator("#apply").click()
+                expect(page.locator("#status")).to_contain_text("変更を拒否")
+                assert json.loads(page.locator("#current").input_value()) == doc
+                with page.expect_download() as saved:
+                    page.locator("#save").click()
+                assert json.loads(Path(saved.value.path()).read_text(encoding="utf8")) == doc
+                # A canceled replacement or invalid imported file must not lose the current board.
+                page.once("dialog", lambda dialog: dialog.dismiss())
+                page.locator("#new").click()
+                assert json.loads(page.locator("#current").input_value()) == doc
+                page.locator("#load").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":b"{}"})
+                expect(page.locator("#status")).to_contain_text("読込を拒否")
+                assert json.loads(page.locator("#current").input_value()) == doc
+                page.once("dialog", lambda dialog: dialog.accept())
+                page.locator("#load").set_input_files({"name":"saved.json","mimeType":"application/json","buffer":json.dumps(doc).encode()})
+                expect(page.locator("#status")).to_contain_text("検証して読み込み")
+                assert json.loads(page.locator("#current").input_value()) == doc
             assert page.evaluate("localStorage.length") == 0
             assert not errors, errors
             browser.close()
