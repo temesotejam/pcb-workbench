@@ -185,3 +185,33 @@ export function matchShapedSymbolMap(reference,maps){
   if(pads.size!==match.pins.length||match.pins.some(p=>!pads.has(p.pin)))return null;
   return match;
 }
+
+ // Advisory electrical checks on accepted connectivity and explicitly declared pin maps only.
+ // Never an ERC pass, manufacturing gate, or source authentication.
+export function inspectShapedElectrical(doc,maps){
+  const types=new Map();
+  let total=0,known=0;
+  for(const c of doc.components){
+    const mapping=matchShapedSymbolMap(c.reference,maps);
+    const declared=new Map((mapping?.pins??[]).map(p=>[p.pin,p.type]));
+    for(const p of c.reference.pads){
+      total++;
+      const type=declared.get(p.pin)??"unknown";
+      if(type!=="unknown"){known++;types.set(JSON.stringify([c.ref,p.pin]),type);}
+    }
+  }
+  const issues=[];
+  let incompleteNets=0;
+  for(const n of doc.nets){
+    const pins=n.pins.map(p=>({ref:p.ref,pin:p.pin,type:types.get(JSON.stringify([p.ref,p.pin]))??"unknown"}));
+    const unknown=pins.some(p=>p.type==="unknown");
+    if(unknown)incompleteNets++;
+    const nc=pins.filter(p=>p.type==="no_connect");
+    if(nc.length)issues.push({code:"connected-nc",net:n.name,pins:nc});
+    const drivers=pins.filter(p=>p.type==="output"||p.type==="power_out");
+    if(drivers.length>1)issues.push({code:"multiple-declared-outputs",net:n.name,pins:drivers});
+    if(pins.length&&!unknown&&pins.every(p=>p.type==="input"||p.type==="power_in"))
+      issues.push({code:"input-only-net",net:n.name,pins});
+  }
+  return {total,known,incompleteNets,totalNets:doc.nets.length,issues};
+}
