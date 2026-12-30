@@ -11,11 +11,12 @@ import {auditShapedPinConnections} from "../site/shaped-pin-connections.js";
 import {exportShapedReview} from "../scripts/shaped-plated-review-export.mjs";
 import {auditShapedLandDirectory} from "../scripts/shaped-numbered-land-audit.mjs";
 import {functionalShapedFixtures} from "./fixtures/shaped-functional-circuits.mjs";
+import {exerciseCircuitBlock} from "./fixtures/shaped-circuit-block-checks.mjs";
 import {exerciseConnectedPlacement} from "./fixtures/shaped-connected-placement-checks.mjs";
 const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8"));
 const references=read("./fixtures/ti-independent-land-patterns.json"),resistor=read("./fixtures/uniroyal-independent-land-pattern.json"),catalog=read("../library/catalog.json");
 for(const {id,doc:original,contract} of functionalShapedFixtures(references,resistor)){
-  const doc=exerciseConnectedPlacement(original,contract,assert);
+  const doc=exerciseCircuitBlock(exerciseConnectedPlacement(original,contract,assert),contract,assert);
   const result=auditCircuitTopology(doc,contract);
   assert.equal(result.allMatch,true);assert.equal(result.orderReady,false);
   const renamed=structuredClone(doc);renamed.nets.forEach((n,i)=>n.name="NET_"+i);
