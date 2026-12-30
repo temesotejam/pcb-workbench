@@ -411,6 +411,27 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 assert json.loads(page.locator("#current").input_value()) == doc
                 expect(page.locator("#summary")).to_contain_text("未配線リンク 0")
                 expect(page.locator("#review-handoff")).to_be_enabled()
+                empty = {"components": [], "nets": [], "routes": []}
+                last = doc["routes"][-1]
+                cut = {"remove": {**empty, "routes": [last["id"]]}, "add": empty}
+                page.locator("#block").fill(json.dumps(cut))
+                page.once("dialog", lambda dialog: dialog.dismiss())
+                page.locator("#replace-block").click()
+                assert json.loads(page.locator("#current").input_value()) == doc
+                page.once("dialog", lambda dialog: dialog.accept())
+                page.locator("#replace-block").click()
+                expect(page.locator("#status")).to_contain_text("回路ブロックを更新")
+                assert json.loads(page.locator("#current").input_value())["routes"] == doc["routes"][:-1]
+                restore = {"remove": empty, "add": {**empty, "routes": [last]}}
+                page.locator("#block").fill(json.dumps(restore))
+                page.once("dialog", lambda dialog: dialog.accept())
+                page.locator("#replace-block").click()
+                assert json.loads(page.locator("#current").input_value()) == doc
+                page.locator("#block").fill(json.dumps({"remove": {**empty, "components": [doc["components"][0]["ref"]]}, "add": empty}))
+                page.locator("#replace-block").click()
+                expect(page.locator("#status")).to_contain_text("変更を拒否")
+                assert json.loads(page.locator("#current").input_value()) == doc
+                page.locator("#block").fill(json.dumps({**empty, "routes": doc["routes"]}))
                 with page.expect_popup() as opened:
                     page.locator("#review-handoff").click()
                 review = opened.value
