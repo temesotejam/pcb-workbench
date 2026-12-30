@@ -1,7 +1,7 @@
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
-import {appendFootprintReferences} from "./shaped-footprint-library.js";
+import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
 import {offerShapedReview} from "./shaped-review-handoff.js";
 const $=id=>document.getElementById(id);
 const LIMIT=2000000, options={allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true,includePreview:true};
@@ -55,7 +55,7 @@ function syncLibrary(){
   });
   select.disabled=!current||!library.length;
   $("library-count").textContent=String(library.length);
-  $("library-clear").disabled=!library.length;
+  $("library-clear").disabled=$("library-save-local").disabled=!library.length;
   $("library-evidence").textContent="";
 }
 $("library-import").onchange=async()=>{
@@ -75,6 +75,32 @@ $("library-import").onchange=async()=>{
 $("library-clear").onclick=()=>{
   epoch++;library=[];syncLibrary();
   $("add-component").disabled=!(current&&$("component-reference").files[0]);
+};
+// Storage access is explicit, bounded and fallible; the current board is untouched.
+$("library-save-local").onclick=()=>{
+  try{
+    const raw=encodeFootprintLibrary(library),store=window.localStorage;
+    if(store.getItem(FOOTPRINT_LIBRARY_KEY)!==null&&!window.confirm("ブラウザ内の保存済み参照を置き換えますか？"))return;
+    store.setItem(FOOTPRINT_LIBRARY_KEY,raw);
+    status("参照ライブラリをブラウザ内に保存しました。");
+  }catch(e){status("ライブラリ保存を拒否しました（作業中の参照を保持）："+e.message);}
+};
+$("library-restore-local").onclick=()=>{
+  ++epoch;
+  try{
+    const next=decodeFootprintLibrary(window.localStorage.getItem(FOOTPRINT_LIBRARY_KEY));
+    if(library.length&&!window.confirm("作業中の参照ライブラリを保存済みの参照で置き換えますか？"))return;
+    library=next;syncLibrary();
+    $("component-reference").value="";$("add-component").disabled=true;
+    status("保存済み参照ライブラリを復元しました（実在性・在庫未確認）。");
+  }catch(e){status("ライブラリ復元を拒否しました（作業中の参照を保持）："+e.message);}
+};
+$("library-delete-local").onclick=()=>{
+  try{
+    if(!window.confirm("ブラウザ内の保存済み参照だけを削除しますか？"))return;
+    window.localStorage.removeItem(FOOTPRINT_LIBRARY_KEY);
+    status("保存済み参照ライブラリを削除しました（作業中の参照は保持）。");
+  }catch(e){status("保存済みライブラリの削除を拒否しました："+e.message);}
 };
 $("component-library").onchange=()=>{
   epoch++;$("component-reference").value="";
