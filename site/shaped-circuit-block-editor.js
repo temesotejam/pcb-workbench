@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,defaultShapedSchematicLayout,moveShapedSchematicBlock} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
@@ -314,7 +314,8 @@ function syncSchematicLayoutControls(){
   $("schematic-layout-auto").disabled=!current||!current.components.length;
   $("schematic-layout-apply").disabled=!current;
   $("schematic-layout-clear").disabled=!schematicLayout;
-  select.disabled=$("schematic-layout-move").disabled=!schematicLayout?.positions.length;
+  select.disabled=$("schematic-layout-move").disabled=$("schematic-layout-click").disabled=!schematicLayout?.positions.length;
+  if(!schematicLayout?.positions.length)$("schematic-layout-click").checked=false;
   loadSchematicPosition();
 }
 function loadSchematicPosition(){
@@ -366,9 +367,22 @@ function drawSchematic(){
   const positions=new Map((schematicLayout?.positions??[]).map(p=>[p.ref,p]));
   let canvas=null;
   if(schematicLayout){
-    const w=Math.max(440,...schematicLayout.positions.map(p=>p.x+440));
-    const h=Math.max(100,...schematicLayout.positions.map(p=>p.y+58+references.get(p.ref).pads.length*30));
+    const w=Math.min(30000,480+Math.max(440,...schematicLayout.positions.map(p=>p.x+440)));
+    const h=Math.min(30000,180+Math.max(100,...schematicLayout.positions.map(p=>p.y+58+references.get(p.ref).pads.length*30)));
     canvas=node(root,"svg",{width:w,height:h,viewBox:"0 0 "+w+" "+h,role:"group","aria-label":"回路図自由配置","data-schematic-sheet":"true"});
+    const surface=node(canvas,"rect",{x:0,y:0,width:w,height:h,fill:"#fff","data-schematic-surface":"true"});
+    surface.addEventListener("click",e=>{
+      if(!current||!schematicLayout||!$("schematic-layout-click").checked)return;
+      editSchematicLayout(()=>{
+        const matrix=canvas.getScreenCTM();
+        if(!matrix)throw Error("回路図座標を取得できません");
+        const point=canvas.createSVGPoint();point.x=e.clientX;point.y=e.clientY;
+        const q=point.matrixTransform(matrix.inverse());
+        const next=placeShapedSchematicBlockAt(current,schematicLayout,$("schematic-layout-ref").value,q.x,q.y);
+        $("schematic-layout-click").checked=false;
+        return next;
+      });
+    });
   }
   for(const c of shapedLogicalPinView(current)){
     const mapping=matchShapedSymbolMap(references.get(c.ref),symbolMaps);
@@ -522,7 +536,7 @@ function accept({doc,raw,report},nextHistory=recordShapedHistory(history,raw)){
 }
 function replace(next){
   if(current&&!window.confirm("現在の作業コピーを置き換えます。必要なら先にJSONを保存してください。"))return;
-  schematicLayout=null;$("schematic-layout-json").value="";$("schematic-layout-status").textContent="自動表示";
+  schematicLayout=null;$("schematic-layout-click").checked=false;$("schematic-layout-json").value="";$("schematic-layout-status").textContent="自動表示";
   accept(next,recordShapedHistory(null,next.raw,true));status("作業コピーを検証して読み込みました。");
 }
 function navigateHistory(delta){
