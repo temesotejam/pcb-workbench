@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {offerShapedReview} from "./shaped-review-handoff.js";
@@ -29,6 +29,7 @@ function syncPinSelection(){
   $("pin-selection").textContent=selectedPins.map(pinKey).join(" → ")||"未選択";
   $("connect-pins").disabled=selectedPins.length!==2;
   $("clear-pins").disabled=!selectedPins.length;
+  $("add-selected-route").disabled=selectedPins.length!==2;
   for(const node of $("block-preview").querySelectorAll("[data-pad]")){
     const selected=selectedPins.some(p=>pinKey(p)===node.getAttribute("data-pad"));
     node.setAttribute("stroke",selected?"#fff":"#332a1e");
@@ -40,6 +41,7 @@ function pickPin(p){
   const id=pinKey(p);
   if(selectedPins.some(q=>pinKey(q)===id))selectedPins=selectedPins.filter(q=>pinKey(q)!==id);
   else selectedPins=[...selectedPins.slice(-1),{ref:p.ref,pin:p.pin}];
+  $("route-waypoints").value="[]";
   syncPinSelection();
 }
 function drawPreview(){
@@ -47,7 +49,7 @@ function drawPreview(){
   if(!current||!acceptedReport)return;
   const {width:w,height:h}=current.board,{pads,segments,ratlines,vias=[]}=acceptedReport.preview;
   $("block-preview").setAttribute("viewBox",[-w/2-1,-h/2-1,w+2,h+2].join(" "));
-  svg("rect",{x:-w/2,y:-h/2,width:w,height:h,fill:"#254b3b",stroke:"#9cb8a6","stroke-width":.08});
+  svg("rect",{x:-w/2,y:-h/2,width:w,height:h,"data-board-surface":"true",fill:"#254b3b",stroke:"#9cb8a6","stroke-width":.08});
   for(const p of segments)svg("line",{x1:p.from.x,y1:-p.from.y,x2:p.to.x,y2:-p.to.y,stroke:layerColor[p.layer],"stroke-width":p.width,"stroke-linecap":"round","data-layer":p.layer});
   for(const p of ratlines)svg("line",{x1:p.from.x,y1:-p.from.y,x2:p.to.x,y2:-p.to.y,stroke:"#f0e6ae","stroke-width":.12,"stroke-dasharray":".45 .3","data-ratline":p.net});
   for(const p of vias){
@@ -66,7 +68,35 @@ function drawPreview(){
   }
   syncPinSelection();
 }
-$("clear-pins").onclick=()=>{selectedPins=[];syncPinSelection();};
+$("clear-pins").onclick=()=>{selectedPins=[];$("route-waypoints").value="[]";syncPinSelection();};
+// Click only the bare board surface in the explicitly enabled waypoint mode.
+// Convert SVG screen coordinates back to the shared Y-up millimetre frame.
+$("block-preview").addEventListener("click",e=>{
+  if(!current||selectedPins.length!==2||!$("route-click-waypoint").checked||
+     e.target.getAttribute("data-board-surface")!=="true")return;
+  try{
+    const view=$("block-preview"),matrix=view.getScreenCTM();
+    if(!matrix)throw Error("基板座標を取得できません");
+    const p=view.createSVGPoint();p.x=e.clientX;p.y=e.clientY;
+    const q=p.matrixTransform(matrix.inverse()),snap=v=>Math.round(v*4)/4||0;
+    const x=snap(q.x),y=snap(-q.y),points=bounded($("route-waypoints").value);
+    if(!Array.isArray(points)||points.length>=128||Math.abs(x)>current.board.width/2||Math.abs(y)>current.board.height/2)
+      throw Error("中継点が不正または上限です");
+    points.push({x,y});$("route-waypoints").value=JSON.stringify(points);
+    status("中継点を追加しました（未反映）："+x+", "+y+" mm");
+  }catch(e){status("中継点を拒否しました："+e.message);}
+});
+$("add-selected-route").onclick=()=>{
+  if(!current||selectedPins.length!==2)return;
+  epoch++;
+  try{
+    const next=prepare(addSelectedShapedRoute(current,selectedPins[0],selectedPins[1],{
+      id:$("route-id").value.trim(),layer:$("route-layer").value,
+      width:dimension("route-width"),waypoints:bounded($("route-waypoints").value)
+    }));
+    accept(next);status("端子間の手動配線を追加しました（独立DRC未実行）。");
+  }catch(e){status("変更を拒否しました（元の設計を保持）："+e.message);}
+};
 $("connect-pins").onclick=()=>{
   if(!current||selectedPins.length!==2)return;
   epoch++;
@@ -77,7 +107,8 @@ $("connect-pins").onclick=()=>{
 };
 
 function accept({doc,raw,report}){
-  current=doc;acceptedReport=report;selectedPins=[];epoch++;drawPreview();
+  current=doc;acceptedReport=report;selectedPins=[];epoch++;
+  $("route-waypoints").value="[]";$("route-click-waypoint").checked=false;drawPreview();
   $("current").value=raw;$("save").disabled=$("apply").disabled=$("replace-block").disabled=false;
   $("review-handoff").disabled=!(doc.nets.length&&report.shapedPlatedPreview&&report.preview.ratlines.length===0);
   $("summary").textContent=(doc.version===2?4:2)+"層 / 部品 "+doc.components.length+" / ネット "+doc.nets.length+
