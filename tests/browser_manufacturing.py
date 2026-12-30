@@ -568,6 +568,14 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(author.locator("#status")).to_contain_text("手動配線を追加")
                         assert json.loads(author.locator("#current").input_value())["routes"] == [first_route]
                         expect(author.locator("#add-selected-route")).to_be_disabled()
+                        author.locator("#edit-route-id").select_option(first_route["id"])
+                        author.locator("#edit-route-width").fill("0.23")
+                        author.locator("#update-route").click()
+                        expect(author.locator("#status")).to_contain_text("配線を編集")
+                        author.locator("#edit-route-id").select_option(first_route["id"])
+                        author.locator("#edit-route-width").fill(str(first_route["width"]))
+                        author.locator("#update-route").click()
+                        assert json.loads(author.locator("#current").input_value())["routes"] == [first_route]
                         values = values[1:]
                     if key == "components":
                         author.locator("#library-clear").click() if author.locator("#library-clear").is_enabled() else None

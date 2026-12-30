@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
@@ -197,7 +197,7 @@ function loadPlacement(){
   for(const [id,key] of [["placement-x","x"],["placement-y","y"],["placement-rotation","rotation"]]){
     $(id).disabled=!c;$(id).value=c?String(c.pcb[key]):"";
   }
-  $("placement-click").disabled=$("move-component").disabled=!c;
+  $("placement-click").disabled=$("move-component").disabled=$("remove-component").disabled=!c;
   if(!c)$("placement-click").checked=false;
 }
 $("placement-ref").onchange=loadPlacement;
@@ -213,6 +213,39 @@ $("move-component").onclick=()=>{
     accept(next);status("部品配置を更新しました（独立DRC未実行）。");
   }catch(e){status("変更を拒否しました（元の設計を保持）："+e.message);}
 };
+function syncRouteEditor(){
+  const select=$("edit-route-id");
+  select.replaceChildren();
+  const empty=document.createElement("option");empty.value="";empty.textContent="配線を選択";select.append(empty);
+  for(const r of current.routes){
+    const option=document.createElement("option");option.value=r.id;
+    option.textContent=r.id+" / "+r.net+" / "+pinKey(r.from)+" → "+pinKey(r.to)+" / "+r.layer;
+    select.append(option);
+  }
+  select.value="";select.disabled=!current.routes.length;loadRouteEditor();
+}
+function loadRouteEditor(){
+  const r=current?.routes.find(r=>r.id===$("edit-route-id").value);
+  $("edit-route-width").value=r?String(r.width):"";
+  $("edit-route-waypoints").value=r?JSON.stringify(r.waypoints):"";
+  for(const id of ["edit-route-width","edit-route-waypoints","update-route","remove-route"])$(id).disabled=!r;
+}
+$("edit-route-id").onchange=loadRouteEditor;
+function commitExplicitEdit(make,message,confirmation){
+  if(!current)return;
+  epoch++;
+  try{
+    const next=prepare(make());
+    if(confirmation&&!window.confirm(confirmation))return;
+    accept(next);status(message+"（独立DRC未実行）。");
+  }catch(e){status("変更を拒否しました（元の設計を保持）："+e.message);}
+}
+$("remove-component").onclick=()=>commitExplicitEdit(
+  ()=>removeShapedComponent(current,$("placement-ref").value),"部品を削除しました","選択した未接続部品を削除しますか？");
+$("remove-route").onclick=()=>commitExplicitEdit(
+  ()=>removeShapedRoute(current,$("edit-route-id").value),"配線を削除しました","選択した配線だけを削除しますか？");
+$("update-route").onclick=()=>commitExplicitEdit(
+  ()=>editShapedRoute(current,$("edit-route-id").value,{width:dimension("edit-route-width"),waypoints:bounded($("edit-route-waypoints").value)}),"配線を編集しました",null);
 function boardPoint(e){
   const view=$("block-preview"),matrix=view.getScreenCTM();
   if(!matrix)throw Error("基板座標を取得できません");
@@ -315,7 +348,7 @@ $("connect-pins").onclick=()=>{
 
 function accept({doc,raw,report}){
   current=doc;acceptedReport=report;selectedPins=[];epoch++;
-  $("route-waypoints").value="[]";$("route-click-waypoint").checked=false;drawLogicalPins();drawPreview();syncPlacement();resetComponentForm();
+  $("route-waypoints").value="[]";$("route-click-waypoint").checked=false;drawLogicalPins();drawPreview();syncPlacement();syncRouteEditor();resetComponentForm();
   $("current").value=raw;$("save").disabled=$("apply").disabled=$("replace-block").disabled=false;
   $("review-handoff").disabled=!(doc.nets.length&&report.shapedPlatedPreview&&report.preview.ratlines.length===0);
   $("summary").textContent=(doc.version===2?4:2)+"層 / 部品 "+doc.components.length+" / ネット "+doc.nets.length+

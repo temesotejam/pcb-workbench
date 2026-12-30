@@ -1,7 +1,7 @@
 // Add an explicit circuit block to a detached editable board, in one transaction.
 // No implicit nets, copper, component replacement, or manufacturing approval.
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
-import {disconnectReviewPin} from "./round-tht-edit.js";
+import {disconnectReviewPin,removeReviewComponent,removeReviewRoute} from "./round-tht-edit.js";
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
 const options={allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true};
 export function appendShapedCircuitBlock(doc,request){
@@ -101,4 +101,27 @@ export function disconnectShapedPin(doc,p){
   const next=disconnectReviewPin(doc,p);
   buildRoundThtReviewBoard(next,options);
   return next;
+}
+
+// Explicit non-cascading object edits. Retain the shared board validation gate.
+export function removeShapedComponent(doc,ref){
+  buildRoundThtReviewBoard(doc,options);
+  const next=removeReviewComponent(doc,ref);
+  buildRoundThtReviewBoard(next,options);
+  return next;
+}
+export function removeShapedRoute(doc,id){
+  buildRoundThtReviewBoard(doc,options);
+  const next=removeReviewRoute(doc,id);
+  buildRoundThtReviewBoard(next,options);
+  return next;
+}
+// Preserve route identity, layer, endpoints, order and net; edit only width and intermediate points.
+export function editShapedRoute(doc,id,request){
+  buildRoundThtReviewBoard(doc,options);
+  if(!exact(request,"waypoints,width")||!doc.routes.some(r=>r.id===id))
+    throw Error("Invalid route edit");
+  const candidate={...doc,routes:doc.routes.map(r=>r.id===id?{...r,width:request.width,waypoints:request.waypoints}:r)};
+  buildRoundThtReviewBoard(candidate,options);
+  return structuredClone(candidate);
 }

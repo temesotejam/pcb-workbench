@@ -582,21 +582,35 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 empty = {"components": [], "nets": [], "routes": []}
                 last = doc["routes"][-1]
                 cut = {"remove": {**empty, "routes": [last["id"]]}, "add": empty}
-                page.locator("#block").fill(json.dumps(cut))
+                page.locator("#edit-route-id").select_option(last["id"])
+                page.locator("#edit-route-width").fill("0")
+                page.locator("#update-route").click()
+                expect(page.locator("#status")).to_contain_text("変更を拒否")
+                assert json.loads(page.locator("#current").input_value()) == doc
+                page.locator("#edit-route-width").fill("0.23")
+                page.locator("#update-route").click()
+                expect(page.locator("#status")).to_contain_text("配線を編集")
+                assert json.loads(page.locator("#current").input_value())["routes"] == [*doc["routes"][:-1], {**last, "width": .23}]
+                page.locator("#edit-route-id").select_option(last["id"])
+                page.locator("#edit-route-width").fill(str(last["width"]))
+                page.locator("#update-route").click()
+                assert json.loads(page.locator("#current").input_value()) == doc
+                page.locator("#edit-route-id").select_option(last["id"])
                 page.once("dialog", lambda dialog: dialog.dismiss())
-                page.locator("#replace-block").click()
+                page.locator("#remove-route").click()
                 assert json.loads(page.locator("#current").input_value()) == doc
                 page.once("dialog", lambda dialog: dialog.accept())
-                page.locator("#replace-block").click()
-                expect(page.locator("#status")).to_contain_text("回路ブロックを更新")
+                page.locator("#remove-route").click()
+                expect(page.locator("#status")).to_contain_text("配線を削除")
+                assert json.loads(page.locator("#current").input_value())["nets"] == doc["nets"]
                 assert json.loads(page.locator("#current").input_value())["routes"] == doc["routes"][:-1]
                 restore = {"remove": empty, "add": {**empty, "routes": [last]}}
                 page.locator("#block").fill(json.dumps(restore))
                 page.once("dialog", lambda dialog: dialog.accept())
                 page.locator("#replace-block").click()
                 assert json.loads(page.locator("#current").input_value()) == doc
-                page.locator("#block").fill(json.dumps({"remove": {**empty, "components": [doc["components"][0]["ref"]]}, "add": empty}))
-                page.locator("#replace-block").click()
+                page.locator("#placement-ref").select_option(doc["components"][0]["ref"])
+                page.locator("#remove-component").click()
                 expect(page.locator("#status")).to_contain_text("変更を拒否")
                 assert json.loads(page.locator("#current").input_value()) == doc
                 page.locator("#block").fill(json.dumps({**empty, "routes": doc["routes"]}))

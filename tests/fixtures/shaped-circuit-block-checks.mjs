@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin} from "../../site/shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute} from "../../site/shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "../../site/round-tht-board.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary} from "../../site/shaped-footprint-library.js";
 import {auditCircuitTopology} from "../../site/shaped-topology-contract.js";
@@ -135,6 +135,23 @@ export function exerciseCircuitBlock(doc,contract,assert){
   assert.equal(auditCircuitTopology(cut,contract).allMatch,true);
   assert.deepEqual(replaceShapedCircuitBlock(cut,{remove:none(),add:{...none(),routes:[last]}}),doc);
   const original=JSON.stringify(routed);
+  assert.deepEqual(removeShapedComponent(addShapedComponent(empty,probe.ref,probe.reference,probe.pcb),probe.ref),empty);
+  assert.throws(()=>removeShapedComponent(routed,probe.ref));
+  assert.throws(()=>removeShapedComponent(routed,"MISSING"));
+  assert.deepEqual(removeShapedRoute(routed,last.id),cut);
+  assert.throws(()=>removeShapedRoute(routed,"MISSING"));
+  const edited=editShapedRoute(routed,last.id,{width:.23,waypoints:last.waypoints});
+  assert.deepEqual(edited.routes,[...doc.routes.slice(0,-1),{...last,width:.23}]);
+  assert.deepEqual(edited.nets,doc.nets);
+  assert.deepEqual(edited.components,doc.components);
+  assert.deepEqual(editShapedRoute(edited,last.id,{width:last.width,waypoints:last.waypoints}),doc);
+  for(const request of [{width:0,waypoints:last.waypoints},{width:.23,waypoints:[{x:200,y:0}]},{width:.23,waypoints:last.waypoints,net:"OTHER"}]){
+    assert.throws(()=>editShapedRoute(routed,last.id,request));
+    assert.equal(JSON.stringify(routed),original);
+  }
+  assert.throws(()=>editShapedRoute(routed,"MISSING",{width:.23,waypoints:[]}));
+  edited.routes[0].width=5;
+  assert.equal(JSON.stringify(routed),original);
   for(const request of [
     {remove:none(),add:none()},
     {remove:{...none(),components:[doc.components[0].ref]},add:none()},
