@@ -61,6 +61,9 @@ $("schematic-wire-start").onclick=()=>{
   $("schematic-layout-click").checked=false;syncPinSelection();
 };
 $("schematic-wire-cancel").onclick=cancelSchematicWire;
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&schematicWireName!==null){e.preventDefault();cancelSchematicWire();}
+});
 function pickPin(p,fromSchematic=false){
   if(schematicWireName!==null&&!fromSchematic)cancelSchematicWire();
   const id=pinKey(p);
@@ -69,7 +72,8 @@ function pickPin(p,fromSchematic=false){
   $("route-waypoints").value="[]";
   if(schematicWireName!==null&&selectedPins.length===2){
     const name=schematicWireName;
-    if(!commitPinConnection(name))cancelSchematicWire();
+    if(commitPinConnection(name))$("pin-net").value=name;
+    else cancelSchematicWire();
     return;
   }
   syncPinSelection();
