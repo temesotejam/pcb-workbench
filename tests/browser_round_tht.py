@@ -593,9 +593,26 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                             expect(page.locator('#logical-pins [data-logical-pin="' + key_pin + '"]')).to_have_attribute("aria-pressed", "true")
                             expect(page.locator('#block-preview [data-pad="' + key_pin + '"]')).to_have_attribute("aria-pressed", "true")
                         expect(page.locator("#connect-pins")).to_be_enabled()
-                        page.locator("#pin-net").fill("GRAPH_TEST")
-                        page.locator("#connect-pins").click()
+                        page.locator("#clear-pins").click()
+                        before_wire = page.locator("#current").input_value()
+                        page.locator("#schematic-wire-name").fill("invalid name")
+                        page.locator("#schematic-wire-start").click()
+                        expect(page.locator("#status")).to_contain_text("拒否")
+                        assert page.locator("#current").input_value() == before_wire
+                        page.locator("#schematic-wire-name").fill("GRAPH_TEST")
+                        page.locator("#schematic-wire-start").click()
+                        pin_a = first[0]["ref"] + ":" + first[0]["pin"]
+                        pin_b = first[1]["ref"] + ":" + first[1]["pin"]
+                        page.locator('#logical-schematic [data-schematic-pin="' + pin_a + '"]').click()
+                        expect(page.locator("#schematic-wire-status")).to_contain_text(pin_a)
+                        assert page.locator("#current").input_value() == before_wire
+                        page.locator("#schematic-wire-cancel").click()
+                        assert page.locator("#current").input_value() == before_wire
+                        page.locator("#schematic-wire-start").click()
+                        page.locator('#logical-schematic [data-schematic-pin="' + pin_a + '"]').click()
+                        page.locator('#logical-schematic [data-schematic-pin="' + pin_b + '"]').press("Enter")
                         expect(page.locator("#status")).to_contain_text("端子を論理ネットに接続")
+                        expect(page.locator("#schematic-wire-cancel")).to_be_disabled()
                         graph_doc = json.loads(page.locator("#current").input_value())
                         assert graph_doc["nets"] == [{"name":"GRAPH_TEST","pins":first}]
                         assert graph_doc["routes"] == []
