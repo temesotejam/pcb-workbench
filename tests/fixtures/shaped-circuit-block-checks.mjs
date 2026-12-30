@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock} from "../../site/shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute} from "../../site/shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "../../site/round-tht-board.js";
 import {auditCircuitTopology} from "../../site/shaped-topology-contract.js";
 export function exerciseCircuitBlock(doc,contract,assert){
@@ -13,6 +13,20 @@ export function exerciseCircuitBlock(doc,contract,assert){
   assert.deepEqual(placed.nets,[]);
   assert.deepEqual(connected.routes,[]);
   assert.equal(auditCircuitTopology(connected,contract).allMatch,true);
+  const firstRoute=doc.routes[0], {net,from,to,...routeRequest}=firstRoute;
+  const authored=addSelectedShapedRoute(connected,from,to,routeRequest);
+  assert.deepEqual(authored.routes,[firstRoute]);
+  assert.deepEqual(authored.nets,connected.nets);
+  assert.deepEqual(connected.routes,[]);
+  assert.deepEqual(appendShapedCircuitBlock(authored,{components:[],nets:[],routes:doc.routes.slice(1)}),doc);
+  assert.throws(()=>addSelectedShapedRoute(authored,to,from,{...routeRequest,id:"DUPLICATE"}));
+  for(const request of [{...routeRequest,width:0},{...routeRequest,layer:"invalid"},{...routeRequest,waypoints:[{x:200,y:0}]},{...routeRequest,net:"OTHER"}]){
+    assert.throws(()=>addSelectedShapedRoute(connected,from,to,request));
+    assert.deepEqual(connected.routes,[]);
+  }
+  assert.throws(()=>addSelectedShapedRoute(connected,from,from,routeRequest));
+  assert.throws(()=>addSelectedShapedRoute(connected,from,{ref:"MISSING",pin:"1"},routeRequest));
+  assert.throws(()=>addSelectedShapedRoute(connected,from,doc.nets.find(n=>n.name!==net).pins[0],routeRequest));
   const routed=appendShapedCircuitBlock(connected,third);
   assert.deepEqual(routed,doc);
   assert.deepEqual(buildRoundThtReviewBoard(routed,{allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true,includePreview:true}).preview.ratlines,[]);

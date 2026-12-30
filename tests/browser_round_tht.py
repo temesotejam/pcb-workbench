@@ -403,6 +403,30 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 expect(page.locator("#review-handoff")).to_be_disabled()
                 for key in ("components", "nets", "routes"):
                     block = {k: doc[k] if k == key else [] for k in ("components", "nets", "routes")}
+                    if key == "routes":
+                        first_route = doc["routes"][0]
+                        for pin in (first_route["from"], first_route["to"]):
+                            page.locator('#block-preview [data-pad="' + pin["ref"] + ":" + pin["pin"] + '"]').press("Enter")
+                        page.locator("#route-id").fill(first_route["id"])
+                        page.locator("#route-layer").select_option(first_route["layer"])
+                        page.locator("#route-click-waypoint").check()
+                        page.locator("#block-preview").scroll_into_view_if_needed()
+                        point = page.locator("#block-preview").evaluate("""svg => { const p=svg.createSVGPoint(); p.x=16; p.y=-16; const q=p.matrixTransform(svg.getScreenCTM()); return [q.x,q.y]; }""")
+                        page.mouse.click(*point)
+                        assert json.loads(page.locator("#route-waypoints").input_value()) == [{"x":16,"y":16}]
+                        page.locator("#route-click-waypoint").uncheck()
+                        page.locator("#route-width").fill("0")
+                        page.locator("#route-waypoints").fill(json.dumps(first_route["waypoints"]))
+                        before_route = json.loads(page.locator("#current").input_value())
+                        page.locator("#add-selected-route").click()
+                        expect(page.locator("#status")).to_contain_text("変更を拒否")
+                        assert json.loads(page.locator("#current").input_value()) == before_route
+                        page.locator("#route-width").fill(str(first_route["width"]))
+                        page.locator("#add-selected-route").click()
+                        expect(page.locator("#status")).to_contain_text("手動配線を追加")
+                        assert json.loads(page.locator("#current").input_value())["routes"] == [first_route]
+                        expect(page.locator("#add-selected-route")).to_be_disabled()
+                        block["routes"] = doc["routes"][1:]
                     page.locator("#block").fill(json.dumps(block))
                     page.locator("#apply").click()
                     expect(page.locator("#status")).to_contain_text("回路ブロックを追加")
