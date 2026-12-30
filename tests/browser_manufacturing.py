@@ -536,7 +536,19 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 author.locator("#layers").select_option("4" if doc["version"] == 2 else "2")
                 author.locator("#new").click()
                 for key in ("components", "nets", "routes"):
-                    author.locator("#block").fill(json.dumps({k: doc[k] if k == key else [] for k in ("components", "nets", "routes")}))
+                    values = doc[key]
+                    if key == "nets":
+                        # Create the entire first logical net using graphical pad selection.
+                        first = values[0]
+                        author.locator("#pin-net").fill(first["name"])
+                        for endpoint_pin in first["pins"][1:]:
+                            for pin in (first["pins"][0], endpoint_pin):
+                                author.locator('#block-preview [data-pad="' + pin["ref"] + ":" + pin["pin"] + '"]').press("Enter")
+                            author.locator("#connect-pins").click()
+                            expect(author.locator("#status")).to_contain_text("端子を論理ネットに接続")
+                        assert json.loads(author.locator("#current").input_value())["nets"] == [first]
+                        values = values[1:]
+                    author.locator("#block").fill(json.dumps({k: values if k == key else [] for k in ("components", "nets", "routes")}))
                     author.locator("#apply").click()
                     expect(author.locator("#status")).to_contain_text("回路ブロックを追加")
                 raw_source = author.locator("#current").input_value().encode()
