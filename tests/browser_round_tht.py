@@ -400,13 +400,32 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 page.locator("#layers").select_option("4" if doc["version"] == 2 else "2")
                 page.once("dialog", lambda dialog: dialog.accept()) if page.locator("#current").input_value() else None
                 page.locator("#new").click()
+                expect(page.locator("#review-handoff")).to_be_disabled()
                 for key in ("components", "nets", "routes"):
                     block = {k: doc[k] if k == key else [] for k in ("components", "nets", "routes")}
                     page.locator("#block").fill(json.dumps(block))
                     page.locator("#apply").click()
                     expect(page.locator("#status")).to_contain_text("回路ブロックを追加")
+                    if key != "routes":
+                        expect(page.locator("#review-handoff")).to_be_disabled()
                 assert json.loads(page.locator("#current").input_value()) == doc
                 expect(page.locator("#summary")).to_contain_text("未配線リンク 0")
+                expect(page.locator("#review-handoff")).to_be_enabled()
+                with page.expect_popup() as opened:
+                    page.locator("#review-handoff").click()
+                review = opened.value
+                try:
+                    expect(review.locator("#fresh-source-note")).to_contain_text("スナップショットを受信")
+                    expect(review.locator("#fresh-source-note")).to_contain_text("未送信")
+                    expect(review.locator("#status")).to_contain_text("スナップショット受信済み")
+                    assert review.evaluate("window.opener === null")
+                    assert review.evaluate("localStorage.length") == 0
+                    review.once("dialog", lambda dialog: dialog.dismiss())
+                    review.locator("#fresh-open").click()
+                    expect(review.locator("#status")).to_contain_text("スナップショット受信済み")
+                finally:
+                    review.close()
+                assert json.loads(page.locator("#current").input_value()) == doc
                 page.locator("#apply").click()
                 expect(page.locator("#status")).to_contain_text("変更を拒否")
                 assert json.loads(page.locator("#current").input_value()) == doc
