@@ -76,3 +76,11 @@ export function moveShapedComponent(doc,ref,pcb){
   buildRoundThtReviewBoard(candidate,options);
   return structuredClone(candidate);
 }
+
+ // Explicit new component from a standalone footprint reference, not a catalog claim.
+export function addShapedComponent(doc,ref,reference,pcb){
+  if(typeof ref!=="string"||!exact(pcb,"rotation,x,y")||
+     !reference||!["pcbwb-exact-footprint-reference","pcbwb-round-tht-reference","pcbwb-shaped-tht-reference"].includes(reference.format))
+    throw Error("Invalid component or standalone reference");
+  return appendShapedCircuitBlock(doc,{components:[{ref,reference,pcb}],nets:[],routes:[]});
+}

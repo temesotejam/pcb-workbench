@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent} from "../../site/shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent} from "../../site/shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "../../site/round-tht-board.js";
 import {auditCircuitTopology} from "../../site/shaped-topology-contract.js";
 export function exerciseCircuitBlock(doc,contract,assert){
@@ -8,7 +8,24 @@ export function exerciseCircuitBlock(doc,contract,assert){
   const second={components:[],nets:doc.nets,routes:[]};
   const third={components:[],nets:[],routes:doc.routes};
   const raw=JSON.stringify(doc),blank=JSON.stringify(empty);
-  const placed=appendShapedCircuitBlock(empty,first);
+  const placed=doc.components.reduce((draft,c)=>addShapedComponent(draft,c.ref,c.reference,c.pcb),empty);
+  assert.deepEqual(placed,appendShapedCircuitBlock(empty,first));
+  assert.equal(JSON.stringify(empty),blank);
+  const probe=doc.components[0],before=JSON.stringify(placed);
+  for(const [ref,reference,pcb] of [
+    [probe.ref,probe.reference,probe.pcb],
+    ["X99",{...probe.reference,format:"unknown"},probe.pcb],
+    ["X99",probe.reference,{...probe.pcb,x:100}],
+    ["X99",probe.reference,{...probe.pcb,rotation:45}],
+    ["X99",probe.reference,{...probe.pcb,side:"bottom"}],
+    ["X99",null,probe.pcb]
+  ]){
+    assert.throws(()=>addShapedComponent(placed,ref,reference,pcb));
+    assert.equal(JSON.stringify(placed),before);
+  }
+  const lone=addShapedComponent(empty,probe.ref,probe.reference,probe.pcb);
+  lone.components[0].reference.pads[0].x=99;
+  assert.equal(JSON.stringify(doc),raw);
   const connected=appendShapedCircuitBlock(placed,second);
   assert.deepEqual(placed.nets,[]);
   assert.deepEqual(connected.routes,[]);

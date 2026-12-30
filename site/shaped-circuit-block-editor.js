@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {offerShapedReview} from "./shaped-review-handoff.js";
@@ -44,6 +44,30 @@ function pickPin(p){
   $("route-waypoints").value="[]";
   syncPinSelection();
 }
+function resetComponentForm(){
+  for(const id of ["component-reference","component-ref","component-x","component-y","component-rotation"])$(id).disabled=!current;
+  $("component-reference").value="";$("component-ref").value="";
+  $("component-x").value=$("component-y").value="0";$("component-rotation").value="0";
+  $("add-component").disabled=true;
+}
+// Edits to the form invalidate an in-flight file read, as do accepted design changes.
+for(const id of ["component-reference","component-ref","component-x","component-y","component-rotation"]){
+  $(id).oninput=()=>{epoch++;$("add-component").disabled=!(current&&$("component-reference").files[0]);};
+  $(id).onchange=$(id).oninput;
+}
+$("add-component").onclick=async()=>{
+  const file=$("component-reference").files[0];
+  if(!current||!file)return;
+  const token=++epoch,source=current,ref=$("component-ref").value.trim(),
+    pcb={x:dimension("component-x"),y:dimension("component-y"),rotation:Number($("component-rotation").value)};
+  try{
+    if(file.size>LIMIT)throw Error("JSON上限2 MB");
+    const raw=await file.text();
+    if(token!==epoch||source!==current)return;
+    const next=prepare(addShapedComponent(source,ref,bounded(raw),pcb));
+    accept(next);status("部品を追加しました（独立DRC未実行）。");
+  }catch(e){if(token===epoch)status("変更を拒否しました（元の設計を保持）："+e.message);}
+};
 function syncPlacement(){
   const select=$("placement-ref");
   select.replaceChildren();
@@ -152,7 +176,7 @@ $("connect-pins").onclick=()=>{
 
 function accept({doc,raw,report}){
   current=doc;acceptedReport=report;selectedPins=[];epoch++;
-  $("route-waypoints").value="[]";$("route-click-waypoint").checked=false;drawPreview();syncPlacement();
+  $("route-waypoints").value="[]";$("route-click-waypoint").checked=false;drawPreview();syncPlacement();resetComponentForm();
   $("current").value=raw;$("save").disabled=$("apply").disabled=$("replace-block").disabled=false;
   $("review-handoff").disabled=!(doc.nets.length&&report.shapedPlatedPreview&&report.preview.ratlines.length===0);
   $("summary").textContent=(doc.version===2?4:2)+"層 / 部品 "+doc.components.length+" / ネット "+doc.nets.length+
