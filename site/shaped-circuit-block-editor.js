@@ -1,9 +1,10 @@
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
+import {connectReviewPins} from "./round-tht-edit.js";
 import {offerShapedReview} from "./shaped-review-handoff.js";
 const $=id=>document.getElementById(id);
 const LIMIT=2000000, options={allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true,includePreview:true};
-let current=null,epoch=0;
+let current=null,epoch=0,acceptedReport=null,selectedPins=[];
 const status=message=>{$("status").textContent=message;};
 function bounded(raw){
   if(raw.length>LIMIT||new TextEncoder().encode(raw).length>LIMIT)throw Error("JSON上限2 MB");
@@ -14,8 +15,69 @@ function prepare(doc){
   bounded(raw);
   return {doc,raw,report};
 }
+// Exact model preview, not a physical DRC or a footprint-body drawing.
+// Reuse the placed geometry, routed segments and ratlines from the validator.
+const NS="http://www.w3.org/2000/svg",layerColor={top:"#e99b51",inner1:"#d68de6",inner2:"#72d6a4",bottom:"#79b4f2"};
+function svg(tag,attrs,text){
+  const node=document.createElementNS(NS,tag);
+  for(const [k,v] of Object.entries(attrs))node.setAttribute(k,String(v));
+  if(text!==undefined)node.textContent=text;
+  $("block-preview").append(node);return node;
+}
+function pinKey(p){return p.ref+":"+p.pin;}
+function syncPinSelection(){
+  $("pin-selection").textContent=selectedPins.map(pinKey).join(" → ")||"未選択";
+  $("connect-pins").disabled=selectedPins.length!==2;
+  $("clear-pins").disabled=!selectedPins.length;
+  for(const node of $("block-preview").querySelectorAll("[data-pad]")){
+    const selected=selectedPins.some(p=>pinKey(p)===node.getAttribute("data-pad"));
+    node.setAttribute("stroke",selected?"#fff":"#332a1e");
+    node.setAttribute("stroke-width",selected?.16:.04);
+    node.setAttribute("aria-pressed",String(selected));
+  }
+}
+function pickPin(p){
+  const id=pinKey(p);
+  if(selectedPins.some(q=>pinKey(q)===id))selectedPins=selectedPins.filter(q=>pinKey(q)!==id);
+  else selectedPins=[...selectedPins.slice(-1),{ref:p.ref,pin:p.pin}];
+  syncPinSelection();
+}
+function drawPreview(){
+  $("block-preview").replaceChildren();
+  if(!current||!acceptedReport)return;
+  const {width:w,height:h}=current.board,{pads,segments,ratlines,vias=[]}=acceptedReport.preview;
+  $("block-preview").setAttribute("viewBox",[-w/2-1,-h/2-1,w+2,h+2].join(" "));
+  svg("rect",{x:-w/2,y:-h/2,width:w,height:h,fill:"#254b3b",stroke:"#9cb8a6","stroke-width":.08});
+  for(const p of segments)svg("line",{x1:p.from.x,y1:-p.from.y,x2:p.to.x,y2:-p.to.y,stroke:layerColor[p.layer],"stroke-width":p.width,"stroke-linecap":"round","data-layer":p.layer});
+  for(const p of ratlines)svg("line",{x1:p.from.x,y1:-p.from.y,x2:p.to.x,y2:-p.to.y,stroke:"#f0e6ae","stroke-width":.12,"stroke-dasharray":".45 .3","data-ratline":p.net});
+  for(const p of vias){
+    svg("circle",{cx:p.x,cy:-p.y,r:p.diameter/2,fill:"#d7b773","data-via":p.net});
+    svg("circle",{cx:p.x,cy:-p.y,r:p.drill/2,fill:"#19232e"});
+  }
+  for(const p of pads){
+    const id=pinKey(p),attrs={fill:"#d7b773","data-pad":id,tabindex:0,role:"button","aria-label":id};
+    const node=p.shape==="circle"?svg("circle",{...attrs,cx:p.x,cy:-p.y,r:p.radius}):
+      svg("rect",{...attrs,x:p.x-p.width/2,y:-p.y-p.height/2,width:p.width,height:p.height,
+        rx:p.shape==="pill"?p.radius:0,transform:"rotate("+(-p.rotation)+" "+p.x+" "+(-p.y)+")"});
+    node.addEventListener("click",()=>pickPin(p));
+    node.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pickPin(p);}});
+    if(p.drill!==undefined)svg("circle",{cx:p.x,cy:-p.y,r:p.drill/2,fill:"#19232e","pointer-events":"none","data-drill":id});
+    svg("text",{x:p.x,y:-p.y-.6,fill:"#fff","font-size":.5,"text-anchor":"middle","pointer-events":"none"},id);
+  }
+  syncPinSelection();
+}
+$("clear-pins").onclick=()=>{selectedPins=[];syncPinSelection();};
+$("connect-pins").onclick=()=>{
+  if(!current||selectedPins.length!==2)return;
+  epoch++;
+  try{
+    const next=prepare(connectReviewPins(current,selectedPins[0],selectedPins[1],$("pin-net").value.trim()));
+    accept(next);status("端子を論理ネットに接続しました（銅箔未追加・独立DRC未実行）。");
+  }catch(e){status("変更を拒否しました（元の設計を保持）："+e.message);}
+};
+
 function accept({doc,raw,report}){
-  current=doc;epoch++;
+  current=doc;acceptedReport=report;selectedPins=[];epoch++;drawPreview();
   $("current").value=raw;$("save").disabled=$("apply").disabled=$("replace-block").disabled=false;
   $("review-handoff").disabled=!(doc.nets.length&&report.shapedPlatedPreview&&report.preview.ratlines.length===0);
   $("summary").textContent=(doc.version===2?4:2)+"層 / 部品 "+doc.components.length+" / ネット "+doc.nets.length+
