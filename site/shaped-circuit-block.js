@@ -250,3 +250,10 @@ export function moveShapedSchematicBlock(doc,layout,ref,x,y){
   if(!accepted.positions.some(p=>p.ref===ref))throw Error("Unknown schematic component");
   return parseShapedSchematicLayout(doc,{...accepted,positions:accepted.positions.map(p=>p.ref===ref?{ref,x,y}:p)});
 }
+
+// Convert a sheet-space click to an explicit, validated integer block position.
+// No PCB geometry, connectivity or input layout mutation.
+export function placeShapedSchematicBlockAt(doc,layout,ref,x,y){
+  if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0)throw Error("Invalid schematic click coordinates");
+  return moveShapedSchematicBlock(doc,layout,ref,Math.round(x),Math.round(y));
+}
