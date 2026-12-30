@@ -570,8 +570,15 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(author.locator("#add-selected-route")).to_be_disabled()
                         values = values[1:]
                     if key == "components":
+                        author.locator("#library-clear").click() if author.locator("#library-clear").is_enabled() else None
+                        references = []
                         for component in values:
-                            author.locator("#component-reference").set_input_files({"name":"reference.json","mimeType":"application/json","buffer":json.dumps(component["reference"]).encode()})
+                            if component["reference"] not in references:
+                                references.append(component["reference"])
+                        author.locator("#library-import").set_input_files([{"name":f"ref{i}.json","mimeType":"application/json","buffer":json.dumps(ref).encode()} for i,ref in enumerate(references)])
+                        expect(author.locator("#library-count")).to_have_text(str(len(references)))
+                        for component in values:
+                            author.locator("#component-library").select_option(str(references.index(component["reference"])))
                             author.locator("#component-ref").fill(component["ref"])
                             author.locator("#component-x").fill(str(component["pcb"]["x"]))
                             author.locator("#component-y").fill(str(component["pcb"]["y"]))
