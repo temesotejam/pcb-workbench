@@ -571,6 +571,18 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         graph_doc = json.loads(page.locator("#current").input_value())
                         assert graph_doc["nets"] == [{"name":"GRAPH_TEST","pins":first}]
                         assert graph_doc["routes"] == []
+
+                        # Declared-only electrical advisory; incomplete coverage never implies ERC pass.
+                        ref0 = next(c["reference"] for c in doc["components"] if c["ref"] == first[0]["ref"])
+                        nc_mapping = {"manufacturerPart":ref0["manufacturerPart"],"package":ref0["package"],"lcsc":ref0.get("lcsc"),"source":"Synthetic regression only","pins":[{"pin":p["pin"],"name":"TEST_"+p["pin"],"type":"no_connect" if p["pin"] == first[0]["pin"] else "unknown"} for p in ref0["pads"]]}
+                        page.locator("#symbol-map-json").fill(json.dumps({**collection,"maps":[nc_mapping]}))
+                        page.locator("#symbol-map-apply").click()
+                        expect(page.locator("#electrical-review-issues [data-electrical-issue='connected-nc']")).to_contain_text("GRAPH_TEST")
+                        expect(page.locator("#electrical-review-summary")).to_contain_text("ERC未実施")
+                        assert json.loads(page.locator("#current").input_value()) == graph_doc
+                        page.locator("#symbol-map-clear").click()
+                        expect(page.locator("#electrical-review-issues li")).to_have_count(0)
+                        expect(page.locator("#electrical-review-summary")).to_contain_text("申告属性あり 0 /")
                         expect(page.locator("#block-preview [data-ratline]")).to_have_count(1)
                         for pin in first:
                             expect(page.locator('#logical-pins [data-logical-pin="' + pin["ref"] + ":" + pin["pin"] + '"]')).to_contain_text("GRAPH_TEST")
