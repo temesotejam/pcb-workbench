@@ -17,7 +17,12 @@ body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;ba
 <label for="current">現在の設計JSON（読取専用）</label><textarea id="current" rows="12" readonly spellcheck="false"></textarea>
 <button id="save" type="button" disabled>現在の設計JSONを保存</button>
 <p id="summary">設計未選択</p></section>
-<section><h2>基板プレビュー・端子接続</h2><p>ランドをクリック（またはTabとEnter）して2端子を選択し、ネット名を指定して接続します。既存の異なるネットの結合や銅箔の追加は行いません。配線色：表面＝橙、内層1＝紫、内層2＝緑、裏面＝青。破線は未配線の論理接続です。</p><svg id="block-preview" aria-label="基板ランド・配線プレビュー" viewBox="-19 -19 38 38" style="width:100%;height:360px;background:#19232e;display:block"></svg><p>選択端子：<span id="pin-selection" aria-live="polite">未選択</span></p><label>ネット名 <input id="pin-net" maxlength="32"></label><button id="connect-pins" type="button" disabled>論理接続を反映</button><button id="clear-pins" type="button" disabled>選択解除</button><p>形状は設計モデルの参考表示であり、物理的導通やDRCは保証しません。</p></section>
+<section><h2>基板プレビュー・端子接続</h2><p>ランドをクリック（またはTabとEnter）して2端子を選択し、ネット名を指定して接続します。既存の異なるネットの結合や銅箔の追加は行いません。配線色：表面＝橙、内層1＝紫、内層2＝緑、裏面＝青。破線は未配線の論理接続です。</p><svg id="block-preview" aria-label="基板ランド・配線プレビュー" viewBox="-19 -19 38 38" style="width:100%;height:360px;background:#19232e;display:block"></svg><p>選択端子：<span id="pin-selection" aria-live="polite">未選択</span></p><label>ネット名 <input id="pin-net" maxlength="32"></label><button id="connect-pins" type="button" disabled>論理接続を反映</button><button id="clear-pins" type="button" disabled>選択解除</button><p>形状は設計モデルの参考表示であり、物理的導通やDRCは保証しません。</p>
+<h3>選択端子の手動配線</h3><p>同じ論理ネットの2端子を始点・終点の順に選択し、配線ID・開始層・幅を指定します。自動配線ではありません。</p>
+<label>配線ID <input id="route-id" maxlength="32" value="T1"></label><label>開始層 <select id="route-layer"><option value="top">表面</option><option value="inner1">内層1（4層のみ）</option><option value="inner2">内層2（4層のみ）</option><option value="bottom">裏面</option></select></label><label>幅 mm <input id="route-width" type="number" min=".05" max="5" step="any" value=".22"></label>
+<label><input type="checkbox" id="route-click-waypoint">基板の空き面をクリックして中継点を追加（0.25 mmグリッド）</label>
+<label for="route-waypoints">中継点JSON（順序付き、mm、Y上向き）</label><textarea id="route-waypoints" rows="3" maxlength="65536">[]</textarea>
+<p>空配列は直線。クリックまたはJSON入力で中継点を設定します。端子選択を変えると中継点は消去されます。ビアは既存の明示的なJSON形式で指定できます。独立DRCは別途必要です。</p><button id="add-selected-route" type="button" disabled>手動配線を反映</button></section>
 <section><h2>追加する回路ブロック</h2>
 <p>components（ref, reference, pcb）、nets（name, pins）、routes（id, net, from, to, layer, width, waypoints）を指定します。各配列は空でも構いませんが、少なくとも1件の追加が必要です。既存ネットの結合・更新や自動配線は行いません。すべての寸法はmm。</p>
 <label for="block">追加JSON（2 MBまで）</label><textarea id="block" rows="16" maxlength="2000000" spellcheck="false">{"components":[],"nets":[],"routes":[]}</textarea>
