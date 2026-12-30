@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
@@ -6,7 +6,7 @@ import {offerShapedReview} from "./shaped-review-handoff.js";
 import {requestParts,uniqueLocalReferenceIndex} from "./live-part-search.js";
 const $=id=>document.getElementById(id);
 const LIMIT=2000000, options={allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true,includePreview:true};
-let current=null,epoch=0,acceptedReport=null,selectedPins=[],library=[];
+let current=null,epoch=0,acceptedReport=null,selectedPins=[],library=[],history=null;
 const status=message=>{$("status").textContent=message;};
 function bounded(raw){
   if(raw.length>LIMIT||new TextEncoder().encode(raw).length>LIMIT)throw Error("JSON上限2 MB");
@@ -346,7 +346,10 @@ $("connect-pins").onclick=()=>{
   }catch(e){status("変更を拒否しました（元の設計を保持）："+e.message);}
 };
 
-function accept({doc,raw,report}){
+function accept({doc,raw,report},nextHistory=recordShapedHistory(history,raw)){
+  history=nextHistory;
+  $("undo-design").disabled=!stepShapedHistory(history,-1);
+  $("redo-design").disabled=!stepShapedHistory(history,1);
   current=doc;acceptedReport=report;selectedPins=[];epoch++;
   $("route-waypoints").value="[]";$("route-click-waypoint").checked=false;drawLogicalPins();drawPreview();syncPlacement();syncRouteEditor();resetComponentForm();
   $("current").value=raw;$("save").disabled=$("apply").disabled=$("replace-block").disabled=false;
@@ -356,8 +359,21 @@ function accept({doc,raw,report}){
 }
 function replace(next){
   if(current&&!window.confirm("現在の作業コピーを置き換えます。必要なら先にJSONを保存してください。"))return;
-  accept(next);status("作業コピーを検証して読み込みました。");
+  accept(next,recordShapedHistory(null,next.raw,true));status("作業コピーを検証して読み込みました。");
 }
+function navigateHistory(delta){
+  const next=stepShapedHistory(history,delta);
+  if(!next)return;
+  ++epoch;
+  try{
+    // Validate again before moving the history cursor; all derived UI is refreshed.
+    const prepared=prepare(bounded(next.entries[next.index]));
+    accept(prepared,next);
+    status(delta<0?"設計変更を元に戻しました（独立DRC未実行）。":"設計変更をやり直しました（独立DRC未実行）。");
+  }catch(e){status("履歴の復元を拒否しました（元の設計を保持）："+e.message);}
+}
+$("undo-design").onclick=()=>navigateHistory(-1);
+$("redo-design").onclick=()=>navigateHistory(1);
 const dimension=id=>$(id).value.trim()===""?NaN:Number($(id).value);
 $("new").onclick=()=>{
   epoch++;
