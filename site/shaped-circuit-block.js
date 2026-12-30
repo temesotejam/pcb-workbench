@@ -125,3 +125,19 @@ export function editShapedRoute(doc,id,request){
   buildRoundThtReviewBoard(candidate,options);
   return structuredClone(candidate);
 }
+
+// Bounded session-only history of already accepted serialized board snapshots.
+// Each entry is immutable text; navigation does not modify the source history.
+export function recordShapedHistory(history,raw,reset=false){
+  if(typeof raw!=="string"||!raw.length||raw.length>2000000)throw Error("Invalid history snapshot");
+  if(reset||!history)return {entries:[raw],index:0};
+  if(history.entries[history.index]===raw)return history;
+  const entries=[...history.entries.slice(0,history.index+1),raw].slice(-21);
+  return {entries,index:entries.length-1};
+}
+export function stepShapedHistory(history,delta){
+  if(!history||!(delta===-1||delta===1))return null;
+  const index=history.index+delta;
+  if(index<0||index>=history.entries.length)return null;
+  return {entries:history.entries,index};
+}
