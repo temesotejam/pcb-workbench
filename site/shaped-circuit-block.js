@@ -47,3 +47,19 @@ export function replaceShapedCircuitBlock(doc,request){
   buildRoundThtReviewBoard(candidate,options);
   return structuredClone(candidate);
 }
+
+// Manual route authoring from selected pad identities. The net is derived
+// from the current snapshot, not from an independently entered name.
+export function addSelectedShapedRoute(doc,from,to,request){
+  const endpoint=p=>exact(p,"pin,ref")&&typeof p.ref==="string"&&typeof p.pin==="string";
+  const same=(a,b)=>a.ref===b.ref&&a.pin===b.pin;
+  if(!endpoint(from)||!endpoint(to)||same(from,to)||!exact(request,"id,layer,waypoints,width"))
+    throw Error("Invalid selected route");
+  const net=doc.nets.find(n=>[from,to].every(p=>n.pins.some(q=>same(p,q))));
+  if(!net)throw Error("Select two pads on the same logical net");
+  if(doc.routes.some(r=>r.layer===request.layer&&((same(r.from,from)&&same(r.to,to))||(same(r.from,to)&&same(r.to,from)))))
+    throw Error("A route between these pads already exists on this start layer");
+  return appendShapedCircuitBlock(doc,{components:[],nets:[],routes:[{
+    id:request.id,net:net.name,from,to,layer:request.layer,width:request.width,waypoints:request.waypoints
+  }]});
+}
