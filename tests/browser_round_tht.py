@@ -610,9 +610,15 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         assert page.locator("#current").input_value() == before_wire
                         page.locator("#schematic-wire-start").click()
                         page.locator('#logical-schematic [data-schematic-pin="' + pin_a + '"]').click()
+                        page.keyboard.press("Escape")
+                        expect(page.locator("#schematic-wire-cancel")).to_be_disabled()
+                        assert page.locator("#current").input_value() == before_wire
+                        page.locator("#schematic-wire-start").click()
+                        page.locator('#logical-schematic [data-schematic-pin="' + pin_a + '"]').click()
                         page.locator('#logical-schematic [data-schematic-pin="' + pin_b + '"]').press("Enter")
                         expect(page.locator("#status")).to_contain_text("端子を論理ネットに接続")
                         expect(page.locator("#schematic-wire-cancel")).to_be_disabled()
+                        expect(page.locator("#pin-net")).to_have_value("GRAPH_TEST")
                         graph_doc = json.loads(page.locator("#current").input_value())
                         assert graph_doc["nets"] == [{"name":"GRAPH_TEST","pins":first}]
                         assert graph_doc["routes"] == []
