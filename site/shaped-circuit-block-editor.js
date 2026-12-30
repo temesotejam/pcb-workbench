@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
@@ -32,6 +32,10 @@ function syncPinSelection(){
   $("connect-pins").disabled=selectedPins.length!==2;
   $("clear-pins").disabled=!selectedPins.length;
   $("add-selected-route").disabled=selectedPins.length!==2;
+  $("disconnect-pin").disabled=selectedPins.length!==1||!current?.nets.some(n=>n.pins.some(p=>pinKey(p)===pinKey(selectedPins[0])));
+  for(const node of $("logical-pins").querySelectorAll("[data-logical-pin]")){
+    node.setAttribute("aria-pressed",String(selectedPins.some(p=>pinKey(p)===node.getAttribute("data-logical-pin"))));
+  }
   for(const node of $("block-preview").querySelectorAll("[data-pad]")){
     const selected=selectedPins.some(p=>pinKey(p)===node.getAttribute("data-pad"));
     node.setAttribute("stroke",selected?"#fff":"#332a1e");
@@ -219,6 +223,31 @@ function boardPoint(e){
     throw Error("基板座標が不正です");
   return {x,y};
 }
+function drawLogicalPins(){
+  const root=$("logical-pins");root.replaceChildren();
+  if(!current)return;
+  for(const c of shapedLogicalPinView(current)){
+    const group=document.createElement("fieldset"),heading=document.createElement("legend");
+    heading.textContent=c.ref+" / "+c.part;group.append(heading);
+    for(const p of c.pins){
+      const button=document.createElement("button");
+      button.type="button";button.textContent=p.pin+" — "+(p.net??"未接続");
+      button.setAttribute("data-logical-pin",pinKey(p));
+      button.setAttribute("aria-label",pinKey(p)+" "+(p.net??"未接続"));
+      button.onclick=()=>pickPin(p);group.append(button);
+    }
+    root.append(group);
+  }
+}
+$("disconnect-pin").onclick=()=>{
+  if(!current||selectedPins.length!==1)return;
+  epoch++;
+  try{
+    const next=prepare(disconnectShapedPin(current,selectedPins[0]));
+    if(!window.confirm("選択端子の論理接続だけを解除しますか？"))return;
+    accept(next);status("端子の論理接続を解除しました（独立DRC未実行）。");
+  }catch(e){status("変更を拒否しました（元の設計を保持）："+e.message);}
+};
 function drawPreview(){
   $("block-preview").replaceChildren();
   if(!current||!acceptedReport)return;
@@ -286,7 +315,7 @@ $("connect-pins").onclick=()=>{
 
 function accept({doc,raw,report}){
   current=doc;acceptedReport=report;selectedPins=[];epoch++;
-  $("route-waypoints").value="[]";$("route-click-waypoint").checked=false;drawPreview();syncPlacement();resetComponentForm();
+  $("route-waypoints").value="[]";$("route-click-waypoint").checked=false;drawLogicalPins();drawPreview();syncPlacement();resetComponentForm();
   $("current").value=raw;$("save").disabled=$("apply").disabled=$("replace-block").disabled=false;
   $("review-handoff").disabled=!(doc.nets.length&&report.shapedPlatedPreview&&report.preview.ratlines.length===0);
   $("summary").textContent=(doc.version===2?4:2)+"層 / 部品 "+doc.components.length+" / ネット "+doc.nets.length+

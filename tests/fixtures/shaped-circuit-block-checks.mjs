@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent} from "../../site/shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin} from "../../site/shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "../../site/round-tht-board.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary} from "../../site/shaped-footprint-library.js";
 import {auditCircuitTopology} from "../../site/shaped-topology-contract.js";
@@ -55,6 +55,20 @@ export function exerciseCircuitBlock(doc,contract,assert){
   assert.deepEqual(placed.nets,[]);
   assert.deepEqual(connected.routes,[]);
   assert.equal(auditCircuitTopology(connected,contract).allMatch,true);
+  const logical=shapedLogicalPinView(connected);
+  assert.deepEqual(logical.map(c=>c.ref),doc.components.map(c=>c.ref));
+  assert.equal(logical.flatMap(c=>c.pins).length,doc.components.reduce((n,c)=>n+c.reference.pads.length,0));
+  for(const p of logical.flatMap(c=>c.pins))
+    assert.equal(p.net,doc.nets.find(n=>n.pins.some(q=>q.ref===p.ref&&q.pin===p.pin))?.name??null);
+  const pin=doc.routes[0].from,old=JSON.stringify(connected);
+  const disconnected=disconnectShapedPin(connected,pin);
+  assert.equal(shapedLogicalPinView(disconnected).flatMap(c=>c.pins).find(p=>p.ref===pin.ref&&p.pin===pin.pin).net,null);
+  assert.deepEqual(disconnected.components,connected.components);
+  assert.deepEqual(disconnected.routes,[]);
+  assert.throws(()=>disconnectShapedPin(disconnected,pin));
+  assert.throws(()=>disconnectShapedPin(doc,pin));
+  assert.equal(JSON.stringify(connected),old);
+  assert.equal(JSON.stringify(doc),raw);
   const target=connected.components[0],beforeMove=JSON.stringify(connected);
   const changedPcb={x:8,y:8,rotation:(target.pcb.rotation+90)%360};
   const moved=moveShapedComponent(connected,target.ref,changedPcb);

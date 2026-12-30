@@ -1,6 +1,7 @@
 // Add an explicit circuit block to a detached editable board, in one transaction.
 // No implicit nets, copper, component replacement, or manufacturing approval.
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
+import {disconnectReviewPin} from "./round-tht-edit.js";
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
 const options={allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true};
 export function appendShapedCircuitBlock(doc,request){
@@ -83,4 +84,21 @@ export function addShapedComponent(doc,ref,reference,pcb){
      !reference||!["pcbwb-exact-footprint-reference","pcbwb-round-tht-reference","pcbwb-shaped-tht-reference"].includes(reference.format))
     throw Error("Invalid component or standalone reference");
   return appendShapedCircuitBlock(doc,{components:[{ref,reference,pcb}],nets:[],routes:[]});
+}
+
+// Logical pin-label view: one projection of the accepted board, independent of PCB positions.
+// Physical pin numbers are not inferred electrical functions or symbol definitions.
+export function shapedLogicalPinView(doc){
+  const owners=new Map();
+  for(const n of doc.nets)for(const p of n.pins)owners.set(p.ref+":"+p.pin,n.name);
+  return doc.components.map(c=>({ref:c.ref,part:c.reference.manufacturerPart,
+    pins:c.reference.pads.map(p=>({ref:c.ref,pin:p.pin,net:owners.get(c.ref+":"+p.pin)??null}))}));
+}
+// Never remove copper implicitly. Validate the full result before accepting.
+export function disconnectShapedPin(doc,p){
+  buildRoundThtReviewBoard(doc,options);
+  if(!exact(p,"pin,ref"))throw Error("Invalid selected pin");
+  const next=disconnectReviewPin(doc,p);
+  buildRoundThtReviewBoard(next,options);
+  return next;
 }
