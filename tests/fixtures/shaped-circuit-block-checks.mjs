@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute} from "../../site/shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory} from "../../site/shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "../../site/round-tht-board.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary} from "../../site/shaped-footprint-library.js";
 import {auditCircuitTopology} from "../../site/shaped-topology-contract.js";
@@ -150,6 +150,27 @@ export function exerciseCircuitBlock(doc,contract,assert){
     assert.equal(JSON.stringify(routed),original);
   }
   assert.throws(()=>editShapedRoute(routed,"MISSING",{width:.23,waypoints:[]}));
+  // The same history functions used by the browser preserve whole accepted board snapshots.
+  const firstSnapshot=JSON.stringify(routed),secondSnapshot=JSON.stringify(edited),thirdSnapshot=JSON.stringify(cut);
+  const h0=recordShapedHistory(null,firstSnapshot),h1=recordShapedHistory(h0,secondSnapshot);
+  const h2=recordShapedHistory(h1,thirdSnapshot),back=stepShapedHistory(h2,-1);
+  assert.deepEqual(JSON.parse(back.entries[back.index]),edited);
+  assert.deepEqual(JSON.parse(stepShapedHistory(back,-1).entries[0]),routed);
+  assert.deepEqual(stepShapedHistory(back,1),h2);
+  assert.equal(stepShapedHistory(h2,1),null);
+  assert.equal(stepShapedHistory(h0,-1),null);
+  assert.equal(recordShapedHistory(back,secondSnapshot),back);
+  const fork=recordShapedHistory(back,JSON.stringify(empty));
+  assert.equal(stepShapedHistory(fork,1),null);
+  assert.equal(h2.entries[2],thirdSnapshot);
+  assert.deepEqual(recordShapedHistory(h2,firstSnapshot,true),h0);
+  let boundedHistory=h0;
+  for(let i=0;i<25;i++)boundedHistory=recordShapedHistory(boundedHistory,String(i));
+  assert.equal(boundedHistory.entries.length,21);
+  assert.equal(boundedHistory.entries[0],"4");
+  assert.equal(boundedHistory.index,20);
+  assert.throws(()=>recordShapedHistory(h0,""));
+  assert.throws(()=>recordShapedHistory(h0,"x".repeat(2000001)));
   edited.routes[0].width=5;
   assert.equal(JSON.stringify(routed),original);
   for(const request of [
