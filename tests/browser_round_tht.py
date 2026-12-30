@@ -534,8 +534,11 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(page.locator("#block-preview [data-pad]")).to_have_count(sum(len(c["reference"]["pads"]) for c in doc["components"]))
                         first = doc["nets"][0]["pins"][:2]
                         assert len(first) == 2
+                        expect(page.locator("#logical-pins [data-logical-pin]")).to_have_count(sum(len(c["reference"]["pads"]) for c in doc["components"]))
                         for pin in first:
-                            page.locator('#block-preview [data-pad="' + pin["ref"] + ":" + pin["pin"] + '"]').press("Enter")
+                            key_pin = pin["ref"] + ":" + pin["pin"]
+                            page.locator('#logical-pins [data-logical-pin="' + key_pin + '"]').click()
+                            expect(page.locator('#block-preview [data-pad="' + key_pin + '"]')).to_have_attribute("aria-pressed", "true")
                         expect(page.locator("#connect-pins")).to_be_enabled()
                         page.locator("#pin-net").fill("GRAPH_TEST")
                         page.locator("#connect-pins").click()
@@ -544,6 +547,18 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         assert graph_doc["nets"] == [{"name":"GRAPH_TEST","pins":first}]
                         assert graph_doc["routes"] == []
                         expect(page.locator("#block-preview [data-ratline]")).to_have_count(1)
+                        for pin in first:
+                            expect(page.locator('#logical-pins [data-logical-pin="' + pin["ref"] + ":" + pin["pin"] + '"]')).to_contain_text("GRAPH_TEST")
+                        key_pin = first[1]["ref"] + ":" + first[1]["pin"]
+                        page.locator('#logical-pins [data-logical-pin="' + key_pin + '"]').click()
+                        page.once("dialog", lambda dialog: dialog.accept())
+                        page.locator("#disconnect-pin").click()
+                        assert json.loads(page.locator("#current").input_value())["nets"] == [{"name":"GRAPH_TEST","pins":first[:1]}]
+                        expect(page.locator('#logical-pins [data-logical-pin="' + key_pin + '"]')).to_contain_text("未接続")
+                        for pin in first:
+                            page.locator('#logical-pins [data-logical-pin="' + pin["ref"] + ":" + pin["pin"] + '"]').click()
+                        page.locator("#connect-pins").click()
+                        assert json.loads(page.locator("#current").input_value()) == graph_doc
                         for pin in first:
                             page.locator('#block-preview [data-pad="' + pin["ref"] + ":" + pin["pin"] + '"]').press("Enter")
                         page.locator("#pin-net").fill("OTHER")

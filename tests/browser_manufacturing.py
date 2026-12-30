@@ -546,7 +546,7 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         author.locator("#pin-net").fill(first["name"])
                         for endpoint_pin in first["pins"][1:]:
                             for pin in (first["pins"][0], endpoint_pin):
-                                author.locator('#block-preview [data-pad="' + pin["ref"] + ":" + pin["pin"] + '"]').press("Enter")
+                                author.locator('#logical-pins [data-logical-pin="' + pin["ref"] + ":" + pin["pin"] + '"]').click()
                             author.locator("#connect-pins").click()
                             expect(author.locator("#status")).to_contain_text("端子を論理ネットに接続")
                         assert json.loads(author.locator("#current").input_value())["nets"] == [first]
