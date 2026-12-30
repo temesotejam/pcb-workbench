@@ -1,5 +1,6 @@
 import {appendShapedCircuitBlock} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
+import {offerShapedReview} from "./shaped-review-handoff.js";
 const $=id=>document.getElementById(id);
 const LIMIT=2000000, options={allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true,includePreview:true};
 let current=null,epoch=0;
@@ -16,6 +17,7 @@ function prepare(doc){
 function accept({doc,raw,report}){
   current=doc;epoch++;
   $("current").value=raw;$("save").disabled=$("apply").disabled=false;
+  $("review-handoff").disabled=!(doc.nets.length&&report.shapedPlatedPreview&&report.preview.ratlines.length===0);
   $("summary").textContent=(doc.version===2?4:2)+"層 / 部品 "+doc.components.length+" / ネット "+doc.nets.length+
     " / 配線 "+doc.routes.length+" / 未配線リンク "+report.preview.ratlines.length+"（独立DRC未実行・発注不可）";
 }
@@ -56,4 +58,17 @@ $("save").onclick=()=>{
   const url=URL.createObjectURL(new Blob([JSON.stringify(current,null,2)],{type:"application/json"}));
   const a=document.createElement("a");a.href=url;a.download="DO_NOT_ORDER-circuit-block.json";
   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+
+// Only an accepted, fully routed shaped draft can stage a separate review tab.
+// The receiver still requires explicit confirmation before contacting the server.
+$("review-handoff").onclick=()=>{
+  if(!current)return;
+  try{
+    const report=buildRoundThtReviewBoard(current,{...options,includeShapedReviewBoard:true,includeRouteIdentity:true});
+    if(!current.nets.length||report.board!==null||typeof report.shapedReviewBoard!=="string"||report.preview.ratlines.length)
+      throw Error("論理ネットがあり、完全配線済みの新パッド形状設計が必要です");
+    offerShapedReview(prepare(current).raw);
+    status("独立レビュー画面を開きました。受信確認後に新規検証を実行してください（未送信・発注不可）。");
+  }catch(e){status("引き継ぎ不可（元の設計を保持）："+e.message);}
 };

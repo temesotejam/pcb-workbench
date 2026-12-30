@@ -516,6 +516,81 @@ def check_local_identity_browser(context, origin, fixture_dir):
             finally:
                 review.close()
 
+        # Real browser authoring -> explicit snapshot handoff -> actual KiCad service.
+        fixture_code = """import {readFileSync} from 'node:fs';
+import {functionalShapedFixtures} from './tests/fixtures/shaped-functional-circuits.mjs';
+const read=p=>JSON.parse(readFileSync(p,'utf8'));
+console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-independent-land-patterns.json'),read('tests/fixtures/uniroyal-independent-land-pattern.json'))));"""
+        functional = json.loads(subprocess.check_output(
+            ["node", "--input-type=module", "-e", fixture_code], cwd=ROOT, text=True))
+        for fixture in functional:
+            if fixture["id"] not in ("schmitt-pulldown-2layer", "dual-follower-4layer"):
+                continue
+            doc = fixture["doc"]
+            author = context.new_page()
+            author.on("pageerror", lambda error: errors.append(str(error)))
+            try:
+                author.goto(origin + "/shaped-circuit-block-editor.html")
+                author.locator("#width").fill(str(doc["board"]["width"]))
+                author.locator("#height").fill(str(doc["board"]["height"]))
+                author.locator("#layers").select_option("4" if doc["version"] == 2 else "2")
+                author.locator("#new").click()
+                for key in ("components", "nets", "routes"):
+                    author.locator("#block").fill(json.dumps({k: doc[k] if k == key else [] for k in ("components", "nets", "routes")}))
+                    author.locator("#apply").click()
+                    expect(author.locator("#status")).to_contain_text("回路ブロックを追加")
+                raw_source = author.locator("#current").input_value().encode()
+                assert json.loads(raw_source) == doc
+                with author.expect_popup() as opened:
+                    author.locator("#review-handoff").click()
+                review = opened.value
+                review.on("pageerror", lambda error: errors.append(str(error)))
+                sent = []
+                review.on("request", lambda request: sent.append(request.url) if request.method == "POST" else None)
+                try:
+                    expect(review.locator("#fresh-source-note")).to_contain_text("未送信", timeout=30000)
+                    review.once("dialog", lambda dialog: dialog.dismiss())
+                    review.locator("#fresh-open").click()
+                    assert not sent, sent
+                    endpoint = origin + "/api/shaped-plated-assembly-reference"
+                    review.once("dialog", lambda dialog: dialog.accept())
+                    with review.expect_response(lambda response: response.url == endpoint and response.request.method == "POST", timeout=390000) as received:
+                        review.locator("#fresh-open").click()
+                    response = received.value
+                    assert response.status == 200
+                    assert response.request.post_data_buffer == raw_source
+                    expect(review.locator("#status")).to_contain_text("新規検証応答の内部整合性確認済み", timeout=390000)
+                    bundle = response.body()
+                    assert response.headers["x-pcbwb-source-sha256"] == hashlib.sha256(raw_source).hexdigest()
+                    assert response.headers["x-pcbwb-bundle-sha256"] == hashlib.sha256(bundle).hexdigest()
+                    with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+                        manifest = json.loads(archive.read("review-manifest.json"))
+                        assert json.loads(archive.read("design.json")) == doc
+                        assert manifest["orderReady"] is False
+                        assert manifest["independentDrcExecuted"] is True
+                        assert manifest["drc"]["errors"] == manifest["drc"]["unconnected"] == 0
+                        assert manifest["copperLayers"] == (4 if doc["version"] == 2 else 2)
+                        # The shaped delivery contract includes an unhashed review marker.
+                        # Check exact inventory (including duplicate entries), not a subset.
+                        expected_names = set(manifest["files"]) | {"review-manifest.json", "DO_NOT_ORDER.txt"}
+                        assert not {"review-manifest.json", "DO_NOT_ORDER.txt"} & set(manifest["files"])
+                        assert len(expected_names) == (17 if doc["version"] == 2 else 15)
+                        assert len(archive.namelist()) == len(expected_names)
+                        assert set(archive.namelist()) == expected_names
+                        assert b"REVIEW ONLY" in archive.read("DO_NOT_ORDER.txt")
+                        for name, record in manifest["files"].items():
+                            data = archive.read(name)
+                            assert len(data) == record["bytes"]
+                            assert hashlib.sha256(data).hexdigest() == record["sha256"]
+                    assert sent == [endpoint]
+                    assert author.locator("#current").input_value().encode() == raw_source
+                    assert author.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial
+                    print("Live browser circuit block manufacturing:", fixture["id"], flush=True)
+                finally:
+                    review.close()
+            finally:
+                author.close()
+
         for four in (False, True):
             lt("load").set_input_files({"name":"shaped-live.json","mimeType":"application/json",
                                         "buffer":json.dumps(shaped).encode()})
