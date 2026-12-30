@@ -572,9 +572,11 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         author.locator("#edit-route-width").fill("0.23")
                         author.locator("#update-route").click()
                         expect(author.locator("#status")).to_contain_text("配線を編集")
-                        author.locator("#edit-route-id").select_option(first_route["id"])
-                        author.locator("#edit-route-width").fill(str(first_route["width"]))
-                        author.locator("#update-route").click()
+                        author.locator("#undo-design").click()
+                        assert json.loads(author.locator("#current").input_value())["routes"] == [first_route]
+                        author.locator("#redo-design").click()
+                        assert json.loads(author.locator("#current").input_value())["routes"] == [{**first_route, "width": .23}]
+                        author.locator("#undo-design").click()
                         assert json.loads(author.locator("#current").input_value())["routes"] == [first_route]
                         values = values[1:]
                     if key == "components":
