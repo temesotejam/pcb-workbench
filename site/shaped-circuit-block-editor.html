@@ -18,6 +18,11 @@ body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;ba
 <button id="save" type="button" disabled>現在の設計JSONを保存</button>
 <p id="summary">設計未選択</p></section>
 <section><h2>基板プレビュー・端子接続</h2><p>ランドをクリック（またはTabとEnter）して2端子を選択し、ネット名を指定して接続します。既存の異なるネットの結合や銅箔の追加は行いません。配線色：表面＝橙、内層1＝紫、内層2＝緑、裏面＝青。破線は未配線の論理接続です。</p><svg id="block-preview" aria-label="基板ランド・配線プレビュー" viewBox="-19 -19 38 38" style="width:100%;height:360px;background:#19232e;display:block"></svg><p>選択端子：<span id="pin-selection" aria-live="polite">未選択</span></p><label>ネット名 <input id="pin-net" maxlength="32"></label><button id="connect-pins" type="button" disabled>論理接続を反映</button><button id="clear-pins" type="button" disabled>選択解除</button><p>形状は設計モデルの参考表示であり、物理的導通やDRCは保証しません。</p>
+<h3>部品の移動・回転</h3><p>部品番号を選択し、中心座標（mm、Y上向き）と回転角を指定します。関連する銅箔配線がある部品は移動できません。論理ネットは保持し、独立DRCは別途必要です。</p>
+<label>部品 <select id="placement-ref" disabled><option value="">部品を選択</option></select></label>
+<label>X mm <input id="placement-x" type="number" step="any" disabled></label><label>Y mm <input id="placement-y" type="number" step="any" disabled></label>
+<label>回転 <select id="placement-rotation" disabled><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+<label><input type="checkbox" id="placement-click" disabled>基板の空き面をクリックして配置座標を指定（0.25 mmグリッド、未反映）</label><button id="move-component" type="button" disabled>部品配置を反映</button>
 <h3>選択端子の手動配線</h3><p>同じ論理ネットの2端子を始点・終点の順に選択し、配線ID・開始層・幅を指定します。自動配線ではありません。</p>
 <label>配線ID <input id="route-id" maxlength="32" value="T1"></label><label>開始層 <select id="route-layer"><option value="top">表面</option><option value="inner1">内層1（4層のみ）</option><option value="inner2">内層2（4層のみ）</option><option value="bottom">裏面</option></select></label><label>幅 mm <input id="route-width" type="number" min=".05" max="5" step="any" value=".22"></label>
 <label><input type="checkbox" id="route-click-waypoint">基板の空き面をクリックして中継点を追加（0.25 mmグリッド）</label>

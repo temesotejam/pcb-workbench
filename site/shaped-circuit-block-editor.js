@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {offerShapedReview} from "./shaped-review-handoff.js";
@@ -44,6 +44,47 @@ function pickPin(p){
   $("route-waypoints").value="[]";
   syncPinSelection();
 }
+function syncPlacement(){
+  const select=$("placement-ref");
+  select.replaceChildren();
+  const empty=document.createElement("option");empty.value="";empty.textContent="部品を選択";select.append(empty);
+  for(const c of current.components){
+    const option=document.createElement("option");option.value=c.ref;option.textContent=c.ref;select.append(option);
+  }
+  select.value="";select.disabled=!current.components.length;
+  $("placement-click").checked=false;loadPlacement();
+}
+function loadPlacement(){
+  const c=current?.components.find(c=>c.ref===$("placement-ref").value);
+  for(const [id,key] of [["placement-x","x"],["placement-y","y"],["placement-rotation","rotation"]]){
+    $(id).disabled=!c;$(id).value=c?String(c.pcb[key]):"";
+  }
+  $("placement-click").disabled=$("move-component").disabled=!c;
+  if(!c)$("placement-click").checked=false;
+}
+$("placement-ref").onchange=loadPlacement;
+$("placement-click").onchange=()=>{if($("placement-click").checked)$("route-click-waypoint").checked=false;};
+$("route-click-waypoint").onchange=()=>{if($("route-click-waypoint").checked)$("placement-click").checked=false;};
+$("move-component").onclick=()=>{
+  if(!current||!$("placement-ref").value)return;
+  epoch++;
+  try{
+    const next=prepare(moveShapedComponent(current,$("placement-ref").value,{
+      x:dimension("placement-x"),y:dimension("placement-y"),rotation:Number($("placement-rotation").value)
+    }));
+    accept(next);status("部品配置を更新しました（独立DRC未実行）。");
+  }catch(e){status("変更を拒否しました（元の設計を保持）："+e.message);}
+};
+function boardPoint(e){
+  const view=$("block-preview"),matrix=view.getScreenCTM();
+  if(!matrix)throw Error("基板座標を取得できません");
+  const p=view.createSVGPoint();p.x=e.clientX;p.y=e.clientY;
+  const q=p.matrixTransform(matrix.inverse()),snap=v=>Math.round(v*4)/4||0;
+  const x=snap(q.x),y=snap(-q.y);
+  if(!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(x)>current.board.width/2||Math.abs(y)>current.board.height/2)
+    throw Error("基板座標が不正です");
+  return {x,y};
+}
 function drawPreview(){
   $("block-preview").replaceChildren();
   if(!current||!acceptedReport)return;
@@ -72,16 +113,19 @@ $("clear-pins").onclick=()=>{selectedPins=[];$("route-waypoints").value="[]";syn
 // Click only the bare board surface in the explicitly enabled waypoint mode.
 // Convert SVG screen coordinates back to the shared Y-up millimetre frame.
 $("block-preview").addEventListener("click",e=>{
-  if(!current||selectedPins.length!==2||!$("route-click-waypoint").checked||
-     e.target.getAttribute("data-board-surface")!=="true")return;
+  if(!current||e.target.getAttribute("data-board-surface")!=="true")return;
+  if($("placement-click").checked&&$("placement-ref").value){
+    try{
+      const {x,y}=boardPoint(e);
+      $("placement-x").value=String(x);$("placement-y").value=String(y);
+      status("配置座標を選択しました（未反映）："+x+", "+y+" mm");
+    }catch(e){status("配置座標を拒否しました："+e.message);}
+    return;
+  }
+  if(selectedPins.length!==2||!$("route-click-waypoint").checked)return;
   try{
-    const view=$("block-preview"),matrix=view.getScreenCTM();
-    if(!matrix)throw Error("基板座標を取得できません");
-    const p=view.createSVGPoint();p.x=e.clientX;p.y=e.clientY;
-    const q=p.matrixTransform(matrix.inverse()),snap=v=>Math.round(v*4)/4||0;
-    const x=snap(q.x),y=snap(-q.y),points=bounded($("route-waypoints").value);
-    if(!Array.isArray(points)||points.length>=128||Math.abs(x)>current.board.width/2||Math.abs(y)>current.board.height/2)
-      throw Error("中継点が不正または上限です");
+    const {x,y}=boardPoint(e),points=bounded($("route-waypoints").value);
+    if(!Array.isArray(points)||points.length>=128)throw Error("中継点が不正または上限です");
     points.push({x,y});$("route-waypoints").value=JSON.stringify(points);
     status("中継点を追加しました（未反映）："+x+", "+y+" mm");
   }catch(e){status("中継点を拒否しました："+e.message);}
@@ -108,7 +152,7 @@ $("connect-pins").onclick=()=>{
 
 function accept({doc,raw,report}){
   current=doc;acceptedReport=report;selectedPins=[];epoch++;
-  $("route-waypoints").value="[]";$("route-click-waypoint").checked=false;drawPreview();
+  $("route-waypoints").value="[]";$("route-click-waypoint").checked=false;drawPreview();syncPlacement();
   $("current").value=raw;$("save").disabled=$("apply").disabled=$("replace-block").disabled=false;
   $("review-handoff").disabled=!(doc.nets.length&&report.shapedPlatedPreview&&report.preview.ratlines.length===0);
   $("summary").textContent=(doc.version===2?4:2)+"層 / 部品 "+doc.components.length+" / ネット "+doc.nets.length+

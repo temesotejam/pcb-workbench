@@ -433,6 +433,30 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                     if key != "routes":
                         expect(page.locator("#review-handoff")).to_be_disabled()
                     if key == "components":
+                        target = doc["components"][0]
+                        page.locator("#placement-ref").select_option(target["ref"])
+                        page.locator("#placement-click").check()
+                        page.locator("#block-preview").scroll_into_view_if_needed()
+                        point = page.locator("#block-preview").evaluate("""svg => { const p=svg.createSVGPoint(); p.x=8; p.y=-8; const q=p.matrixTransform(svg.getScreenCTM()); return [q.x,q.y]; }""")
+                        page.mouse.click(*point)
+                        assert page.locator("#placement-x").input_value() == "8"
+                        assert page.locator("#placement-y").input_value() == "8"
+                        assert json.loads(page.locator("#current").input_value())["components"] == doc["components"]
+                        page.locator("#placement-rotation").select_option(str((target["pcb"]["rotation"] + 90) % 360))
+                        page.locator("#placement-x").fill("100")
+                        page.locator("#move-component").click()
+                        expect(page.locator("#status")).to_contain_text("変更を拒否")
+                        assert json.loads(page.locator("#current").input_value())["components"] == doc["components"]
+                        page.locator("#placement-x").fill("8")
+                        page.locator("#move-component").click()
+                        expect(page.locator("#status")).to_contain_text("部品配置を更新")
+                        assert json.loads(page.locator("#current").input_value())["components"][0]["pcb"] == {"x":8,"y":8,"rotation":(target["pcb"]["rotation"] + 90) % 360}
+                        page.locator("#placement-ref").select_option(target["ref"])
+                        page.locator("#placement-x").fill(str(target["pcb"]["x"]))
+                        page.locator("#placement-y").fill(str(target["pcb"]["y"]))
+                        page.locator("#placement-rotation").select_option(str(target["pcb"]["rotation"]))
+                        page.locator("#move-component").click()
+                        assert json.loads(page.locator("#current").input_value())["components"] == doc["components"]
                         expect(page.locator("#block-preview [data-pad]")).to_have_count(sum(len(c["reference"]["pads"]) for c in doc["components"]))
                         first = doc["nets"][0]["pins"][:2]
                         assert len(first) == 2
@@ -461,6 +485,11 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 assert json.loads(page.locator("#current").input_value()) == doc
                 expect(page.locator("#summary")).to_contain_text("未配線リンク 0")
                 expect(page.locator("#review-handoff")).to_be_enabled()
+                page.locator("#placement-ref").select_option(doc["components"][0]["ref"])
+                page.locator("#placement-x").fill("8")
+                page.locator("#move-component").click()
+                expect(page.locator("#status")).to_contain_text("変更を拒否")
+                assert json.loads(page.locator("#current").input_value()) == doc
                 empty = {"components": [], "nets": [], "routes": []}
                 last = doc["routes"][-1]
                 cut = {"remove": {**empty, "routes": [last["id"]]}, "add": empty}
