@@ -220,7 +220,8 @@ export function inspectShapedElectrical(doc,maps){
 const schematicWidth=440, schematicLimit=30000;
 export function parseShapedSchematicLayout(doc,value){
   const exact=(x,keys)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).sort().join(",")===keys;
-  if(!exact(value,"format,positions,version")||value.format!=="pcbwb-schematic-layout"||value.version!==1||
+  const v2=value?.version===2;
+  if(!exact(value,v2?"format,positions,version,wires":"format,positions,version")||value.format!=="pcbwb-schematic-layout"||(!v2&&value.version!==1)||
      !Array.isArray(value.positions)||value.positions.length!==doc.components.length)
     throw Error("Invalid schematic layout");
   const heights=new Map(doc.components.map(c=>[c.ref,58+c.reference.pads.length*30]));
@@ -236,7 +237,27 @@ export function parseShapedSchematicLayout(doc,value){
       throw Error("Overlapping schematic blocks");
     boxes.push(box);
   }
-  return {format:value.format,version:1,positions:value.positions.map(p=>({...p}))};
+  const accepted={format:value.format,version:value.version,positions:value.positions.map(p=>({...p}))};
+  if(!v2)return accepted;
+  if(!Array.isArray(value.wires)||value.wires.length>256)throw Error("Invalid schematic wires");
+  const owners=new Map();
+  for(const n of doc.nets)for(const p of n.pins)owners.set(schematicPinId(p),n.name);
+  const pairs=new Set();
+  accepted.wires=value.wires.map(w=>{
+    if(!exact(w,"from,to,waypoints")||!exact(w.from,"pin,ref")||!exact(w.to,"pin,ref")||
+       ![w.from,w.to].every(p=>typeof p.pin==="string"&&typeof p.ref==="string")||
+       !Array.isArray(w.waypoints)||w.waypoints.length>64)throw Error("Invalid schematic wire");
+    const a=schematicPinId(w.from),b=schematicPinId(w.to),pair=schematicPairId(w.from,w.to);
+    if(a===b||!owners.has(a)||owners.get(a)!==owners.get(b)||pairs.has(pair))
+      throw Error("Schematic wire endpoints must be distinct members of one existing net");
+    pairs.add(pair);
+    for(const p of w.waypoints){
+      if(!exact(p,"x,y")||!Number.isSafeInteger(p.x)||!Number.isSafeInteger(p.y)||
+         p.x<0||p.y<0||p.x>=schematicLimit||p.y>=schematicLimit)throw Error("Invalid schematic wire waypoint");
+    }
+    return {from:{...w.from},to:{...w.to},waypoints:w.waypoints.map(p=>({...p}))};
+  });
+  return accepted;
 }
 export function defaultShapedSchematicLayout(doc){
   let y=0;
@@ -256,4 +277,31 @@ export function moveShapedSchematicBlock(doc,layout,ref,x,y){
 export function placeShapedSchematicBlockAt(doc,layout,ref,x,y){
   if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0)throw Error("Invalid schematic click coordinates");
   return moveShapedSchematicBlock(doc,layout,ref,Math.round(x),Math.round(y));
+}
+
+// Geometry only: the accepted board is the sole authority for connectivity.
+// A v1 layout is upgraded only by an explicit wire edit.
+function schematicPinId(p){return JSON.stringify([p.ref,p.pin]);}
+function schematicPairId(a,b){return JSON.stringify([schematicPinId(a),schematicPinId(b)].sort());}
+export function editShapedSchematicWire(doc,layout,from,to,waypoints){
+  const accepted=parseShapedSchematicLayout(doc,layout);
+  if(!exact(from,"pin,ref")||!exact(to,"pin,ref"))throw Error("Invalid schematic endpoints");
+  const pair=schematicPairId(from,to);
+  const wires=accepted.wires??[];
+  if(waypoints===null&&!wires.some(w=>schematicPairId(w.from,w.to)===pair))
+    throw Error("Unknown schematic wire");
+  const next=wires.filter(w=>schematicPairId(w.from,w.to)!==pair);
+  if(waypoints!==null)next.push({from,to,waypoints});
+  return parseShapedSchematicLayout(doc,{...accepted,version:2,wires:next});
+}
+// Derive pin coordinates from current component order and layout, not saved copies.
+export function shapedSchematicWirePaths(doc,layout){
+  const accepted=parseShapedSchematicLayout(doc,layout),anchors=new Map();
+  const positions=new Map(accepted.positions.map(p=>[p.ref,p]));
+  for(const c of doc.components){
+    const p=positions.get(c.ref);
+    c.reference.pads.forEach((pad,i)=>anchors.set(schematicPinId({ref:c.ref,pin:pad.pin}),{x:p.x+220,y:p.y+56+i*30}));
+  }
+  return (accepted.wires??[]).map(w=>({from:{...w.from},to:{...w.to},
+    points:[anchors.get(schematicPinId(w.from)),...w.waypoints,anchors.get(schematicPinId(w.to))]}));
 }
