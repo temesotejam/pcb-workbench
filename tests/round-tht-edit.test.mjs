@@ -248,3 +248,11 @@ for(const change of [
 ])assert.throws(()=>createShapedThtCandidate({...shapedReference,pads:[{...shapedReference.pads[0],...change},...shapedReference.pads.slice(1)]}));
 assert.throws(()=>createShapedThtCandidate({...shapedReference,source:"http://example.invalid/drawing"}));
 });
+
+import {readFileSync as readConnectedFixture} from "node:fs";
+import {functionalShapedFixtures as connectedFixtures} from "./fixtures/shaped-functional-circuits.mjs";
+import {exerciseConnectedPlacement} from "./fixtures/shaped-connected-placement-checks.mjs";
+test("atomic connected placement on two and four layer real-part drafts",()=>{
+ const read=p=>JSON.parse(readConnectedFixture(new URL(p,import.meta.url),"utf8"));
+ for(const {doc,contract} of connectedFixtures(read("./fixtures/ti-independent-land-patterns.json"),read("./fixtures/uniroyal-independent-land-pattern.json")))exerciseConnectedPlacement(doc,contract,assert);
+});
