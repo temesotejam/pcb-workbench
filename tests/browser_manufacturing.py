@@ -570,7 +570,14 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         assert manifest["independentDrcExecuted"] is True
                         assert manifest["drc"]["errors"] == manifest["drc"]["unconnected"] == 0
                         assert manifest["copperLayers"] == (4 if doc["version"] == 2 else 2)
-                        assert set(archive.namelist()) == set(manifest["files"]) | {"review-manifest.json"}
+                        # The shaped delivery contract includes an unhashed review marker.
+                        # Check exact inventory (including duplicate entries), not a subset.
+                        expected_names = set(manifest["files"]) | {"review-manifest.json", "DO_NOT_ORDER.txt"}
+                        assert not {"review-manifest.json", "DO_NOT_ORDER.txt"} & set(manifest["files"])
+                        assert len(expected_names) == (17 if doc["version"] == 2 else 15)
+                        assert len(archive.namelist()) == len(expected_names)
+                        assert set(archive.namelist()) == expected_names
+                        assert b"REVIEW ONLY" in archive.read("DO_NOT_ORDER.txt")
                         for name, record in manifest["files"].items():
                             data = archive.read(name)
                             assert len(data) == record["bytes"]
