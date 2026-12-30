@@ -544,11 +544,15 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(page.locator("#logical-schematic [data-schematic-sheet]")).to_have_count(1)
                         layout_ref = doc["components"][0]["ref"]
                         page.locator("#schematic-layout-ref").select_option(layout_ref)
-                        page.locator("#schematic-layout-x").fill("480")
-                        page.locator("#schematic-layout-y").fill("20")
-                        page.locator("#schematic-layout-move").click()
                         layout_block = page.locator('#logical-schematic [data-schematic-component="'+layout_ref+'"]')
+                        surface = page.locator("[data-schematic-surface]")
+                        # No movement outside explicit click mode.
+                        surface.click(position={"x":480,"y":20})
+                        expect(layout_block).to_have_attribute("transform","translate(0 0)")
+                        page.locator("#schematic-layout-click").check()
+                        surface.click(position={"x":480,"y":20})
                         expect(layout_block).to_have_attribute("transform","translate(480 20)")
+                        expect(page.locator("#schematic-layout-click")).not_to_be_checked()
                         layout_saved = page.locator("#schematic-layout-json").input_value()
                         page.locator("#schematic-layout-x").fill("-1")
                         page.locator("#schematic-layout-move").click()
@@ -589,9 +593,32 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                             expect(page.locator('#logical-pins [data-logical-pin="' + key_pin + '"]')).to_have_attribute("aria-pressed", "true")
                             expect(page.locator('#block-preview [data-pad="' + key_pin + '"]')).to_have_attribute("aria-pressed", "true")
                         expect(page.locator("#connect-pins")).to_be_enabled()
-                        page.locator("#pin-net").fill("GRAPH_TEST")
-                        page.locator("#connect-pins").click()
+                        page.locator("#clear-pins").click()
+                        before_wire = page.locator("#current").input_value()
+                        page.locator("#schematic-wire-name").fill("invalid name")
+                        page.locator("#schematic-wire-start").click()
+                        expect(page.locator("#status")).to_contain_text("拒否")
+                        assert page.locator("#current").input_value() == before_wire
+                        page.locator("#schematic-wire-name").fill("GRAPH_TEST")
+                        page.locator("#schematic-wire-start").click()
+                        pin_a = first[0]["ref"] + ":" + first[0]["pin"]
+                        pin_b = first[1]["ref"] + ":" + first[1]["pin"]
+                        page.locator('#logical-schematic [data-schematic-pin="' + pin_a + '"]').click()
+                        expect(page.locator("#schematic-wire-status")).to_contain_text(pin_a)
+                        assert page.locator("#current").input_value() == before_wire
+                        page.locator("#schematic-wire-cancel").click()
+                        assert page.locator("#current").input_value() == before_wire
+                        page.locator("#schematic-wire-start").click()
+                        page.locator('#logical-schematic [data-schematic-pin="' + pin_a + '"]').click()
+                        page.keyboard.press("Escape")
+                        expect(page.locator("#schematic-wire-cancel")).to_be_disabled()
+                        assert page.locator("#current").input_value() == before_wire
+                        page.locator("#schematic-wire-start").click()
+                        page.locator('#logical-schematic [data-schematic-pin="' + pin_a + '"]').click()
+                        page.locator('#logical-schematic [data-schematic-pin="' + pin_b + '"]').press("Enter")
                         expect(page.locator("#status")).to_contain_text("端子を論理ネットに接続")
+                        expect(page.locator("#schematic-wire-cancel")).to_be_disabled()
+                        expect(page.locator("#pin-net")).to_have_value("GRAPH_TEST")
                         graph_doc = json.loads(page.locator("#current").input_value())
                         assert graph_doc["nets"] == [{"name":"GRAPH_TEST","pins":first}]
                         assert graph_doc["routes"] == []
