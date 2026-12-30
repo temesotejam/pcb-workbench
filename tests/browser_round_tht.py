@@ -564,6 +564,42 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         page.locator("#schematic-layout-apply").click()
                         expect(layout_block).to_have_attribute("transform","translate(480 20)")
                         assert page.locator("#current").input_value() == layout_original
+                        # Version 2 display geometry: existing net only, independent of board JSON.
+                        page.locator("details").filter(has=page.locator("#schematic-path-waypoints")).locator("summary").click()
+                        page.locator("#clear-pins").evaluate("(el) => { if (!el.disabled) el.click(); }")
+                        for endpoint in first:
+                            key = endpoint["ref"] + ":" + endpoint["pin"]
+                            page.locator('#logical-schematic [data-schematic-pin="'+key+'"]').press("Enter")
+                        page.locator("#schematic-path-waypoints").fill('[{"x":900,"y":150},{"x":900,"y":250}]')
+                        page.locator("#schematic-path-save").click()
+                        wire_path = page.locator("#logical-schematic [data-schematic-path]")
+                        expect(wire_path).to_have_count(1)
+                        path_json = page.locator("#schematic-layout-json").input_value()
+                        geometry = json.loads(path_json)
+                        assert geometry["version"] == 2 and len(geometry["wires"]) == 1
+                        assert geometry["wires"][0]["from"] == first[0] and geometry["wires"][0]["to"] == first[1]
+                        expect(wire_path).to_have_attribute("data-from",first[0]["ref"]+":"+first[0]["pin"])
+                        positions = {p["ref"]:p for p in geometry["positions"]}
+                        def anchor_point(endpoint):
+                            comp = next(c for c in doc["components"] if c["ref"] == endpoint["ref"])
+                            idx = next(i for i,pad in enumerate(comp["reference"]["pads"]) if pad["pin"] == endpoint["pin"])
+                            pos = positions[endpoint["ref"]]
+                            return f'{pos["x"]+220},{pos["y"]+56+idx*30}'
+                        expect(wire_path).to_have_attribute("points",anchor_point(first[0])+" 900,150 900,250 "+anchor_point(first[1]))
+                        page.locator("#schematic-path-waypoints").fill('[{"x":-1,"y":0}]')
+                        page.locator("#schematic-path-save").click()
+                        expect(page.locator("#schematic-layout-status")).to_contain_text("拒否")
+                        assert page.locator("#schematic-layout-json").input_value() == path_json
+                        page.locator("#schematic-layout-clear").click()
+                        expect(wire_path).to_have_count(0)
+                        page.locator("#schematic-layout-json").fill(path_json)
+                        page.locator("#schematic-layout-apply").click()
+                        expect(wire_path).to_have_count(1)
+                        page.locator("#schematic-path-remove").click()
+                        expect(wire_path).to_have_count(0)
+                        assert json.loads(page.locator("#schematic-layout-json").input_value())["wires"] == []
+                        assert page.locator("#current").input_value() == layout_original
+                        page.locator("#clear-pins").click()
                         page.locator("#schematic-layout-clear").click()
                         # Synthetic annotation only; exact pin set/identity, no design or ERC effect.
                         original = page.locator("#current").input_value()
