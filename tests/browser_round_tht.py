@@ -408,6 +408,32 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                     expect(page.locator("#status")).to_contain_text("回路ブロックを追加")
                     if key != "routes":
                         expect(page.locator("#review-handoff")).to_be_disabled()
+                    if key == "components":
+                        expect(page.locator("#block-preview [data-pad]")).to_have_count(sum(len(c["reference"]["pads"]) for c in doc["components"]))
+                        first = doc["nets"][0]["pins"][:2]
+                        assert len(first) == 2
+                        for pin in first:
+                            page.locator('#block-preview [data-pad="' + pin["ref"] + ":" + pin["pin"] + '"]').press("Enter")
+                        expect(page.locator("#connect-pins")).to_be_enabled()
+                        page.locator("#pin-net").fill("GRAPH_TEST")
+                        page.locator("#connect-pins").click()
+                        expect(page.locator("#status")).to_contain_text("端子を論理ネットに接続")
+                        graph_doc = json.loads(page.locator("#current").input_value())
+                        assert graph_doc["nets"] == [{"name":"GRAPH_TEST","pins":first}]
+                        assert graph_doc["routes"] == []
+                        expect(page.locator("#block-preview [data-ratline]")).to_have_count(1)
+                        for pin in first:
+                            page.locator('#block-preview [data-pad="' + pin["ref"] + ":" + pin["pin"] + '"]').press("Enter")
+                        page.locator("#pin-net").fill("OTHER")
+                        page.locator("#connect-pins").click()
+                        expect(page.locator("#status")).to_contain_text("変更を拒否")
+                        assert json.loads(page.locator("#current").input_value()) == graph_doc
+                        none = {"components": [], "nets": [], "routes": []}
+                        page.locator("#block").fill(json.dumps({"remove": {**none, "nets": ["GRAPH_TEST"]}, "add": none}))
+                        page.once("dialog", lambda dialog: dialog.accept())
+                        page.locator("#replace-block").click()
+                        expect(page.locator("#block-preview [data-ratline]")).to_have_count(0)
+                        expect(page.locator("#connect-pins")).to_be_disabled()
                 assert json.loads(page.locator("#current").input_value()) == doc
                 expect(page.locator("#summary")).to_contain_text("未配線リンク 0")
                 expect(page.locator("#review-handoff")).to_be_enabled()
