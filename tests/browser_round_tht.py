@@ -463,8 +463,36 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(page.locator("#status")).to_contain_text("保存済み参照ライブラリを削除")
                         assert page.evaluate("localStorage.length") == 0
                         assert json.loads(page.locator("#current").input_value())["components"] == []
+                        probe = next(ref for ref in references if ref.get("lcsc"))
+                        pattern = "https://jlcsearch.tscircuit.com/api/search**"
+                        conflict = {"components":[{"lcsc":probe["lcsc"],"mfr":probe["manufacturerPart"],"package":probe["package"]},{"lcsc":probe["lcsc"],"mfr":"conflicting","package":probe["package"]}]}
+                        page.route(pattern, lambda route: route.fulfill(json=conflict, headers={"Access-Control-Allow-Origin":"*"}))
+                        page.locator("#part-search-query").fill(probe["lcsc"])
+                        page.locator("#part-search-run").click()
+                        expect(page.locator("#part-search-results button")).to_be_disabled()
+                        page.unroute(pattern)
+                        page.route(pattern, lambda route: route.fulfill(status=503, headers={"Access-Control-Allow-Origin":"*"}))
+                        page.locator("#part-search-run").click()
+                        expect(page.locator("#part-search-status")).to_contain_text("検索失敗")
+                        expect(page.locator("#part-search-results button")).to_have_count(0)
+                        page.unroute(pattern)
+                        assert json.loads(page.locator("#current").input_value())["components"] == []
                         for component in doc[key]:
-                            page.locator("#component-library").select_option(str(references.index(component["reference"])))
+                            ref = component["reference"]
+                            if ref.get("lcsc"):
+                                pattern = "https://jlcsearch.tscircuit.com/api/search**"
+                                result = {"components":[{"lcsc":ref["lcsc"],"mfr":ref["manufacturerPart"],"package":ref["package"],"stock":0}]}
+                                page.route(pattern, lambda route: route.fulfill(json=result, headers={"Access-Control-Allow-Origin":"*"}))
+                                try:
+                                    page.locator("#part-search-query").fill(ref["lcsc"])
+                                    page.locator("#part-search-run").click()
+                                    expect(page.locator("#part-search-results button")).to_have_text("登録済み参照を選択")
+                                    page.locator("#part-search-results button").click()
+                                    expect(page.locator("#component-library")).to_have_value(str(references.index(ref)))
+                                finally:
+                                    page.unroute(pattern)
+                            else:
+                                page.locator("#component-library").select_option(str(references.index(ref)))
                             page.locator("#component-ref").fill(component["ref"])
                             page.locator("#component-x").fill(str(component["pcb"]["x"]))
                             page.locator("#component-y").fill(str(component["pcb"]["y"]))

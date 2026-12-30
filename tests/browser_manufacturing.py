@@ -587,7 +587,21 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         author.locator("#library-delete-local").click()
                         expect(author.locator("#status")).to_contain_text("保存済み参照ライブラリを削除")
                         for component in values:
-                            author.locator("#component-library").select_option(str(references.index(component["reference"])))
+                            ref = component["reference"]
+                            if ref.get("lcsc"):
+                                pattern = "https://jlcsearch.tscircuit.com/api/search**"
+                                result = {"components":[{"lcsc":ref["lcsc"],"mfr":ref["manufacturerPart"],"package":ref["package"],"stock":0}]}
+                                author.route(pattern, lambda route: route.fulfill(json=result, headers={"Access-Control-Allow-Origin":"*"}))
+                                try:
+                                    author.locator("#part-search-query").fill(ref["lcsc"])
+                                    author.locator("#part-search-run").click()
+                                    expect(author.locator("#part-search-results button")).to_have_text("登録済み参照を選択")
+                                    author.locator("#part-search-results button").click()
+                                    expect(author.locator("#component-library")).to_have_value(str(references.index(ref)))
+                                finally:
+                                    author.unroute(pattern)
+                            else:
+                                author.locator("#component-library").select_option(str(references.index(ref)))
                             author.locator("#component-ref").fill(component["ref"])
                             author.locator("#component-x").fill(str(component["pcb"]["x"]))
                             author.locator("#component-y").fill(str(component["pcb"]["y"]))
