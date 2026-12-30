@@ -433,8 +433,18 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         page.locator("#add-component").click()
                         expect(page.locator("#status")).to_contain_text("変更を拒否")
                         assert json.loads(page.locator("#current").input_value())["components"] == []
+                        page.locator("#library-clear").click() if page.locator("#library-clear").is_enabled() else None
+                        references = []
                         for component in doc[key]:
-                            page.locator("#component-reference").set_input_files({"name":"reference.json","mimeType":"application/json","buffer":json.dumps(component["reference"]).encode()})
+                            if component["reference"] not in references:
+                                references.append(component["reference"])
+                        page.locator("#library-import").set_input_files([{"name":f"ref{i}.json","mimeType":"application/json","buffer":json.dumps(ref).encode()} for i,ref in enumerate(references)])
+                        expect(page.locator("#library-count")).to_have_text(str(len(references)))
+                        page.locator("#library-import").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":b"{}"})
+                        expect(page.locator("#status")).to_contain_text("ライブラリ読込を拒否")
+                        expect(page.locator("#library-count")).to_have_text(str(len(references)))
+                        for component in doc[key]:
+                            page.locator("#component-library").select_option(str(references.index(component["reference"])))
                             page.locator("#component-ref").fill(component["ref"])
                             page.locator("#component-x").fill(str(component["pcb"]["x"]))
                             page.locator("#component-y").fill(str(component["pcb"]["y"]))

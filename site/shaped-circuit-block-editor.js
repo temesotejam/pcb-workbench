@@ -1,10 +1,11 @@
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
+import {appendFootprintReferences} from "./shaped-footprint-library.js";
 import {offerShapedReview} from "./shaped-review-handoff.js";
 const $=id=>document.getElementById(id);
 const LIMIT=2000000, options={allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true,includePreview:true};
-let current=null,epoch=0,acceptedReport=null,selectedPins=[];
+let current=null,epoch=0,acceptedReport=null,selectedPins=[],library=[];
 const status=message=>{$("status").textContent=message;};
 function bounded(raw){
   if(raw.length>LIMIT||new TextEncoder().encode(raw).length>LIMIT)throw Error("JSON上限2 MB");
@@ -44,27 +45,68 @@ function pickPin(p){
   $("route-waypoints").value="[]";
   syncPinSelection();
 }
+function syncLibrary(){
+  const select=$("component-library");
+  select.replaceChildren();
+  const empty=document.createElement("option");empty.value="";empty.textContent="参照を選択";select.append(empty);
+  library.forEach((ref,i)=>{
+    const o=document.createElement("option");o.value=String(i);
+    o.textContent=(i+1)+": "+ref.manufacturerPart+" / "+ref.package+(ref.lcsc?" / "+ref.lcsc:"");select.append(o);
+  });
+  select.disabled=!current||!library.length;
+  $("library-count").textContent=String(library.length);
+  $("library-clear").disabled=!library.length;
+  $("library-evidence").textContent="";
+}
+$("library-import").onchange=async()=>{
+  const files=Array.from($("library-import").files),token=++epoch;
+  $("library-import").value="";
+  if(!files.length)return;
+  try{
+    if(files.length>64||files.reduce((n,f)=>n+f.size,0)>LIMIT)throw Error("参照ライブラリ上限64件・2 MB");
+    const incoming=await Promise.all(files.map(async f=>bounded(await f.text())));
+    if(token!==epoch)return;
+    const next=appendFootprintReferences(library,incoming);
+    library=next;syncLibrary();
+    $("component-reference").value="";$("add-component").disabled=true;
+    status("参照ライブラリを更新しました（実在性・在庫未確認）。");
+  }catch(e){if(token===epoch)status("ライブラリ読込を拒否しました（元の参照を保持）："+e.message);}
+};
+$("library-clear").onclick=()=>{
+  epoch++;library=[];syncLibrary();
+  $("add-component").disabled=!(current&&$("component-reference").files[0]);
+};
+$("component-library").onchange=()=>{
+  epoch++;$("component-reference").value="";
+  const ref=selectedLibraryReference();
+  $("library-evidence").textContent=ref?ref.source+" / "+ref.drawing+" / "+ref.datum:"";
+  $("add-component").disabled=!(current&&ref);
+};
+function selectedLibraryReference(){
+  const i=$("component-library").value;
+  return i===""?null:library[Number(i)]||null;
+}
 function resetComponentForm(){
   for(const id of ["component-reference","component-ref","component-x","component-y","component-rotation"])$(id).disabled=!current;
   $("component-reference").value="";$("component-ref").value="";
   $("component-x").value=$("component-y").value="0";$("component-rotation").value="0";
-  $("add-component").disabled=true;
+  $("add-component").disabled=true;syncLibrary();
 }
 // Edits to the form invalidate an in-flight file read, as do accepted design changes.
 for(const id of ["component-reference","component-ref","component-x","component-y","component-rotation"]){
-  $(id).oninput=()=>{epoch++;$("add-component").disabled=!(current&&$("component-reference").files[0]);};
+  $(id).oninput=()=>{epoch++;if(id==="component-reference"&&$("component-reference").files[0]){$("component-library").value="";$("library-evidence").textContent="";}$("add-component").disabled=!(current&&($("component-reference").files[0]||selectedLibraryReference()));};
   $(id).onchange=$(id).oninput;
 }
 $("add-component").onclick=async()=>{
-  const file=$("component-reference").files[0];
-  if(!current||!file)return;
+  const file=$("component-reference").files[0],reference=selectedLibraryReference();
+  if(!current||(!file&&!reference))return;
   const token=++epoch,source=current,ref=$("component-ref").value.trim(),
     pcb={x:dimension("component-x"),y:dimension("component-y"),rotation:Number($("component-rotation").value)};
   try{
-    if(file.size>LIMIT)throw Error("JSON上限2 MB");
-    const raw=await file.text();
+    if(file&&file.size>LIMIT)throw Error("JSON上限2 MB");
+    const candidate=file?bounded(await file.text()):reference;
     if(token!==epoch||source!==current)return;
-    const next=prepare(addShapedComponent(source,ref,bounded(raw),pcb));
+    const next=prepare(addShapedComponent(source,ref,candidate,pcb));
     accept(next);status("部品を追加しました（独立DRC未実行）。");
   }catch(e){if(token===epoch)status("変更を拒否しました（元の設計を保持）："+e.message);}
 };
