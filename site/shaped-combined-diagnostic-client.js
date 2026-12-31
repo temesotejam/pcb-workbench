@@ -29,10 +29,39 @@ export function combinedPcbMarkers(item,units,board){
   return points;
 }
 
-export function combinedFindingRows(report,summary,board){
+// Only exact UUIDs emitted in the generated schematic are associated; never parse descriptions.
+export function combinedErcIdentityIndex(entries,doc){
+  if(entries===undefined)return new Map(); // older diagnostic server
+  const fail=()=>{throw Error("ERCの設計オブジェクト対応が不正です");};
+  if(!Array.isArray(entries)||!Array.isArray(doc?.components))fail();
+  const valid=new Map(doc.components.map(c=>[c.ref,new Set(c.reference.pads.map(p=>p.pin))]));
+  const expected=doc.components.length+doc.components.reduce((n,c)=>n+c.reference.pads.length,0);
+  if(entries.length!==expected||valid.size!==doc.components.length)fail();
+  const index=new Map(),seen=new Set();
+  for(const e of entries){
+    if(!e||typeof e.uuid!=="string"||! /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(e.uuid)||
+       index.has(e.uuid)||!valid.has(e.ref)||(e.pin!==null&&!valid.get(e.ref).has(e.pin)))fail();
+    const key=JSON.stringify([e.ref,e.pin]);if(seen.has(key))fail();seen.add(key);
+    index.set(e.uuid,{ref:e.ref,pin:e.pin});
+  }
+  return index;
+}
+export function combinedErcTargets(item,index){
+  const result=[],seen=new Set();
+  for(const e of Array.isArray(item?.items)?item.items.slice(0,8):[]){
+    const target=index.get(e?.uuid);
+    if(!target)continue;
+    const key=JSON.stringify([target.ref,target.pin]);if(seen.has(key))continue;seen.add(key);
+    result.push(target);
+  }
+  return result;
+}
+
+export function combinedFindingRows(report,summary,board,doc){
   const fail=()=>{throw Error("独立診断の指摘明細と件数が一致しません");};
   const erc=report?.schematicPcb?.erc?.report,drc=report?.drc?.report;
   if(!Array.isArray(erc?.sheets)||erc.sheets.length!==1||erc.sheets[0]?.path!=="/")fail();
+  const index=combinedErcIdentityIndex(report.schematicPcb.erc.objectIdentities,doc);
   const rows=[],limit=100;
   const short=(v,max)=>typeof v==="string"?v.slice(0,max):"";
   function add(kind,items,expected,checkSeverity){
@@ -45,7 +74,7 @@ export function combinedFindingRows(report,summary,board){
       counts[severity]++;
       if(rows.length>=limit)continue;
       const details=Array.isArray(item.items)?item.items.slice(0,8).map(x=>short(x?.description,240)).filter(Boolean):[];
-      rows.push({kind,severity,type:short(item.type,120)||kind,description:short(item.description,500),details,markers:kind==="ERC"?[]:combinedPcbMarkers(item,drc?.coordinate_units,board)});
+      rows.push({kind,severity,type:short(item.type,120)||kind,description:short(item.description,500),details,targets:kind==="ERC"?combinedErcTargets(item,index):[],markers:kind==="ERC"?[]:combinedPcbMarkers(item,drc?.coordinate_units,board)});
     }
     return counts;
   }
