@@ -650,7 +650,7 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(page.locator("#combined-summary")).to_contain_text("診断不可")
                         expect(page.locator("#combined-save")).to_be_disabled()
                         page.unroute(endpoint)
-                        page.route(endpoint, reply)
+                        page.route(endpoint, lambda route: reply(route, False))
                         page.once("dialog", lambda dialog: dialog.accept())
                         page.locator("#combined-run").click()
                         expect(page.locator("#combined-summary")).to_contain_text("独立診断実行済み")
