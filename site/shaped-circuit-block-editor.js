@@ -431,8 +431,8 @@ $("schematic-path-remove").onclick=()=>{$("schematic-path-click").checked=false;
 // No inferred pin functions, symbol library, electrical direction or PCB wire geometry.
 function drawSchematic(){
   const root=$("logical-schematic");root.replaceChildren();
-  drawElectricalReview();
   const catalogRows=catalogPinRows();
+  drawElectricalReview(catalogRows);
   drawDocumentedSymbols(catalogRows);
   if(schematicLayout&&current){
     try{schematicLayout=parseShapedSchematicLayout(current,schematicLayout);}
@@ -626,13 +626,13 @@ function drawSymbolGeometry(node,sheet,ref,symbol,pinAttribute,shared){
   }
 }
 
-function drawElectricalReview(){
+function drawElectricalReview(catalogRows){
   const list=$("electrical-review-issues");list.replaceChildren();
   const summary=$("electrical-review-summary");
   if(!current){summary.textContent="設計未選択";return;}
-  const report=inspectShapedElectrical(current,symbolMaps);
-  summary.textContent="申告属性あり "+report.known+" / "+report.total+" 端子、属性不明を含むネット "+report.incompleteNets+" / "+report.totalNets+"、参考指摘 "+report.issues.length+" 件（ERC未実施）";
-  const messages={"connected-nc":"未接続指定端子にネットあり","multiple-declared-outputs":"複数の申告出力（競合の可能性）","input-only-net":"申告入力のみ（駆動源を確認）"};
+  const report=inspectShapedElectrical(current,symbolMaps,catalogRows);
+  summary.textContent="申告属性あり "+report.declaredKnown+" / "+report.total+" 端子、資料対応属性あり "+report.catalogKnown+" / "+report.total+" 端子、属性不明を含むネット "+report.incompleteNets+" / "+report.totalNets+"、参考指摘 "+report.issues.length+" 件（ERC未実施）";
+  const messages={"connected-nc":"未接続指定端子にネットあり","multiple-declared-outputs":"複数の既知出力（競合の可能性）","input-only-net":"既知入力のみ（駆動源を確認）"};
   for(const issue of report.issues){
     const li=document.createElement("li");
     li.setAttribute("data-electrical-issue",issue.code);
