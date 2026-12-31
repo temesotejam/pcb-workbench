@@ -103,3 +103,13 @@ export function documentedShapedSymbol(row){
   pin,role,net:roles.get(pin).net,x,y,bodyX,bodyY,labelX,labelY
  }))};
 }
+
+// Fit the existing 380 x 260 glyph into the legacy 440 x (58+30*n) block.
+// Derived presentation only: the saved layout still identifies endpoints by pin.
+export function documentedShapedLayoutSymbol(row){
+ const symbol=documentedShapedSymbol(row);
+ if(!symbol)return null;
+ const x=20,y=0,scale=.75;
+ return {symbol,transform:"translate("+x+" "+y+") scale("+scale+")",
+  offsets:new Map(symbol.pins.map(p=>[p.pin,{x:x+scale*p.x,y:y+scale*p.y}]))};
+}
