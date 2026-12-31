@@ -220,8 +220,9 @@ export function inspectShapedElectrical(doc,maps){
 const schematicWidth=440, schematicLimit=30000;
 export function parseShapedSchematicLayout(doc,value){
   const exact=(x,keys)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).sort().join(",")===keys;
-  const v2=value?.version===2;
-  if(!exact(value,v2?"format,positions,version,wires":"format,positions,version")||value.format!=="pcbwb-schematic-layout"||(!v2&&value.version!==1)||
+  const v3=value?.version===3,hasWires=v3||value?.version===2;
+  if(!exact(value,v3?"format,positions,presentation,version,wires":hasWires?"format,positions,version,wires":"format,positions,version")||
+     value.format!=="pcbwb-schematic-layout"||(!hasWires&&value.version!==1)||(v3&&value.presentation!=="documented")||
      !Array.isArray(value.positions)||value.positions.length!==doc.components.length)
     throw Error("Invalid schematic layout");
   const heights=new Map(doc.components.map(c=>[c.ref,58+c.reference.pads.length*30]));
@@ -238,7 +239,8 @@ export function parseShapedSchematicLayout(doc,value){
     boxes.push(box);
   }
   const accepted={format:value.format,version:value.version,positions:value.positions.map(p=>({...p}))};
-  if(!v2)return accepted;
+  if(!hasWires)return accepted;
+  if(v3)accepted.presentation=value.presentation;
   if(!Array.isArray(value.wires)||value.wires.length>256)throw Error("Invalid schematic wires");
   const owners=new Map();
   for(const n of doc.nets)for(const p of n.pins)owners.set(schematicPinId(p),n.name);
@@ -266,6 +268,15 @@ export function defaultShapedSchematicLayout(doc){
   });
   return parseShapedSchematicLayout(doc,{format:"pcbwb-schematic-layout",version:1,positions});
 }
+// v3 stores the explicit documented-symbol preference, not the catalog or glyphs.
+export function setShapedSchematicPresentation(doc,layout,enabled){
+  const accepted=parseShapedSchematicLayout(doc,layout);
+  if(typeof enabled!=="boolean")throw Error("Invalid schematic presentation option");
+  if(enabled)return parseShapedSchematicLayout(doc,{...accepted,version:3,presentation:"documented",wires:accepted.wires??[]});
+  if(accepted.version!==3)return accepted;
+  const {presentation,...legacy}=accepted;
+  return parseShapedSchematicLayout(doc,{...legacy,version:2});
+}
 export function moveShapedSchematicBlock(doc,layout,ref,x,y){
   const accepted=parseShapedSchematicLayout(doc,layout);
   if(!accepted.positions.some(p=>p.ref===ref))throw Error("Unknown schematic component");
@@ -280,7 +291,7 @@ export function placeShapedSchematicBlockAt(doc,layout,ref,x,y){
 }
 
 // Geometry only: the accepted board is the sole authority for connectivity.
-// A v1 layout is upgraded only by an explicit wire edit.
+// A v1 layout is upgraded by an explicit wire edit or presentation choice.
 function schematicPinId(p){return JSON.stringify([p.ref,p.pin]);}
 function schematicPairId(a,b){return JSON.stringify([schematicPinId(a),schematicPinId(b)].sort());}
 export function editShapedSchematicWire(doc,layout,from,to,waypoints){
@@ -292,7 +303,7 @@ export function editShapedSchematicWire(doc,layout,from,to,waypoints){
     throw Error("Unknown schematic wire");
   const next=wires.filter(w=>schematicPairId(w.from,w.to)!==pair);
   if(waypoints!==null)next.push({from,to,waypoints});
-  return parseShapedSchematicLayout(doc,{...accepted,version:2,wires:next});
+  return parseShapedSchematicLayout(doc,{...accepted,version:accepted.version===3?3:2,wires:next});
 }
 // Append a snapped sheet-space waypoint to the unsaved draft only after validating
 // the entire prospective display wire against the accepted logical net.
@@ -391,5 +402,5 @@ export function completeShapedSchematicNet(doc,layout,netName,offsets){
     wires.push({from:edge.from,to:edge.to,waypoints:[]});
     joined.add(chosen);best.delete(chosen);consider(chosen);
   }
-  return parseShapedSchematicLayout(doc,{...accepted,version:2,wires});
+  return parseShapedSchematicLayout(doc,{...accepted,version:accepted.version===3?3:2,wires});
 }
