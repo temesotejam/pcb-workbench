@@ -1,5 +1,5 @@
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
-import {auditShapedPinConnections,documentedShapedSymbol} from "./shaped-pin-connections.js";
+import {auditShapedPinConnections,documentedShapedSymbol,documentedShapedLayoutSymbol} from "./shaped-pin-connections.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
@@ -385,6 +385,8 @@ function syncSchematicLayoutControls(){
   $("schematic-layout-clear").disabled=!schematicLayout;
   select.disabled=$("schematic-layout-move").disabled=$("schematic-layout-click").disabled=!schematicLayout?.positions.length;
   if(!schematicLayout?.positions.length)$("schematic-layout-click").checked=false;
+  $("schematic-layout-symbols").disabled=!schematicLayout;
+  if(!schematicLayout)$("schematic-layout-symbols").checked=false;
   loadSchematicPosition();
 }
 function loadSchematicPosition(){
@@ -408,6 +410,7 @@ $("schematic-layout-ref").onchange=loadSchematicPosition;
 $("schematic-layout-auto").onclick=()=>editSchematicLayout(()=>defaultShapedSchematicLayout(current));
 $("schematic-layout-apply").onclick=()=>editSchematicLayout(()=>parseShapedSchematicLayout(current,bounded($("schematic-layout-json").value)));
 $("schematic-layout-clear").onclick=()=>acceptSchematicLayout(null);
+$("schematic-layout-symbols").onchange=()=>{drawSchematic();syncPinSelection();};
 $("schematic-layout-move").onclick=()=>editSchematicLayout(()=>moveShapedSchematicBlock(current,schematicLayout,$("schematic-layout-ref").value,
   dimension("schematic-layout-x"),dimension("schematic-layout-y")));
 
@@ -436,6 +439,15 @@ function drawSchematic(){
   }
   syncSchematicLayoutControls();
   root.setAttribute("data-free-layout",String(!!schematicLayout));
+  const glyphs=new Map();
+  if(schematicLayout&&$("schematic-layout-symbols").checked){
+    for(const c of current.components){
+      if(matchShapedSymbolMap(c.reference,symbolMaps))continue;
+      const glyph=documentedShapedLayoutSymbol(catalogRows.get(c.ref));
+      if(glyph)glyphs.set(c.ref,glyph);
+    }
+  }
+  const offsets=new Map([...glyphs].map(([ref,g])=>[ref,g.offsets]));
   $("schematic-path-count").textContent=(schematicLayout?.wires?.length??0)+" 本（表示のみ）";
   const coverageList=$("schematic-coverage-list");coverageList.replaceChildren();
   const coverage=schematicLayout&&current?inspectShapedSchematicCoverage(current,schematicLayout):[];
@@ -452,7 +464,7 @@ function drawSchematic(){
       complete.onclick=()=>{
         if(!current||!schematicLayout||schematicWireName!==null)return;
         $("schematic-path-click").checked=false;$("schematic-layout-click").checked=false;
-        editSchematicLayout(()=>completeShapedSchematicNet(current,schematicLayout,n.net),true);
+        editSchematicLayout(()=>completeShapedSchematicNet(current,schematicLayout,n.net,offsets),true);
       };
       item.append(" ",complete);
     }
@@ -469,7 +481,7 @@ function drawSchematic(){
   const positions=new Map((schematicLayout?.positions??[]).map(p=>[p.ref,p]));
   let canvas=null;
   if(schematicLayout){
-    const paths=shapedSchematicWirePaths(current,schematicLayout);
+    const paths=shapedSchematicWirePaths(current,schematicLayout,offsets);
     let maxX=Math.max(440,...schematicLayout.positions.map(p=>p.x+440));
     let maxY=Math.max(100,...schematicLayout.positions.map(p=>p.y+58+references.get(p.ref).pads.length*30));
     for(const path of paths)for(const p of path.points){maxX=Math.max(maxX,p.x);maxY=Math.max(maxY,p.y);}
@@ -524,6 +536,14 @@ function drawSchematic(){
     node(sheet,"title",{},c.ref+" / "+c.part+(mapping?" / 申告元（未検証）: "+mapping.source:documented?" / 資料記載（出典未認証）: "+source:""));
     if(mapping)sheet.setAttribute("data-symbol-map","declared");
     else if(documented)sheet.setAttribute("data-symbol-map","catalog");
+    const glyph=glyphs.get(c.ref);
+    if(glyph){
+      sheet.setAttribute("data-layout-symbol",glyph.symbol.kind);
+      const inner=node(sheet,"g",{transform:glyph.transform});
+      node(inner,"text",{x:12,y:16,"font-size":12,fill:"#20344a","font-weight":"bold"},c.ref+" "+c.part);
+      drawSymbolGeometry(node,inner,c.ref,glyph.symbol,"data-schematic-pin",shared);
+      continue;
+    }
     node(sheet,"rect",{x:8,y:8,width:174,height:height-16,rx:5,fill:"#f0f4f9",stroke:"#536b83"});
     node(sheet,"text",{x:18,y:26,"font-size":13,"font-weight":"bold",fill:"#20344a"},c.ref.length>20?c.ref.slice(0,19)+"…":c.ref);
     node(sheet,"text",{x:18,y:41,"font-size":10,fill:"#20344a"},c.part.length>25?c.part.slice(0,24)+"…":c.part);
@@ -577,23 +597,29 @@ function drawDocumentedSymbols(rows){
     "data-catalog-symbol":c.ref,"data-symbol-kind":symbol.kind});
   node(sheet,"title",{},c.ref+" / "+row.manufacturerPart+" / "+row.source+" · "+row.reference);
   node(sheet,"text",{x:12,y:16,"font-size":12,fill:"#20344a","font-weight":"bold"},c.ref+" "+row.manufacturerPart);
+  drawSymbolGeometry(node,sheet,c.ref,symbol,"data-symbol-pin",new Set());
+ }
+ $("catalog-symbol-preview-status").textContent=count+" 部品（対応形状のみ、ERC未実施）";
+}
+
+function drawSymbolGeometry(node,sheet,ref,symbol,pinAttribute,shared){
   for(const d of symbol.paths)node(sheet,"path",{d,fill:"none",stroke:"#20344a","stroke-width":2,"pointer-events":"none"});
   for(const [x,y,label] of symbol.labels)node(sheet,"text",{x,y,"font-size":12,fill:"#20344a"},label);
   for(const p of symbol.pins){
-   const key=pinKey({ref:c.ref,pin:p.pin});
-   const g=node(sheet,"g",{"data-symbol-pin":key,role:"button",tabindex:0,"aria-pressed":"false",
+   const key=pinKey({ref,pin:p.pin});
+   const g=node(sheet,"g",{[pinAttribute]:key,role:"button",tabindex:0,"aria-pressed":"false",
       "aria-label":key+" "+p.role+" "+(p.net??"未接続")});
    node(g,"title",{},key+" "+p.role+" / "+(p.net??"未接続"));
    node(g,"line",{x1:p.x,y1:p.y,x2:p.bodyX,y2:p.bodyY,stroke:p.net===null?"#87929c":"#397d60","stroke-width":2});
-   node(g,"circle",{cx:p.x,cy:p.y,r:9,class:"symbol-hit",fill:"transparent",stroke:"transparent"});
+   node(g,"circle",{cx:p.x,cy:p.y,r:9,class:pinAttribute==="data-schematic-pin"?"schematic-hit":"symbol-hit",fill:"transparent",stroke:"transparent"});
    node(g,"circle",{cx:p.x,cy:p.y,r:3.5,fill:p.net===null?"white":"#397d60",stroke:"#397d60","pointer-events":"none"});
-   node(g,"text",{x:p.labelX,y:p.labelY,"font-size":10,fill:"#20344a"},p.pin+" "+p.role);
-   const pick=()=>pickPin({ref:c.ref,pin:p.pin},true);
+   node(g,"text",{x:p.labelX,y:p.labelY,"font-size":10,fill:"#20344a","data-pin-name":p.role},p.pin+" "+p.role);
+   if(shared.has(key))node(g,"circle",{cx:p.x,cy:p.y,r:7,fill:"none",stroke:"#397d60","stroke-width":1.5,"data-schematic-shared-pin":key,"pointer-events":"none"});
+   if(pinAttribute==="data-schematic-pin"&&p.net!==null)node(g,"text",{x:p.x,y:p.y+17,"font-size":9,fill:"#397d60","text-anchor":"middle"},p.net.length>16?p.net.slice(0,15)+"…":p.net);
+   const pick=()=>pickPin({ref,pin:p.pin},true);
    g.addEventListener("click",pick);
    g.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pick();}});
   }
- }
- $("catalog-symbol-preview-status").textContent=count+" 部品（対応形状のみ、ERC未実施）";
 }
 
 function drawElectricalReview(){
