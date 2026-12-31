@@ -643,7 +643,7 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                                         "report":{"sheets":[{"path":"/","violations":[{"type":"pin","severity":"error","description":"<img src=x onerror=alert(1)>","items":[{"description":"U1 pin 1"}]},{"type":"pin","severity":"warning"}]}]}}},
                                 "drc":{"executed":True,"boardSha256":b,"rulesSha256":b,"reportSha256":b,
                                     "counts":{"violations":1,"error":0,"warning":1,"other":0,"unconnected":2},
-                                    "report":{"violations":[{"type":"clearance","severity":"warning"}],"unconnected_items":[{},{}]}}})
+                                    "report":{"coordinate_units":"mm","violations":[{"type":"clearance","severity":"warning","items":[{"pos":{"x":100.25,"y":99.5}},{"pos":{"x":0,"y":0}}]}],"unconnected_items":[{},{}]}}})
                         expect(page.locator("#combined-run")).to_be_enabled()
                         expect(page.locator("#combined-save")).to_be_disabled()
                         page.route(endpoint, lambda route: reply(route, True))
@@ -660,6 +660,18 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(page.locator("#combined-findings > li")).to_have_count(5)
                         expect(page.locator("#combined-findings")).to_contain_text("<img src=x onerror=alert(1)>")
                         expect(page.locator("#combined-findings img")).to_have_count(0)
+                        marker_button = page.locator("[data-combined-show]")
+                        expect(marker_button).to_have_count(1)
+                        marker_button.click()
+                        expect(marker_button).to_have_attribute("aria-pressed","true")
+                        markers = page.locator("[data-combined-marker]")
+                        expect(markers).to_have_count(2)
+                        expect(markers.first).to_have_attribute("cx","0.25")
+                        expect(markers.first).to_have_attribute("cy","-0.5")
+                        marker_button.click()
+                        expect(markers).to_have_count(0)
+                        marker_button.click()
+                        expect(markers).to_have_count(2)
                         with page.expect_download() as combined:
                             page.locator("#combined-save").click()
                         saved = json.loads(Path(combined.value.path()).read_text(encoding="utf8"))
@@ -671,6 +683,7 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         page.locator("#undo-design").click()
                         expect(page.locator("#combined-save")).to_be_disabled()
                         expect(page.locator("#combined-findings > li")).to_have_count(0)
+                        expect(page.locator("[data-combined-marker]")).to_have_count(0)
                         page.locator("#redo-design").click()
                         expect(page.locator("#combined-save")).to_be_disabled()
                         assert page.locator("#current").input_value() == original
