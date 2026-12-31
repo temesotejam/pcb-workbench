@@ -341,3 +341,18 @@ export function inspectShapedSchematicCoverage(doc,layout){
     return {net:net.name,groups,sharedPins};
   });
 }
+
+// Explicitly fill the gaps of one accepted logical net with straight display
+// paths. Existing hand-drawn paths are preserved; no geometry implies a junction.
+export function completeShapedSchematicNet(doc,layout,netName){
+  const accepted=parseShapedSchematicLayout(doc,layout);
+  const target=inspectShapedSchematicCoverage(doc,accepted).find(n=>n.net===netName);
+  if(!target)throw Error("Unknown schematic net");
+  if(target.groups.length<=1)return accepted;
+  const wires=[...(accepted.wires??[])];
+  if(wires.length+target.groups.length-1>256)throw Error("Schematic wire limit exceeded");
+  for(let i=1;i<target.groups.length;i++){
+    wires.push({from:target.groups[i-1][0],to:target.groups[i][0],waypoints:[]});
+  }
+  return parseShapedSchematicLayout(doc,{...accepted,version:2,wires});
+}
