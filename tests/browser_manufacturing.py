@@ -647,6 +647,34 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 erc, drc = diagnostic["schematicPcb"]["erc"]["counts"], diagnostic["drc"]["counts"]
                 total = erc["total"] + drc["violations"] + drc["unconnected"]
                 expect(author.locator("#combined-findings > li")).to_have_count(min(100, total))
+                # Compare rendered markers against actual KiCad report coordinates.
+                drc_report = diagnostic["drc"]["report"]
+                expected_markers = []
+                rows = (drc_report["violations"] + drc_report["unconnected_items"])[:max(0, 100 - erc["total"])]
+                if drc_report.get("coordinate_units") == "mm":
+                    for row in rows:
+                        points = []
+                        for item in row.get("items", [])[:8]:
+                            p = item.get("pos", {})
+                            x, y = p.get("x"), p.get("y")
+                            if type(x) not in (int, float) or type(y) not in (int, float):
+                                continue
+                            point = (x-100, y-100)
+                            if abs(point[0]) <= doc["board"]["width"]/2 and abs(point[1]) <= doc["board"]["height"]/2 and point not in points:
+                                points.append(point)
+                        if points:
+                            expected_markers.append(points)
+                buttons = author.locator("[data-combined-show]")
+                expect(buttons).to_have_count(len(expected_markers))
+                if expected_markers:
+                    buttons.first.click()
+                    markers = author.locator("[data-combined-marker]")
+                    expect(markers).to_have_count(2 * len(expected_markers[0]))
+                    for index, (x, y) in enumerate(expected_markers[0]):
+                        assert abs(float(markers.nth(index*2).get_attribute("cx"))-x) < 1e-9
+                        assert abs(float(markers.nth(index*2).get_attribute("cy"))-y) < 1e-9
+                    buttons.first.click()
+                    expect(markers).to_have_count(0)
                 with author.expect_download() as downloaded:
                     author.locator("#combined-save").click()
                 assert json.loads(Path(downloaded.value.path()).read_text(encoding="utf8")) == diagnostic
