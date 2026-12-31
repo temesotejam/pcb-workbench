@@ -30,6 +30,8 @@ from .hosted_common_correction import CorrectionSession
 from .hosted_shaped_review import package_shaped_review
 API = "/api/manufacture"
 CAPABILITIES_API = "/api/manufacturing-capabilities"
+SHAPED_DIAGNOSTIC_API = "/api/shaped-combined-diagnostic"
+SHAPED_DIAGNOSTIC_INFO = b'{"service":"pcbwb-shaped-combined-diagnostic-v1","orderReady":false,"copperLayers":[2,4],"diagnosticOnly":true,"serverCatalog":true,"filledZones":false}'
 SHAPED_REVIEW_API = "/api/shaped-plated-review"
 SHAPED_REVIEW_INFO = b'{"service":"pcbwb-shaped-plated-review-v1","orderReady":false,"copperLayers":[2,4],"shapedPlated":true,"assemblyVerified":false}'
 SHAPED_REVIEW_FILENAME = "PCBWB-SHAPED-PLATED-DO-NOT-ORDER.zip"
@@ -3176,6 +3178,64 @@ def common_zone_plots(source, *, four_layer=False, include_silk=False, include_p
         return common_zone_plot_delivery(archive, document, request["localEvidence"], four_layer=four_layer, include_silk=include_silk, include_parts=include_parts, mixed_sides=mixed_sides, single_mount=single_mount)
 
 
+def shaped_combined_diagnostic(source):
+    """Run fresh read-only ERC/DRC on a bare shaped board with server catalog."""
+    try:
+        document = json.loads(source)
+        if (not isinstance(document, dict)
+                or document.get("format") != "pcbwb-detached-round-tht-board"
+                or type(document.get("version")) is not int
+                or document["version"] not in (1, 2)):
+            raise ValueError()
+        with tempfile.TemporaryDirectory(prefix="pcbwb-hosted-shaped-diagnostic-") as directory:
+            work = Path(directory)
+            snapshot, catalog, report_path = (work / name for name in
+                                              ("design.json", "catalog.json", "diagnostic.json"))
+            snapshot.write_bytes(source)
+            with (ROOT / "library/catalog.json").open("rb") as handle:
+                catalog_bytes = handle.read(MAX_REPORT + 1)
+            if not 0 < len(catalog_bytes) <= MAX_REPORT:
+                raise Rejected("Server catalog outside size limit")
+            catalog.write_bytes(catalog_bytes)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PCBWB_")}
+            env["QT_QPA_PLATFORM"] = "offscreen"
+            with report_path.open("wb") as output:
+                if run_stage(["node", str(ROOT / "scripts/shaped-combined-diagnostic.mjs"),
+                              str(snapshot), str(catalog)], work, env, stdout=output):
+                    raise Rejected("Independent shaped diagnostic rejected")
+            if not 0 < report_path.stat().st_size <= 12 * 1024 * 1024 + 1:
+                raise Rejected("Combined diagnostic outside size limit")
+            report = json.loads(report_path.read_bytes())
+            if (not isinstance(report, dict)
+                    or report.get("format") != "pcbwb-shaped-combined-diagnostic"
+                    or type(report.get("version")) is not int or report["version"] != 1
+                    or report.get("copperLayers") != (4 if document["version"] == 2 else 2)
+                    or any(report.get(k) is not False for k in
+                           ("ercPassed", "drcPassed", "physicalContinuityVerified",
+                            "manufacturingQualified", "orderReady"))):
+                raise Rejected("Invalid combined diagnostic output")
+            cross, drc = report["schematicPcb"], report["drc"]
+            if (cross.get("schematicPcbParity") is not True
+                    or cross["erc"].get("ercExecuted") is not True
+                    or drc.get("executed") is not True
+                    or not isinstance(cross.get("boardSha256"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", cross["boardSha256"])
+                    or drc.get("boardSha256") != cross["boardSha256"]):
+                raise Rejected("Invalid combined diagnostic binding")
+            if snapshot.read_bytes() != source or catalog.read_bytes() != catalog_bytes:
+                raise Rejected("Diagnostic input changed")
+            report["requestSha256"] = hashlib.sha256(source).hexdigest()
+            report["serverCatalogFileSha256"] = hashlib.sha256(catalog_bytes).hexdigest()
+            result = json.dumps(report, ensure_ascii=True, separators=(",", ":"),
+                                allow_nan=False).encode("utf-8")
+            if len(result) > MAX_RESULT:
+                raise Rejected("Combined diagnostic response outside size limit")
+            return result
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError,
+            ArithmeticError, IndexError, subprocess.SubprocessError) as exc:
+        raise Rejected("Shaped diagnostic input or output rejected") from exc
+
+
 def shaped_plated_review(source, *, assembly_reference=False):
     """Fresh explicit detached shaped review, not ordinary manufacturing."""
     try:
@@ -3521,6 +3581,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                  local_tht_four_parts_runner=lambda source: local_tht_review_fabrication(source, four_layer=True, parts_review=True),
                   local_tht_zone_runner=local_tht_zone_plots,
                   local_tht_four_zone_runner=lambda source: local_tht_zone_plots(source, four_layer=True),
+                   shaped_diagnostic_runner=shaped_combined_diagnostic,
                    shaped_review_runner=shaped_plated_review,
                    shaped_assembly_runner=lambda source: shaped_plated_review(source, assembly_reference=True),
                    shaped_zone_runner=shaped_zone_plots,
@@ -3549,6 +3610,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
     # One allowlist for capability discovery, execution and attachment names.
     # A None filename means JSON; each runner still owns its admission/audit.
     endpoints = {
+        SHAPED_DIAGNOSTIC_API: (SHAPED_DIAGNOSTIC_INFO, shaped_diagnostic_runner, None),
         SHAPED_REVIEW_API: (SHAPED_REVIEW_INFO, shaped_review_runner, SHAPED_REVIEW_FILENAME),
         SHAPED_ASSEMBLY_API: (SHAPED_ASSEMBLY_INFO, shaped_assembly_runner, SHAPED_ASSEMBLY_FILENAME),
         SHAPED_ZONE_API: (SHAPED_ZONE_INFO, shaped_zone_runner, SHAPED_ZONE_FILENAME),
