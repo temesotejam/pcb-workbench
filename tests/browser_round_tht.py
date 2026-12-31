@@ -599,6 +599,22 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         page.locator("#symbol-map-apply").click()
                         expect(block.locator("[data-pin-name]")).to_have_count(0)
                         page.locator("#symbol-map-clear").click()
+                        # Catalog labels reuse exact existing pinout evidence; no inferred types.
+                        page.locator("details").filter(has=page.locator("#catalog-pin-load")).locator("summary").click()
+                        page.locator("#catalog-pin-load").click()
+                        expect(block).to_have_attribute("data-symbol-map","catalog")
+                        names = ["NC","A","GND","Y","VCC"] if reference["lcsc"] == "C7836" else ["OUT1","IN1_N","IN1_P","V_N","IN2_P","IN2_N","OUT2","V_P"]
+                        for pin, name in zip(reference["pads"], names):
+                            expect(block.locator('[data-schematic-pin="'+target_component["ref"]+":"+pin["pin"]+'"] [data-pin-name="'+name+'"]')).to_have_count(1)
+                        expect(block.locator("[data-pin-type]")).to_have_count(0)
+                        expect(page.locator("#catalog-pin-status")).to_contain_text("出典未認証")
+                        page.locator("#symbol-map-json").fill(json.dumps(collection))
+                        page.locator("#symbol-map-apply").click()
+                        expect(block).to_have_attribute("data-symbol-map","declared")
+                        page.locator("#symbol-map-clear").click()
+                        expect(block).to_have_attribute("data-symbol-map","catalog")
+                        page.locator("#catalog-pin-clear").click()
+                        expect(block.locator("[data-pin-name]")).to_have_count(0)
                         assert page.locator("#current").input_value() == original
                         for pin in first:
                             key_pin = pin["ref"] + ":" + pin["pin"]
