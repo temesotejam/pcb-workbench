@@ -60,9 +60,10 @@ export function runBoundErc(doc,catalog){
     if(statSync(join(dir,"review.xml")).size>LIMIT)throw Error("Netlist exceeds 4 MiB");
     const netlist=JSON.parse(run("python3",["-I","-c",parity,"design.json","review.xml"]));
     run("kicad-cli",["sch","erc","--format","json","--severity-all","-o","erc.json","review.kicad_sch"]);
-    const raw=readFileSync(join(dir,"erc.json"),{encoding:"utf8"});
-    if(Buffer.byteLength(raw)>LIMIT)throw Error("ERC report exceeds 4 MiB");
-    const report=JSON.parse(raw),counts=summarizeErc(report);
+    if(statSync(join(dir,"erc.json")).size>LIMIT)throw Error("ERC report exceeds 4 MiB");
+    const raw=readFileSync(join(dir,"erc.json"));
+    if(raw.length>LIMIT)throw Error("ERC report exceeds 4 MiB");
+    const report=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw)),counts=summarizeErc(report);
     return {format:"pcbwb-bound-kicad-erc-diagnostic",version:1,
       digestEncoding:"UTF-8 JSON.stringify of parsed inputs; generated output bytes",
       designSha256:digest(design),catalogSha256:digest(parts),schematicSha256:digest(text),
