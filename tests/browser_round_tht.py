@@ -721,8 +721,22 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                             actual = circle.evaluate("""el => { const p = new DOMPoint(+el.getAttribute('cx'),+el.getAttribute('cy')); const svg=el.ownerSVGElement; const q=p.matrixTransform(svg.getScreenCTM().inverse().multiply(el.getScreenCTM())); return [q.x,q.y]; }""")
                             expected = [float(v) for v in wire_path.get_attribute("points").split()[idx].split(",")]
                             assert all(abs(a-b)<.001 for a,b in zip(actual,expected))
-                        assert page.locator("#schematic-layout-json").input_value() == path_json
+                        symbol_json = page.locator("#schematic-layout-json").input_value()
+                        assert json.loads(symbol_json) == {**geometry,"version":3,"presentation":"documented"}
                         assert page.locator("#current").input_value() == layout_original
+                        page.locator("#schematic-layout-clear").click()
+                        expect(page.locator("#schematic-layout-symbols")).not_to_be_checked()
+                        page.locator("#schematic-layout-json").fill(symbol_json)
+                        page.locator("#schematic-layout-apply").click()
+                        expect(page.locator("#schematic-layout-symbols")).to_be_checked()
+                        expect(block).to_have_attribute("data-layout-symbol","schmitt-buffer" if reference["lcsc"] == "C7836" else "dual-opamp")
+                        expect(wire_path).to_have_count(1)
+                        page.locator("#catalog-pin-clear").click()
+                        expect(page.locator("#schematic-layout-symbols")).to_be_checked()
+                        expect(wire_path).to_have_attribute("points",anchor_point(first[0])+" 900,150 950,60 "+anchor_point(first[1]))
+                        assert page.locator("#schematic-layout-json").input_value() == symbol_json
+                        page.locator("#catalog-pin-load").click()
+                        expect(block).to_have_attribute("data-layout-symbol","schmitt-buffer" if reference["lcsc"] == "C7836" else "dual-opamp")
                         page.locator("#schematic-layout-symbols").uncheck()
                         expect(wire_path).to_have_attribute("points",anchor_point(first[0])+" 900,150 950,60 "+anchor_point(first[1]))
                         page.locator("#catalog-pin-clear").click()

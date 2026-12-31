@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,setShapedSchematicPresentation,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
 import {auditShapedPinConnections,documentedShapedSymbol,documentedShapedLayoutSymbol} from "./shaped-pin-connections.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
@@ -386,7 +386,7 @@ function syncSchematicLayoutControls(){
   select.disabled=$("schematic-layout-move").disabled=$("schematic-layout-click").disabled=!schematicLayout?.positions.length;
   if(!schematicLayout?.positions.length)$("schematic-layout-click").checked=false;
   $("schematic-layout-symbols").disabled=!schematicLayout;
-  if(!schematicLayout)$("schematic-layout-symbols").checked=false;
+  $("schematic-layout-symbols").checked=schematicLayout?.presentation==="documented";
   loadSchematicPosition();
 }
 function loadSchematicPosition(){
@@ -410,7 +410,11 @@ $("schematic-layout-ref").onchange=loadSchematicPosition;
 $("schematic-layout-auto").onclick=()=>editSchematicLayout(()=>defaultShapedSchematicLayout(current));
 $("schematic-layout-apply").onclick=()=>editSchematicLayout(()=>parseShapedSchematicLayout(current,bounded($("schematic-layout-json").value)));
 $("schematic-layout-clear").onclick=()=>acceptSchematicLayout(null);
-$("schematic-layout-symbols").onchange=()=>{drawSchematic();syncPinSelection();};
+$("schematic-layout-symbols").onchange=()=>{
+  const enabled=$("schematic-layout-symbols").checked;
+  editSchematicLayout(()=>setShapedSchematicPresentation(current,schematicLayout,enabled));
+  $("schematic-layout-symbols").checked=schematicLayout?.presentation==="documented";
+};
 $("schematic-layout-move").onclick=()=>editSchematicLayout(()=>moveShapedSchematicBlock(current,schematicLayout,$("schematic-layout-ref").value,
   dimension("schematic-layout-x"),dimension("schematic-layout-y")));
 
@@ -440,7 +444,7 @@ function drawSchematic(){
   syncSchematicLayoutControls();
   root.setAttribute("data-free-layout",String(!!schematicLayout));
   const glyphs=new Map();
-  if(schematicLayout&&$("schematic-layout-symbols").checked){
+  if(schematicLayout?.presentation==="documented"){
     for(const c of current.components){
       if(matchShapedSymbolMap(c.reference,symbolMaps))continue;
       const glyph=documentedShapedLayoutSymbol(catalogRows.get(c.ref));
