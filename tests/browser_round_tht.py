@@ -608,6 +608,7 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                             expect(block.locator('[data-schematic-pin="'+target_component["ref"]+":"+pin["pin"]+'"] [data-pin-name="'+name+'"]')).to_have_count(1)
                         expect(block.locator("[data-pin-type]")).to_have_count(0)
                         expect(page.locator("#catalog-pin-status")).to_contain_text("出典未認証")
+                        expect(page.locator("#electrical-review-summary")).to_contain_text("資料対応属性あり "+str(len(names))+" /")
                         glyph = page.locator('[data-catalog-symbol="'+target_component["ref"]+'"]')
                         expect(glyph).to_have_attribute("data-symbol-kind","schmitt-buffer" if reference["lcsc"] == "C7836" else "dual-opamp")
                         expect(glyph.locator("[data-symbol-pin]")).to_have_count(len(names))
@@ -624,11 +625,14 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         page.locator("#symbol-map-apply").click()
                         expect(block).to_have_attribute("data-symbol-map","declared")
                         expect(glyph).to_have_count(0)
+                        expect(page.locator("#electrical-review-summary")).to_contain_text("資料対応属性あり 0 /")
                         page.locator("#symbol-map-clear").click()
                         expect(block).to_have_attribute("data-symbol-map","catalog")
                         expect(glyph).to_have_count(1)
+                        expect(page.locator("#electrical-review-summary")).to_contain_text("資料対応属性あり "+str(len(names))+" /")
                         page.locator("#catalog-pin-clear").click()
                         expect(glyph).to_have_count(0)
+                        expect(page.locator("#electrical-review-summary")).to_contain_text("資料対応属性あり 0 /")
                         expect(block.locator("[data-pin-name]")).to_have_count(0)
                         assert page.locator("#current").input_value() == original
                         for pin in first:
