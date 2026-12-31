@@ -29,3 +29,11 @@ export function reviewShapedElectricalSnapshot(doc,catalog){
     components,issues,sourceAuthenticated:false,physicalGeometryVerified:false,
     ercPassed:false,orderReady:false};
 }
+
+// The CLI and browser use the same bounded serialization. No approval is implied.
+export function encodeShapedElectricalSnapshot(doc,catalog){
+  const report=reviewShapedElectricalSnapshot(doc,catalog);
+  const text=JSON.stringify(report,null,2)+"\n";
+  if(new TextEncoder().encode(text).length>4*1024*1024)throw Error("Report exceeds 4 MiB");
+  return {report,text};
+}
