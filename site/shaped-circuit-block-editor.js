@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
@@ -37,6 +37,8 @@ function syncPinSelection(){
   $("connect-pins").disabled=wiring||selectedPins.length!==2;
   $("schematic-path-save").disabled=$("schematic-path-remove").disabled=$("schematic-path-click").disabled=wiring||!schematicLayout||selectedPins.length!==2;
   if($("schematic-path-click").disabled)$("schematic-path-click").checked=false;
+  for(const button of $("schematic-coverage-list").querySelectorAll("[data-schematic-complete-net]"))
+    button.disabled=wiring||!schematicLayout;
   $("clear-pins").disabled=!selectedPins.length;
   $("add-selected-route").disabled=wiring||selectedPins.length!==2;
   $("disconnect-pin").disabled=wiring||selectedPins.length!==1||!current?.nets.some(n=>n.pins.some(p=>pinKey(p)===pinKey(selectedPins[0])));
@@ -404,6 +406,18 @@ function drawSchematic(){
   for(const n of coverage){
     const item=document.createElement("li");item.setAttribute("data-schematic-coverage-net",n.net);
     item.textContent=n.net+"： "+n.groups.length+" グループ / "+n.groups.map(g=>g.map(pinKey).join(", ")).join(" | ");
+    if(n.groups.length>1){
+      const complete=document.createElement("button");complete.type="button";
+      complete.textContent="不足表示配線を直線で補完";
+      complete.setAttribute("data-schematic-complete-net",n.net);
+      complete.disabled=schematicWireName!==null;
+      complete.onclick=()=>{
+        if(!current||!schematicLayout||schematicWireName!==null)return;
+        $("schematic-path-click").checked=false;$("schematic-layout-click").checked=false;
+        editSchematicLayout(()=>completeShapedSchematicNet(current,schematicLayout,n.net),true);
+      };
+      item.append(" ",complete);
+    }
     coverageList.append(item);
   }
   if(!current)return;
