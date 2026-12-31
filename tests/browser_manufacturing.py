@@ -679,6 +679,12 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         target_rows.append(targets)
                 erc_buttons = author.locator("[data-combined-erc-show]")
                 expect(erc_buttons).to_have_count(len(target_rows))
+                all_erc_rows = erc_result["report"]["sheets"][0]["violations"]
+                matched = sum(any(i.get("uuid") in by_uuid for i in row.get("items",[])[:8]) for row in all_erc_rows)
+                expect(author.locator("#combined-finding-count")).to_contain_text(f"ERC対象照合：{matched} / {len(all_erc_rows)} 件")
+                expect(author.locator("#combined-finding-count")).to_contain_text(f"表示中の位置表示可能：{len(target_rows)} 件")
+                print(f"Actual KiCad ERC UUID finding coverage: {matched}/{len(all_erc_rows)}; displayed {len(target_rows)}")
+
                 if target_rows:
                     erc_buttons.first.click()
                     expect(author.locator("#logical-schematic [data-combined-erc-marker]")).to_have_count(len(target_rows[0]))
