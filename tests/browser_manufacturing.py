@@ -633,6 +633,25 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         assert json.loads(author.locator("#current").input_value())["components"] == doc["components"]
                 raw_source = author.locator("#current").input_value().encode()
                 assert json.loads(raw_source) == doc
+                diagnostic_endpoint = origin + "/api/shaped-combined-diagnostic"
+                author.once("dialog", lambda dialog: dialog.accept())
+                with author.expect_response(lambda response: response.url == diagnostic_endpoint and response.request.method == "POST", timeout=240000) as event:
+                    author.locator("#combined-run").click()
+                diagnostic_response = event.value
+                assert diagnostic_response.status == 200
+                assert diagnostic_response.request.post_data_buffer == raw_source
+                diagnostic = diagnostic_response.json()
+                assert diagnostic["requestSha256"] == hashlib.sha256(raw_source).hexdigest()
+                assert diagnostic["orderReady"] is False
+                expect(author.locator("#combined-summary")).to_contain_text("独立診断実行済み", timeout=240000)
+                erc, drc = diagnostic["schematicPcb"]["erc"]["counts"], diagnostic["drc"]["counts"]
+                total = erc["total"] + drc["violations"] + drc["unconnected"]
+                expect(author.locator("#combined-findings > li")).to_have_count(min(100, total))
+                with author.expect_download() as downloaded:
+                    author.locator("#combined-save").click()
+                assert json.loads(Path(downloaded.value.path()).read_text(encoding="utf8")) == diagnostic
+                assert author.locator("#current").input_value().encode() == raw_source
+                print("Live browser independent ERC/DRC findings:", fixture["id"], total, flush=True)
                 with author.expect_popup() as opened:
                     author.locator("#review-handoff").click()
                 review = opened.value

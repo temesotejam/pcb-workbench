@@ -75,3 +75,25 @@ for(const v of [1,2]){
 }
 console.log(n+' combined diagnostic binding assertions passed');
 }
+
+import {combinedFindingRows} from '../site/shaped-combined-diagnostic-client.js';
+
+{
+ const e={type:"pin",severity:"error",description:"<img src=x onerror=alert(1)>",items:[{description:"U1 pin 1"}]};
+ const w={type:"clearance",severity:"warning",description:"clearance"};
+ const make=()=>({schematicPcb:{erc:{report:{sheets:[{path:"/",violations:[structuredClone(e)]}]}}},drc:{report:{violations:[structuredClone(w)],unconnected_items:[{description:"gap"}]}}});
+ const summary={erc:{total:1,error:1,warning:0,other:0},drc:{violations:1,error:0,warning:1,other:0,unconnected:1}};
+ const assert=(x)=>{if(!x)throw Error("finding assertion");};
+ let n=0;
+ for(const v of [1,2]){
+  const r=make(),before=JSON.stringify(r),out=combinedFindingRows(r,summary);
+  for(const check of [out.total===3,out.rows.length===3,out.rows[0].description===e.description,out.rows[0].details[0]==="U1 pin 1",out.rows[1].kind==="DRC",out.rows[2].kind==="未接続",JSON.stringify(r)===before]){assert(check);n++;}
+  for(const change of [x=>x.schematicPcb.erc.report.sheets[0].path="/other",x=>x.schematicPcb.erc.report.sheets[0].violations=[],x=>x.schematicPcb.erc.report.sheets[0].violations[0].severity="warning",x=>x.drc.report.violations[0].type=null,x=>x.drc.report.unconnected_items=[],x=>x.drc.report.unconnected_items=[null],x=>delete x.drc.report]){
+   const bad=make();change(bad);let rejected=false;try{combinedFindingRows(bad,summary)}catch{rejected=true}assert(rejected);n++;
+  }
+  const many=make();many.drc.report.unconnected_items=Array.from({length:150},()=>({description:"x".repeat(600)}));
+  const clipped=combinedFindingRows(many,{...summary,drc:{...summary.drc,unconnected:150}});
+  for(const check of [clipped.total===152,clipped.rows.length===100,clipped.rows[99].description.length===500]){assert(check);n++;}
+ }
+ console.log(n+" combined finding assertions passed");
+}
