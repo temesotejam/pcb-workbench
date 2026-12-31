@@ -353,3 +353,39 @@ test("documented layout symbols keep exact pin endpoints and legacy sidecars on 
   assert.equal(JSON.stringify(layout),saved);assert.equal(JSON.stringify(doc),before);
  }
 });
+
+test("catalog MOSFET and active-low buffer symbols preserve pin identity and layout anchors",()=>{
+ const catalog=JSON.parse(readConnectedFixture(new URL("../library/catalog.json",import.meta.url),"utf8"));
+ for(const [lcsc,kind,roles] of [
+  ["C65189","nmos-enhancement",["G","S","D"]],
+  ["C23654","tristate-buffer",["OE_N","A","GND","Y","VCC"]]
+ ])for(const layers of [2,4]){
+  const part=catalog.parts.find(p=>p.lcsc===lcsc);
+  const reference={format:"pcbwb-exact-footprint-reference",lcsc,manufacturerPart:part.manufacturerPart,
+   package:part.package,pads:roles.map((_,i)=>({pin:String(i+1)}))};
+  // Presentation-only fixture: no physical geometry or manufacturing qualification.
+  const doc={version:1,layers,components:[{ref:"Q1",reference},{ref:"Q2",reference}],
+   nets:roles.map((_,i)=>({name:"NET"+i,pins:[{ref:"Q1",pin:String(i+1)},{ref:"Q2",pin:String(i+1)}]})),routes:[]};
+  const before=JSON.stringify(doc),row=auditCatalogPins(doc,catalog).rows[0],glyph=documentedShapedLayoutSymbol(row);
+  assert.equal(row.status,"documented");assert.equal(glyph.symbol.kind,kind);
+  assert.deepEqual(glyph.symbol.pins.map(p=>p.role),roles);
+  assert.deepEqual(glyph.symbol.pins.map(p=>[p.pin,p.net]),row.pins.map(p=>[p.pin,p.net]));
+  assert.equal(new Set(glyph.symbol.pins.map(p=>p.x+","+p.y)).size,roles.length);
+  assert.equal(documentedShapedSymbol({...row,manufacturerPart:"wrong"}),null);
+  assert.equal(documentedShapedSymbol({...row,package:"wrong"}),null);
+  assert.equal(documentedShapedSymbol({...row,pins:row.pins.map((p,i)=>i?p:{...p,role:"wrong"})}),null);
+  assert.equal(documentedShapedSymbol({...row,pins:row.pins.slice(1)}),null);
+  assert.equal(documentedShapedSymbol({...row,status:"undocumented"}),null);
+  const offsets=new Map([["Q1",glyph.offsets],["Q2",glyph.offsets]]);
+  let layout=defaultShapedSchematicLayout(doc);
+  for(const n of doc.nets)layout=completeShapedSchematicNet(doc,layout,n.name,offsets);
+  const saved=JSON.stringify(layout);
+  for(const p of shapedSchematicWirePaths(doc,layout,offsets)){
+   for(const [endpoint,point] of [[p.from,p.points[0]],[p.to,p.points.at(-1)]]){
+    const pos=layout.positions.find(x=>x.ref===endpoint.ref),q=glyph.offsets.get(endpoint.pin);
+    assert.deepEqual(point,{x:pos.x+q.x,y:pos.y+q.y});
+   }
+  }
+  assert.equal(JSON.stringify(layout),saved);assert.equal(JSON.stringify(doc),before);
+ }
+});

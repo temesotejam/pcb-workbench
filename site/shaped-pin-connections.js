@@ -80,6 +80,19 @@ export function describeShapedPinConnections(report){
 // Pin anchors here are for this separate view, never the saved schematic layout.
 export function documentedShapedSymbol(row){
  const definitions={
+  C65189:{mpn:"2N7002,215",pkg:"SOT-23",kind:"nmos-enhancement",
+   paths:["M140 66 V134 M155 65 V78 M155 94 V106 M155 122 V135",
+    "M155 71 H200 M155 129 H200 M155 100 H200 V129",
+    "M164 94 L155 100 L164 106",
+    "M200 71 H245 V89 M200 129 H245 V112 M232 89 H258 M233 112 L245 91 L257 112 Z"],
+   labels:[],pins:[["1","G",80,100,140,100,80,89],["2","S",200,178,200,129,210,170],
+    ["3","D",200,32,200,71,210,42]]},
+  C23654:{mpn:"SN74LVC1G125DBVR",pkg:"SOT-23-5",kind:"tristate-buffer",
+   paths:["M140 65 L250 115 L140 165 Z","M180 147 a6 6 0 1 0 0 12 a6 6 0 1 0 0 -12",
+    "M180 159 V195 H140"],
+   labels:[],pins:[["1","OE_N",80,195,140,195,80,184],["2","A",80,115,140,115,80,104],
+    ["3","GND",220,230,220,129,230,222],["4","Y",310,115,250,115,270,104],
+    ["5","VCC",175,30,175,81,185,32]]},
   C7836:{mpn:"SN74LVC1G17DBVR",pkg:"SOT-23-5",kind:"schmitt-buffer",
    paths:["M140 65 L250 115 L140 165 Z","M158 125 H166 V105 H190 M158 125 H182 V105 H190","M96 224 l8 12 m0 -12 l-8 12"],
    labels:[],pins:[
