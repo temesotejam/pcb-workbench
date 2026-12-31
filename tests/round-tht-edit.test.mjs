@@ -459,3 +459,34 @@ test("catalog electrical advisory requires exact identity, respects declarations
   assert.equal(JSON.stringify(doc),before);
  }
 });
+
+import {reviewShapedElectricalSnapshot} from "../site/shaped-electrical-review.js";
+test("catalog-only electrical snapshot reports missing power and coverage on four functional boards",()=>{
+ const read=p=>JSON.parse(readConnectedFixture(new URL(p,import.meta.url),"utf8"));
+ const catalog=read("../library/catalog.json");
+ for(const {id,doc} of connectedFixtures(read("./fixtures/ti-independent-land-patterns.json"),read("./fixtures/uniroyal-independent-land-pattern.json"))){
+  const before=JSON.stringify(doc),catalogBefore=JSON.stringify(catalog);
+  const report=reviewShapedElectricalSnapshot(doc,catalog);
+  assert.equal(report.coverage.knownPins,id.startsWith("schmitt")?5:8);
+  assert.ok(report.coverage.unknownPins>0);
+  assert.equal(report.issues.length,0);
+  assert.equal(report.ercPassed,false);assert.equal(report.orderReady,false);
+  assert.equal(report.physicalGeometryVerified,false);assert.equal(report.sourceAuthenticated,false);
+  const u=report.components.find(c=>c.ref==="U1");
+  const power=u.pins.find(p=>p.type==="power_in");
+  const missing=structuredClone(doc);
+  missing.nets=missing.nets.map(n=>({...n,pins:n.pins.filter(p=>p.ref!=="U1"||p.pin!==power.pin)})).filter(n=>n.pins.length);
+  const missingIssue=reviewShapedElectricalSnapshot(missing,catalog).issues.find(i=>i.code==="unconnected-power-input");
+  assert.deepEqual(missingIssue,{code:"unconnected-power-input",net:null,pins:[{ref:"U1",pin:power.pin,type:"power_in"}]});
+  const singleton=structuredClone(doc);
+  singleton.nets.find(n=>n.name===power.net).pins=[{ref:"U1",pin:power.pin}];
+  assert.ok(reviewShapedElectricalSnapshot(singleton,catalog).issues.some(i=>i.code==="singleton-power-input"&&i.net===power.net));
+  const wrong=structuredClone(doc);wrong.components.find(c=>c.ref==="U1").reference.package="wrong";
+  assert.equal(reviewShapedElectricalSnapshot(wrong,catalog).coverage.knownPins,0);
+  assert.equal(reviewShapedElectricalSnapshot(wrong,catalog).issues.length,0);
+  const invalid=structuredClone(doc);invalid.nets[0].pins.push(invalid.nets[0].pins[0]);
+  assert.throws(()=>reviewShapedElectricalSnapshot(invalid,catalog));
+  assert.throws(()=>reviewShapedElectricalSnapshot({...doc,format:"wrong"},catalog));
+  assert.equal(JSON.stringify(doc),before);assert.equal(JSON.stringify(catalog),catalogBefore);
+ }
+});
