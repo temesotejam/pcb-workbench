@@ -287,3 +287,26 @@ test("schematic display completion minimizes added straight length without chang
   assert.throws(()=>completeShapedSchematicNet(doc,layout,"bad"),/Unknown schematic net/);
  }
 });
+
+
+import {auditShapedPinConnections as auditCatalogPins} from "../site/shaped-pin-connections.js";
+test("catalog pin names require exact identity and pad set on real-part 2/4-layer fixtures",()=>{
+ const read=p=>JSON.parse(readConnectedFixture(new URL(p,import.meta.url),"utf8"));
+ const catalog=read("../library/catalog.json");
+ for(const {id,doc} of connectedFixtures(read("./fixtures/ti-independent-land-patterns.json"),read("./fixtures/uniroyal-independent-land-pattern.json"))){
+  const before=JSON.stringify(doc),report=auditCatalogPins(doc,catalog),u=report.rows.find(r=>r.ref==="U1");
+  assert.equal(u.status,"documented");
+  assert.deepEqual(u.pins.map(p=>p.role),id.startsWith("schmitt")?["NC","A","GND","Y","VCC"]:["OUT1","IN1_N","IN1_P","V_N","IN2_P","IN2_N","OUT2","V_P"]);
+  assert.equal(report.documentedComponents,1);
+  assert.equal(report.sourceAuthenticated,false);
+  assert.equal(report.ercPassed,false);
+  assert.equal(report.orderReady,false);
+  assert.ok(report.rows.filter(r=>r.ref.startsWith("J")).every(r=>r.pins.every(p=>p.role===null)));
+  assert.equal(JSON.stringify(doc),before);
+  assert.equal(auditCatalogPins({...doc,nets:[],routes:[]},catalog).documentedComponents,1);
+  const changed=structuredClone(doc);changed.components[0].reference.package="wrong";
+  assert.equal(auditCatalogPins(changed,catalog).rows[0].status,"identity-mismatch");
+  const duplicated={...catalog,parts:[...catalog.parts,catalog.parts.find(p=>p.lcsc===u.lcsc)]};
+  assert.equal(auditCatalogPins(doc,duplicated).rows[0].status,"ambiguous-catalog-identity");
+ }
+});
