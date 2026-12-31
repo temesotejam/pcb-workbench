@@ -126,3 +126,17 @@ export function documentedShapedLayoutSymbol(row){
  return {symbol,transform:"translate("+x+" "+y+") scale("+scale+")",
   offsets:new Map(symbol.pins.map(p=>[p.pin,{x:x+scale*p.x,y:y+scale*p.y}]))};
 }
+
+// Explicit type table for exact audited TI identities (SCES351Y, SCES223U,
+// SLOS068AB, p.3). Do not infer types from names or treat 3-state Y as always driven.
+export function documentedShapedPinTypes(row){
+ const symbol=documentedShapedSymbol(row);
+ if(!symbol)return null;
+ const definitions={
+  "schmitt-buffer":["no_connect","input","power_in","output","power_in"],
+  "tristate-buffer":["input","input","power_in","unknown","power_in"],
+  "dual-opamp":["output","input","input","power_in","input","input","output","power_in"]
+ };
+ if(!Object.hasOwn(definitions,symbol.kind))return null;
+ return new Map(symbol.pins.map((p,i)=>[p.pin,definitions[symbol.kind][i]]));
+}

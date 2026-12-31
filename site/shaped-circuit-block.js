@@ -1,6 +1,7 @@
 // Add an explicit circuit block to a detached editable board, in one transaction.
 // No implicit nets, copper, component replacement, or manufacturing approval.
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
+import {documentedShapedPinTypes} from "./shaped-pin-connections.js";
 import {disconnectReviewPin,removeReviewComponent,removeReviewRoute} from "./round-tht-edit.js";
 const exact=(v,k)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===k;
 const options={allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true};
@@ -186,18 +187,28 @@ export function matchShapedSymbolMap(reference,maps){
   return match;
 }
 
- // Advisory electrical checks on accepted connectivity and explicitly declared pin maps only.
+ // Advisory checks on accepted connectivity; declared maps take precedence.
+ // Catalog rows must originate from auditShapedPinConnections for this document.
  // Never an ERC pass, manufacturing gate, or source authentication.
-export function inspectShapedElectrical(doc,maps){
+export function inspectShapedElectrical(doc,maps,catalogRows){
   const types=new Map();
-  let total=0,known=0;
+  let total=0,known=0,declaredKnown=0,catalogKnown=0;
   for(const c of doc.components){
     const mapping=matchShapedSymbolMap(c.reference,maps);
     const declared=new Map((mapping?.pins??[]).map(p=>[p.pin,p.type]));
-    for(const p of c.reference.pads){
+    const row=catalogRows?.get(c.ref),a=c.reference;
+    const catalog=!mapping&&a.format==="pcbwb-exact-footprint-reference"&&
+      row?.ref===c.ref&&row.lcsc===a.lcsc&&row.manufacturerPart===a.manufacturerPart&&row.package===a.package&&
+      Array.isArray(row.pins)&&row.pins.length===a.pads.length&&a.pads.every(p=>row.pins.some(q=>q.pin===p.pin))
+      ?documentedShapedPinTypes(row):null;
+    for(const p of a.pads){
       total++;
-      const type=declared.get(p.pin)??"unknown";
-      if(type!=="unknown"){known++;types.set(JSON.stringify([c.ref,p.pin]),type);}
+      const type=(mapping?declared.get(p.pin):catalog?.get(p.pin))??"unknown";
+      if(type!=="unknown"){
+        known++;
+        if(mapping)declaredKnown++;else catalogKnown++;
+        types.set(JSON.stringify([c.ref,p.pin]),type);
+      }
     }
   }
   const issues=[];
@@ -213,7 +224,7 @@ export function inspectShapedElectrical(doc,maps){
     if(pins.length&&!unknown&&pins.every(p=>p.type==="input"||p.type==="power_in"))
       issues.push({code:"input-only-net",net:n.name,pins});
   }
-  return {total,known,incompleteNets,totalNets:doc.nets.length,issues};
+  return {total,known,incompleteNets,totalNets:doc.nets.length,issues,...(catalogRows===undefined?{}:{declaredKnown,catalogKnown})};
 }
 
 // Explicit schematic presentation sidecar. Never changes PCB coordinates or connectivity.

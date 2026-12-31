@@ -420,3 +420,42 @@ test("schematic presentation sidecar v3 survives edits and round trips without b
   assert.equal(JSON.stringify(doc),before);
  }
 });
+
+
+import {documentedShapedPinTypes} from "../site/shaped-pin-connections.js";
+import {inspectShapedElectrical as inspectCatalogElectrical} from "../site/shaped-circuit-block.js";
+test("catalog electrical advisory requires exact identity, respects declarations and conditional output",()=>{
+ const catalog=JSON.parse(readConnectedFixture(new URL("../library/catalog.json",import.meta.url),"utf8"));
+ for(const layers of [2,4])for(const [lcsc,types] of [
+  ["C7836",["no_connect","input","power_in","output","power_in"]],
+  ["C23654",["input","input","power_in","unknown","power_in"]],
+  ["C5423",["output","input","input","power_in","input","input","output","power_in"]],
+  ["C65189",null]
+ ]){
+  const part=catalog.parts.find(p=>p.lcsc===lcsc);
+  const reference={format:"pcbwb-exact-footprint-reference",lcsc,manufacturerPart:part.manufacturerPart,
+   package:part.package,pads:Array.from({length:part.pinCount},(_,i)=>({pin:String(i+1)}))};
+  const doc={version:1,layers,components:[{ref:"U1",reference},{ref:"U2",reference}],
+   nets:reference.pads.map(p=>({name:"N"+p.pin,pins:[{ref:"U1",pin:p.pin},{ref:"U2",pin:p.pin}]})),routes:[]};
+  const before=JSON.stringify(doc),rows=new Map(auditCatalogPins(doc,catalog).rows.map(r=>[r.ref,r]));
+  const row=rows.get("U1"),mapping=documentedShapedPinTypes(row);
+  assert.deepEqual(mapping?[...mapping.values()]:null,types);
+  assert.equal(documentedShapedPinTypes({...row,package:"wrong"}),null);
+  assert.equal(documentedShapedPinTypes({...row,pins:row.pins.slice(1)}),null);
+  const report=inspectCatalogElectrical(doc,[],rows);
+  assert.equal(report.catalogKnown,2*(types?.filter(t=>t!=="unknown").length??0));
+  assert.equal(report.declaredKnown,0);
+  assert.equal(report.incompleteNets,types?types.filter(t=>t==="unknown").length:reference.pads.length);
+  assert.deepEqual(report.issues.map(i=>[i.net,i.code]),(types??[]).flatMap((t,i)=>{
+   const code={no_connect:"connected-nc",output:"multiple-declared-outputs",input:"input-only-net",power_in:"input-only-net"}[t];
+   return code?[["N"+(i+1),code]]:[];
+  }));
+  const declared={lcsc,manufacturerPart:reference.manufacturerPart,package:reference.package,source:"test",
+   pins:reference.pads.map(p=>({...p,name:"P"+p.pin,type:"unknown"}))};
+  const override=inspectCatalogElectrical(doc,[declared],rows);
+  assert.equal(override.known,0);assert.equal(override.issues.length,0);
+  assert.equal(inspectCatalogElectrical(doc,[],new Map([["U1",{...row,ref:"U2",lcsc:"C999"}]])).known,0);
+  assert.equal(inspectCatalogElectrical(doc,[],new Map()).known,0);
+  assert.equal(JSON.stringify(doc),before);
+ }
+});
