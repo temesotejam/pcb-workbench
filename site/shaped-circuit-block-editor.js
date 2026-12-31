@@ -1,3 +1,4 @@
+import {boundCombinedSummary} from "./shaped-combined-diagnostic-client.js";
 import {encodeShapedElectricalSnapshot} from "./shaped-electrical-review.js";
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,setShapedSchematicPresentation,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
 import {auditShapedPinConnections,documentedShapedSymbol,documentedShapedLayoutSymbol} from "./shaped-pin-connections.js";
@@ -678,6 +679,61 @@ $("catalog-electrical-save").onclick=()=>{
   }catch(e){$("catalog-electrical-summary").textContent="保存不可："+e.message;}
 };
 
+
+// Explicit server diagnostic for the accepted bare shaped snapshot. Never uploads on redraw.
+let combinedGeneration=0,combinedController=null,combinedResult=null;
+const combinedEligible=()=>!!(current?.components.length&&acceptedReport?.shapedPlatedPreview);
+function resetCombinedDiagnostic(){
+  ++combinedGeneration;combinedController?.abort();combinedController=null;combinedResult=null;
+  $("combined-run").disabled=!combinedEligible();$("combined-save").disabled=true;
+  $("combined-summary").textContent=combinedEligible()?"未実行・設計変更後は再実行が必要です。":"新パッド形状の設計が必要です。";
+}
+async function readCombinedResponse(response){
+  if(!response.ok||(response.headers.get("content-type")||"").split(";")[0].trim().toLowerCase()!=="application/json"||!response.body)
+    throw Error("診断サービスに接続できません（ホスト版が必要です）");
+  const reader=response.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
+  let size=0,text="";
+  try{
+    for(;;){const {done,value}=await reader.read();if(done)break;
+      size+=value.byteLength;if(size>32*1024*1024)throw Error("診断応答上限32 MiB");
+      text+=decoder.decode(value,{stream:true});
+    }
+    return JSON.parse(text+decoder.decode());
+  }finally{try{await reader.cancel();}catch{}reader.releaseLock();}
+}
+$("combined-run").onclick=async()=>{
+  if(!combinedEligible()||combinedController)return;
+  if(!window.confirm("現在の設計JSONを同一オリジンの診断サーバーに送信します。発注・製造承認は行いません。続行しますか？"))return;
+  resetCombinedDiagnostic();
+  const snapshot=current,source=JSON.stringify(snapshot,null,2),token=combinedGeneration;
+  const controller=new AbortController();combinedController=controller;
+  const active=()=>token===combinedGeneration&&current===snapshot&&combinedController===controller;
+  $("combined-run").disabled=true;$("combined-summary").textContent="独立ERC・DRCを実行中…";
+  const timer=setTimeout(()=>controller.abort(),240000);
+  try{
+    if(!globalThis.crypto?.subtle)throw Error("安全な接続（HTTPSまたはlocalhost）が必要です");
+    const bytes=new TextEncoder().encode(source);
+    if(bytes.length>LIMIT)throw Error("JSON上限2 MB");
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+    if(!active())return;
+    const response=await fetch("/api/shaped-combined-diagnostic",{method:"POST",headers:{"Content-Type":"application/json"},body:source,credentials:"same-origin",cache:"no-store",redirect:"error",signal:controller.signal});
+    const report=await readCombinedResponse(response);
+    if(!active())return;
+    const summary=boundCombinedSummary(report,hash,snapshot.version);
+    combinedResult={snapshot,report};
+    const {erc,drc,draftRatlines}=summary;
+    $("combined-summary").textContent="独立診断実行済み / ERC：エラー "+erc.error+"、警告 "+erc.warning+"、その他 "+erc.other+" / DRC：エラー "+drc.error+"、警告 "+drc.warning+"、その他 "+drc.other+"、未接続 "+drc.unconnected+" / 下書き未配線リンク "+draftRatlines+"（発注不可・合格判定なし）";
+    $("combined-save").disabled=false;
+  }catch(e){if(active())$("combined-summary").textContent="診断不可："+(controller.signal.aborted?"時間制限":e.message);}
+  finally{clearTimeout(timer);if(active()){combinedController=null;$("combined-run").disabled=!combinedEligible();}}
+};
+$("combined-save").onclick=()=>{
+  if(!combinedResult||combinedResult.snapshot!==current)return;
+  const url=URL.createObjectURL(new Blob([JSON.stringify(combinedResult.report)],{type:"application/json"}));
+  const a=document.createElement("a");a.href=url;a.download="DO_NOT_ORDER-combined-diagnostic.json";
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+
 function drawLogicalPins(){
   const root=$("logical-pins");root.replaceChildren();
   if(!current)return;
@@ -775,7 +831,7 @@ function accept({doc,raw,report},nextHistory=recordShapedHistory(history,raw)){
   history=nextHistory;
   $("undo-design").disabled=!stepShapedHistory(history,-1);
   $("redo-design").disabled=!stepShapedHistory(history,1);
-  current=doc;acceptedReport=report;selectedPins=[];schematicWireName=null;epoch++;
+  current=doc;acceptedReport=report;selectedPins=[];schematicWireName=null;epoch++;resetCombinedDiagnostic();
   $("route-waypoints").value="[]";$("route-click-waypoint").checked=false;drawLogicalPins();drawSchematic();syncNetInspector();drawPreview();syncPlacement();syncRouteEditor();resetComponentForm();
   $("current").value=raw;$("save").disabled=$("apply").disabled=$("replace-block").disabled=false;
   $("review-handoff").disabled=!(doc.nets.length&&report.shapedPlatedPreview&&report.preview.ratlines.length===0);

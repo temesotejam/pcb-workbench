@@ -620,6 +620,54 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         assert electrical_report["scope"] == "catalog-only-logical-advisory"
                         assert not electrical_report["ercPassed"] and not electrical_report["orderReady"]
                         assert page.locator("#current").input_value() == original
+                        # Mock only the HTTP reply; exercise real Chromium UI, hash, download and history.
+                        import hashlib
+                        endpoint = "**/api/shaped-combined-diagnostic"
+                        def reply(route, wrong=False):
+                            raw = route.request.post_data_buffer
+                            assert route.request.method == "POST" and json.loads(raw) == json.loads(original)
+                            h = hashlib.sha256(raw).hexdigest()
+                            b = "b" * 64
+                            route.fulfill(json={"format":"pcbwb-shaped-combined-diagnostic","version":1,
+                                "requestSha256":b if wrong else h,"serverCatalogFileSha256":b,
+                                "copperLayers":4 if doc["version"] == 2 else 2,"draftRatlines":2,
+                                "ercPassed":False,"drcPassed":False,"physicalContinuityVerified":False,
+                                "manufacturingQualified":False,"orderReady":False,
+                                "schematicPcb":{"format":"pcbwb-schematic-pcb-diagnostic","version":1,
+                                    "schematicPcbParity":True,"boardSha256":b,"physicalContinuityVerified":False,
+                                    "boardAuthenticated":False,"ercPassed":False,"orderReady":False,
+                                    "erc":{"format":"pcbwb-bound-kicad-erc-diagnostic","version":1,
+                                        "ercExecuted":True,"netlistParity":True,"sourceAuthenticated":False,
+                                        "ercPassed":False,"orderReady":False,
+                                        "counts":{"total":2,"error":1,"warning":1,"other":0}}},
+                                "drc":{"executed":True,"boardSha256":b,"rulesSha256":b,"reportSha256":b,
+                                    "counts":{"violations":1,"error":0,"warning":1,"other":0,"unconnected":2}}})
+                        expect(page.locator("#combined-run")).to_be_enabled()
+                        expect(page.locator("#combined-save")).to_be_disabled()
+                        page.route(endpoint, lambda route: reply(route, True))
+                        page.once("dialog", lambda dialog: dialog.accept())
+                        page.locator("#combined-run").click()
+                        expect(page.locator("#combined-summary")).to_contain_text("診断不可")
+                        expect(page.locator("#combined-save")).to_be_disabled()
+                        page.unroute(endpoint)
+                        page.route(endpoint, lambda route: reply(route, False))
+                        page.once("dialog", lambda dialog: dialog.accept())
+                        page.locator("#combined-run").click()
+                        expect(page.locator("#combined-summary")).to_contain_text("独立診断実行済み")
+                        expect(page.locator("#combined-summary")).to_contain_text("未接続 2")
+                        with page.expect_download() as combined:
+                            page.locator("#combined-save").click()
+                        saved = json.loads(Path(combined.value.path()).read_text(encoding="utf8"))
+                        assert saved["requestSha256"] == hashlib.sha256(original.encode("utf8")).hexdigest()
+                        assert combined.value.suggested_filename == "DO_NOT_ORDER-combined-diagnostic.json"
+                        assert saved["orderReady"] is False
+                        assert page.locator("#current").input_value() == original
+                        page.unroute(endpoint)
+                        page.locator("#undo-design").click()
+                        expect(page.locator("#combined-save")).to_be_disabled()
+                        page.locator("#redo-design").click()
+                        expect(page.locator("#combined-save")).to_be_disabled()
+                        assert page.locator("#current").input_value() == original
                         glyph = page.locator('[data-catalog-symbol="'+target_component["ref"]+'"]')
                         expect(glyph).to_have_attribute("data-symbol-kind","schmitt-buffer" if reference["lcsc"] == "C7836" else "dual-opamp")
                         expect(glyph.locator("[data-symbol-pin]")).to_have_count(len(names))

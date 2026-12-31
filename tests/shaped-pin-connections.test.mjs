@@ -60,3 +60,18 @@ for(const version of [1,2]){
  for(const key of ["designSha256","boardSha256","manifestSha256"])bad(()=>boundShapedPinConnections(doc,catalog,{...binding,[key]:"invalid"}));
 }
 console.log(count+" shaped pin connection assertions passed");
+
+import {boundCombinedSummary} from '../site/shaped-combined-diagnostic-client.js';
+{
+const h="a".repeat(64), b="b".repeat(64);const make=v=>({format:"pcbwb-shaped-combined-diagnostic",version:1,requestSha256:h,serverCatalogFileSha256:b,copperLayers:v===2?4:2,draftRatlines:2,ercPassed:false,drcPassed:false,physicalContinuityVerified:false,manufacturingQualified:false,orderReady:false,schematicPcb:{format:"pcbwb-schematic-pcb-diagnostic",version:1,schematicPcbParity:true,boardSha256:b,physicalContinuityVerified:false,boardAuthenticated:false,ercPassed:false,orderReady:false,erc:{format:"pcbwb-bound-kicad-erc-diagnostic",version:1,ercExecuted:true,netlistParity:true,sourceAuthenticated:false,ercPassed:false,orderReady:false,counts:{total:2,error:1,warning:1,other:0}}},drc:{executed:true,boardSha256:b,rulesSha256:b,reportSha256:b,counts:{violations:1,error:0,warning:1,other:0,unconnected:2}}});
+let n=0;
+for(const v of [1,2]){
+ const good=make(v),before=JSON.stringify(good);
+ if(boundCombinedSummary(good,h,v).drc.unconnected!==2||JSON.stringify(good)!==before)throw Error("positive");
+ n++;
+ for(const change of [r=>r.requestSha256=b,r=>r.copperLayers=6,r=>r.orderReady=true,r=>r.manufacturingQualified=true,r=>r.ercPassed=true,r=>r.drcPassed=true,r=>r.physicalContinuityVerified=true,r=>r.schematicPcb.schematicPcbParity=false,r=>r.schematicPcb.erc.netlistParity=false,r=>r.schematicPcb.erc.orderReady=true,r=>r.drc.boardSha256=h,r=>r.drc.executed=false,r=>r.drc.counts.unconnected=-1,r=>r.drc.counts.violations=2,r=>r.schematicPcb.erc.counts.total=0,r=>r.serverCatalogFileSha256="x",r=>delete r.schematicPcb.erc,r=>r.draftRatlines=1.5]){
+  const bad=make(v);change(bad);let rejected=false;try{boundCombinedSummary(bad,h,v)}catch{rejected=true}if(!rejected)throw Error("negative case accepted");n++;
+ }
+}
+console.log(n+' combined diagnostic binding assertions passed');
+}
