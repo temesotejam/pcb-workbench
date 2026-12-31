@@ -74,3 +74,32 @@ export function describeShapedPinConnections(report){
    ...(r.source?[r.source+" · "+r.reference]:[]),
    ...r.pins.map(p=>[p.pin,p.role??"機能未確認",p.net??"未接続",...(p.advisory?[advisory[p.advisory]]:[])].join(" · "))].join("\n")).join("\n\n");
 }
+
+// Original, bounded presentation geometry. This is not an ERC pin-type library.
+// Match the exact documented row and complete pin-role set before showing a glyph.
+// Pin anchors here are for this separate view, never the saved schematic layout.
+export function documentedShapedSymbol(row){
+ const definitions={
+  C7836:{mpn:"SN74LVC1G17DBVR",pkg:"SOT-23-5",kind:"schmitt-buffer",
+   paths:["M140 65 L250 115 L140 165 Z","M158 125 H166 V105 H190 M158 125 H182 V105 H190","M96 224 l8 12 m0 -12 l-8 12"],
+   labels:[],pins:[
+    ["1","NC",80,230,96,230,80,219],["2","A",80,115,140,115,80,104],
+    ["3","GND",175,200,175,149,185,202],["4","Y",310,115,250,115,270,104],
+    ["5","VCC",175,30,175,81,185,32]]},
+  C5423:{mpn:"LM358DR",pkg:"SOIC-8",kind:"dual-opamp",
+   paths:["M140 25 L250 65 L140 105 Z","M140 120 L250 160 L140 200 Z","M150 213 H270 V247 H150 Z"],
+   labels:[[154,49,"−"],[154,89,"+"],[154,144,"−"],[154,184,"+"],[188,59,"A"],[188,154,"B"],[180,234,"POWER"]],
+   pins:[["1","OUT1",310,65,250,65,270,54],["2","IN1_N",80,45,140,45,80,34],
+    ["3","IN1_P",80,85,140,85,80,74],["4","V_N",80,230,150,230,80,219],
+    ["5","IN2_P",80,180,140,180,80,169],["6","IN2_N",80,140,140,140,80,129],
+    ["7","OUT2",310,160,250,160,270,149],["8","V_P",330,230,270,230,280,219]]}
+ };
+ if(row?.status!=="documented"||!Object.hasOwn(definitions,row.lcsc))return null;
+ const d=definitions[row.lcsc];
+ if(row.manufacturerPart!==d.mpn||row.package!==d.pkg||!Array.isArray(row.pins)||row.pins.length!==d.pins.length)return null;
+ const roles=new Map(row.pins.map(p=>[p.pin,p]));
+ if(roles.size!==d.pins.length||d.pins.some(([pin,role])=>roles.get(pin)?.role!==role))return null;
+ return {kind:d.kind,paths:d.paths,labels:d.labels,pins:d.pins.map(([pin,role,x,y,bodyX,bodyY,labelX,labelY])=>({
+  pin,role,net:roles.get(pin).net,x,y,bodyX,bodyY,labelX,labelY
+ }))};
+}

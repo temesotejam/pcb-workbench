@@ -289,7 +289,7 @@ test("schematic display completion minimizes added straight length without chang
 });
 
 
-import {auditShapedPinConnections as auditCatalogPins} from "../site/shaped-pin-connections.js";
+import {auditShapedPinConnections as auditCatalogPins,documentedShapedSymbol} from "../site/shaped-pin-connections.js";
 test("catalog pin names require exact identity and pad set on real-part 2/4-layer fixtures",()=>{
  const read=p=>JSON.parse(readConnectedFixture(new URL(p,import.meta.url),"utf8"));
  const catalog=read("../library/catalog.json");
@@ -297,6 +297,16 @@ test("catalog pin names require exact identity and pad set on real-part 2/4-laye
   const before=JSON.stringify(doc),report=auditCatalogPins(doc,catalog),u=report.rows.find(r=>r.ref==="U1");
   assert.equal(u.status,"documented");
   assert.deepEqual(u.pins.map(p=>p.role),id.startsWith("schmitt")?["NC","A","GND","Y","VCC"]:["OUT1","IN1_N","IN1_P","V_N","IN2_P","IN2_N","OUT2","V_P"]);
+  const glyph=documentedShapedSymbol(u);
+  assert.equal(glyph.kind,id.startsWith("schmitt")?"schmitt-buffer":"dual-opamp");
+  assert.deepEqual(glyph.pins.map(p=>[p.pin,p.role,p.net]),u.pins.map(p=>[p.pin,p.role,p.net]));
+  assert.equal(new Set(glyph.pins.map(p=>p.x+","+p.y)).size,u.pins.length);
+  assert.equal(documentedShapedSymbol({...u,status:"identity-mismatch"}),null);
+  assert.equal(documentedShapedSymbol({...u,package:"wrong"}),null);
+  assert.equal(documentedShapedSymbol({...u,pins:u.pins.map((p,i)=>i? p:{...p,role:"wrong"})}),null);
+  assert.equal(documentedShapedSymbol({...u,pins:u.pins.slice(1)}),null);
+  assert.equal(documentedShapedSymbol({...u,pins:u.pins.map((p,i)=>i? p:u.pins[1])}),null);
+  assert.equal(documentedShapedSymbol({...u,lcsc:"C65189"}),null);
   assert.equal(report.documentedComponents,1);
   assert.equal(report.sourceAuthenticated,false);
   assert.equal(report.ercPassed,false);

@@ -1,5 +1,5 @@
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
-import {auditShapedPinConnections} from "./shaped-pin-connections.js";
+import {auditShapedPinConnections,documentedShapedSymbol} from "./shaped-pin-connections.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
@@ -44,8 +44,8 @@ function syncPinSelection(){
   $("clear-pins").disabled=!selectedPins.length;
   $("add-selected-route").disabled=wiring||selectedPins.length!==2;
   $("disconnect-pin").disabled=wiring||selectedPins.length!==1||!current?.nets.some(n=>n.pins.some(p=>pinKey(p)===pinKey(selectedPins[0])));
-  for(const node of [...$("logical-pins").querySelectorAll("[data-logical-pin]"),...$("net-members").querySelectorAll("[data-logical-pin]"),...$("logical-schematic").querySelectorAll("[data-schematic-pin]")]){
-    node.setAttribute("aria-pressed",String(selectedPins.some(p=>pinKey(p)===(node.getAttribute("data-logical-pin")??node.getAttribute("data-schematic-pin")))));
+  for(const node of [...$("logical-pins").querySelectorAll("[data-logical-pin]"),...$("net-members").querySelectorAll("[data-logical-pin]"),...$("logical-schematic").querySelectorAll("[data-schematic-pin]"),...$("catalog-symbol-preview").querySelectorAll("[data-symbol-pin]")]){
+    node.setAttribute("aria-pressed",String(selectedPins.some(p=>pinKey(p)===(node.getAttribute("data-logical-pin")??node.getAttribute("data-schematic-pin")??node.getAttribute("data-symbol-pin")))));
   }
   for(const node of $("block-preview").querySelectorAll("[data-pad]")){
     const selected=selectedPins.some(p=>pinKey(p)===node.getAttribute("data-pad"));
@@ -426,6 +426,7 @@ function drawSchematic(){
   const root=$("logical-schematic");root.replaceChildren();
   drawElectricalReview();
   const catalogRows=catalogPinRows();
+  drawDocumentedSymbols(catalogRows);
   if(schematicLayout&&current){
     try{schematicLayout=parseShapedSchematicLayout(current,schematicLayout);}
     catch{
@@ -554,6 +555,45 @@ function drawSchematic(){
       g.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pickPin(p,true);}});
     });
   }
+}
+
+
+function drawDocumentedSymbols(rows){
+ const root=$("catalog-symbol-preview");root.replaceChildren();
+ const node=(parent,tag,attrs,label)=>{
+  const el=document.createElementNS(NS,tag);
+  for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));
+  if(label!==undefined)el.textContent=label;
+  parent.append(el);return el;
+ };
+ let count=0;
+ for(const c of current?.components??[]){
+  // User-declared maps retain priority; never show conflicting catalog glyphs.
+  if(matchShapedSymbolMap(c.reference,symbolMaps))continue;
+  const row=rows.get(c.ref),symbol=documentedShapedSymbol(row);
+  if(!symbol)continue;
+  count++;
+  const sheet=node(root,"svg",{viewBox:"0 0 380 260",role:"group","aria-label":c.ref+" "+row.manufacturerPart,
+    "data-catalog-symbol":c.ref,"data-symbol-kind":symbol.kind});
+  node(sheet,"title",{},c.ref+" / "+row.manufacturerPart+" / "+row.source+" · "+row.reference);
+  node(sheet,"text",{x:12,y:16,"font-size":12,fill:"#20344a","font-weight":"bold"},c.ref+" "+row.manufacturerPart);
+  for(const d of symbol.paths)node(sheet,"path",{d,fill:"none",stroke:"#20344a","stroke-width":2,"pointer-events":"none"});
+  for(const [x,y,label] of symbol.labels)node(sheet,"text",{x,y,"font-size":12,fill:"#20344a"},label);
+  for(const p of symbol.pins){
+   const key=pinKey({ref:c.ref,pin:p.pin});
+   const g=node(sheet,"g",{"data-symbol-pin":key,role:"button",tabindex:0,"aria-pressed":"false",
+      "aria-label":key+" "+p.role+" "+(p.net??"未接続")});
+   node(g,"title",{},key+" "+p.role+" / "+(p.net??"未接続"));
+   node(g,"line",{x1:p.x,y1:p.y,x2:p.bodyX,y2:p.bodyY,stroke:p.net===null?"#87929c":"#397d60","stroke-width":2});
+   node(g,"circle",{cx:p.x,cy:p.y,r:9,class:"symbol-hit",fill:"transparent",stroke:"transparent"});
+   node(g,"circle",{cx:p.x,cy:p.y,r:3.5,fill:p.net===null?"white":"#397d60",stroke:"#397d60","pointer-events":"none"});
+   node(g,"text",{x:p.labelX,y:p.labelY,"font-size":10,fill:"#20344a"},p.pin+" "+p.role);
+   const pick=()=>pickPin({ref:c.ref,pin:p.pin},true);
+   g.addEventListener("click",pick);
+   g.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pick();}});
+  }
+ }
+ $("catalog-symbol-preview-status").textContent=count+" 部品（対応形状のみ、ERC未実施）";
 }
 
 function drawElectricalReview(){

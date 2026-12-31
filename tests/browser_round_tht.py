@@ -608,12 +608,27 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                             expect(block.locator('[data-schematic-pin="'+target_component["ref"]+":"+pin["pin"]+'"] [data-pin-name="'+name+'"]')).to_have_count(1)
                         expect(block.locator("[data-pin-type]")).to_have_count(0)
                         expect(page.locator("#catalog-pin-status")).to_contain_text("出典未認証")
+                        glyph = page.locator('[data-catalog-symbol="'+target_component["ref"]+'"]')
+                        expect(glyph).to_have_attribute("data-symbol-kind","schmitt-buffer" if reference["lcsc"] == "C7836" else "dual-opamp")
+                        expect(glyph.locator("[data-symbol-pin]")).to_have_count(len(names))
+                        page.locator("#clear-pins").click() if page.locator("#clear-pins").is_enabled() else None
+                        symbol_key = target_component["ref"] + ":" + reference["pads"][0]["pin"]
+                        symbol_pin = glyph.locator('[data-symbol-pin="'+symbol_key+'"]')
+                        symbol_pin.focus()
+                        symbol_pin.press("Enter")
+                        expect(symbol_pin).to_have_attribute("aria-pressed","true")
+                        expect(page.locator('#logical-schematic [data-schematic-pin="'+symbol_key+'"]')).to_have_attribute("aria-pressed","true")
+                        expect(page.locator('#block-preview [data-pad="'+symbol_key+'"]')).to_have_attribute("aria-pressed","true")
+                        page.locator("#clear-pins").click()
                         page.locator("#symbol-map-json").fill(json.dumps(collection))
                         page.locator("#symbol-map-apply").click()
                         expect(block).to_have_attribute("data-symbol-map","declared")
+                        expect(glyph).to_have_count(0)
                         page.locator("#symbol-map-clear").click()
                         expect(block).to_have_attribute("data-symbol-map","catalog")
+                        expect(glyph).to_have_count(1)
                         page.locator("#catalog-pin-clear").click()
+                        expect(glyph).to_have_count(0)
                         expect(block.locator("[data-pin-name]")).to_have_count(0)
                         assert page.locator("#current").input_value() == original
                         for pin in first:
