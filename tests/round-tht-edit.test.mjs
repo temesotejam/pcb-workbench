@@ -264,7 +264,7 @@ test("atomic circuit block creates components, nets and routes from an empty det
 });
 
 
-import {completeShapedSchematicNet,inspectShapedSchematicCoverage} from "../site/shaped-circuit-block.js";
+import {completeShapedSchematicNet,inspectShapedSchematicCoverage,shapedSchematicWirePaths,defaultShapedSchematicLayout,moveShapedSchematicBlock} from "../site/shaped-circuit-block.js";
 test("schematic display completion minimizes added straight length without changing netlist",()=>{
  for(const layers of [2,4]){
   const pin=ref=>({ref,pin:"1"});
@@ -289,7 +289,7 @@ test("schematic display completion minimizes added straight length without chang
 });
 
 
-import {auditShapedPinConnections as auditCatalogPins,documentedShapedSymbol} from "../site/shaped-pin-connections.js";
+import {auditShapedPinConnections as auditCatalogPins,documentedShapedSymbol,documentedShapedLayoutSymbol} from "../site/shaped-pin-connections.js";
 test("catalog pin names require exact identity and pad set on real-part 2/4-layer fixtures",()=>{
  const read=p=>JSON.parse(readConnectedFixture(new URL(p,import.meta.url),"utf8"));
  const catalog=read("../library/catalog.json");
@@ -318,5 +318,38 @@ test("catalog pin names require exact identity and pad set on real-part 2/4-laye
   assert.equal(auditCatalogPins(changed,catalog).rows[0].status,"identity-mismatch");
   const duplicated={...catalog,parts:[...catalog.parts,catalog.parts.find(p=>p.lcsc===u.lcsc)]};
   assert.equal(auditCatalogPins(doc,duplicated).rows[0].status,"ambiguous-catalog-identity");
+ }
+});
+
+test("documented layout symbols keep exact pin endpoints and legacy sidecars on four real-part boards",()=>{
+ const read=p=>JSON.parse(readConnectedFixture(new URL(p,import.meta.url),"utf8"));
+ const catalog=read("../library/catalog.json");
+ for(const {doc} of connectedFixtures(read("./fixtures/ti-independent-land-patterns.json"),read("./fixtures/uniroyal-independent-land-pattern.json"))){
+  const before=JSON.stringify(doc),row=auditCatalogPins(doc,catalog).rows.find(r=>r.ref==="U1");
+  const glyph=documentedShapedLayoutSymbol(row),offsets=new Map([["U1",glyph.offsets]]);
+  assert.equal(glyph.offsets.size,row.pins.length);
+  assert.equal(documentedShapedLayoutSymbol({...row,status:"identity-mismatch"}),null);
+  let layout=defaultShapedSchematicLayout(doc);
+  const net=doc.nets.find(n=>n.pins.some(p=>p.ref==="U1")&&n.pins.length>1);
+  layout=completeShapedSchematicNet(doc,layout,net.name,offsets);
+  const saved=JSON.stringify(layout),pos=layout.positions.find(p=>p.ref==="U1");
+  const paths=shapedSchematicWirePaths(doc,layout,offsets),legacy=shapedSchematicWirePaths(doc,layout);
+  let found=0;
+  for(const [i,path] of paths.entries())for(const [pin,idx] of [[path.from,0],[path.to,path.points.length-1]]){
+   if(pin.ref!=="U1"){assert.deepEqual(path.points[idx],legacy[i].points[idx]);continue;}
+   found++;const q=glyph.offsets.get(pin.pin);
+   assert.deepEqual(path.points[idx],{x:pos.x+q.x,y:pos.y+q.y});
+   assert.notDeepEqual(path.points[idx],legacy[i].points[idx]);
+  }
+  assert.ok(found>0);
+  assert.equal(inspectShapedSchematicCoverage(doc,layout).find(n=>n.net===net.name).groups.length,1);
+  const moved=moveShapedSchematicBlock(doc,layout,"U1",500,pos.y);
+  for(const [i,path] of shapedSchematicWirePaths(doc,moved,offsets).entries()){
+   if(path.from.ref==="U1")assert.equal(path.points[0].x,paths[i].points[0].x+500);
+   if(path.to.ref==="U1")assert.equal(path.points.at(-1).x,paths[i].points.at(-1).x+500);
+  }
+  assert.throws(()=>shapedSchematicWirePaths(doc,layout,new Map([["U1",new Map()]])),/anchor overrides/);
+  assert.throws(()=>shapedSchematicWirePaths(doc,layout,new Map([["unknown",glyph.offsets]])),/anchor overrides/);
+  assert.equal(JSON.stringify(layout),saved);assert.equal(JSON.stringify(doc),before);
  }
 });
