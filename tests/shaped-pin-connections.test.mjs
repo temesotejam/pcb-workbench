@@ -97,3 +97,29 @@ import {combinedFindingRows} from '../site/shaped-combined-diagnostic-client.js'
  }
  console.log(n+" combined finding assertions passed");
 }
+
+
+import {combinedPcbMarkers} from '../site/shaped-combined-diagnostic-client.js';
+{
+ const board={width:36,height:24},p=(x,y)=>({pos:{x,y}});
+ const item={items:[p(100.25,99.5),p(82,112),p(100.25,99.5),p(81.99,100),p(100,112.01),p("100",100),p(NaN,100),null,p(101,101)]};
+ let n=0;
+ const check=x=>{if(!x)throw Error("PCB marker assertion");n++;};
+ for(const version of [1,2]){
+  const before=JSON.stringify(item),out=combinedPcbMarkers(item,"mm",board);
+  check(JSON.stringify(out)===JSON.stringify([{x:.25,y:-.5},{x:-18,y:12}]));
+  check(JSON.stringify(item)===before);
+  for(const units of [undefined,"mils","in","MM"])check(combinedPcbMarkers(item,units,board).length===0);
+  for(const bad of [null,{}, {width:0,height:24},{width:36,height:Infinity},{width:"36",height:24}])check(combinedPcbMarkers(item,"mm",bad).length===0);
+  check(combinedPcbMarkers({items:[p(100,100),p(100,100)]},"mm",board).length===1);
+  check(combinedPcbMarkers({items:null},"mm",board).length===0);
+  const finding={...item,type:"clearance",severity:"warning"};
+  const report={schematicPcb:{erc:{report:{sheets:[{path:"/",violations:[finding]}]}}},drc:{report:{coordinate_units:"mm",violations:[finding],unconnected_items:[item]}}};
+  const summary={erc:{total:1,error:0,warning:1,other:0},drc:{violations:1,error:0,warning:1,other:0,unconnected:1}};
+  const rows=combinedFindingRows(report,summary,board).rows;
+  check(rows[0].markers.length===0);
+  check(rows[1].markers.length===2&&rows[2].markers.length===2);
+  check(combinedFindingRows(report,summary).rows.every(r=>r.markers.length===0));
+ }
+ console.log(n+" PCB marker assertions passed");
+}
