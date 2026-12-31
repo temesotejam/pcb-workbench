@@ -1,4 +1,5 @@
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
+import {auditShapedPinConnections} from "./shaped-pin-connections.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
@@ -7,6 +8,7 @@ import {requestParts,uniqueLocalReferenceIndex} from "./live-part-search.js";
 const $=id=>document.getElementById(id);
 const LIMIT=2000000, options={allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true,includePreview:true};
 let current=null,epoch=0,acceptedReport=null,selectedPins=[],library=[],history=null,symbolMaps=[],schematicLayout=null,schematicWireName=null;
+let pinCatalog=null,catalogGeneration=0;
 const status=message=>{$("status").textContent=message;};
 function bounded(raw){
   if(raw.length>LIMIT||new TextEncoder().encode(raw).length>LIMIT)throw Error("JSON上限2 MB");
@@ -336,6 +338,40 @@ $("symbol-map-apply").onclick=()=>{
 $("symbol-map-clear").onclick=()=>{
   symbolMaps=[];drawSchematic();syncPinSelection();$("symbol-map-status").textContent="端子情報なし";
 };
+// Explicit, same-origin catalog read. No project data is sent and no electrical
+// type is inferred from the manufacturer's documented pin name.
+$("catalog-pin-load").onclick=async()=>{
+  const generation=++catalogGeneration;
+  $("catalog-pin-load").disabled=true;
+  $("catalog-pin-status").textContent="資料読込中…";
+  try{
+    const response=await fetch("catalog.json");
+    if(!response.ok)throw Error("Catalog HTTP "+response.status);
+    const next=bounded(await response.text());
+    if(next?.version!==1||!Array.isArray(next.parts))throw Error("Invalid catalog");
+    if(generation!==catalogGeneration)return;
+    pinCatalog=next;drawSchematic();syncPinSelection();
+  }catch(e){
+    if(generation===catalogGeneration)$("catalog-pin-status").textContent="資料読込不可："+e.message;
+  }finally{
+    if(generation===catalogGeneration)$("catalog-pin-load").disabled=false;
+  }
+};
+$("catalog-pin-clear").onclick=()=>{
+  ++catalogGeneration;pinCatalog=null;$("catalog-pin-load").disabled=false;
+  drawSchematic();syncPinSelection();
+};
+function catalogPinRows(){
+  const status=$("catalog-pin-status");
+  if(!pinCatalog){status.textContent="資料表示なし";return new Map();}
+  if(!current?.components.length){status.textContent="資料読込済み（部品なし）";return new Map();}
+  try{
+    const report=auditShapedPinConnections(current,pinCatalog);
+    status.textContent="資料記載あり "+report.documentedComponents+" / "+report.totalComponents+
+      " 部品（出典未認証・ERC未実施、申告マップ優先）";
+    return new Map(report.rows.filter(r=>r.status==="documented").map(r=>[r.ref,r]));
+  }catch(e){status.textContent="資料照合不可："+e.message;return new Map();}
+}
 // Layout is an explicit separate presentation document, not part of board history or export.
 function syncSchematicLayoutControls(){
   const select=$("schematic-layout-ref"),old=select.value;
@@ -389,6 +425,7 @@ $("schematic-path-remove").onclick=()=>{$("schematic-path-click").checked=false;
 function drawSchematic(){
   const root=$("logical-schematic");root.replaceChildren();
   drawElectricalReview();
+  const catalogRows=catalogPinRows();
   if(schematicLayout&&current){
     try{schematicLayout=parseShapedSchematicLayout(current,schematicLayout);}
     catch{
@@ -475,6 +512,9 @@ function drawSchematic(){
   for(const c of shapedLogicalPinView(current)){
     const mapping=matchShapedSymbolMap(references.get(c.ref),symbolMaps);
     const labels=new Map((mapping?.pins??[]).map(p=>[p.pin,p]));
+    const documented=catalogRows.get(c.ref);
+    const roles=new Map((documented?.pins??[]).map(p=>[p.pin,p.role]));
+    const source=documented?documented.source+" · "+documented.reference:"";
     const height=58+c.pins.length*30;
     const attrs={role:"group","aria-label":c.ref+" "+c.part,"data-schematic-component":c.ref};
     const p=positions.get(c.ref);
@@ -482,6 +522,10 @@ function drawSchematic(){
       node(root,"svg",{...attrs,viewBox:"0 0 440 "+height});
     node(sheet,"title",{},c.ref+" / "+c.part+(mapping?" / 申告元（未検証）: "+mapping.source:""));
     if(mapping)sheet.setAttribute("data-symbol-map","declared");
+    else if(documented){
+      sheet.setAttribute("data-symbol-map","catalog");
+      node(sheet,"title",{},c.ref+" / 資料記載（出典未認証）: "+source);
+    }
     node(sheet,"rect",{x:8,y:8,width:174,height:height-16,rx:5,fill:"#f0f4f9",stroke:"#536b83"});
     node(sheet,"text",{x:18,y:26,"font-size":13,"font-weight":"bold",fill:"#20344a"},c.ref.length>20?c.ref.slice(0,19)+"…":c.ref);
     node(sheet,"text",{x:18,y:41,"font-size":10,fill:"#20344a"},c.part.length>25?c.part.slice(0,24)+"…":c.part);
@@ -495,6 +539,11 @@ function drawSchematic(){
         g.setAttribute("aria-label",key+" "+info.name+" ("+info.type+", 申告・未検証) "+(p.net??"未接続"));
         node(g,"title",{},info.name+" / "+info.type+" / 申告元（未検証）: "+mapping.source);
         node(g,"text",{x:18,y:y+4,"font-size":10,fill:"#20344a","data-pin-name":info.name},info.name.length>16?info.name.slice(0,15)+"…":info.name);
+      }else if(!mapping&&roles.has(p.pin)){
+        const role=roles.get(p.pin);
+        g.setAttribute("aria-label",key+" "+role+" (資料記載・出典未認証) "+(p.net??"未接続"));
+        node(g,"title",{},role+" / 資料記載（出典未認証）: "+source);
+        node(g,"text",{x:18,y:y+4,"font-size":10,fill:"#20344a","data-pin-name":role},role);
       }
       node(g,"text",{x:174,y:y+4,"text-anchor":"end","font-size":12,fill:"#20344a"},p.pin);
       node(g,"line",{x1:182,y1:y,x2:220,y2:y,stroke:p.net===null?"#87929c":"#397d60","stroke-width":2});
