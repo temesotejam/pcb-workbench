@@ -639,9 +639,11 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                                     "erc":{"format":"pcbwb-bound-kicad-erc-diagnostic","version":1,
                                         "ercExecuted":True,"netlistParity":True,"sourceAuthenticated":False,
                                         "ercPassed":False,"orderReady":False,
-                                        "counts":{"total":2,"error":1,"warning":1,"other":0}}},
+                                        "counts":{"total":2,"error":1,"warning":1,"other":0},
+                                        "report":{"sheets":[{"path":"/","violations":[{"type":"pin","severity":"error","description":"<img src=x onerror=alert(1)>","items":[{"description":"U1 pin 1"}]},{"type":"pin","severity":"warning"}]}]}}},
                                 "drc":{"executed":True,"boardSha256":b,"rulesSha256":b,"reportSha256":b,
-                                    "counts":{"violations":1,"error":0,"warning":1,"other":0,"unconnected":2}}})
+                                    "counts":{"violations":1,"error":0,"warning":1,"other":0,"unconnected":2},
+                                    "report":{"violations":[{"type":"clearance","severity":"warning"}],"unconnected_items":[{},{}]}}})
                         expect(page.locator("#combined-run")).to_be_enabled()
                         expect(page.locator("#combined-save")).to_be_disabled()
                         page.route(endpoint, lambda route: reply(route, True))
@@ -655,6 +657,9 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         page.locator("#combined-run").click()
                         expect(page.locator("#combined-summary")).to_contain_text("独立診断実行済み")
                         expect(page.locator("#combined-summary")).to_contain_text("未接続 2")
+                        expect(page.locator("#combined-findings > li")).to_have_count(5)
+                        expect(page.locator("#combined-findings")).to_contain_text("<img src=x onerror=alert(1)>")
+                        expect(page.locator("#combined-findings img")).to_have_count(0)
                         with page.expect_download() as combined:
                             page.locator("#combined-save").click()
                         saved = json.loads(Path(combined.value.path()).read_text(encoding="utf8"))
@@ -665,6 +670,7 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         page.unroute(endpoint)
                         page.locator("#undo-design").click()
                         expect(page.locator("#combined-save")).to_be_disabled()
+                        expect(page.locator("#combined-findings > li")).to_have_count(0)
                         page.locator("#redo-design").click()
                         expect(page.locator("#combined-save")).to_be_disabled()
                         assert page.locator("#current").input_value() == original
