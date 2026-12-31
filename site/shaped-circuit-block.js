@@ -294,6 +294,16 @@ export function editShapedSchematicWire(doc,layout,from,to,waypoints){
   if(waypoints!==null)next.push({from,to,waypoints});
   return parseShapedSchematicLayout(doc,{...accepted,version:2,wires:next});
 }
+// Append a snapped sheet-space waypoint to the unsaved draft only after validating
+// the entire prospective display wire against the accepted logical net.
+export function appendShapedSchematicWaypoint(doc,layout,from,to,waypoints,x,y){
+  if(!Array.isArray(waypoints)||!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0)
+    throw Error("Invalid schematic waypoint click");
+  const next=[...waypoints,{x:Math.round(x),y:Math.round(y)}];
+  editShapedSchematicWire(doc,layout,from,to,next);
+  return next.map(p=>({...p}));
+}
+
 // Derive pin coordinates from current component order and layout, not saved copies.
 export function shapedSchematicWirePaths(doc,layout){
   const accepted=parseShapedSchematicLayout(doc,layout),anchors=new Map();
