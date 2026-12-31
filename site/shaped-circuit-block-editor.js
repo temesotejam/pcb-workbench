@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
@@ -397,6 +397,15 @@ function drawSchematic(){
   syncSchematicLayoutControls();
   root.setAttribute("data-free-layout",String(!!schematicLayout));
   $("schematic-path-count").textContent=(schematicLayout?.wires?.length??0)+" 本（表示のみ）";
+  const coverageList=$("schematic-coverage-list");coverageList.replaceChildren();
+  const coverage=schematicLayout&&current?inspectShapedSchematicCoverage(current,schematicLayout):[];
+  const shared=new Set(coverage.flatMap(n=>n.sharedPins.map(pinKey)));
+  $("schematic-coverage-status").textContent=schematicLayout?("表示経路が1グループのネット: "+coverage.filter(n=>n.groups.length===1).length+" / "+coverage.length+"（論理接続・ERCとは別）"):"自由配置時のみ集計";
+  for(const n of coverage){
+    const item=document.createElement("li");item.setAttribute("data-schematic-coverage-net",n.net);
+    item.textContent=n.net+"： "+n.groups.length+" グループ / "+n.groups.map(g=>g.map(pinKey).join(", ")).join(" | ");
+    coverageList.append(item);
+  }
   if(!current)return;
   function node(parent,tag,attrs,label){
     const el=document.createElementNS(NS,tag);
@@ -476,6 +485,10 @@ function drawSchematic(){
       node(g,"text",{x:174,y:y+4,"text-anchor":"end","font-size":12,fill:"#20344a"},p.pin);
       node(g,"line",{x1:182,y1:y,x2:220,y2:y,stroke:p.net===null?"#87929c":"#397d60","stroke-width":2});
       node(g,"circle",{cx:220,cy:y,r:3.5,fill:p.net===null?"white":"#397d60",stroke:"#397d60"});
+      if(shared.has(key)){
+        const marker=node(g,"circle",{cx:220,cy:y,r:7,fill:"none",stroke:"#397d60","stroke-width":1.5,"data-schematic-shared-pin":key,"pointer-events":"none"});
+        node(marker,"title",{},"複数の表示経路が共有する端子（交差点ではない）");
+      }
       node(g,"text",{x:230,y:y+4,"font-size":10,fill:"#20344a"},p.net??"未接続");
       g.addEventListener("click",()=>pickPin(p,true));
       g.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pickPin(p,true);}});
