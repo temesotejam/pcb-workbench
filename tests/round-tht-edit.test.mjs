@@ -262,3 +262,28 @@ test("atomic circuit block creates components, nets and routes from an empty det
  const read=p=>JSON.parse(readConnectedFixture(new URL(p,import.meta.url),"utf8"));
  for(const {doc,contract} of connectedFixtures(read("./fixtures/ti-independent-land-patterns.json"),read("./fixtures/uniroyal-independent-land-pattern.json")))exerciseCircuitBlock(doc,contract,assert);
 });
+
+
+import {completeShapedSchematicNet,inspectShapedSchematicCoverage} from "../site/shaped-circuit-block.js";
+test("schematic display completion minimizes added straight length without changing netlist",()=>{
+ for(const layers of [2,4]){
+  const pin=ref=>({ref,pin:"1"});
+  const doc={layers,components:["A","B","C","D","E"].map(ref=>({ref,reference:{pads:[{pin:"1"}]}})),
+    nets:[{name:"N",pins:["A","B","C","D"].map(pin)},{name:"X",pins:[pin("E")]}],routes:[]};
+  const layout={format:"pcbwb-schematic-layout",version:2,positions:[
+    {ref:"A",x:0,y:0},{ref:"B",x:2000,y:0},{ref:"C",x:500,y:0},
+    {ref:"D",x:1000,y:0},{ref:"E",x:2500,y:0}],wires:[]};
+  const before=JSON.stringify([doc,layout]),next=completeShapedSchematicNet(doc,layout,"N");
+  assert.deepEqual(next.wires.map(w=>w.from.ref+w.to.ref),["AC","CD","DB"]);
+  assert.equal(inspectShapedSchematicCoverage(doc,next)[0].groups.length,1);
+  assert.deepEqual(completeShapedSchematicNet(doc,next,"N"),next);
+  assert.equal(JSON.stringify([doc,layout]),before);
+  const partial={...layout,wires:[{from:pin("A"),to:pin("B"),waypoints:[{x:1,y:1}]}]};
+  const filled=completeShapedSchematicNet(doc,partial,"N");
+  assert.equal(filled.wires.length,3);
+  assert.deepEqual(filled.wires[0],partial.wires[0]);
+  assert.equal(filled.wires[1].from.ref+filled.wires[1].to.ref,"AC");
+  assert.equal(inspectShapedSchematicCoverage(doc,filled)[1].groups.length,1);
+  assert.throws(()=>completeShapedSchematicNet(doc,layout,"bad"),/Unknown schematic net/);
+ }
+});

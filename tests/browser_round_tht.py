@@ -693,6 +693,18 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(coverage).to_contain_text("2 グループ")
                         expect(page.locator("#schematic-coverage-status")).to_contain_text("0 / 1")
                         assert page.locator("#current").input_value() == layout_original
+                        complete = page.locator('[data-schematic-complete-net="GRAPH_TEST"]')
+                        expect(complete).to_be_enabled()
+                        complete.click()
+                        expect(coverage).to_contain_text("1 グループ")
+                        expect(complete).to_have_count(0)
+                        expect(wire_path).to_have_count(1)
+                        completed = json.loads(page.locator("#schematic-layout-json").input_value())
+                        assert completed["positions"] == geometry["positions"]
+                        assert completed["wires"] == [{"from":first[0],"to":first[1],"waypoints":[]}]
+                        assert page.locator("#current").input_value() == layout_original
+                        page.locator("#schematic-path-remove").click()
+                        expect(complete).to_be_enabled()
                         page.locator("#clear-pins").click()
                         page.locator("#schematic-layout-clear").click()
 
