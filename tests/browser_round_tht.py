@@ -670,8 +670,8 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(erc_button).to_have_attribute("aria-pressed","true")
                         erc_marker = page.locator("#logical-schematic [data-combined-erc-marker]")
                         expect(erc_marker).to_have_count(1)
-                        first = json.loads(original)["components"][0]
-                        first_key = first["ref"] + ":" + first["reference"]["pads"][0]["pin"]
+                        erc_component = json.loads(original)["components"][0]
+                        first_key = erc_component["ref"] + ":" + erc_component["reference"]["pads"][0]["pin"]
                         expect(page.locator('#logical-schematic [data-schematic-pin="'+first_key+'"] > [data-combined-erc-marker]')).to_have_count(1)
                         erc_button.click()
                         expect(erc_marker).to_have_count(0)
@@ -697,8 +697,12 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         assert combined.value.suggested_filename == "DO_NOT_ORDER-combined-diagnostic.json"
                         assert saved["orderReady"] is False
                         assert page.locator("#current").input_value() == original
+                        erc_button.click()
+                        expect(erc_marker).to_have_count(1)
+                        expect(markers).to_have_count(0)
                         page.unroute(endpoint)
                         page.locator("#undo-design").click()
+                        expect(erc_marker).to_have_count(0)
                         expect(page.locator("#combined-save")).to_be_disabled()
                         expect(page.locator("#combined-findings > li")).to_have_count(0)
                         expect(page.locator("[data-combined-marker]")).to_have_count(0)
