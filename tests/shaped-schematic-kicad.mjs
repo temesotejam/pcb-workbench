@@ -9,6 +9,7 @@ import {functionalShapedFixtures} from "./fixtures/shaped-functional-circuits.mj
 import {renderShapedSchematic} from "../scripts/shaped-kicad-schematic.js";
 import {randomUUID,createHash} from "node:crypto";
 import {summarizeErc} from "../scripts/shaped-kicad-erc.mjs";
+import {summarizeDrc} from "../scripts/shaped-combined-diagnostic.mjs";
 const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8"));
 const catalog=read("../library/catalog.json");
 const cases=functionalShapedFixtures(read("./fixtures/ti-independent-land-patterns.json"),read("./fixtures/uniroyal-independent-land-pattern.json"));
@@ -89,6 +90,28 @@ for(const {id,doc} of cases){
     assert.throws(()=>execFileSync(process.execPath,["scripts/shaped-schematic-pcb.mjs",input,cat,boardPath],{timeout:60000,stdio:"pipe"}),e=>e.status===1&&e.stdout.length===0);
     assert.equal(readFileSync(input,"utf8"),original);
     assert.equal(readFileSync(boardPath,"utf8"),tampered);
+    const combined=JSON.parse(execFileSync(process.execPath,["scripts/shaped-combined-diagnostic.mjs",input,cat],{timeout:240000,maxBuffer:12*1024*1024+1024}));
+    assert.equal(combined.format,"pcbwb-shaped-combined-diagnostic");
+    assert.equal(combined.copperLayers,doc.version===2?4:2);
+    assert.equal(combined.schematicPcb.erc.designSha256,digest(original));
+    assert.equal(combined.schematicPcb.schematicPcbParity,true);
+    assert.equal(combined.drc.executed,true);
+    assert.equal(combined.drc.boardSha256,combined.schematicPcb.boardSha256);
+    for(const key of ["boardSha256","rulesSha256","reportSha256"])assert.match(combined.drc[key],/^[0-9a-f]{64}$/);
+    assert.deepEqual(combined.drc.counts,summarizeDrc(combined.drc.report));
+    for(const key of ["ercPassed","drcPassed","physicalContinuityVerified","manufacturingQualified","orderReady"])assert.equal(combined[key],false);
+    assert.equal(readFileSync(input,"utf8"),original);
+    assert.equal(readFileSync(cat,"utf8"),JSON.stringify(catalog));
+    if(id===cases[0].id){
+      const unrouted=structuredClone(doc);unrouted.routes=[];
+      const draft=join(dir,"unrouted.json");writeFileSync(draft,JSON.stringify(unrouted));
+      const report=JSON.parse(execFileSync(process.execPath,["scripts/shaped-combined-diagnostic.mjs",draft,cat],{timeout:240000,maxBuffer:12*1024*1024+1024}));
+      assert.ok(report.draftRatlines>0);
+      assert.ok(report.drc.counts.unconnected>0||report.drc.counts.error>0);
+      assert.equal(report.orderReady,false);
+      assert.equal(readFileSync(draft,"utf8"),JSON.stringify(unrouted));
+      assert.throws(()=>execFileSync(process.execPath,["scripts/shaped-combined-diagnostic.mjs",join(dir,"invalid.json"),cat],{timeout:60000,stdio:"pipe"}),e=>e.status===1&&e.stdout.length===0);
+    }
     console.log(id+" independent schematic netlist parity and bound diagnostic ERC executed; counts="+JSON.stringify(bound.counts)+"; no approval");
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
