@@ -520,12 +520,9 @@ function drawSchematic(){
     const p=positions.get(c.ref);
     const sheet=canvas?node(canvas,"g",{...attrs,transform:"translate("+p.x+" "+p.y+")"}):
       node(root,"svg",{...attrs,viewBox:"0 0 440 "+height});
-    node(sheet,"title",{},c.ref+" / "+c.part+(mapping?" / 申告元（未検証）: "+mapping.source:""));
+    node(sheet,"title",{},c.ref+" / "+c.part+(mapping?" / 申告元（未検証）: "+mapping.source:documented?" / 資料記載（出典未認証）: "+source:""));
     if(mapping)sheet.setAttribute("data-symbol-map","declared");
-    else if(documented){
-      sheet.setAttribute("data-symbol-map","catalog");
-      node(sheet,"title",{},c.ref+" / 資料記載（出典未認証）: "+source);
-    }
+    else if(documented)sheet.setAttribute("data-symbol-map","catalog");
     node(sheet,"rect",{x:8,y:8,width:174,height:height-16,rx:5,fill:"#f0f4f9",stroke:"#536b83"});
     node(sheet,"text",{x:18,y:26,"font-size":13,"font-weight":"bold",fill:"#20344a"},c.ref.length>20?c.ref.slice(0,19)+"…":c.ref);
     node(sheet,"text",{x:18,y:41,"font-size":10,fill:"#20344a"},c.part.length>25?c.part.slice(0,24)+"…":c.part);
