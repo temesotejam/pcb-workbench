@@ -389,3 +389,34 @@ test("catalog MOSFET and active-low buffer symbols preserve pin identity and lay
   assert.equal(JSON.stringify(layout),saved);assert.equal(JSON.stringify(doc),before);
  }
 });
+
+import {parseShapedSchematicLayout,setShapedSchematicPresentation,editShapedSchematicWire} from "../site/shaped-circuit-block.js";
+test("schematic presentation sidecar v3 survives edits and round trips without board changes",()=>{
+ for(const layers of [2,4]){
+  const pin=ref=>({ref,pin:"1"});
+  const doc={layers,components:["A","B","C"].map(ref=>({ref,reference:{pads:[{pin:"1"}]}})),
+    nets:[{name:"N",pins:["A","B","C"].map(pin)}],routes:[]};
+  const before=JSON.stringify(doc),v1=defaultShapedSchematicLayout(doc);
+  const v2=editShapedSchematicWire(doc,v1,pin("A"),pin("B"),[{x:100,y:20}]);
+  for(const legacy of [v1,v2]){
+   const saved=JSON.stringify(legacy),v3=setShapedSchematicPresentation(doc,legacy,true);
+   assert.equal(v3.version,3);assert.equal(v3.presentation,"documented");
+   assert.deepEqual(v3.wires,legacy.wires??[]);
+   assert.deepEqual(parseShapedSchematicLayout(doc,JSON.parse(JSON.stringify(v3))),v3);
+   assert.deepEqual(setShapedSchematicPresentation(doc,v3,true),v3);
+   assert.equal(moveShapedSchematicBlock(doc,v3,"A",500,0).presentation,"documented");
+   const edited=editShapedSchematicWire(doc,v3,pin("A"),pin("B"),[{x:200,y:20}]);
+   assert.equal(edited.version,3);assert.equal(edited.presentation,"documented");
+   const filled=completeShapedSchematicNet(doc,edited,"N");
+   assert.equal(filled.version,3);assert.equal(filled.presentation,"documented");
+   assert.equal(inspectShapedSchematicCoverage(doc,filled)[0].groups.length,1);
+   assert.equal(editShapedSchematicWire(doc,filled,pin("A"),pin("B"),null).presentation,"documented");
+   assert.deepEqual(setShapedSchematicPresentation(doc,v3,false),{...legacy,version:2,wires:legacy.wires??[]});
+   for(const invalid of [{...v3,presentation:"unknown"},{...v3,presentation:true},{...v3,version:2},{...v3,wires:null},{...v3,unexpected:1}])
+    assert.throws(()=>parseShapedSchematicLayout(doc,invalid));
+   assert.throws(()=>setShapedSchematicPresentation(doc,v3,"true"));
+   assert.equal(JSON.stringify(legacy),saved);
+  }
+  assert.equal(JSON.stringify(doc),before);
+ }
+});
