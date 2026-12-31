@@ -81,7 +81,7 @@ export function describeShapedPinConnections(report){
 export function documentedShapedSymbol(row){
  const definitions={
   C7836:{mpn:"SN74LVC1G17DBVR",pkg:"SOT-23-5",kind:"schmitt-buffer",
-   paths:["M140 65 L250 115 L140 165 Z","M165 125 V105 H185 M165 125 H185 V105","M96 224 l8 12 m0 -12 l-8 12"],
+   paths:["M140 65 L250 115 L140 165 Z","M158 125 H166 V105 H190 M158 125 H182 V105 H190","M96 224 l8 12 m0 -12 l-8 12"],
    labels:[],pins:[
     ["1","NC",80,230,96,230,80,219],["2","A",80,115,140,115,80,104],
     ["3","GND",175,200,175,149,185,202],["4","Y",310,115,250,115,270,104],
