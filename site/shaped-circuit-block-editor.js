@@ -683,7 +683,23 @@ $("catalog-electrical-save").onclick=()=>{
 // Explicit server diagnostic for the accepted bare shaped snapshot. Never uploads on redraw.
 let combinedGeneration=0,combinedController=null,combinedResult=null;
 const combinedEligible=()=>!!(current?.components.length&&acceptedReport?.shapedPlatedPreview);
+function clearCombinedMarkers(){
+  for(const node of $("block-preview").querySelectorAll("[data-combined-marker]"))node.remove();
+  for(const button of $("combined-findings").querySelectorAll("[data-combined-show]"))button.setAttribute("aria-pressed","false");
+}
+function showCombinedMarkers(button,markers,snapshot,token){
+  if(current!==snapshot||combinedGeneration!==token||combinedResult?.snapshot!==snapshot)return;
+  const wasActive=button.getAttribute("aria-pressed")==="true";
+  clearCombinedMarkers();if(wasActive)return;
+  for(const p of markers){
+    svg("circle",{cx:p.x,cy:p.y,r:.7,fill:"none",stroke:"#ff7090","stroke-width":.18,"pointer-events":"none","data-combined-marker":"true","aria-hidden":"true"});
+    svg("circle",{cx:p.x,cy:p.y,r:.16,fill:"#ff7090","pointer-events":"none","data-combined-marker":"true","aria-hidden":"true"});
+  }
+  button.setAttribute("aria-pressed","true");
+  $("block-preview").scrollIntoView({block:"center"});
+}
 function resetCombinedDiagnostic(){
+  clearCombinedMarkers();
   ++combinedGeneration;combinedController?.abort();combinedController=null;combinedResult=null;
   $("combined-run").disabled=!combinedEligible();$("combined-save").disabled=true;
   $("combined-findings").replaceChildren();$("combined-finding-count").textContent="";
@@ -721,15 +737,20 @@ $("combined-run").onclick=async()=>{
     const report=await readCombinedResponse(response);
     if(!active())return;
     const summary=boundCombinedSummary(report,hash,snapshot.version);
-    const findings=combinedFindingRows(report,summary);
+    const findings=combinedFindingRows(report,summary,snapshot.board);
     const fragment=document.createDocumentFragment();
     for(const row of findings.rows){
       const li=document.createElement("li");li.textContent=row.kind+" / "+row.severity+" / "+row.type+(row.description?"： "+row.description:"");
       if(row.details.length){const ul=document.createElement("ul");for(const detail of row.details){const item=document.createElement("li");item.textContent=detail;ul.append(item);}li.append(ul);}
+      if(row.markers.length){
+        const button=document.createElement("button");button.type="button";button.textContent=" PCB上の報告位置を表示・解除 ("+row.markers.length+")";
+        button.setAttribute("data-combined-show","true");button.setAttribute("aria-pressed","false");
+        button.onclick=()=>showCombinedMarkers(button,row.markers,snapshot,token);li.append(button);
+      }
       fragment.append(li);
     }
     $("combined-findings").replaceChildren(fragment);
-    $("combined-finding-count").textContent=findings.rows.length+" / "+findings.total+" 件（詳細はJSON、位置対応は未実施）";
+    $("combined-finding-count").textContent=findings.rows.length+" / "+findings.total+" 件（詳細はJSON、PCB位置は報告座標の参考表示・ERC位置は対象外）";
     combinedResult={snapshot,report};
     const {erc,drc,draftRatlines}=summary;
     $("combined-summary").textContent="独立診断実行済み / ERC：エラー "+erc.error+"、警告 "+erc.warning+"、その他 "+erc.other+" / DRC：エラー "+drc.error+"、警告 "+drc.warning+"、その他 "+drc.other+"、未接続 "+drc.unconnected+" / 下書き未配線リンク "+draftRatlines+"（発注不可・合格判定なし）";
