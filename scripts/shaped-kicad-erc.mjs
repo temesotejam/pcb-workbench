@@ -49,7 +49,7 @@ print(json.dumps({'namedNets':len(expected),'connectedPins':sum(map(len,expected
 `;
 export function runBoundErc(doc,catalog){
   const design=JSON.stringify(doc),parts=JSON.stringify(catalog);
-  const {text,coverage}=renderShapedSchematic(doc,catalog,randomUUID);
+  const {text,coverage,objectIdentities}=renderShapedSchematic(doc,catalog,randomUUID);
   if(Buffer.byteLength(text)>LIMIT)throw Error("Schematic exceeds 4 MiB");
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-bound-erc-"));
   const run=(cmd,args)=>execFileSync(cmd,args,{cwd:dir,timeout:60000,maxBuffer:LIMIT,env:{...process.env,QT_QPA_PLATFORM:"offscreen"}});
@@ -64,11 +64,12 @@ export function runBoundErc(doc,catalog){
     const raw=readFileSync(join(dir,"erc.json"));
     if(raw.length>LIMIT)throw Error("ERC report exceeds 4 MiB");
     const report=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(raw)),counts=summarizeErc(report);
+    if(digest(readFileSync(join(dir,"review.kicad_sch")))!==digest(text))throw Error("Schematic changed during ERC");
     return {format:"pcbwb-bound-kicad-erc-diagnostic",version:1,
       digestEncoding:"UTF-8 JSON.stringify of parsed inputs; generated output bytes",
       designSha256:digest(design),catalogSha256:digest(parts),schematicSha256:digest(text),
       netlistSha256:digest(readFileSync(join(dir,"review.xml"))),ercReportSha256:digest(raw),
-      coverage,netlistParity:true,netlist,ercExecuted:true,counts,report,
+      coverage,objectIdentities,netlistParity:true,netlist,ercExecuted:true,counts,report,
       sourceAuthenticated:false,ercPassed:false,orderReady:false};
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
