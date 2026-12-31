@@ -1,4 +1,4 @@
-import {boundCombinedSummary,combinedFindingRows} from "./shaped-combined-diagnostic-client.js";
+import {boundCombinedSummary,combinedFindingRows,combinedErcCoverageText} from "./shaped-combined-diagnostic-client.js";
 import {encodeShapedElectricalSnapshot} from "./shaped-electrical-review.js";
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,setShapedSchematicPresentation,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
 import {auditShapedPinConnections,documentedShapedSymbol,documentedShapedLayoutSymbol} from "./shaped-pin-connections.js";
@@ -775,7 +775,7 @@ $("combined-run").onclick=async()=>{
       fragment.append(li);
     }
     $("combined-findings").replaceChildren(fragment);
-    $("combined-finding-count").textContent=findings.rows.length+" / "+findings.total+" 件（詳細はJSON、PCB位置は報告座標・ERCはUUID一致のみ参考表示）";
+    $("combined-finding-count").textContent=findings.rows.length+" / "+findings.total+" 件（詳細はJSON、PCB位置は報告座標・ERCはUUID一致のみ参考表示）。 "+combinedErcCoverageText(findings.ercCoverage);
     combinedResult={snapshot,report};
     const {erc,drc,draftRatlines}=summary;
     $("combined-summary").textContent="独立診断実行済み / ERC：エラー "+erc.error+"、警告 "+erc.warning+"、その他 "+erc.other+" / DRC：エラー "+drc.error+"、警告 "+drc.warning+"、その他 "+drc.other+"、未接続 "+drc.unconnected+" / 下書き未配線リンク "+draftRatlines+"（発注不可・合格判定なし）";
