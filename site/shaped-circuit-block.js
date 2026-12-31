@@ -305,16 +305,23 @@ export function appendShapedSchematicWaypoint(doc,layout,from,to,waypoints,x,y){
 }
 
 // Derive pin coordinates from current component order and layout, not saved copies.
-function schematicAnchors(doc,accepted){
+function schematicAnchors(doc,accepted,offsets=new Map()){
   const anchors=new Map(),positions=new Map(accepted.positions.map(p=>[p.ref,p]));
+  if(!(offsets instanceof Map)||[...offsets.keys()].some(ref=>!positions.has(ref)))throw Error("Invalid schematic anchor overrides");
   for(const c of doc.components){
-    const p=positions.get(c.ref);
-    c.reference.pads.forEach((pad,i)=>anchors.set(schematicPinId({ref:c.ref,pin:pad.pin}),{x:p.x+220,y:p.y+56+i*30}));
+    const p=positions.get(c.ref),custom=offsets.get(c.ref),height=58+c.reference.pads.length*30;
+    if(offsets.has(c.ref)&&(!(custom instanceof Map)||custom.size!==c.reference.pads.length||
+      c.reference.pads.some(pad=>{const q=custom.get(pad.pin);return !q||!Number.isFinite(q.x)||!Number.isFinite(q.y)||q.x<0||q.x>=schematicWidth||q.y<0||q.y>=height;})))
+      throw Error("Invalid schematic anchor overrides");
+    c.reference.pads.forEach((pad,i)=>{
+      const q=custom?.get(pad.pin)??{x:220,y:56+i*30};
+      anchors.set(schematicPinId({ref:c.ref,pin:pad.pin}),{x:p.x+q.x,y:p.y+q.y});
+    });
   }
   return anchors;
 }
-export function shapedSchematicWirePaths(doc,layout){
-  const accepted=parseShapedSchematicLayout(doc,layout),anchors=schematicAnchors(doc,accepted);
+export function shapedSchematicWirePaths(doc,layout,offsets){
+  const accepted=parseShapedSchematicLayout(doc,layout),anchors=schematicAnchors(doc,accepted,offsets);
   return (accepted.wires??[]).map(w=>({from:{...w.from},to:{...w.to},
     points:[anchors.get(schematicPinId(w.from)),...w.waypoints,anchors.get(schematicPinId(w.to))]}));
 }
@@ -347,7 +354,7 @@ export function inspectShapedSchematicCoverage(doc,layout){
 
 // Explicitly fill the gaps of one accepted logical net with straight display
 // paths. Existing hand-drawn paths are preserved; no geometry implies a junction.
-export function completeShapedSchematicNet(doc,layout,netName){
+export function completeShapedSchematicNet(doc,layout,netName,offsets){
   const accepted=parseShapedSchematicLayout(doc,layout);
   const target=inspectShapedSchematicCoverage(doc,accepted).find(n=>n.net===netName);
   if(!target)throw Error("Unknown schematic net");
@@ -356,7 +363,7 @@ export function completeShapedSchematicNet(doc,layout,netName){
   if(wires.length+target.groups.length-1>256)throw Error("Schematic wire limit exceeded");
   // Prim on existing connected groups: minimize total new straight-line length.
   // Keep all existing paths, and break equal-distance ties by original group/pin order.
-  const anchors=schematicAnchors(doc,accepted),groups=target.groups;
+  const anchors=schematicAnchors(doc,accepted,offsets),groups=target.groups;
   const points=groups.map(g=>g.map(pin=>{
     const point=anchors.get(schematicPinId(pin));
     if(!point)throw Error("Missing schematic pin anchor");

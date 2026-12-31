@@ -709,6 +709,23 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                             pos = positions[endpoint["ref"]]
                             return f'{pos["x"]+220},{pos["y"]+56+idx*30}'
                         expect(wire_path).to_have_attribute("points",anchor_point(first[0])+" 900,150 950,60 "+anchor_point(first[1]))
+                        # Opt-in glyph geometry uses the same wire endpoint identities and saved waypoints.
+                        page.locator("#catalog-pin-load").click()
+                        expect(page.locator("#catalog-pin-status")).to_contain_text("出典未認証")
+                        page.locator("#schematic-layout-symbols").check()
+                        expect(block).to_have_attribute("data-layout-symbol","schmitt-buffer" if reference["lcsc"] == "C7836" else "dual-opamp")
+                        expect(block.locator("[data-schematic-pin]")).to_have_count(len(names))
+                        for endpoint, idx in [(first[0],0),(first[1],-1)]:
+                            key_pin = endpoint["ref"] + ":" + endpoint["pin"]
+                            circle = page.locator('#logical-schematic [data-schematic-pin="'+key_pin+'"] circle').first
+                            actual = circle.evaluate("""el => { const p = new DOMPoint(+el.getAttribute('cx'),+el.getAttribute('cy')); const svg=el.ownerSVGElement; const q=p.matrixTransform(svg.getScreenCTM().inverse().multiply(el.getScreenCTM())); return [q.x,q.y]; }""")
+                            expected = [float(v) for v in wire_path.get_attribute("points").split()[idx].split(",")]
+                            assert all(abs(a-b)<.001 for a,b in zip(actual,expected))
+                        assert page.locator("#schematic-layout-json").input_value() == path_json
+                        assert page.locator("#current").input_value() == layout_original
+                        page.locator("#schematic-layout-symbols").uncheck()
+                        expect(wire_path).to_have_attribute("points",anchor_point(first[0])+" 900,150 950,60 "+anchor_point(first[1]))
+                        page.locator("#catalog-pin-clear").click()
                         page.locator("#schematic-path-waypoints").fill('[{"x":-1,"y":0}]')
                         page.locator("#schematic-path-save").click()
                         expect(page.locator("#schematic-layout-status")).to_contain_text("拒否")
