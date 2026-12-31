@@ -9,7 +9,7 @@ from http.server import HTTPServer
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 import zipfile
-from scripts.manufacturing_server import API, FILES, ROOT, make_handler
+from scripts.manufacturing_server import API, FILES, ROOT, SHAPED_DIAGNOSTIC_API, make_handler
 
 def run():
     with HTTPServer(("127.0.0.1", 0), make_handler("http://unused", ROOT / "dist")) as server:
@@ -26,6 +26,53 @@ def run():
                         print("HTTP manufacturing failed:", label, error.code,
                               error.read(4096).decode("utf-8", errors="replace"), flush=True)
                     raise
+            # Same-origin combined diagnostics use the server-owned catalog and
+            # exact request bytes. An unrouted draft must yield findings, not a ZIP.
+            endpoint = origin + SHAPED_DIAGNOSTIC_API
+            with urlopen(endpoint, timeout=10) as response:
+                capability = json.load(response)
+            assert capability["diagnosticOnly"] is True and capability["orderReady"] is False
+            assert capability["serverCatalog"] is True
+            fixture_code = """
+import {readFileSync} from "node:fs";
+import {functionalShapedFixtures} from "./tests/fixtures/shaped-functional-circuits.mjs";
+const read=p=>JSON.parse(readFileSync(p,"utf8"));
+console.log(JSON.stringify(functionalShapedFixtures(read("tests/fixtures/ti-independent-land-patterns.json"),read("tests/fixtures/uniroyal-independent-land-pattern.json"))));
+"""
+            shaped = json.loads(subprocess.check_output(
+                ["node", "--input-type=module", "-e", fixture_code], cwd=ROOT))
+            assert len(shaped) == 4
+            draft = json.loads(json.dumps(shaped[0]["doc"]))
+            draft["routes"] = []
+            for case in shaped + [{"id": "unrouted", "doc": draft}]:
+                raw = json.dumps(case["doc"]).encode()
+                with urlopen(Request(endpoint, raw, {"Origin": origin,
+                             "Content-Type": "application/json"}), timeout=200) as response:
+                    assert response.headers.get_content_type() == "application/json"
+                    diagnostic = json.load(response)
+                assert diagnostic["requestSha256"] == hashlib.sha256(raw).hexdigest()
+                assert diagnostic["serverCatalogFileSha256"] == hashlib.sha256(
+                    (ROOT / "library/catalog.json").read_bytes()).hexdigest()
+                assert diagnostic["copperLayers"] == (4 if case["doc"]["version"] == 2 else 2)
+                assert diagnostic["schematicPcb"]["schematicPcbParity"] is True
+                assert diagnostic["schematicPcb"]["erc"]["ercExecuted"] is True
+                assert diagnostic["drc"]["executed"] is True
+                assert diagnostic["drc"]["boardSha256"] == diagnostic["schematicPcb"]["boardSha256"]
+                assert all(diagnostic[k] is False for k in ("orderReady", "ercPassed",
+                    "drcPassed", "manufacturingQualified", "physicalContinuityVerified"))
+                if case["id"] == "unrouted":
+                    assert diagnostic["draftRatlines"] > 0
+                    assert diagnostic["drc"]["counts"]["unconnected"] > 0 or diagnostic["drc"]["counts"]["error"] > 0
+                print("HTTP shaped combined diagnostic:", case["id"], flush=True)
+            for raw, request_origin, status in [(b"{}", origin, 422),
+                                                (b"{}", "https://wrong.invalid", 403)]:
+                try:
+                    urlopen(Request(endpoint, raw, {"Origin": request_origin,
+                                "Content-Type": "application/json"}), timeout=10)
+                    raise AssertionError("Invalid diagnostic request accepted")
+                except HTTPError as error:
+                    assert error.code == status
+                    assert json.load(error)["orderReady"] is False
             generated = json.loads(subprocess.check_output(["node", str(ROOT / "tests/transaction-fixtures.mjs")], cwd=ROOT))
             cases = [(fixture["id"], json.dumps(fixture["project"]).encode()) for fixture in generated]
             # Exercise the HTTP-specific automatic routing flags and zone fill.
