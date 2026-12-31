@@ -664,7 +664,27 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                                 points.append(point)
                         if points:
                             expected_markers.append(points)
-                buttons = author.locator("[data-combined-show]")
+                # Compare exact generated ERC identities to current design and report UUIDs.
+                erc_result = diagnostic["schematicPcb"]["erc"]
+                identities = erc_result["objectIdentities"]
+                expected = {(c["ref"],p) for c in doc["components"] for p in [None]+[q["pin"] for q in c["reference"]["pads"]]}
+                assert len(identities) == len(expected)
+                assert {(e["ref"],e["pin"]) for e in identities} == expected
+                by_uuid = {e["uuid"]:(e["ref"],e["pin"]) for e in identities}
+                assert len(by_uuid) == len(expected)
+                target_rows = []
+                for row in erc_result["report"]["sheets"][0]["violations"][:100]:
+                    targets = list(dict.fromkeys(by_uuid[i["uuid"]] for i in row.get("items",[])[:8] if i.get("uuid") in by_uuid))
+                    if targets:
+                        target_rows.append(targets)
+                erc_buttons = author.locator("[data-combined-erc-show]")
+                expect(erc_buttons).to_have_count(len(target_rows))
+                if target_rows:
+                    erc_buttons.first.click()
+                    expect(author.locator("#logical-schematic [data-combined-erc-marker]")).to_have_count(len(target_rows[0]))
+                    erc_buttons.first.click()
+                    expect(author.locator("#logical-schematic [data-combined-erc-marker]")).to_have_count(0)
+                buttons = author.locator("[data-combined-show]:not([data-combined-erc-show])")
                 expect(buttons).to_have_count(len(expected_markers))
                 if expected_markers:
                     buttons.first.click()

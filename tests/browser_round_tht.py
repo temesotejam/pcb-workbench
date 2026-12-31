@@ -628,6 +628,10 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                             assert route.request.method == "POST" and json.loads(raw) == json.loads(original)
                             h = hashlib.sha256(raw).hexdigest()
                             b = "b" * 64
+                            identities = []
+                            for component in json.loads(raw)["components"]:
+                                for pin in [None] + [p["pin"] for p in component["reference"]["pads"]]:
+                                    identities.append({"uuid":"00000000-0000-4000-8000-"+str(len(identities)+1).zfill(12),"ref":component["ref"],"pin":pin})
                             route.fulfill(json={"format":"pcbwb-shaped-combined-diagnostic","version":1,
                                 "requestSha256":b if wrong else h,"serverCatalogFileSha256":b,
                                 "copperLayers":4 if doc["version"] == 2 else 2,"draftRatlines":2,
@@ -639,8 +643,8 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                                     "erc":{"format":"pcbwb-bound-kicad-erc-diagnostic","version":1,
                                         "ercExecuted":True,"netlistParity":True,"sourceAuthenticated":False,
                                         "ercPassed":False,"orderReady":False,
-                                        "counts":{"total":2,"error":1,"warning":1,"other":0},
-                                        "report":{"sheets":[{"path":"/","violations":[{"type":"pin","severity":"error","description":"<img src=x onerror=alert(1)>","items":[{"description":"U1 pin 1"}]},{"type":"pin","severity":"warning"}]}]}}},
+                                        "counts":{"total":2,"error":1,"warning":1,"other":0},"objectIdentities":identities,
+                                        "report":{"sheets":[{"path":"/","violations":[{"type":"pin","severity":"error","description":"<img src=x onerror=alert(1)>","items":[{"description":"U1 pin 1","uuid":identities[1]["uuid"]}]},{"type":"pin","severity":"warning"}]}]}}},
                                 "drc":{"executed":True,"boardSha256":b,"rulesSha256":b,"reportSha256":b,
                                     "counts":{"violations":1,"error":0,"warning":1,"other":0,"unconnected":2},
                                     "report":{"coordinate_units":"mm","violations":[{"type":"clearance","severity":"warning","items":[{"pos":{"x":100.25,"y":99.5}},{"pos":{"x":0,"y":0}}]}],"unconnected_items":[{},{}]}}})
@@ -660,9 +664,23 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(page.locator("#combined-findings > li")).to_have_count(5)
                         expect(page.locator("#combined-findings")).to_contain_text("<img src=x onerror=alert(1)>")
                         expect(page.locator("#combined-findings img")).to_have_count(0)
-                        marker_button = page.locator("[data-combined-show]")
+                        erc_button = page.locator("[data-combined-erc-show]")
+                        expect(erc_button).to_have_count(1)
+                        erc_button.click()
+                        expect(erc_button).to_have_attribute("aria-pressed","true")
+                        erc_marker = page.locator("#logical-schematic [data-combined-erc-marker]")
+                        expect(erc_marker).to_have_count(1)
+                        erc_component = json.loads(original)["components"][0]
+                        first_key = erc_component["ref"] + ":" + erc_component["reference"]["pads"][0]["pin"]
+                        expect(page.locator('#logical-schematic [data-schematic-pin="'+first_key+'"] > [data-combined-erc-marker]')).to_have_count(1)
+                        erc_button.click()
+                        expect(erc_marker).to_have_count(0)
+                        erc_button.click()
+                        marker_button = page.locator("[data-combined-show]:not([data-combined-erc-show])")
                         expect(marker_button).to_have_count(1)
                         marker_button.click()
+                        expect(erc_marker).to_have_count(0)
+                        expect(erc_button).to_have_attribute("aria-pressed","false")
                         expect(marker_button).to_have_attribute("aria-pressed","true")
                         markers = page.locator("[data-combined-marker]")
                         expect(markers).to_have_count(2)
@@ -679,8 +697,12 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         assert combined.value.suggested_filename == "DO_NOT_ORDER-combined-diagnostic.json"
                         assert saved["orderReady"] is False
                         assert page.locator("#current").input_value() == original
+                        erc_button.click()
+                        expect(erc_marker).to_have_count(1)
+                        expect(markers).to_have_count(0)
                         page.unroute(endpoint)
                         page.locator("#undo-design").click()
+                        expect(erc_marker).to_have_count(0)
                         expect(page.locator("#combined-save")).to_be_disabled()
                         expect(page.locator("#combined-findings > li")).to_have_count(0)
                         expect(page.locator("[data-combined-marker]")).to_have_count(0)

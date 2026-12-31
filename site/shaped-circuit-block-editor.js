@@ -432,7 +432,7 @@ $("schematic-path-remove").onclick=()=>{$("schematic-path-click").checked=false;
 // Generic numbered-pin schematic with explicit net labels and optional display paths.
 // No inferred pin functions, symbol library, electrical direction or PCB wire geometry.
 function drawSchematic(){
-  const root=$("logical-schematic");root.replaceChildren();
+  const root=$("logical-schematic");clearCombinedMarkers();root.replaceChildren();
   const catalogRows=catalogPinRows();
   drawElectricalReview(catalogRows);
   drawCatalogElectricalSnapshot();
@@ -685,6 +685,7 @@ let combinedGeneration=0,combinedController=null,combinedResult=null;
 const combinedEligible=()=>!!(current?.components.length&&acceptedReport?.shapedPlatedPreview);
 function clearCombinedMarkers(){
   for(const node of $("block-preview").querySelectorAll("[data-combined-marker]"))node.remove();
+  for(const node of $("logical-schematic").querySelectorAll("[data-combined-erc-marker]"))node.remove();
   for(const button of $("combined-findings").querySelectorAll("[data-combined-show]"))button.setAttribute("aria-pressed","false");
 }
 function showCombinedMarkers(button,markers,snapshot,token){
@@ -697,6 +698,24 @@ function showCombinedMarkers(button,markers,snapshot,token){
   }
   button.setAttribute("aria-pressed","true");
   $("block-preview").scrollIntoView({block:"center"});
+}
+function showCombinedErcTargets(button,targets,snapshot,token){
+  if(current!==snapshot||combinedGeneration!==token||combinedResult?.snapshot!==snapshot)return;
+  const wasActive=button.getAttribute("aria-pressed")==="true";
+  clearCombinedMarkers();if(wasActive)return;
+  const root=$("logical-schematic");let first=null;
+  for(const t of targets){
+    const attr=t.pin===null?"data-schematic-component":"data-schematic-pin";
+    const value=t.pin===null?t.ref:pinKey(t);
+    const matches=[...root.querySelectorAll("["+attr+"]")].filter(n=>n.getAttribute(attr)===value);
+    if(matches.length!==1)continue;
+    const node=matches[0],b=node.getBBox();
+    if(![b.x,b.y,b.width,b.height].every(Number.isFinite)||b.width<=0||b.height<=0)continue;
+    const marker=document.createElementNS(NS,"rect");
+    for(const [k,v] of Object.entries({x:b.x-2,y:b.y-2,width:b.width+4,height:b.height+4,rx:3,fill:"none",stroke:"#d32f52","stroke-width":2,"pointer-events":"none","data-combined-erc-marker":"true","aria-hidden":"true"}))marker.setAttribute(k,String(v));
+    node.append(marker);first??=node;
+  }
+  if(first){button.setAttribute("aria-pressed","true");first.scrollIntoView({block:"center"});}
 }
 function resetCombinedDiagnostic(){
   clearCombinedMarkers();
@@ -737,11 +756,17 @@ $("combined-run").onclick=async()=>{
     const report=await readCombinedResponse(response);
     if(!active())return;
     const summary=boundCombinedSummary(report,hash,snapshot.version);
-    const findings=combinedFindingRows(report,summary,snapshot.board);
+    const findings=combinedFindingRows(report,summary,snapshot.board,snapshot);
     const fragment=document.createDocumentFragment();
     for(const row of findings.rows){
       const li=document.createElement("li");li.textContent=row.kind+" / "+row.severity+" / "+row.type+(row.description?"： "+row.description:"");
       if(row.details.length){const ul=document.createElement("ul");for(const detail of row.details){const item=document.createElement("li");item.textContent=detail;ul.append(item);}li.append(ul);}
+      if(row.targets.length){
+        const button=document.createElement("button");button.type="button";
+        button.textContent=" 回路図上の対応オブジェクトを表示・解除 ("+row.targets.map(t=>t.pin===null?t.ref:pinKey(t)).join(", ")+")";
+        button.setAttribute("data-combined-show","true");button.setAttribute("data-combined-erc-show","true");button.setAttribute("aria-pressed","false");
+        button.onclick=()=>showCombinedErcTargets(button,row.targets,snapshot,token);li.append(button);
+      }
       if(row.markers.length){
         const button=document.createElement("button");button.type="button";button.textContent=" PCB上の報告位置を表示・解除 ("+row.markers.length+")";
         button.setAttribute("data-combined-show","true");button.setAttribute("aria-pressed","false");
@@ -750,7 +775,7 @@ $("combined-run").onclick=async()=>{
       fragment.append(li);
     }
     $("combined-findings").replaceChildren(fragment);
-    $("combined-finding-count").textContent=findings.rows.length+" / "+findings.total+" 件（詳細はJSON、PCB位置は報告座標の参考表示・ERC位置は対象外）";
+    $("combined-finding-count").textContent=findings.rows.length+" / "+findings.total+" 件（詳細はJSON、PCB位置は報告座標・ERCはUUID一致のみ参考表示）";
     combinedResult={snapshot,report};
     const {erc,drc,draftRatlines}=summary;
     $("combined-summary").textContent="独立診断実行済み / ERC：エラー "+erc.error+"、警告 "+erc.warning+"、その他 "+erc.other+" / DRC：エラー "+drc.error+"、警告 "+drc.warning+"、その他 "+drc.other+"、未接続 "+drc.unconnected+" / 下書き未配線リンク "+draftRatlines+"（発注不可・合格判定なし）";

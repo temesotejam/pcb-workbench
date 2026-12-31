@@ -123,3 +123,26 @@ import {combinedPcbMarkers} from '../site/shaped-combined-diagnostic-client.js';
  }
  console.log(n+" PCB marker assertions passed");
 }
+
+import {combinedErcIdentityIndex,combinedErcTargets} from '../site/shaped-combined-diagnostic-client.js';
+{
+ const ids=[1,2,3,4,5].map(n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"));
+ const doc={components:[{ref:"U1",reference:{pads:[{pin:"1"},{pin:"2"}]}},{ref:"R1",reference:{pads:[{pin:"1"}]}}]};
+ const entries=[{uuid:ids[0],ref:"U1",pin:null},{uuid:ids[1],ref:"U1",pin:"1"},{uuid:ids[2],ref:"U1",pin:"2"},{uuid:ids[3],ref:"R1",pin:null},{uuid:ids[4],ref:"R1",pin:"1"}];
+ let n=0;const check=x=>{if(!x)throw Error("ERC object assertion");n++;};
+ for(const version of [1,2]){
+  const snapshot={...doc,version},before=JSON.stringify(entries),index=combinedErcIdentityIndex(entries,snapshot);
+  check(index.size===5);check(JSON.stringify(entries)===before);
+  const item={items:[{uuid:ids[1],description:"R1 pin 1"},{uuid:ids[0]},{uuid:ids[1]},{uuid:"unmapped",description:"U1 pin 2"},{description:"U1 pin 2"}]};
+  check(JSON.stringify(combinedErcTargets(item,index))===JSON.stringify([{ref:"U1",pin:"1"},{ref:"U1",pin:null}]));
+  check(combinedErcTargets(item,combinedErcIdentityIndex(undefined,snapshot)).length===0);
+  check(combinedErcTargets({items:Array(8).fill({uuid:"unknown"}).concat({uuid:ids[0]})},index).length===0);
+  for(const edit of [a=>a.pop(),a=>a.push(a[0]),a=>a[1].uuid=a[0].uuid,a=>a[1].pin=null,a=>a[1].ref="X1",a=>a[1].pin="99",a=>a[1].uuid="bad",a=>a[1]=null]){
+   const a=JSON.parse(before);edit(a);let failed=false;try{combinedErcIdentityIndex(a,snapshot)}catch{failed=true}check(failed);
+  }
+  const report={schematicPcb:{erc:{objectIdentities:entries,report:{sheets:[{path:"/",violations:[{...item,type:"pin",severity:"error"}]}]}}},drc:{report:{violations:[],unconnected_items:[]}}};
+  const summary={erc:{total:1,error:1,warning:0,other:0},drc:{violations:0,error:0,warning:0,other:0,unconnected:0}};
+  check(combinedFindingRows(report,summary,undefined,snapshot).rows[0].targets.length===2);
+ }
+ console.log(n+" ERC object assertions passed");
+}
