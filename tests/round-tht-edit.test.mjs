@@ -490,3 +490,39 @@ test("catalog-only electrical snapshot reports missing power and coverage on fou
   assert.equal(JSON.stringify(doc),before);assert.equal(JSON.stringify(catalog),catalogBefore);
  }
 });
+
+// Exercise actual CLI I/O and compare exact serialized bytes with the shared browser encoder.
+import {encodeShapedElectricalSnapshot} from "../site/shaped-electrical-review.js";
+import {spawnSync as spawnElectricalReview} from "node:child_process";
+import {mkdtempSync,writeFileSync,readFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {fileURLToPath} from "node:url";
+test("electrical review CLI matches browser serializer on real functional fixtures",()=>{
+ const read=p=>JSON.parse(readConnectedFixture(new URL(p,import.meta.url),"utf8"));
+ const catalog=read("../library/catalog.json");
+ const catalogPath=fileURLToPath(new URL("../library/catalog.json",import.meta.url));
+ const cli=fileURLToPath(new URL("../scripts/shaped-electrical-review.mjs",import.meta.url));
+ const dir=mkdtempSync(join(tmpdir(),"pcbwb-electrical-"));
+ try{
+  const design=join(dir,"design.json");
+  const run=(...args)=>spawnElectricalReview(process.execPath,[cli,...args],{encoding:"utf8",timeout:15000,maxBuffer:5*1024*1024});
+  for(const {doc} of connectedFixtures(read("./fixtures/ti-independent-land-patterns.json"),read("./fixtures/uniroyal-independent-land-pattern.json"))){
+   const before=JSON.stringify(doc);
+   writeFileSync(design,before);
+   const {report,text}=encodeShapedElectricalSnapshot(doc,catalog);
+   const result=run(design,catalogPath);
+   assert.equal(result.status,0,result.stderr);assert.equal(result.stderr,"");
+   assert.equal(result.stdout,text);assert.deepEqual(JSON.parse(result.stdout),report);
+   assert.equal(readFileSync(design,"utf8"),before);
+  }
+  for(const args of [[],[design],[design,join(dir,"missing.json")]]){
+   const bad=run(...args);assert.equal(bad.status,1);assert.equal(bad.stdout,"");assert.match(bad.stderr,/Electrical review rejected/);
+  }
+  for(const invalid of ["{",JSON.stringify({format:"wrong"})," ".repeat(4*1024*1024+1)]){
+   writeFileSync(design,invalid);
+   const bad=run(design,catalogPath);assert.equal(bad.status,1);assert.equal(bad.stdout,"");assert.match(bad.stderr,/Electrical review rejected/);
+   assert.equal(readFileSync(design,"utf8"),invalid);
+  }
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});

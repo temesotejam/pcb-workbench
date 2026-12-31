@@ -1,3 +1,4 @@
+import {encodeShapedElectricalSnapshot} from "./shaped-electrical-review.js";
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,setShapedSchematicPresentation,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
 import {auditShapedPinConnections,documentedShapedSymbol,documentedShapedLayoutSymbol} from "./shaped-pin-connections.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
@@ -433,6 +434,7 @@ function drawSchematic(){
   const root=$("logical-schematic");root.replaceChildren();
   const catalogRows=catalogPinRows();
   drawElectricalReview(catalogRows);
+  drawCatalogElectricalSnapshot();
   drawDocumentedSymbols(catalogRows);
   if(schematicLayout&&current){
     try{schematicLayout=parseShapedSchematicLayout(current,schematicLayout);}
@@ -640,6 +642,41 @@ function drawElectricalReview(catalogRows){
     list.append(li);
   }
 }
+
+// Separate catalog-only snapshot: does not include unverified manual declarations.
+// Recalculate on every accepted redraw and at download time, never reuse stale results.
+function currentCatalogElectricalSnapshot(){
+  if(!current?.components.length||!pinCatalog)return null;
+  return encodeShapedElectricalSnapshot(current,pinCatalog);
+}
+function drawCatalogElectricalSnapshot(){
+  const summary=$("catalog-electrical-summary"),list=$("catalog-electrical-issues"),save=$("catalog-electrical-save");
+  list.replaceChildren();save.disabled=true;
+  summary.textContent="設計と登録済み端子資料が必要です。";
+  try{
+    const snapshot=currentCatalogElectricalSnapshot();
+    if(!snapshot)return;
+    const {coverage,issues}=snapshot.report;
+    summary.textContent="資料属性 "+coverage.knownPins+" / "+coverage.totalPins+" 端子、不明 "+coverage.unknownPins+
+      " 端子、参考指摘 "+issues.length+" 件（ERC未実施）";
+    for(const issue of issues){
+      const li=document.createElement("li");
+      li.dataset.catalogElectricalIssue=issue.code;
+      li.textContent=(issue.net??"未接続")+"： "+issue.code+" — "+issue.pins.map(pinKey).join(", ");
+      list.append(li);
+    }
+    save.disabled=false;
+  }catch(e){summary.textContent="参考検証不可："+e.message;}
+}
+$("catalog-electrical-save").onclick=()=>{
+  try{
+    const snapshot=currentCatalogElectricalSnapshot();
+    if(!snapshot)return;
+    const url=URL.createObjectURL(new Blob([snapshot.text],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="DO_NOT_ORDER-electrical-review.json";
+    document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(e){$("catalog-electrical-summary").textContent="保存不可："+e.message;}
+};
 
 function drawLogicalPins(){
   const root=$("logical-pins");root.replaceChildren();

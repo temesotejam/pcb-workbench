@@ -609,6 +609,17 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(block.locator("[data-pin-type]")).to_have_count(0)
                         expect(page.locator("#catalog-pin-status")).to_contain_text("出典未認証")
                         expect(page.locator("#electrical-review-summary")).to_contain_text("資料対応属性あり "+str(len(names))+" /")
+                        expect(page.locator("#catalog-electrical-summary")).to_contain_text("資料属性 "+str(len(names))+" /")
+                        expect(page.locator("#catalog-electrical-save")).to_be_enabled()
+                        with page.expect_download() as electrical:
+                            page.locator("#catalog-electrical-save").click()
+                        electrical_report = json.loads(Path(electrical.value.path()).read_text(encoding="utf8"))
+                        assert electrical.value.suggested_filename == "DO_NOT_ORDER-electrical-review.json"
+                        assert electrical_report["coverage"]["knownPins"] == len(names)
+                        assert electrical_report["coverage"]["unknownPins"] > 0
+                        assert electrical_report["scope"] == "catalog-only-logical-advisory"
+                        assert not electrical_report["ercPassed"] and not electrical_report["orderReady"]
+                        assert page.locator("#current").input_value() == original
                         glyph = page.locator('[data-catalog-symbol="'+target_component["ref"]+'"]')
                         expect(glyph).to_have_attribute("data-symbol-kind","schmitt-buffer" if reference["lcsc"] == "C7836" else "dual-opamp")
                         expect(glyph.locator("[data-symbol-pin]")).to_have_count(len(names))
@@ -626,11 +637,15 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         expect(block).to_have_attribute("data-symbol-map","declared")
                         expect(glyph).to_have_count(0)
                         expect(page.locator("#electrical-review-summary")).to_contain_text("資料対応属性あり 0 /")
+                        expect(page.locator("#catalog-electrical-summary")).to_contain_text("資料属性 "+str(len(names))+" /")
                         page.locator("#symbol-map-clear").click()
                         expect(block).to_have_attribute("data-symbol-map","catalog")
                         expect(glyph).to_have_count(1)
                         expect(page.locator("#electrical-review-summary")).to_contain_text("資料対応属性あり "+str(len(names))+" /")
                         page.locator("#catalog-pin-clear").click()
+                        expect(page.locator("#catalog-electrical-save")).to_be_disabled()
+                        expect(page.locator("#catalog-electrical-issues li")).to_have_count(0)
+                        expect(page.locator("#catalog-electrical-summary")).to_contain_text("必要")
                         expect(glyph).to_have_count(0)
                         expect(page.locator("#electrical-review-summary")).to_contain_text("資料対応属性あり 0 /")
                         expect(block.locator("[data-pin-name]")).to_have_count(0)
