@@ -315,3 +315,29 @@ export function shapedSchematicWirePaths(doc,layout){
   return (accepted.wires??[]).map(w=>({from:{...w.from},to:{...w.to},
     points:[anchors.get(schematicPinId(w.from)),...w.waypoints,anchors.get(schematicPinId(w.to))]}));
 }
+
+// Display graph coverage is derived from endpoint identities only. A geometric
+// crossing or coincident waypoint never connects two paths or changes the netlist.
+export function inspectShapedSchematicCoverage(doc,layout){
+  const accepted=parseShapedSchematicLayout(doc,layout),neighbors=new Map();
+  for(const net of doc.nets)for(const pin of net.pins)neighbors.set(schematicPinId(pin),new Set());
+  for(const wire of accepted.wires??[]){
+    const a=schematicPinId(wire.from),b=schematicPinId(wire.to);
+    neighbors.get(a).add(b);neighbors.get(b).add(a);
+  }
+  return doc.nets.map(net=>{
+    const seen=new Set(),groups=[],sharedPins=[];
+    for(const pin of net.pins){
+      const id=schematicPinId(pin);
+      if(neighbors.get(id).size>1)sharedPins.push({...pin});
+      if(seen.has(id))continue;
+      const queue=[id];seen.add(id);
+      for(let i=0;i<queue.length;i++)for(const next of neighbors.get(queue[i])){
+        if(!seen.has(next)){seen.add(next);queue.push(next);}
+      }
+      const groupIds=new Set(queue);
+      groups.push(net.pins.filter(p=>groupIds.has(schematicPinId(p))).map(p=>({...p})));
+    }
+    return {net:net.name,groups,sharedPins};
+  });
+}
