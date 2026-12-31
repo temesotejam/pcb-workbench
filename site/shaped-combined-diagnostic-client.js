@@ -13,7 +13,23 @@ export function boundCombinedSummary(report,expectedHash,version){
 }
 
 // Read-only bounded finding projection, after snapshot binding. No object identity is inferred.
-export function combinedFindingRows(report,summary){
+// KiCad report coordinates are absolute Y-down mm; the reference serializer
+// uses (100,100) as board center. Never infer ERC positions or object identity.
+export function combinedPcbMarkers(item,units,board){
+  if(units!=="mm"||![board?.width,board?.height].every(v=>Number.isFinite(v)&&v>=5&&v<=100)||!Array.isArray(item?.items))return [];
+  const points=[],seen=new Set();
+  for(const entry of item.items.slice(0,8)){
+    const p=entry?.pos;
+    if(!Number.isFinite(p?.x)||!Number.isFinite(p?.y))continue;
+    const x=p.x-100,y=p.y-100;
+    if(Math.abs(x)>board.width/2||Math.abs(y)>board.height/2)continue;
+    const key=JSON.stringify([x,y]);if(seen.has(key))continue;seen.add(key);
+    points.push({x,y});
+  }
+  return points;
+}
+
+export function combinedFindingRows(report,summary,board){
   const fail=()=>{throw Error("独立診断の指摘明細と件数が一致しません");};
   const erc=report?.schematicPcb?.erc?.report,drc=report?.drc?.report;
   if(!Array.isArray(erc?.sheets)||erc.sheets.length!==1||erc.sheets[0]?.path!=="/")fail();
@@ -29,7 +45,7 @@ export function combinedFindingRows(report,summary){
       counts[severity]++;
       if(rows.length>=limit)continue;
       const details=Array.isArray(item.items)?item.items.slice(0,8).map(x=>short(x?.description,240)).filter(Boolean):[];
-      rows.push({kind,severity,type:short(item.type,120)||kind,description:short(item.description,500),details});
+      rows.push({kind,severity,type:short(item.type,120)||kind,description:short(item.description,500),details,markers:kind==="ERC"?[]:combinedPcbMarkers(item,drc?.coordinate_units,board)});
     }
     return counts;
   }
