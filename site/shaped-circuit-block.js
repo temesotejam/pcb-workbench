@@ -305,13 +305,16 @@ export function appendShapedSchematicWaypoint(doc,layout,from,to,waypoints,x,y){
 }
 
 // Derive pin coordinates from current component order and layout, not saved copies.
-export function shapedSchematicWirePaths(doc,layout){
-  const accepted=parseShapedSchematicLayout(doc,layout),anchors=new Map();
-  const positions=new Map(accepted.positions.map(p=>[p.ref,p]));
+function schematicAnchors(doc,accepted){
+  const anchors=new Map(),positions=new Map(accepted.positions.map(p=>[p.ref,p]));
   for(const c of doc.components){
     const p=positions.get(c.ref);
     c.reference.pads.forEach((pad,i)=>anchors.set(schematicPinId({ref:c.ref,pin:pad.pin}),{x:p.x+220,y:p.y+56+i*30}));
   }
+  return anchors;
+}
+export function shapedSchematicWirePaths(doc,layout){
+  const accepted=parseShapedSchematicLayout(doc,layout),anchors=schematicAnchors(doc,accepted);
   return (accepted.wires??[]).map(w=>({from:{...w.from},to:{...w.to},
     points:[anchors.get(schematicPinId(w.from)),...w.waypoints,anchors.get(schematicPinId(w.to))]}));
 }
@@ -351,8 +354,35 @@ export function completeShapedSchematicNet(doc,layout,netName){
   if(target.groups.length<=1)return accepted;
   const wires=[...(accepted.wires??[])];
   if(wires.length+target.groups.length-1>256)throw Error("Schematic wire limit exceeded");
-  for(let i=1;i<target.groups.length;i++){
-    wires.push({from:target.groups[i-1][0],to:target.groups[i][0],waypoints:[]});
+  // Prim on existing connected groups: minimize total new straight-line length.
+  // Keep all existing paths, and break equal-distance ties by original group/pin order.
+  const anchors=schematicAnchors(doc,accepted),groups=target.groups;
+  const points=groups.map(g=>g.map(pin=>{
+    const point=anchors.get(schematicPinId(pin));
+    if(!point)throw Error("Missing schematic pin anchor");
+    return {pin,point};
+  }));
+  const joined=new Set([0]),best=new Map();
+  function consider(i){
+    for(let j=0;j<groups.length;j++){
+      if(joined.has(j))continue;
+      for(const a of points[i])for(const b of points[j]){
+        const cost=(a.point.x-b.point.x)**2+(a.point.y-b.point.y)**2;
+        if(!best.has(j)||cost<best.get(j).cost)best.set(j,{from:a.pin,to:b.pin,cost});
+      }
+    }
+  }
+  consider(0);
+  while(joined.size<groups.length){
+    let chosen=-1,edge=null;
+    for(let j=0;j<groups.length;j++){
+      if(joined.has(j))continue;
+      const candidate=best.get(j);
+      if(candidate&&(!edge||candidate.cost<edge.cost)){chosen=j;edge=candidate;}
+    }
+    if(!edge)throw Error("Cannot complete schematic display net");
+    wires.push({from:edge.from,to:edge.to,waypoints:[]});
+    joined.add(chosen);best.delete(chosen);consider(chosen);
   }
   return parseShapedSchematicLayout(doc,{...accepted,version:2,wires});
 }
