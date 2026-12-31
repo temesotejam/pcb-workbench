@@ -1,5 +1,6 @@
 // Actual KiCad netlist and ERC candidate regression. Never assert ERC approval.
 import assert from "node:assert/strict";
+import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {readFileSync,writeFileSync,mkdtempSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
@@ -65,6 +66,29 @@ for(const {id,doc} of cases){
     assert.equal(readFileSync(cat,"utf8"),JSON.stringify(catalog));
     writeFileSync(join(dir,"invalid.json"),JSON.stringify(invalid));
     assert.throws(()=>execFileSync(process.execPath,["scripts/shaped-kicad-erc.mjs",join(dir,"invalid.json"),cat],{timeout:60000,stdio:"pipe"}),e=>e.status===1&&e.stdout.length===0);
+    // Compare the source against the actual serialized PCB, then independently
+    // run KiCad on the schematic. Check complete pad inventory, including open pins.
+    const pcb=buildRoundThtReviewBoard(doc,{allowFourLayer:true,allowVias:true,editingOnly:true,
+      allowShapedPlated:true,includeShapedReviewBoard:true,includePreview:true,includeRouteIdentity:true});
+    const board=pcb.shapedReviewBoard,boardPath=join(dir,"reference.kicad_pcb");
+    assert.equal(typeof board,"string");
+    writeFileSync(boardPath,board);
+    const cross=JSON.parse(execFileSync(process.execPath,["scripts/shaped-schematic-pcb.mjs",input,cat,boardPath],{timeout:180000,maxBuffer:8*1024*1024}));
+    assert.equal(cross.schematicPcbParity,true);
+    assert.equal(cross.boardSha256,digest(board));
+    assert.equal(cross.erc.designSha256,digest(original));
+    assert.equal(cross.topology.pads,doc.components.reduce((n,c)=>n+c.reference.pads.length,0));
+    assert.equal(cross.topology.openPins,cross.topology.pads-bound.netlist.connectedPins);
+    assert.equal(cross.topology.namedNets,doc.nets.length);
+    assert.equal(cross.orderReady,false);assert.equal(cross.physicalContinuityVerified,false);
+    const firstPad=board.indexOf("(pad ");
+    assert.ok(firstPad>0);
+    const tampered=board.slice(0,firstPad)+board.slice(firstPad).replace(/\(net\s+[1-9]\d*\s+"[^"]+"\)/,"");
+    assert.notEqual(tampered,board);
+    writeFileSync(boardPath,tampered);
+    assert.throws(()=>execFileSync(process.execPath,["scripts/shaped-schematic-pcb.mjs",input,cat,boardPath],{timeout:60000,stdio:"pipe"}),e=>e.status===1&&e.stdout.length===0);
+    assert.equal(readFileSync(input,"utf8"),original);
+    assert.equal(readFileSync(boardPath,"utf8"),tampered);
     console.log(id+" independent schematic netlist parity and bound diagnostic ERC executed; counts="+JSON.stringify(bound.counts)+"; no approval");
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
