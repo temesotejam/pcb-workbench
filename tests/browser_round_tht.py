@@ -645,9 +645,20 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         for endpoint in first:
                             key_pin = endpoint["ref"] + ":" + endpoint["pin"]
                             page.locator('#logical-schematic [data-schematic-pin="'+key_pin+'"]').press("Enter")
-                        page.locator("#schematic-path-waypoints").fill('[{"x":900,"y":150},{"x":900,"y":250}]')
-                        page.locator("#schematic-path-save").click()
+                        page.locator("#schematic-path-waypoints").fill('[{"x":900,"y":150}]')
+                        page.locator("#schematic-layout-click").check()
+                        page.locator("#schematic-path-click").check()
+                        expect(page.locator("#schematic-layout-click")).not_to_be_checked()
+                        surface.click(position={"x":950,"y":60})
+                        expect(page.locator("#schematic-path-click")).not_to_be_checked()
+                        expect(page.locator("#schematic-path-status")).to_contain_text("未確定")
+                        assert json.loads(page.locator("#schematic-path-waypoints").input_value()) == [{"x":900,"y":150},{"x":950,"y":60}]
+                        assert page.locator("#current").input_value() == layout_original
+                        assert page.locator("#schematic-layout-json").input_value() == layout_saved
                         wire_path = page.locator("#logical-schematic [data-schematic-path]")
+                        expect(wire_path).to_have_count(0)
+                        page.locator("#schematic-path-save").click()
+                        expect(page.locator("#schematic-path-status")).to_contain_text("表示配線を反映")
                         expect(wire_path).to_have_count(1)
                         path_json = page.locator("#schematic-layout-json").input_value()
                         geometry = json.loads(path_json)
@@ -660,7 +671,7 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                             idx = next(i for i,pad in enumerate(comp["reference"]["pads"]) if pad["pin"] == endpoint["pin"])
                             pos = positions[endpoint["ref"]]
                             return f'{pos["x"]+220},{pos["y"]+56+idx*30}'
-                        expect(wire_path).to_have_attribute("points",anchor_point(first[0])+" 900,150 900,250 "+anchor_point(first[1]))
+                        expect(wire_path).to_have_attribute("points",anchor_point(first[0])+" 900,150 950,60 "+anchor_point(first[1]))
                         page.locator("#schematic-path-waypoints").fill('[{"x":-1,"y":0}]')
                         page.locator("#schematic-path-save").click()
                         expect(page.locator("#schematic-layout-status")).to_contain_text("拒否")
