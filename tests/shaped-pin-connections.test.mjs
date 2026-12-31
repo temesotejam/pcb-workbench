@@ -146,3 +146,31 @@ import {combinedErcIdentityIndex,combinedErcTargets} from '../site/shaped-combin
  }
  console.log(n+" ERC object assertions passed");
 }
+
+import {combinedErcCoverageText} from '../site/shaped-combined-diagnostic-client.js';
+
+{
+ const ids=[1,2].map(n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"));
+ const entries=[{uuid:ids[0],ref:"U1",pin:null},{uuid:ids[1],ref:"U1",pin:"1"}];
+ const row=items=>({type:"pin",severity:"error",items});
+ const hit=row([{uuid:ids[1]},{uuid:ids[1]}]), miss=row([{uuid:"unknown",description:"U1 pin 1"}]), late=row(Array(8).fill({uuid:"unknown"}).concat({uuid:ids[0]}));
+ let n=0;const check=x=>{if(!x)throw Error("ERC coverage assertion");n++;};
+ for(const version of [1,2]){
+  const doc={version,components:[{ref:"U1",reference:{pads:[{pin:"1"}]}}]};
+  const run=(violations,mapping=entries)=>{
+   const report={schematicPcb:{erc:{objectIdentities:mapping,report:{sheets:[{path:"/",violations}]}}},drc:{report:{violations:[],unconnected_items:[]}}};
+   if(mapping===null)delete report.schematicPcb.erc.objectIdentities;
+   const before=JSON.stringify(report),summary={erc:{total:violations.length,error:violations.length,warning:0,other:0},drc:{violations:0,error:0,warning:0,other:0,unconnected:0}};
+   const out=combinedFindingRows(report,summary,undefined,doc);check(JSON.stringify(report)===before);return out;
+  };
+  const out=run([hit,miss,late,...Array(97).fill(miss),hit,hit]);
+  check(out.rows.length===100);check(out.total===102);check(out.ercCoverage.total===102);
+  check(out.ercCoverage.matched===3);check(out.ercCoverage.displayedMatched===1);
+  check(out.rows.filter(r=>r.targets.length).length===1);
+  const text=combinedErcCoverageText(out.ercCoverage);check(text.includes("3 / 102"));check(text.includes("99 件"));
+  const legacy=run([hit],null);check(legacy.ercCoverage===null);check(legacy.rows[0].targets.length===0);check(combinedErcCoverageText(legacy.ercCoverage).includes("旧形式"));
+  const empty=run([]);check(empty.ercCoverage.total===0);check(empty.ercCoverage.matched===0);check(empty.ercCoverage.displayedMatched===0);
+  check(run([late]).ercCoverage.matched===0);check(run([hit]).ercCoverage.matched===1);
+ }
+ console.log(n+" ERC coverage assertions passed");
+}
