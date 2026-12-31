@@ -1,4 +1,4 @@
-import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt} from "./shaped-circuit-block.js";
+import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths} from "./shaped-circuit-block.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
@@ -35,6 +35,8 @@ function syncPinSelection(){
   $("schematic-wire-status").textContent=wiring?("結線先: "+schematicWireName+" / "+(selectedPins.length?pinKey(selectedPins[0])+" → 次の端子を選択":"最初の端子を選択")):"結線モードなし";
   $("pin-selection").textContent=selectedPins.map(pinKey).join(" → ")||"未選択";
   $("connect-pins").disabled=wiring||selectedPins.length!==2;
+  $("schematic-path-save").disabled=$("schematic-path-remove").disabled=$("schematic-path-click").disabled=wiring||!schematicLayout||selectedPins.length!==2;
+  if($("schematic-path-click").disabled)$("schematic-path-click").checked=false;
   $("clear-pins").disabled=!selectedPins.length;
   $("add-selected-route").disabled=wiring||selectedPins.length!==2;
   $("disconnect-pin").disabled=wiring||selectedPins.length!==1||!current?.nets.some(n=>n.pins.some(p=>pinKey(p)===pinKey(selectedPins[0])));
@@ -65,6 +67,7 @@ document.addEventListener("keydown",e=>{
   if(e.key==="Escape"&&schematicWireName!==null){e.preventDefault();cancelSchematicWire();}
 });
 function pickPin(p,fromSchematic=false){
+  $("schematic-path-click").checked=false;
   if(schematicWireName!==null&&!fromSchematic)cancelSchematicWire();
   const id=pinKey(p);
   if(selectedPins.some(q=>pinKey(q)===id))selectedPins=selectedPins.filter(q=>pinKey(q)!==id);
@@ -358,10 +361,10 @@ function acceptSchematicLayout(next){
   drawSchematic();syncPinSelection();
   $("schematic-layout-status").textContent=next?"回路図配置を反映（設計JSONとは別）":"自動表示に戻しました";
 }
-function editSchematicLayout(fn){
+function editSchematicLayout(fn,pathEdit=false){
   if(!current)return;
-  try{acceptSchematicLayout(fn());}
-  catch(e){$("schematic-layout-status").textContent="配置を拒否（以前の配置を保持）："+e.message;}
+  try{acceptSchematicLayout(fn());if(pathEdit)$("schematic-path-status").textContent="表示配線を反映（設計JSONとは別）";}
+  catch(e){const message="配置を拒否（以前の配置を保持）："+e.message;$("schematic-layout-status").textContent=message;if(pathEdit)$("schematic-path-status").textContent=message;}
 }
 $("schematic-layout-ref").onchange=loadSchematicPosition;
 $("schematic-layout-auto").onclick=()=>editSchematicLayout(()=>defaultShapedSchematicLayout(current));
@@ -370,8 +373,17 @@ $("schematic-layout-clear").onclick=()=>acceptSchematicLayout(null);
 $("schematic-layout-move").onclick=()=>editSchematicLayout(()=>moveShapedSchematicBlock(current,schematicLayout,$("schematic-layout-ref").value,
   dimension("schematic-layout-x"),dimension("schematic-layout-y")));
 
-// Generic numbered-pin schematic with explicit net labels. No inferred pin
-// functions, symbol library, electrical direction or physical wire geometry.
+// Explicit display-only path editing on an already accepted logical net.
+// No connection, disconnection, copper or approval is created by this command.
+$("schematic-layout-click").onchange=()=>{if($("schematic-layout-click").checked)$("schematic-path-click").checked=false;};
+$("schematic-path-click").onchange=()=>{if($("schematic-path-click").checked)$("schematic-layout-click").checked=false;};
+$("schematic-path-save").onclick=()=>{$("schematic-path-click").checked=false;editSchematicLayout(()=>editShapedSchematicWire(current,schematicLayout,
+  selectedPins[0],selectedPins[1],bounded($("schematic-path-waypoints").value)),true);};
+$("schematic-path-remove").onclick=()=>{$("schematic-path-click").checked=false;editSchematicLayout(()=>editShapedSchematicWire(current,schematicLayout,
+  selectedPins[0],selectedPins[1],null),true);};
+
+// Generic numbered-pin schematic with explicit net labels and optional display paths.
+// No inferred pin functions, symbol library, electrical direction or PCB wire geometry.
 function drawSchematic(){
   const root=$("logical-schematic");root.replaceChildren();
   drawElectricalReview();
@@ -379,11 +391,12 @@ function drawSchematic(){
     try{schematicLayout=parseShapedSchematicLayout(current,schematicLayout);}
     catch{
       schematicLayout=null;
-      $("schematic-layout-status").textContent="部品構成が変わったため配置を解除しました（入力JSONは保持）";
+      $("schematic-layout-status").textContent="部品構成または論理接続が変わったため配置・表示配線を解除しました（入力JSONは保持）";
     }
   }
   syncSchematicLayoutControls();
   root.setAttribute("data-free-layout",String(!!schematicLayout));
+  $("schematic-path-count").textContent=(schematicLayout?.wires?.length??0)+" 本（表示のみ）";
   if(!current)return;
   function node(parent,tag,attrs,label){
     const el=document.createElementNS(NS,tag);
@@ -395,12 +408,30 @@ function drawSchematic(){
   const positions=new Map((schematicLayout?.positions??[]).map(p=>[p.ref,p]));
   let canvas=null;
   if(schematicLayout){
-    const w=Math.min(30000,480+Math.max(440,...schematicLayout.positions.map(p=>p.x+440)));
-    const h=Math.min(30000,180+Math.max(100,...schematicLayout.positions.map(p=>p.y+58+references.get(p.ref).pads.length*30)));
+    const paths=shapedSchematicWirePaths(current,schematicLayout);
+    let maxX=Math.max(440,...schematicLayout.positions.map(p=>p.x+440));
+    let maxY=Math.max(100,...schematicLayout.positions.map(p=>p.y+58+references.get(p.ref).pads.length*30));
+    for(const path of paths)for(const p of path.points){maxX=Math.max(maxX,p.x);maxY=Math.max(maxY,p.y);}
+    const w=Math.min(30000,480+maxX),h=Math.min(30000,180+maxY);
     canvas=node(root,"svg",{width:w,height:h,viewBox:"0 0 "+w+" "+h,role:"group","aria-label":"回路図自由配置","data-schematic-sheet":"true"});
     const surface=node(canvas,"rect",{x:0,y:0,width:w,height:h,fill:"#fff","data-schematic-surface":"true"});
     surface.addEventListener("click",e=>{
-      if(!current||!schematicLayout||!$("schematic-layout-click").checked)return;
+      if(!current||!schematicLayout)return;
+      if($("schematic-path-click").checked){
+        try{
+          const matrix=canvas.getScreenCTM();
+          if(!matrix)throw Error("回路図座標を取得できません");
+          const point=canvas.createSVGPoint();point.x=e.clientX;point.y=e.clientY;
+          const q=point.matrixTransform(matrix.inverse());
+          const waypoints=appendShapedSchematicWaypoint(current,schematicLayout,selectedPins[0],selectedPins[1],
+            bounded($("schematic-path-waypoints").value),q.x,q.y);
+          $("schematic-path-waypoints").value=JSON.stringify(waypoints);
+          $("schematic-path-click").checked=false;
+          $("schematic-path-status").textContent="中継点を追加（未確定）。追加・更新で表示配線に反映します。";
+        }catch(e){$("schematic-path-status").textContent="中継点を拒否（入力を保持）："+e.message;}
+        return;
+      }
+      if(!$("schematic-layout-click").checked)return;
       editSchematicLayout(()=>{
         const matrix=canvas.getScreenCTM();
         if(!matrix)throw Error("回路図座標を取得できません");
@@ -411,6 +442,12 @@ function drawSchematic(){
         return next;
       });
     });
+    for(const path of paths){
+      const line=node(canvas,"polyline",{points:path.points.map(p=>p.x+","+p.y).join(" "),fill:"none",
+        stroke:"#397d60","stroke-width":2,"stroke-dasharray":"6 3","pointer-events":"none",
+        "data-schematic-path":"true","data-from":pinKey(path.from),"data-to":pinKey(path.to)});
+      node(line,"title",{},pinKey(path.from)+" → "+pinKey(path.to)+"（表示のみ）");
+    }
   }
   for(const c of shapedLogicalPinView(current)){
     const mapping=matchShapedSymbolMap(references.get(c.ref),symbolMaps);

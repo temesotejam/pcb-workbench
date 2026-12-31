@@ -564,6 +564,19 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         page.locator("#schematic-layout-apply").click()
                         expect(layout_block).to_have_attribute("transform","translate(480 20)")
                         assert page.locator("#current").input_value() == layout_original
+                        # No accepted net exists yet: display geometry must fail closed.
+                        page.locator("details").filter(has=page.locator("#schematic-path-waypoints")).locator("summary").click()
+                        page.locator("#clear-pins").evaluate("(el) => { if (!el.disabled) el.click(); }")
+                        for endpoint in first:
+                            key_pin = endpoint["ref"] + ":" + endpoint["pin"]
+                            page.locator('#logical-schematic [data-schematic-pin="'+key_pin+'"]').press("Enter")
+                        page.locator("#schematic-path-waypoints").fill('[]')
+                        page.locator("#schematic-path-save").click()
+                        expect(page.locator("#schematic-layout-status")).to_contain_text("拒否")
+                        expect(page.locator("#logical-schematic [data-schematic-path]")).to_have_count(0)
+                        assert page.locator("#schematic-layout-json").input_value() == layout_saved
+                        assert page.locator("#current").input_value() == layout_original
+                        page.locator("#clear-pins").click()
                         page.locator("#schematic-layout-clear").click()
                         # Synthetic annotation only; exact pin set/identity, no design or ERC effect.
                         original = page.locator("#current").input_value()
@@ -622,6 +635,58 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         graph_doc = json.loads(page.locator("#current").input_value())
                         assert graph_doc["nets"] == [{"name":"GRAPH_TEST","pins":first}]
                         assert graph_doc["routes"] == []
+
+                        # Version 2 display geometry: existing net only, independent of board JSON.
+                        layout_original = page.locator("#current").input_value()
+                        page.locator("#schematic-layout-json").fill(layout_saved)
+                        page.locator("#schematic-layout-apply").click()
+                        expect(layout_block).to_have_attribute("transform","translate(480 20)")
+                        page.locator("#clear-pins").evaluate("(el) => { if (!el.disabled) el.click(); }")
+                        for endpoint in first:
+                            key_pin = endpoint["ref"] + ":" + endpoint["pin"]
+                            page.locator('#logical-schematic [data-schematic-pin="'+key_pin+'"]').press("Enter")
+                        page.locator("#schematic-path-waypoints").fill('[{"x":900,"y":150}]')
+                        page.locator("#schematic-layout-click").check()
+                        page.locator("#schematic-path-click").check()
+                        expect(page.locator("#schematic-layout-click")).not_to_be_checked()
+                        surface.click(position={"x":950,"y":60})
+                        expect(page.locator("#schematic-path-click")).not_to_be_checked()
+                        expect(page.locator("#schematic-path-status")).to_contain_text("未確定")
+                        assert json.loads(page.locator("#schematic-path-waypoints").input_value()) == [{"x":900,"y":150},{"x":950,"y":60}]
+                        assert page.locator("#current").input_value() == layout_original
+                        assert page.locator("#schematic-layout-json").input_value() == layout_saved
+                        wire_path = page.locator("#logical-schematic [data-schematic-path]")
+                        expect(wire_path).to_have_count(0)
+                        page.locator("#schematic-path-save").click()
+                        expect(page.locator("#schematic-path-status")).to_contain_text("表示配線を反映")
+                        expect(wire_path).to_have_count(1)
+                        path_json = page.locator("#schematic-layout-json").input_value()
+                        geometry = json.loads(path_json)
+                        assert geometry["version"] == 2 and len(geometry["wires"]) == 1
+                        assert geometry["wires"][0]["from"] == first[0] and geometry["wires"][0]["to"] == first[1]
+                        expect(wire_path).to_have_attribute("data-from",first[0]["ref"]+":"+first[0]["pin"])
+                        positions = {p["ref"]:p for p in geometry["positions"]}
+                        def anchor_point(endpoint):
+                            comp = next(c for c in doc["components"] if c["ref"] == endpoint["ref"])
+                            idx = next(i for i,pad in enumerate(comp["reference"]["pads"]) if pad["pin"] == endpoint["pin"])
+                            pos = positions[endpoint["ref"]]
+                            return f'{pos["x"]+220},{pos["y"]+56+idx*30}'
+                        expect(wire_path).to_have_attribute("points",anchor_point(first[0])+" 900,150 950,60 "+anchor_point(first[1]))
+                        page.locator("#schematic-path-waypoints").fill('[{"x":-1,"y":0}]')
+                        page.locator("#schematic-path-save").click()
+                        expect(page.locator("#schematic-layout-status")).to_contain_text("拒否")
+                        assert page.locator("#schematic-layout-json").input_value() == path_json
+                        page.locator("#schematic-layout-clear").click()
+                        expect(wire_path).to_have_count(0)
+                        page.locator("#schematic-layout-json").fill(path_json)
+                        page.locator("#schematic-layout-apply").click()
+                        expect(wire_path).to_have_count(1)
+                        page.locator("#schematic-path-remove").click()
+                        expect(wire_path).to_have_count(0)
+                        assert json.loads(page.locator("#schematic-layout-json").input_value())["wires"] == []
+                        assert page.locator("#current").input_value() == layout_original
+                        page.locator("#clear-pins").click()
+                        page.locator("#schematic-layout-clear").click()
 
                         # Declared-only electrical advisory; incomplete coverage never implies ERC pass.
                         ref0 = next(c["reference"] for c in doc["components"] if c["ref"] == first[0]["ref"])
