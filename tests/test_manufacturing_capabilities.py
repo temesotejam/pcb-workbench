@@ -34,6 +34,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             local_tht_four_parts_runner=runner("local-tht-four-parts", b"local-tht-four-parts"),
             local_tht_zone_runner=runner("local-tht-zone", b"local-tht-zone"),
             local_tht_four_zone_runner=runner("local-tht-four-zone", b"local-tht-four-zone"),
+            shaped_diagnostic_runner=runner("shaped-diagnostic", b'{"orderReady":false}'),
             shaped_review_runner=runner("shaped", b"shaped"),
             shaped_assembly_runner=runner("shaped-assembly", b"shaped-assembly"),
             shaped_zone_runner=runner("shaped-zone", b"shaped-zone"),
@@ -63,6 +64,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
         self.assertIs(data["orderReady"], False)
         expected = {
             server.API: "zip",
+            server.SHAPED_DIAGNOSTIC_API: "json",
             server.SHAPED_REVIEW_API: "zip",
             server.SHAPED_ASSEMBLY_API: "zip",
             server.SHAPED_ZONE_API: "zip",
@@ -146,6 +148,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
         source = b"{}"
         headers = {"Origin": self.origin, "Content-Type": "application/json"}
         cases = (
+                (server.SHAPED_DIAGNOSTIC_API, "shaped-diagnostic", None),
                 (server.SHAPED_REVIEW_API, "shaped", server.SHAPED_REVIEW_FILENAME),
                 (server.SHAPED_ASSEMBLY_API, "shaped-assembly", server.SHAPED_ASSEMBLY_FILENAME),
                 (server.SHAPED_ZONE_API, "shaped-zone", server.SHAPED_ZONE_FILENAME),
@@ -169,6 +172,9 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
                 if filename is None:
                     self.assertEqual(result_headers["Content-Type"], "application/json")
                     self.assertNotIn("Content-Disposition", result_headers)
+                    if path == server.SHAPED_DIAGNOSTIC_API:
+                        self.assertEqual(json.loads(payload), {"orderReady": False})
+                        self.assertNotIn("X-PCBWB-Bundle-SHA256", result_headers)
                 else:
                     self.assertEqual(result_headers["Content-Type"], "application/zip")
                     self.assertEqual(result_headers["Content-Disposition"], 'attachment; filename="' + filename + '"')
