@@ -655,11 +655,17 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         assert json.loads(page.locator("#schematic-path-waypoints").input_value()) == [{"x":900,"y":150},{"x":950,"y":60}]
                         assert page.locator("#current").input_value() == layout_original
                         assert page.locator("#schematic-layout-json").input_value() == layout_saved
+                        coverage = page.locator('[data-schematic-coverage-net="GRAPH_TEST"]')
+                        expect(coverage).to_contain_text("2 グループ")
+                        expect(page.locator("#schematic-coverage-status")).to_contain_text("0 / 1")
                         wire_path = page.locator("#logical-schematic [data-schematic-path]")
                         expect(wire_path).to_have_count(0)
                         page.locator("#schematic-path-save").click()
                         expect(page.locator("#schematic-path-status")).to_contain_text("表示配線を反映")
                         expect(wire_path).to_have_count(1)
+                        expect(coverage).to_contain_text("1 グループ")
+                        expect(page.locator("#schematic-coverage-status")).to_contain_text("1 / 1")
+                        expect(page.locator("[data-schematic-shared-pin]")).to_have_count(0)
                         path_json = page.locator("#schematic-layout-json").input_value()
                         geometry = json.loads(path_json)
                         assert geometry["version"] == 2 and len(geometry["wires"]) == 1
@@ -684,6 +690,8 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         page.locator("#schematic-path-remove").click()
                         expect(wire_path).to_have_count(0)
                         assert json.loads(page.locator("#schematic-layout-json").input_value())["wires"] == []
+                        expect(coverage).to_contain_text("2 グループ")
+                        expect(page.locator("#schematic-coverage-status")).to_contain_text("0 / 1")
                         assert page.locator("#current").input_value() == layout_original
                         page.locator("#clear-pins").click()
                         page.locator("#schematic-layout-clear").click()
