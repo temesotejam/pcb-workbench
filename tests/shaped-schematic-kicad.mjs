@@ -6,10 +6,16 @@ import {tmpdir} from "node:os";
 import {execFileSync} from "node:child_process";
 import {functionalShapedFixtures} from "./fixtures/shaped-functional-circuits.mjs";
 import {renderShapedSchematic} from "../scripts/shaped-kicad-schematic.js";
-import {randomUUID} from "node:crypto";
+import {randomUUID,createHash} from "node:crypto";
+import {summarizeErc} from "../scripts/shaped-kicad-erc.mjs";
 const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8"));
 const catalog=read("../library/catalog.json");
 const cases=functionalShapedFixtures(read("./fixtures/ti-independent-land-patterns.json"),read("./fixtures/uniroyal-independent-land-pattern.json"));
+const valid={kicad_version:"10.0.5",sheets:[{path:"/",violations:[]}]};
+assert.deepEqual(summarizeErc(valid),{total:0,error:0,warning:0,other:0});
+assert.deepEqual(summarizeErc({...valid,sheets:[{path:"/",violations:[{type:"a",severity:"error"},{type:"b",severity:"warning"},{type:"c",severity:"exclusion"}]}]}),{total:3,error:1,warning:1,other:1});
+for(const v of [null,{},[],{...valid,sheets:[]},{...valid,sheets:[{}]},{...valid,sheets:[{path:"/",violations:[{}]}]},{...valid,sheets:[{path:"/x",violations:[]}]},{...valid,sheets:[{path:"/",violations:[]},{path:"/2",violations:[]}]},{...valid,kicad_version:""}])assert.throws(()=>summarizeErc(v));
+const digest=x=>createHash("sha256").update(x).digest("hex");
 for(const {id,doc} of cases){
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-schematic-"));
   try{
@@ -42,6 +48,23 @@ for(const {id,doc} of cases){
     execFileSync("kicad-cli",["sch","erc","--format","json","--severity-all","-o",erc,sch],{timeout:60000});
     const report=JSON.parse(readFileSync(erc,"utf8"));
     assert.ok(report&&typeof report==="object"&&!Array.isArray(report));
-    console.log(id+" independent schematic netlist parity and diagnostic ERC executed; no approval");
+    const bound=JSON.parse(execFileSync(process.execPath,["scripts/shaped-kicad-erc.mjs",input,cat],{maxBuffer:8*1024*1024,timeout:180000}));
+    assert.equal(bound.format,"pcbwb-bound-kicad-erc-diagnostic");
+    assert.equal(bound.designSha256,digest(original));
+    assert.equal(bound.catalogSha256,digest(JSON.stringify(catalog)));
+    for(const key of ["schematicSha256","netlistSha256","ercReportSha256"])assert.match(bound[key],/^[0-9a-f]{64}$/);
+    assert.deepEqual(bound.coverage,result.coverage);
+    assert.equal(bound.netlistParity,true);
+    assert.equal(bound.netlist.namedNets,doc.nets.length);
+    assert.equal(bound.netlist.connectedPins,doc.nets.reduce((n,x)=>n+x.pins.length,0));
+    assert.equal(bound.ercExecuted,true);
+    assert.deepEqual(bound.counts,summarizeErc(bound.report));
+    assert.equal(bound.ercPassed,false);assert.equal(bound.orderReady,false);
+    assert.equal(bound.sourceAuthenticated,false);
+    assert.equal(readFileSync(input,"utf8"),original);
+    assert.equal(readFileSync(cat,"utf8"),JSON.stringify(catalog));
+    writeFileSync(join(dir,"invalid.json"),JSON.stringify(invalid));
+    assert.throws(()=>execFileSync(process.execPath,["scripts/shaped-kicad-erc.mjs",join(dir,"invalid.json"),cat],{timeout:60000,stdio:"pipe"}),e=>e.status===1&&e.stdout.length===0);
+    console.log(id+" independent schematic netlist parity and bound diagnostic ERC executed; counts="+JSON.stringify(bound.counts)+"; no approval");
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
