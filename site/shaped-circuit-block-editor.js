@@ -1,4 +1,4 @@
-import {boundCombinedSummary} from "./shaped-combined-diagnostic-client.js";
+import {boundCombinedSummary,combinedFindingRows} from "./shaped-combined-diagnostic-client.js";
 import {encodeShapedElectricalSnapshot} from "./shaped-electrical-review.js";
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,setShapedSchematicPresentation,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
 import {auditShapedPinConnections,documentedShapedSymbol,documentedShapedLayoutSymbol} from "./shaped-pin-connections.js";
@@ -686,6 +686,7 @@ const combinedEligible=()=>!!(current?.components.length&&acceptedReport?.shaped
 function resetCombinedDiagnostic(){
   ++combinedGeneration;combinedController?.abort();combinedController=null;combinedResult=null;
   $("combined-run").disabled=!combinedEligible();$("combined-save").disabled=true;
+  $("combined-findings").replaceChildren();$("combined-finding-count").textContent="";
   $("combined-summary").textContent=combinedEligible()?"未実行・設計変更後は再実行が必要です。":"新パッド形状の設計が必要です。";
 }
 async function readCombinedResponse(response){
@@ -720,6 +721,15 @@ $("combined-run").onclick=async()=>{
     const report=await readCombinedResponse(response);
     if(!active())return;
     const summary=boundCombinedSummary(report,hash,snapshot.version);
+    const findings=combinedFindingRows(report,summary);
+    const fragment=document.createDocumentFragment();
+    for(const row of findings.rows){
+      const li=document.createElement("li");li.textContent=row.kind+" / "+row.severity+" / "+row.type+(row.description?"： "+row.description:"");
+      if(row.details.length){const ul=document.createElement("ul");for(const detail of row.details){const item=document.createElement("li");item.textContent=detail;ul.append(item);}li.append(ul);}
+      fragment.append(li);
+    }
+    $("combined-findings").replaceChildren(fragment);
+    $("combined-finding-count").textContent=findings.rows.length+" / "+findings.total+" 件（詳細はJSON、位置対応は未実施）";
     combinedResult={snapshot,report};
     const {erc,drc,draftRatlines}=summary;
     $("combined-summary").textContent="独立診断実行済み / ERC：エラー "+erc.error+"、警告 "+erc.warning+"、その他 "+erc.other+" / DRC：エラー "+drc.error+"、警告 "+drc.warning+"、その他 "+drc.other+"、未接続 "+drc.unconnected+" / 下書き未配線リンク "+draftRatlines+"（発注不可・合格判定なし）";
