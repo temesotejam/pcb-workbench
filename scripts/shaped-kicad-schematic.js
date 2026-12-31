@@ -14,7 +14,8 @@ export function renderShapedSchematic(doc,catalog,makeUuid){
     throw Error("Unsupported schematic reference, net name or sheet capacity");
   const used=new Set();
   const uuid=()=>{const s=makeUuid();if(typeof s!=="string"||! /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(s)||used.has(s))throw Error("Invalid schematic UUID");used.add(s);return q(s);};
-  const root=uuid(),libs=[],symbols=[],wires=[],labels=[];
+  const root=uuid(),libs=[],symbols=[],wires=[],labels=[],objectIdentities=[];
+  const objectUuid=(ref,pin=null)=>{const id=uuid();objectIdentities.push({uuid:JSON.parse(id),ref,pin});return id;};
   let knownPins=0,totalPins=0;
   for(const [i,row] of audit.rows.entries()){
     const name="PCBWB_"+row.ref,libId="PCBWB:"+name;
@@ -36,14 +37,14 @@ export function renderShapedSchematic(doc,catalog,makeUuid){
       prop("Footprint","",0,0,hidden)+" "+prop("Datasheet","",0,0,hidden)+" "+
       "(symbol "+q(name+"_0_1")+" (rectangle (start -7.62 2.54) (end 20.32 "+mm(-2.54*row.pins.length)+") (stroke (width 0.254) (type default)) (fill (type background)))) "+
       "(symbol "+q(name+"_1_1")+" "+pins.join("\n")+"))");
-    symbols.push("(symbol (lib_id "+q(libId)+") (at "+mm(x)+" "+mm(y)+" 0) (unit 1) (in_bom yes) (on_board yes) (dnp no) (uuid "+uuid()+") "+
+    symbols.push("(symbol (lib_id "+q(libId)+") (at "+mm(x)+" "+mm(y)+" 0) (unit 1) (in_bom yes) (on_board yes) (dnp no) (uuid "+objectUuid(row.ref)+") "+
       prop("Reference",row.ref,x,y-5.08)+" "+prop("Value",row.manufacturerPart,x,y+2.54*row.pins.length+5.08)+" "+
       prop("Footprint","",x,y,hidden)+" "+prop("Datasheet","",x,y,hidden)+" "+
-      row.pins.map(p=>"(pin "+q(p.pin)+" (uuid "+uuid()+"))").join(" ")+" "+
+      row.pins.map(p=>"(pin "+q(p.pin)+" (uuid "+objectUuid(row.ref,p.pin)+"))").join(" ")+" "+
       "(instances (project \"review\" (path "+q("/"+JSON.parse(root))+" (reference "+q(row.ref)+") (unit 1)))))");
   }
   const text="(kicad_sch (version 20250114) (generator \"pcb_workbench\") (uuid "+root+") (paper \"A0\")\n"+
     "(lib_symbols\n"+libs.join("\n")+")\n"+[...wires,...labels,...symbols].join("\n")+
     "\n(sheet_instances (path \"/\" (page \"1\")))\n(embedded_fonts no)\n)\n";
-  return {text,coverage:{knownPins,totalPins,unknownPins:totalPins-knownPins},ercPassed:false,orderReady:false};
+  return {text,objectIdentities,coverage:{knownPins,totalPins,unknownPins:totalPins-knownPins},ercPassed:false,orderReady:false};
 }
