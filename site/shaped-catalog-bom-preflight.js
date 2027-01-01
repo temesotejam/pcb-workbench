@@ -54,9 +54,9 @@ export async function encodeShapedCatalogBomSnapshot(model,catalog){
 }
 
 // Structural parity against the archived design, not independent supplier lookup.
-export function validateShapedCatalogBomEvidence(b,model,designSha256,catalogSnapshotSha256){
+export function validateShapedCatalogBomEvidence(b,model,designSha256,catalogSnapshotSha256,selections=null){
   const fail=()=>{throw Error("Invalid catalog BOM evidence");};
-  if(b?.format!=="pcbwb-shaped-catalog-bom-preflight"||b.version!==1||
+  if(b?.format!==(selections?"pcbwb-shaped-explicit-tht-bom-preflight":"pcbwb-shaped-catalog-bom-preflight")||b.version!==1||
      b.designSha256!==designSha256||b.catalogSnapshotSha256!==catalogSnapshotSha256||
      b.copperLayers!==(model.version===2?4:2)||
      ["supplierAuthenticated","stockVerified","footprintQualified","centroidVerified","rotationQualified","assemblyVerified","orderReady"].some(k=>b[k]!==false)||
@@ -66,8 +66,10 @@ export function validateShapedCatalogBomEvidence(b,model,designSha256,catalogSna
   for(let i=0;i<b.rows.length;i++){
     const row=b.rows[i],c=model.components[i],p=c.reference;
     const mount=p.format==="pcbwb-exact-footprint-reference"?"smd":"tht";
-    const declared=mount==="smd"&&code(p.lcsc)?p.lcsc:null;
-    const statuses=mount==="tht"?["explicit-supplier-binding-required"]:declared?["not-in-snapshot","identity-mismatch","snapshot-match"]:["missing-lcsc"];
+    const selected=selections?.has(c.ref);
+    if(selected&&mount!=="tht")fail();
+    const declared=selected?selections.get(c.ref):mount==="smd"&&code(p.lcsc)?p.lcsc:null;
+    const statuses=selected?["snapshot-match"]:mount==="tht"?["explicit-supplier-binding-required"]:declared?["not-in-snapshot","identity-mismatch","snapshot-match"]:["missing-lcsc"];
     if(row?.ref!==c.ref||row.mount!==mount||row.manufacturerPart!==p.manufacturerPart||
        row.package!==p.package||row.declaredLcsc!==declared||!statuses.includes(row.status)||
        (row.snapshotIdentityChecked!==null&&(!label(row.snapshotIdentityChecked)||row.status!=="snapshot-match")))fail();
