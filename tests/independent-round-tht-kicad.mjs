@@ -370,6 +370,11 @@ finally:
         reference:{...doc.components.find(c=>c.ref===p.ref).reference,source:"https://example.invalid/second-transcription",drawing:"Synthetic second transcription only"}}))};
     writeFileSync(geometryPath,JSON.stringify(geometry));
     const evaluated=JSON.parse(execFileSync("node",["scripts/shaped-assembly-evidence.mjs",assemblyDir,evidencePath,"--compare-footprints",geometryPath,"--preview-jlcpcb"],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000}));
+    // Real KiCad review must refuse catalog parity for these synthetic contacts.
+    const sidecar=join(dir,"catalog-binding.json");
+    writeFileSync(sidecar,JSON.stringify({format:"pcbwb-tht-supplier-bindings",version:1,designSha256:rev,
+      bindings:ev.placements.filter(p=>p.declaredLcsc===null).map(p=>({ref:p.ref,lcsc:p.supplierLcsc}))}));
+    assert.throws(()=>execFileSync("node",["scripts/shaped-assembly-evidence.mjs",assemblyDir,evidencePath,"--compare-footprints",geometryPath,"--preview-jlcpcb","--match-catalog","--tht-bindings",sidecar],{cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000,stdio:"pipe"}),e=>e.status===1&&e.stdout.length===0&&e.stderr.includes("Complete catalog identity matches required"));
     assert.equal(evaluated.freshGerberOutlineAudit,true);
     assert.equal(evaluated.gerberOutlineFrame.posAndGerberOutlineFrameVerified,true);
     assert.equal(evaluated.gerberOutlineFrame.factoryOriginVerified,false);
