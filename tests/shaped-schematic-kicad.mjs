@@ -359,6 +359,33 @@ d=Path(sys.argv[1]); doc=json.loads((d/"design.json").read_bytes())
 try: package_shaped_review(d,doc,32*1024*1024,assembly_reference=True,electrical_catalog_sha256=sys.argv[2])
 except ValueError: pass
 else: raise AssertionError("Detached sidecar admitted by legacy hosted scope")
+import hashlib,io,zipfile
+design=(d/"design.json").read_bytes()
+sidecar=(d/"tht-supplier-bindings.json").read_bytes()
+def deliver(a=design,b=sidecar):
+    return package_shaped_review(d,doc,32*1024*1024,assembly_reference=True,
+        electrical_catalog_sha256=sys.argv[2],explicit_tht_inputs=(a,b))
+with zipfile.ZipFile(io.BytesIO(deliver())) as z:
+    assert z.read("design.json")==design and z.read("tht-supplier-bindings.json")==sidecar
+    assert z.read("tht-bom-evidence.json")== (d/"tht-bom-evidence.json").read_bytes()
+def reject(fn):
+    try: fn()
+    except ValueError: pass
+    else: raise AssertionError("Invalid explicit THT delivery accepted")
+reject(lambda: deliver(design+b" "))
+reject(lambda: deliver(design,sidecar+b" "))
+p=d/"tht-bom-evidence.json"; m=d/"review-manifest.json"
+original=p.read_bytes(); manifest=m.read_bytes()
+for field,value in (("orderReady",True),("bindingCount",0),("bindingFileSha256","0"*64),
+                    ("matched",0),("catalogSnapshotSha256","0"*64)):
+    try:
+        report=json.loads(original); report[field]=value
+        raw=json.dumps(report).encode(); p.write_bytes(raw)
+        meta=json.loads(manifest); meta["files"][p.name]={"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+        m.write_text(json.dumps(meta))
+        reject(deliver)
+    finally:
+        p.write_bytes(original); m.write_bytes(manifest)
 `,boundOut,bound.electricalDiagnostic.catalogFileSha256],{timeout:60000});
       console.log(id+" detached explicit THT sidecar evidence verified");
     }
