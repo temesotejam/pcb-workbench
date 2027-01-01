@@ -1017,6 +1017,7 @@ $("author-evidence-save").onclick=()=>{
 const authorFabricationEligible=()=>!!(current?.nets.length&&acceptedReport?.shapedPlatedPreview&&acceptedReport.preview.ratlines.length===0);
 function syncAuthorFabrication(){
   $("author-fabrication").disabled=!authorFabricationEligible()||!!authorFabricationController;
+  $("author-electrical-export").disabled=$("author-fabrication").disabled;
   $("author-fabrication-cancel").disabled=!authorFabricationController||authorFabricationController.signal.aborted;
 }
 function resetAuthorFabrication(){
@@ -1024,18 +1025,20 @@ function resetAuthorFabrication(){
   $("author-fabrication-status").textContent=authorFabricationEligible()?"未取得・新規独立検証が必要です。":"完全配線済みの新パッド形状設計が必要です。";
 }
 $("author-fabrication-cancel").onclick=()=>{authorFabricationController?.abort();syncAuthorFabrication();};
-$("author-fabrication").onclick=async()=>{
+$("author-fabrication").onclick=()=>runAuthorFabrication(false);
+$("author-electrical-export").onclick=()=>runAuthorFabrication(true);
+async function runAuthorFabrication(electricalExport){
   if(!authorFabricationEligible()||authorFabricationController)return;
-  if(!window.confirm("現在の設計JSONを同一オリジンの製造参考検証サービスへ送信します。発注・製造承認は行いません。続行しますか？"))return;
+  if(!window.confirm(electricalExport?"現在の設計JSONを同一オリジンの一括電気・製造参考検証サービスへ送信します。ERC合格・発注・製造承認は行いません。続行しますか？":"現在の設計JSONを同一オリジンの製造参考検証サービスへ送信します。発注・製造承認は行いません。続行しますか？"))return;
   const snapshot=current,controller=new AbortController();
   authorFabricationController=controller;authorFabricationEvidence=null;syncAuthorFabrication();syncAuthorEvidence();
   const active=()=>current===snapshot&&authorFabricationController===controller;
   const output=$("author-fabrication-status");
-  output.textContent="新規独立製造参考検証中…";
+  output.textContent=electricalExport?"新規一括電気・製造参考検証中…":"新規独立製造参考検証中…";
   const timer=setTimeout(()=>controller.abort(),390000);
   try{
     const source=new TextEncoder().encode(prepare(snapshot).raw);
-    const session=await requestShapedAssemblyEvidence(source,{signal:controller.signal});
+    const session=await requestShapedAssemblyEvidence(source,{signal:controller.signal,electricalExport});
     if(!active())return;
     if(controller.signal.aborted)throw Error("取得中断");
     const bytes=session.archiveBytes();
@@ -1044,14 +1047,15 @@ $("author-fabrication").onclick=async()=>{
     if(!active())return;
     if(controller.signal.aborted)throw Error("取得中断");
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
-    const a=document.createElement("a");a.href=url;a.download="PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip";
+    const a=document.createElement("a");a.href=url;a.download=electricalExport?"PCBWB-SHAPED-ELECTRICAL-REFERENCE-DO-NOT-ORDER.zip":"PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip";
     try{document.body.append(a);a.click();}
     finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-    authorFabricationEvidence={snapshot,sourceSha256,archiveSha256,artifactIdentity:session.artifactIdentity()};syncAuthorEvidence();
-    output.textContent="新規独立DRC・参考製造ZIP内部照合済み。Gerber・ドリル・配置基準点参考CSV（発注不可・ERC合格判定なし）。";
+    if(!electricalExport)authorFabricationEvidence={snapshot,sourceSha256,archiveSha256,artifactIdentity:session.artifactIdentity()};
+    syncAuthorEvidence();
+    output.textContent=electricalExport?"一括電気・製造参考ZIP内部照合済み。ERC診断・DRC・Gerber・ドリル・参考CSV（発注不可・ERC合格判定なし）。":"新規独立DRC・参考製造ZIP内部照合済み。Gerber・ドリル・配置基準点参考CSV（発注不可・ERC合格判定なし）。";
   }catch(e){if(active())output.textContent=controller.signal.aborted?"取得中止（サーバー処理が継続する場合があります）":"製造参考ZIP取得不可："+e.message;}
   finally{clearTimeout(timer);if(active()){authorFabricationController=null;syncAuthorFabrication();}}
-};
+}
 
 // Only an accepted, fully routed shaped draft can stage a separate review tab.
 // The receiver still requires explicit confirmation before contacting the server.
