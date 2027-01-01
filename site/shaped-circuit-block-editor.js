@@ -1,5 +1,5 @@
 import {boundCombinedSummary,combinedFindingRows,combinedErcCoverageText,authorEvidenceReceipt} from "./shaped-combined-diagnostic-client.js";
-import {shapedCatalogBomPreflight,encodeShapedCatalogBomSnapshot,shapedThtBindingChoices,encodeShapedThtBindings,decodeShapedThtBindings} from "./shaped-catalog-bom-preflight.js";
+import {shapedCatalogBomPreflight,encodeShapedCatalogBomSnapshot,shapedCatalogBomTable,shapedThtBindingChoices,encodeShapedThtBindings,decodeShapedThtBindings} from "./shaped-catalog-bom-preflight.js";
 import {encodeShapedElectricalSnapshot} from "./shaped-electrical-review.js";
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,setShapedSchematicPresentation,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
 import {auditShapedPinConnections,documentedShapedSymbol,documentedShapedLayoutSymbol} from "./shaped-pin-connections.js";
@@ -694,6 +694,7 @@ function selectedThtBindings(){
     .map(node=>({ref:node.dataset.thtRef,lcsc:node.value}));
 }
 function syncThtBinding(){
+  clearCatalogBomTable();
   const count=selectedThtBindings().length;
   $("tht-binding-save").disabled=!count;
   $("author-tht-export").disabled=!count||$("author-electrical-export").disabled;
@@ -703,6 +704,7 @@ function syncThtBinding(){
 function drawThtBindings(){
   if(thtBindingModel===current&&thtBindingCatalog===pinCatalog)return;
   thtBindingModel=current;thtBindingCatalog=pinCatalog;++thtBindingRevision;
+  clearCatalogBomTable();
   const root=$("tht-binding-rows"),status=$("tht-binding-status");
   root.replaceChildren();$("tht-binding-save").disabled=true;$("author-tht-export").disabled=true;
   $("tht-binding-file").value="";$("tht-binding-file").disabled=true;$("tht-binding-import").disabled=true;
@@ -743,6 +745,7 @@ $("tht-binding-import").onclick=async()=>{
   if($("tht-binding-import").disabled)return;
   const model=current,catalog=pinCatalog,revision=++thtBindingRevision,file=$("tht-binding-file").files[0];
   $("tht-binding-import").disabled=true;$("tht-binding-save").disabled=true;
+  clearCatalogBomTable();
   try{
     if(!file||file.size>65536)throw Error("対応付けファイルは64 KiBまで");
     const bindings=await decodeShapedThtBindings(model,catalog,await file.text());
@@ -791,6 +794,42 @@ $("catalog-bom-save").onclick=async()=>{
     const a=document.createElement("a");a.href=url;a.download="DO_NOT_ORDER-catalog-bom-preflight.json";
     document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){if(current===model&&pinCatalog===catalog)$("catalog-bom-summary").textContent="保存不可："+e.message;}
+};
+
+// Local, explicit CSV preview. Never persist it or imply assembly approval.
+let catalogBomTableGeneration=0,catalogBomTableCsv=null;
+function clearCatalogBomTable(){
+  ++catalogBomTableGeneration;catalogBomTableCsv=null;
+  $("catalog-bom-table-text").value="";
+  $("catalog-bom-table-download").disabled=true;
+  $("catalog-bom-table-preview").disabled=!(current?.components.length&&pinCatalog);
+  $("catalog-bom-table-status").textContent="全ての部品の識別一致が必要です（発注不可）。";
+}
+$("catalog-bom-table-preview").onclick=async()=>{
+  if($("catalog-bom-table-preview").disabled)return;
+  clearCatalogBomTable();
+  const model=current,catalog=pinCatalog,selections=selectedThtBindings(),generation=catalogBomTableGeneration;
+  const stillCurrent=()=>generation===catalogBomTableGeneration&&model===current&&catalog===pinCatalog&&
+    JSON.stringify(selections)===JSON.stringify(selectedThtBindings());
+  $("catalog-bom-table-preview").disabled=true;
+  $("catalog-bom-table-status").textContent="照合中…";
+  try{
+    const binding=selections.length?await encodeShapedThtBindings(model,catalog,selections):null;
+    if(!stillCurrent())return;
+    const table=shapedCatalogBomTable(model,catalog,binding,binding?.designSha256??null);
+    catalogBomTableCsv=table.files["REVIEW_ONLY-catalog-identity-BOM.csv"];
+    $("catalog-bom-table-text").value=catalogBomTableCsv;
+    $("catalog-bom-table-download").disabled=false;
+    $("catalog-bom-table-status").textContent=table.count+" 部品 / "+table.groupCount+" グループ（在庫・形状・実装未確認、発注不可）";
+  }catch(e){if(stillCurrent())$("catalog-bom-table-status").textContent="生成不可："+e.message;}
+  finally{if(stillCurrent())$("catalog-bom-table-preview").disabled=false;}
+};
+$("catalog-bom-table-download").onclick=()=>{
+  if($("catalog-bom-table-download").disabled||catalogBomTableCsv===null)return;
+  const url=URL.createObjectURL(new Blob([catalogBomTableCsv],{type:"text/csv;charset=utf-8"}));
+  const a=document.createElement("a");a.href=url;a.download="REVIEW_ONLY-catalog-identity-BOM.csv";
+  try{document.body.append(a);a.click();}
+  finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 };
 
 // Explicit server diagnostic for the accepted bare shaped snapshot. Never uploads on redraw.

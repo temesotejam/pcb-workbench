@@ -1,5 +1,6 @@
 """Live Chromium download through the actual independent manufacturing service."""
 import hashlib
+import csv
 import io
 import difflib
 import itertools
@@ -547,9 +548,36 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 expect(j2).to_be_enabled()
                 expect(j1).to_have_value("")
                 expect(binding_page.locator("#tht-binding-save")).to_be_disabled()
+                preview = binding_page.locator("#catalog-bom-table-preview")
+                table_text = binding_page.locator("#catalog-bom-table-text")
+                table_save = binding_page.locator("#catalog-bom-table-download")
+                table_status = binding_page.locator("#catalog-bom-table-status")
+                expect(table_save).to_be_disabled()
+                preview.click()
+                expect(table_status).to_contain_text("生成不可")
+                expect(table_save).to_be_disabled()
                 j1.select_option("C158012")
+                preview.click()
+                expect(table_status).to_contain_text("生成不可")
                 j2.select_option("C144395")
                 raw = binding_page.locator("#current").input_value().encode()
+                preview.click()
+                expect(table_status).to_contain_text("2 部品 / 2 グループ")
+                expect(table_save).to_be_enabled()
+                with binding_page.expect_download() as bom_event:
+                    table_save.click()
+                assert bom_event.value.suggested_filename == "REVIEW_ONLY-catalog-identity-BOM.csv"
+                csv_raw = Path(bom_event.value.path()).read_bytes().decode("utf8")
+                assert csv_raw.replace("\r\n", "\n") == table_text.input_value()
+                rows = list(csv.DictReader(io.StringIO(csv_raw)))
+                assert {row["Designator"]: row["LCSC Part #"] for row in rows} == {"J1":"C158012","J2":"C144395"}
+                assert binding_page.locator("#current").input_value().encode() == raw
+                j2.select_option("")
+                expect(table_save).to_be_disabled()
+                expect(table_text).to_have_value("")
+                j2.select_option("C144395")
+                preview.click()
+                expect(table_save).to_be_enabled()
                 with binding_page.expect_download() as binding_event:
                     binding_page.locator("#tht-binding-save").click()
                 assert binding_event.value.suggested_filename == "DO_NOT_ORDER-tht-supplier-bindings.json"
@@ -561,6 +589,8 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 assert Path(design_event.value.path()).read_bytes() == raw
                 assert json.loads(raw) == candidate
                 binding_page.locator("#catalog-pin-clear").click()
+                expect(table_save).to_be_disabled()
+                expect(table_text).to_have_value("")
                 expect(j1).to_have_count(0)
                 expect(binding_page.locator("#tht-binding-save")).to_be_disabled()
                 binding_page.locator("#catalog-pin-load").click()
@@ -573,7 +603,10 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 expect(binding_page.locator("#tht-binding-status")).to_contain_text("再読込しました")
                 expect(j1).to_have_value("C158012")
                 expect(j2).to_have_value("C144395")
+                preview.click()
+                expect(table_save).to_be_enabled()
                 import_binding({**sidecar,"designSha256":"0"*64})
+                expect(table_save).to_be_disabled()
                 expect(binding_page.locator("#tht-binding-status")).to_contain_text("再読込不可")
                 expect(j1).to_have_value("C158012")
                 expect(j2).to_have_value("C144395")
@@ -582,6 +615,7 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 expect(binding_page.locator("#tht-binding-status")).to_contain_text("再読込しました")
                 expect(j1).to_have_value("C158012")
                 expect(j2).to_have_value("")
+                expect(table_save).to_be_disabled()
                 binding_page.locator("#placement-ref").select_option("J1")
                 binding_page.locator("#placement-x").fill("-9")
                 binding_page.locator("#move-component").click()
