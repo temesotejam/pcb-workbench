@@ -211,3 +211,31 @@ export function shapedCatalogBomTable(model,catalog,binding=null,designSha256=nu
     centroidVerified:false,rotationQualified:false,assemblyVerified:false,orderReady:false,
     files:{"REVIEW_ONLY-catalog-identity-BOM.csv":csv(rows)}};
 }
+
+/** Compare the independently validated placement identities with a freshly
+ * computed complete catalog BOM. The caller supplies the checked design digest.
+ * This is identity parity only, never a stock or assembly qualification.
+ */
+export function crossCheckShapedCatalogPlacement(model,catalog,binding,designSha256,report){
+  const fail=()=>{throw Error("Catalog BOM and placement identity mismatch");};
+  if(!/^[a-f0-9]{64}$/.test(designSha256??"")||
+     report?.format!=="pcbwb-shaped-assembly-evidence-review"||
+     report.version!==1||report.designSha256!==designSha256||
+     report.freshIndependentPosAudit!==true||
+     ["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady"].some(k=>report[k]!==false)||
+     !Array.isArray(report.placements))fail();
+  const evidence=binding===null?shapedCatalogBomPreflight(model,catalog):
+    shapedExplicitThtBomPreflight(model,catalog,binding,designSha256);
+  const table=shapedCatalogBomTable(model,catalog,binding,designSha256);
+  const placements=new Map(report.placements.map(p=>[p?.ref,p]));
+  if(report.placements.length!==evidence.count||placements.size!==evidence.count)fail();
+  for(const row of evidence.rows){
+    const p=placements.get(row.ref);
+    if(!p||row.status!=="snapshot-match"||p.supplierLcsc!==row.declaredLcsc||
+       p.manufacturerPart!==row.manufacturerPart||p.package!==row.package||
+       p.mount!==row.mount.toUpperCase()||p.side!=="Top")fail();
+  }
+  return {...table,format:"pcbwb-shaped-catalog-placement-parity",designSha256,
+    scope:"catalog-placement-identity-parity-only-not-for-order",
+    catalogPlacementIdentityParity:true};
+}
