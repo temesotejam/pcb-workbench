@@ -143,10 +143,13 @@ function syncLibrary(){
   $("library-clear").disabled=$("library-save-local").disabled=!library.length;
   $("library-evidence").textContent="";
 }
+// Keep the selected File objects attached to the input until their reads settle.
+// A newer selection owns the input; an older completion must never clear it.
+let libraryImportGeneration=0;
 $("library-import").onchange=async()=>{
-  const files=Array.from($("library-import").files),token=++epoch;
-  $("library-import").value="";
+  const input=$("library-import"),files=Array.from(input.files),token=++epoch,generation=++libraryImportGeneration;
   if(!files.length)return;
+  status("参照ライブラリを読込中…");
   try{
     if(files.length>64||files.reduce((n,f)=>n+f.size,0)>LIMIT)throw Error("参照ライブラリ上限64件・2 MB");
     const incoming=await Promise.all(files.map(async f=>bounded(await f.text())));
@@ -156,6 +159,7 @@ $("library-import").onchange=async()=>{
     $("component-reference").value="";$("add-component").disabled=true;
     status("参照ライブラリを更新しました（実在性・在庫未確認）。");
   }catch(e){if(token===epoch)status("ライブラリ読込を拒否しました（元の参照を保持）："+e.message);}
+  finally{if(generation===libraryImportGeneration)input.value="";}
 };
 $("library-clear").onclick=()=>{
   epoch++;library=[];syncLibrary();
