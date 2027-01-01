@@ -725,8 +725,25 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         for component in values:
                             if component["reference"] not in references:
                                 references.append(component["reference"])
-                        author.locator("#library-import").set_input_files([{"name":f"ref{i}.json","mimeType":"application/json","buffer":json.dumps(ref).encode()} for i,ref in enumerate(references)])
+                        # Require the explicit creation result before starting asynchronous file I/O.
+                        expect(author.locator("#current")).not_to_have_value("")
+                        assert json.loads(author.locator("#current").input_value())["components"] == []
+                        library_input = author.locator("#library-import")
+                        payloads = [{"name":f"{fixture['id']}-ref{i}.json","mimeType":"application/json","buffer":json.dumps(ref).encode()} for i,ref in enumerate(references)]
+                        library_input.set_input_files(payloads)
+                        expect(author.locator("#status")).to_contain_text("参照ライブラリを更新しました")
                         expect(author.locator("#library-count")).to_have_text(str(len(references)))
+                        expect(library_input).to_have_value("")
+                        # A malformed batch must keep the validated references and release the input.
+                        library_input.set_input_files({"name":"invalid-reference.json","mimeType":"application/json","buffer":b"{"})
+                        expect(author.locator("#status")).to_contain_text("ライブラリ読込を拒否")
+                        expect(author.locator("#library-count")).to_have_text(str(len(references)))
+                        expect(library_input).to_have_value("")
+                        # Re-select the original files; duplicates must be harmless.
+                        library_input.set_input_files(payloads)
+                        expect(author.locator("#status")).to_contain_text("参照ライブラリを更新しました")
+                        expect(author.locator("#library-count")).to_have_text(str(len(references)))
+                        expect(library_input).to_have_value("")
                         author.locator("#library-save-local").click()
                         expect(author.locator("#status")).to_contain_text("ブラウザ内に保存")
                         author.locator("#library-clear").click()
