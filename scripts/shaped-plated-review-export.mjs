@@ -12,7 +12,7 @@ import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
 import {shapedAssemblyReference} from "./shaped-assembly-reference.mjs";
-import {shapedCatalogBomPreflight} from "../site/shaped-catalog-bom-preflight.js";
+import {shapedCatalogBomPreflight,shapedExplicitThtBomPreflight} from "../site/shaped-catalog-bom-preflight.js";
 import {auditShapedAssemblyDirectory} from "./shaped-assembly-anchor-audit.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
@@ -62,12 +62,38 @@ export function electricalExportEvidence(model,catalog,sources,drcRaw,cross){
       designSha256:sha(sources["design.json"]),catalogSnapshotSha256:cross.erc.catalogSha256},
     ercPassed:false,manufacturingQualified:false,orderReady:false};
 }
-export function exportShapedReview(inputPath,outputPath,{assemblyReference=false,electricalCatalogPath}={}){
+// Detached opt-in only: exact original design bytes and explicit sidecar
+// must travel together. No changes to the legacy hosted export inventory.
+export function explicitThtExportEvidence(model,catalog,designRaw,bindingRaw){
+  if(!designRaw.length||designRaw.length>LIMIT||!bindingRaw.length||bindingRaw.length>65536)
+    throw Error("Invalid THT export input size");
+  const decode=bytes=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+  if(JSON.stringify(decode(designRaw))!==JSON.stringify(model))throw Error("THT export design mismatch");
+  const binding=decode(bindingRaw);
+  if(!Array.isArray(binding?.bindings)||!binding.bindings.length)throw Error("Missing THT export selections");
+  const report=shapedExplicitThtBomPreflight(model,catalog,binding,sha(designRaw));
+  if(binding.bindings.some(b=>!report.rows.some(r=>r.ref===b.ref&&r.declaredLcsc===b.lcsc&&r.status==="snapshot-match")))
+    throw Error("THT export selection does not match catalog");
+  return {...report,bindingFileSha256:sha(bindingRaw),catalogSnapshotSha256:sha(JSON.stringify(catalog))};
+}
+function boundedExportBytes(path,max){
+  const st=lstatSync(path);
+  if(!st.isFile()||!st.size||st.size>max)throw Error("Invalid THT export file size");
+  const raw=readFileSync(path);
+  if(raw.length!==st.size)throw Error("THT export file changed while reading");
+  return raw;
+}
+export function exportShapedReview(inputPath,outputPath,{assemblyReference=false,electricalCatalogPath,thtBindingsPath}={}){
+  if(thtBindingsPath!==undefined&&(electricalCatalogPath===undefined||assemblyReference!==true))
+    throw Error("THT export requires assembly reference and electrical catalog");
   const catalogFileSha256=electricalCatalogPath===undefined?undefined:fileRecord(electricalCatalogPath).sha256;
   const catalog=electricalCatalogPath===undefined?undefined:readJson(electricalCatalogPath);
   if(catalog!==undefined&&fileRecord(electricalCatalogPath).sha256!==catalogFileSha256)
     throw Error("Electrical catalog changed while reading");
+  const designRaw=thtBindingsPath===undefined?undefined:boundedExportBytes(inputPath,LIMIT);
+  const bindingRaw=thtBindingsPath===undefined?undefined:boundedExportBytes(thtBindingsPath,65536);
   const model=readJson(inputPath);
+  const explicit= bindingRaw===undefined?undefined:explicitThtExportEvidence(model,catalog,designRaw,bindingRaw);
   const report=buildRoundThtReviewBoard(model,{allowFourLayer:true,allowVias:true,editingOnly:true,
     allowShapedPlated:true,includeShapedReviewBoard:true,includePreview:true,includeRouteIdentity:true});
   if(report.board!==null||typeof report.shapedReviewBoard!=="string"||report.preview.ratlines.length)
@@ -77,7 +103,7 @@ export function exportShapedReview(inputPath,outputPath,{assemblyReference=false
   let created=false;
   try{
     const plot=join(dir,"plots");mkdirSync(plot);
-    const sources={"design.json":json(model),"reference.kicad_pcb":report.shapedReviewBoard,
+    const sources={"design.json":designRaw??json(model),"reference.kicad_pcb":report.shapedReviewBoard,
       "reference.kicad_dru":referenceReviewRules};
     for(const [name,content] of Object.entries(sources))writeFileSync(join(dir,name),content);
     const run=(cmd,args,options={})=>execFileSync(cmd,args,{cwd:dir,timeout:60000,
@@ -123,6 +149,14 @@ export function exportShapedReview(inputPath,outputPath,{assemblyReference=false
       writeFileSync(join(dir,"electrical-diagnostic.json"),bytes);
       electricalPaths.push("electrical-diagnostic.json");
     }
+    if(explicit!==undefined){
+      for(const [name,bytes] of Object.entries({"tht-supplier-bindings.json":bindingRaw,"tht-bom-evidence.json":json(explicit)})){
+        writeFileSync(join(dir,name),bytes);electricalPaths.push(name);
+      }
+      if(fileRecord(inputPath).sha256!==explicit.designSha256||fileRecord(thtBindingsPath).sha256!==explicit.bindingFileSha256||
+         explicit.catalogSnapshotSha256!==sha(JSON.stringify(catalog)))
+        throw Error("THT export inputs changed");
+    }
     if((catalog!==undefined&&fileRecord(electricalCatalogPath).sha256!==catalogFileSha256)||
        sha(drcRaw)!==fileRecord(drcPath).sha256||
        Object.entries(sources).some(([n,v])=>sha(v)!==fileRecord(join(dir,n)).sha256)||
@@ -132,6 +166,7 @@ export function exportShapedReview(inputPath,outputPath,{assemblyReference=false
     const manifest={format:"pcbwb-shaped-plated-fabrication-review",version:1,status:"review-only",
       orderReady:false,manufacturingQualified:false,independentDrcExecuted:true,copperLayers:four?4:2,
       drc,audit,files,...(assembly?{assemblyReference:assembly}:{}),
+      ...(explicit?{explicitThtBomEvidence:{file:"tht-bom-evidence.json",bindingFile:"tht-supplier-bindings.json",orderReady:false}}:{}),
       ...(electricalPaths.length?{electricalDiagnostic:{file:"electrical-diagnostic.json",singleExportExecution:true,ercPassed:false,catalogFileSha256}}:{}),limitations:["No Gerber X2 net attribute verification","No filled zones, bottom SMD or silkscreen export",
         "No JLCPCB upload BOM/CPL or supplier, plating, stackup, assembly or order qualification","Unaudited Gerber job metadata omitted"]};
     writeFileSync(join(dir,"review-manifest.json"),json(manifest));
@@ -165,8 +200,10 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
     if(process.argv[i]==="--assembly-reference"&&!options.assemblyReference)options.assemblyReference=true;
     else if(process.argv[i]==="--electrical-catalog"&&options.electricalCatalogPath===undefined&&
       process.argv[i+1]&&!process.argv[i+1].startsWith("--"))options.electricalCatalogPath=process.argv[++i];
+    else if(process.argv[i]==="--tht-bindings"&&options.thtBindingsPath===undefined&&
+      process.argv[i+1]&&!process.argv[i+1].startsWith("--"))options.thtBindingsPath=process.argv[++i];
     else throw Error("Invalid shaped review option");
   }
-  if(process.argv.length<4)throw Error("Usage: node scripts/shaped-plated-review-export.mjs DESIGN.json NEW_DIRECTORY [--assembly-reference] [--electrical-catalog CATALOG.json]");
+  if(process.argv.length<4)throw Error("Usage: node scripts/shaped-plated-review-export.mjs DESIGN.json NEW_DIRECTORY [--assembly-reference] [--electrical-catalog CATALOG.json] [--tht-bindings BINDINGS.json]");
   console.log(json(exportShapedReview(process.argv[2],process.argv[3],options)));
 }catch(e){console.error(e.message);process.exitCode=1;}
