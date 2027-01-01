@@ -143,3 +143,14 @@ export function combinedErcCoverageText(coverage){
   if(coverage===null)return "ERC対象照合：対応情報なし（旧形式）";
   return "ERC対象照合："+coverage.matched+" / "+coverage.total+" 件（UUID一致、各指摘先頭8項目まで）、表示中の位置表示可能："+coverage.displayedMatched+" 件、照合できない指摘："+(coverage.total-coverage.matched)+" 件";
 }
+
+
+// Review-only sidecar binding separate validated executions to the same source.
+export function authorEvidenceReceipt(report,sourceSha256,archiveSha256,version){
+  boundCombinedSummary(report,sourceSha256,version);
+  if(typeof archiveSha256!=="string"||!/^[a-f0-9]{64}$/.test(archiveSha256))throw Error("製造参考ZIPのハッシュが不正です");
+  return {format:"pcbwb-author-review-evidence",version:1,sourceSha256,copperLayers:version===2?4:2,
+    fabricationArchive:{filename:"PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip",sha256:archiveSha256},
+    diagnostic:report,separateExecutions:true,archiveAndDiagnosticBoardParityVerified:false,
+    ercPassed:false,manufacturingQualified:false,orderReady:false};
+}
