@@ -1188,3 +1188,10 @@ $("review-handoff").onclick=()=>{
     status("独立レビュー画面を開きました。受信確認後に新規検証を実行してください（未送信・発注不可）。");
   }catch(e){status("引き継ぎ不可（元の設計を保持）："+e.message);}
 };
+
+// Enable interaction only after the entire module graph and event handlers are ready.
+// A failed or delayed startup must never silently discard a new/load action.
+$("new").disabled=false;
+$("load").disabled=false;
+$("editor-controls").inert=false;
+$("editor-startup").textContent="編集機能の準備が完了しました。";
