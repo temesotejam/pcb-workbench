@@ -10,6 +10,7 @@ import {renderShapedSchematic} from "../scripts/shaped-kicad-schematic.js";
 import {randomUUID,createHash} from "node:crypto";
 import {summarizeErc} from "../scripts/shaped-kicad-erc.mjs";
 import {summarizeDrc} from "../scripts/shaped-combined-diagnostic.mjs";
+import {parseKicadBoard} from "../scripts/imported-kicad-outlines.js";
 const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8"));
 const catalog=read("../library/catalog.json");
 const cases=functionalShapedFixtures(read("./fixtures/ti-independent-land-patterns.json"),read("./fixtures/uniroyal-independent-land-pattern.json"));
@@ -73,6 +74,28 @@ for(const {id,doc} of cases){
       allowShapedPlated:true,includeShapedReviewBoard:true,includePreview:true,includeRouteIdentity:true});
     const board=pcb.shapedReviewBoard,boardPath=join(dir,"reference.kicad_pcb");
     assert.equal(typeof board,"string");
+    const mapped=buildRoundThtReviewBoard(doc,{allowFourLayer:true,allowVias:true,editingOnly:true,
+      allowShapedPlated:true,includeShapedReviewBoard:true,includePreview:true,includeRouteIdentity:true,includeShapedObjectIdentities:true});
+    assert.equal(mapped.shapedReviewBoard,board); // no changes to actual copper or UUID allocation
+    assert.equal(pcb.objectIdentities,undefined);
+    const child=(node,key)=>node.filter(e=>Array.isArray(e)&&e[0]===key);
+    const idOf=node=>JSON.parse(child(node,"uuid")[0][1]);
+    const parsed=parseKicadBoard(board),expected=[];
+    for(const fp of child(parsed,"footprint")){
+      const ref=JSON.parse(child(fp,"fp_text").find(x=>x[1]==="reference")[2]);
+      expected.push({uuid:idOf(fp),kind:"footprint",ref});
+      for(const pad of child(fp,"pad"))expected.push({uuid:idOf(pad),kind:"pad",ref,pin:JSON.parse(pad[1])});
+    }
+    const tracks=child(parsed,"segment");
+    assert.equal(tracks.length,pcb.clearanceSegments.length);
+    const routeOrdinals=new Map();
+    for(const [i,track] of tracks.entries()){
+      const routeId=pcb.clearanceSegments[i].routeId,index=routeOrdinals.get(routeId)??0;
+      routeOrdinals.set(routeId,index+1);expected.push({uuid:idOf(track),kind:"segment",routeId,index});
+    }
+    assert.equal(child(parsed,"via").length,0); // current functional fixtures are planar
+    assert.deepEqual(mapped.objectIdentities,expected);
+    assert.equal(new Set(expected.map(x=>x.uuid)).size,expected.length);
     writeFileSync(boardPath,board);
     const cross=JSON.parse(execFileSync(process.execPath,["scripts/shaped-schematic-pcb.mjs",input,cat,boardPath],{timeout:180000,maxBuffer:8*1024*1024}));
     assert.equal(cross.schematicPcbParity,true);
@@ -99,6 +122,10 @@ for(const {id,doc} of cases){
     assert.equal(combined.drc.boardSha256,combined.schematicPcb.boardSha256);
     for(const key of ["boardSha256","rulesSha256","reportSha256"])assert.match(combined.drc[key],/^[0-9a-f]{64}$/);
     assert.deepEqual(combined.drc.counts,summarizeDrc(combined.drc.report));
+    assert.deepEqual(combined.drc.objectIdentities,mapped.objectIdentities);
+    const pcbIds=new Set(mapped.objectIdentities.map(x=>x.uuid));
+    const findings=[...combined.drc.report.violations,...combined.drc.report.unconnected_items];
+    console.log(id+" actual DRC UUID finding coverage: "+findings.filter(x=>x.items?.some(i=>pcbIds.has(i.uuid))).length+"/"+findings.length);
     for(const key of ["ercPassed","drcPassed","physicalContinuityVerified","manufacturingQualified","orderReady"])assert.equal(combined[key],false);
     assert.equal(readFileSync(input,"utf8"),original);
     assert.equal(readFileSync(cat,"utf8"),JSON.stringify(catalog));
