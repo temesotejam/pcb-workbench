@@ -620,6 +620,27 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         assert electrical_report["scope"] == "catalog-only-logical-advisory"
                         assert not electrical_report["ercPassed"] and not electrical_report["orderReady"]
                         assert page.locator("#current").input_value() == original
+                        # Browser BOM preflight uses the same accepted model and catalog.
+                        expect(page.locator("#catalog-bom-summary")).to_contain_text("未照合")
+                        expect(page.locator("#catalog-bom-rows > li")).to_have_count(len(doc["components"]))
+                        expect(page.locator('#catalog-bom-rows [data-bom-status="snapshot-match"]')).not_to_have_count(0)
+                        expect(page.locator('#catalog-bom-rows [data-bom-status="explicit-supplier-binding-required"]')).not_to_have_count(0)
+                        with page.expect_download() as bom:
+                            page.locator("#catalog-bom-save").click()
+                        bom_report = json.loads(Path(bom.value.path()).read_text(encoding="utf8"))
+                        import hashlib
+                        assert bom.value.suggested_filename == "DO_NOT_ORDER-catalog-bom-preflight.json"
+                        assert bom_report["designSha256"] == hashlib.sha256(original.encode("utf8")).hexdigest()
+                        serialized_catalog = page.evaluate("async () => JSON.stringify(await (await fetch('catalog.json')).json(),null,2)")
+                        assert bom_report["catalogSnapshotSha256"] == hashlib.sha256(serialized_catalog.encode("utf8")).hexdigest()
+                        assert bom_report["matched"] + bom_report["unresolved"] == len(doc["components"])
+                        assert not bom_report["stockVerified"] and not bom_report["orderReady"]
+                        assert page.locator("#current").input_value() == original
+                        page.locator("#catalog-pin-clear").click()
+                        expect(page.locator("#catalog-bom-save")).to_be_disabled()
+                        expect(page.locator("#catalog-bom-rows > li")).to_have_count(0)
+                        page.locator("#catalog-pin-load").click()
+                        expect(page.locator("#catalog-bom-save")).to_be_enabled()
                         # Mock only the HTTP reply; exercise real Chromium UI, hash, download and history.
                         import hashlib
                         endpoint = "**/api/shaped-combined-diagnostic"

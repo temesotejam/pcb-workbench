@@ -40,3 +40,15 @@ export function shapedCatalogBomPreflight(model,catalog){
     rows,matchedGroups:[...groups.values()],supplierAuthenticated:false,stockVerified:false,
     footprintQualified:false,centroidVerified:false,rotationQualified:false,assemblyVerified:false,orderReady:false};
 }
+
+ // Browser hashes the explicitly defined serialized snapshots, not the fetched
+ // catalog's original file bytes. The CLI continues to hash exact input files.
+export async function encodeShapedCatalogBomSnapshot(model,catalog){
+  const report=shapedCatalogBomPreflight(model,catalog);
+  const encode=v=>new TextEncoder().encode(JSON.stringify(v,null,2));
+  const design=encode(model),parts=encode(catalog);
+  if(design.length>2*1024*1024||parts.length>2*1024*1024)throw Error("Snapshot exceeds 2 MiB");
+  const sha=async bytes=>Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
+  const [designSha256,catalogSnapshotSha256]=await Promise.all([sha(design),sha(parts)]);
+  return {...report,inputEncoding:"UTF-8 JSON.stringify(value,null,2), no trailing newline",designSha256,catalogSnapshotSha256};
+}
