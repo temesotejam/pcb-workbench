@@ -1,6 +1,6 @@
 // Actual KiCad netlist and ERC candidate regression. Never assert ERC approval.
 import assert from "node:assert/strict";
-import {shapedCatalogBomPreflight,shapedExplicitThtBomPreflight,shapedThtBindingChoices,encodeShapedThtBindings} from "../site/shaped-catalog-bom-preflight.js";
+import {shapedCatalogBomPreflight,shapedExplicitThtBomPreflight,shapedThtBindingChoices,encodeShapedThtBindings,decodeShapedThtBindings} from "../site/shaped-catalog-bom-preflight.js";
 import {registeredRoundThtReference} from "../site/registered-round-tht.js";
 import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {readFileSync,writeFileSync,mkdtempSync,rmSync} from "node:fs";
@@ -40,6 +40,19 @@ for(const version of [1,2]){
     assert.deepEqual(shapedThtBindingChoices(doc,catalog).map(r=>[r.ref,r.choices]),[["J1",["C158012"]],["J2",["C144395"]],["J3",["C158012"]]]);
     const browserRaw=JSON.stringify(doc,null,2),browserBinding=await encodeShapedThtBindings(doc,catalog,binding.bindings);
     assert.deepEqual(browserBinding,{...binding,designSha256:digest(browserRaw)});
+    assert.deepEqual(await decodeShapedThtBindings(doc,catalog,JSON.stringify(browserBinding)),binding.bindings);
+    const wrongDesign=structuredClone(doc);wrongDesign.components.reverse();
+    for(const [model,sidecar] of [[wrongDesign,browserBinding],
+      [doc,{...browserBinding,extra:true}],
+      [doc,{...browserBinding,bindings:[{...binding.bindings[0],extra:true}]}],
+      [doc,{...browserBinding,bindings:[binding.bindings[0],binding.bindings[0]]}],
+      [doc,{...browserBinding,bindings:[{ref:"J1",lcsc:"C144395"}]}],
+      [doc,{...browserBinding,bindings:[]}]]){
+      await assert.rejects(decodeShapedThtBindings(model,catalog,JSON.stringify(sidecar)));
+    }
+    await assert.rejects(decodeShapedThtBindings(doc,catalog," ".repeat(65537)));
+    await assert.rejects(decodeShapedThtBindings(doc,catalog,"{"));
+    await assert.rejects(decodeShapedThtBindings(doc,{...catalog,parts:catalog.parts.filter(p=>p.lcsc!=="C158012")},JSON.stringify(browserBinding)));
     assert.equal(shapedExplicitThtBomPreflight(doc,catalog,browserBinding,digest(browserRaw)).matched,3);
     await assert.rejects(encodeShapedThtBindings(doc,catalog,[{ref:"J1",lcsc:"C144395"}]));
     await assert.rejects(encodeShapedThtBindings(doc,catalog,[{ref:"J1",lcsc:"C999999999"}]));
