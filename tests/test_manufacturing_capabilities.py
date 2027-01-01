@@ -37,6 +37,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             shaped_diagnostic_runner=runner("shaped-diagnostic", b'{"orderReady":false}'),
             shaped_review_runner=runner("shaped", b"shaped"),
             shaped_assembly_runner=runner("shaped-assembly", b"shaped-assembly"),
+            shaped_electrical_export_runner=runner("shaped-electrical", b"shaped-electrical"),
             shaped_zone_runner=runner("shaped-zone", b"shaped-zone"),
             shaped_zone_assembly_runner=runner("shaped-zone-assembly", b"shaped-zone-assembly"),
             reference_runner=runner("reference", b'{"orderReady":false}'))
@@ -67,6 +68,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             server.SHAPED_DIAGNOSTIC_API: "json",
             server.SHAPED_REVIEW_API: "zip",
             server.SHAPED_ASSEMBLY_API: "zip",
+            server.SHAPED_ELECTRICAL_EXPORT_API: "zip",
             server.SHAPED_ZONE_API: "zip",
             server.SHAPED_ZONE_ASSEMBLY_API: "zip",
             server.COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API: "json",
@@ -151,6 +153,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
                 (server.SHAPED_DIAGNOSTIC_API, "shaped-diagnostic", None),
                 (server.SHAPED_REVIEW_API, "shaped", server.SHAPED_REVIEW_FILENAME),
                 (server.SHAPED_ASSEMBLY_API, "shaped-assembly", server.SHAPED_ASSEMBLY_FILENAME),
+                (server.SHAPED_ELECTRICAL_EXPORT_API, "shaped-electrical", server.SHAPED_ELECTRICAL_EXPORT_FILENAME),
                 (server.SHAPED_ZONE_API, "shaped-zone", server.SHAPED_ZONE_FILENAME),
                 (server.SHAPED_ZONE_ASSEMBLY_API, "shaped-zone-assembly", server.SHAPED_ZONE_ASSEMBLY_FILENAME),
                 (server.COMMON_SINGLE_FOUR_API, "single", server.COMMON_SINGLE_FOUR_FILENAME),
