@@ -722,6 +722,7 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 # Direct fresh export from the authoring editor, without an evidence-tab handoff.
                 direct_endpoint = origin + "/api/shaped-plated-assembly-reference"
                 expect(author.locator("#author-fabrication")).to_be_enabled()
+                expect(author.locator("#author-evidence-save")).to_be_disabled()
                 direct_posts = []
                 def observe_direct(request):
                     if request.method == "POST":
@@ -748,6 +749,17 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                     assert direct_manifest["copperLayers"] == (4 if doc["version"] == 2 else 2)
                 expect(author.locator("#author-fabrication-status")).to_contain_text("参考製造ZIP内部照合済み")
                 assert direct_posts == [direct_endpoint]
+                with author.expect_download() as receipt_event:
+                    author.locator("#author-evidence-save").click()
+                assert receipt_event.value.suggested_filename == "DO_NOT_ORDER-author-review-evidence.json"
+                receipt = json.loads(Path(receipt_event.value.path()).read_text(encoding="utf8"))
+                assert receipt["sourceSha256"] == hashlib.sha256(raw_source).hexdigest()
+                assert receipt["fabricationArchive"]["sha256"] == hashlib.sha256(downloaded_bytes).hexdigest()
+                assert receipt["diagnostic"] == diagnostic
+                assert receipt["copperLayers"] == (4 if doc["version"] == 2 else 2)
+                assert receipt["separateExecutions"] is True
+                assert receipt["archiveAndDiagnosticBoardParityVerified"] is False
+                assert receipt["orderReady"] is False and receipt["ercPassed"] is False and receipt["manufacturingQualified"] is False
                 author.remove_listener("request", observe_direct)
                 assert author.locator("#current").input_value().encode() == raw_source
                 with author.expect_popup() as opened:
@@ -794,6 +806,10 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                     assert sent == [endpoint]
                     assert author.locator("#current").input_value().encode() == raw_source
                     assert author.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial
+                    author.locator("#undo-design").click()
+                    expect(author.locator("#author-evidence-save")).to_be_disabled()
+                    author.locator("#redo-design").click()
+                    expect(author.locator("#author-evidence-save")).to_be_disabled()
                     print("Live browser circuit block manufacturing:", fixture["id"], flush=True)
                 finally:
                     review.close()
