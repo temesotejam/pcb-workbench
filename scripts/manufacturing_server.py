@@ -41,6 +41,9 @@ SHAPED_ASSEMBLY_FILENAME = "PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip"
 SHAPED_ELECTRICAL_EXPORT_API = "/api/shaped-plated-electrical-export"
 SHAPED_ELECTRICAL_EXPORT_INFO = b'{"service":"pcbwb-shaped-plated-electrical-export-v1","orderReady":false,"copperLayers":[2,4],"shapedPlated":true,"assemblyVerified":false,"assemblyReference":true,"singleExportExecution":true,"serverCatalog":true,"filledZones":false}'
 SHAPED_ELECTRICAL_EXPORT_FILENAME = "PCBWB-SHAPED-ELECTRICAL-REFERENCE-DO-NOT-ORDER.zip"
+SHAPED_THT_EXPORT_API = "/api/shaped-plated-tht-export"
+SHAPED_THT_EXPORT_INFO = b'{"service":"pcbwb-shaped-plated-tht-export-v1","orderReady":false,"copperLayers":[2,4],"shapedPlated":true,"assemblyVerified":false,"assemblyReference":true,"singleExportExecution":true,"serverCatalog":true,"filledZones":false,"explicitThtBindings":true}'
+SHAPED_THT_EXPORT_FILENAME = "PCBWB-SHAPED-THT-REFERENCE-DO-NOT-ORDER.zip"
 SHAPED_ZONE_API = "/api/shaped-plated-zone-plots"
 SHAPED_ZONE_INFO = b'{"service":"pcbwb-shaped-plated-zone-plots-v1","orderReady":false,"copperLayers":[2,4],"shapedPlated":true,"filledZones":true,"assemblyVerified":false}'
 SHAPED_ZONE_FILENAME = "PCBWB-SHAPED-ZONE-PLOTS-DO-NOT-ORDER.zip"
@@ -3239,7 +3242,24 @@ def shaped_combined_diagnostic(source):
         raise Rejected("Shaped diagnostic input or output rejected") from exc
 
 
-def shaped_plated_review(source, *, assembly_reference=False, electrical_export=False):
+def shaped_tht_export(source):
+    """Explicit request envelope preserves the original UTF-8 JSON bytes."""
+    try:
+        request = json.loads(source.decode("utf-8"))
+        if (not isinstance(request, dict) or set(request) != {"designJson", "bindingsJson"}
+                or not all(isinstance(request[k], str) for k in request)):
+            raise ValueError()
+        design = request["designJson"].encode("utf-8")
+        bindings = request["bindingsJson"].encode("utf-8")
+        if not (0 < len(design) <= MAX_INPUT and 0 < len(bindings) <= 65536):
+            raise ValueError()
+        return shaped_plated_review(design, assembly_reference=True, electrical_export=True,
+                                    binding_source=bindings)
+    except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
+        raise Rejected("Invalid explicit THT export request") from exc
+
+
+def shaped_plated_review(source, *, assembly_reference=False, electrical_export=False, binding_source=None):
     """Fresh explicit detached shaped review, not ordinary manufacturing."""
     try:
         document = json.loads(source)
@@ -3270,12 +3290,21 @@ def shaped_plated_review(source, *, assembly_reference=False, electrical_export=
                 catalog.write_bytes(catalog_bytes)
                 catalog_sha = hashlib.sha256(catalog_bytes).hexdigest()
                 command += ["--electrical-catalog", str(catalog)]
+            if binding_source is not None:
+                if not electrical_export or not assembly_reference:
+                    raise Rejected("Explicit THT requires electrical assembly scope")
+                bindings = work / "bindings.json"
+                bindings.write_bytes(binding_source)
+                command += ["--tht-bindings", str(bindings)]
             if run_stage(command, work, env):
                 raise Rejected("Shaped plated geometry, DRC or plot audit rejected")
             if electrical_export and (snapshot.read_bytes() != source or catalog.read_bytes() != catalog_bytes):
                 raise Rejected("Electrical export input changed")
+            if binding_source is not None and bindings.read_bytes() != binding_source:
+                raise Rejected("Explicit THT input changed")
             return package_shaped_review(output, document, MAX_RESULT, assembly_reference=assembly_reference,
-                                         electrical_catalog_sha256=catalog_sha)
+                                         electrical_catalog_sha256=catalog_sha,
+                                         explicit_tht_inputs=(source, binding_source) if binding_source is not None else None)
     except (ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError,
             ArithmeticError, IndexError, zipfile.BadZipFile) as exc:
         raise Rejected("Shaped plated review input or delivery rejected") from exc
@@ -3604,6 +3633,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                    shaped_assembly_runner=lambda source: shaped_plated_review(source, assembly_reference=True),
                    shaped_electrical_export_runner=lambda source: shaped_plated_review(
                        source, assembly_reference=True, electrical_export=True),
+                   shaped_tht_export_runner=shaped_tht_export,
                    shaped_zone_runner=shaped_zone_plots,
                     shaped_zone_assembly_runner=lambda source: shaped_zone_plots(source, assembly_reference=True)):
     authority = urlsplit(origin).netloc
@@ -3634,6 +3664,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         SHAPED_REVIEW_API: (SHAPED_REVIEW_INFO, shaped_review_runner, SHAPED_REVIEW_FILENAME),
         SHAPED_ASSEMBLY_API: (SHAPED_ASSEMBLY_INFO, shaped_assembly_runner, SHAPED_ASSEMBLY_FILENAME),
         SHAPED_ELECTRICAL_EXPORT_API: (SHAPED_ELECTRICAL_EXPORT_INFO, shaped_electrical_export_runner, SHAPED_ELECTRICAL_EXPORT_FILENAME),
+        SHAPED_THT_EXPORT_API: (SHAPED_THT_EXPORT_INFO, shaped_tht_export_runner, SHAPED_THT_EXPORT_FILENAME),
         SHAPED_ZONE_API: (SHAPED_ZONE_INFO, shaped_zone_runner, SHAPED_ZONE_FILENAME),
         SHAPED_ZONE_ASSEMBLY_API: (SHAPED_ZONE_ASSEMBLY_INFO, shaped_zone_assembly_runner, SHAPED_ZONE_ASSEMBLY_FILENAME),
         API: (b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}', runner, "PCBWB-DRAFT-DO-NOT-ORDER.zip"),
