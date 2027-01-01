@@ -145,12 +145,18 @@ export function combinedErcCoverageText(coverage){
 }
 
 
-// Review-only sidecar binding separate validated executions to the same source.
-export function authorEvidenceReceipt(report,sourceSha256,archiveSha256,version){
+// Bind separate validated executions to exact source and archived PCB/rule bytes.
+// A mismatch is recorded explicitly, never promoted to a pass or order approval.
+export function authorEvidenceReceipt(report,sourceSha256,archiveSha256,version,artifactIdentity){
   boundCombinedSummary(report,sourceSha256,version);
-  if(typeof archiveSha256!=="string"||!/^[a-f0-9]{64}$/.test(archiveSha256))throw Error("製造参考ZIPのハッシュが不正です");
-  return {format:"pcbwb-author-review-evidence",version:1,sourceSha256,copperLayers:version===2?4:2,
-    fabricationArchive:{filename:"PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip",sha256:archiveSha256},
-    diagnostic:report,separateExecutions:true,archiveAndDiagnosticBoardParityVerified:false,
+  const hex=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
+  if(!hex(archiveSha256)||!hex(artifactIdentity?.boardSha256)||!hex(artifactIdentity?.rulesSha256))
+    throw Error("製造参考ZIPのハッシュが不正です");
+  const {boardSha256,rulesSha256}=artifactIdentity;
+  return {format:"pcbwb-author-review-evidence",version:2,sourceSha256,copperLayers:version===2?4:2,
+    fabricationArchive:{filename:"PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip",sha256:archiveSha256,boardSha256,rulesSha256},
+    diagnostic:report,separateExecutions:true,
+    archiveAndDiagnosticBoardParityVerified:boardSha256===report.drc.boardSha256,
+    archiveAndDiagnosticRulesParityVerified:rulesSha256===report.drc.rulesSha256,
     ercPassed:false,manufacturingQualified:false,orderReady:false};
 }
