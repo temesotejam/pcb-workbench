@@ -163,6 +163,11 @@ export function exportShapedReview(inputPath,outputPath,{assemblyReference=false
        json(inventory())!==json(before))throw Error("Review input changed after diagnostic");
     const paths=[...Object.keys(sources),"drc.json",...names.map(n=>"plots/"+n),...assemblyPaths,...electricalPaths];
     const files=Object.fromEntries(paths.sort().map(n=>[n,fileRecord(join(dir,n))]));
+    // Check the actual staged archive records, not just the input paths.
+    if(explicit!==undefined&&(files["design.json"].sha256!==explicit.designSha256||
+       files["tht-supplier-bindings.json"].sha256!==explicit.bindingFileSha256||
+       files["tht-bom-evidence.json"].sha256!==sha(json(explicit))))
+      throw Error("Staged THT export evidence changed");
     const manifest={format:"pcbwb-shaped-plated-fabrication-review",version:1,status:"review-only",
       orderReady:false,manufacturingQualified:false,independentDrcExecuted:true,copperLayers:four?4:2,
       drc,audit,files,...(assembly?{assemblyReference:assembly}:{}),
