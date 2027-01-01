@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {shapedCatalogBomPreflight,shapedExplicitThtBomPreflight,shapedThtBindingChoices,encodeShapedThtBindings,decodeShapedThtBindings} from "../site/shaped-catalog-bom-preflight.js";
 import {registeredRoundThtReference} from "../site/registered-round-tht.js";
 import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
-import {readFileSync,writeFileSync,mkdtempSync,rmSync} from "node:fs";
+import {readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {execFileSync} from "node:child_process";
@@ -314,7 +314,20 @@ finally:
     // is an unconnected test placement, not a supplier-qualified footprint.
     if(id.startsWith("schmitt")){
       const candidate=structuredClone(doc);
-      candidate.components.push({ref:"J3",reference:registeredRoundThtReference("C158012"),pcb:{x:0,y:12,rotation:0}});
+      // Rotate the added test connector with the functional four-layer fixture.
+      // Keeping (0,12) in the rotated board places its pads next to J2.
+      const placement=doc.version===2?{x:-12,y:0,rotation:90}:{x:0,y:12,rotation:0};
+      candidate.components.push({ref:"J3",reference:registeredRoundThtReference("C158012"),pcb:placement});
+      if(doc.version===2){
+        const collision=structuredClone(candidate);
+        collision.components.at(-1).pcb={x:0,y:12,rotation:0};
+        const collisionInput=join(dir,"colliding-bound-design.json"),collisionBinding=join(dir,"colliding-bound-sidecar.json"),collisionOut=join(dir,"colliding-bound-export");
+        const selection=await encodeShapedThtBindings(collision,catalog,[{ref:"J3",lcsc:"C158012"}]);
+        writeFileSync(collisionInput,JSON.stringify(collision,null,2));
+        writeFileSync(collisionBinding,JSON.stringify(selection,null,2));
+        assert.throws(()=>exportShapedReview(collisionInput,collisionOut,{assemblyReference:true,electricalCatalogPath:cat,thtBindingsPath:collisionBinding}),/Independent DRC rejected mixed review/);
+        assert.equal(existsSync(collisionOut),false);
+      }
       const candidateRaw=JSON.stringify(candidate,null,2),candidatePath=join(dir,"bound-design.json"),bindingPath=join(dir,"bound-sidecar.json"),boundOut=join(dir,"bound-export");
       const selected=await encodeShapedThtBindings(candidate,catalog,[{ref:"J3",lcsc:"C158012"}]);
       const selectedRaw=JSON.stringify(selected,null,2);
