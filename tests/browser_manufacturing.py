@@ -596,18 +596,106 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 assert binding_page.locator("#current").input_value().encode() == raw
             finally:
                 binding_page.close()
+        # Real explicit THT endpoint: use the same 2/4-layer connector placement
+        # as the independent CLI tests, and require a consented archive download.
+        for fixture in functional:
+            if not fixture["id"].startswith("schmitt"):
+                continue
+            bound_page = context.new_page()
+            bound_page.on("pageerror", lambda error: errors.append(str(error)))
+            try:
+                bound_page.goto(origin + "/shaped-circuit-block-editor.html")
+                doc = json.loads(json.dumps(fixture["doc"]))
+                reference = bound_page.evaluate("""async () => {
+                    const {registeredRoundThtReference}=await import("./registered-round-tht.js");
+                    return registeredRoundThtReference("C158012");
+                }""")
+                placement = {"x":-12,"y":0,"rotation":90} if doc["version"] == 2 else {"x":0,"y":12,"rotation":0}
+                doc["components"].append({"ref":"J3","reference":reference,"pcb":placement})
+                bound_page.locator("#load").set_input_files({"name":"bound-design.json","mimeType":"application/json","buffer":json.dumps(doc).encode()})
+                expect(bound_page.locator("#status")).to_contain_text("作業コピーを検証")
+                bound_page.locator("details").filter(has=bound_page.locator("#catalog-pin-load")).locator("summary").first.click()
+                bound_page.locator("#catalog-pin-load").click()
+                j3 = bound_page.locator('[data-tht-ref="J3"]')
+                expect(j3).to_be_enabled()
+                button = bound_page.locator("#author-tht-export")
+                expect(button).to_be_disabled()
+                j3.select_option("C158012")
+                expect(button).to_be_enabled()
+                source = bound_page.locator("#current").input_value().encode()
+                endpoint = origin + "/api/shaped-plated-tht-export"
+                posts = []
+                bound_page.on("request", lambda req: posts.append(req.url) if req.method == "POST" else None)
+                bound_page.once("dialog", lambda dialog: dialog.dismiss())
+                button.click()
+                assert not posts
+                bound_page.once("dialog", lambda dialog: dialog.accept())
+                with bound_page.expect_download(timeout=390000) as event:
+                    with bound_page.expect_response(lambda res: res.url == endpoint and res.request.method == "POST", timeout=390000) as received:
+                        button.click()
+                    assert received.value.status == 200
+                    payload = received.value.request.post_data_buffer
+                assert posts == [endpoint]
+                envelope = json.loads(payload)
+                assert envelope["designJson"].encode() == source
+                sidecar = envelope["bindingsJson"].encode()
+                selection = json.loads(sidecar)
+                assert selection["designSha256"] == hashlib.sha256(source).hexdigest()
+                assert selection["bindings"] == [{"ref":"J3","lcsc":"C158012"}]
+                raw = Path(event.value.path()).read_bytes()
+                assert event.value.suggested_filename == "PCBWB-SHAPED-THT-REFERENCE-DO-NOT-ORDER.zip"
+                assert received.value.headers["x-pcbwb-source-sha256"] == hashlib.sha256(payload).hexdigest()
+                assert received.value.headers["x-pcbwb-bundle-sha256"] == hashlib.sha256(raw).hexdigest()
+                with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                    manifest = json.loads(archive.read("review-manifest.json"))
+                    evidence = json.loads(archive.read("tht-bom-evidence.json"))
+                    assert archive.read("design.json") == source
+                    assert archive.read("tht-supplier-bindings.json") == sidecar
+                    assert evidence["bindingCount"] == 1 and evidence["orderReady"] is False
+                    assert evidence["bindingFileSha256"] == hashlib.sha256(sidecar).hexdigest()
+                    assert next(row for row in evidence["rows"] if row["ref"] == "J3")["status"] == "snapshot-match"
+                    assert manifest["drc"]["errors"] == manifest["drc"]["unconnected"] == 0
+                    assert manifest["orderReady"] is False and manifest["manufacturingQualified"] is False
+                expect(bound_page.locator("#author-fabrication-status")).to_contain_text("THT供給部品付き製造参考ZIP内部照合済み")
+                assert bound_page.locator("#current").input_value().encode() == source
+                j3.select_option("")
+                expect(button).to_be_disabled()
+                print("Live browser explicit THT manufacturing:", fixture["id"], flush=True)
+            finally:
+                bound_page.close()
+        # A failed entry module must leave the editor visibly unavailable, not accept inert clicks.
+        unavailable = context.new_page()
+        try:
+            unavailable.route("**/shaped-circuit-block-editor.js", lambda route: route.abort())
+            unavailable.goto(origin + "/shaped-circuit-block-editor.html")
+            expect(unavailable.locator("#editor-startup")).to_contain_text("初期化中")
+            expect(unavailable.locator("#new")).to_be_disabled()
+            expect(unavailable.locator("#load")).to_be_disabled()
+            assert unavailable.locator("#editor-controls").evaluate("(node)=>node.inert")
+            expect(unavailable.locator("#current")).to_have_value("")
+        finally:
+            unavailable.close()
         for fixture in functional:
             if fixture["id"] not in ("schmitt-pulldown-2layer", "dual-follower-4layer"):
                 continue
             doc = fixture["doc"]
             author = context.new_page()
+            startup_failures = []
             author.on("pageerror", lambda error: errors.append(str(error)))
+            author.on("requestfailed", lambda request: startup_failures.append((request.url, request.failure)))
             try:
                 author.goto(origin + "/shaped-circuit-block-editor.html")
+                try:
+                    expect(author.locator("#editor-startup")).to_have_text("編集機能の準備が完了しました。", timeout=15000)
+                except AssertionError as exc:
+                    raise AssertionError(f"Editor startup failed: {startup_failures!r}; page errors: {errors!r}") from exc
+                assert not author.locator("#editor-controls").evaluate("(node)=>node.inert")
                 author.locator("#width").fill(str(doc["board"]["width"]))
                 author.locator("#height").fill(str(doc["board"]["height"]))
                 author.locator("#layers").select_option("4" if doc["version"] == 2 else "2")
                 author.locator("#new").click()
+                expect(author.locator("#status")).to_contain_text("作業コピーを検証して読み込みました")
+                assert json.loads(author.locator("#current").input_value())["components"] == []
                 for key in ("components", "nets", "routes"):
                     values = doc[key]
                     if key == "components":
@@ -658,8 +746,25 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                         for component in values:
                             if component["reference"] not in references:
                                 references.append(component["reference"])
-                        author.locator("#library-import").set_input_files([{"name":f"ref{i}.json","mimeType":"application/json","buffer":json.dumps(ref).encode()} for i,ref in enumerate(references)])
+                        # Require the explicit creation result before starting asynchronous file I/O.
+                        expect(author.locator("#current")).not_to_have_value("")
+                        assert json.loads(author.locator("#current").input_value())["components"] == []
+                        library_input = author.locator("#library-import")
+                        payloads = [{"name":f"{fixture['id']}-ref{i}.json","mimeType":"application/json","buffer":json.dumps(ref).encode()} for i,ref in enumerate(references)]
+                        library_input.set_input_files(payloads)
+                        expect(author.locator("#status")).to_contain_text("参照ライブラリを更新しました")
                         expect(author.locator("#library-count")).to_have_text(str(len(references)))
+                        expect(library_input).to_have_value("")
+                        # A malformed batch must keep the validated references and release the input.
+                        library_input.set_input_files({"name":"invalid-reference.json","mimeType":"application/json","buffer":b"{"})
+                        expect(author.locator("#status")).to_contain_text("ライブラリ読込を拒否")
+                        expect(author.locator("#library-count")).to_have_text(str(len(references)))
+                        expect(library_input).to_have_value("")
+                        # Re-select the original files; duplicates must be harmless.
+                        library_input.set_input_files(payloads)
+                        expect(author.locator("#status")).to_contain_text("参照ライブラリを更新しました")
+                        expect(author.locator("#library-count")).to_have_text(str(len(references)))
+                        expect(library_input).to_have_value("")
                         author.locator("#library-save-local").click()
                         expect(author.locator("#status")).to_contain_text("ブラウザ内に保存")
                         author.locator("#library-clear").click()

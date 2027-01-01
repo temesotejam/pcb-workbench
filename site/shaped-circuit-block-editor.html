@@ -7,12 +7,14 @@ body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;ba
 <a href="round-tht-editor.html">独立THT・SMDエディタへ戻る</a> · <a href="editor.html">通常エディタへ戻る</a>
 <h1>回路ブロック編集（独立試験）</h1>
 <p>AIや人間が記述した明示的な部品・論理ネット・配線を2層または4層の独立作業コピーに一括追加します。自動保存・既存プロジェクトの変更はありません。外部検索および製造検証は明示操作のみです。DRC、実在性、実装適合性は未確認で発注不可です。</p>
+<p id="editor-startup" role="status">エディタを初期化中です。完了しない場合はページを再読込してください。</p>
+<main id="editor-controls" inert>
 <section><h2>作業コピー</h2>
 <label>幅 mm <input id="width" type="number" min="5" max="100" step="any" value="36"></label>
 <label>高さ mm <input id="height" type="number" min="5" max="100" step="any" value="36"></label>
 <label>銅箔層 <select id="layers"><option value="2">2層</option><option value="4">4層</option></select></label>
-<button id="new" type="button">空の基板を作成</button>
-<label>独立設計JSON読込 <input id="load" type="file" accept=".json,application/json"></label>
+<button id="new" type="button" disabled>空の基板を作成</button>
+<label>独立設計JSON読込 <input id="load" type="file" accept=".json,application/json" disabled></label>
 <p>独立設計形式 pcbwb-detached-round-tht-board の version 1/2 のみ。通常設計・銅箔ゾーン・裏面部品を含む別形式は変換せず拒否します。置換前にJSONを保存してください。</p>
 <label for="current">現在の設計JSON（読取専用）</label><textarea id="current" rows="12" readonly spellcheck="false"></textarea>
 <button id="save" type="button" disabled>現在の設計JSONを保存</button><button id="undo-design" type="button" disabled>元に戻す</button><button id="redo-design" type="button" disabled>やり直す</button><p>承認済み設計の変更履歴を最大20操作保持します（作業中のみ）。新規作成・読込を承認すると履歴をリセットします。参照ライブラリや未反映の入力は履歴対象外です。</p>
@@ -45,5 +47,6 @@ body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;ba
 <label for="block">追加JSON（2 MBまで）</label><textarea id="block" rows="16" maxlength="2000000" spellcheck="false">{"components":[],"nets":[],"routes":[]}</textarea>
 <button id="apply" type="button" disabled>検証して一括追加</button><button id="replace-block" type="button" disabled>検証して一括更新・削除</button><p>一括更新では同じ入力欄に {"remove":{"components":[],"nets":[],"routes":[]},"add":{"components":[],"nets":[],"routes":[]}} を指定します。removeには部品番号・ネット名・配線IDを明示します。関連する削除や接続変更は自動では行わず、最終状態が不正なら全変更を拒否します。</p>
 <p id="status" role="status">空の基板を作成するか、独立設計を読み込んでください。</p></section>
-<section><h2>次の検証</h2><p>完全配線済みの対応設計から、ホスト側で新規独立DRC・Gerber・ドリル・配置基準点の照合を実行し、参考ZIPを直接保存できます。独立ERC結果とは別の新規検証です。実装中心・回転・部品在庫・発注は未承認です。</p><button id="author-fabrication" type="button" disabled>独立製造参考ZIPを生成・保存（発注不可）</button><button id="author-electrical-export" type="button" disabled>独立ERC・DRCと製造参考ZIPを一括生成・保存（発注不可）</button><p>一括処理は同じ生成基板とDRC結果を共有し、電気診断JSONをZIPに含みます。ERC合格やJLCPCB実装承認を意味しません。</p><button id="author-fabrication-cancel" type="button" disabled>取得中止</button><button id="author-evidence-save" type="button" disabled>同一設計の診断・製造ZIP照合記録JSONを保存（発注不可）</button><p>両方の独立検証を実行すると、診断全文と取得ZIPのSHA-256を同一設計のハッシュで関連付けて保存できます。生成基板とDRCルールの実ファイルSHA-256も照合します。別々の実行結果であり、ERC合格や発注を保証しません。</p><p id="author-evidence-parity" role="status">照合未実行</p><p id="author-fabrication-status" role="status">完全配線済みの新パッド形状設計が必要です。</p><button id="review-handoff" type="button" disabled>現在の設計を独立レビューへ引き継ぐ（未送信）</button><p>論理ネットがあり完全配線済みの対応する新パッド形状の設計のみ、同一オリジンの別画面へ作業コピーを渡せます。別画面で明示的に検証を承認するまではサーバーへ送信しません。以後の編集は反映されません。ポップアップが使えない場合はJSON保存・読込を使用してください。</p><p>対応する新パッド形状を含む設計はJSONを保存し、<a href="shaped-evidence-editor.html">独立製造・実装根拠レビュー</a>へ読み込めます。新規検証には対応するホスト型KiCadサービスが必要です。ここでの未配線数は論理上の参考値であり、物理的導通やDRCの結果ではありません。</p></section>
+<section><h2>次の検証</h2><p>完全配線済みの対応設計から、ホスト側で新規独立DRC・Gerber・ドリル・配置基準点の照合を実行し、参考ZIPを直接保存できます。独立ERC結果とは別の新規検証です。実装中心・回転・部品在庫・発注は未承認です。</p><button id="author-fabrication" type="button" disabled>独立製造参考ZIPを生成・保存（発注不可）</button><button id="author-electrical-export" type="button" disabled>独立ERC・DRCと製造参考ZIPを一括生成・保存（発注不可）</button><button id="author-tht-export" type="button" disabled>THT供給部品付き一括製造参考ZIPを生成・保存（発注不可）</button><p>一括処理は同じ生成基板とDRC結果を共有し、電気診断JSONをZIPに含みます。ERC合格やJLCPCB実装承認を意味しません。</p><button id="author-fabrication-cancel" type="button" disabled>取得中止</button><button id="author-evidence-save" type="button" disabled>同一設計の診断・製造ZIP照合記録JSONを保存（発注不可）</button><p>両方の独立検証を実行すると、診断全文と取得ZIPのSHA-256を同一設計のハッシュで関連付けて保存できます。生成基板とDRCルールの実ファイルSHA-256も照合します。別々の実行結果であり、ERC合格や発注を保証しません。</p><p id="author-evidence-parity" role="status">照合未実行</p><p id="author-fabrication-status" role="status">完全配線済みの新パッド形状設計が必要です。</p><button id="review-handoff" type="button" disabled>現在の設計を独立レビューへ引き継ぐ（未送信）</button><p>論理ネットがあり完全配線済みの対応する新パッド形状の設計のみ、同一オリジンの別画面へ作業コピーを渡せます。別画面で明示的に検証を承認するまではサーバーへ送信しません。以後の編集は反映されません。ポップアップが使えない場合はJSON保存・読込を使用してください。</p><p>対応する新パッド形状を含む設計はJSONを保存し、<a href="shaped-evidence-editor.html">独立製造・実装根拠レビュー</a>へ読み込めます。新規検証には対応するホスト型KiCadサービスが必要です。ここでの未配線数は論理上の参考値であり、物理的導通やDRCの結果ではありません。</p></section>
+</main>
 <script type="module" src="shaped-circuit-block-editor.js"></script></body></html>
