@@ -63,6 +63,7 @@ export function combinedFindingRows(report,summary,board,doc){
   if(!Array.isArray(erc?.sheets)||erc.sheets.length!==1||erc.sheets[0]?.path!=="/")fail();
   const index=combinedErcIdentityIndex(report.schematicPcb.erc.objectIdentities,doc);
   const rows=[],limit=100;
+  const ercCoverage=report.schematicPcb.erc.objectIdentities===undefined?null:{total:summary.erc.total,matched:0,displayedMatched:0};
   const short=(v,max)=>typeof v==="string"?v.slice(0,max):"";
   function add(kind,items,expected,checkSeverity){
     if(!Array.isArray(items)||items.length!==expected)fail();
@@ -72,9 +73,12 @@ export function combinedFindingRows(report,summary,board,doc){
       if(checkSeverity&&(typeof item.type!=="string"||typeof item.severity!=="string"))fail();
       const severity=item.severity==="error"?"error":item.severity==="warning"?"warning":"other";
       counts[severity]++;
+      const targets=kind==="ERC"?combinedErcTargets(item,index):[];
+      if(ercCoverage&&kind==="ERC"&&targets.length)ercCoverage.matched++;
       if(rows.length>=limit)continue;
+      if(ercCoverage&&kind==="ERC"&&targets.length)ercCoverage.displayedMatched++;
       const details=Array.isArray(item.items)?item.items.slice(0,8).map(x=>short(x?.description,240)).filter(Boolean):[];
-      rows.push({kind,severity,type:short(item.type,120)||kind,description:short(item.description,500),details,targets:kind==="ERC"?combinedErcTargets(item,index):[],markers:kind==="ERC"?[]:combinedPcbMarkers(item,drc?.coordinate_units,board)});
+      rows.push({kind,severity,type:short(item.type,120)||kind,description:short(item.description,500),details,targets,markers:kind==="ERC"?[]:combinedPcbMarkers(item,drc?.coordinate_units,board)});
     }
     return counts;
   }
@@ -82,5 +86,11 @@ export function combinedFindingRows(report,summary,board,doc){
   const b=add("DRC",drc?.violations,summary.drc.violations,true);
   add("未接続",drc?.unconnected_items,summary.drc.unconnected,false);
   for(const k of ["error","warning","other"])if(a[k]!==summary.erc[k]||b[k]!==summary.drc[k])fail();
-  return {rows,total:summary.erc.total+summary.drc.violations+summary.drc.unconnected};
+  return {rows,total:summary.erc.total+summary.drc.violations+summary.drc.unconnected,ercCoverage};
+}
+
+// Counts refer to findings, not pins or electrical correctness. Use the same eight-item limit as marker controls.
+export function combinedErcCoverageText(coverage){
+  if(coverage===null)return "ERC対象照合：対応情報なし（旧形式）";
+  return "ERC対象照合："+coverage.matched+" / "+coverage.total+" 件（UUID一致、各指摘先頭8項目まで）、表示中の位置表示可能："+coverage.displayedMatched+" 件、照合できない指摘："+(coverage.total-coverage.matched)+" 件";
 }
