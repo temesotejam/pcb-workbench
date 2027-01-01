@@ -174,3 +174,34 @@ import {combinedErcCoverageText} from '../site/shaped-combined-diagnostic-client
  }
  console.log(n+" ERC coverage assertions passed");
 }
+
+import {combinedPcbIdentityIndex,combinedPcbTargets} from '../site/shaped-combined-diagnostic-client.js';
+{
+ const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+ let n=0;const check=x=>{if(!x)throw Error("DRC object assertion");n++;};
+ for(const version of [1,2]){
+  const doc={version,components:[{ref:"U1",reference:{pads:[{pin:"1"},{pin:"2"}]}}],routes:[{id:"A"},{id:"B"}]};
+  const preview={pads:[{ref:"U1",pin:"1"},{ref:"U1",pin:"2"}],segments:[{},{},{}],vias:[{},{}]};
+  const groups=[{routeId:"A",segments:2,vias:1},{routeId:"B",segments:1,vias:1}];
+  const entries=[{uuid:id(1),kind:"footprint",ref:"U1"},{uuid:id(2),kind:"pad",ref:"U1",pin:"1"},{uuid:id(3),kind:"pad",ref:"U1",pin:"2"},
+   {uuid:id(4),kind:"segment",routeId:"A",index:0},{uuid:id(5),kind:"segment",routeId:"A",index:1},{uuid:id(6),kind:"via",routeId:"A",index:0},
+   {uuid:id(7),kind:"segment",routeId:"B",index:0},{uuid:id(8),kind:"via",routeId:"B",index:0}];
+  const before=JSON.stringify([doc,preview,groups,entries]),index=combinedPcbIdentityIndex(entries,doc,preview,groups);
+  check(index.size===8);check(index.get(id(7)).nodes[0]==='["segment",2]');check(index.get(id(8)).nodes[0]==='["via",1]');
+  check(index.get(id(1)).nodes.length===2);check(index.get(id(2)).nodes[0]==='["pad","U1","1"]');
+  const row={type:"clearance",severity:"error",items:[{uuid:id(7)},{uuid:id(7)},{uuid:id(1)},{uuid:"unknown",description:"U1:1"}]};
+  check(combinedPcbTargets(row,index).length===2);check(combinedPcbTargets(row,combinedPcbIdentityIndex(undefined)).length===0);
+  check(combinedPcbTargets({items:Array(8).fill({uuid:"unknown"}).concat({uuid:id(1)})},index).length===0);
+  const report={schematicPcb:{erc:{report:{sheets:[{path:"/",violations:[]}]}}},drc:{objectIdentities:entries,report:{violations:[row],unconnected_items:[row]}}};
+  const summary={erc:{total:0,error:0,warning:0,other:0},drc:{violations:1,error:1,warning:0,other:0,unconnected:1}};
+  check(combinedFindingRows(report,summary,undefined,doc,preview,groups).rows.every(r=>r.pcbTargets.length===2));
+  check(JSON.stringify([doc,preview,groups,entries])===before);
+  for(const edit of [a=>a[0].uuid=a[1].uuid,a=>a[1].pin="99",a=>a[4].index=0,a=>a[7].index=2,a=>a[5].routeId="X",a=>a.pop(),a=>a[0].kind="unknown"]){
+   const a=JSON.parse(JSON.stringify(entries));edit(a);let failed=false;try{combinedPcbIdentityIndex(a,doc,preview,groups)}catch{failed=true}check(failed);
+  }
+  for(const g of [[{...groups[0],segments:3},groups[1]],[groups[1],groups[0]],[{...groups[0],vias:0},groups[1]]]){
+   let failed=false;try{combinedPcbIdentityIndex(entries,doc,preview,g)}catch{failed=true}check(failed);
+  }
+ }
+ console.log(n+" DRC object assertions passed");
+}

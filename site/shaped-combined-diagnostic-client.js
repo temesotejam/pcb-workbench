@@ -57,11 +57,60 @@ export function combinedErcTargets(item,index){
   return result;
 }
 
-export function combinedFindingRows(report,summary,board,doc){
+// Bind the server UUIDs to the exact accepted preview; never infer from report coordinates.
+export function combinedPcbIdentityIndex(entries,doc,preview,groups){
+  if(entries===undefined)return new Map();
+  const fail=()=>{throw Error("DRCの設計オブジェクト対応が不正です");};
+  if(!Array.isArray(entries)||!Array.isArray(doc?.components)||!Array.isArray(doc?.routes)||
+     !Array.isArray(preview?.pads)||!Array.isArray(preview?.segments)||!Array.isArray(groups)||groups.length!==doc.routes.length)fail();
+  const expected=new Map(),key=(...values)=>JSON.stringify(values);
+  const add=(id,nodes)=>{if(expected.has(id))fail();expected.set(id,nodes);};
+  const padKeys=new Set(preview.pads.map(p=>key("pad",p.ref,p.pin)));
+  if(padKeys.size!==preview.pads.length)fail();
+  let padCount=0;
+  for(const c of doc.components){
+    const nodes=c.reference.pads.map(p=>{
+      const k=key("pad",c.ref,p.pin);if(!padKeys.has(k))fail();
+      add(k,[k]);padCount++;return k;
+    });
+    add(key("footprint",c.ref),nodes);
+  }
+  if(padCount!==padKeys.size)fail();
+  let segments=0,vias=0;
+  const viaCount=preview.vias?.length??0;
+  for(const [i,g] of groups.entries()){
+    if(g?.routeId!==doc.routes[i].id||!Number.isSafeInteger(g.segments)||g.segments<0||
+       !Number.isSafeInteger(g.vias)||g.vias<0||segments+g.segments>preview.segments.length||vias+g.vias>viaCount)fail();
+    for(let j=0;j<g.segments;j++)add(key("segment",g.routeId,j),[key("segment",segments++)]);
+    for(let j=0;j<g.vias;j++)add(key("via",g.routeId,j),[key("via",vias++)]);
+  }
+  if(segments!==preview.segments.length||vias!==viaCount||entries.length!==expected.size)fail();
+  const index=new Map(),seen=new Set();
+  for(const e of entries){
+    if(!e||typeof e.uuid!=="string"||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(e.uuid)||index.has(e.uuid))fail();
+    const id=e.kind==="footprint"?key(e.kind,e.ref):e.kind==="pad"?key(e.kind,e.ref,e.pin):
+      ["segment","via"].includes(e.kind)?key(e.kind,e.routeId,e.index):null;
+    if(!expected.has(id)||seen.has(id))fail();
+    seen.add(id);
+    index.set(e.uuid,{kind:e.kind,label:e.kind==="footprint"?e.ref:e.kind==="pad"?e.ref+":"+e.pin:e.routeId+" "+e.kind+" "+(e.index+1),nodes:expected.get(id)});
+  }
+  return index;
+}
+export function combinedPcbTargets(item,index){
+  const targets=[],seen=new Set();
+  for(const entry of Array.isArray(item?.items)?item.items.slice(0,8):[]){
+    const id=entry?.uuid;
+    if(index.has(id)&&!seen.has(id)){seen.add(id);targets.push(index.get(id));}
+  }
+  return targets;
+}
+
+export function combinedFindingRows(report,summary,board,doc,preview,groups){
   const fail=()=>{throw Error("独立診断の指摘明細と件数が一致しません");};
   const erc=report?.schematicPcb?.erc?.report,drc=report?.drc?.report;
   if(!Array.isArray(erc?.sheets)||erc.sheets.length!==1||erc.sheets[0]?.path!=="/")fail();
   const index=combinedErcIdentityIndex(report.schematicPcb.erc.objectIdentities,doc);
+  const pcbIndex=combinedPcbIdentityIndex(report.drc?.objectIdentities,doc,preview,groups);
   const rows=[],limit=100;
   const ercCoverage=report.schematicPcb.erc.objectIdentities===undefined?null:{total:summary.erc.total,matched:0,displayedMatched:0};
   const short=(v,max)=>typeof v==="string"?v.slice(0,max):"";
@@ -78,7 +127,7 @@ export function combinedFindingRows(report,summary,board,doc){
       if(rows.length>=limit)continue;
       if(ercCoverage&&kind==="ERC"&&targets.length)ercCoverage.displayedMatched++;
       const details=Array.isArray(item.items)?item.items.slice(0,8).map(x=>short(x?.description,240)).filter(Boolean):[];
-      rows.push({kind,severity,type:short(item.type,120)||kind,description:short(item.description,500),details,targets,markers:kind==="ERC"?[]:combinedPcbMarkers(item,drc?.coordinate_units,board)});
+      rows.push({kind,severity,type:short(item.type,120)||kind,description:short(item.description,500),details,targets,pcbTargets:kind==="ERC"?[]:combinedPcbTargets(item,pcbIndex),markers:kind==="ERC"?[]:combinedPcbMarkers(item,drc?.coordinate_units,board)});
     }
     return counts;
   }
