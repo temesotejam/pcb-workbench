@@ -719,6 +719,37 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 assert json.loads(Path(downloaded.value.path()).read_text(encoding="utf8")) == diagnostic
                 assert author.locator("#current").input_value().encode() == raw_source
                 print("Live browser independent ERC/DRC findings:", fixture["id"], total, flush=True)
+                # Direct fresh export from the authoring editor, without an evidence-tab handoff.
+                direct_endpoint = origin + "/api/shaped-plated-assembly-reference"
+                expect(author.locator("#author-fabrication")).to_be_enabled()
+                direct_posts = []
+                def observe_direct(request):
+                    if request.method == "POST":
+                        direct_posts.append(request.url)
+                author.on("request", observe_direct)
+                author.once("dialog", lambda dialog: dialog.dismiss())
+                author.locator("#author-fabrication").click()
+                assert not direct_posts
+                author.once("dialog", lambda dialog: dialog.accept())
+                with author.expect_download(timeout=390000) as direct_download:
+                    with author.expect_response(lambda response: response.url == direct_endpoint and response.request.method == "POST", timeout=390000) as direct_received:
+                        author.locator("#author-fabrication").click()
+                    assert direct_received.value.status == 200
+                    assert direct_received.value.request.post_data_buffer == raw_source
+                downloaded_bytes = Path(direct_download.value.path()).read_bytes()
+                assert direct_download.value.suggested_filename == "PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip"
+                assert hashlib.sha256(downloaded_bytes).hexdigest() == direct_received.value.headers["x-pcbwb-bundle-sha256"]
+                assert direct_received.value.headers["x-pcbwb-source-sha256"] == hashlib.sha256(raw_source).hexdigest()
+                with zipfile.ZipFile(io.BytesIO(downloaded_bytes)) as direct_zip:
+                    direct_manifest = json.loads(direct_zip.read("review-manifest.json"))
+                    assert json.loads(direct_zip.read("design.json")) == doc
+                    assert direct_manifest["orderReady"] is False and direct_manifest["manufacturingQualified"] is False
+                    assert direct_manifest["drc"]["errors"] == direct_manifest["drc"]["unconnected"] == 0
+                    assert direct_manifest["copperLayers"] == (4 if doc["version"] == 2 else 2)
+                expect(author.locator("#author-fabrication-status")).to_contain_text("参考製造ZIP内部照合済み")
+                assert direct_posts == [direct_endpoint]
+                author.remove_listener("request", observe_direct)
+                assert author.locator("#current").input_value().encode() == raw_source
                 with author.expect_popup() as opened:
                     author.locator("#review-handoff").click()
                 review = opened.value
