@@ -1,4 +1,5 @@
 import {boundCombinedSummary,combinedFindingRows,combinedErcCoverageText,authorEvidenceReceipt} from "./shaped-combined-diagnostic-client.js";
+import {shapedCatalogBomPreflight,encodeShapedCatalogBomSnapshot} from "./shaped-catalog-bom-preflight.js";
 import {encodeShapedElectricalSnapshot} from "./shaped-electrical-review.js";
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,setShapedSchematicPresentation,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
 import {auditShapedPinConnections,documentedShapedSymbol,documentedShapedLayoutSymbol} from "./shaped-pin-connections.js";
@@ -437,6 +438,7 @@ function drawSchematic(){
   const catalogRows=catalogPinRows();
   drawElectricalReview(catalogRows);
   drawCatalogElectricalSnapshot();
+  drawCatalogBomPreflight();
   drawDocumentedSymbols(catalogRows);
   if(schematicLayout&&current){
     try{schematicLayout=parseShapedSchematicLayout(current,schematicLayout);}
@@ -680,6 +682,37 @@ $("catalog-electrical-save").onclick=()=>{
   }catch(e){$("catalog-electrical-summary").textContent="保存不可："+e.message;}
 };
 
+
+// Same accepted model and catalog used by the existing pin advisory. No upload.
+function drawCatalogBomPreflight(){
+  const summary=$("catalog-bom-summary"),list=$("catalog-bom-rows"),save=$("catalog-bom-save");
+  list.replaceChildren();save.disabled=true;
+  summary.textContent="設計と登録済みカタログが必要です。";
+  if(!current?.components.length||!pinCatalog)return;
+  try{
+    const report=shapedCatalogBomPreflight(current,pinCatalog);
+    summary.textContent="登録識別一致 "+report.matched+" / "+report.count+" 部品、未照合 "+report.unresolved+" 部品（在庫・実装未確認）";
+    for(const row of report.rows){
+      const li=document.createElement("li");
+      li.dataset.bomRef=row.ref;li.dataset.bomStatus=row.status;
+      li.textContent=row.ref+" / "+row.manufacturerPart+" / "+row.package+" / "+(row.declaredLcsc??"LCSC未指定")+" — "+row.status;
+      list.append(li);
+    }
+    save.disabled=false;
+  }catch(e){summary.textContent="部品照合不可："+e.message;}
+}
+$("catalog-bom-save").onclick=async()=>{
+  if($("catalog-bom-save").disabled)return;
+  const model=current,catalog=pinCatalog;
+  if(!model||!catalog)return;
+  try{
+    const report=await encodeShapedCatalogBomSnapshot(model,catalog);
+    if(current!==model||pinCatalog!==catalog)return;
+    const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)+"\n"],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="DO_NOT_ORDER-catalog-bom-preflight.json";
+    document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(e){if(current===model&&pinCatalog===catalog)$("catalog-bom-summary").textContent="保存不可："+e.message;}
+};
 
 // Explicit server diagnostic for the accepted bare shaped snapshot. Never uploads on redraw.
 let combinedGeneration=0,combinedController=null,combinedResult=null,authorFabricationEvidence=null;
