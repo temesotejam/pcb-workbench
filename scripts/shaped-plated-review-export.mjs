@@ -59,7 +59,10 @@ export function electricalExportEvidence(model,catalog,sources,drcRaw,cross){
     drcCounts:counts,schematicPcb:cross,ercPassed:false,manufacturingQualified:false,orderReady:false};
 }
 export function exportShapedReview(inputPath,outputPath,{assemblyReference=false,electricalCatalogPath}={}){
+  const catalogFileSha256=electricalCatalogPath===undefined?undefined:fileRecord(electricalCatalogPath).sha256;
   const catalog=electricalCatalogPath===undefined?undefined:readJson(electricalCatalogPath);
+  if(catalog!==undefined&&fileRecord(electricalCatalogPath).sha256!==catalogFileSha256)
+    throw Error("Electrical catalog changed while reading");
   const model=readJson(inputPath);
   const report=buildRoundThtReviewBoard(model,{allowFourLayer:true,allowVias:true,editingOnly:true,
     allowShapedPlated:true,includeShapedReviewBoard:true,includePreview:true,includeRouteIdentity:true});
@@ -116,7 +119,8 @@ export function exportShapedReview(inputPath,outputPath,{assemblyReference=false
       writeFileSync(join(dir,"electrical-diagnostic.json"),bytes);
       electricalPaths.push("electrical-diagnostic.json");
     }
-    if(sha(drcRaw)!==fileRecord(drcPath).sha256||
+    if((catalog!==undefined&&fileRecord(electricalCatalogPath).sha256!==catalogFileSha256)||
+       sha(drcRaw)!==fileRecord(drcPath).sha256||
        Object.entries(sources).some(([n,v])=>sha(v)!==fileRecord(join(dir,n)).sha256)||
        json(inventory())!==json(before))throw Error("Review input changed after diagnostic");
     const paths=[...Object.keys(sources),"drc.json",...names.map(n=>"plots/"+n),...assemblyPaths,...electricalPaths];
@@ -124,7 +128,7 @@ export function exportShapedReview(inputPath,outputPath,{assemblyReference=false
     const manifest={format:"pcbwb-shaped-plated-fabrication-review",version:1,status:"review-only",
       orderReady:false,manufacturingQualified:false,independentDrcExecuted:true,copperLayers:four?4:2,
       drc,audit,files,...(assembly?{assemblyReference:assembly}:{}),
-      ...(electricalPaths.length?{electricalDiagnostic:{file:"electrical-diagnostic.json",singleExportExecution:true,ercPassed:false}}:{}),limitations:["No Gerber X2 net attribute verification","No filled zones, bottom SMD or silkscreen export",
+      ...(electricalPaths.length?{electricalDiagnostic:{file:"electrical-diagnostic.json",singleExportExecution:true,ercPassed:false,catalogFileSha256}}:{}),limitations:["No Gerber X2 net attribute verification","No filled zones, bottom SMD or silkscreen export",
         "No JLCPCB upload BOM/CPL or supplier, plating, stackup, assembly or order qualification","Unaudited Gerber job metadata omitted"]};
     writeFileSync(join(dir,"review-manifest.json"),json(manifest));
     if(assemblyReference===true){
