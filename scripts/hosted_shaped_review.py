@@ -49,13 +49,14 @@ def validate_independent_anchor_evidence(m, components, *, filled_zone=False):
         seen.add(ref)
 
 
-def validate_catalog_bom_evidence(b, model, design_sha, catalog_sha):
+def validate_catalog_bom_evidence(b, model, design_sha, catalog_sha, *, selections=None):
     """Check reference-only row/group parity; no independent supplier lookup."""
     def require(condition):
         if not condition:
             raise ValueError("Invalid catalog BOM evidence")
     components = model["components"]
-    require(isinstance(b, dict) and b.get("format") == "pcbwb-shaped-catalog-bom-preflight"
+    require(isinstance(b, dict) and b.get("format") == ("pcbwb-shaped-explicit-tht-bom-preflight"
+                if selections is not None else "pcbwb-shaped-catalog-bom-preflight")
             and type(b.get("version")) is int and b["version"] == 1
             and b.get("designSha256") == design_sha and b.get("catalogSnapshotSha256") == catalog_sha
             and b.get("copperLayers") == (4 if model["version"] == 2 else 2)
@@ -72,6 +73,10 @@ def validate_catalog_bom_evidence(b, model, design_sha, catalog_sha):
         declared = lcsc if mount == "smd" and isinstance(lcsc, str) and re.fullmatch(r"C[1-9][0-9]{0,11}", lcsc) else None
         statuses = ("explicit-supplier-binding-required",) if mount == "tht" else (
             ("not-in-snapshot", "identity-mismatch", "snapshot-match") if declared else ("missing-lcsc",))
+        if selections is not None and c["ref"] in selections:
+            require(mount == "tht")
+            declared = selections[c["ref"]]
+            statuses = ("snapshot-match",)
         require(isinstance(row, dict) and row.get("ref") == c["ref"] and row.get("mount") == mount
                 and row.get("manufacturerPart") == p["manufacturerPart"] and row.get("package") == p["package"]
                 and "declaredLcsc" in row and row["declaredLcsc"] == declared and row.get("status") in statuses)
@@ -136,8 +141,50 @@ def validate_electrical_delivery(manifest, files, catalog_sha256):
     require(counts == expected and all(type(v) is int for v in counts.values()))
 
 
+def validate_explicit_tht_delivery(manifest, files, design_raw, binding_raw):
+    """Bind the selected sidecar and the exact submitted design bytes to the archive."""
+    def require(condition):
+        if not condition:
+            raise ValueError("Invalid explicit THT delivery")
+    require(manifest.get("explicitThtBomEvidence") == {
+        "file": "tht-bom-evidence.json", "bindingFile": "tht-supplier-bindings.json", "orderReady": False}
+        and manifest["explicitThtBomEvidence"]["orderReady"] is False)
+    require(files["design.json"] == design_raw
+            and files["tht-supplier-bindings.json"] == binding_raw
+            and 0 < len(binding_raw) <= 65536)
+    design_sha = hashlib.sha256(design_raw).hexdigest()
+    binding = json.loads(binding_raw)
+    model = json.loads(design_raw)
+    require(isinstance(binding, dict) and set(binding) == {"format", "version", "designSha256", "bindings"}
+            and binding["format"] == "pcbwb-tht-supplier-bindings"
+            and type(binding["version"]) is int and binding["version"] == 1
+            and binding["designSha256"] == design_sha
+            and isinstance(binding["bindings"], list)
+            and 0 < len(binding["bindings"]) <= len(model["components"]) <= 64)
+    tht_refs = {c["ref"] for c in model["components"] if c["reference"]["format"] in
+                ("pcbwb-round-tht-reference", "pcbwb-shaped-tht-reference")}
+    selected = {}
+    for row in binding["bindings"]:
+        require(isinstance(row, dict) and set(row) == {"ref", "lcsc"}
+                and isinstance(row["ref"], str) and row["ref"] in tht_refs
+                and row["ref"] not in selected and isinstance(row["lcsc"], str)
+                and re.fullmatch(r"C[1-9][0-9]{0,11}", row["lcsc"]) is not None)
+        selected[row["ref"]] = row["lcsc"]
+    evidence = json.loads(files["tht-bom-evidence.json"])
+    electrical = json.loads(files["electrical-diagnostic.json"])
+    baseline = electrical["catalogBomPreflight"]
+    require(isinstance(evidence, dict)
+            and type(evidence.get("bindingCount")) is int and evidence["bindingCount"] == len(selected)
+            and evidence.get("bindingFileSha256") == hashlib.sha256(binding_raw).hexdigest())
+    validate_catalog_bom_evidence(evidence, model, design_sha,
+                                  electrical["schematicPcb"]["erc"]["catalogSha256"],
+                                  selections=selected)
+    require(all(row == old for row, old in zip(evidence["rows"], baseline["rows"])
+                if row["ref"] not in selected))
+
+
 def package_shaped_review(directory, document, limit, *, assembly_reference=False, filled_zone=False,
-                          electrical_catalog_sha256=None):
+                          electrical_catalog_sha256=None, explicit_tht_inputs=None):
     """Bind exact file inventory, design and audit records before ZIP delivery.
 
     The trusted exporter already ran independent DRC and geometry audits.
@@ -270,6 +317,11 @@ def package_shaped_review(directory, document, limit, *, assembly_reference=Fals
         fixed.add("electrical-diagnostic.json")
     else:
         require("electricalDiagnostic" not in m)
+    if explicit_tht_inputs is not None:
+        require(electrical_catalog_sha256 is not None and assembly_reference and not filled_zone)
+        fixed |= {"tht-supplier-bindings.json", "tht-bom-evidence.json"}
+    else:
+        require("explicitThtBomEvidence" not in m)
     require(set(records) == fixed | {"plots/" + n for n in names}
             and {p.name for p in directory.iterdir()} == fixed | {"plots", "review-manifest.json", "DO_NOT_ORDER.txt"})
     plots = directory / "plots"
@@ -311,6 +363,8 @@ def package_shaped_review(directory, document, limit, *, assembly_reference=Fals
             and all(v["severity"] == "warning" for v in drc["violations"]))
     if electrical_catalog_sha256 is not None:
         validate_electrical_delivery(m, files, electrical_catalog_sha256)
+    if explicit_tht_inputs is not None:
+        validate_explicit_tht_delivery(m, files, *explicit_tht_inputs)
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in sorted(files.items()):

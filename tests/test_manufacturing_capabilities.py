@@ -38,6 +38,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             shaped_review_runner=runner("shaped", b"shaped"),
             shaped_assembly_runner=runner("shaped-assembly", b"shaped-assembly"),
             shaped_electrical_export_runner=runner("shaped-electrical", b"shaped-electrical"),
+            shaped_tht_export_runner=runner("shaped-tht", b"shaped-tht"),
             shaped_zone_runner=runner("shaped-zone", b"shaped-zone"),
             shaped_zone_assembly_runner=runner("shaped-zone-assembly", b"shaped-zone-assembly"),
             reference_runner=runner("reference", b'{"orderReady":false}'))
@@ -57,6 +58,25 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
         finally:
             with_connection.close()
 
+    def test_explicit_tht_envelope(self):
+        from unittest.mock import patch
+        design = '{"version":1, "note":"日本語"}'
+        bindings = '{"bindings":[]}'
+        body = json.dumps({"designJson": design, "bindingsJson": bindings}).encode()
+        with patch.object(server, "shaped_plated_review", return_value=b"zip") as run:
+            self.assertEqual(server.shaped_tht_export(body), b"zip")
+            run.assert_called_once_with(design.encode(), assembly_reference=True,
+                                        electrical_export=True, binding_source=bindings.encode())
+            run.reset_mock()
+            for request in (None, {}, {"designJson": {}, "bindingsJson": bindings},
+                            {"designJson": design, "bindingsJson": "x" * 65537},
+                            {"designJson": design, "bindingsJson": bindings, "catalog": {}},
+                            {"designJson": "", "bindingsJson": bindings}):
+                with self.subTest(request=type(request)):
+                    with self.assertRaises(server.Rejected):
+                        server.shaped_tht_export(json.dumps(request).encode())
+            run.assert_not_called()
+
     def test_all_legacy_capabilities_match_get_and_head(self):
         status, headers, raw = self.request("GET", server.CAPABILITIES_API)
         self.assertEqual(status, 200)
@@ -69,6 +89,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
             server.SHAPED_REVIEW_API: "zip",
             server.SHAPED_ASSEMBLY_API: "zip",
             server.SHAPED_ELECTRICAL_EXPORT_API: "zip",
+            server.SHAPED_THT_EXPORT_API: "zip",
             server.SHAPED_ZONE_API: "zip",
             server.SHAPED_ZONE_ASSEMBLY_API: "zip",
             server.COMMON_MIXED_FOUR_ZONED_SILK_PREVIEW_API: "json",
@@ -154,6 +175,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
                 (server.SHAPED_REVIEW_API, "shaped", server.SHAPED_REVIEW_FILENAME),
                 (server.SHAPED_ASSEMBLY_API, "shaped-assembly", server.SHAPED_ASSEMBLY_FILENAME),
                 (server.SHAPED_ELECTRICAL_EXPORT_API, "shaped-electrical", server.SHAPED_ELECTRICAL_EXPORT_FILENAME),
+                (server.SHAPED_THT_EXPORT_API, "shaped-tht", server.SHAPED_THT_EXPORT_FILENAME),
                 (server.SHAPED_ZONE_API, "shaped-zone", server.SHAPED_ZONE_FILENAME),
                 (server.SHAPED_ZONE_ASSEMBLY_API, "shaped-zone-assembly", server.SHAPED_ZONE_ASSEMBLY_FILENAME),
                 (server.COMMON_SINGLE_FOUR_API, "single", server.COMMON_SINGLE_FOUR_FILENAME),
