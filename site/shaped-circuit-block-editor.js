@@ -1,4 +1,4 @@
-import {boundCombinedSummary,combinedFindingRows,combinedErcCoverageText} from "./shaped-combined-diagnostic-client.js";
+import {boundCombinedSummary,combinedFindingRows,combinedErcCoverageText,authorEvidenceReceipt} from "./shaped-combined-diagnostic-client.js";
 import {encodeShapedElectricalSnapshot} from "./shaped-electrical-review.js";
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,setShapedSchematicPresentation,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
 import {auditShapedPinConnections,documentedShapedSymbol,documentedShapedLayoutSymbol} from "./shaped-pin-connections.js";
@@ -682,7 +682,7 @@ $("catalog-electrical-save").onclick=()=>{
 
 
 // Explicit server diagnostic for the accepted bare shaped snapshot. Never uploads on redraw.
-let combinedGeneration=0,combinedController=null,combinedResult=null;
+let combinedGeneration=0,combinedController=null,combinedResult=null,authorFabricationEvidence=null;
 const combinedEligible=()=>!!(current?.components.length&&acceptedReport?.shapedPlatedPreview);
 function clearCombinedMarkers(){
   for(const node of $("block-preview").querySelectorAll("[data-combined-marker]"))node.remove();
@@ -743,7 +743,7 @@ function showCombinedPcbTargets(button,targets,snapshot,token){
 function resetCombinedDiagnostic(){
   clearCombinedMarkers();
   ++combinedGeneration;combinedController?.abort();combinedController=null;combinedResult=null;
-  $("combined-run").disabled=!combinedEligible();$("combined-save").disabled=true;
+  $("combined-run").disabled=!combinedEligible();$("combined-save").disabled=true;syncAuthorEvidence();
   $("combined-findings").replaceChildren();$("combined-finding-count").textContent="";
   $("combined-summary").textContent=combinedEligible()?"未実行・設計変更後は再実行が必要です。":"新パッド形状の設計が必要です。";
 }
@@ -808,7 +808,7 @@ $("combined-run").onclick=async()=>{
     combinedResult={snapshot,report};
     const {erc,drc,draftRatlines}=summary;
     $("combined-summary").textContent="独立診断実行済み / ERC：エラー "+erc.error+"、警告 "+erc.warning+"、その他 "+erc.other+" / DRC：エラー "+drc.error+"、警告 "+drc.warning+"、その他 "+drc.other+"、未接続 "+drc.unconnected+" / 下書き未配線リンク "+draftRatlines+"（発注不可・合格判定なし）";
-    $("combined-save").disabled=false;
+    $("combined-save").disabled=false;syncAuthorEvidence();
   }catch(e){if(active())$("combined-summary").textContent="診断不可："+(controller.signal.aborted?"時間制限":e.message);}
   finally{clearTimeout(timer);if(active()){combinedController=null;$("combined-run").disabled=!combinedEligible();}}
 };
@@ -989,13 +989,34 @@ $("save").onclick=()=>{
  // Fresh manufacturing review from the accepted authoring snapshot, not a prior
  // diagnostic verdict. The existing client validates the entire returned ZIP.
 let authorFabricationController=null;
+function currentAuthorEvidence(){
+  if(!current||combinedResult?.snapshot!==current||authorFabricationEvidence?.snapshot!==current)return null;
+  const {sourceSha256,archiveSha256}=authorFabricationEvidence;
+  if(combinedResult.report.requestSha256!==sourceSha256)return null;
+  return authorEvidenceReceipt(combinedResult.report,sourceSha256,archiveSha256,current.version);
+}
+function syncAuthorEvidence(){
+  $("author-evidence-save").disabled=true;
+  try{
+    if(currentAuthorEvidence())$("author-evidence-save").disabled=false;
+  }catch{} // incompatible or stale evidence stays unavailable
+}
+$("author-evidence-save").onclick=()=>{
+  try{
+    const receipt=currentAuthorEvidence();if(!receipt)return;
+    const url=URL.createObjectURL(new Blob([JSON.stringify(receipt)],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="DO_NOT_ORDER-author-review-evidence.json";
+    try{document.body.append(a);a.click();}
+    finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+  }catch(e){$("author-fabrication-status").textContent="照合記録保存不可："+e.message;}
+};
 const authorFabricationEligible=()=>!!(current?.nets.length&&acceptedReport?.shapedPlatedPreview&&acceptedReport.preview.ratlines.length===0);
 function syncAuthorFabrication(){
   $("author-fabrication").disabled=!authorFabricationEligible()||!!authorFabricationController;
   $("author-fabrication-cancel").disabled=!authorFabricationController||authorFabricationController.signal.aborted;
 }
 function resetAuthorFabrication(){
-  authorFabricationController?.abort();authorFabricationController=null;syncAuthorFabrication();
+  authorFabricationController?.abort();authorFabricationController=null;authorFabricationEvidence=null;syncAuthorFabrication();syncAuthorEvidence();
   $("author-fabrication-status").textContent=authorFabricationEligible()?"未取得・新規独立検証が必要です。":"完全配線済みの新パッド形状設計が必要です。";
 }
 $("author-fabrication-cancel").onclick=()=>{authorFabricationController?.abort();syncAuthorFabrication();};
@@ -1003,7 +1024,7 @@ $("author-fabrication").onclick=async()=>{
   if(!authorFabricationEligible()||authorFabricationController)return;
   if(!window.confirm("現在の設計JSONを同一オリジンの製造参考検証サービスへ送信します。発注・製造承認は行いません。続行しますか？"))return;
   const snapshot=current,controller=new AbortController();
-  authorFabricationController=controller;syncAuthorFabrication();
+  authorFabricationController=controller;authorFabricationEvidence=null;syncAuthorFabrication();syncAuthorEvidence();
   const active=()=>current===snapshot&&authorFabricationController===controller;
   const output=$("author-fabrication-status");
   output.textContent="新規独立製造参考検証中…";
@@ -1014,10 +1035,15 @@ $("author-fabrication").onclick=async()=>{
     if(!active())return;
     if(controller.signal.aborted)throw Error("取得中断");
     const bytes=session.archiveBytes();
+    const sha=async raw=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",raw)),b=>b.toString(16).padStart(2,"0")).join("");
+    const sourceSha256=await sha(source),archiveSha256=await sha(bytes);
+    if(!active())return;
+    if(controller.signal.aborted)throw Error("取得中断");
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
     const a=document.createElement("a");a.href=url;a.download="PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip";
     try{document.body.append(a);a.click();}
     finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+    authorFabricationEvidence={snapshot,sourceSha256,archiveSha256};syncAuthorEvidence();
     output.textContent="新規独立DRC・参考製造ZIP内部照合済み。Gerber・ドリル・配置基準点参考CSV（発注不可・ERC合格判定なし）。";
   }catch(e){if(active())output.textContent=controller.signal.aborted?"取得中止（サーバー処理が継続する場合があります）":"製造参考ZIP取得不可："+e.message;}
   finally{clearTimeout(timer);if(active()){authorFabricationController=null;syncAuthorFabrication();}}
