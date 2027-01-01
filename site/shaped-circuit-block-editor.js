@@ -8,7 +8,7 @@ import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,
 import {offerShapedReview} from "./shaped-review-handoff.js";
 import {requestParts,uniqueLocalReferenceIndex} from "./live-part-search.js";
 const $=id=>document.getElementById(id);
-const LIMIT=2000000, options={allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true,includePreview:true};
+const LIMIT=2000000, options={allowFourLayer:true,allowVias:true,editingOnly:true,allowShapedPlated:true,includePreview:true,includeDiagnosticRouteGroups:true};
 let current=null,epoch=0,acceptedReport=null,selectedPins=[],library=[],history=null,symbolMaps=[],schematicLayout=null,schematicWireName=null;
 let pinCatalog=null,catalogGeneration=0;
 const status=message=>{$("status").textContent=message;};
@@ -686,6 +686,7 @@ const combinedEligible=()=>!!(current?.components.length&&acceptedReport?.shaped
 function clearCombinedMarkers(){
   for(const node of $("block-preview").querySelectorAll("[data-combined-marker]"))node.remove();
   for(const node of $("logical-schematic").querySelectorAll("[data-combined-erc-marker]"))node.remove();
+  for(const node of $("block-preview").querySelectorAll("[data-combined-pcb-marker]"))node.remove();
   for(const button of $("combined-findings").querySelectorAll("[data-combined-show]"))button.setAttribute("aria-pressed","false");
 }
 function showCombinedMarkers(button,markers,snapshot,token){
@@ -716,6 +717,27 @@ function showCombinedErcTargets(button,targets,snapshot,token){
     node.append(marker);first??=node;
   }
   if(first){button.setAttribute("aria-pressed","true");first.scrollIntoView({block:"center"});}
+}
+function showCombinedPcbTargets(button,targets,snapshot,token){
+  if(current!==snapshot||combinedGeneration!==token||combinedResult?.snapshot!==snapshot)return;
+  const wasActive=button.getAttribute("aria-pressed")==="true";
+  clearCombinedMarkers();if(wasActive)return;
+  const root=$("block-preview"),nodes=new Map();
+  for(const node of root.querySelectorAll("[data-combined-pcb-key]")){
+    const key=node.getAttribute("data-combined-pcb-key");
+    nodes.set(key,nodes.has(key)?null:node);
+  }
+  let shown=0;
+  for(const key of new Set(targets.flatMap(t=>t.nodes))){
+    const node=nodes.get(key);if(!node)continue;
+    const tag=node.localName,attrs={};
+    for(const name of ["x","y","width","height","rx","cx","cy","r","x1","y1","x2","y2","transform","stroke-linecap"])
+      if(node.hasAttribute(name))attrs[name]=node.getAttribute(name);
+    svg(tag,{...attrs,fill:"none",stroke:"#ff7090","stroke-width":tag==="line"?Number(node.getAttribute("stroke-width"))+.22:.18,
+      "pointer-events":"none","data-combined-pcb-marker":key,"aria-hidden":"true"});
+    shown++;
+  }
+  if(shown){button.setAttribute("aria-pressed","true");root.scrollIntoView({block:"center"});}
 }
 function resetCombinedDiagnostic(){
   clearCombinedMarkers();
@@ -756,7 +778,7 @@ $("combined-run").onclick=async()=>{
     const report=await readCombinedResponse(response);
     if(!active())return;
     const summary=boundCombinedSummary(report,hash,snapshot.version);
-    const findings=combinedFindingRows(report,summary,snapshot.board,snapshot);
+    const findings=combinedFindingRows(report,summary,snapshot.board,snapshot,acceptedReport.preview,acceptedReport.diagnosticRouteGroups);
     const fragment=document.createDocumentFragment();
     for(const row of findings.rows){
       const li=document.createElement("li");li.textContent=row.kind+" / "+row.severity+" / "+row.type+(row.description?"： "+row.description:"");
@@ -767,6 +789,12 @@ $("combined-run").onclick=async()=>{
         button.setAttribute("data-combined-show","true");button.setAttribute("data-combined-erc-show","true");button.setAttribute("aria-pressed","false");
         button.onclick=()=>showCombinedErcTargets(button,row.targets,snapshot,token);li.append(button);
       }
+      if(row.pcbTargets.length){
+        const button=document.createElement("button");button.type="button";
+        button.textContent=" PCB上の対応オブジェクトを表示・解除 ("+row.pcbTargets.map(t=>t.label).join(", ")+")";
+        button.setAttribute("data-combined-show","true");button.setAttribute("data-combined-pcb-show","true");button.setAttribute("aria-pressed","false");
+        button.onclick=()=>showCombinedPcbTargets(button,row.pcbTargets,snapshot,token);li.append(button);
+      }
       if(row.markers.length){
         const button=document.createElement("button");button.type="button";button.textContent=" PCB上の報告位置を表示・解除 ("+row.markers.length+")";
         button.setAttribute("data-combined-show","true");button.setAttribute("aria-pressed","false");
@@ -775,7 +803,7 @@ $("combined-run").onclick=async()=>{
       fragment.append(li);
     }
     $("combined-findings").replaceChildren(fragment);
-    $("combined-finding-count").textContent=findings.rows.length+" / "+findings.total+" 件（詳細はJSON、PCB位置は報告座標・ERCはUUID一致のみ参考表示）。 "+combinedErcCoverageText(findings.ercCoverage);
+    $("combined-finding-count").textContent=findings.rows.length+" / "+findings.total+" 件（詳細はJSON、PCB位置は報告座標・対応オブジェクトはUUID一致のみ参考表示）。 "+combinedErcCoverageText(findings.ercCoverage);
     combinedResult={snapshot,report};
     const {erc,drc,draftRatlines}=summary;
     $("combined-summary").textContent="独立診断実行済み / ERC：エラー "+erc.error+"、警告 "+erc.warning+"、その他 "+erc.other+" / DRC：エラー "+drc.error+"、警告 "+drc.warning+"、その他 "+drc.other+"、未接続 "+drc.unconnected+" / 下書き未配線リンク "+draftRatlines+"（発注不可・合格判定なし）";
@@ -821,14 +849,14 @@ function drawPreview(){
   const {width:w,height:h}=current.board,{pads,segments,ratlines,vias=[]}=acceptedReport.preview;
   $("block-preview").setAttribute("viewBox",[-w/2-1,-h/2-1,w+2,h+2].join(" "));
   svg("rect",{x:-w/2,y:-h/2,width:w,height:h,"data-board-surface":"true",fill:"#254b3b",stroke:"#9cb8a6","stroke-width":.08});
-  for(const p of segments)svg("line",{x1:p.from.x,y1:-p.from.y,x2:p.to.x,y2:-p.to.y,stroke:layerColor[p.layer],"stroke-width":p.width,"stroke-linecap":"round","data-layer":p.layer});
+  for(const [i,p] of segments.entries())svg("line",{x1:p.from.x,y1:-p.from.y,x2:p.to.x,y2:-p.to.y,stroke:layerColor[p.layer],"stroke-width":p.width,"stroke-linecap":"round","data-layer":p.layer,"data-combined-pcb-key":JSON.stringify(["segment",i])});
   for(const p of ratlines)svg("line",{x1:p.from.x,y1:-p.from.y,x2:p.to.x,y2:-p.to.y,stroke:"#f0e6ae","stroke-width":.12,"stroke-dasharray":".45 .3","data-ratline":p.net});
-  for(const p of vias){
-    svg("circle",{cx:p.x,cy:-p.y,r:p.diameter/2,fill:"#d7b773","data-via":p.net});
+  for(const [i,p] of vias.entries()){
+    svg("circle",{cx:p.x,cy:-p.y,r:p.diameter/2,fill:"#d7b773","data-via":p.net,"data-combined-pcb-key":JSON.stringify(["via",i])});
     svg("circle",{cx:p.x,cy:-p.y,r:p.drill/2,fill:"#19232e"});
   }
   for(const p of pads){
-    const id=pinKey(p),attrs={fill:"#d7b773","data-pad":id,tabindex:0,role:"button","aria-label":id};
+    const id=pinKey(p),attrs={fill:"#d7b773","data-pad":id,"data-combined-pcb-key":JSON.stringify(["pad",p.ref,p.pin]),tabindex:0,role:"button","aria-label":id};
     const node=p.shape==="circle"?svg("circle",{...attrs,cx:p.x,cy:-p.y,r:p.radius}):
       svg("rect",{...attrs,x:p.x-p.width/2,y:-p.y-p.height/2,width:p.width,height:p.height,
         rx:p.shape==="pill"?p.radius:0,transform:"rotate("+(-p.rotation)+" "+p.x+" "+(-p.y)+")"});

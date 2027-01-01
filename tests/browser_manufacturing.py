@@ -690,7 +690,20 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                     expect(author.locator("#logical-schematic [data-combined-erc-marker]")).to_have_count(len(target_rows[0]))
                     erc_buttons.first.click()
                     expect(author.locator("#logical-schematic [data-combined-erc-marker]")).to_have_count(0)
-                buttons = author.locator("[data-combined-show]:not([data-combined-erc-show])")
+                pcb_ids = {e["uuid"]: e for e in diagnostic["drc"]["objectIdentities"]}
+                pcb_rows = [row for row in rows if any(i.get("uuid") in pcb_ids for i in row.get("items", [])[:8])]
+                pcb_buttons = author.locator("[data-combined-pcb-show]")
+                expect(pcb_buttons).to_have_count(len(pcb_rows))
+                if pcb_rows:
+                    pcb_buttons.first.click()
+                    markers = author.locator("[data-combined-pcb-marker]")
+                    assert markers.count() > 0
+                    for marker in markers.all():
+                        key = marker.get_attribute("data-combined-pcb-marker")
+                        assert author.locator("[data-combined-pcb-key]").evaluate_all("(nodes,key)=>nodes.filter(n=>n.getAttribute('data-combined-pcb-key')===key).length", key) == 1
+                    pcb_buttons.first.click()
+                    expect(markers).to_have_count(0)
+                buttons = author.locator("[data-combined-show]:not([data-combined-erc-show]):not([data-combined-pcb-show])")
                 expect(buttons).to_have_count(len(expected_markers))
                 if expected_markers:
                     buttons.first.click()
