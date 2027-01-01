@@ -12,6 +12,7 @@ import {randomUUID,createHash} from "node:crypto";
 import {summarizeErc} from "../scripts/shaped-kicad-erc.mjs";
 import {summarizeDrc} from "../scripts/shaped-combined-diagnostic.mjs";
 import {exportShapedReview,electricalExportEvidence} from "../scripts/shaped-plated-review-export.mjs";
+import {validateShapedCatalogBomEvidence} from "../site/shaped-catalog-bom-preflight.js";
 import {parseKicadBoard} from "../scripts/imported-kicad-outlines.js";
 const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8"));
 const catalog=read("../library/catalog.json");
@@ -161,6 +162,15 @@ for(const {id,doc} of cases){
     const exported=exportShapedReview(input,out,{assemblyReference:true,electricalCatalogPath:cat});
     const get=name=>readFileSync(join(out,name));
     const rawEvidence=get("electrical-diagnostic.json"),evidence=JSON.parse(rawEvidence);
+    const bom=evidence.catalogBomPreflight;
+    const {designSha256:originalDesignHash,catalogFileSha256:originalCatalogHash,...expectedBom}=preflight;
+    assert.deepEqual(bom,{...expectedBom,designSha256:digest(get("design.json")),catalogSnapshotSha256:digest(JSON.stringify(catalog))});
+    assert.deepEqual(validateShapedCatalogBomEvidence(bom,doc,bom.designSha256,bom.catalogSnapshotSha256),{matched:preflight.matched,unresolved:2});
+    for(const change of [b=>b.orderReady=true,b=>b.rows[0].ref="U999",b=>b.matched++,
+      b=>b.matchedGroups[0].quantity++,b=>b.catalogSnapshotSha256="0".repeat(64)]){
+      const bad=structuredClone(bom);change(bad);
+      assert.throws(()=>validateShapedCatalogBomEvidence(bad,doc,bom.designSha256,bom.catalogSnapshotSha256),/Invalid catalog BOM evidence/);
+    }
     assert.equal(exported.electricalDiagnostic.singleExportExecution,true);
     assert.equal(exported.electricalDiagnostic.catalogFileSha256,digest(readFileSync(cat)));
     // Package the exact real KiCad output and reject tampered evidence even
@@ -181,13 +191,20 @@ for key in (None,"0"*64):
     except ValueError: pass
     else: raise AssertionError("Unexpected electrical export admission")
 try:
-    e=json.loads(original); e["boardSha256"]="0"*64
-    raw=json.dumps(e).encode(); p.write_bytes(raw)
-    data=json.loads(manifest); data["files"][p.name]={"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
-    m.write_text(json.dumps(data))
-    try: package(h)
-    except ValueError: pass
-    else: raise AssertionError("Tampered electrical board binding admitted")
+    for key in ("board", "bom-approval", "bom-count", "bom-row", "bom-catalog", "bom-group"):
+        e=json.loads(original)
+        if key=="board": e["boardSha256"]="0"*64
+        if key=="bom-approval": e["catalogBomPreflight"]["orderReady"]=True
+        if key=="bom-count": e["catalogBomPreflight"]["matched"]+=1
+        if key=="bom-row": e["catalogBomPreflight"]["rows"][0]["ref"]="U999"
+        if key=="bom-catalog": e["catalogBomPreflight"]["catalogSnapshotSha256"]="0"*64
+        if key=="bom-group": e["catalogBomPreflight"]["matchedGroups"][0]["quantity"]+=1
+        raw=json.dumps(e).encode(); p.write_bytes(raw)
+        data=json.loads(manifest); data["files"][p.name]={"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+        m.write_text(json.dumps(data))
+        try: package(h)
+        except ValueError: pass
+        else: raise AssertionError("Tampered electrical evidence admitted: "+key)
 finally:
     p.write_bytes(original); m.write_bytes(manifest)
 `;

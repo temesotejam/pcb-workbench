@@ -52,3 +52,40 @@ export async function encodeShapedCatalogBomSnapshot(model,catalog){
   const [designSha256,catalogSnapshotSha256]=await Promise.all([sha(design),sha(parts)]);
   return {...report,inputEncoding:"UTF-8 JSON.stringify(value,null,2), no trailing newline",designSha256,catalogSnapshotSha256};
 }
+
+// Structural parity against the archived design, not independent supplier lookup.
+export function validateShapedCatalogBomEvidence(b,model,designSha256,catalogSnapshotSha256){
+  const fail=()=>{throw Error("Invalid catalog BOM evidence");};
+  if(b?.format!=="pcbwb-shaped-catalog-bom-preflight"||b.version!==1||
+     b.designSha256!==designSha256||b.catalogSnapshotSha256!==catalogSnapshotSha256||
+     b.copperLayers!==(model.version===2?4:2)||
+     ["supplierAuthenticated","stockVerified","footprintQualified","centroidVerified","rotationQualified","assemblyVerified","orderReady"].some(k=>b[k]!==false)||
+     !Array.isArray(b.rows)||b.rows.length!==model.components.length||b.count!==b.rows.length||
+     !Array.isArray(b.matchedGroups))fail();
+  const groups=new Map();
+  for(let i=0;i<b.rows.length;i++){
+    const row=b.rows[i],c=model.components[i],p=c.reference;
+    const mount=p.format==="pcbwb-exact-footprint-reference"?"smd":"tht";
+    const declared=mount==="smd"&&code(p.lcsc)?p.lcsc:null;
+    const statuses=mount==="tht"?["explicit-supplier-binding-required"]:declared?["not-in-snapshot","identity-mismatch","snapshot-match"]:["missing-lcsc"];
+    if(row?.ref!==c.ref||row.mount!==mount||row.manufacturerPart!==p.manufacturerPart||
+       row.package!==p.package||row.declaredLcsc!==declared||!statuses.includes(row.status)||
+       (row.snapshotIdentityChecked!==null&&(!label(row.snapshotIdentityChecked)||row.status!=="snapshot-match")))fail();
+    if(row.status==="snapshot-match"){
+      if(!groups.has(declared))groups.set(declared,{lcsc:declared,manufacturerPart:p.manufacturerPart,package:p.package,mount,designators:[],quantity:0});
+      const g=groups.get(declared);
+      if(g.manufacturerPart!==p.manufacturerPart||g.package!==p.package)fail();
+      g.designators.push(c.ref);g.quantity++;
+    }
+  }
+  const matched=b.rows.filter(r=>r.status==="snapshot-match").length;
+  if(b.matched!==matched||b.unresolved!==b.count-matched||b.allSnapshotIdentitiesMatch!==(matched===b.count)||
+     b.matchedGroups.length!==groups.size)fail();
+  for(const [i,g] of [...groups.values()].entries()){
+    const actual=b.matchedGroups[i];
+    if(!actual||["lcsc","manufacturerPart","package","mount","quantity"].some(k=>actual[k]!==g[k])||
+       !Array.isArray(actual.designators)||actual.designators.length!==g.designators.length||
+       actual.designators.some((v,j)=>v!==g.designators[j]))fail();
+  }
+  return {matched,unresolved:b.unresolved};
+}

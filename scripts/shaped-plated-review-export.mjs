@@ -12,6 +12,7 @@ import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
 import {shapedAssemblyReference} from "./shaped-assembly-reference.mjs";
+import {shapedCatalogBomPreflight} from "../site/shaped-catalog-bom-preflight.js";
 import {auditShapedAssemblyDirectory} from "./shaped-assembly-anchor-audit.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
@@ -56,7 +57,10 @@ export function electricalExportEvidence(model,catalog,sources,drcRaw,cross){
     singleExportExecution:true,copperLayers:model.version===2?4:2,
     designSha256:sha(sources["design.json"]),boardSha256:cross.boardSha256,
     rulesSha256:sha(sources["reference.kicad_dru"]),drcReportSha256:sha(drcRaw),
-    drcCounts:counts,schematicPcb:cross,ercPassed:false,manufacturingQualified:false,orderReady:false};
+    drcCounts:counts,schematicPcb:cross,
+    catalogBomPreflight:{...shapedCatalogBomPreflight(model,catalog),
+      designSha256:sha(sources["design.json"]),catalogSnapshotSha256:cross.erc.catalogSha256},
+    ercPassed:false,manufacturingQualified:false,orderReady:false};
 }
 export function exportShapedReview(inputPath,outputPath,{assemblyReference=false,electricalCatalogPath}={}){
   const catalogFileSha256=electricalCatalogPath===undefined?undefined:fileRecord(electricalCatalogPath).sha256;

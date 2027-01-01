@@ -12,6 +12,7 @@ import {drawingRows} from "../site/shaped-drawing-form.js";
 import {boundShapedPinConnections} from "../site/shaped-pin-connections.js";
 import {boundShapedNumberedLands} from "./shaped-numbered-land-audit.js";
 import pinCatalog from "./catalog.json" with {type:"json"};
+import {validateShapedCatalogBomEvidence} from "../site/shaped-catalog-bom-preflight.js";
 import {archivedShapedJlcpcbPreview} from "../site/shaped-jlcpcb-preview.js";
 import {readManufacturingCapability} from "../site/manufacturing-capabilities.js";
 
@@ -1346,7 +1347,7 @@ export async function hostedCommonMixedZonedCombinedSummary(bytes,source,cached)
 
 // Shaped plated review: bound exact detached copper request and every audited
 // member. This validates delivery integrity, not fresh geometry or qualification.
-function validateSingleElectricalEvidence(m,files,e,drc,reject){
+function validateSingleElectricalEvidence(m,files,e,drc,model,reject){
   const h=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
   const meta=m.electricalDiagnostic,cross=e?.schematicPcb,erc=cross?.erc;
   if(!meta||Object.keys(meta).length!==4||meta.file!=="electrical-diagnostic.json"||
@@ -1364,6 +1365,7 @@ function validateSingleElectricalEvidence(m,files,e,drc,reject){
      ["physicalContinuityVerified","boardAuthenticated","ercPassed","orderReady"].some(k=>cross[k]!==false)||
      erc?.ercExecuted!==true||erc.netlistParity!==true||erc.ercPassed!==false||
      !h(erc.designSha256)||!h(erc.catalogSha256))reject();
+  validateShapedCatalogBomEvidence(e.catalogBomPreflight,model,e.designSha256,erc.catalogSha256);
   const counts=e.drcCounts,n=drc.violations.length;
   const expected={violations:n,error:0,warning:n,other:0,unconnected:0};
   if(!counts||Object.keys(counts).length!==5||Object.entries(expected).some(([k,v])=>counts[k]!==v))reject();
@@ -1423,7 +1425,7 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
      drc.violations.length!==m.drc.findings||drc.violations.some(v=>v.severity!=="warning")||
      !Number.isSafeInteger(d.platedComponentHoles)||d.platedComponentHoles<1||
      !Number.isSafeInteger(d.platedViaHoles)||d.platedViaHoles<0)reject();
-  const electrical=electricalExport?validateSingleElectricalEvidence(m,files,parse("electrical-diagnostic.json"),drc,reject):null;
+  const electrical=electricalExport?validateSingleElectricalEvidence(m,files,parse("electrical-diagnostic.json"),drc,req,reject):null;
   if(!electricalExport&&Object.hasOwn(m,"electricalDiagnostic"))reject();
   let partsCount;
   if(assemblyReference){

@@ -792,6 +792,12 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                     m = json.loads(z.read("review-manifest.json"))
                     e = json.loads(z.read("electrical-diagnostic.json"))
                     assert e["singleExportExecution"] is True
+                    bom = e["catalogBomPreflight"]
+                    assert bom["designSha256"] == e["designSha256"]
+                    assert bom["catalogSnapshotSha256"] == e["schematicPcb"]["erc"]["catalogSha256"]
+                    assert bom["count"] == len(doc["components"])
+                    assert bom["matched"] + bom["unresolved"] == bom["count"]
+                    assert bom["orderReady"] is False and bom["stockVerified"] is False
                     assert e["ercPassed"] is False and e["manufacturingQualified"] is False and e["orderReady"] is False
                     assert e["copperLayers"] == (4 if doc["version"] == 2 else 2)
                     assert json.loads(z.read("design.json")) == doc
