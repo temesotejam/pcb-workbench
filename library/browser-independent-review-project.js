@@ -1409,6 +1409,7 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
   const context=withEvidence?{model:req,boardBytes:files["reference.kicad_pcb"],binding:{designSha256:m.files["design.json"].sha256,boardSha256:m.files["reference.kicad_pcb"].sha256,
     manifestSha256:await sha(files[manifest]),partsSha256:m.files["REFERENCE_ONLY-parts.csv"].sha256,
     placementSha256:m.files["REFERENCE_ONLY-placement.csv"].sha256,bareBoardSha256:filledZone?m.files["bare.kicad_pcb"].sha256:null,filledZone},
+    artifactIdentity:{boardSha256:m.files["reference.kicad_pcb"].sha256,rulesSha256:m.files["reference.kicad_dru"].sha256},
     positions:m.independentAnchorEvidence.positions,outlineRecord:{sha256:g.outlineIdentity.sha256,outlineGeometry:g.outlineGeometry,
       archivedOutlineRecordOnly:true,posAndGerberOutlineFrameVerified:false,factoryOriginVerified:false,
       modelCenterInPosAndGerberMm:[100,-100]}}:null;
@@ -1522,7 +1523,7 @@ export async function importShapedAssemblyEvidence(bytes,expectedSource){
   const envelope=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(submitted));
   const filledZone=envelope?.format==="pcbwb-shaped-zone-review";
   const {evidenceContext}=await hostedShapedPlatedReviewSummary(bytes,submitted,{assemblyReference:true,filledZone,withEvidence:true});
-  const {model,binding,positions,outlineRecord,boardBytes}=evidenceContext;
+  const {model,binding,positions,outlineRecord,boardBytes,artifactIdentity}=evidenceContext;
   const template=shapedEvidenceTemplate(model,binding);
   const copy=raw=>{
     if(!(raw instanceof Uint8Array)||!raw.length||raw.length>4*1024*1024)reject();
@@ -1548,7 +1549,7 @@ export async function importShapedAssemblyEvidence(bytes,expectedSource){
     return boundShapedNumberedLands(model,new TextDecoder("utf-8",{fatal:true}).decode(boardBytes),
       references,{...binding,referencesSha256:await sha(raw)});
   };
-  return {template,archiveBytes:()=>new Uint8Array(bytes),drawingRows:()=>drawingRows(model),pinConnections:()=>boundShapedPinConnections(model,pinCatalog,binding),numberedLands,review,async previewArchive(evidenceBytes,geometryBytes,{includeFabrication=false}={}){
+  return {template,archiveBytes:()=>new Uint8Array(bytes),artifactIdentity:()=>({...artifactIdentity}),drawingRows:()=>drawingRows(model),pinConnections:()=>boundShapedPinConnections(model,pinCatalog,binding),numberedLands,review,async previewArchive(evidenceBytes,geometryBytes,{includeFabrication=false}={}){
     if(typeof includeFabrication!=="boolean")reject();
     const evidence=copy(evidenceBytes),geometry=geometryBytes===undefined?undefined:copy(geometryBytes);
     const report=await review(evidence,geometry);
