@@ -205,3 +205,47 @@ import {combinedPcbIdentityIndex,combinedPcbTargets} from '../site/shaped-combin
  }
  console.log(n+" DRC object assertions passed");
 }
+
+import {readFileSync as readBomFixture} from "node:fs";
+import {shapedCatalogBomTable} from "../site/shaped-catalog-bom-preflight.js";
+
+function exerciseCatalogBomTable(catalog,table,check,reject){
+ const sha="a".repeat(64),s=catalog.parts.find(p=>p.lcsc==="C17414"),t=catalog.parts.find(p=>p.lcsc==="C158012");
+ const smd={format:"pcbwb-exact-footprint-reference",manufacturerPart:s.manufacturerPart,package:s.package,lcsc:s.lcsc};
+ const tht={format:"pcbwb-shaped-tht-reference",manufacturerPart:t.manufacturerPart,package:t.package,pads:[{pin:"1"},{pin:"2"}]};
+ for(const version of [1,2]){
+  const doc={format:"pcbwb-detached-round-tht-board",version,components:[{ref:"J2",reference:tht},{ref:"R2",reference:smd},{ref:"J1",reference:tht},{ref:"R1",reference:smd}]};
+  const bindings={format:"pcbwb-tht-supplier-bindings",version:1,designSha256:sha,bindings:[{ref:"J2",lcsc:t.lcsc},{ref:"J1",lcsc:t.lcsc}]};
+  const before=JSON.stringify([doc,catalog,bindings]);
+  const result=table(doc,catalog,bindings,sha),csv=result.files["REVIEW_ONLY-catalog-identity-BOM.csv"];
+  check(result.count===4&&result.groupCount===2);
+  check(csv.split("\r\n").length===4);
+  check(csv.startsWith('"Comment","Designator","Footprint","LCSC Part #"\r\n'));
+  check(csv.includes('"'+t.manufacturerPart+'","J1,J2","'+t.package+'","'+t.lcsc+'"'));
+  check(csv.includes('"'+s.manufacturerPart+'","R1,R2","'+s.package+'","'+s.lcsc+'"'));
+  check(result.orderReady===false&&result.stockVerified===false&&result.footprintQualified===false);
+  check(Object.keys(result.files).length===1);
+  check(JSON.stringify([doc,catalog,bindings])===before);
+  const reversed={...doc,components:[...doc.components].reverse()};
+  check(table(reversed,catalog,bindings,sha).files["REVIEW_ONLY-catalog-identity-BOM.csv"]===csv);
+  reject(()=>table(doc,catalog,null,sha));
+  reject(()=>table(doc,catalog,{...bindings,bindings:bindings.bindings.slice(0,1)},sha));
+  reject(()=>table(doc,catalog,bindings,"b".repeat(64)));
+  reject(()=>table(doc,catalog,{...bindings,bindings:[...bindings.bindings,{ref:"J1",lcsc:t.lcsc}]},sha));
+  reject(()=>table(doc,catalog,{...bindings,bindings:[{ref:"R1",lcsc:t.lcsc},{ref:"J1",lcsc:t.lcsc}]},sha));
+  reject(()=>table({...doc,components:doc.components.map(c=>c.ref==="R2"?{...c,ref:"r1"}:c)},catalog,bindings,sha));
+  reject(()=>table({...doc,components:doc.components.map(c=>c.ref==="J2"?{...c,reference:{...tht,pads:[{pin:"1"}]}}:c)},catalog,bindings,sha));
+  reject(()=>table({...doc,components:doc.components.map(c=>c.ref==="R2"?{...c,reference:{...smd,lcsc:"C999999999999"}}:c)},catalog,bindings,sha));
+  const only={...doc,components:doc.components.filter(c=>c.ref.startsWith("R"))};
+  check(table(only,catalog).count===2);
+  const unsafe={...smd,manufacturerPart:"=TEST()"},unsafeCatalog={...catalog,parts:catalog.parts.map(p=>p.lcsc===s.lcsc?{...p,manufacturerPart:unsafe.manufacturerPart}:p)};
+  reject(()=>table({...only,components:only.components.map(c=>({...c,reference:unsafe}))},unsafeCatalog));
+ }
+}
+
+{
+ const catalog=JSON.parse(readBomFixture(new URL("../library/catalog.json",import.meta.url),"utf8"));
+ let n=0;
+ exerciseCatalogBomTable(catalog,shapedCatalogBomTable,x=>{if(!x)throw Error("BOM table assertion");n++;},fn=>{let failed=false;try{fn()}catch{failed=true}if(!failed)throw Error("BOM table must reject invalid input");n++;});
+ console.log(n+" BOM table assertions passed");
+}
