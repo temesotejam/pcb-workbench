@@ -1548,7 +1548,7 @@ export async function importShapedAssemblyEvidence(bytes,expectedSource){
     return boundShapedNumberedLands(model,new TextDecoder("utf-8",{fatal:true}).decode(boardBytes),
       references,{...binding,referencesSha256:await sha(raw)});
   };
-  return {template,drawingRows:()=>drawingRows(model),pinConnections:()=>boundShapedPinConnections(model,pinCatalog,binding),numberedLands,review,async previewArchive(evidenceBytes,geometryBytes,{includeFabrication=false}={}){
+  return {template,archiveBytes:()=>new Uint8Array(bytes),drawingRows:()=>drawingRows(model),pinConnections:()=>boundShapedPinConnections(model,pinCatalog,binding),numberedLands,review,async previewArchive(evidenceBytes,geometryBytes,{includeFabrication=false}={}){
     if(typeof includeFabrication!=="boolean")reject();
     const evidence=copy(evidenceBytes),geometry=geometryBytes===undefined?undefined:copy(geometryBytes);
     const report=await review(evidence,geometry);
