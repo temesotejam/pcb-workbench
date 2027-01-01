@@ -89,3 +89,48 @@ export function validateShapedCatalogBomEvidence(b,model,designSha256,catalogSna
   }
   return {matched,unresolved:b.unresolved};
 }
+
+/**
+ * Explicit, revision-bound THT supplier selections. Separate report format:
+ * a selection and a catalog match are not geometry, stock or assembly approval.
+ * The caller must supply the digest of the exact design bytes.
+ */
+export function shapedExplicitThtBomPreflight(model,catalog,binding,designSha256){
+  const report=shapedCatalogBomPreflight(model,catalog);
+  const fail=()=>{throw Error("Invalid or stale THT supplier binding");};
+  if(typeof designSha256!=="string"||!/^[a-f0-9]{64}$/.test(designSha256)||
+     binding?.format!=="pcbwb-tht-supplier-bindings"||binding.version!==1||
+     Object.keys(binding).length!==4||binding.designSha256!==designSha256||
+     !Array.isArray(binding.bindings)||binding.bindings.length>report.count)fail();
+  const byRef=new Map(report.rows.map(r=>[r.ref,r])),byId=new Map(catalog.parts.map(p=>[p.lcsc,p]));
+  const selected=new Map();
+  for(const b of binding.bindings){
+    if(!b||Object.keys(b).length!==2||typeof b.ref!=="string"||!code(b.lcsc)||
+       byRef.get(b.ref)?.mount!=="tht"||selected.has(b.ref))fail();
+    selected.set(b.ref,b.lcsc);
+  }
+  const groups=new Map();
+  const rows=report.rows.map((r,i)=>{
+    if(r.mount==="tht"&&selected.has(r.ref)){
+      const lcsc=selected.get(r.ref),p=byId.get(lcsc),pads=model.components[i].reference.pads;
+      const status=!p?"not-in-snapshot":p.assembly!=="tht"||
+        p.manufacturerPart!==r.manufacturerPart||p.package!==r.package?"identity-mismatch":
+        !Number.isSafeInteger(p.pinCount)||p.pinCount<1||!Array.isArray(pads)||
+        pads.length!==p.pinCount||new Set(pads.map(x=>x?.pin)).size!==p.pinCount||
+        !Array.from({length:p.pinCount},(_,j)=>String(j+1)).every(pin=>pads.some(x=>x?.pin===pin))?
+        "pin-inventory-mismatch":"snapshot-match";
+      r={...r,declaredLcsc:lcsc,status,snapshotIdentityChecked:status==="snapshot-match"&&label(p.identityChecked)?p.identityChecked:null};
+    }
+    if(r.status==="snapshot-match"){
+      const p=byId.get(r.declaredLcsc);
+      if(!groups.has(r.declaredLcsc))groups.set(r.declaredLcsc,{lcsc:r.declaredLcsc,
+        manufacturerPart:p.manufacturerPart,package:p.package,mount:r.mount,designators:[],quantity:0});
+      const g=groups.get(r.declaredLcsc);g.designators.push(r.ref);g.quantity++;
+    }
+    return r;
+  });
+  const matched=rows.filter(r=>r.status==="snapshot-match").length;
+  return {...report,format:"pcbwb-shaped-explicit-tht-bom-preflight",designSha256,
+    bindingCount:selected.size,rows,matched,unresolved:rows.length-matched,
+    allSnapshotIdentitiesMatch:matched===rows.length,matchedGroups:[...groups.values()]};
+}
