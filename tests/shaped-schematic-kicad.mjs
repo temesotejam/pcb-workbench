@@ -137,6 +137,36 @@ for(const {id,doc} of cases){
     const get=name=>readFileSync(join(out,name));
     const rawEvidence=get("electrical-diagnostic.json"),evidence=JSON.parse(rawEvidence);
     assert.equal(exported.electricalDiagnostic.singleExportExecution,true);
+    assert.equal(exported.electricalDiagnostic.catalogFileSha256,digest(readFileSync(cat)));
+    // Package the exact real KiCad output and reject tampered evidence even
+    // if its outer manifest file record is recomputed.
+    const deliveryTest=`import hashlib,io,json,sys,zipfile
+from pathlib import Path
+from scripts.hosted_shaped_review import package_shaped_review
+d=Path(sys.argv[1]); doc=json.loads((d/"design.json").read_bytes())
+h=sys.argv[2]; p=d/"electrical-diagnostic.json"; m=d/"review-manifest.json"
+original=p.read_bytes(); manifest=m.read_bytes()
+def package(key):
+    return package_shaped_review(d,doc,32*1024*1024,assembly_reference=True,electrical_catalog_sha256=key)
+with zipfile.ZipFile(io.BytesIO(package(h))) as z:
+    assert z.read(p.name)==original
+    assert z.read("reference.kicad_pcb")== (d/"reference.kicad_pcb").read_bytes()
+for key in (None,"0"*64):
+    try: package(key)
+    except ValueError: pass
+    else: raise AssertionError("Unexpected electrical export admission")
+try:
+    e=json.loads(original); e["boardSha256"]="0"*64
+    raw=json.dumps(e).encode(); p.write_bytes(raw)
+    data=json.loads(manifest); data["files"][p.name]={"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+    m.write_text(json.dumps(data))
+    try: package(h)
+    except ValueError: pass
+    else: raise AssertionError("Tampered electrical board binding admitted")
+finally:
+    p.write_bytes(original); m.write_bytes(manifest)
+`;
+    execFileSync("python3",["-c",deliveryTest,out,exported.electricalDiagnostic.catalogFileSha256],{timeout:60000});
     assert.equal(exported.files["electrical-diagnostic.json"].sha256,digest(rawEvidence));
     assert.equal(evidence.singleExportExecution,true);
     assert.equal(evidence.copperLayers,doc.version===2?4:2);

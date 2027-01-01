@@ -773,6 +773,34 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                     return result.archiveAndDiagnosticBoardParityVerified===false&&result.archiveAndDiagnosticRulesParityVerified===true&&result.orderReady===false;
                 }""", [diagnostic, receipt["fabricationArchive"]["sha256"], doc["version"]])
                 assert receipt["orderReady"] is False and receipt["ercPassed"] is False and receipt["manufacturingQualified"] is False
+                # Separate explicit single-execution path, no legacy fallback or receipt.
+                single_endpoint = origin + "/api/shaped-plated-electrical-export"
+                expect(author.locator("#author-electrical-export")).to_be_enabled()
+                author.once("dialog", lambda dialog: dialog.dismiss())
+                author.locator("#author-electrical-export").click()
+                assert direct_posts == [direct_endpoint]
+                author.once("dialog", lambda dialog: dialog.accept())
+                with author.expect_download(timeout=390000) as single_download:
+                    with author.expect_response(lambda response: response.url == single_endpoint and response.request.method == "POST", timeout=390000) as single_received:
+                        author.locator("#author-electrical-export").click()
+                    assert single_received.value.status == 200
+                    assert single_received.value.request.post_data_buffer == raw_source
+                single_bytes = Path(single_download.value.path()).read_bytes()
+                assert single_download.value.suggested_filename == "PCBWB-SHAPED-ELECTRICAL-REFERENCE-DO-NOT-ORDER.zip"
+                assert hashlib.sha256(single_bytes).hexdigest() == single_received.value.headers["x-pcbwb-bundle-sha256"]
+                with zipfile.ZipFile(io.BytesIO(single_bytes)) as z:
+                    m = json.loads(z.read("review-manifest.json"))
+                    e = json.loads(z.read("electrical-diagnostic.json"))
+                    assert e["singleExportExecution"] is True
+                    assert e["ercPassed"] is False and e["manufacturingQualified"] is False and e["orderReady"] is False
+                    assert e["copperLayers"] == (4 if doc["version"] == 2 else 2)
+                    assert json.loads(z.read("design.json")) == doc
+                    for key, name in (("designSha256", "design.json"), ("boardSha256", "reference.kicad_pcb"),
+                                      ("rulesSha256", "reference.kicad_dru"), ("drcReportSha256", "drc.json")):
+                        assert e[key] == hashlib.sha256(z.read(name)).hexdigest() == m["files"][name]["sha256"]
+                assert direct_posts == [direct_endpoint, single_endpoint]
+                expect(author.locator("#author-fabrication-status")).to_contain_text("一括電気・製造参考ZIP内部照合済み")
+                expect(author.locator("#author-evidence-save")).to_be_disabled()
                 author.remove_listener("request", observe_direct)
                 assert author.locator("#current").input_value().encode() == raw_source
                 with author.expect_popup() as opened:

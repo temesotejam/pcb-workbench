@@ -49,7 +49,48 @@ def validate_independent_anchor_evidence(m, components, *, filled_zone=False):
         seen.add(ref)
 
 
-def package_shaped_review(directory, document, limit, *, assembly_reference=False, filled_zone=False):
+def validate_electrical_delivery(manifest, files, catalog_sha256):
+    """Validate single-export evidence against the exact archived bytes."""
+    def require(condition):
+        if not condition:
+            raise ValueError("Invalid shaped electrical evidence")
+    def digest(name):
+        return hashlib.sha256(files[name]).hexdigest()
+    require(re.fullmatch(r"[a-f0-9]{64}", catalog_sha256) is not None)
+    meta = manifest["electricalDiagnostic"]
+    require(meta == {"file": "electrical-diagnostic.json", "singleExportExecution": True,
+                     "ercPassed": False, "catalogFileSha256": catalog_sha256}
+            and meta["singleExportExecution"] is True and meta["ercPassed"] is False)
+    require(0 < len(files["electrical-diagnostic.json"]) <= 12 * 1024 * 1024)
+    evidence = json.loads(files["electrical-diagnostic.json"])
+    require(evidence["format"] == "pcbwb-shaped-electrical-fabrication-evidence"
+            and type(evidence["version"]) is int and evidence["version"] == 1
+            and evidence["singleExportExecution"] is True
+            and evidence["copperLayers"] == manifest["copperLayers"]
+            and all(evidence[k] is False for k in ("ercPassed", "manufacturingQualified", "orderReady")))
+    for key, name in (("designSha256", "design.json"), ("boardSha256", "reference.kicad_pcb"),
+                      ("rulesSha256", "reference.kicad_dru"), ("drcReportSha256", "drc.json")):
+        require(evidence[key] == digest(name))
+    cross = evidence["schematicPcb"]
+    erc = cross["erc"]
+    require(cross["format"] == "pcbwb-schematic-pcb-diagnostic"
+            and type(cross["version"]) is int and cross["version"] == 1
+            and cross["schematicPcbParity"] is True and cross["boardSha256"] == evidence["boardSha256"]
+            and all(cross[k] is False for k in ("physicalContinuityVerified", "boardAuthenticated", "ercPassed", "orderReady"))
+            and erc["ercExecuted"] is True and erc["netlistParity"] is True and erc["ercPassed"] is False
+            and all(isinstance(erc[k], str) and re.fullmatch(r"[a-f0-9]{64}", erc[k])
+                    for k in ("designSha256", "catalogSha256")))
+    drc = json.loads(files["drc.json"])
+    require(drc["unconnected_items"] == [] and isinstance(drc["violations"], list)
+            and all(v["severity"] == "warning" for v in drc["violations"]))
+    n = len(drc["violations"])
+    expected = {"violations": n, "error": 0, "warning": n, "other": 0, "unconnected": 0}
+    counts = evidence["drcCounts"]
+    require(counts == expected and all(type(v) is int for v in counts.values()))
+
+
+def package_shaped_review(directory, document, limit, *, assembly_reference=False, filled_zone=False,
+                          electrical_catalog_sha256=None):
     """Bind exact file inventory, design and audit records before ZIP delivery.
 
     The trusted exporter already ran independent DRC and geometry audits.
@@ -177,6 +218,11 @@ def package_shaped_review(directory, document, limit, *, assembly_reference=Fals
         fixed |= assembly_names
     else:
         require("assemblyReference" not in m and "independentAnchorEvidence" not in m)
+    if electrical_catalog_sha256 is not None:
+        require(assembly_reference and not filled_zone)
+        fixed.add("electrical-diagnostic.json")
+    else:
+        require("electricalDiagnostic" not in m)
     require(set(records) == fixed | {"plots/" + n for n in names}
             and {p.name for p in directory.iterdir()} == fixed | {"plots", "review-manifest.json", "DO_NOT_ORDER.txt"})
     plots = directory / "plots"
@@ -216,6 +262,8 @@ def package_shaped_review(directory, document, limit, *, assembly_reference=Fals
     require(isinstance(drc["violations"], list) and drc["unconnected_items"] == []
             and len(drc["violations"]) == m["drc"]["findings"]
             and all(v["severity"] == "warning" for v in drc["violations"]))
+    if electrical_catalog_sha256 is not None:
+        validate_electrical_delivery(m, files, electrical_catalog_sha256)
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in sorted(files.items()):

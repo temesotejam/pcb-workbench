@@ -1346,13 +1346,38 @@ export async function hostedCommonMixedZonedCombinedSummary(bytes,source,cached)
 
 // Shaped plated review: bound exact detached copper request and every audited
 // member. This validates delivery integrity, not fresh geometry or qualification.
-export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference=false,filledZone=false,withGeometry=false,withEvidence=false}={}){
+function validateSingleElectricalEvidence(m,files,e,drc,reject){
+  const h=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
+  const meta=m.electricalDiagnostic,cross=e?.schematicPcb,erc=cross?.erc;
+  if(!meta||Object.keys(meta).length!==4||meta.file!=="electrical-diagnostic.json"||
+     meta.singleExportExecution!==true||meta.ercPassed!==false||!h(meta.catalogFileSha256)||
+     !files["electrical-diagnostic.json"]||files["electrical-diagnostic.json"].length>12*1024*1024||
+     e?.format!=="pcbwb-shaped-electrical-fabrication-evidence"||e.version!==1||
+     e.singleExportExecution!==true||e.copperLayers!==m.copperLayers||
+     ["ercPassed","manufacturingQualified","orderReady"].some(k=>e[k]!==false))reject();
+  for(const [k,n] of [["designSha256","design.json"],["boardSha256","reference.kicad_pcb"],
+      ["rulesSha256","reference.kicad_dru"],["drcReportSha256","drc.json"]]){
+    if(!h(e[k])||e[k]!==m.files[n]?.sha256)reject();
+  }
+  if(cross?.format!=="pcbwb-schematic-pcb-diagnostic"||cross.version!==1||
+     cross.schematicPcbParity!==true||cross.boardSha256!==e.boardSha256||
+     ["physicalContinuityVerified","boardAuthenticated","ercPassed","orderReady"].some(k=>cross[k]!==false)||
+     erc?.ercExecuted!==true||erc.netlistParity!==true||erc.ercPassed!==false||
+     !h(erc.designSha256)||!h(erc.catalogSha256))reject();
+  const counts=e.drcCounts,n=drc.violations.length;
+  const expected={violations:n,error:0,warning:n,other:0,unconnected:0};
+  if(!counts||Object.keys(counts).length!==5||Object.entries(expected).some(([k,v])=>counts[k]!==v))reject();
+  return {singleExportExecution:true,ercPassed:false,manufacturingQualified:false,orderReady:false};
+}
+
+export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference=false,filledZone=false,withGeometry=false,withEvidence=false,electricalExport=false}={}){
   const reject=()=>{throw Error("新パッド形状参考ZIP内部照合に失敗しました")};
   const max=32*1024*1024,dec=new TextDecoder("utf-8",{fatal:true});
   if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>max||
      !(source instanceof Uint8Array)||!source.length||source.length>2000000)reject();
   const envelope=JSON.parse(dec.decode(source));
   if(typeof assemblyReference!=="boolean"||typeof filledZone!=="boolean"||typeof withGeometry!=="boolean"||(withGeometry&&!filledZone)||typeof withEvidence!=="boolean"||(withEvidence&&!assemblyReference))reject();
+  if(typeof electricalExport!=="boolean"||(electricalExport&&(!assemblyReference||filledZone||withEvidence)))reject();
   if(filledZone&&(envelope?.format!=="pcbwb-shaped-zone-review"||envelope.version!==1))reject();
   const req=filledZone?envelope.design:envelope;
   if(req?.format!=="pcbwb-detached-round-tht-board"||![1,2].includes(req.version))reject();
@@ -1361,8 +1386,9 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
   const fixed=["design.json","reference.kicad_pcb","reference.kicad_dru","drc.json"];
   if(assemblyReference)fixed.push("REFERENCE_ONLY-parts.csv","REFERENCE_ONLY-placement.csv");
   if(filledZone)fixed.push("bare.kicad_pcb");
+  if(electricalExport)fixed.push("electrical-diagnostic.json");
   const {files,seen}=readCombinedFourInventory(bytes,[...fixed,manifest,marker],
-    /^plots\/reference[A-Za-z0-9_.-]*$/,(four?15:13)+(assemblyReference?2:0)+(filledZone?1:0),max,reject);
+    /^plots\/reference[A-Za-z0-9_.-]*$/,(four?15:13)+(assemblyReference?2:0)+(filledZone?1:0)+(electricalExport?1:0),max,reject);
   const parse=n=>JSON.parse(dec.decode(files[n]));
   const m=parse(manifest);
   const a=filledZone?{format:"pcbwb-shaped-plated-parity",version:1,orderReady:false,nets:m?.bareNetParity,gerber:m?.plotEvidence?.gerber,drills:m?.plotEvidence?.drill}:m?.audit;
@@ -1397,6 +1423,8 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
      drc.violations.length!==m.drc.findings||drc.violations.some(v=>v.severity!=="warning")||
      !Number.isSafeInteger(d.platedComponentHoles)||d.platedComponentHoles<1||
      !Number.isSafeInteger(d.platedViaHoles)||d.platedViaHoles<0)reject();
+  const electrical=electricalExport?validateSingleElectricalEvidence(m,files,parse("electrical-diagnostic.json"),drc,reject):null;
+  if(!electricalExport&&Object.hasOwn(m,"electricalDiagnostic"))reject();
   let partsCount;
   if(assemblyReference){
     partsCount=validateShapedAssemblyReference(req,m,dec.decode(files["REFERENCE_ONLY-parts.csv"]),
@@ -1414,7 +1442,7 @@ export async function hostedShapedPlatedReviewSummary(bytes,source,{assemblyRefe
       archivedOutlineRecordOnly:true,posAndGerberOutlineFrameVerified:false,factoryOriginVerified:false,
       modelCenterInPosAndGerberMm:[100,-100]}}:null;
   return {findings:m.drc.findings,componentHoles:d.platedComponentHoles,viaHoles:d.platedViaHoles,layers:m.copperLayers,orderReady:false,
-    ...(assemblyReference?{partsCount}:{}),...(filledZone?{zoneCount:m.zoneParity.length}:{}),...(withGeometry?{filledZones}:{}),...(withEvidence?{evidenceContext:context}:{})};
+    ...(assemblyReference?{partsCount}:{}),...(filledZone?{zoneCount:m.zoneParity.length}:{}),...(withGeometry?{filledZones}:{}),...(withEvidence?{evidenceContext:context}:{}),...(electricalExport?{electrical}: {})};
 }
 
 // Check the trusted server evidence against the exact requested zone identities and archived board.
@@ -1586,7 +1614,7 @@ export async function importShapedAssemblyEvidence(bytes,expectedSource){
 
 /** Explicit same-origin acquisition. Never accepts a caller-selected endpoint or
  * promotes the returned review archive to assembly/manufacturing qualification. */
-export async function requestShapedAssemblyEvidence(raw,{signal,fetcher=fetch}={}){
+export async function requestShapedAssemblyEvidence(raw,{signal,fetcher=fetch,electricalExport=false}={}){
   const max=32*1024*1024,sourceMax=2000000;
   if(!(raw instanceof Uint8Array)||!raw.length||raw.length>sourceMax)throw Error("設計JSONは2 MB以下にしてください");
   const source=new Uint8Array(raw),dec=new TextDecoder("utf-8",{fatal:true});
@@ -1596,7 +1624,8 @@ export async function requestShapedAssemblyEvidence(raw,{signal,fetcher=fetch}={
   const model=filledZone?envelope.design:envelope;
   if(model?.format!=="pcbwb-detached-round-tht-board"||![1,2].includes(model.version))throw Error("独立設計の検証用JSONを選択してください");
   if(!globalThis.crypto?.subtle)throw Error("HTTPSまたはlocalhostが必要です");
-  const scope=filledZone?"shaped-plated-zone-assembly-reference":"shaped-plated-assembly-reference";
+  if(typeof electricalExport!=="boolean"||(electricalExport&&filledZone))throw Error("一括電気検証はゾーンなし設計のみ対応");
+  const scope=electricalExport?"shaped-plated-electrical-export":filledZone?"shaped-plated-zone-assembly-reference":"shaped-plated-assembly-reference";
   const endpoint=new URL("/api/"+scope,location.origin);
   const current=()=>!signal?.aborted;
   const opts={cache:"no-store",redirect:"error",mode:"same-origin",credentials:"same-origin",signal};
@@ -1626,7 +1655,7 @@ export async function requestShapedAssemblyEvidence(raw,{signal,fetcher=fetch}={
   },fetcher);
   if(info?.service!=="pcbwb-"+scope+"-v1"||info.orderReady!==false||!Array.isArray(info.copperLayers)||info.copperLayers.join()!=="2,4"||
      info.shapedPlated!==true||info.assemblyReference!==true||info.assemblyVerified!==false||
-     (filledZone?info.filledZones!==true:Object.hasOwn(info,"filledZones")))throw Error("未対応の実装参考サービス");
+     (electricalExport?(info.filledZones!==false||info.singleExportExecution!==true||info.serverCatalog!==true):filledZone?info.filledZones!==true:Object.hasOwn(info,"filledZones")))throw Error("未対応の実装参考サービス");
   const sourceHash=await sha(source);
   if(!current())throw Error("取得中断");
   const response=await fetcher(endpoint,{...opts,method:"POST",headers:{"Content-Type":"application/json"},body:source});
@@ -1636,7 +1665,7 @@ export async function requestShapedAssemblyEvidence(raw,{signal,fetcher=fetch}={
   const bytes=await readBounded(response,max);
   if(bytes.length<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4||
      response.headers.get("X-PCBWB-Bundle-SHA256")!==await sha(bytes))throw Error("参考ZIPのハッシュ照合に失敗しました");
-  const session=await importShapedAssemblyEvidence(bytes,source);
+  const session=electricalExport?{summary:await hostedShapedPlatedReviewSummary(bytes,source,{assemblyReference:true,electricalExport:true}),archiveBytes:()=>new Uint8Array(bytes)}:await importShapedAssemblyEvidence(bytes,source);
   if(!current())throw Error("取得中断");
   return session;
 }

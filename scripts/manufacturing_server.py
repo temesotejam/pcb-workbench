@@ -38,6 +38,9 @@ SHAPED_REVIEW_FILENAME = "PCBWB-SHAPED-PLATED-DO-NOT-ORDER.zip"
 SHAPED_ASSEMBLY_API = "/api/shaped-plated-assembly-reference"
 SHAPED_ASSEMBLY_INFO = b'{"service":"pcbwb-shaped-plated-assembly-reference-v1","orderReady":false,"copperLayers":[2,4],"shapedPlated":true,"assemblyVerified":false,"assemblyReference":true}'
 SHAPED_ASSEMBLY_FILENAME = "PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip"
+SHAPED_ELECTRICAL_EXPORT_API = "/api/shaped-plated-electrical-export"
+SHAPED_ELECTRICAL_EXPORT_INFO = b'{"service":"pcbwb-shaped-plated-electrical-export-v1","orderReady":false,"copperLayers":[2,4],"shapedPlated":true,"assemblyVerified":false,"assemblyReference":true,"singleExportExecution":true,"serverCatalog":true,"filledZones":false}'
+SHAPED_ELECTRICAL_EXPORT_FILENAME = "PCBWB-SHAPED-ELECTRICAL-REFERENCE-DO-NOT-ORDER.zip"
 SHAPED_ZONE_API = "/api/shaped-plated-zone-plots"
 SHAPED_ZONE_INFO = b'{"service":"pcbwb-shaped-plated-zone-plots-v1","orderReady":false,"copperLayers":[2,4],"shapedPlated":true,"filledZones":true,"assemblyVerified":false}'
 SHAPED_ZONE_FILENAME = "PCBWB-SHAPED-ZONE-PLOTS-DO-NOT-ORDER.zip"
@@ -3236,7 +3239,7 @@ def shaped_combined_diagnostic(source):
         raise Rejected("Shaped diagnostic input or output rejected") from exc
 
 
-def shaped_plated_review(source, *, assembly_reference=False):
+def shaped_plated_review(source, *, assembly_reference=False, electrical_export=False):
     """Fresh explicit detached shaped review, not ordinary manufacturing."""
     try:
         document = json.loads(source)
@@ -3255,9 +3258,24 @@ def shaped_plated_review(source, *, assembly_reference=False):
                        str(snapshot), str(output)]
             if assembly_reference:
                 command.append("--assembly-reference")
+            catalog_sha = None
+            if electrical_export:
+                if not assembly_reference:
+                    raise Rejected("Electrical export requires assembly reference scope")
+                catalog = work / "catalog.json"
+                with (ROOT / "library/catalog.json").open("rb") as handle:
+                    catalog_bytes = handle.read(MAX_REPORT + 1)
+                if not 0 < len(catalog_bytes) <= MAX_REPORT:
+                    raise Rejected("Server catalog outside size limit")
+                catalog.write_bytes(catalog_bytes)
+                catalog_sha = hashlib.sha256(catalog_bytes).hexdigest()
+                command += ["--electrical-catalog", str(catalog)]
             if run_stage(command, work, env):
                 raise Rejected("Shaped plated geometry, DRC or plot audit rejected")
-            return package_shaped_review(output, document, MAX_RESULT, assembly_reference=assembly_reference)
+            if electrical_export and (snapshot.read_bytes() != source or catalog.read_bytes() != catalog_bytes):
+                raise Rejected("Electrical export input changed")
+            return package_shaped_review(output, document, MAX_RESULT, assembly_reference=assembly_reference,
+                                         electrical_catalog_sha256=catalog_sha)
     except (ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError,
             ArithmeticError, IndexError, zipfile.BadZipFile) as exc:
         raise Rejected("Shaped plated review input or delivery rejected") from exc
@@ -3584,6 +3602,8 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                    shaped_diagnostic_runner=shaped_combined_diagnostic,
                    shaped_review_runner=shaped_plated_review,
                    shaped_assembly_runner=lambda source: shaped_plated_review(source, assembly_reference=True),
+                   shaped_electrical_export_runner=lambda source: shaped_plated_review(
+                       source, assembly_reference=True, electrical_export=True),
                    shaped_zone_runner=shaped_zone_plots,
                     shaped_zone_assembly_runner=lambda source: shaped_zone_plots(source, assembly_reference=True)):
     authority = urlsplit(origin).netloc
@@ -3613,6 +3633,7 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
         SHAPED_DIAGNOSTIC_API: (SHAPED_DIAGNOSTIC_INFO, shaped_diagnostic_runner, None),
         SHAPED_REVIEW_API: (SHAPED_REVIEW_INFO, shaped_review_runner, SHAPED_REVIEW_FILENAME),
         SHAPED_ASSEMBLY_API: (SHAPED_ASSEMBLY_INFO, shaped_assembly_runner, SHAPED_ASSEMBLY_FILENAME),
+        SHAPED_ELECTRICAL_EXPORT_API: (SHAPED_ELECTRICAL_EXPORT_INFO, shaped_electrical_export_runner, SHAPED_ELECTRICAL_EXPORT_FILENAME),
         SHAPED_ZONE_API: (SHAPED_ZONE_INFO, shaped_zone_runner, SHAPED_ZONE_FILENAME),
         SHAPED_ZONE_ASSEMBLY_API: (SHAPED_ZONE_ASSEMBLY_INFO, shaped_zone_assembly_runner, SHAPED_ZONE_ASSEMBLY_FILENAME),
         API: (b'{"service":"pcbwb-manufacturing-v1","orderReady":false,"qualifiedWorkspace":true}', runner, "PCBWB-DRAFT-DO-NOT-ORDER.zip"),
