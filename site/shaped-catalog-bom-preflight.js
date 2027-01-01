@@ -159,3 +159,19 @@ export async function encodeShapedThtBindings(model,catalog,selections){
   if(bindings.some(b=>!report.rows.some(r=>r.ref===b.ref&&r.declaredLcsc===b.lcsc&&r.status==="snapshot-match")))throw Error("THT selection does not match catalog identity and pin inventory");
   return binding;
 }
+
+
+// Read an explicitly supplied sidecar without normalizing away invalid fields.
+// Recompute the current editor snapshot hash and revalidate every selection.
+export async function decodeShapedThtBindings(model,catalog,text){
+  if(typeof text!=="string"||text.length>65536||new TextEncoder().encode(text).length>65536)
+    throw Error("Invalid or oversized THT supplier sidecar");
+  const binding=JSON.parse(text);
+  if(!Array.isArray(binding?.bindings)||!binding.bindings.length)
+    throw Error("Missing THT supplier selections");
+  const encoded=await encodeShapedThtBindings(model,catalog,binding.bindings);
+  const report=shapedExplicitThtBomPreflight(model,catalog,binding,encoded.designSha256);
+  if(binding.bindings.some(b=>!report.rows.some(r=>r.ref===b.ref&&r.declaredLcsc===b.lcsc&&r.status==="snapshot-match")))
+    throw Error("THT selection no longer matches catalog");
+  return encoded.bindings;
+}
