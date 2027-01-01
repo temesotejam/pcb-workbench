@@ -1,5 +1,5 @@
 import {boundCombinedSummary,combinedFindingRows,combinedErcCoverageText,authorEvidenceReceipt} from "./shaped-combined-diagnostic-client.js";
-import {shapedCatalogBomPreflight,encodeShapedCatalogBomSnapshot} from "./shaped-catalog-bom-preflight.js";
+import {shapedCatalogBomPreflight,encodeShapedCatalogBomSnapshot,shapedThtBindingChoices,encodeShapedThtBindings} from "./shaped-catalog-bom-preflight.js";
 import {encodeShapedElectricalSnapshot} from "./shaped-electrical-review.js";
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,setShapedSchematicPresentation,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
 import {auditShapedPinConnections,documentedShapedSymbol,documentedShapedLayoutSymbol} from "./shaped-pin-connections.js";
@@ -683,8 +683,56 @@ $("catalog-electrical-save").onclick=()=>{
 };
 
 
+// Explicit revision-bound supplier sidecar. No design mutation or upload.
+let thtBindingModel=null,thtBindingCatalog=null,thtBindingRevision=0;
+function selectedThtBindings(){
+  return [...$("tht-binding-rows").querySelectorAll("select")].filter(node=>node.value)
+    .map(node=>({ref:node.dataset.thtRef,lcsc:node.value}));
+}
+function syncThtBinding(){
+  const count=selectedThtBindings().length;
+  $("tht-binding-save").disabled=!count;
+  $("tht-binding-status").textContent=count+" 部品を明示選択（在庫・形状・実装未確認）";
+}
+function drawThtBindings(){
+  if(thtBindingModel===current&&thtBindingCatalog===pinCatalog)return;
+  thtBindingModel=current;thtBindingCatalog=pinCatalog;++thtBindingRevision;
+  const root=$("tht-binding-rows"),status=$("tht-binding-status");
+  root.replaceChildren();$("tht-binding-save").disabled=true;
+  status.textContent="設計と登録済みカタログが必要です。";
+  if(!current?.components.length||!pinCatalog)return;
+  try{
+    for(const row of shapedThtBindingChoices(current,pinCatalog)){
+      const label=document.createElement("label"),select=document.createElement("select");
+      label.textContent=row.ref+" / "+row.manufacturerPart+" / "+row.package+" ";
+      select.dataset.thtRef=row.ref;select.add(new Option(row.choices.length?"未指定":"一致候補なし",""));
+      for(const lcsc of row.choices)select.add(new Option(lcsc,lcsc));
+      select.disabled=!row.choices.length;
+      select.onchange=()=>{++thtBindingRevision;syncThtBinding();};
+      label.append(select);const li=document.createElement("li");li.append(label);root.append(li);
+    }
+    syncThtBinding();
+  }catch(e){root.replaceChildren();status.textContent="供給部品候補なし："+e.message;}
+}
+$("tht-binding-save").onclick=async()=>{
+  if($("tht-binding-save").disabled)return;
+  const model=current,catalog=pinCatalog,revision=++thtBindingRevision,selections=selectedThtBindings();
+  $("tht-binding-save").disabled=true;
+  try{
+    const binding=await encodeShapedThtBindings(model,catalog,selections);
+    if(revision!==thtBindingRevision||current!==model||pinCatalog!==catalog)return;
+    const url=URL.createObjectURL(new Blob([JSON.stringify(binding,null,2)+"\n"],{type:"application/json"}));
+    const a=document.createElement("a");a.href=url;a.download="DO_NOT_ORDER-tht-supplier-bindings.json";
+    try{document.body.append(a);a.click();}
+    finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+    $("tht-binding-status").textContent="対応付けJSONを保存しました（同じ設計JSONと使用・発注不可）。";
+  }catch(e){if(revision===thtBindingRevision)$("tht-binding-status").textContent="保存不可："+e.message;}
+  finally{if(revision===thtBindingRevision)$("tht-binding-save").disabled=!selectedThtBindings().length;}
+};
+
 // Same accepted model and catalog used by the existing pin advisory. No upload.
 function drawCatalogBomPreflight(){
+  drawThtBindings();
   const summary=$("catalog-bom-summary"),list=$("catalog-bom-rows"),save=$("catalog-bom-save");
   list.replaceChildren();save.disabled=true;
   summary.textContent="設計と登録済みカタログが必要です。";
