@@ -663,18 +663,39 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 print("Live browser explicit THT manufacturing:", fixture["id"], flush=True)
             finally:
                 bound_page.close()
+        # A failed entry module must leave the editor visibly unavailable, not accept inert clicks.
+        unavailable = context.new_page()
+        try:
+            unavailable.route("**/shaped-circuit-block-editor.js", lambda route: route.abort())
+            unavailable.goto(origin + "/shaped-circuit-block-editor.html")
+            expect(unavailable.locator("#editor-startup")).to_contain_text("初期化中")
+            expect(unavailable.locator("#new")).to_be_disabled()
+            expect(unavailable.locator("#load")).to_be_disabled()
+            assert unavailable.locator("#editor-controls").evaluate("(node)=>node.inert")
+            expect(unavailable.locator("#current")).to_have_value("")
+        finally:
+            unavailable.close()
         for fixture in functional:
             if fixture["id"] not in ("schmitt-pulldown-2layer", "dual-follower-4layer"):
                 continue
             doc = fixture["doc"]
             author = context.new_page()
+            startup_failures = []
             author.on("pageerror", lambda error: errors.append(str(error)))
+            author.on("requestfailed", lambda request: startup_failures.append((request.url, request.failure)))
             try:
                 author.goto(origin + "/shaped-circuit-block-editor.html")
+                try:
+                    expect(author.locator("#editor-startup")).to_have_text("編集機能の準備が完了しました。", timeout=15000)
+                except AssertionError as exc:
+                    raise AssertionError(f"Editor startup failed: {startup_failures!r}; page errors: {errors!r}") from exc
+                assert not author.locator("#editor-controls").evaluate("(node)=>node.inert")
                 author.locator("#width").fill(str(doc["board"]["width"]))
                 author.locator("#height").fill(str(doc["board"]["height"]))
                 author.locator("#layers").select_option("4" if doc["version"] == 2 else "2")
                 author.locator("#new").click()
+                expect(author.locator("#status")).to_contain_text("作業コピーを検証して読み込みました")
+                assert json.loads(author.locator("#current").input_value())["components"] == []
                 for key in ("components", "nets", "routes"):
                     values = doc[key]
                     if key == "components":
