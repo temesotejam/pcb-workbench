@@ -1,5 +1,6 @@
 // Actual KiCad netlist and ERC candidate regression. Never assert ERC approval.
 import assert from "node:assert/strict";
+import {shapedCatalogBomPreflight} from "../site/shaped-catalog-bom-preflight.js";
 import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {readFileSync,writeFileSync,mkdtempSync,rmSync} from "node:fs";
 import {join} from "node:path";
@@ -26,6 +27,30 @@ for(const {id,doc} of cases){
     const input=join(dir,"design.json"),cat=join(dir,"catalog.json"),sch=join(dir,"review.kicad_sch"),xml=join(dir,"review.xml"),erc=join(dir,"erc.json");
     const original=JSON.stringify(doc);
     writeFileSync(input,original);writeFileSync(cat,JSON.stringify(catalog));
+    // Snapshot identity preflight must not promote synthetic contacts or a
+    // catalog match to stock, geometry or assembly approval.
+    const preflight=JSON.parse(execFileSync(process.execPath,["scripts/shaped-catalog-bom-preflight.mjs",input,cat],{timeout:30000,maxBuffer:1024*1024}));
+    assert.equal(preflight.designSha256,digest(original));
+    assert.equal(preflight.catalogFileSha256,digest(JSON.stringify(catalog)));
+    assert.equal(preflight.matched,id.startsWith("schmitt")?2:1);
+    assert.equal(preflight.unresolved,2);
+    assert.equal(preflight.copperLayers,doc.version===2?4:2);
+    assert.equal(preflight.matchedGroups.reduce((n,g)=>n+g.quantity,0),preflight.matched);
+    assert.equal(preflight.rows.filter(r=>r.status==="explicit-supplier-binding-required").length,2);
+    for(const k of ["allSnapshotIdentitiesMatch","supplierAuthenticated","stockVerified","footprintQualified","centroidVerified","rotationQualified","assemblyVerified","orderReady"])assert.equal(preflight[k],false);
+    const wrongIdentity=structuredClone(doc);
+    wrongIdentity.components[0].reference.manufacturerPart="Unknown";
+    assert.equal(shapedCatalogBomPreflight(wrongIdentity,catalog).rows[0].status,"identity-mismatch");
+    wrongIdentity.components[0].reference.lcsc="C999999999";
+    assert.equal(shapedCatalogBomPreflight(wrongIdentity,catalog).rows[0].status,"not-in-snapshot");
+    wrongIdentity.components[0].reference.lcsc="bad";
+    assert.equal(shapedCatalogBomPreflight(wrongIdentity,catalog).rows[0].status,"missing-lcsc");
+    wrongIdentity.components[1].ref=wrongIdentity.components[0].ref.toLowerCase();
+    assert.throws(()=>shapedCatalogBomPreflight(wrongIdentity,catalog),/duplicate design/);
+    assert.throws(()=>shapedCatalogBomPreflight(doc,{...catalog,parts:[...catalog.parts,catalog.parts[0]]}),/duplicate catalog/);
+    assert.equal(readFileSync(input,"utf8"),original);
+    console.log(id+" snapshot BOM identity preflight: "+preflight.matched+"/"+preflight.count+"; no approval");
+
     const result=renderShapedSchematic(doc,catalog,randomUUID);
     assert.equal(result.coverage.knownPins,id.startsWith("schmitt")?5:8);
     assert.ok(result.coverage.unknownPins>0);assert.equal(result.ercPassed,false);
