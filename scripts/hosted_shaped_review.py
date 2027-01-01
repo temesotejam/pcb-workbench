@@ -49,6 +49,51 @@ def validate_independent_anchor_evidence(m, components, *, filled_zone=False):
         seen.add(ref)
 
 
+def validate_catalog_bom_evidence(b, model, design_sha, catalog_sha):
+    """Check reference-only row/group parity; no independent supplier lookup."""
+    def require(condition):
+        if not condition:
+            raise ValueError("Invalid catalog BOM evidence")
+    components = model["components"]
+    require(isinstance(b, dict) and b.get("format") == "pcbwb-shaped-catalog-bom-preflight"
+            and type(b.get("version")) is int and b["version"] == 1
+            and b.get("designSha256") == design_sha and b.get("catalogSnapshotSha256") == catalog_sha
+            and b.get("copperLayers") == (4 if model["version"] == 2 else 2)
+            and all(b.get(k) is False for k in ("supplierAuthenticated", "stockVerified",
+                "footprintQualified", "centroidVerified", "rotationQualified", "assemblyVerified", "orderReady"))
+            and isinstance(b.get("rows"), list) and type(b.get("count")) is int
+            and len(b["rows"]) == b["count"] == len(components))
+    groups = {}
+    matched = 0
+    for row, c in zip(b["rows"], components):
+        p = c["reference"]
+        mount = "smd" if p["format"] == "pcbwb-exact-footprint-reference" else "tht"
+        lcsc = p.get("lcsc")
+        declared = lcsc if mount == "smd" and isinstance(lcsc, str) and re.fullmatch(r"C[1-9][0-9]{0,11}", lcsc) else None
+        statuses = ("explicit-supplier-binding-required",) if mount == "tht" else (
+            ("not-in-snapshot", "identity-mismatch", "snapshot-match") if declared else ("missing-lcsc",))
+        require(isinstance(row, dict) and row.get("ref") == c["ref"] and row.get("mount") == mount
+                and row.get("manufacturerPart") == p["manufacturerPart"] and row.get("package") == p["package"]
+                and "declaredLcsc" in row and row["declaredLcsc"] == declared and row.get("status") in statuses)
+        checked = row.get("snapshotIdentityChecked")
+        require("snapshotIdentityChecked" in row and (checked is None or (
+            row["status"] == "snapshot-match" and isinstance(checked, str) and 0 < len(checked) <= 256
+            and checked.strip() == checked and not re.search(r"[\x00-\x1f\x7f]", checked))))
+        if row["status"] == "snapshot-match":
+            matched += 1
+            g = groups.setdefault(declared, {"lcsc": declared, "manufacturerPart": p["manufacturerPart"],
+                "package": p["package"], "mount": mount, "designators": [], "quantity": 0})
+            require(g["manufacturerPart"] == p["manufacturerPart"] and g["package"] == p["package"])
+            g["designators"].append(c["ref"])
+            g["quantity"] += 1
+    require(type(b.get("matched")) is int and b["matched"] == matched
+            and type(b.get("unresolved")) is int and b["unresolved"] == len(components) - matched
+            and b.get("allSnapshotIdentitiesMatch") is (matched == len(components))
+            and isinstance(b.get("matchedGroups"), list)
+            and all(isinstance(g, dict) and type(g.get("quantity")) is int for g in b["matchedGroups"])
+            and b["matchedGroups"] == list(groups.values()))
+
+
 def validate_electrical_delivery(manifest, files, catalog_sha256):
     """Validate single-export evidence against the exact archived bytes."""
     def require(condition):
@@ -80,6 +125,8 @@ def validate_electrical_delivery(manifest, files, catalog_sha256):
             and erc["ercExecuted"] is True and erc["netlistParity"] is True and erc["ercPassed"] is False
             and all(isinstance(erc[k], str) and re.fullmatch(r"[a-f0-9]{64}", erc[k])
                     for k in ("designSha256", "catalogSha256")))
+    validate_catalog_bom_evidence(evidence.get("catalogBomPreflight"), json.loads(files["design.json"]),
+                                  evidence["designSha256"], erc["catalogSha256"])
     drc = json.loads(files["drc.json"])
     require(drc["unconnected_items"] == [] and isinstance(drc["violations"], list)
             and all(v["severity"] == "warning" for v in drc["violations"]))
