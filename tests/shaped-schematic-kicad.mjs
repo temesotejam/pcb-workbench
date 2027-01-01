@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {shapedCatalogBomPreflight,shapedExplicitThtBomPreflight,shapedThtBindingChoices,encodeShapedThtBindings,decodeShapedThtBindings} from "../site/shaped-catalog-bom-preflight.js";
 import {registeredRoundThtReference} from "../site/registered-round-tht.js";
 import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
-import {readFileSync,writeFileSync,mkdtempSync,rmSync} from "node:fs";
+import {readFileSync,writeFileSync,mkdtempSync,rmSync,existsSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {execFileSync} from "node:child_process";
@@ -12,7 +12,7 @@ import {renderShapedSchematic} from "../scripts/shaped-kicad-schematic.js";
 import {randomUUID,createHash} from "node:crypto";
 import {summarizeErc} from "../scripts/shaped-kicad-erc.mjs";
 import {summarizeDrc} from "../scripts/shaped-combined-diagnostic.mjs";
-import {exportShapedReview,electricalExportEvidence} from "../scripts/shaped-plated-review-export.mjs";
+import {exportShapedReview,electricalExportEvidence,explicitThtExportEvidence} from "../scripts/shaped-plated-review-export.mjs";
 import {validateShapedCatalogBomEvidence} from "../site/shaped-catalog-bom-preflight.js";
 import {parseKicadBoard} from "../scripts/imported-kicad-outlines.js";
 const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8"));
@@ -64,6 +64,20 @@ for(const version of [1,2]){
     await assert.rejects(encodeShapedThtBindings(noPin,catalog,[binding.bindings[0]]));
     assert.equal(JSON.stringify(doc),raw);
     const run=b=>shapedExplicitThtBomPreflight(doc,catalog,b,h);
+    const exact=Buffer.from(browserRaw),sidecar=Buffer.from(JSON.stringify(browserBinding));
+    const explicit=explicitThtExportEvidence(doc,catalog,exact,sidecar);
+    assert.deepEqual(explicit,{...shapedExplicitThtBomPreflight(doc,catalog,browserBinding,digest(exact)),
+      bindingFileSha256:digest(sidecar),catalogSnapshotSha256:digest(JSON.stringify(catalog))});
+    for(const bad of [{...browserBinding,designSha256:"0".repeat(64)},
+      {...browserBinding,bindings:[]},{...browserBinding,bindings:[{ref:"J1",lcsc:"C144395"}]},
+      {...browserBinding,bindings:[{ref:"J99",lcsc:"C158012"}]},
+      {...browserBinding,bindings:[browserBinding.bindings[0],browserBinding.bindings[0]]}]){
+      assert.throws(()=>explicitThtExportEvidence(doc,catalog,exact,Buffer.from(JSON.stringify(bad))));
+    }
+    assert.throws(()=>explicitThtExportEvidence(doc,catalog,Buffer.from(raw),sidecar));
+    assert.throws(()=>explicitThtExportEvidence(doc,catalog,exact,Buffer.alloc(65537,32)));
+    assert.throws(()=>explicitThtExportEvidence(doc,catalog,exact,Buffer.from([0xff])));
+    assert.throws(()=>exportShapedReview(input,join(dir,"blocked"),{thtBindingsPath:file}),/requires assembly/);
     const expected=run(binding);
     assert.equal(expected.matched,3);assert.equal(expected.unresolved,0);
     assert.equal(expected.matchedGroups[0].quantity,2);
@@ -295,6 +309,59 @@ finally:
     assert.throws(()=>electricalExportEvidence(doc,{},sourceFiles,get("drc.json"),evidence.schematicPcb),/identity mismatch/);
     assert.equal(readFileSync(input,"utf8"),original);
     console.log(id+" single export electrical/fabrication evidence bound to exact files");
+    // A separate opt-in export uses a real registered nominal connector
+    // alongside the existing synthetic shaped contacts. The extra connector
+    // is an unconnected test placement, not a supplier-qualified footprint.
+    if(id.startsWith("schmitt")){
+      const candidate=structuredClone(doc);
+      // Rotate the added test connector with the functional four-layer fixture.
+      // Keeping (0,12) in the rotated board places its pads next to J2.
+      const placement=doc.version===2?{x:-12,y:0,rotation:90}:{x:0,y:12,rotation:0};
+      candidate.components.push({ref:"J3",reference:registeredRoundThtReference("C158012"),pcb:placement});
+      if(doc.version===2){
+        const collision=structuredClone(candidate);
+        collision.components.at(-1).pcb={x:0,y:12,rotation:0};
+        const collisionInput=join(dir,"colliding-bound-design.json"),collisionBinding=join(dir,"colliding-bound-sidecar.json"),collisionOut=join(dir,"colliding-bound-export");
+        const selection=await encodeShapedThtBindings(collision,catalog,[{ref:"J3",lcsc:"C158012"}]);
+        writeFileSync(collisionInput,JSON.stringify(collision,null,2));
+        writeFileSync(collisionBinding,JSON.stringify(selection,null,2));
+        assert.throws(()=>exportShapedReview(collisionInput,collisionOut,{assemblyReference:true,electricalCatalogPath:cat,thtBindingsPath:collisionBinding}),/Independent DRC rejected mixed review/);
+        assert.equal(existsSync(collisionOut),false);
+      }
+      const candidateRaw=JSON.stringify(candidate,null,2),candidatePath=join(dir,"bound-design.json"),bindingPath=join(dir,"bound-sidecar.json"),boundOut=join(dir,"bound-export");
+      const selected=await encodeShapedThtBindings(candidate,catalog,[{ref:"J3",lcsc:"C158012"}]);
+      const selectedRaw=JSON.stringify(selected,null,2);
+      writeFileSync(candidatePath,candidateRaw);
+      writeFileSync(bindingPath,JSON.stringify({...selected,designSha256:"0".repeat(64)}));
+      assert.throws(()=>exportShapedReview(candidatePath,boundOut,{assemblyReference:true,electricalCatalogPath:cat,thtBindingsPath:bindingPath}),/stale/);
+      writeFileSync(bindingPath,selectedRaw);
+      const bound=JSON.parse(execFileSync(process.execPath,["scripts/shaped-plated-review-export.mjs",candidatePath,boundOut,
+        "--assembly-reference","--electrical-catalog",cat,"--tht-bindings",bindingPath],{timeout:240000,maxBuffer:4*1024*1024}));
+      const boundGet=name=>readFileSync(join(boundOut,name));
+      assert.equal(boundGet("design.json").toString("utf8"),candidateRaw);
+      assert.equal(boundGet("tht-supplier-bindings.json").toString("utf8"),selectedRaw);
+      const rawReport=boundGet("tht-bom-evidence.json"),boundReport=JSON.parse(rawReport);
+      assert.deepEqual(boundReport,explicitThtExportEvidence(candidate,catalog,Buffer.from(candidateRaw),Buffer.from(selectedRaw)));
+      assert.equal(boundReport.rows.find(r=>r.ref==="J3").status,"snapshot-match");
+      assert.equal(boundReport.unresolved,2);
+      for(const name of ["design.json","tht-supplier-bindings.json","tht-bom-evidence.json"])
+        assert.equal(bound.files[name].sha256,digest(boundGet(name)));
+      assert.equal(bound.explicitThtBomEvidence.orderReady,false);
+      assert.equal(bound.orderReady,false);
+      assert.equal(JSON.parse(boundGet("electrical-diagnostic.json")).designSha256,digest(candidateRaw));
+      assert.equal(readFileSync(candidatePath,"utf8"),candidateRaw);
+      assert.equal(readFileSync(bindingPath,"utf8"),selectedRaw);
+      // A detached sidecar export must not be accepted by the existing hosted scope.
+      execFileSync("python3",["-c",`import json,sys
+from pathlib import Path
+from scripts.hosted_shaped_review import package_shaped_review
+d=Path(sys.argv[1]); doc=json.loads((d/"design.json").read_bytes())
+try: package_shaped_review(d,doc,32*1024*1024,assembly_reference=True,electrical_catalog_sha256=sys.argv[2])
+except ValueError: pass
+else: raise AssertionError("Detached sidecar admitted by legacy hosted scope")
+`,boundOut,bound.electricalDiagnostic.catalogFileSha256],{timeout:60000});
+      console.log(id+" detached explicit THT sidecar evidence verified");
+    }
     if(id===cases[0].id){
       const unrouted=structuredClone(doc);unrouted.routes=[];
       const draft=join(dir,"unrouted.json");writeFileSync(draft,JSON.stringify(unrouted));
