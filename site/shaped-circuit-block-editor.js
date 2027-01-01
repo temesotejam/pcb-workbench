@@ -692,6 +692,7 @@ function selectedThtBindings(){
 function syncThtBinding(){
   const count=selectedThtBindings().length;
   $("tht-binding-save").disabled=!count;
+  $("author-tht-export").disabled=!count||$("author-electrical-export").disabled;
   $("tht-binding-import").disabled=!$("tht-binding-file").files.length;
   $("tht-binding-status").textContent=count+" 部品を明示選択（在庫・形状・実装未確認）";
 }
@@ -699,7 +700,7 @@ function drawThtBindings(){
   if(thtBindingModel===current&&thtBindingCatalog===pinCatalog)return;
   thtBindingModel=current;thtBindingCatalog=pinCatalog;++thtBindingRevision;
   const root=$("tht-binding-rows"),status=$("tht-binding-status");
-  root.replaceChildren();$("tht-binding-save").disabled=true;
+  root.replaceChildren();$("tht-binding-save").disabled=true;$("author-tht-export").disabled=true;
   $("tht-binding-file").value="";$("tht-binding-file").disabled=true;$("tht-binding-import").disabled=true;
   status.textContent="設計と登録済みカタログが必要です。";
   if(!current?.components.length||!pinCatalog)return;
@@ -1125,6 +1126,7 @@ const authorFabricationEligible=()=>!!(current?.nets.length&&acceptedReport?.sha
 function syncAuthorFabrication(){
   $("author-fabrication").disabled=!authorFabricationEligible()||!!authorFabricationController;
   $("author-electrical-export").disabled=$("author-fabrication").disabled;
+  $("author-tht-export").disabled=$("author-fabrication").disabled||!selectedThtBindings().length;
   $("author-fabrication-cancel").disabled=!authorFabricationController||authorFabricationController.signal.aborted;
 }
 function resetAuthorFabrication(){
@@ -1134,10 +1136,12 @@ function resetAuthorFabrication(){
 $("author-fabrication-cancel").onclick=()=>{authorFabricationController?.abort();syncAuthorFabrication();};
 $("author-fabrication").onclick=()=>runAuthorFabrication(false);
 $("author-electrical-export").onclick=()=>runAuthorFabrication(true);
-async function runAuthorFabrication(electricalExport){
-  if(!authorFabricationEligible()||authorFabricationController)return;
-  if(!window.confirm(electricalExport?"現在の設計JSONを同一オリジンの一括電気・製造参考検証サービスへ送信します。ERC合格・発注・製造承認は行いません。続行しますか？":"現在の設計JSONを同一オリジンの製造参考検証サービスへ送信します。発注・製造承認は行いません。続行しますか？"))return;
-  const snapshot=current,controller=new AbortController();
+$("author-tht-export").onclick=()=>runAuthorFabrication(true,true);
+async function runAuthorFabrication(electricalExport,explicitTht=false){
+  if(!authorFabricationEligible()||authorFabricationController||(explicitTht&&!selectedThtBindings().length))return;
+  if(!window.confirm(explicitTht?"現在の設計JSONと明示選択したTHT供給部品情報を同一オリジンの検証サービスへ送信します。発注不可。続行しますか？":electricalExport?"現在の設計JSONを同一オリジンの一括電気・製造参考検証サービスへ送信します。ERC合格・発注・製造承認は行いません。続行しますか？":"現在の設計JSONを同一オリジンの製造参考検証サービスへ送信します。発注・製造承認は行いません。続行しますか？"))return;
+  const snapshot=current,controller=new AbortController(),catalog=pinCatalog,selections=selectedThtBindings(),bindingRevision=thtBindingRevision;
+  const checkSelection=()=>{if(explicitTht&&(bindingRevision!==thtBindingRevision||pinCatalog!==catalog))throw Error("供給部品選択が変更されました");};
   authorFabricationController=controller;authorFabricationEvidence=null;syncAuthorFabrication();syncAuthorEvidence();
   const active=()=>current===snapshot&&authorFabricationController===controller;
   const output=$("author-fabrication-status");
@@ -1145,21 +1149,25 @@ async function runAuthorFabrication(electricalExport){
   const timer=setTimeout(()=>controller.abort(),390000);
   try{
     const source=new TextEncoder().encode(prepare(snapshot).raw);
-    const session=await requestShapedAssemblyEvidence(source,{signal:controller.signal,electricalExport});
+    const bindings=explicitTht?new TextEncoder().encode(JSON.stringify(await encodeShapedThtBindings(snapshot,catalog,selections),null,2)+"\n"):null;
+    if(!active())return;checkSelection();
+    if(controller.signal.aborted)throw Error("取得中断");
+    const session=await requestShapedAssemblyEvidence(source,{signal:controller.signal,electricalExport,bindings});
+    if(!active())return;checkSelection();
     if(!active())return;
     if(controller.signal.aborted)throw Error("取得中断");
     const bytes=session.archiveBytes();
     const sha=async raw=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",raw)),b=>b.toString(16).padStart(2,"0")).join("");
     const sourceSha256=await sha(source),archiveSha256=await sha(bytes);
-    if(!active())return;
+    if(!active())return;checkSelection();
     if(controller.signal.aborted)throw Error("取得中断");
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
-    const a=document.createElement("a");a.href=url;a.download=electricalExport?"PCBWB-SHAPED-ELECTRICAL-REFERENCE-DO-NOT-ORDER.zip":"PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip";
+    const a=document.createElement("a");a.href=url;a.download=explicitTht?"PCBWB-SHAPED-THT-REFERENCE-DO-NOT-ORDER.zip":electricalExport?"PCBWB-SHAPED-ELECTRICAL-REFERENCE-DO-NOT-ORDER.zip":"PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip";
     try{document.body.append(a);a.click();}
     finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
     if(!electricalExport)authorFabricationEvidence={snapshot,sourceSha256,archiveSha256,artifactIdentity:session.artifactIdentity()};
     syncAuthorEvidence();
-    output.textContent=electricalExport?"一括電気・製造参考ZIP内部照合済み。ERC診断・DRC・Gerber・ドリル・参考CSV（発注不可・ERC合格判定なし）。":"新規独立DRC・参考製造ZIP内部照合済み。Gerber・ドリル・配置基準点参考CSV（発注不可・ERC合格判定なし）。";
+    output.textContent=explicitTht?"THT供給部品付き製造参考ZIP内部照合済み（発注不可・在庫未確認）。":electricalExport?"一括電気・製造参考ZIP内部照合済み。ERC診断・DRC・Gerber・ドリル・参考CSV（発注不可・ERC合格判定なし）。":"新規独立DRC・参考製造ZIP内部照合済み。Gerber・ドリル・配置基準点参考CSV（発注不可・ERC合格判定なし）。";
   }catch(e){if(active())output.textContent=controller.signal.aborted?"取得中止（サーバー処理が継続する場合があります）":"製造参考ZIP取得不可："+e.message;}
   finally{clearTimeout(timer);if(active()){authorFabricationController=null;syncAuthorFabrication();}}
 }
