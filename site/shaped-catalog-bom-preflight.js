@@ -1,3 +1,4 @@
+import {csv} from "./shaped-jlcpcb-preview.js";
 // Read-only exact catalog identity preflight. Not supplier or assembly qualification.
 const code=x=>typeof x==="string"&&/^C[1-9][0-9]{0,11}$/.test(x);
 const label=x=>typeof x==="string"&&x.length>0&&x.length<=256&&x.trim()===x&&!/[\u0000-\u001f\u007f]/u.test(x);
@@ -176,4 +177,37 @@ export async function decodeShapedThtBindings(model,catalog,text){
   if(binding.bindings.some(b=>!report.rows.some(r=>r.ref===b.ref&&r.declaredLcsc===b.lcsc&&r.status==="snapshot-match")))
     throw Error("THT selection no longer matches catalog");
   return encoded.bindings;
+}
+
+/** Standard-header BOM mapping of complete catalog identities only.
+ * No placement output, geometric validation, DNP filtering or supplier approval.
+ * Recompute from inputs rather than trusting a caller-provided report.
+ */
+export function shapedCatalogBomTable(model,catalog,binding=null,designSha256=null){
+  const report=binding===null?shapedCatalogBomPreflight(model,catalog):
+    shapedExplicitThtBomPreflight(model,catalog,binding,designSha256);
+  if(!report.allSnapshotIdentitiesMatch||report.unresolved!==0||report.matched!==report.count)
+    throw Error("Complete catalog identity matches required for BOM table preview");
+  const safeCell=s=>label(s)&&! /^[\s\uFEFF]*[=+@-]/u.test(s);
+  const groups=[...report.matchedGroups].sort((a,b)=>a.lcsc<b.lcsc?-1:a.lcsc>b.lcsc?1:0);
+  const rows=[["Comment","Designator","Footprint","LCSC Part #"]],refs=new Set();
+  for(const g of groups){
+    if(!code(g.lcsc)||!safeCell(g.manufacturerPart)||!safeCell(g.package)||
+       !g.designators.length||g.quantity!==g.designators.length)
+      throw Error("Unsafe BOM preview identity");
+    const ds=[...g.designators].sort();
+    for(const d of ds){
+      if(!/^[A-Za-z]+[1-9][0-9]{0,5}$/.test(d)||refs.has(d.toUpperCase()))
+        throw Error("Duplicate or invalid BOM preview designator");
+      refs.add(d.toUpperCase());
+    }
+    rows.push([g.manufacturerPart,ds.join(","),g.package,g.lcsc]);
+  }
+  if(refs.size!==report.count)throw Error("Incomplete BOM preview coverage");
+  return {format:"pcbwb-shaped-catalog-bom-table-preview",version:1,
+    scope:"catalog-identity-only-not-for-order",count:refs.size,groupCount:groups.length,
+    allSnapshotIdentitiesMatch:true,includesAllComponents:true,
+    supplierAuthenticated:false,stockVerified:false,footprintQualified:false,
+    centroidVerified:false,rotationQualified:false,assemblyVerified:false,orderReady:false,
+    files:{"REVIEW_ONLY-catalog-identity-BOM.csv":csv(rows)}};
 }
