@@ -991,14 +991,18 @@ $("save").onclick=()=>{
 let authorFabricationController=null;
 function currentAuthorEvidence(){
   if(!current||combinedResult?.snapshot!==current||authorFabricationEvidence?.snapshot!==current)return null;
-  const {sourceSha256,archiveSha256}=authorFabricationEvidence;
+  const {sourceSha256,archiveSha256,artifactIdentity}=authorFabricationEvidence;
   if(combinedResult.report.requestSha256!==sourceSha256)return null;
-  return authorEvidenceReceipt(combinedResult.report,sourceSha256,archiveSha256,current.version);
+  return authorEvidenceReceipt(combinedResult.report,sourceSha256,archiveSha256,current.version,artifactIdentity);
 }
 function syncAuthorEvidence(){
   $("author-evidence-save").disabled=true;
+  $("author-evidence-parity").textContent="照合未実行";
   try{
-    if(currentAuthorEvidence())$("author-evidence-save").disabled=false;
+    const receipt=currentAuthorEvidence();
+    if(receipt){$("author-evidence-save").disabled=false;
+      $("author-evidence-parity").textContent="生成基板："+(receipt.archiveAndDiagnosticBoardParityVerified?"一致":"不一致")+" / DRCルール："+(receipt.archiveAndDiagnosticRulesParityVerified?"一致":"不一致")+"（SHA-256・別実行）";
+    }
   }catch{} // incompatible or stale evidence stays unavailable
 }
 $("author-evidence-save").onclick=()=>{
@@ -1043,7 +1047,7 @@ $("author-fabrication").onclick=async()=>{
     const a=document.createElement("a");a.href=url;a.download="PCBWB-SHAPED-ASSEMBLY-REFERENCE-DO-NOT-ORDER.zip";
     try{document.body.append(a);a.click();}
     finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-    authorFabricationEvidence={snapshot,sourceSha256,archiveSha256};syncAuthorEvidence();
+    authorFabricationEvidence={snapshot,sourceSha256,archiveSha256,artifactIdentity:session.artifactIdentity()};syncAuthorEvidence();
     output.textContent="新規独立DRC・参考製造ZIP内部照合済み。Gerber・ドリル・配置基準点参考CSV（発注不可・ERC合格判定なし）。";
   }catch(e){if(active())output.textContent=controller.signal.aborted?"取得中止（サーバー処理が継続する場合があります）":"製造参考ZIP取得不可："+e.message;}
   finally{clearTimeout(timer);if(active()){authorFabricationController=null;syncAuthorFabrication();}}

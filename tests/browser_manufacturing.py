@@ -743,6 +743,8 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 assert direct_received.value.headers["x-pcbwb-source-sha256"] == hashlib.sha256(raw_source).hexdigest()
                 with zipfile.ZipFile(io.BytesIO(downloaded_bytes)) as direct_zip:
                     direct_manifest = json.loads(direct_zip.read("review-manifest.json"))
+                    direct_board_hash = hashlib.sha256(direct_zip.read("reference.kicad_pcb")).hexdigest()
+                    direct_rules_hash = hashlib.sha256(direct_zip.read("reference.kicad_dru")).hexdigest()
                     assert json.loads(direct_zip.read("design.json")) == doc
                     assert direct_manifest["orderReady"] is False and direct_manifest["manufacturingQualified"] is False
                     assert direct_manifest["drc"]["errors"] == direct_manifest["drc"]["unconnected"] == 0
@@ -758,7 +760,18 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 assert receipt["diagnostic"] == diagnostic
                 assert receipt["copperLayers"] == (4 if doc["version"] == 2 else 2)
                 assert receipt["separateExecutions"] is True
-                assert receipt["archiveAndDiagnosticBoardParityVerified"] is False
+                assert receipt["version"] == 2
+                assert receipt["fabricationArchive"]["boardSha256"] == direct_board_hash == diagnostic["drc"]["boardSha256"]
+                assert receipt["fabricationArchive"]["rulesSha256"] == direct_rules_hash == diagnostic["drc"]["rulesSha256"]
+                assert receipt["archiveAndDiagnosticBoardParityVerified"] is True
+                assert receipt["archiveAndDiagnosticRulesParityVerified"] is True
+                expect(author.locator("#author-evidence-parity")).to_contain_text("生成基板：一致 / DRCルール：一致")
+                assert author.evaluate("""async ([report,hash,version])=>{
+                    const {authorEvidenceReceipt}=await import("./shaped-combined-diagnostic-client.js");
+                    const mismatch="0".repeat(64)===report.drc.boardSha256?"1".repeat(64):"0".repeat(64);
+                    const result=authorEvidenceReceipt(report,report.requestSha256,hash,version,{boardSha256:mismatch,rulesSha256:report.drc.rulesSha256});
+                    return result.archiveAndDiagnosticBoardParityVerified===false&&result.archiveAndDiagnosticRulesParityVerified===true&&result.orderReady===false;
+                }""", [diagnostic, receipt["fabricationArchive"]["sha256"], doc["version"]])
                 assert receipt["orderReady"] is False and receipt["ercPassed"] is False and receipt["manufacturingQualified"] is False
                 author.remove_listener("request", observe_direct)
                 assert author.locator("#current").input_value().encode() == raw_source
