@@ -596,6 +596,73 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 assert binding_page.locator("#current").input_value().encode() == raw
             finally:
                 binding_page.close()
+        # Real explicit THT endpoint: use the same 2/4-layer connector placement
+        # as the independent CLI tests, and require a consented archive download.
+        for fixture in functional:
+            if not fixture["id"].startswith("schmitt"):
+                continue
+            bound_page = context.new_page()
+            bound_page.on("pageerror", lambda error: errors.append(str(error)))
+            try:
+                bound_page.goto(origin + "/shaped-circuit-block-editor.html")
+                doc = json.loads(json.dumps(fixture["doc"]))
+                reference = bound_page.evaluate("""async () => {
+                    const {registeredRoundThtReference}=await import("./registered-round-tht.js");
+                    return registeredRoundThtReference("C158012");
+                }""")
+                placement = {"x":-12,"y":0,"rotation":90} if doc["version"] == 2 else {"x":0,"y":12,"rotation":0}
+                doc["components"].append({"ref":"J3","reference":reference,"pcb":placement})
+                bound_page.locator("#load").set_input_files({"name":"bound-design.json","mimeType":"application/json","buffer":json.dumps(doc).encode()})
+                expect(bound_page.locator("#status")).to_contain_text("作業コピーを検証")
+                bound_page.locator("details").filter(has=bound_page.locator("#catalog-pin-load")).locator("summary").first.click()
+                bound_page.locator("#catalog-pin-load").click()
+                j3 = bound_page.locator('[data-tht-ref="J3"]')
+                expect(j3).to_be_enabled()
+                button = bound_page.locator("#author-tht-export")
+                expect(button).to_be_disabled()
+                j3.select_option("C158012")
+                expect(button).to_be_enabled()
+                source = bound_page.locator("#current").input_value().encode()
+                endpoint = origin + "/api/shaped-plated-tht-export"
+                posts = []
+                bound_page.on("request", lambda req: posts.append(req.url) if req.method == "POST" else None)
+                bound_page.once("dialog", lambda dialog: dialog.dismiss())
+                button.click()
+                assert not posts
+                bound_page.once("dialog", lambda dialog: dialog.accept())
+                with bound_page.expect_download(timeout=390000) as event:
+                    with bound_page.expect_response(lambda res: res.url == endpoint and res.request.method == "POST", timeout=390000) as received:
+                        button.click()
+                    assert received.value.status == 200
+                    payload = received.value.request.post_data_buffer
+                assert posts == [endpoint]
+                envelope = json.loads(payload)
+                assert envelope["designJson"].encode() == source
+                sidecar = envelope["bindingsJson"].encode()
+                selection = json.loads(sidecar)
+                assert selection["designSha256"] == hashlib.sha256(source).hexdigest()
+                assert selection["bindings"] == [{"ref":"J3","lcsc":"C158012"}]
+                raw = Path(event.value.path()).read_bytes()
+                assert event.value.suggested_filename == "PCBWB-SHAPED-THT-REFERENCE-DO-NOT-ORDER.zip"
+                assert received.value.headers["x-pcbwb-source-sha256"] == hashlib.sha256(payload).hexdigest()
+                assert received.value.headers["x-pcbwb-bundle-sha256"] == hashlib.sha256(raw).hexdigest()
+                with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                    manifest = json.loads(archive.read("review-manifest.json"))
+                    evidence = json.loads(archive.read("tht-bom-evidence.json"))
+                    assert archive.read("design.json") == source
+                    assert archive.read("tht-supplier-bindings.json") == sidecar
+                    assert evidence["bindingCount"] == 1 and evidence["orderReady"] is False
+                    assert evidence["bindingFileSha256"] == hashlib.sha256(sidecar).hexdigest()
+                    assert next(row for row in evidence["rows"] if row["ref"] == "J3")["status"] == "snapshot-match"
+                    assert manifest["drc"]["errors"] == manifest["drc"]["unconnected"] == 0
+                    assert manifest["orderReady"] is False and manifest["manufacturingQualified"] is False
+                expect(bound_page.locator("#author-fabrication-status")).to_contain_text("THT供給部品付き製造参考ZIP内部照合済み")
+                assert bound_page.locator("#current").input_value().encode() == source
+                j3.select_option("")
+                expect(button).to_be_disabled()
+                print("Live browser explicit THT manufacturing:", fixture["id"], flush=True)
+            finally:
+                bound_page.close()
         for fixture in functional:
             if fixture["id"] not in ("schmitt-pulldown-2layer", "dual-follower-4layer"):
                 continue
