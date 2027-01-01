@@ -1,5 +1,5 @@
 import {boundCombinedSummary,combinedFindingRows,combinedErcCoverageText,authorEvidenceReceipt} from "./shaped-combined-diagnostic-client.js";
-import {shapedCatalogBomPreflight,encodeShapedCatalogBomSnapshot,shapedThtBindingChoices,encodeShapedThtBindings} from "./shaped-catalog-bom-preflight.js";
+import {shapedCatalogBomPreflight,encodeShapedCatalogBomSnapshot,shapedThtBindingChoices,encodeShapedThtBindings,decodeShapedThtBindings} from "./shaped-catalog-bom-preflight.js";
 import {encodeShapedElectricalSnapshot} from "./shaped-electrical-review.js";
 import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRoute,moveShapedComponent,addShapedComponent,shapedLogicalPinView,disconnectShapedPin,removeShapedComponent,removeShapedRoute,editShapedRoute,recordShapedHistory,stepShapedHistory,renameShapedNet,parseShapedSymbolMaps,matchShapedSymbolMap,inspectShapedElectrical,parseShapedSchematicLayout,setShapedSchematicPresentation,defaultShapedSchematicLayout,moveShapedSchematicBlock,placeShapedSchematicBlockAt,editShapedSchematicWire,appendShapedSchematicWaypoint,shapedSchematicWirePaths,inspectShapedSchematicCoverage,completeShapedSchematicNet} from "./shaped-circuit-block.js";
 import {auditShapedPinConnections,documentedShapedSymbol,documentedShapedLayoutSymbol} from "./shaped-pin-connections.js";
@@ -692,6 +692,7 @@ function selectedThtBindings(){
 function syncThtBinding(){
   const count=selectedThtBindings().length;
   $("tht-binding-save").disabled=!count;
+  $("tht-binding-import").disabled=!$("tht-binding-file").files.length;
   $("tht-binding-status").textContent=count+" 部品を明示選択（在庫・形状・実装未確認）";
 }
 function drawThtBindings(){
@@ -699,6 +700,7 @@ function drawThtBindings(){
   thtBindingModel=current;thtBindingCatalog=pinCatalog;++thtBindingRevision;
   const root=$("tht-binding-rows"),status=$("tht-binding-status");
   root.replaceChildren();$("tht-binding-save").disabled=true;
+  $("tht-binding-file").value="";$("tht-binding-file").disabled=true;$("tht-binding-import").disabled=true;
   status.textContent="設計と登録済みカタログが必要です。";
   if(!current?.components.length||!pinCatalog)return;
   try{
@@ -711,6 +713,7 @@ function drawThtBindings(){
       select.onchange=()=>{++thtBindingRevision;syncThtBinding();};
       label.append(select);const li=document.createElement("li");li.append(label);root.append(li);
     }
+    $("tht-binding-file").disabled=false;
     syncThtBinding();
   }catch(e){root.replaceChildren();status.textContent="供給部品候補なし："+e.message;}
 }
@@ -728,6 +731,29 @@ $("tht-binding-save").onclick=async()=>{
     $("tht-binding-status").textContent="対応付けJSONを保存しました（同じ設計JSONと使用・発注不可）。";
   }catch(e){if(revision===thtBindingRevision)$("tht-binding-status").textContent="保存不可："+e.message;}
   finally{if(revision===thtBindingRevision)$("tht-binding-save").disabled=!selectedThtBindings().length;}
+};
+
+$("tht-binding-file").onchange=()=>{++thtBindingRevision;syncThtBinding();};
+$("tht-binding-import").onclick=async()=>{
+  if($("tht-binding-import").disabled)return;
+  const model=current,catalog=pinCatalog,revision=++thtBindingRevision,file=$("tht-binding-file").files[0];
+  $("tht-binding-import").disabled=true;$("tht-binding-save").disabled=true;
+  try{
+    if(!file||file.size>65536)throw Error("対応付けファイルは64 KiBまで");
+    const bindings=await decodeShapedThtBindings(model,catalog,await file.text());
+    if(revision!==thtBindingRevision||current!==model||pinCatalog!==catalog)return;
+    const values=new Map(bindings.map(b=>[b.ref,b.lcsc]));
+    const nodes=[...$("tht-binding-rows").querySelectorAll("select")];
+    if(bindings.some(b=>!nodes.some(n=>n.dataset.thtRef===b.ref&&!n.disabled&&[...n.options].some(o=>o.value===b.lcsc))))
+      throw Error("現在の候補と一致しません");
+    for(const node of nodes)node.value=values.get(node.dataset.thtRef)||"";
+    syncThtBinding();
+    $("tht-binding-status").textContent=bindings.length+" 部品の対応付けを再読込しました（発注不可）。";
+  }catch(e){if(revision===thtBindingRevision)$("tht-binding-status").textContent="再読込不可："+e.message;}
+  finally{if(revision===thtBindingRevision){
+    $("tht-binding-file").value="";$("tht-binding-import").disabled=true;
+    $("tht-binding-save").disabled=!selectedThtBindings().length;
+  }}
 };
 
 // Same accepted model and catalog used by the existing pin advisory. No upload.
