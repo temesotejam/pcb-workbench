@@ -1,6 +1,7 @@
 // Actual KiCad netlist and ERC candidate regression. Never assert ERC approval.
 import assert from "node:assert/strict";
-import {shapedCatalogBomPreflight} from "../site/shaped-catalog-bom-preflight.js";
+import {shapedCatalogBomPreflight,shapedExplicitThtBomPreflight} from "../site/shaped-catalog-bom-preflight.js";
+import {registeredRoundThtReference} from "../site/registered-round-tht.js";
 import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {readFileSync,writeFileSync,mkdtempSync,rmSync} from "node:fs";
 import {join} from "node:path";
@@ -22,6 +23,45 @@ assert.deepEqual(summarizeErc(valid),{total:0,error:0,warning:0,other:0});
 assert.deepEqual(summarizeErc({...valid,sheets:[{path:"/",violations:[{type:"a",severity:"error"},{type:"b",severity:"warning"},{type:"c",severity:"exclusion"}]}]}),{total:3,error:1,warning:1,other:1});
 for(const v of [null,{},[],{...valid,sheets:[]},{...valid,sheets:[{}]},{...valid,sheets:[{path:"/",violations:[{}]}]},{...valid,sheets:[{path:"/x",violations:[]}]},{...valid,sheets:[{path:"/",violations:[]},{path:"/2",violations:[]}]},{...valid,kicad_version:""}])assert.throws(()=>summarizeErc(v));
 const digest=x=>createHash("sha256").update(x).digest("hex");
+
+// Separate opt-in THT selection sidecar: actual catalog identities, nominal
+// registered geometry, no supplier/geometry/assembly approval.
+for(const version of [1,2]){
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-tht-binding-"));
+  try{
+    const doc={format:"pcbwb-detached-round-tht-board",version,components:[
+      {ref:"J1",reference:registeredRoundThtReference("C158012")},
+      {ref:"J2",reference:registeredRoundThtReference("C144395")},
+      {ref:"J3",reference:registeredRoundThtReference("C158012")} ]};
+    const raw=JSON.stringify(doc),h=digest(raw),input=join(dir,"design.json"),cat=join(dir,"catalog.json"),file=join(dir,"binding.json");
+    writeFileSync(input,raw);writeFileSync(cat,JSON.stringify(catalog));
+    const binding={format:"pcbwb-tht-supplier-bindings",version:1,designSha256:h,
+      bindings:[{ref:"J1",lcsc:"C158012"},{ref:"J2",lcsc:"C144395"},{ref:"J3",lcsc:"C158012"}]};
+    const run=b=>shapedExplicitThtBomPreflight(doc,catalog,b,h);
+    const expected=run(binding);
+    assert.equal(expected.matched,3);assert.equal(expected.unresolved,0);
+    assert.equal(expected.matchedGroups[0].quantity,2);
+    assert.equal(expected.matchedGroups[1].quantity,1);
+    assert.equal(expected.orderReady,false);assert.equal(expected.footprintQualified,false);
+    assert.equal(shapedCatalogBomPreflight(doc,catalog).matched,0);
+    writeFileSync(file,JSON.stringify(binding));
+    const report=JSON.parse(execFileSync(process.execPath,["scripts/shaped-catalog-bom-preflight.mjs",input,cat,file],{timeout:30000}));
+    assert.deepEqual(report,{...expected,catalogFileSha256:digest(JSON.stringify(catalog)),bindingFileSha256:digest(JSON.stringify(binding))});
+    const bad=structuredClone(binding);bad.bindings[0].lcsc="C144395";
+    assert.equal(run(bad).rows[0].status,"identity-mismatch");
+    bad.bindings[0].lcsc="C999999999";assert.equal(run(bad).rows[0].status,"not-in-snapshot");
+    const invalidPins=structuredClone(doc);invalidPins.components[0].reference.pads.pop();
+    assert.equal(shapedExplicitThtBomPreflight(invalidPins,catalog,binding,h).rows[0].status,"pin-inventory-mismatch");
+    for(const b of [{...binding,designSha256:"0".repeat(64)},{...binding,bindings:[binding.bindings[0],binding.bindings[0]]},
+      {...binding,bindings:[{ref:"J99",lcsc:"C158012"}]}]){
+      assert.throws(()=>run(b),/Invalid or stale/);
+      writeFileSync(file,JSON.stringify(b));
+      assert.throws(()=>execFileSync(process.execPath,["scripts/shaped-catalog-bom-preflight.mjs",input,cat,file],{timeout:30000,stdio:"pipe"}),e=>e.status===1&&e.stdout.length===0);
+    }
+    assert.equal(readFileSync(input,"utf8"),raw);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
+
 for(const {id,doc} of cases){
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-schematic-"));
   try{
