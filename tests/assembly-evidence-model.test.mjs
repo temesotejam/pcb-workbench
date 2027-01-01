@@ -531,3 +531,28 @@ test("one-shot shaped snapshot handoff checks both windows and origins, preserve
   assert.throws(()=>offerShapedReview("",parent));
   parent.open=()=>null;assert.throws(()=>offerShapedReview("{}",parent));
 });
+
+import {crossCheckShapedCatalogPlacement} from "../site/shaped-catalog-bom-preflight.js";
+test("fresh CPL and complete catalog BOM require the same exact identities on 2/4 layer designs",()=>{
+ const digest="a".repeat(64);
+ for(const version of [1,2]){
+  const model={format:"pcbwb-detached-round-tht-board",version,components:[
+   ...["R1","R2"].map(ref=>({ref,reference:{format:"pcbwb-exact-footprint-reference",lcsc:"C123",manufacturerPart:"TEST R",package:"0603"}})),
+   {ref:"J1",reference:{format:"pcbwb-shaped-tht-reference",manufacturerPart:"TEST J",package:"XH",pads:[{pin:"1"},{pin:"2"}]}}]};
+  const catalog={version:1,parts:[{lcsc:"C123",manufacturerPart:"TEST R",package:"0603",assembly:"smd"},
+   ...["C456","C789"].map(lcsc=>({lcsc,manufacturerPart:"TEST J",package:"XH",assembly:"tht",pinCount:2}))]};
+  const binding={format:"pcbwb-tht-supplier-bindings",version:1,designSha256:digest,bindings:[{ref:"J1",lcsc:"C456"}]};
+  const report={format:"pcbwb-shaped-assembly-evidence-review",version:1,designSha256:digest,freshIndependentPosAudit:true,
+   ...Object.fromEntries(["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady"].map(k=>[k,false])),
+   placements:model.components.map(c=>({ref:c.ref,supplierLcsc:c.ref==="J1"?"C456":"C123",manufacturerPart:c.reference.manufacturerPart,package:c.reference.package,mount:c.ref==="J1"?"THT":"SMD",side:"Top"}))};
+  const result=crossCheckShapedCatalogPlacement(model,catalog,binding,digest,report);
+  assert.equal(result.count,3);assert.equal(result.groupCount,2);assert.equal(result.catalogPlacementIdentityParity,true);assert.equal(result.orderReady,false);
+  assert.ok(result.files["REVIEW_ONLY-catalog-identity-BOM.csv"].includes('"R1,R2"'));
+  for(const mutate of [q=>q.placements[2].supplierLcsc="C789",q=>q.placements[2].ref="j1",q=>q.placements.pop(),q=>q.placements.push(q.placements[0]),q=>q.placements[1].package="0805",q=>q.placements[1].manufacturerPart="other",q=>q.placements[1].mount="THT",q=>q.placements[1].side="Bottom",q=>q.designSha256="b".repeat(64),q=>q.orderReady=true,q=>q.freshIndependentPosAudit=false]){
+   const bad=structuredClone(report);mutate(bad);assert.throws(()=>crossCheckShapedCatalogPlacement(model,catalog,binding,digest,bad));
+  }
+  assert.throws(()=>crossCheckShapedCatalogPlacement(model,catalog,null,digest,report));
+  assert.throws(()=>crossCheckShapedCatalogPlacement(model,catalog,{...binding,designSha256:"b".repeat(64)},digest,report));
+  assert.equal(crossCheckShapedCatalogPlacement({...model,components:model.components.slice(0,2)},catalog,null,digest,{...report,placements:report.placements.slice(0,2)}).count,2);
+ }
+});
