@@ -10,6 +10,7 @@ import {renderShapedSchematic} from "../scripts/shaped-kicad-schematic.js";
 import {randomUUID,createHash} from "node:crypto";
 import {summarizeErc} from "../scripts/shaped-kicad-erc.mjs";
 import {summarizeDrc} from "../scripts/shaped-combined-diagnostic.mjs";
+import {exportShapedReview,electricalExportEvidence} from "../scripts/shaped-plated-review-export.mjs";
 import {parseKicadBoard} from "../scripts/imported-kicad-outlines.js";
 const read=p=>JSON.parse(readFileSync(new URL(p,import.meta.url),"utf8"));
 const catalog=read("../library/catalog.json");
@@ -129,6 +130,33 @@ for(const {id,doc} of cases){
     for(const key of ["ercPassed","drcPassed","physicalContinuityVerified","manufacturingQualified","orderReady"])assert.equal(combined[key],false);
     assert.equal(readFileSync(input,"utf8"),original);
     assert.equal(readFileSync(cat,"utf8"),JSON.stringify(catalog));
+    // One export runs the ERC/netlist diagnostic against the same staged PCB
+    // and binds the actual fabrication DRC report, without rerunning DRC.
+    const out=join(dir,"electrical-export");
+    const exported=exportShapedReview(input,out,{assemblyReference:true,electricalCatalogPath:cat});
+    const get=name=>readFileSync(join(out,name));
+    const rawEvidence=get("electrical-diagnostic.json"),evidence=JSON.parse(rawEvidence);
+    assert.equal(exported.electricalDiagnostic.singleExportExecution,true);
+    assert.equal(exported.files["electrical-diagnostic.json"].sha256,digest(rawEvidence));
+    assert.equal(evidence.singleExportExecution,true);
+    assert.equal(evidence.copperLayers,doc.version===2?4:2);
+    assert.equal(evidence.designSha256,digest(get("design.json")));
+    assert.equal(evidence.boardSha256,digest(get("reference.kicad_pcb")));
+    assert.equal(evidence.rulesSha256,digest(get("reference.kicad_dru")));
+    assert.equal(evidence.drcReportSha256,digest(get("drc.json")));
+    assert.deepEqual(evidence.drcCounts,summarizeDrc(JSON.parse(get("drc.json"))));
+    assert.equal(evidence.schematicPcb.boardSha256,evidence.boardSha256);
+    assert.equal(evidence.schematicPcb.schematicPcbParity,true);
+    assert.equal(evidence.schematicPcb.erc.designSha256,digest(original));
+    assert.equal(evidence.schematicPcb.erc.catalogSha256,digest(JSON.stringify(catalog)));
+    for(const key of ["ercPassed","manufacturingQualified","orderReady"])assert.equal(evidence[key],false);
+    assert.equal(exported.orderReady,false);
+    const sourceFiles=Object.fromEntries(["design.json","reference.kicad_pcb","reference.kicad_dru"].map(n=>[n,get(n)]));
+    assert.deepEqual(electricalExportEvidence(doc,catalog,sourceFiles,get("drc.json"),evidence.schematicPcb),evidence);
+    assert.throws(()=>electricalExportEvidence(doc,catalog,{...sourceFiles,"reference.kicad_pcb":Buffer.from("changed")},get("drc.json"),evidence.schematicPcb),/identity mismatch/);
+    assert.throws(()=>electricalExportEvidence(doc,{},sourceFiles,get("drc.json"),evidence.schematicPcb),/identity mismatch/);
+    assert.equal(readFileSync(input,"utf8"),original);
+    console.log(id+" single export electrical/fabrication evidence bound to exact files");
     if(id===cases[0].id){
       const unrouted=structuredClone(doc);unrouted.routes=[];
       const draft=join(dir,"unrouted.json");writeFileSync(draft,JSON.stringify(unrouted));

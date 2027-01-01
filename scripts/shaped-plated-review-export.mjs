@@ -5,7 +5,9 @@ import {join,resolve} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
-import {readJson} from "./workspace-json.mjs";
+import {readJson,LIMIT} from "./workspace-json.mjs";
+import {compareShapedSchematicPcb} from "./shaped-schematic-pcb.mjs";
+import {summarizeDrc} from "./shaped-combined-diagnostic.mjs";
 import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {referenceReviewRules} from "../site/reference-review-board.js";
 import {checkMixedReviewDrc} from "./mixed-review-export.mjs";
@@ -40,7 +42,24 @@ export function shapedPlotNames(audit,records,four){
     throw Error("Unexpected or changed shaped plot inventory");
   return names;
 }
-export function exportShapedReview(inputPath,outputPath,{assemblyReference=false}={}){
+// Bind the ERC/netlist diagnostic to the actual staged board and the one DRC
+// report used by the fabrication gate. This is evidence, not an ERC pass.
+export function electricalExportEvidence(model,catalog,sources,drcRaw,cross){
+  if(cross?.schematicPcbParity!==true||cross.boardSha256!==sha(sources["reference.kicad_pcb"])||
+     cross.erc?.ercExecuted!==true||cross.erc?.netlistParity!==true||
+     cross.erc.designSha256!==sha(JSON.stringify(model))||
+     cross.erc.catalogSha256!==sha(JSON.stringify(catalog))||
+     cross.orderReady!==false||cross.erc.ercPassed!==false)
+    throw Error("Electrical export diagnostic identity mismatch");
+  const counts=summarizeDrc(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(drcRaw)));
+  return {format:"pcbwb-shaped-electrical-fabrication-evidence",version:1,
+    singleExportExecution:true,copperLayers:model.version===2?4:2,
+    designSha256:sha(sources["design.json"]),boardSha256:cross.boardSha256,
+    rulesSha256:sha(sources["reference.kicad_dru"]),drcReportSha256:sha(drcRaw),
+    drcCounts:counts,schematicPcb:cross,ercPassed:false,manufacturingQualified:false,orderReady:false};
+}
+export function exportShapedReview(inputPath,outputPath,{assemblyReference=false,electricalCatalogPath}={}){
+  const catalog=electricalCatalogPath===undefined?undefined:readJson(electricalCatalogPath);
   const model=readJson(inputPath);
   const report=buildRoundThtReviewBoard(model,{allowFourLayer:true,allowVias:true,editingOnly:true,
     allowShapedPlated:true,includeShapedReviewBoard:true,includePreview:true,includeRouteIdentity:true});
@@ -57,7 +76,11 @@ export function exportShapedReview(inputPath,outputPath,{assemblyReference=false
     const run=(cmd,args,options={})=>execFileSync(cmd,args,{cwd:dir,timeout:60000,
       maxBuffer:16*1024*1024,encoding:"utf8",env:{...process.env,QT_QPA_PLATFORM:"offscreen"},...options});
     run("kicad-cli",["pcb","drc","--severity-all","--format","json","-o","drc.json","reference.kicad_pcb"]);
-    const drc=checkMixedReviewDrc(readJson(join(dir,"drc.json")));
+    const drcPath=join(dir,"drc.json"),drcStat=lstatSync(drcPath);
+    if(!drcStat.isFile()||!drcStat.size||drcStat.size>LIMIT)throw Error("Invalid review DRC report");
+    const drcRaw=readFileSync(drcPath);
+    if(drcRaw.length!==drcStat.size)throw Error("DRC report changed while reading");
+    const drc=checkMixedReviewDrc(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(drcRaw)));
     run("kicad-cli",["pcb","export","gerbers","--layers",
       four?"F.Cu,In1.Cu,In2.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask":"F.Cu,B.Cu,Edge.Cuts,F.Paste,F.Mask,B.Mask",
       "-o",plot+"/","reference.kicad_pcb"]);
@@ -83,11 +106,25 @@ export function exportShapedReview(inputPath,outputPath,{assemblyReference=false
         writeFileSync(join(dir,name),content);assemblyPaths.push(name);
       }
     }
-    const paths=[...Object.keys(sources),"drc.json",...names.map(n=>"plots/"+n),...assemblyPaths];
+    const electricalPaths=[];
+    if(catalog!==undefined){
+      const board=readFileSync(join(dir,"reference.kicad_pcb"));
+      const cross=compareShapedSchematicPcb(model,catalog,board);
+      const evidence=electricalExportEvidence(model,catalog,sources,drcRaw,cross);
+      const bytes=json(evidence);
+      if(Buffer.byteLength(bytes)>12*1024*1024)throw Error("Electrical evidence exceeds 12 MiB");
+      writeFileSync(join(dir,"electrical-diagnostic.json"),bytes);
+      electricalPaths.push("electrical-diagnostic.json");
+    }
+    if(sha(drcRaw)!==fileRecord(drcPath).sha256||
+       Object.entries(sources).some(([n,v])=>sha(v)!==fileRecord(join(dir,n)).sha256)||
+       json(inventory())!==json(before))throw Error("Review input changed after diagnostic");
+    const paths=[...Object.keys(sources),"drc.json",...names.map(n=>"plots/"+n),...assemblyPaths,...electricalPaths];
     const files=Object.fromEntries(paths.sort().map(n=>[n,fileRecord(join(dir,n))]));
     const manifest={format:"pcbwb-shaped-plated-fabrication-review",version:1,status:"review-only",
       orderReady:false,manufacturingQualified:false,independentDrcExecuted:true,copperLayers:four?4:2,
-      drc,audit,files,...(assembly?{assemblyReference:assembly}:{}),limitations:["No Gerber X2 net attribute verification","No filled zones, bottom SMD or silkscreen export",
+      drc,audit,files,...(assembly?{assemblyReference:assembly}:{}),
+      ...(electricalPaths.length?{electricalDiagnostic:{file:"electrical-diagnostic.json",singleExportExecution:true,ercPassed:false}}:{}),limitations:["No Gerber X2 net attribute verification","No filled zones, bottom SMD or silkscreen export",
         "No JLCPCB upload BOM/CPL or supplier, plating, stackup, assembly or order qualification","Unaudited Gerber job metadata omitted"]};
     writeFileSync(join(dir,"review-manifest.json"),json(manifest));
     if(assemblyReference===true){
@@ -115,7 +152,13 @@ export function exportShapedReview(inputPath,outputPath,{assemblyReference=false
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
-  if(process.argv.length!==4&&!(process.argv.length===5&&process.argv[4]==="--assembly-reference"))
-    throw Error("Usage: node scripts/shaped-plated-review-export.mjs DESIGN.json NEW_DIRECTORY [--assembly-reference]");
-  console.log(json(exportShapedReview(process.argv[2],process.argv[3],{assemblyReference:process.argv[4]==="--assembly-reference"})));
+  const options={};
+  for(let i=4;i<process.argv.length;i++){
+    if(process.argv[i]==="--assembly-reference"&&!options.assemblyReference)options.assemblyReference=true;
+    else if(process.argv[i]==="--electrical-catalog"&&options.electricalCatalogPath===undefined&&
+      process.argv[i+1]&&!process.argv[i+1].startsWith("--"))options.electricalCatalogPath=process.argv[++i];
+    else throw Error("Invalid shaped review option");
+  }
+  if(process.argv.length<4)throw Error("Usage: node scripts/shaped-plated-review-export.mjs DESIGN.json NEW_DIRECTORY [--assembly-reference] [--electrical-catalog CATALOG.json]");
+  console.log(json(exportShapedReview(process.argv[2],process.argv[3],options)));
 }catch(e){console.error(e.message);process.exitCode=1;}
