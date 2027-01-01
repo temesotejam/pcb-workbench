@@ -28,7 +28,7 @@ export function summarizeDrc(report){
 const digest=value=>createHash("sha256").update(value).digest("hex");
 export function runShapedCombinedDiagnostic(doc,catalog){
   const generated=buildRoundThtReviewBoard(doc,{allowFourLayer:true,allowVias:true,editingOnly:true,
-    allowShapedPlated:true,includeShapedReviewBoard:true,includePreview:true});
+    allowShapedPlated:true,includeShapedReviewBoard:true,includePreview:true,includeShapedObjectIdentities:true});
   if(generated.board!==null||typeof generated.shapedReviewBoard!=="string"||
      !Array.isArray(generated.preview?.ratlines))throw Error("Explicit bare shaped review PCB required");
   const board=Buffer.from(generated.shapedReviewBoard,"utf8");
@@ -50,7 +50,7 @@ export function runShapedCombinedDiagnostic(doc,catalog){
       scope:"fresh bare shaped review PCB, reference rules; diagnostics only",
       copperLayers:doc.version===2?4:2,draftRatlines:generated.preview.ratlines.length,
       schematicPcb:cross,drc:{executed:true,boardSha256:cross.boardSha256,rulesSha256,
-      reportSha256:digest(raw),counts,report},ercPassed:false,drcPassed:false,
+      reportSha256:digest(raw),counts,report,objectIdentities:generated.objectIdentities},ercPassed:false,drcPassed:false,
       physicalContinuityVerified:false,manufacturingQualified:false,orderReady:false};
   }finally{rmSync(dir,{recursive:true,force:true});}
 }

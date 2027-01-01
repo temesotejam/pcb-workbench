@@ -65,7 +65,7 @@ export function serializeSideAwareReferenceBoard(project,parts){
 }
 
 // Detached review only; workspace/native serializers never opt in.
-export function serializeDetachedRoundThtBoard(project,parts,report,thtIds,{fourLayer=false,sideAware=false,allowShapedPlated=false}={}){
+export function serializeDetachedRoundThtBoard(project,parts,report,thtIds,{fourLayer=false,sideAware=false,allowShapedPlated=false,objectIdentities}={}){
   if(!(thtIds instanceof Set)||!thtIds.size||[...thtIds].some(id=>!project.components.some(c=>c.lcsc===id)))
     throw Error("Missing explicit plated pad identities");
   if(fourLayer===true&&(project.schemaVersion!==2||project.board.copperLayerCount!==4))
@@ -73,9 +73,11 @@ export function serializeDetachedRoundThtBoard(project,parts,report,thtIds,{four
   if(fourLayer!==true&&(project.schemaVersion!==1||project.board.copperLayerCount!==undefined))
     throw Error("Explicit two-layer plated review stack required");
   if(sideAware===true&&fourLayer!==true)throw Error("Explicit four-layer mixed side-aware review required");
-  return serializeBoard(project,parts,report,undefined,fourLayer===true?4:2,sideAware===true,undefined,thtIds,allowShapedPlated===true);
+  if(objectIdentities!==undefined&&(!allowShapedPlated||!Array.isArray(objectIdentities)||objectIdentities.length))
+    throw Error("Expected empty explicit shaped object identity collector");
+  return serializeBoard(project,parts,report,undefined,fourLayer===true?4:2,sideAware===true,undefined,thtIds,allowShapedPlated===true,objectIdentities);
 }
-function serializeBoard(project,parts,report,settings,copperLayerCount,allowBottom,reviewLibraryIds,thtIds,allowShapedPlated=false){
+function serializeBoard(project,parts,report,settings,copperLayerCount,allowBottom,reviewLibraryIds,thtIds,allowShapedPlated=false,objectIdentities){
   if(reviewLibraryIds!==undefined&&(!(reviewLibraryIds instanceof Map)||[...reviewLibraryIds].some(([id,name])=>!/^C[1-9]\d{0,11}$/.test(id)||name!=="PCBWB_Review:PCBWB_REVIEW_"+id||!project.components.some(c=>c.lcsc===id))))
     throw Error("Invalid review library identity mapping");
   if(![2,4].includes(copperLayerCount))throw Error("Unsupported review copper stack");
@@ -93,7 +95,11 @@ function serializeBoard(project,parts,report,settings,copperLayerCount,allowBott
   const xy=(x,y)=>f(x)+" "+f(y);
   const boardXY=p=>xy(100+p.x,100-p.y);
   let seq=0;
-  const uuid=()=>'(uuid "00000000-0000-4000-8000-'+(++seq).toString(16).padStart(12,"0")+'")';
+  const uuid=target=>{
+    const id="00000000-0000-4000-8000-"+(++seq).toString(16).padStart(12,"0");
+    if(objectIdentities&&target)objectIdentities.push({uuid:id,...target});
+    return '(uuid "'+id+'")';
+  };
   // KiCad creates mandatory Datasheet and Description fields on load even
   // when absent from the source, and serializes their newly allocated UUIDs.
   // Use a disjoint namespace to preserve existing pad/track/silk identifiers.
@@ -112,7 +118,7 @@ function serializeBoard(project,parts,report,settings,copperLayerCount,allowBott
     const prefix=side==="bottom"?"B":"F";
     const plated=thtIds?.has(c.lcsc)===true;
     if(plated&&side!=="top")throw Error("Detached plated footprint requires top datum");
-    out.push('(footprint '+q(reviewLibraryIds?.get(c.lcsc)??"PCBWB:ReferenceOnly")+' (layer "'+prefix+'.Cu") (at '+boardXY(c.pcb)+(c.pcb.rotation?' '+f(c.pcb.rotation):'')+') '+uuid()+' (attr '+(plated?'through_hole':'smd')+')',
+    out.push('(footprint '+q(reviewLibraryIds?.get(c.lcsc)??"PCBWB:ReferenceOnly")+' (layer "'+prefix+'.Cu") (at '+boardXY(c.pcb)+(c.pcb.rotation?' '+f(c.pcb.rotation):'')+') '+uuid({kind:"footprint",ref:c.ref})+' (attr '+(plated?'through_hole':'smd')+')',
       '(fp_text reference '+q(c.ref)+' (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+uuid()+')',
       '(fp_text value "REFERENCE ONLY" (at 0 0) (layer "'+prefix+'.SilkS") hide (effects (font (size 1 1) (thickness 0.15))'+(side==="bottom"?" (justify mirror)":"")+') '+uuid()+')');
     for(const name of ["Datasheet","Description"])
@@ -133,7 +139,7 @@ function serializeBoard(project,parts,report,settings,copperLayerCount,allowBott
           throw Error("Invalid detached plated pad");
         const net=owners.get(c.ref+":"+p.pin);
         out.push('(pad '+q(p.pin)+' thru_hole '+platedShape+' (at '+xy(a.x,a.y)+(platedShape==="circle"?"":" "+f(angle))+') (size '+xy(w,h)+') (drill '+f(p.drill)+') (layers "*.Cu" "*.Mask")'+
-          (net?' (net '+ids.get(net)+' '+q(net)+')':'')+' '+uuid()+')');
+          (net?' (net '+ids.get(net)+' '+q(net)+')':'')+' '+uuid({kind:"pad",ref:c.ref,pin:p.pin})+')');
         continue;
       }
       if(p.drill!==undefined)throw Error("Plated pad requires explicit detached review");
@@ -143,15 +149,21 @@ function serializeBoard(project,parts,report,settings,copperLayerCount,allowBott
       const net=owners.get(c.ref+":"+p.pin);
       out.push('(pad '+q(p.pin)+' smd '+shape+' (at '+xy(a.x,a.y)+' '+f(angle)+') (size '+xy(w,h)+') (layers "'+prefix+'.Cu" "'+prefix+'.Paste" "'+prefix+'.Mask")'+
         (shape==="roundrect"?' (roundrect_rratio '+f(Math.min(.5,p.radius/Math.min(w,h)))+')':'')+
-        margins+(net?' (net '+ids.get(net)+' '+q(net)+')':'')+' '+uuid()+')');
+        margins+(net?' (net '+ids.get(net)+' '+q(net)+')':'')+' '+uuid({kind:"pad",ref:c.ref,pin:p.pin})+')');
     }
     out.push(')');
   }
+  const routeIds=new Set();
   for(const path of report.paths){
     const net=ids.get(path.net);
     if(!net)throw Error("Unknown review net");
-    for(const s of path.segments)out.push('(segment (start '+boardXY(s.from)+') (end '+boardXY(s.to)+') (width '+f(s.width)+') (layer '+q(copperName(s.layer))+') (net '+net+') '+uuid()+')');
-    for(const v of path.vias)out.push('(via (at '+boardXY(v)+') (size '+f(v.diameter)+') (drill '+f(v.drill)+') (layers "F.Cu" "B.Cu") (net '+net+') '+uuid()+')');
+    if(objectIdentities){
+      if(typeof path.routeId!=="string"||!/^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(path.routeId)||routeIds.has(path.routeId))
+        throw Error("Invalid or duplicate shaped route identity");
+      routeIds.add(path.routeId);
+    }
+    for(const [index,s] of path.segments.entries())out.push('(segment (start '+boardXY(s.from)+') (end '+boardXY(s.to)+') (width '+f(s.width)+') (layer '+q(copperName(s.layer))+') (net '+net+') '+uuid({kind:"segment",routeId:path.routeId,index})+')');
+    for(const [index,v] of path.vias.entries())out.push('(via (at '+boardXY(v)+') (size '+f(v.diameter)+') (drill '+f(v.drill)+') (layers "F.Cu" "B.Cu") (net '+net+') '+uuid({kind:"via",routeId:path.routeId,index})+')');
   }
   for(const l of project.silkscreen??[])
     out.push(referenceSilkLine(l,boardXY,f,q,uuid));
