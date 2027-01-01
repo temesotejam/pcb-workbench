@@ -68,6 +68,13 @@ for(const version of [1,2]){
     const explicit=explicitThtExportEvidence(doc,catalog,exact,sidecar);
     assert.deepEqual(explicit,{...shapedExplicitThtBomPreflight(doc,catalog,browserBinding,digest(exact)),
       bindingFileSha256:digest(sidecar),catalogSnapshotSha256:digest(JSON.stringify(catalog))});
+    const selectedMap=new Map(browserBinding.bindings.map(b=>[b.ref,b.lcsc]));
+    assert.equal(validateShapedCatalogBomEvidence(explicit,doc,digest(exact),explicit.catalogSnapshotSha256,selectedMap).matched,3);
+    assert.throws(()=>validateShapedCatalogBomEvidence(explicit,doc,digest(exact),explicit.catalogSnapshotSha256));
+    for(const report of [{...explicit,orderReady:true},{...explicit,matched:0},{...explicit,matchedGroups:[]},
+      {...explicit,rows:explicit.rows.map((r,i)=>i?r:{...r,declaredLcsc:"C999999"})}]){
+      assert.throws(()=>validateShapedCatalogBomEvidence(report,doc,digest(exact),explicit.catalogSnapshotSha256,selectedMap));
+    }
     for(const bad of [{...browserBinding,designSha256:"0".repeat(64)},
       {...browserBinding,bindings:[]},{...browserBinding,bindings:[{ref:"J1",lcsc:"C144395"}]},
       {...browserBinding,bindings:[{ref:"J99",lcsc:"C158012"}]},
