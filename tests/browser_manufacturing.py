@@ -523,6 +523,60 @@ const read=p=>JSON.parse(readFileSync(p,'utf8'));
 console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-independent-land-patterns.json'),read('tests/fixtures/uniroyal-independent-land-pattern.json'))));"""
         functional = json.loads(subprocess.check_output(
             ["node", "--input-type=module", "-e", fixture_code], cwd=ROOT, text=True))
+        # Browser-side supplier sidecar, independent from the routed fixtures.
+        for version in (1, 2):
+            binding_page = context.new_page()
+            binding_page.on("pageerror", lambda error: errors.append(str(error)))
+            try:
+                binding_page.goto(origin + "/shaped-circuit-block-editor.html")
+                candidate = binding_page.evaluate("""async version => {
+                    const {registeredRoundThtReference}=await import("./registered-round-tht.js");
+                    return {format:"pcbwb-detached-round-tht-board",version,
+                        board:{width:36,height:36,...(version===2?{copperLayerCount:4}:{})},
+                        components:[{ref:"J1",reference:registeredRoundThtReference("C158012"),pcb:{x:-8,y:0,rotation:0}},
+                            {ref:"J2",reference:registeredRoundThtReference("C144395"),pcb:{x:8,y:0,rotation:0}}],
+                        nets:[],routes:[]};
+                }""", version)
+                binding_page.locator("#load").set_input_files({"name":"binding-design.json","mimeType":"application/json","buffer":json.dumps(candidate).encode()})
+                expect(binding_page.locator("#status")).to_contain_text("作業コピーを検証")
+                binding_page.locator("details").filter(has=binding_page.locator("#catalog-pin-load")).locator("summary").first.click()
+                binding_page.locator("#catalog-pin-load").click()
+                j1 = binding_page.locator('[data-tht-ref="J1"]')
+                j2 = binding_page.locator('[data-tht-ref="J2"]')
+                expect(j1).to_be_enabled()
+                expect(j2).to_be_enabled()
+                expect(j1).to_have_value("")
+                expect(binding_page.locator("#tht-binding-save")).to_be_disabled()
+                j1.select_option("C158012")
+                j2.select_option("C144395")
+                raw = binding_page.locator("#current").input_value().encode()
+                with binding_page.expect_download() as binding_event:
+                    binding_page.locator("#tht-binding-save").click()
+                assert binding_event.value.suggested_filename == "DO_NOT_ORDER-tht-supplier-bindings.json"
+                sidecar = json.loads(Path(binding_event.value.path()).read_text(encoding="utf8"))
+                assert sidecar == {"format":"pcbwb-tht-supplier-bindings","version":1,"designSha256":hashlib.sha256(raw).hexdigest(),
+                                   "bindings":[{"ref":"J1","lcsc":"C158012"},{"ref":"J2","lcsc":"C144395"}]}
+                with binding_page.expect_download() as design_event:
+                    binding_page.locator("#save").click()
+                assert Path(design_event.value.path()).read_bytes() == raw
+                assert json.loads(raw) == candidate
+                binding_page.locator("#catalog-pin-clear").click()
+                expect(j1).to_have_count(0)
+                expect(binding_page.locator("#tht-binding-save")).to_be_disabled()
+                binding_page.locator("#catalog-pin-load").click()
+                expect(j1).to_have_value("")
+                j1.select_option("C158012")
+                binding_page.locator("#placement-ref").select_option("J1")
+                binding_page.locator("#placement-x").fill("-9")
+                binding_page.locator("#move-component").click()
+                expect(binding_page.locator("#status")).to_contain_text("部品配置を更新")
+                expect(j1).to_have_value("")
+                expect(binding_page.locator("#tht-binding-save")).to_be_disabled()
+                binding_page.locator("#undo-design").click()
+                expect(j1).to_have_value("")
+                assert binding_page.locator("#current").input_value().encode() == raw
+            finally:
+                binding_page.close()
         for fixture in functional:
             if fixture["id"] not in ("schmitt-pulldown-2layer", "dual-follower-4layer"):
                 continue
@@ -634,13 +688,29 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 raw_source = author.locator("#current").input_value().encode()
                 assert json.loads(raw_source) == doc
                 diagnostic_endpoint = origin + "/api/shaped-combined-diagnostic"
+                # Capture a clone of the actual browser fetch response before CDP can
+                # evict the resource body. Keep the live HTTP/status/request/hash
+                # checks and compare the independent response to the saved UI file.
+                author.evaluate("""endpoint => {
+                    const original = window.fetch;
+                    window.fetch = async function(...args) {
+                        const response = await original.apply(this, args);
+                        if (response.url === endpoint && String(args[1]?.method).toUpperCase() === "POST") {
+                            window.fetch = original;
+                            window.__pcbwbTestDiagnosticCapture = response.clone().json();
+                        }
+                        return response;
+                    };
+                }""", diagnostic_endpoint)
                 author.once("dialog", lambda dialog: dialog.accept())
                 with author.expect_response(lambda response: response.url == diagnostic_endpoint and response.request.method == "POST", timeout=240000) as event:
                     author.locator("#combined-run").click()
                 diagnostic_response = event.value
                 assert diagnostic_response.status == 200
                 assert diagnostic_response.request.post_data_buffer == raw_source
-                diagnostic = diagnostic_response.json()
+                expect(author.locator("#combined-summary")).to_contain_text("独立診断実行済み", timeout=240000)
+                diagnostic = author.evaluate("async () => await window.__pcbwbTestDiagnosticCapture")
+                assert isinstance(diagnostic, dict)
                 assert diagnostic["requestSha256"] == hashlib.sha256(raw_source).hexdigest()
                 assert diagnostic["orderReady"] is False
                 expect(author.locator("#combined-summary")).to_contain_text("独立診断実行済み", timeout=240000)

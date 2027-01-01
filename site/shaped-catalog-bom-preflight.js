@@ -115,9 +115,7 @@ export function shapedExplicitThtBomPreflight(model,catalog,binding,designSha256
       const lcsc=selected.get(r.ref),p=byId.get(lcsc),pads=model.components[i].reference.pads;
       const status=!p?"not-in-snapshot":p.assembly!=="tht"||
         p.manufacturerPart!==r.manufacturerPart||p.package!==r.package?"identity-mismatch":
-        !Number.isSafeInteger(p.pinCount)||p.pinCount<1||!Array.isArray(pads)||
-        pads.length!==p.pinCount||new Set(pads.map(x=>x?.pin)).size!==p.pinCount||
-        !Array.from({length:p.pinCount},(_,j)=>String(j+1)).every(pin=>pads.some(x=>x?.pin===pin))?
+        !hasNumberedPins(p,pads)?
         "pin-inventory-mismatch":"snapshot-match";
       r={...r,declaredLcsc:lcsc,status,snapshotIdentityChecked:status==="snapshot-match"&&label(p.identityChecked)?p.identityChecked:null};
     }
@@ -133,4 +131,31 @@ export function shapedExplicitThtBomPreflight(model,catalog,binding,designSha256
   return {...report,format:"pcbwb-shaped-explicit-tht-bom-preflight",designSha256,
     bindingCount:selected.size,rows,matched,unresolved:rows.length-matched,
     allSnapshotIdentitiesMatch:matched===rows.length,matchedGroups:[...groups.values()]};
+}
+
+function hasNumberedPins(p,pads){
+  return Number.isSafeInteger(p.pinCount)&&p.pinCount>=1&&Array.isArray(pads)&&
+    pads.length===p.pinCount&&new Set(pads.map(x=>x?.pin)).size===p.pinCount&&
+    Array.from({length:p.pinCount},(_,j)=>String(j+1)).every(pin=>pads.some(x=>x?.pin===pin));
+}
+
+// Only exact catalog identity and numbered-pin matches are offered; no auto-selection.
+export function shapedThtBindingChoices(model,catalog){
+  const report=shapedCatalogBomPreflight(model,catalog);
+  return report.rows.flatMap((row,i)=>row.mount!=="tht"?[]:[{ref:row.ref,
+    manufacturerPart:row.manufacturerPart,package:row.package,
+    choices:catalog.parts.filter(p=>p.assembly==="tht"&&p.manufacturerPart===row.manufacturerPart&&
+      p.package===row.package&&hasNumberedPins(p,model.components[i].reference.pads)).map(p=>p.lcsc)}]);
+}
+
+// Match the exact pretty JSON bytes downloaded by the authoring editor.
+export async function encodeShapedThtBindings(model,catalog,selections){
+  const design=new TextEncoder().encode(JSON.stringify(model,null,2));
+  if(design.length>2000000||!Array.isArray(selections)||!selections.length)throw Error("Missing or oversized THT binding");
+  const bindings=selections.map(b=>({ref:b.ref,lcsc:b.lcsc}));
+  const designSha256=Array.from(new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256",design)),x=>x.toString(16).padStart(2,"0")).join("");
+  const binding={format:"pcbwb-tht-supplier-bindings",version:1,designSha256,bindings};
+  const report=shapedExplicitThtBomPreflight(model,catalog,binding,designSha256);
+  if(bindings.some(b=>!report.rows.some(r=>r.ref===b.ref&&r.declaredLcsc===b.lcsc&&r.status==="snapshot-match")))throw Error("THT selection does not match catalog identity and pin inventory");
+  return binding;
 }

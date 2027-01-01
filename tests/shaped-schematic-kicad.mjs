@@ -1,6 +1,6 @@
 // Actual KiCad netlist and ERC candidate regression. Never assert ERC approval.
 import assert from "node:assert/strict";
-import {shapedCatalogBomPreflight,shapedExplicitThtBomPreflight} from "../site/shaped-catalog-bom-preflight.js";
+import {shapedCatalogBomPreflight,shapedExplicitThtBomPreflight,shapedThtBindingChoices,encodeShapedThtBindings} from "../site/shaped-catalog-bom-preflight.js";
 import {registeredRoundThtReference} from "../site/registered-round-tht.js";
 import {buildRoundThtReviewBoard} from "../site/round-tht-board.js";
 import {readFileSync,writeFileSync,mkdtempSync,rmSync} from "node:fs";
@@ -37,6 +37,19 @@ for(const version of [1,2]){
     writeFileSync(input,raw);writeFileSync(cat,JSON.stringify(catalog));
     const binding={format:"pcbwb-tht-supplier-bindings",version:1,designSha256:h,
       bindings:[{ref:"J1",lcsc:"C158012"},{ref:"J2",lcsc:"C144395"},{ref:"J3",lcsc:"C158012"}]};
+    assert.deepEqual(shapedThtBindingChoices(doc,catalog).map(r=>[r.ref,r.choices]),[["J1",["C158012"]],["J2",["C144395"]],["J3",["C158012"]]]);
+    const browserRaw=JSON.stringify(doc,null,2),browserBinding=await encodeShapedThtBindings(doc,catalog,binding.bindings);
+    assert.deepEqual(browserBinding,{...binding,designSha256:digest(browserRaw)});
+    assert.equal(shapedExplicitThtBomPreflight(doc,catalog,browserBinding,digest(browserRaw)).matched,3);
+    await assert.rejects(encodeShapedThtBindings(doc,catalog,[{ref:"J1",lcsc:"C144395"}]));
+    await assert.rejects(encodeShapedThtBindings(doc,catalog,[{ref:"J1",lcsc:"C999999999"}]));
+    await assert.rejects(encodeShapedThtBindings(doc,catalog,[]));
+    const partial=await encodeShapedThtBindings(doc,catalog,[binding.bindings[0]]);
+    assert.equal(shapedExplicitThtBomPreflight(doc,catalog,partial,digest(browserRaw)).matched,1);
+    const noPin=structuredClone(doc);noPin.components[0].reference.pads.pop();
+    assert.deepEqual(shapedThtBindingChoices(noPin,catalog)[0].choices,[]);
+    await assert.rejects(encodeShapedThtBindings(noPin,catalog,[binding.bindings[0]]));
+    assert.equal(JSON.stringify(doc),raw);
     const run=b=>shapedExplicitThtBomPreflight(doc,catalog,b,h);
     const expected=run(binding);
     assert.equal(expected.matched,3);assert.equal(expected.unresolved,0);
