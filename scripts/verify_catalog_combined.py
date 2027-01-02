@@ -1,8 +1,10 @@
 """Independently check a catalog combined review ZIP against its exact source ZIP.
 
-This checks byte identity and recorded hashes, not physical design or authenticity.
+This checks byte identity, recorded hashes and archived BOM/CPL model parity,
+not physical design or authenticity.
 """
 import argparse
+import csv
 import hashlib
 import io
 import json
@@ -10,6 +12,11 @@ import re
 import sys
 import zipfile
 from pathlib import Path
+
+if __package__:
+    from .catalog_table_semantics import verify_tables
+else:
+    from catalog_table_semantics import verify_tables
 
 MIB = 1024 * 1024
 MANIFEST = 'review-manifest.json'
@@ -105,7 +112,15 @@ def verify(combined, source):
     outline = original['audit']['gerber']['outlineIdentity']
     require(m.get('outlineSha256') == outline['sha256'] == digest(inner['plots/' + outline['file']]),
             'outline binding mismatch')
-    return {'archiveByteParity': True, 'sourceArchiveSha256': digest(source),
+    correction = obj(outer['evidence/correction.json'])
+    require(all(correction.get(k) == m[k] for k in ('designSha256', 'boardSha256', 'manifestSha256')),
+            'correction source binding mismatch')
+    semantics = verify_tables(obj(inner['design.json']), obj(outer['evidence/catalog-snapshot.json']),
+                              obj(outer[SIDECAR]) if SIDECAR in outer else None, correction,
+                              outer['REVIEW_ONLY-JLCPCB-BOM.csv'], outer['REVIEW_ONLY-JLCPCB-CPL.csv'])
+    require(m.get('count') == semantics['componentCount'] and m.get('groupCount') == semantics['groupCount'],
+            'manifest component or group count mismatch')
+    return {**semantics, 'archiveByteParity': True, 'sourceArchiveSha256': digest(source),
             'fileCount': len(outer), 'freshIndependentDrc': False,
             'archiveAuthenticated': False, 'orderReady': False}
 
@@ -124,7 +139,8 @@ def main():
     args = p.parse_args()
     try:
         result = verify(read_bounded(args.combined_zip, 50 * MIB), read_bounded(args.source_zip, 33 * MIB))
-    except (ValueError, TypeError, KeyError, OSError, RuntimeError, zipfile.BadZipFile, NotImplementedError) as e:
+    except (ValueError, TypeError, KeyError, OSError, RuntimeError, AttributeError, OverflowError,
+            csv.Error, zipfile.BadZipFile, NotImplementedError) as e:
         print('Review ZIP verification failed: ' + str(e), file=sys.stderr)
         return 1
     print(json.dumps(result, sort_keys=True))
