@@ -144,3 +144,48 @@ reject(lambda: audit_filled_pad_parity(bare,bad,allow_rounded_smd=True))
 
 // Run functional topology cases in the same real manufacturing CI step.
 await import("./shaped-functional-kicad.mjs");
+
+
+// New 14-pin narrow-pitch example, separate from catalog qualification.
+// Connect every pad to its own synthetic lab contact; test both layer stacks.
+import {createDualRowReference,dualRowTiExample} from "../site/independent-footprint.js";
+import {addShapedComponent} from "../site/shaped-circuit-block.js";
+for(const version of [1,2]){
+  const reference=createDualRowReference(dualRowTiExample()),rotation=version===2?90:0;
+  const turn=(x,y)=>rotation?{x:clean(-y),y:clean(x)}:{x:clean(x),y:clean(y)};
+  let doc={format:"pcbwb-detached-round-tht-board",version,
+    board:{width:36,height:36,...(version===2?{copperLayerCount:4}:{})},components:[],nets:[],routes:[]};
+  doc=addShapedComponent(doc,"U1",reference,{x:0,y:0,rotation});
+  for(const sign of [-1,1]){
+    const side=reference.pads.filter(p=>Math.sign(p.x)===sign).sort((a,b)=>a.y-b.y),ref=sign<0?"J1":"J2";
+    const pads=side.map((p,i)=>({pin:String(i+1),x:0,y:clean((i-3)*2.54),width:1.8,height:1.6,drill:.8,shape:"rect"}));
+    doc=addShapedComponent(doc,ref,{format:"pcbwb-shaped-tht-reference",version:1,units:"mm",
+      manufacturerPart:"SYNTHETIC_TEST_CONTACTS",package:"Nominal fanout test contacts",
+      source:"https://github.com/temesotejam/pcb-workbench",drawing:"Synthetic test contacts; not a supplier part",
+      datum:"Top view X right Y up",pads},{...turn(sign*12,0),rotation});
+    side.forEach((p,i)=>{
+      const from={ref:"U1",pin:p.pin},to={ref,pin:pads[i].pin},net="PIN_"+p.pin;
+      doc.nets.push({name:net,pins:[from,to]});
+      doc.routes.push({id:"T"+p.pin,net,from,to,layer:"top",width:.2,waypoints:[turn(p.x+sign*2,p.y)]});
+    });
+  }
+  const model=buildRoundThtReviewBoard(doc,{allowFourLayer:true,allowVias:true,editingOnly:true,
+    allowShapedPlated:true,includeShapedReviewBoard:true,includePreview:true,includeRouteIdentity:true});
+  assert.deepEqual(model.preview.ratlines,[]);
+  assert.equal(model.preview.pads.filter(p=>p.ref==="U1"&&p.shape==="pill").length,14);
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-dual-row-"));
+  try{
+    const input=join(dir,"design.json"),out=join(dir,"output"),refs=join(dir,"independent.json");
+    writeFileSync(input,JSON.stringify(doc));writeFileSync(refs,JSON.stringify([reference]));
+    const report=exportShapedReview(input,out,{assemblyReference:true});
+    assert.equal(report.orderReady,false);
+    assert.equal(report.drc.errors,0);assert.equal(report.drc.unconnected,0);
+    assert.equal(report.copperLayers,version===2?4:2);
+    assert.equal(report.audit.gerber.layers["F.Cu"].smdPadFlashes,14);
+    assert.equal(report.audit.gerber.frontPasteGeometry.padFlashes,14);
+    assert.equal(report.audit.drills.platedComponentHoles,14);
+    const result=auditShapedLandDirectory(out,refs);
+    assert.equal(result.allSelectedMatch,true);assert.equal(result.instances[0].matched,14);
+    console.log("C6807 "+report.copperLayers+"-layer dual-row fanout independent review passed");
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}

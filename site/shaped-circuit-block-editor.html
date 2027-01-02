@@ -26,7 +26,13 @@ body{font:16px system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px;ba
 <p>検索ボタンを押すと検索語・パッケージだけを tscircuit jlcsearch に送信します。結果は参考情報であり、在庫・実在性・購入可否を保証しません。LCSC番号・メーカー型番・パッケージが一致する単一の登録済みSMD参照だけを選択できます。未知の部品・THTの形状を自動生成しません。</p>
 <label>型番・LCSC番号・検索語 <input id="part-search-query" maxlength="160"></label><label>パッケージ（任意） <input id="part-search-package" maxlength="160"></label><button id="part-search-run" type="button">外部検索</button>
 <p id="part-search-status" role="status">検索結果なし</p><div id="part-search-results"></div>
-<p>作業中の参照ライブラリ（自動保存なし、登録時の外部通信なし）：<span id="library-count">0</span> 件</p><label>参照JSONを一括読込 <input id="library-import" type="file" multiple accept=".json,application/json"></label><button id="library-clear" type="button" disabled>作業中の参照を空にする</button><button id="library-save-local" type="button" disabled>ブラウザ内に保存</button><button id="library-restore-local" type="button">保存済み参照を復元</button><button id="library-delete-local" type="button">保存済み参照を削除</button><p>保存は明示操作のみ。同じブラウザ・オリジンで復元できます。基板データは保存しません。共有端末やブラウザデータの消去に注意してください。</p><label>登録済み参照 <select id="component-library" disabled><option value="">参照を選択</option></select></label><p id="library-evidence" style="overflow-wrap:anywhere"></p>
+<p>作業中の参照ライブラリ（自動保存なし、登録時の外部通信なし）：<span id="library-count">0</span> 件</p><label>参照JSONを一括読込 <input id="library-import" type="file" multiple accept=".json,application/json"></label><button id="library-clear" type="button" disabled>作業中の参照を空にする</button><button id="library-save-local" type="button" disabled>ブラウザ内に保存</button><button id="library-restore-local" type="button">保存済み参照を復元</button><button id="library-delete-local" type="button">保存済み参照を削除</button><p>保存は明示操作のみ。同じブラウザ・オリジンで復元できます。基板データは保存しません。共有端末やブラウザデータの消去に注意してください。</p><details><summary>メーカー図面から対称2列SMDランドを作成（SOIC・SSOP・TSSOP等）</summary>
+<p>4〜64の偶数端子、左右同数、上面・左上が1番、左列を下へ、右列を上へ連番。行間隔は左右のランド中心間距離、寸法はmm。cornerRadius=0は角形。図面の銅箔寸法を明示入力します。露出パッド・非対称・特殊形状、マスク・ペースト・電気属性は対象外です。部品の実在性・実装適合性・在庫は未確認で発注不可です。</p>
+<button id="dual-row-example" type="button">TI TSSOP-14の図面入力例を表示</button>
+<label for="dual-row-input">図面寸法と部品識別（JSON）</label><textarea id="dual-row-input" rows="8" maxlength="12000" spellcheck="false"></textarea>
+<button id="dual-row-register" type="button">図面から参照を作成・登録</button>
+<p>登録だけでは設計を変更しません。登録済み参照を選び、通常の部品追加・配線・独立検証へ進んでください。外部送信なし。</p></details>
+<label>登録済み参照 <select id="component-library" disabled><option value="">参照を選択</option></select></label><p id="library-evidence" style="overflow-wrap:anywhere"></p>
 <label>または単体参照JSON <input id="component-reference" type="file" accept=".json,application/json" disabled></label>
 <label>部品番号 <input id="component-ref" maxlength="32" disabled></label>
 <label>X mm <input id="component-x" type="number" step="any" value="0" disabled></label><label>Y mm <input id="component-y" type="number" step="any" value="0" disabled></label>
