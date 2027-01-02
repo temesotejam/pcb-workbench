@@ -532,7 +532,7 @@ test("one-shot shaped snapshot handoff checks both windows and origins, preserve
   parent.open=()=>null;assert.throws(()=>offerShapedReview("{}",parent));
 });
 
-import {crossCheckShapedCatalogPlacement} from "../site/shaped-catalog-bom-preflight.js";
+import {crossCheckShapedCatalogPlacement,crossCheckArchivedShapedCatalogPlacement} from "../site/shaped-catalog-bom-preflight.js";
 test("fresh CPL and complete catalog BOM require the same exact identities on 2/4 layer designs",()=>{
  const digest="a".repeat(64);
  for(const version of [1,2]){
@@ -547,6 +547,19 @@ test("fresh CPL and complete catalog BOM require the same exact identities on 2/
    placements:model.components.map(c=>({ref:c.ref,supplierLcsc:c.ref==="J1"?"C456":"C123",manufacturerPart:c.reference.manufacturerPart,package:c.reference.package,mount:c.ref==="J1"?"THT":"SMD",side:"Top"}))};
   const result=crossCheckShapedCatalogPlacement(model,catalog,binding,digest,report);
   assert.equal(result.count,3);assert.equal(result.groupCount,2);assert.equal(result.catalogPlacementIdentityParity,true);assert.equal(result.orderReady,false);
+  const archive={...report,archiveIntegrityChecked:true,archivedPosEvidenceOnly:true,archiveAuthenticated:false,
+   freshIndependentPosAudit:false,freshIndependentDrc:false,freshGerberAudit:false};
+  const local=crossCheckArchivedShapedCatalogPlacement(model,catalog,binding,digest,archive);
+  assert.equal(local.format,"pcbwb-shaped-archived-catalog-placement-parity");
+  assert.equal(local.freshIndependentPosAudit,false);assert.equal(local.orderReady,false);
+  assert.deepEqual(local.files,result.files);
+  assert.throws(()=>crossCheckShapedCatalogPlacement(model,catalog,binding,digest,archive));
+  assert.throws(()=>crossCheckArchivedShapedCatalogPlacement(model,catalog,binding,digest,report));
+  for(const key of ["archiveIntegrityChecked","archivedPosEvidenceOnly","archiveAuthenticated","freshIndependentPosAudit","freshIndependentDrc","freshGerberAudit","orderReady"])
+    assert.throws(()=>crossCheckArchivedShapedCatalogPlacement(model,catalog,binding,digest,{...archive,[key]:!archive[key]}));
+  assert.throws(()=>crossCheckArchivedShapedCatalogPlacement(model,catalog,null,digest,archive));
+  assert.throws(()=>crossCheckArchivedShapedCatalogPlacement(model,catalog,{...binding,designSha256:"b".repeat(64)},digest,archive));
+  assert.throws(()=>crossCheckArchivedShapedCatalogPlacement(model,catalog,{...binding,bindings:[{ref:"J1",lcsc:"C789"}]},digest,archive));
   assert.ok(result.files["REVIEW_ONLY-catalog-identity-BOM.csv"].includes('"R1,R2"'));
   for(const mutate of [q=>q.placements[2].supplierLcsc="C789",q=>q.placements[2].ref="j1",q=>q.placements.pop(),q=>q.placements.push(q.placements[0]),q=>q.placements[1].package="0805",q=>q.placements[1].manufacturerPart="other",q=>q.placements[1].mount="THT",q=>q.placements[1].side="Bottom",q=>q.designSha256="b".repeat(64),q=>q.orderReady=true,q=>q.freshIndependentPosAudit=false]){
    const bad=structuredClone(report);mutate(bad);assert.throws(()=>crossCheckShapedCatalogPlacement(model,catalog,binding,digest,bad));

@@ -23,6 +23,10 @@ function controls(){
   for(const id of ["report","geometry-template","observe-suppliers"])$(id).disabled=busy||!report;
   $("observe-datasheets").disabled=busy||!report?.footprintComparison;
   $("combined-zip").disabled=$("table-zip").disabled=busy||!report?.jlcpcbPreview||!!formDraft||!!drawingDraft;
+  const catalogSupported=!!session&&!session.template.filledZone;
+  $("catalog-binding").disabled=busy||!catalogSupported||!!formDraft||!!drawingDraft;
+  $("catalog-table-zip").disabled=busy||!catalogSupported||!report?.jlcpcbPreview||!!formDraft||!!drawingDraft;
+  $("catalog-design-hash").textContent=catalogSupported?"参考ZIPの設計SHA-256: "+session.template.designSha256:"";
   $("form-open").disabled=busy||!session||!!formDraft||!!$("evidence-file").files[0];
   $("form-panel").hidden=!formDraft;$("form-panel").disabled=busy||!formDraft;
   $("drawing-open").disabled=busy||!report||!!formDraft||!!drawingDraft||!!$("geometry").files[0];
@@ -138,7 +142,7 @@ function save(name,obj){
 function clearPinReport(){pinReport=null;$("pin-result").textContent="";$("pin-status").textContent="未診断";}
 function clearLandReport(){landReport=null;$("land-result").textContent="";$("land-status").textContent="未照合";}
 function resetLand(){clearLandReport();$("land-reference").value="";}
-function resetSession(){session=null;clearPinReport();resetLand();drawingBytes=null;$("evidence").value="";$("evidence-file").value="";$("geometry").value="";invalidate();}
+function resetSession(){$("catalog-binding").value="";session=null;clearPinReport();resetLand();drawingBytes=null;$("evidence").value="";$("evidence-file").value="";$("geometry").value="";invalidate();}
 function clearStagedSource(){stagedSource=null;$("fresh-source-note").textContent="検証JSONを選択してください。";}
 $("archive").onchange=()=>{$("fresh-source").value="";clearStagedSource();resetSession();status("参考ZIPの再読み込みが必要です");};
 $("fresh-source").onchange=()=>{$("archive").value="";clearStagedSource();resetSession();status("新規検証が必要です");};
@@ -164,7 +168,7 @@ $("fresh-open").onclick=async()=>{
 };
 $("fresh-cancel").onclick=()=>{freshController?.abort();controls();};
 $("open").onclick=async()=>{
-  if(busy)return;busy=true;session=null;clearPinReport();resetLand();drawingBytes=null;invalidate();
+  if(busy)return;busy=true;$("catalog-binding").value="";session=null;clearPinReport();resetLand();drawingBytes=null;invalidate();
   $("evidence").value="";$("evidence-file").value="";$("geometry").value="";
   try{
     session=await importShapedAssemblyEvidence(await read("archive",32*1024*1024));
@@ -274,6 +278,20 @@ async function downloadReviewZip(includeFabrication){
   }catch(e){status("参考ZIP保存不可: "+e.message);}
   finally{busy=false;controls();}
 }
+$("catalog-table-zip").onclick=async()=>{
+  if(busy||!session||session.template.filledZone||!report?.jlcpcbPreview||formDraft||drawingDraft)return;
+  busy=true;controls();
+  try{
+    const raw=$("evidence-file").files[0]?await read("evidence-file",max):encoder.encode($("evidence").value);
+    const geometry=$("geometry").files[0]?await read("geometry",max):drawingBytes??undefined;
+    const binding=$("catalog-binding").files[0]?await read("catalog-binding",65536):null;
+    const bytes=await session.catalogPreviewArchive(raw,geometry,binding);
+    const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
+    const a=document.createElement("a");a.href=url;a.download="PCBWB-SHAPED-CATALOG-TABLES-DO-NOT-ORDER.zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    status("カタログ照合付き参考BOM・CPL ZIP保存。実KiCad再実行なし・発注不可。");
+  }catch(e){status("カタログ照合付きZIP保存不可: "+e.message);}
+  finally{busy=false;controls();}
+};
 $("table-zip").onclick=()=>downloadReviewZip(false);
 $("combined-zip").onclick=()=>downloadReviewZip(true);
 $("report").onclick=()=>{if(report&&!busy)save("PCBWB-SHAPED-EVIDENCE-DO-NOT-ORDER.json",report);};
