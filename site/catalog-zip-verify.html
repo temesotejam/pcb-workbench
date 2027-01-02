@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PCB Workbench – 独立ZIP再検証</title><link rel="stylesheet" href="style.css"></head>
+<body><header><strong>PCB Workbench – 独立ZIP再検証</strong><a href="editor.html">設計画面へ戻る</a></header>
+<section style="max-width:760px;margin:2rem auto;padding:1rem">
+<h1>製造参考ZIPの独立再検証</h1>
+<p>総合製造参考ZIPと、元の検証済みZIPを選択してください。実行時のみ両ファイルを現在の同一オリジンの検証サーバーに送信します。静的サイトのみでは利用できません。合計1,450,000バイトまで。</p>
+<p>検証はファイル一致・BOM/CPLの設計との整合性に限定します。新規DRC、在庫、物理的実装適合性、資料の真正性、発注承認ではありません。</p>
+<p><label>総合製造参考ZIP <input id="combined" type="file" accept=".zip,application/zip"></label></p>
+<p><label>元の検証済みZIP <input id="source" type="file" accept=".zip,application/zip"></label></p>
+<button id="verify" type="button" disabled>2ファイルを送信して独立再検証</button>
+<pre id="status" role="status" style="white-space:pre-wrap">ファイルを選択してください。</pre>
+</section><script type="module" src="catalog-zip-verify.js"></script></body></html>
