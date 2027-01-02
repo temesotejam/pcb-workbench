@@ -393,6 +393,39 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
             fixtures = json.loads(subprocess.check_output(
                 ["node", "--input-type=module", "-e", fixture_code], cwd=ROOT, text=True))
             page.locator('a[href="shaped-circuit-block-editor.html"]').click()
+            # Author a real drawing-based reference without a preexisting JSON file.
+            page.get_by_text("メーカー図面から対称2列SMDランドを作成（SOIC・SSOP・TSSOP等）", exact=True).click()
+            for layers in ("2", "4"):
+                page.locator("#layers").select_option(layers)
+                if page.locator("#current").input_value():
+                    page.once("dialog", lambda dialog: dialog.accept())
+                page.locator("#new").click()
+                empty = json.loads(page.locator("#current").input_value())
+                page.locator("#dual-row-example").click()
+                data = json.loads(page.locator("#dual-row-input").input_value())
+                assert data["lcsc"] == "C6807" and data["pinCount"] == 14
+                page.locator("#dual-row-register").click()
+                expect(page.locator("#library-count")).to_have_text("1")
+                assert json.loads(page.locator("#current").input_value()) == empty
+                page.locator("#dual-row-input").fill(json.dumps({**data, "pitch": 0.1}))
+                page.locator("#dual-row-register").click()
+                expect(page.locator("#status")).to_contain_text("参照作成を拒否")
+                expect(page.locator("#library-count")).to_have_text("1")
+                page.locator("#component-library").select_option("0")
+                page.locator("#component-ref").fill("U1")
+                page.locator("#component-rotation").select_option("90" if layers == "4" else "0")
+                page.locator("#add-component").click()
+                expect(page.locator("#status")).to_contain_text("部品を追加しました")
+                current = json.loads(page.locator("#current").input_value())
+                pads = current["components"][0]["reference"]["pads"]
+                assert len(pads) == 14
+                assert (pads[0]["x"], pads[0]["y"]) == (-2.9, 1.95)
+                assert (pads[-1]["x"], pads[-1]["y"]) == (2.9, 1.95)
+                expect(page.locator("#block-preview [data-pad]")).to_have_count(14)
+                assert current["nets"] == [] and current["routes"] == []
+                page.locator("#library-clear").click()
+                expect(page.locator("#library-count")).to_have_text("0")
+                assert json.loads(page.locator("#current").input_value()) == current
             for fixture in fixtures:
                 doc = fixture["doc"]
                 page.locator("#width").fill(str(doc["board"]["width"]))
