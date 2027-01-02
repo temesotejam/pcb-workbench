@@ -1138,6 +1138,11 @@ for(const version of [1,2]){
     const verifyArgs=["scripts/verify_catalog_combined.py",combinedPath,sourceZipPath];
     const verifyCombined=()=>JSON.parse(execFileSync("python3",verifyArgs,{cwd:new URL("../",import.meta.url),encoding:"utf8",stdio:["ignore","pipe","pipe"]}));
     const verified=verifyCombined();
+    const verifyUpload=(a,b)=>JSON.parse(execFileSync("python3",["-c","import sys; from scripts.hosted_catalog_verify import verify_upload; sys.stdout.buffer.write(verify_upload(sys.stdin.buffer.read()))"],{cwd:new URL("../",import.meta.url),input:JSON.stringify({combined:Buffer.from(a).toString("base64"),source:Buffer.from(b).toString("base64")}),encoding:"utf8",stdio:["pipe","pipe","pipe"]}));
+    const uploadVerified=verifyUpload(combinedBytes,archive);
+    assert.deepEqual(uploadVerified,{...verified,combinedArchiveSha256:digest(combinedBytes)});
+    assert.throws(()=>verifyUpload(new Uint8Array([1,2]),archive));
+    console.log("Hosted independent verification adapter passed",version===2?4:2);
     assert.equal(verified.archiveByteParity,true);
     assert.equal(verified.catalogIdentityParity,true);
     assert.equal(verified.placementCorrectionParity,true);
