@@ -39,6 +39,8 @@ on:
       - 'site/shaped-jlcpcb-preview.js'
       - 'site/shaped-catalog-bom-preflight.js'
       - 'site/shaped-assembly-evidence.js'
+      - 'site/catalog-zip-verify.html'
+      - 'site/catalog-zip-verify.js'
       - 'tests/assembly-evidence-model.test.mjs'
       - 'site/shaped-circuit-block-editor.html'
       - 'site/editor.html'
@@ -85,6 +87,8 @@ on:
       - 'site/shaped-jlcpcb-preview.js'
       - 'site/shaped-catalog-bom-preflight.js'
       - 'site/shaped-assembly-evidence.js'
+      - 'site/catalog-zip-verify.html'
+      - 'site/catalog-zip-verify.js'
       - 'tests/assembly-evidence-model.test.mjs'
       - 'site/shaped-circuit-block-editor.html'
       - 'site/editor.html'
@@ -99,6 +103,8 @@ permissions:
 jobs:
   manufacture:
     runs-on: ubuntu-24.04
+    env:
+      PCBWB_CATALOG_VERIFY_FIXTURES: ${{ runner.temp }}/pcbwb-catalog-verify-fixtures
     # Full generic-board regression exceeded 35 minutes; keep all checks.
     timeout-minutes: 55
     steps:
