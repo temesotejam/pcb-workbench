@@ -1001,3 +1001,84 @@ finally: copper.write_bytes(original)
     console.log("Shaped zone fill and zone-only connectivity candidate passed",four?4:2);
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
+
+
+// Catalog-bound mixed connector/resistor coupons, with nominal shaped copper
+// and synthetic placement corrections only. Both layer stacks use the real
+// repository catalog; no stock, physical centroid or factory qualification.
+for(const version of [1,2]){
+  const dir=mkdtempSync(join(tmpdir(),"pcbwb-paired-catalog-"));
+  try{
+    const catalogPath=new URL("../library/catalog.json",import.meta.url);
+    const registered=registeredRoundThtReference("C158012");
+    const contact={...registered,format:"pcbwb-shaped-tht-reference",
+      pads:registered.pads.map(({diameter,...p})=>({...p,shape:"circle",width:diameter,height:diameter}))};
+    const passive=JSON.parse(readFileSync(new URL("./fixtures/uniroyal-independent-land-pattern.json",import.meta.url),"utf8"));
+    const ep=(ref,pin)=>({ref,pin});
+    const doc={format:"pcbwb-detached-round-tht-board",version,
+      board:{width:30,height:30,...(version===2?{copperLayerCount:4}:{})},
+      components:[{ref:"J1",reference:contact,pcb:{x:0,y:-8,rotation:0}},
+        {ref:"J2",reference:contact,pcb:{x:0,y:8,rotation:0}},
+        {ref:"R1",reference:passive,pcb:{x:0,y:0,rotation:0}}],
+      nets:[{name:"A",pins:[ep("J1","1"),ep("R1","2"),ep("J2","1")]},
+        {name:"B",pins:[ep("J1","2"),ep("R1","1"),ep("J2","2")]}],routes:[]};
+    for(const n of doc.nets)for(let i=1;i<n.pins.length;i++)
+      doc.routes.push({id:"T"+(doc.routes.length+1),net:n.name,from:n.pins[i-1],to:n.pins[i],layer:"top",width:.3,waypoints:[]});
+    if(version===2)for(const c of doc.components)c.pcb={x:-c.pcb.y||0,y:c.pcb.x,rotation:90};
+    const input=join(dir,"design.json"),review=join(dir,"review"),output=join(dir,"tables");
+    writeFileSync(input,JSON.stringify(doc));
+    const exported=exportShapedReview(input,review,{assemblyReference:true});
+    assert.equal(exported.drc.unconnected,0);
+    assert.equal(exported.drc.errors,0);
+    const digest=x=>createHash("sha256").update(x).digest("hex");
+    const run=(args,opts={})=>execFileSync(process.execPath,["scripts/shaped-assembly-evidence.mjs",review,...args],
+      {cwd:new URL("../",import.meta.url),encoding:"utf8",timeout:120000,stdio:"pipe",...opts});
+    const ev=JSON.parse(run([])),bindingPath=join(dir,"binding.json"),evidencePath=join(dir,"evidence.json"),geometryPath=join(dir,"geometry.json");
+    const binding={format:"pcbwb-tht-supplier-bindings",version:1,designSha256:ev.designSha256,
+      bindings:["J1","J2"].map(ref=>({ref,lcsc:"C158012"}))};
+    writeFileSync(bindingPath,JSON.stringify(binding));
+    for(const p of ev.placements){
+      const code=p.declaredLcsc??"C158012";
+      Object.assign(p,{supplierLcsc:code,supplierUrl:"https://jlcpcb.com/partdetail/"+code,
+        supplierSource:"Registered catalog identity; CI only",offsetXmm:0,offsetYmm:0,angleOffsetDeg:0,
+        datumSource:"Synthetic CI offset only",orientationSource:"Synthetic CI orientation only"});
+    }
+    writeFileSync(evidencePath,JSON.stringify(ev));
+    const geometry={format:"pcbwb-shaped-footprint-comparison-input",version:1,
+      ...Object.fromEntries(["designSha256","boardSha256","manifestSha256"].map(k=>[k,ev[k]])),
+      evidenceSha256:digest(readFileSync(evidencePath)),
+      entries:ev.placements.map(p=>({ref:p.ref,supplierLcsc:p.supplierLcsc,
+        reference:{...doc.components.find(c=>c.ref===p.ref).reference,
+          source:"https://example.invalid/second-transcription",drawing:"Synthetic second transcription only"}}))};
+    writeFileSync(geometryPath,JSON.stringify(geometry));
+    const args=[evidencePath,"--compare-footprints",geometryPath,"--preview-jlcpcb","--match-catalog","--tht-bindings",bindingPath,"--catalog-output",output];
+    const report=JSON.parse(run(args)),m=JSON.parse(readFileSync(join(output,"review-manifest.json"),"utf8"));
+    assert.equal(report.catalogBomParity.count,3);
+    assert.equal(report.catalogBomParity.groupCount,2);
+    assert.equal(m.catalogPlacementIdentityParity,true);
+    assert.equal(m.orderReady,false);
+    assert.equal(m.catalogFileSha256,digest(readFileSync(catalogPath)));
+    assert.equal(m.bindingFileSha256,digest(readFileSync(bindingPath)));
+    assert.equal(m.designSha256,digest(readFileSync(join(review,"design.json"))));
+    assert.equal(m.evidenceSha256,digest(readFileSync(evidencePath)));
+    assert.deepEqual(readdirSync(output).sort(),["DO_NOT_ORDER.txt","REVIEW_ONLY-JLCPCB-BOM.csv","REVIEW_ONLY-JLCPCB-CPL.csv","review-manifest.json"]);
+    for(const [name,record] of Object.entries(m.files)){
+      const bytes=readFileSync(join(output,name));
+      assert.equal(bytes.length,record.bytes);
+      assert.equal(digest(bytes),record.sha256);
+    }
+    const bom=readFileSync(join(output,"REVIEW_ONLY-JLCPCB-BOM.csv"),"utf8");
+    assert.equal(bom,report.catalogBomParity.files["REVIEW_ONLY-catalog-identity-BOM.csv"]);
+    assert.ok(bom.includes('"J1,J2"')&&bom.includes('"C17414"')&&bom.includes('"C158012"'));
+    assert.equal(readFileSync(join(output,"REVIEW_ONLY-JLCPCB-CPL.csv"),"utf8"),report.jlcpcbPreview.files["REVIEW_ONLY-JLCPCB-CPL.csv"]);
+    assert.throws(()=>run(args),e=>e.status===1&&e.stdout.length===0);
+    assert.equal(readFileSync(join(output,"REVIEW_ONLY-JLCPCB-BOM.csv"),"utf8"),bom);
+    const denied=join(dir,"denied"),badArgs=[...args.slice(0,-1),denied];
+    writeFileSync(bindingPath,JSON.stringify({...binding,designSha256:"0".repeat(64)}));
+    assert.throws(()=>run(badArgs),e=>e.status===1&&e.stdout.length===0);
+    assert.equal(existsSync(denied),false);
+    assert.throws(()=>run([evidencePath,"--compare-footprints",geometryPath,"--preview-jlcpcb","--catalog-output",denied]),e=>e.status===1&&e.stdout.length===0);
+    assert.equal(existsSync(denied),false);
+    console.log("Catalog-bound grouped BOM/CPL files passed",version===2?4:2);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
