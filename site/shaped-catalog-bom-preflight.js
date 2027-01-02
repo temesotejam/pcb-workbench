@@ -217,11 +217,22 @@ export function shapedCatalogBomTable(model,catalog,binding=null,designSha256=nu
  * This is identity parity only, never a stock or assembly qualification.
  */
 export function crossCheckShapedCatalogPlacement(model,catalog,binding,designSha256,report){
+  return checkCatalogPlacement(model,catalog,binding,designSha256,report,false);
+}
+
+// Archive-only parity is explicitly separate from fresh CLI verification.
+export function crossCheckArchivedShapedCatalogPlacement(model,catalog,binding,designSha256,report){
+  return checkCatalogPlacement(model,catalog,binding,designSha256,report,true);
+}
+function checkCatalogPlacement(model,catalog,binding,designSha256,report,archived){
   const fail=()=>{throw Error("Catalog BOM and placement identity mismatch");};
   if(!/^[a-f0-9]{64}$/.test(designSha256??"")||
      report?.format!=="pcbwb-shaped-assembly-evidence-review"||
      report.version!==1||report.designSha256!==designSha256||
-     report.freshIndependentPosAudit!==true||
+     (archived?!(report.archiveIntegrityChecked===true&&report.archivedPosEvidenceOnly===true&&
+       report.archiveAuthenticated===false&&report.freshIndependentPosAudit===false&&
+       report.freshIndependentDrc===false&&report.freshGerberAudit===false):
+       report.freshIndependentPosAudit!==true)||
      ["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady"].some(k=>report[k]!==false)||
      !Array.isArray(report.placements))fail();
   const evidence=binding===null?shapedCatalogBomPreflight(model,catalog):
@@ -235,7 +246,9 @@ export function crossCheckShapedCatalogPlacement(model,catalog,binding,designSha
        p.manufacturerPart!==row.manufacturerPart||p.package!==row.package||
        p.mount!==row.mount.toUpperCase()||p.side!=="Top")fail();
   }
-  return {...table,format:"pcbwb-shaped-catalog-placement-parity",designSha256,
-    scope:"catalog-placement-identity-parity-only-not-for-order",
+  return {...table,format:archived?"pcbwb-shaped-archived-catalog-placement-parity":"pcbwb-shaped-catalog-placement-parity",designSha256,
+    scope:archived?"archived-catalog-placement-identity-parity-only-not-for-order":"catalog-placement-identity-parity-only-not-for-order",
+    ...(archived?{archiveIntegrityChecked:true,archivedPosEvidenceOnly:true,archiveAuthenticated:false,
+      freshIndependentPosAudit:false,freshIndependentDrc:false,freshGerberAudit:false}:{}),
     catalogPlacementIdentityParity:true};
 }
