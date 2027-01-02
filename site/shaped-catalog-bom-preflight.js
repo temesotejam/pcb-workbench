@@ -252,3 +252,23 @@ function checkCatalogPlacement(model,catalog,binding,designSha256,report,archive
       freshIndependentPosAudit:false,freshIndependentDrc:false,freshGerberAudit:false}:{}),
     catalogPlacementIdentityParity:true};
 }
+
+// For a checked archive, use the exact archived design digest, not a
+// reserialization of the model. All THT choices must be explicitly supplied.
+export function archivedShapedThtBindings(model,catalog,designSha256,selections){
+  const fail=()=>{throw Error("Complete explicit THT selections for this archive required");};
+  if(!/^[a-f0-9]{64}$/.test(designSha256??"")||!Array.isArray(selections))fail();
+  const rows=shapedThtBindingChoices(model,catalog),byRef=new Map(rows.map(r=>[r.ref,r]));
+  if(selections.length!==rows.length)fail();
+  const seen=new Set();
+  for(const s of selections){
+    if(!s||Object.keys(s).length!==2||seen.has(s.ref)||!byRef.get(s.ref)?.choices.includes(s.lcsc))fail();
+    seen.add(s.ref);
+  }
+  if(!rows.length)return null;
+  const binding={format:"pcbwb-tht-supplier-bindings",version:1,designSha256,
+    bindings:rows.map(r=>({ref:r.ref,lcsc:selections.find(s=>s.ref===r.ref).lcsc}))};
+  const report=shapedExplicitThtBomPreflight(model,catalog,binding,designSha256);
+  if(report.rows.some(r=>r.mount==="tht"&&r.status!=="snapshot-match"))fail();
+  return binding;
+}
