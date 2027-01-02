@@ -39,6 +39,8 @@ on:
       - 'site/shaped-jlcpcb-preview.js'
       - 'site/shaped-catalog-bom-preflight.js'
       - 'site/shaped-assembly-evidence.js'
+      - 'site/catalog-zip-verify.html'
+      - 'site/catalog-zip-verify.js'
       - 'tests/assembly-evidence-model.test.mjs'
       - 'site/shaped-circuit-block-editor.html'
       - 'site/editor.html'
@@ -85,6 +87,8 @@ on:
       - 'site/shaped-jlcpcb-preview.js'
       - 'site/shaped-catalog-bom-preflight.js'
       - 'site/shaped-assembly-evidence.js'
+      - 'site/catalog-zip-verify.html'
+      - 'site/catalog-zip-verify.js'
       - 'tests/assembly-evidence-model.test.mjs'
       - 'site/shaped-circuit-block-editor.html'
       - 'site/editor.html'
@@ -158,6 +162,8 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
+          export PCBWB_CATALOG_VERIFY_FIXTURES="$RUNNER_TEMP/pcbwb-catalog-verify-fixtures"
+          echo "PCBWB_CATALOG_VERIFY_FIXTURES=$PCBWB_CATALOG_VERIFY_FIXTURES" >> "$GITHUB_ENV"
           node tests/independent-footprint-kicad.mjs
           node tests/independent-round-tht-kicad.mjs
           node tests/round-tht-board-kicad.mjs
