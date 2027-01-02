@@ -530,6 +530,9 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
             binding_page.on("pageerror", lambda error: errors.append(str(error)))
             try:
                 binding_page.goto(origin + "/shaped-circuit-block-editor.html")
+                expect(binding_page.locator("#editor-startup")).to_have_text("編集機能の準備が完了しました。", timeout=15000)
+                expect(binding_page.locator("#load")).to_be_enabled()
+                assert not binding_page.locator("#editor-controls").evaluate("(node)=>node.inert")
                 candidate = binding_page.evaluate("""async version => {
                     const {registeredRoundThtReference}=await import("./registered-round-tht.js");
                     return {format:"pcbwb-detached-round-tht-board",version,
@@ -639,6 +642,9 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
             bound_page.on("pageerror", lambda error: errors.append(str(error)))
             try:
                 bound_page.goto(origin + "/shaped-circuit-block-editor.html")
+                expect(bound_page.locator("#editor-startup")).to_have_text("編集機能の準備が完了しました。", timeout=15000)
+                expect(bound_page.locator("#load")).to_be_enabled()
+                assert not bound_page.locator("#editor-controls").evaluate("(node)=>node.inert")
                 doc = json.loads(json.dumps(fixture["doc"]))
                 reference = bound_page.evaluate("""async () => {
                     const {registeredRoundThtReference}=await import("./registered-round-tht.js");
