@@ -1087,6 +1087,38 @@ for(const version of [1,2]){
     assert.equal(existsSync(denied),false);
     assert.throws(()=>run([evidencePath,"--compare-footprints",geometryPath,"--preview-jlcpcb","--catalog-output",denied]),e=>e.status===1&&e.stdout.length===0);
     assert.equal(existsSync(denied),false);
+    // Browser consumer must reproduce the pair without elevating archive trust.
+    const archive=new Uint8Array(execFileSync("python3",["-c",
+      "from pathlib import Path; import json,sys; from scripts.hosted_shaped_review import package_shaped_review; sys.stdout.buffer.write(package_shaped_review(Path(sys.argv[1]),json.loads(Path(sys.argv[2]).read_bytes()),32*1024*1024,assembly_reference=True))",
+      review,input],{cwd:new URL("../",import.meta.url),maxBuffer:32*1024*1024}));
+    const {importShapedAssemblyEvidence}=await import("../library/browser-independent-review-project.js");
+    const {unzipSync}=await import("fflate");
+    const session=await importShapedAssemblyEvidence(archive);
+    const raw=new Uint8Array(readFileSync(evidencePath)),geo=new Uint8Array(readFileSync(geometryPath));
+    const sidecar=new TextEncoder().encode(JSON.stringify(binding));
+    assert.equal(session.template.designSha256,binding.designSha256);
+    const pair=unzipSync(await session.catalogPreviewArchive(raw,geo,sidecar));
+    const decode=x=>new TextDecoder().decode(x);
+    const archived=JSON.parse(decode(pair["review-manifest.json"]));
+    assert.equal(archived.format,"pcbwb-shaped-archived-catalog-placement-files");
+    assert.equal(archived.count,3);assert.equal(archived.groupCount,2);
+    assert.equal(archived.catalogPlacementIdentityParity,true);
+    for(const k of ["freshIndependentPosAudit","freshIndependentDrc","freshGerberAudit","freshGerberOutlineAudit","archiveAuthenticated","orderReady"])
+      assert.equal(archived[k],false);
+    assert.equal(archived.sourceArchiveSha256,digest(archive));
+    assert.equal(archived.bindingFileSha256,digest(sidecar));
+    assert.equal(archived.catalogSnapshotSha256,digest(pair["evidence/catalog-snapshot.json"]));
+    assert.equal(decode(pair["REVIEW_ONLY-JLCPCB-BOM.csv"]),bom);
+    assert.equal(decode(pair["REVIEW_ONLY-JLCPCB-CPL.csv"]),report.jlcpcbPreview.files["REVIEW_ONLY-JLCPCB-CPL.csv"]);
+    assert.equal(Object.keys(pair).length,Object.keys(archived.files).length+1);
+    for(const [name,v] of Object.entries(archived.files)){
+      assert.equal(pair[name].length,v.bytes);assert.equal(digest(pair[name]),v.sha256);
+    }
+    await assert.rejects(()=>session.catalogPreviewArchive(raw,geo));
+    await assert.rejects(()=>session.catalogPreviewArchive(raw,geo,new Uint8Array(65537)));
+    await assert.rejects(()=>session.catalogPreviewArchive(raw,geo,new TextEncoder().encode(JSON.stringify({...binding,designSha256:"0".repeat(64)}))));
+    await assert.rejects(()=>session.catalogPreviewArchive(raw,undefined,sidecar));
+    console.log("Archived catalog-bound grouped BOM/CPL ZIP passed",version===2?4:2);
     console.log("Catalog-bound grouped BOM/CPL files passed",version===2?4:2);
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
