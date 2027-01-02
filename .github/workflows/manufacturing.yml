@@ -103,8 +103,6 @@ permissions:
 jobs:
   manufacture:
     runs-on: ubuntu-24.04
-    env:
-      PCBWB_CATALOG_VERIFY_FIXTURES: ${{ runner.temp }}/pcbwb-catalog-verify-fixtures
     # Full generic-board regression exceeded 35 minutes; keep all checks.
     timeout-minutes: 55
     steps:
@@ -164,6 +162,8 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
+          export PCBWB_CATALOG_VERIFY_FIXTURES="$RUNNER_TEMP/pcbwb-catalog-verify-fixtures"
+          echo "PCBWB_CATALOG_VERIFY_FIXTURES=$PCBWB_CATALOG_VERIFY_FIXTURES" >> "$GITHUB_ENV"
           node tests/independent-footprint-kicad.mjs
           node tests/independent-round-tht-kicad.mjs
           node tests/round-tht-board-kicad.mjs
