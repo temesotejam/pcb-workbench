@@ -1139,6 +1139,10 @@ for(const version of [1,2]){
     const verifyCombined=()=>JSON.parse(execFileSync("python3",verifyArgs,{cwd:new URL("../",import.meta.url),encoding:"utf8",stdio:["ignore","pipe","pipe"]}));
     const verified=verifyCombined();
     assert.equal(verified.archiveByteParity,true);
+    assert.equal(verified.catalogIdentityParity,true);
+    assert.equal(verified.placementCorrectionParity,true);
+    assert.equal(verified.componentCount,3);
+    assert.equal(verified.groupCount,2);
     assert.equal(verified.sourceArchiveSha256,digest(archive));
     assert.equal(verified.orderReady,false);
     assert.equal(verified.freshIndependentDrc,false);
@@ -1146,6 +1150,22 @@ for(const version of [1,2]){
     const {zipSync}=await import("fflate");
     writeFileSync(combinedPath,zipSync({...combined,"REVIEW_ONLY-JLCPCB-BOM.csv":new TextEncoder().encode("tampered")}));
     assert.throws(verifyCombined,e=>e.status===1&&e.stdout.length===0);
+    // An attacker can recompute the outer manifest hashes; still reject
+    // semantically inconsistent BOM identity and CPL side.
+    for(const [name,from,to] of [
+      ["REVIEW_ONLY-JLCPCB-BOM.csv",'"C158012"','"C17414"'],
+      ["REVIEW_ONLY-JLCPCB-CPL.csv",'"Top"','"Bottom"']
+    ]){
+      const tampered={...combined};
+      const originalText=decode(tampered[name]),changed=originalText.replace(from,to);
+      assert.notEqual(changed,originalText);
+      tampered[name]=new TextEncoder().encode(changed);
+      const altered=JSON.parse(decode(tampered["review-manifest.json"]));
+      altered.files[name]={bytes:tampered[name].length,sha256:digest(tampered[name])};
+      tampered["review-manifest.json"]=new TextEncoder().encode(JSON.stringify(altered));
+      writeFileSync(combinedPath,zipSync(tampered));
+      assert.throws(verifyCombined,e=>e.status===1&&e.stdout.length===0&&/BOM grouping mismatch|CPL identity or side mismatch/.test(String(e.stderr)));
+    }
     writeFileSync(combinedPath,combinedBytes);
     writeFileSync(sourceZipPath,zipSync(unzipSync(archive)));
     // The source digest binds the original ZIP bytes, not just its inventory.
