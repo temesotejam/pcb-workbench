@@ -1128,7 +1128,31 @@ for(const version of [1,2]){
     await assert.rejects(()=>session.catalogPreviewArchive(raw,geo,new Uint8Array(65537)));
     await assert.rejects(()=>session.catalogPreviewArchive(raw,geo,new TextEncoder().encode(JSON.stringify({...binding,designSha256:"0".repeat(64)}))));
     await assert.rejects(()=>session.catalogPreviewArchive(raw,undefined,sidecar));
-    const combined=unzipSync(await session.catalogPreviewArchive(raw,geo,sidecar,{includeFabrication:true}));
+    const combinedBytes=await session.catalogPreviewArchive(raw,geo,sidecar,{includeFabrication:true});
+    const combined=unzipSync(combinedBytes);
+    // Independently re-read the actual ZIP bytes using Python's ZIP and SHA-256
+    // implementation, not the browser exporter or its in-memory manifest.
+    const combinedPath=join(dir,"catalog-combined.zip"),sourceZipPath=join(dir,"catalog-source.zip");
+    writeFileSync(combinedPath,combinedBytes);
+    writeFileSync(sourceZipPath,archive);
+    const verifyArgs=["scripts/verify_catalog_combined.py",combinedPath,sourceZipPath];
+    const verifyCombined=()=>JSON.parse(execFileSync("python3",verifyArgs,{cwd:new URL("../",import.meta.url),encoding:"utf8",stdio:["ignore","pipe","pipe"]}));
+    const verified=verifyCombined();
+    assert.equal(verified.archiveByteParity,true);
+    assert.equal(verified.sourceArchiveSha256,digest(archive));
+    assert.equal(verified.orderReady,false);
+    assert.equal(verified.freshIndependentDrc,false);
+    assert.equal(verified.fileCount,Object.keys(combined).length);
+    const {zipSync}=await import("fflate");
+    writeFileSync(combinedPath,zipSync({...combined,"REVIEW_ONLY-JLCPCB-BOM.csv":new TextEncoder().encode("tampered")}));
+    assert.throws(verifyCombined,e=>e.status===1&&e.stdout.length===0);
+    writeFileSync(combinedPath,combinedBytes);
+    writeFileSync(sourceZipPath,zipSync(unzipSync(archive)));
+    // The source digest binds the original ZIP bytes, not just its inventory.
+    if(digest(readFileSync(sourceZipPath))!==digest(archive))
+      assert.throws(verifyCombined,e=>e.status===1&&e.stdout.length===0);
+    writeFileSync(sourceZipPath,archive);
+    console.log("Independent combined ZIP source parity passed",version===2?4:2);
     const cm=JSON.parse(decode(combined["review-manifest.json"]));
     assert.equal(cm.format,"pcbwb-shaped-archived-catalog-combined-review");
     assert.equal(cm.manufacturingQualified,false);
