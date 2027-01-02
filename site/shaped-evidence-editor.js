@@ -32,6 +32,7 @@ const encoder=new TextEncoder(),max=4*1024*1024;
 const status=t=>{$("status").textContent=t;};
 function controls(){
   $("archive").disabled=$("open").disabled=busy;
+  $("archive-save").disabled=busy||!session;
   $("fresh-source").disabled=$("fresh-open").disabled=busy||!!formDraft||!!drawingDraft;
   $("fresh-cancel").disabled=!freshController||freshController.signal.aborted;
   $("pin-audit").disabled=busy||!session;
@@ -204,6 +205,17 @@ $("open").onclick=async()=>{
 };
 for(const id of ["evidence","evidence-file","geometry"])$(id).addEventListener("input",()=>{drawingBytes=null;invalidate();status("入力変更・再計算が必要です");});
 $("template").onclick=()=>{if(session&&!busy)save("PCBWB-SHAPED-EVIDENCE-INPUT.json",session.template);};
+$("archive-save").onclick=()=>{
+  if(busy||!session)return;
+  try{
+    const bytes=session.archiveBytes();
+    const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
+    const a=document.createElement("a");
+    a.href=url;a.download="PCBWB-SHAPED-SOURCE-REVIEW-DO-NOT-ORDER.zip";
+    document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    status("照合済み元参考ZIP保存。新規検証・発注は行いません。");
+  }catch(e){status("元参考ZIP保存不可: "+e.message);}
+};
 $("pin-audit").onclick=()=>{
   if(busy||!session)return;
   clearPinReport();
