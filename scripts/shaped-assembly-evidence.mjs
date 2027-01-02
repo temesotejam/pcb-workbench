@@ -1,5 +1,5 @@
 // Offline read-only consumer for explicit shaped assembly directories.
-import {readFileSync,lstatSync} from "node:fs";
+import {readFileSync,lstatSync,mkdirSync,writeFileSync,rmSync} from "node:fs";
 import {resolve} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {createHash} from "node:crypto";
@@ -78,13 +78,59 @@ export function reviewShapedEvidence(directory,evidencePath,geometryPath,{previe
  }
  return report;
 }
+// Explicit paired review files: use the grouped catalog BOM and the freshly
+// validated CPL from the same report, never promote either to order-ready.
+export function catalogPlacementFiles(report){
+ const p=report?.catalogBomParity,v=report?.jlcpcbPreview;
+ const fail=()=>{throw Error("Complete fresh catalog placement parity required");};
+ const flags=["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady"];
+ const digests=["designSha256","boardSha256","manifestSha256","evidenceSha256"];
+ const hash=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
+ if(report?.freshIndependentPosAudit!==true||report.freshGerberOutlineAudit!==true||
+    p?.format!=="pcbwb-shaped-catalog-placement-parity"||p.catalogPlacementIdentityParity!==true||
+    v?.format!=="pcbwb-shaped-jlcpcb-table-preview"||v.referenceParity!==true||
+    !Number.isSafeInteger(p.count)||p.count<1||p.count!==v.count||
+    [report,p,v].some(x=>flags.some(k=>x[k]!==false))||
+    digests.some(k=>!hash(report[k])||v[k]!==report[k])||p.designSha256!==report.designSha256||
+    ![p.catalogFileSha256,v.geometryEvidenceSha256,v.outlineSha256].every(hash)||
+    !(p.bindingFileSha256===null||hash(p.bindingFileSha256)))fail();
+ const bom=p.files?.["REVIEW_ONLY-catalog-identity-BOM.csv"];
+ const cpl=v.files?.["REVIEW_ONLY-JLCPCB-CPL.csv"];
+ if(typeof bom!=="string"||!bom.startsWith('"Comment","Designator","Footprint","LCSC Part #"\r\n')||
+    typeof cpl!=="string"||!cpl.startsWith('"Designator","Mid X","Mid Y","Layer","Rotation"\r\n')||
+    cpl.trimEnd().split("\r\n").length!==p.count+1)fail();
+ const files={"REVIEW_ONLY-JLCPCB-BOM.csv":bom,"REVIEW_ONLY-JLCPCB-CPL.csv":cpl,
+   "DO_NOT_ORDER.txt":"Review only. Catalog identity and numerical placement parity are not assembly approval.\n"};
+ const manifest={format:"pcbwb-shaped-catalog-placement-files",version:1,scope:"review-only-not-for-order",
+   ...Object.fromEntries(digests.map(k=>[k,report[k]])),
+   catalogFileSha256:p.catalogFileSha256,bindingFileSha256:p.bindingFileSha256,
+   geometryEvidenceSha256:v.geometryEvidenceSha256,outlineSha256:v.outlineSha256,
+   count:p.count,groupCount:p.groupCount,catalogPlacementIdentityParity:true,
+   freshIndependentPosAudit:true,freshGerberOutlineAudit:true,freshIndependentDrc:false,
+   ...Object.fromEntries(flags.map(k=>[k,false])),
+   files:Object.fromEntries(Object.entries(files).map(([name,data])=>[name,{bytes:Buffer.byteLength(data),sha256:sha(data)}]))};
+ return {...files,"review-manifest.json":JSON.stringify(manifest,null,2)+"\n"};
+}
+export function writeCatalogPlacementFiles(report,directory){
+ const files=catalogPlacementFiles(report),output=resolve(directory);
+ // Never replace a directory or file, even if it is an empty directory.
+ mkdirSync(output);
+ try{
+   for(const [name,data] of Object.entries(files))writeFileSync(resolve(output,name),data,{flag:"wx"});
+ }catch(e){rmSync(output,{recursive:true,force:true});throw e;}
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)try{
  const args=process.argv.slice(2);
+ let catalogOutput;
+ if(args.at(-2)==="--catalog-output")catalogOutput=args.splice(-2,2)[1];
+ if(catalogOutput?.startsWith("--")||catalogOutput==="")fail();
  let thtBindingsPath;
  if(args.at(-2)==="--tht-bindings")thtBindingsPath=args.splice(-2,2)[1];
  if(thtBindingsPath?.startsWith("--"))fail();
  const matchCatalog=args.at(-1)==="--match-catalog";
  if(matchCatalog)args.pop();
+ if(catalogOutput!==undefined&&!matchCatalog)fail();
  const auditPins=args.at(-1)==="--audit-pin-connections";
  if(auditPins)args.pop();
  const preview=args.at(-1)==="--preview-jlcpcb";
@@ -96,10 +142,11 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
  let geometryPath;
  if(args.length===4&&args[2]==="--compare-footprints")geometryPath=args.splice(2,2)[1];
  if(![1,2].includes(args.length)||((observe||geometryPath!==undefined)&&args.length!==2)||args.some(x=>x.startsWith("--"))||geometryPath?.startsWith("--")||((datasheets||preview)&&geometryPath===undefined))
-   throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--compare-footprints GEOMETRY.json] [--observe-suppliers] [--fetch-datasheets] [--preview-jlcpcb] [--audit-pin-connections] [--match-catalog [--tht-bindings BINDINGS.json]]]");
+   throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--compare-footprints GEOMETRY.json] [--observe-suppliers] [--fetch-datasheets] [--preview-jlcpcb] [--audit-pin-connections] [--match-catalog [--tht-bindings BINDINGS.json] [--catalog-output NEW_DIRECTORY]]]");
  const report=reviewShapedEvidence(args[0],args[1],geometryPath,{preview,auditPins,matchCatalog,thtBindingsPath});
  if(observe)report.supplierObservation=await observeShapedSuppliers(report,{
    fetcher:boundedShapedSupplierFetcher(),signal:AbortSignal.timeout(45000)});
  if(datasheets)report.datasheetObservation=await observeShapedDatasheets(report);
+ if(catalogOutput!==undefined)writeCatalogPlacementFiles(report,catalogOutput);
  console.log(JSON.stringify(report,null,2));
 }catch(e){console.error(e.message);process.exitCode=1;}

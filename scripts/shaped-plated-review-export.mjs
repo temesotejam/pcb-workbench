@@ -98,6 +98,10 @@ export function exportShapedReview(inputPath,outputPath,{assemblyReference=false
     allowShapedPlated:true,includeShapedReviewBoard:true,includePreview:true,includeRouteIdentity:true});
   if(report.board!==null||typeof report.shapedReviewBoard!=="string"||report.preview.ratlines.length)
     throw Error("Fully routed shaped plated review required");
+  // Match the independent net audit scope before starting KiCad. A shaped
+  // reference tag alone does not imply any noncircular plated copper.
+  if(!report.preview.pads.some(p=>p.drill!==undefined&&["rect","pill"].includes(p.shape)))
+    throw Error("Expected shaped plated net inventory (rectangular or oval plated pad required)");
   const four=model.version===2,output=resolve(outputPath);
   const dir=mkdtempSync(join(tmpdir(),"pcbwb-shaped-export-"));
   let created=false;
