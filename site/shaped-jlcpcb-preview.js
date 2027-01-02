@@ -12,6 +12,21 @@ const flags=["supplierAuthenticated","stockVerified","centroidVerified","rotatio
 const hash=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
 const safe=x=>typeof x==="string"&&x.length<=256&&x.trim()===x&&x.length>0&&!/[\u0000-\u001f\u007f]/u.test(x)&&! /^[\s\uFEFF]*[=+@-]/u.test(x);
 const fail=()=>{throw Error("Invalid or incomplete JLCPCB-shaped table preview");};
+// Independent recomputation from the model datum and explicit corrections.
+// Allow the POS audit's 0.000002 mm tolerance and six-decimal rounding.
+function candidateMatches(c,p){
+ const a=c?.pcb;
+ if(![0,90,180,270].includes(a?.rotation)||
+    ![a.x,a.y,p.offsetXmm,p.offsetYmm,p.angleOffsetDeg].every(Number.isFinite)||
+    Math.abs(p.offsetXmm)>100||Math.abs(p.offsetYmm)>100||Math.abs(p.angleOffsetDeg)>360)return false;
+ const theta=a.rotation*Math.PI/180,cos=Math.cos(theta),sin=Math.sin(theta);
+ const x=100+a.x+cos*p.offsetXmm-sin*p.offsetYmm;
+ const y=a.y-100+sin*p.offsetXmm+cos*p.offsetYmm;
+ const angle=((a.rotation+p.angleOffsetDeg)%360+360)%360;
+ const diff=Math.abs(p.candidateRotationDeg-angle);
+ return Math.abs(p.candidateXmm-x)<=0.000003&&Math.abs(p.candidateYmm-y)<=0.000003&&
+   Math.min(diff,360-diff)<=0.000001;
+}
 function preview(report,model,frame,archived){
  const scopeOk=archived?report?.archiveIntegrityChecked===true&&report.archivedPosEvidenceOnly===true&&report.archiveAuthenticated===false&&report.freshIndependentPosAudit===false&&report.freshIndependentDrc===false&&report.freshGerberAudit===false&&frame?.archivedOutlineRecordOnly===true&&frame.posAndGerberOutlineFrameVerified===false:report?.freshIndependentPosAudit===true&&frame?.posAndGerberOutlineFrameVerified===true;
  const g=report?.footprintComparison;
@@ -46,7 +61,7 @@ function preview(report,model,frame,archived){
      (mount==="SMD"&&p.supplierLcsc!==part.lcsc)||q.supplierLcsc!==p.supplierLcsc||
      q.status!=="numeric-match"||!Array.isArray(q.differences)||q.differences.length||
      ![p.candidateXmm,p.candidateYmm,p.candidateRotationDeg].every(Number.isFinite)||
-     p.candidateRotationDeg<0||p.candidateRotationDeg>=360)fail();
+     p.candidateRotationDeg<0||p.candidateRotationDeg>=360||!candidateMatches(c,p))fail();
   refs.add(c.ref.toUpperCase());
   const id=JSON.stringify([p.manufacturerPart,p.package,mount]);
   if(ids.has(p.supplierLcsc)&&ids.get(p.supplierLcsc)!==id)fail();

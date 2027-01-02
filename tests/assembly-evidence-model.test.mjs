@@ -452,8 +452,8 @@ test("shaped JLCPCB table preview: matched reference, bounded center and no appr
  const binding=Object.fromEntries(["designSha256","boardSha256","manifestSha256","evidenceSha256"].map(k=>[k,"a".repeat(64)]));
  const flags=Object.fromEntries(["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady"].map(k=>[k,false]));
  for(const version of [1,2]){
-  const model={version,board:{width:20,height:20},components:[{ref:"J1",reference:{format:"pcbwb-shaped-tht-reference",manufacturerPart:"TEST, J",package:"TEST J"}},{ref:"R1",reference:{format:"pcbwb-exact-footprint-reference",lcsc:"C123",manufacturerPart:"TEST R",package:"0603"}}]};
-  const report={format:"pcbwb-shaped-assembly-evidence-review",version:1,userSuppliedEvidenceOnly:true,freshIndependentPosAudit:true,...binding,...flags,placements:[{ref:"J1",supplierLcsc:"C456",manufacturerPart:"TEST, J",package:"TEST J",mount:"THT",side:"Top",candidateXmm:98,candidateYmm:-99,candidateRotationDeg:270},{ref:"R1",supplierLcsc:"C123",manufacturerPart:"TEST R",package:"0603",mount:"SMD",side:"Top",candidateXmm:103,candidateYmm:-102,candidateRotationDeg:359.9999999}],footprintComparison:{format:"pcbwb-shaped-footprint-comparison",version:1,allNumericMatches:true,...binding,...flags,geometryEvidenceSha256:"b".repeat(64),independentSourceAuthenticated:false,physicalDatumAuthenticated:false,geometryReviewed:false,comparisons:[{ref:"R1",supplierLcsc:"C123",status:"numeric-match",differences:[]},{ref:"J1",supplierLcsc:"C456",status:"numeric-match",differences:[]}]}};
+  const model={version,board:{width:20,height:20},components:[{ref:"J1",pcb:{x:-2,y:1,rotation:0},reference:{format:"pcbwb-shaped-tht-reference",manufacturerPart:"TEST, J",package:"TEST J"}},{ref:"R1",pcb:{x:3,y:-2,rotation:0},reference:{format:"pcbwb-exact-footprint-reference",lcsc:"C123",manufacturerPart:"TEST R",package:"0603"}}]};
+  const report={format:"pcbwb-shaped-assembly-evidence-review",version:1,userSuppliedEvidenceOnly:true,freshIndependentPosAudit:true,...binding,...flags,placements:[{ref:"J1",supplierLcsc:"C456",manufacturerPart:"TEST, J",package:"TEST J",mount:"THT",side:"Top",offsetXmm:0,offsetYmm:0,angleOffsetDeg:-90,candidateXmm:98,candidateYmm:-99,candidateRotationDeg:270},{ref:"R1",supplierLcsc:"C123",manufacturerPart:"TEST R",package:"0603",mount:"SMD",side:"Top",offsetXmm:0,offsetYmm:0,angleOffsetDeg:-0.0000001,candidateXmm:103,candidateYmm:-102,candidateRotationDeg:359.9999999}],footprintComparison:{format:"pcbwb-shaped-footprint-comparison",version:1,allNumericMatches:true,...binding,...flags,geometryEvidenceSha256:"b".repeat(64),independentSourceAuthenticated:false,physicalDatumAuthenticated:false,geometryReviewed:false,comparisons:[{ref:"R1",supplierLcsc:"C123",status:"numeric-match",differences:[]},{ref:"J1",supplierLcsc:"C456",status:"numeric-match",differences:[]}]}};
   const frame={...binding,sha256:"c".repeat(64),posAndGerberOutlineFrameVerified:true,factoryOriginVerified:false,modelCenterInPosAndGerberMm:[100,-100],outlineGeometry:{segments:4,widthMm:"20",heightMm:"20"}};
   const result=shapedJlcpcbPreview(report,model,frame);
   assert.equal(result.count,2);assert.equal(result.orderReady,false);assert.equal(result.referenceParity,true);
@@ -471,6 +471,21 @@ test("shaped JLCPCB table preview: matched reference, bounded center and no appr
   assert.ok(result.files["REVIEW_ONLY-JLCPCB-CPL.csv"].includes('"R1","103","-102","Top","0"'));
   for(const mutate of [x=>x.orderReady=true,x=>x.freshIndependentPosAudit=false,x=>x.footprintComparison.allNumericMatches=false,x=>x.footprintComparison.comparisons[0].status="missing",x=>x.footprintComparison.comparisons[0].differences=[{}],x=>x.placements[0].candidateXmm=111,x=>x.placements[0].candidateXmm=NaN,x=>Object.assign(x.placements[1],{candidateXmm:98.1,candidateYmm:-99}),x=>x.placements[1].supplierLcsc="C456",x=>x.placements[0].side="Bottom",x=>x.placements[0].manufacturerPart="=FORMULA",x=>x.placements[0].candidateRotationDeg=360]){
    const q=structuredClone(report);mutate(q);assert.throws(()=>shapedJlcpcbPreview(q,model,frame));
+  }
+  for(const rotation of [0,90,180,270]){
+   const rotated=structuredClone(model),q=structuredClone(report);
+   rotated.components[0].pcb.rotation=rotation;
+   const [dx,dy]=[[.4,-.6],[.6,.4],[-.4,.6],[-.6,-.4]][rotation/90];
+   Object.assign(q.placements[0],{offsetXmm:.4,offsetYmm:-.6,angleOffsetDeg:23,
+     candidateXmm:98+dx,candidateYmm:-99+dy,candidateRotationDeg:(rotation+23)%360});
+   assert.equal(shapedJlcpcbPreview(q,rotated,frame).count,2);
+   const localReport={...q,archiveIntegrityChecked:true,archivedPosEvidenceOnly:true,archiveAuthenticated:false,freshIndependentPosAudit:false,freshIndependentDrc:false,freshGerberAudit:false};
+   assert.equal(archivedShapedJlcpcbPreview(localReport,rotated,record).count,2);
+   for(const mutate of [p=>p.candidateXmm+=.01,p=>p.candidateYmm-=.01,p=>p.candidateRotationDeg+=.1,p=>delete p.offsetXmm,p=>p.offsetYmm=Infinity,p=>p.angleOffsetDeg=361]){
+    const bad=structuredClone(q);mutate(bad.placements[0]);
+    assert.throws(()=>shapedJlcpcbPreview(bad,rotated,frame));
+    assert.throws(()=>archivedShapedJlcpcbPreview({...localReport,placements:bad.placements},rotated,record));
+   }
   }
   for(const f of [{...frame,factoryOriginVerified:true},{...frame,boardSha256:"0".repeat(64)},{...frame,outlineGeometry:{segments:4,widthMm:"21",heightMm:"20"}}])assert.throws(()=>shapedJlcpcbPreview(report,model,f));
  }
@@ -515,4 +530,29 @@ test("one-shot shaped snapshot handoff checks both windows and origins, preserve
   assert.throws(()=>offerShapedReview("あ".repeat(666667),parent));
   assert.throws(()=>offerShapedReview("",parent));
   parent.open=()=>null;assert.throws(()=>offerShapedReview("{}",parent));
+});
+
+import {crossCheckShapedCatalogPlacement} from "../site/shaped-catalog-bom-preflight.js";
+test("fresh CPL and complete catalog BOM require the same exact identities on 2/4 layer designs",()=>{
+ const digest="a".repeat(64);
+ for(const version of [1,2]){
+  const model={format:"pcbwb-detached-round-tht-board",version,components:[
+   ...["R1","R2"].map(ref=>({ref,reference:{format:"pcbwb-exact-footprint-reference",lcsc:"C123",manufacturerPart:"TEST R",package:"0603"}})),
+   {ref:"J1",reference:{format:"pcbwb-shaped-tht-reference",manufacturerPart:"TEST J",package:"XH",pads:[{pin:"1"},{pin:"2"}]}}]};
+  const catalog={version:1,parts:[{lcsc:"C123",manufacturerPart:"TEST R",package:"0603",assembly:"smd"},
+   ...["C456","C789"].map(lcsc=>({lcsc,manufacturerPart:"TEST J",package:"XH",assembly:"tht",pinCount:2}))]};
+  const binding={format:"pcbwb-tht-supplier-bindings",version:1,designSha256:digest,bindings:[{ref:"J1",lcsc:"C456"}]};
+  const report={format:"pcbwb-shaped-assembly-evidence-review",version:1,designSha256:digest,freshIndependentPosAudit:true,
+   ...Object.fromEntries(["supplierAuthenticated","stockVerified","centroidVerified","rotationQualified","assemblyVerified","orderReady"].map(k=>[k,false])),
+   placements:model.components.map(c=>({ref:c.ref,supplierLcsc:c.ref==="J1"?"C456":"C123",manufacturerPart:c.reference.manufacturerPart,package:c.reference.package,mount:c.ref==="J1"?"THT":"SMD",side:"Top"}))};
+  const result=crossCheckShapedCatalogPlacement(model,catalog,binding,digest,report);
+  assert.equal(result.count,3);assert.equal(result.groupCount,2);assert.equal(result.catalogPlacementIdentityParity,true);assert.equal(result.orderReady,false);
+  assert.ok(result.files["REVIEW_ONLY-catalog-identity-BOM.csv"].includes('"R1,R2"'));
+  for(const mutate of [q=>q.placements[2].supplierLcsc="C789",q=>q.placements[2].ref="j1",q=>q.placements.pop(),q=>q.placements.push(q.placements[0]),q=>q.placements[1].package="0805",q=>q.placements[1].manufacturerPart="other",q=>q.placements[1].mount="THT",q=>q.placements[1].side="Bottom",q=>q.designSha256="b".repeat(64),q=>q.orderReady=true,q=>q.freshIndependentPosAudit=false]){
+   const bad=structuredClone(report);mutate(bad);assert.throws(()=>crossCheckShapedCatalogPlacement(model,catalog,binding,digest,bad));
+  }
+  assert.throws(()=>crossCheckShapedCatalogPlacement(model,catalog,null,digest,report));
+  assert.throws(()=>crossCheckShapedCatalogPlacement(model,catalog,{...binding,designSha256:"b".repeat(64)},digest,report));
+  assert.equal(crossCheckShapedCatalogPlacement({...model,components:model.components.slice(0,2)},catalog,null,digest,{...report,placements:report.placements.slice(0,2)}).count,2);
+ }
 });

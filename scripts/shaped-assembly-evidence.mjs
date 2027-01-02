@@ -13,6 +13,7 @@ import {compareShapedFootprintEvidence} from "../site/shaped-footprint-evidence.
 import {observeShapedDatasheets} from "./shaped-datasheet-observation.mjs";
 import {auditShapedPinConnections} from "../site/shaped-pin-connections.js";
 import {shapedJlcpcbPreview} from "./shaped-jlcpcb-preview.mjs";
+import {crossCheckShapedCatalogPlacement} from "../site/shaped-catalog-bom-preflight.js";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const sha=v=>createHash("sha256").update(v).digest("hex");
@@ -44,7 +45,8 @@ export function freshShapedEvidenceSnapshot(directory,{verifyOutline=false}={}){
  return {model,binding,positions:fresh.positions,kiCadVersion:fresh.kiCadVersion,kiCadPositionsSha256:fresh.kiCadPositionsSha256,
    ...(verifyOutline?{outlineFrame:{...data.outlineFrame,designSha256:binding.designSha256,boardSha256:binding.boardSha256,manifestSha256:binding.manifestSha256}}:{})};
 }
-export function reviewShapedEvidence(directory,evidencePath,geometryPath,{preview=false,auditPins=false}={}){
+export function reviewShapedEvidence(directory,evidencePath,geometryPath,{preview=false,auditPins=false,matchCatalog=false,thtBindingsPath=undefined}={}){
+ if((matchCatalog&&!preview)||(thtBindingsPath!==undefined&&!matchCatalog))fail();
  if((preview&&(evidencePath===undefined||geometryPath===undefined))||(auditPins&&evidencePath===undefined))fail();
  const s=freshShapedEvidenceSnapshot(directory,{verifyOutline:preview});
  if(evidencePath===undefined){
@@ -64,11 +66,26 @@ export function reviewShapedEvidence(directory,evidencePath,geometryPath,{previe
    report.gerberOutlineFrame=s.outlineFrame;
    report.freshGerberOutlineAudit=true;
    report.jlcpcbPreview=shapedJlcpcbPreview(report,s.model,s.outlineFrame);
+   if(matchCatalog){
+     // Sidecars are bound to the exact detached design, not a filled-zone wrapper.
+     if(s.binding.filledZone)fail();
+     const catalogRaw=readEvidence(resolve(root,"library/catalog.json"));
+     const bindingRaw=thtBindingsPath===undefined?null:readEvidence(thtBindingsPath);
+     const parse=bytes=>JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+     report.catalogBomParity={...crossCheckShapedCatalogPlacement(s.model,parse(catalogRaw),bindingRaw===null?null:parse(bindingRaw),s.binding.designSha256,report),
+       catalogFileSha256:sha(catalogRaw),bindingFileSha256:bindingRaw===null?null:sha(bindingRaw)};
+   }
  }
  return report;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)try{
- const args=process.argv.slice(2), auditPins=args.at(-1)==="--audit-pin-connections";
+ const args=process.argv.slice(2);
+ let thtBindingsPath;
+ if(args.at(-2)==="--tht-bindings")thtBindingsPath=args.splice(-2,2)[1];
+ if(thtBindingsPath?.startsWith("--"))fail();
+ const matchCatalog=args.at(-1)==="--match-catalog";
+ if(matchCatalog)args.pop();
+ const auditPins=args.at(-1)==="--audit-pin-connections";
  if(auditPins)args.pop();
  const preview=args.at(-1)==="--preview-jlcpcb";
  if(preview)args.pop();
@@ -79,8 +96,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
  let geometryPath;
  if(args.length===4&&args[2]==="--compare-footprints")geometryPath=args.splice(2,2)[1];
  if(![1,2].includes(args.length)||((observe||geometryPath!==undefined)&&args.length!==2)||args.some(x=>x.startsWith("--"))||geometryPath?.startsWith("--")||((datasheets||preview)&&geometryPath===undefined))
-   throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--compare-footprints GEOMETRY.json] [--observe-suppliers] [--fetch-datasheets] [--preview-jlcpcb] [--audit-pin-connections]]");
- const report=reviewShapedEvidence(args[0],args[1],geometryPath,{preview,auditPins});
+   throw Error("Usage: node scripts/shaped-assembly-evidence.mjs REVIEW_DIRECTORY [EVIDENCE.json [--compare-footprints GEOMETRY.json] [--observe-suppliers] [--fetch-datasheets] [--preview-jlcpcb] [--audit-pin-connections] [--match-catalog [--tht-bindings BINDINGS.json]]]");
+ const report=reviewShapedEvidence(args[0],args[1],geometryPath,{preview,auditPins,matchCatalog,thtBindingsPath});
  if(observe)report.supplierObservation=await observeShapedSuppliers(report,{
    fetcher:boundedShapedSupplierFetcher(),signal:AbortSignal.timeout(45000)});
  if(datasheets)report.datasheetObservation=await observeShapedDatasheets(report);
