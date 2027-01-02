@@ -1045,6 +1045,7 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                 review.on("request", lambda request: sent.append(request.url) if request.method == "POST" else None)
                 try:
                     expect(review.locator("#fresh-source-note")).to_contain_text("未送信", timeout=30000)
+                    expect(review.locator("#archive-save")).to_be_disabled()
                     review.once("dialog", lambda dialog: dialog.dismiss())
                     review.locator("#fresh-open").click()
                     assert not sent, sent
@@ -1056,7 +1057,13 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                     assert response.status == 200
                     assert response.request.post_data_buffer == raw_source
                     expect(review.locator("#status")).to_contain_text("新規検証応答の内部整合性確認済み", timeout=390000)
-                    bundle = response.body()
+                    # Inspect the exact checked bytes delivered to the user, not a CDP
+                    # response-body handle that Chromium may already have discarded.
+                    expect(review.locator("#archive-save")).to_be_enabled()
+                    with review.expect_download() as archive_download:
+                        review.locator("#archive-save").click()
+                    assert archive_download.value.suggested_filename == "PCBWB-SHAPED-SOURCE-REVIEW-DO-NOT-ORDER.zip"
+                    bundle = Path(archive_download.value.path()).read_bytes()
                     assert response.headers["x-pcbwb-source-sha256"] == hashlib.sha256(raw_source).hexdigest()
                     assert response.headers["x-pcbwb-bundle-sha256"] == hashlib.sha256(bundle).hexdigest()
                     with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
@@ -1078,6 +1085,14 @@ console.log(JSON.stringify(functionalShapedFixtures(read('tests/fixtures/ti-inde
                             data = archive.read(name)
                             assert len(data) == record["bytes"]
                             assert hashlib.sha256(data).hexdigest() == record["sha256"]
+                    # Reopen the exact downloaded archive locally; no new manufacturing POST.
+                    review.locator("#archive").set_input_files({"name":"checked.zip","mimeType":"application/zip","buffer":bundle})
+                    expect(review.locator("#archive-save")).to_be_disabled()
+                    review.locator("#open").click()
+                    expect(review.locator("#status")).to_contain_text("内部整合性確認済み・記録済み配置基準点のみ")
+                    with review.expect_download() as reopened_download:
+                        review.locator("#archive-save").click()
+                    assert Path(reopened_download.value.path()).read_bytes() == bundle
                     assert sent == [endpoint]
                     assert author.locator("#current").input_value().encode() == raw_source
                     assert author.evaluate("(key)=>localStorage.getItem(key)", KEY) == initial
