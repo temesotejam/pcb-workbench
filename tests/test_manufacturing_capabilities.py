@@ -85,6 +85,7 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
         self.assertIs(data["orderReady"], False)
         expected = {
             server.API: "zip",
+            server.CATALOG_VERIFY_API: "json",
             server.SHAPED_DIAGNOSTIC_API: "json",
             server.SHAPED_REVIEW_API: "zip",
             server.SHAPED_ASSEMBLY_API: "zip",
@@ -165,6 +166,28 @@ class ManufacturingCapabilitiesTest(unittest.TestCase):
                 self.assertEqual((status, body), (200, b""))
                 self.assertEqual(head_headers["Content-Length"], get_headers["Content-Length"])
         self.assertEqual(self.request("HEAD", server.CAPABILITIES_API)[2], b"")
+        self.assertEqual(self.calls, [])
+
+    def test_catalog_verify_dispatch_keeps_origin_and_response_scope(self):
+        from unittest.mock import patch
+        raw = b'{"combined":"YQ==","source":"Yg=="}'
+        payload = b'{"orderReady":false,"archiveByteParity":true}'
+        headers = {"Origin": self.origin, "Content-Type": "application/json"}
+        with patch.object(server, "verify_upload", return_value=payload) as run:
+            self.assertEqual(self.request("POST", server.CATALOG_VERIFY_API, raw,
+                                         {"Content-Type": "application/json"})[0], 403)
+            run.assert_not_called()
+            status, response_headers, body = self.request(
+                "POST", server.CATALOG_VERIFY_API, raw, headers)
+            self.assertEqual((status, body), (200, payload))
+            self.assertEqual(response_headers["Content-Type"], "application/json")
+            self.assertNotIn("Content-Disposition", response_headers)
+            self.assertNotIn("X-PCBWB-Bundle-SHA256", response_headers)
+            run.assert_called_once_with(raw)
+        with patch.object(server, "verify_upload", side_effect=ValueError("private input")):
+            status, _, body = self.request("POST", server.CATALOG_VERIFY_API, raw, headers)
+            self.assertEqual(status, 422)
+            self.assertNotIn(b"private input", body)
         self.assertEqual(self.calls, [])
 
     def test_dispatch_keeps_response_type_hashes_and_origin_gate(self):
