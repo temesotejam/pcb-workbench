@@ -1,5 +1,6 @@
 """Live Chromium download through the actual independent manufacturing service."""
 import hashlib
+import os
 import csv
 import io
 import difflib
@@ -3820,6 +3821,43 @@ def run():
                     expect(verifier.locator("#status")).to_contain_text("検証できませんでした")
                     assert verification_posts == [endpoint]
                     expect(control_verify).to_be_enabled()
+                    save_report = verifier.locator("#save-report")
+                    expect(save_report).to_be_disabled()
+                    # The optional workflow handoff contains actual 2/4-layer KiCad
+                    # archives produced and independently checked earlier in this job.
+                    fixture_root = os.environ.get("PCBWB_CATALOG_VERIFY_FIXTURES")
+                    if fixture_root:
+                        for layers in (2, 4):
+                            pair = Path(fixture_root) / str(layers)
+                            before = len(verification_posts)
+                            for name in ("combined", "source"):
+                                verifier.locator("#" + name).set_input_files(str(pair / (name + ".zip")))
+                            expect(save_report).to_be_disabled()
+                            assert len(verification_posts) == before
+                            verifier.once("dialog", lambda dialog: dialog.accept())
+                            with verifier.expect_response(lambda response: response.url == endpoint and
+                                                          response.request.method == "POST") as success:
+                                control_verify.click()
+                            assert success.value.status == 200
+                            expect(verifier.locator("#status")).to_contain_text("独立整合性検証: 成功")
+                            expect(save_report).to_be_enabled()
+                            with verifier.expect_download() as event:
+                                save_report.click()
+                            assert event.value.suggested_filename == "REVIEW_ONLY-catalog-verification.json"
+                            report = json.loads(Path(event.value.path()).read_text(encoding="utf8"))
+                            assert report == {
+                                "format": "pcbwb-catalog-combined-verification-report", "version": 1,
+                                "combinedArchiveSha256": hashlib.sha256((pair / "combined.zip").read_bytes()).hexdigest(),
+                                "sourceArchiveSha256": hashlib.sha256((pair / "source.zip").read_bytes()).hexdigest(),
+                                "componentCount": 3, "groupCount": 2, "archiveByteParity": True,
+                                "catalogIdentityParity": True, "placementCorrectionParity": True,
+                                "freshIndependentDrc": False, "archiveAuthenticated": False, "orderReady": False}
+                            assert len(verification_posts) == before + 1
+                            verifier.locator("#source").set_input_files([])
+                            expect(save_report).to_be_disabled()
+                            expect(control_verify).to_be_disabled()
+                            expect(verifier.locator("#status")).not_to_contain_text("独立整合性検証: 成功")
+                            print("Live Chromium independently verified and saved catalog ZIP report:", layers, flush=True)
                 finally:
                     verifier.close()
                 check_local_identity_browser(context, origin, fixture_dir)
