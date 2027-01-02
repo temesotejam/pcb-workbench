@@ -28,8 +28,11 @@ if not __package__:
     __package__ = "scripts"
 from .hosted_common_correction import CorrectionSession
 from .hosted_shaped_review import package_shaped_review
+from .hosted_catalog_verify import verify_upload, MAX_PAIR_BYTES
 API = "/api/manufacture"
 CAPABILITIES_API = "/api/manufacturing-capabilities"
+CATALOG_VERIFY_API = "/api/catalog-combined-verify"
+CATALOG_VERIFY_INFO = json.dumps({"service":"pcbwb-catalog-combined-verify-v1","orderReady":False,"maxPairBytes":MAX_PAIR_BYTES}).encode("utf8")
 SHAPED_DIAGNOSTIC_API = "/api/shaped-combined-diagnostic"
 SHAPED_DIAGNOSTIC_INFO = b'{"service":"pcbwb-shaped-combined-diagnostic-v1","orderReady":false,"copperLayers":[2,4],"diagnosticOnly":true,"serverCatalog":true,"filledZones":false}'
 SHAPED_REVIEW_API = "/api/shaped-plated-review"
@@ -3654,12 +3657,19 @@ def make_handler(origin, static, runner=manufacture, password=None, reference_ru
                 RecursionError, OSError, ArithmeticError, IndexError, csv.Error,
                 zipfile.BadZipFile, subprocess.SubprocessError) as exc:
             raise Rejected("Variant evidence or parts snapshot rejected; obtain a new parts ZIP if expired") from exc
+    def submit_catalog_verification(source):
+        try:
+            return verify_upload(source)
+        except ValueError as exc:
+            raise Rejected("Archive pair rejected by independent verifier") from exc
+
     expected = None if password is None else hashlib.sha256(
         base64.b64encode(("pcbwb:" + password).encode("ascii"))).digest()
 
     # One allowlist for capability discovery, execution and attachment names.
     # A None filename means JSON; each runner still owns its admission/audit.
     endpoints = {
+        CATALOG_VERIFY_API: (CATALOG_VERIFY_INFO, submit_catalog_verification, None),
         SHAPED_DIAGNOSTIC_API: (SHAPED_DIAGNOSTIC_INFO, shaped_diagnostic_runner, None),
         SHAPED_REVIEW_API: (SHAPED_REVIEW_INFO, shaped_review_runner, SHAPED_REVIEW_FILENAME),
         SHAPED_ASSEMBLY_API: (SHAPED_ASSEMBLY_INFO, shaped_assembly_runner, SHAPED_ASSEMBLY_FILENAME),
