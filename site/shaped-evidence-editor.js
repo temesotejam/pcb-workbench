@@ -7,11 +7,32 @@ import {drawingPadFields,shapes,buildDrawingInput} from "./shaped-drawing-form.j
 import {describeShapedPinConnections} from "./shaped-pin-connections.js";
 const $=id=>document.getElementById(id);
 let session=null,report=null,busy=false,formDraft=null,drawingDraft=null,drawingBytes=null,freshController=null,stagedSource=null,pinReport=null,landReport=null;
+let catalogChoiceSession=null,catalogChoiceInputs=[],catalogChoiceError=false;
+function renderCatalogChoices(){
+  if(catalogChoiceSession===session)return;
+  catalogChoiceSession=session;catalogChoiceInputs=[];catalogChoiceError=false;
+  const root=$("catalog-choice-rows");root.replaceChildren();
+  if(!session||session.template.filledZone)return;
+  try{
+    const rows=session.catalogBindingChoices();
+    if(!rows.length){root.textContent="THT部品なし";return;}
+    for(const row of rows){
+      const label=document.createElement("label"),select=document.createElement("select");
+      label.textContent=[row.ref,row.manufacturerPart,row.package].join(" · ")+" ";
+      select.dataset.ref=row.ref;
+      const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent=row.choices.length?"選択してください":"一致する候補なし";select.append(placeholder);
+      for(const code of row.choices){const option=document.createElement("option");option.value=code;option.textContent=code;select.append(option);}
+      select.onchange=()=>{ $("table-result").textContent="対応付け変更・次回保存時に再照合します。";controls(); };
+      label.append(select);root.append(label);catalogChoiceInputs.push(select);
+    }
+  }catch(e){catalogChoiceError=true;root.textContent="候補取得不可: "+e.message;}
+}
 const fieldLabels={supplierLcsc:"LCSC番号",supplierUrl:"JLCPCB部品URL",supplierSource:"部品識別の根拠",offsetXmm:"中心補正 X (mm)",offsetYmm:"中心補正 Y (mm)",angleOffsetDeg:"回転補正 (°)",datumSource:"実装中心の根拠",orientationSource:"回転角の根拠"};
 const encoder=new TextEncoder(),max=4*1024*1024;
 const status=t=>{$("status").textContent=t;};
 function controls(){
   $("archive").disabled=$("open").disabled=busy;
+  $("archive-save").disabled=busy||!session;
   $("fresh-source").disabled=$("fresh-open").disabled=busy||!!formDraft||!!drawingDraft;
   $("fresh-cancel").disabled=!freshController||freshController.signal.aborted;
   $("pin-audit").disabled=busy||!session;
@@ -25,7 +46,12 @@ function controls(){
   $("combined-zip").disabled=$("table-zip").disabled=busy||!report?.jlcpcbPreview||!!formDraft||!!drawingDraft;
   const catalogSupported=!!session&&!session.template.filledZone;
   $("catalog-binding").disabled=busy||!catalogSupported||!!formDraft||!!drawingDraft;
-  $("catalog-table-zip").disabled=busy||!catalogSupported||!report?.jlcpcbPreview||!!formDraft||!!drawingDraft;
+  renderCatalogChoices();
+  const hasFile=!!$("catalog-binding").files[0];
+  $("catalog-binding-clear").disabled=busy||!catalogSupported||!hasFile||!!formDraft||!!drawingDraft;
+  $("catalog-choices").disabled=busy||!catalogSupported||hasFile||!!formDraft||!!drawingDraft;
+  const complete=hasFile||(!catalogChoiceError&&catalogChoiceInputs.every(input=>!!input.value));
+  $("catalog-table-zip").disabled=busy||!catalogSupported||!complete||!report?.jlcpcbPreview||!!formDraft||!!drawingDraft;
   $("catalog-design-hash").textContent=catalogSupported?"参考ZIPの設計SHA-256: "+session.template.designSha256:"";
   $("form-open").disabled=busy||!session||!!formDraft||!!$("evidence-file").files[0];
   $("form-panel").hidden=!formDraft;$("form-panel").disabled=busy||!formDraft;
@@ -179,6 +205,17 @@ $("open").onclick=async()=>{
 };
 for(const id of ["evidence","evidence-file","geometry"])$(id).addEventListener("input",()=>{drawingBytes=null;invalidate();status("入力変更・再計算が必要です");});
 $("template").onclick=()=>{if(session&&!busy)save("PCBWB-SHAPED-EVIDENCE-INPUT.json",session.template);};
+$("archive-save").onclick=()=>{
+  if(busy||!session)return;
+  try{
+    const bytes=session.archiveBytes();
+    const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
+    const a=document.createElement("a");
+    a.href=url;a.download="PCBWB-SHAPED-SOURCE-REVIEW-DO-NOT-ORDER.zip";
+    document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    status("照合済み元参考ZIP保存。新規検証・発注は行いません。");
+  }catch(e){status("元参考ZIP保存不可: "+e.message);}
+};
 $("pin-audit").onclick=()=>{
   if(busy||!session)return;
   clearPinReport();
@@ -278,13 +315,16 @@ async function downloadReviewZip(includeFabrication){
   }catch(e){status("参考ZIP保存不可: "+e.message);}
   finally{busy=false;controls();}
 }
+$("catalog-binding").onchange=()=>{ $("table-result").textContent="対応付け変更・次回保存時に再照合します。";controls(); };
+$("catalog-binding-clear").onclick=()=>{if(!busy){$("catalog-binding").value="";$("catalog-binding").onchange();}};
 $("catalog-table-zip").onclick=async()=>{
   if(busy||!session||session.template.filledZone||!report?.jlcpcbPreview||formDraft||drawingDraft)return;
   busy=true;controls();
   try{
     const raw=$("evidence-file").files[0]?await read("evidence-file",max):encoder.encode($("evidence").value);
     const geometry=$("geometry").files[0]?await read("geometry",max):drawingBytes??undefined;
-    const binding=$("catalog-binding").files[0]?await read("catalog-binding",65536):null;
+    const binding=$("catalog-binding").files[0]?await read("catalog-binding",65536):
+      session.catalogBindingBytes(catalogChoiceInputs.map(input=>({ref:input.dataset.ref,lcsc:input.value})));
     const bytes=await session.catalogPreviewArchive(raw,geometry,binding);
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
     const a=document.createElement("a");a.href=url;a.download="PCBWB-SHAPED-CATALOG-TABLES-DO-NOT-ORDER.zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);

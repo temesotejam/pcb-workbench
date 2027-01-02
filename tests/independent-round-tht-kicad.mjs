@@ -1097,7 +1097,17 @@ for(const version of [1,2]){
     const raw=new Uint8Array(readFileSync(evidencePath)),geo=new Uint8Array(readFileSync(geometryPath));
     const sidecar=new TextEncoder().encode(JSON.stringify(binding));
     assert.equal(session.template.designSha256,binding.designSha256);
+    const choices=session.catalogBindingChoices();
+    assert.deepEqual(choices.map(r=>r.ref).sort(),["J1","J2"]);
+    assert.ok(choices.every(r=>r.choices.includes("C158012")));
+    const direct=session.catalogBindingBytes(binding.bindings);
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(direct)),binding);
+    assert.throws(()=>session.catalogBindingBytes([]));
+    assert.throws(()=>session.catalogBindingBytes([{ref:"J1",lcsc:"C158012"}]));
+    assert.throws(()=>session.catalogBindingBytes([{ref:"J1",lcsc:"C17414"},{ref:"J2",lcsc:"C158012"}]));
+    const directPair=unzipSync(await session.catalogPreviewArchive(raw,geo,direct));
     const pair=unzipSync(await session.catalogPreviewArchive(raw,geo,sidecar));
+    for(const name of ["REVIEW_ONLY-JLCPCB-BOM.csv","REVIEW_ONLY-JLCPCB-CPL.csv"])assert.deepEqual(directPair[name],pair[name]);
     const decode=x=>new TextDecoder().decode(x);
     const archived=JSON.parse(decode(pair["review-manifest.json"]));
     assert.equal(archived.format,"pcbwb-shaped-archived-catalog-placement-files");

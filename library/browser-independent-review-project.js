@@ -12,7 +12,7 @@ import {drawingRows} from "../site/shaped-drawing-form.js";
 import {boundShapedPinConnections} from "../site/shaped-pin-connections.js";
 import {boundShapedNumberedLands} from "./shaped-numbered-land-audit.js";
 import pinCatalog from "./catalog.json" with {type:"json"};
-import {validateShapedCatalogBomEvidence,crossCheckArchivedShapedCatalogPlacement} from "../site/shaped-catalog-bom-preflight.js";
+import {validateShapedCatalogBomEvidence,crossCheckArchivedShapedCatalogPlacement,shapedThtBindingChoices,archivedShapedThtBindings} from "../site/shaped-catalog-bom-preflight.js";
 import {archivedShapedJlcpcbPreview} from "../site/shaped-jlcpcb-preview.js";
 import {readManufacturingCapability} from "../site/manufacturing-capabilities.js";
 
@@ -1647,7 +1647,13 @@ export async function importShapedAssemblyEvidence(bytes,expectedSource){
     return boundShapedNumberedLands(model,new TextDecoder("utf-8",{fatal:true}).decode(boardBytes),
       references,{...binding,referencesSha256:await sha(raw)});
   };
-  return {template,archiveBytes:()=>new Uint8Array(bytes),artifactIdentity:()=>({...artifactIdentity}),catalogPreviewArchive,drawingRows:()=>drawingRows(model),pinConnections:()=>boundShapedPinConnections(model,pinCatalog,binding),numberedLands,review,async previewArchive(evidenceBytes,geometryBytes,{includeFabrication=false}={}){
+  return {template,archiveBytes:()=>new Uint8Array(bytes),artifactIdentity:()=>({...artifactIdentity}),catalogPreviewArchive,
+    catalogBindingChoices:()=>filledZone?[]:shapedThtBindingChoices(model,pinCatalog),
+    catalogBindingBytes:selections=>{
+      if(filledZone)throw Error("カタログ照合付き一括表はゾーンなし設計のみ対応");
+      const selected=archivedShapedThtBindings(model,pinCatalog,binding.designSha256,selections);
+      return selected===null?null:strToU8(JSON.stringify(selected,null,2)+"\n");
+    },drawingRows:()=>drawingRows(model),pinConnections:()=>boundShapedPinConnections(model,pinCatalog,binding),numberedLands,review,async previewArchive(evidenceBytes,geometryBytes,{includeFabrication=false}={}){
     if(typeof includeFabrication!=="boolean")reject();
     const evidence=copy(evidenceBytes),geometry=geometryBytes===undefined?undefined:copy(geometryBytes);
     const report=await review(evidence,geometry);

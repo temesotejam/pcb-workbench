@@ -569,3 +569,20 @@ test("fresh CPL and complete catalog BOM require the same exact identities on 2/
   assert.equal(crossCheckShapedCatalogPlacement({...model,components:model.components.slice(0,2)},catalog,null,digest,{...report,placements:report.placements.slice(0,2)}).count,2);
  }
 });
+
+import {archivedShapedThtBindings} from "../site/shaped-catalog-bom-preflight.js";
+test("archive direct THT selections are complete and bind exact checked bytes",()=>{
+ const digest="a".repeat(64);
+ for(const version of [1,2]){
+  const model={format:"pcbwb-detached-round-tht-board",version,components:["J1","J2"].map(ref=>({ref,reference:{format:"pcbwb-shaped-tht-reference",manufacturerPart:"J",package:"XH",pads:[{pin:"1"},{pin:"2"}]}}))};
+  const catalog={version:1,parts:[{lcsc:"C1",manufacturerPart:"J",package:"XH",assembly:"tht",pinCount:2},{lcsc:"C2",manufacturerPart:"J",package:"XH",assembly:"tht",pinCount:3}]};
+  const s=[{ref:"J2",lcsc:"C1"},{ref:"J1",lcsc:"C1"}];
+  assert.deepEqual(archivedShapedThtBindings(model,catalog,digest,s),{format:"pcbwb-tht-supplier-bindings",version:1,designSha256:digest,bindings:[s[1],s[0]]});
+  for(const bad of [[],s.slice(1),[s[0],s[0]],[s[0],{ref:"J1",lcsc:"C2"}],[s[0],{ref:"R1",lcsc:"C1"}],[s[0],{...s[1],extra:true}]])
+    assert.throws(()=>archivedShapedThtBindings(model,catalog,digest,bad));
+  assert.throws(()=>archivedShapedThtBindings(model,catalog,"wrong",s));
+  const smd={...model,components:[{ref:"R1",reference:{format:"pcbwb-exact-footprint-reference",manufacturerPart:"R",package:"0603",lcsc:"C3"}}]};
+  assert.equal(archivedShapedThtBindings(smd,catalog,digest,[]),null);
+  assert.throws(()=>archivedShapedThtBindings(smd,catalog,digest,s));
+ }
+});
