@@ -12,7 +12,7 @@ import {drawingRows} from "../site/shaped-drawing-form.js";
 import {boundShapedPinConnections} from "../site/shaped-pin-connections.js";
 import {boundShapedNumberedLands} from "./shaped-numbered-land-audit.js";
 import pinCatalog from "./catalog.json" with {type:"json"};
-import {validateShapedCatalogBomEvidence} from "../site/shaped-catalog-bom-preflight.js";
+import {validateShapedCatalogBomEvidence,crossCheckArchivedShapedCatalogPlacement} from "../site/shaped-catalog-bom-preflight.js";
 import {archivedShapedJlcpcbPreview} from "../site/shaped-jlcpcb-preview.js";
 import {readManufacturingCapability} from "../site/manufacturing-capabilities.js";
 
@@ -1603,12 +1603,51 @@ export async function importShapedAssemblyEvidence(bytes,expectedSource){
     }
     return report;
   };
+  // Explicitly opt in to a catalog-bound pair. No fresh verification is
+  // implied by reusing the checked archive; keep the older preview unchanged.
+  const catalogPreviewArchive=async (evidenceBytes,geometryBytes,bindingBytes=null)=>{
+    if(filledZone)throw Error("カタログ照合付き一括表はゾーンなし設計のみ対応");
+    const evidence=copy(evidenceBytes),geometry=copy(geometryBytes);
+    const sidecar=bindingBytes===null?null:copy(bindingBytes);
+    if(sidecar!==null&&sidecar.length>65536)reject();
+    const report=await review(evidence,geometry),v=report.jlcpcbPreview;
+    if(!v||v.format!=="pcbwb-shaped-archived-jlcpcb-table-preview")throw Error("全端子照合と外形記録の一致が必要です");
+    const p=crossCheckArchivedShapedCatalogPlacement(model,pinCatalog,sidecar===null?null:parse(sidecar),binding.designSha256,report);
+    if(p.count!==v.count)reject();
+    const catalog=strToU8(JSON.stringify(pinCatalog,null,2));
+    const catalogSnapshotSha256=await sha(catalog),bindingFileSha256=sidecar===null?null:await sha(sidecar);
+    const parity={...p,catalogSnapshotSha256,bindingFileSha256};
+    const files={
+      "REVIEW_ONLY-JLCPCB-BOM.csv":strToU8(p.files["REVIEW_ONLY-catalog-identity-BOM.csv"]),
+      "REVIEW_ONLY-JLCPCB-CPL.csv":strToU8(v.files["REVIEW_ONLY-JLCPCB-CPL.csv"]),
+      "review.json":strToU8(JSON.stringify({...report,catalogBomParity:parity},null,2)+"\n"),
+      "DO_NOT_ORDER.txt":strToU8("REVIEW ONLY. Archived, unauthenticated placement and outline evidence. No fresh KiCad, DRC or Gerber audit. Catalog identity is not supplier, stock or assembly qualification. Do not order.\n"),
+      "evidence/correction.json":evidence,"evidence/geometry.json":geometry,
+      "evidence/catalog-snapshot.json":catalog,
+      ...(sidecar===null?{}:{"evidence/tht-supplier-bindings.json":sidecar})
+    };
+    let total=0;const inventory={};
+    for(const [name,data] of Object.entries(files)){
+      if(!data.length||(total+=data.length)>16*1024*1024)reject();
+      inventory[name]={bytes:data.length,sha256:await sha(data)};
+    }
+    files["review-manifest.json"]=strToU8(JSON.stringify({
+      format:"pcbwb-shaped-archived-catalog-placement-files",version:1,scope:"review-only-not-for-order",
+      archiveIntegrityChecked:true,archivedPosEvidenceOnly:true,archiveAuthenticated:false,
+      freshIndependentPosAudit:false,freshIndependentDrc:false,freshGerberAudit:false,freshGerberOutlineAudit:false,
+      supplierAuthenticated:false,stockVerified:false,centroidVerified:false,rotationQualified:false,assemblyVerified:false,orderReady:false,
+      sourceArchiveSha256:await sha(bytes),designSha256:binding.designSha256,boardSha256:binding.boardSha256,manifestSha256:binding.manifestSha256,
+      evidenceSha256:report.evidenceSha256,geometryEvidenceSha256:v.geometryEvidenceSha256,outlineSha256:v.outlineSha256,
+      catalogSnapshotSha256,bindingFileSha256,count:p.count,groupCount:p.groupCount,catalogPlacementIdentityParity:true,files:inventory
+    },null,2)+"\n");
+    return zipSync(files);
+  };
   const numberedLands=async referenceBytes=>{
     const raw=copy(referenceBytes),references=parse(raw);
     return boundShapedNumberedLands(model,new TextDecoder("utf-8",{fatal:true}).decode(boardBytes),
       references,{...binding,referencesSha256:await sha(raw)});
   };
-  return {template,archiveBytes:()=>new Uint8Array(bytes),artifactIdentity:()=>({...artifactIdentity}),drawingRows:()=>drawingRows(model),pinConnections:()=>boundShapedPinConnections(model,pinCatalog,binding),numberedLands,review,async previewArchive(evidenceBytes,geometryBytes,{includeFabrication=false}={}){
+  return {template,archiveBytes:()=>new Uint8Array(bytes),artifactIdentity:()=>({...artifactIdentity}),catalogPreviewArchive,drawingRows:()=>drawingRows(model),pinConnections:()=>boundShapedPinConnections(model,pinCatalog,binding),numberedLands,review,async previewArchive(evidenceBytes,geometryBytes,{includeFabrication=false}={}){
     if(typeof includeFabrication!=="boolean")reject();
     const evidence=copy(evidenceBytes),geometry=geometryBytes===undefined?undefined:copy(geometryBytes);
     const report=await review(evidence,geometry);
