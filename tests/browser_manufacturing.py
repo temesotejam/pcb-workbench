@@ -3793,6 +3793,35 @@ def run():
                     assert page.evaluate("(key)=>localStorage.getItem(key)", KEY) == ordinary_before
                     print("Live Chromium parts ZIP, portable project and CLI-equivalent correction template verified:", fixture_name, flush=True)
 
+                # Explicit upload only; invalid archives must never look verified.
+                verifier = context.new_page()
+                verification_posts = []
+                verifier.on("pageerror", lambda error: errors.append(str(error)))
+                verifier.on("request", lambda request: verification_posts.append(request.url)
+                            if request.method == "POST" else None)
+                try:
+                    verifier.goto(origin + "/catalog-zip-verify.html")
+                    control_verify = verifier.locator("#verify")
+                    expect(control_verify).to_be_disabled()
+                    for name in ("combined", "source"):
+                        verifier.locator("#" + name).set_input_files(
+                            {"name": name + ".zip", "mimeType": "application/zip", "buffer": b"invalid zip"})
+                    expect(control_verify).to_be_enabled()
+                    assert not verification_posts
+                    verifier.once("dialog", lambda dialog: dialog.dismiss())
+                    control_verify.click()
+                    assert not verification_posts
+                    endpoint = origin + "/api/catalog-combined-verify"
+                    verifier.once("dialog", lambda dialog: dialog.accept())
+                    with verifier.expect_response(lambda response: response.url == endpoint and
+                                                  response.request.method == "POST") as result:
+                        control_verify.click()
+                    assert result.value.status == 422
+                    expect(verifier.locator("#status")).to_contain_text("検証できませんでした")
+                    assert verification_posts == [endpoint]
+                    expect(control_verify).to_be_enabled()
+                finally:
+                    verifier.close()
                 check_local_identity_browser(context, origin, fixture_dir)
                 assert not errors, errors
                 context.close()
