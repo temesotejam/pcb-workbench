@@ -244,3 +244,34 @@ test("registered THT ordinary display is an isolated, non-routable projection",(
    assert.equal(ordinaryDisplayFootprint({...p,assembly:"smd"},real),real);
  }
 });
+
+
+import {createDualRowReference,dualRowTiExample,createIndependentFootprintCandidate as dualRowCandidate} from "../site/independent-footprint.js";
+test("explicit dual-row copper references preserve numbered top-view geometry",()=>{
+  const input=dualRowTiExample(),before=JSON.stringify(input),ref=createDualRowReference(input);
+  assert.equal(JSON.stringify(input),before);
+  assert.equal(ref.pads.length,14);
+  const expected=[[-2.9,1.95],[-2.9,1.3],[-2.9,.65],[-2.9,0],[-2.9,-.65],[-2.9,-1.3],[-2.9,-1.95],
+    [2.9,-1.95],[2.9,-1.3],[2.9,-.65],[2.9,0],[2.9,.65],[2.9,1.3],[2.9,1.95]];
+  assert.deepEqual(ref.pads.map(p=>[p.x,p.y]),expected);
+  assert.deepEqual(ref.pads.map(p=>p.pin),Array.from({length:14},(_,i)=>String(i+1)));
+  assert.ok(ref.pads.every(p=>p.width===1.5&&p.height===.45&&p.radius===.05&&p.shape==="pill"&&p.rotation===0));
+  const ti=JSON.parse(readFileSync(new URL("./fixtures/ti-independent-land-patterns.json",import.meta.url),"utf8"))[0];
+  const soic=createDualRowReference({...input,lcsc:ti.lcsc,manufacturerPart:ti.manufacturerPart,package:ti.package,
+    source:ti.source,drawing:ti.drawing,pinCount:8,pitch:1.27,rowSpan:5.4,padWidth:1.55,padHeight:.6});
+  assert.deepEqual(soic.pads,ti.pads);
+  for(const n of [4,6,8,14,16,32,64]){
+    const q=createDualRowReference({...input,pinCount:n,cornerRadius:0});
+    assert.equal(q.pads.length,n);
+    assert.equal(q.pads[0].x,-2.9);
+    assert.equal(q.pads[n-1].y,q.pads[0].y);
+    assert.ok(q.pads.every(p=>p.shape==="rect"&&!Object.hasOwn(p,"radius")));
+    assert.equal(dualRowCandidate(q).orderReady,false);
+  }
+  for(const bad of [{pinCount:3},{pinCount:65},{pinCount:9},{pinCount:"14"},{pitch:.45},{pitch:0},
+    {rowSpan:1.5},{padWidth:0},{padHeight:-1},{cornerRadius:-1},{cornerRadius:.23},{pitch:"0.65"},
+    {pitch:Infinity},{rowSpan:5.800001},{pinCount:8,pitch:.650001},{padHeight:.4500001},
+    {source:"http://example.com"},{lcsc:""},{manufacturerPart:""},{drawing:""},{orderReady:true},{format:"other"}]){
+    assert.throws(()=>createDualRowReference({...input,...bad}),/Independent footprint candidate/);
+  }
+});

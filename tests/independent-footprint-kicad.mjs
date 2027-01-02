@@ -19,9 +19,11 @@ const ref={format:"pcbwb-exact-footprint-reference",version:1,units:"mm",lcsc:"C
 const eight={...ref,lcsc:"C999999998",package:"SYNTHETIC-8",
   pads:Array.from({length:8},(_,i)=>({pin:String(i+1),x:i<4?-2:2,
     y:Number(((i%4)*1.27+.5).toFixed(6)),width:1.4,height:.6,rotation:i%2?37:270,shape:"rect"}))};
+import {createDualRowReference,dualRowTiExample} from "../site/independent-footprint.js";
+const dualRow=createDualRowReference(dualRowTiExample());
 const dir=mkdtempSync(join(tmpdir(),"pcbwb-independent-test-"));
 try{
-  for(const reference of [ref,eight]){
+  for(const reference of [ref,eight,dualRow]){
     const path=join(dir,reference.lcsc+".json");
     writeFileSync(path,JSON.stringify(reference));
     const result=spawnSync(process.execPath,["scripts/verify-independent-footprint.mjs",path],

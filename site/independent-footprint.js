@@ -87,3 +87,43 @@ export function reorientIndependentFootprintReference(reference,rotationDeg){
   createIndependentFootprintCandidate(derived);
   return derived;
 }
+
+
+// Explicit two-row copper land transcription (SOIC/SSOP/TSSOP-style).
+// The datum convention is fixed; no body dimensions, mask or stencil inferred.
+// Quantize input to integer micro-mm before computing symmetric coordinates.
+export function createDualRowReference(input){
+  if(!keys(input,"cornerRadius,drawing,format,lcsc,manufacturerPart,package,padHeight,padWidth,pinCount,pitch,rowSpan,source,version")||
+    input.format!=="pcbwb-dual-row-land-input"||input.version!==1||
+    !Number.isInteger(input.pinCount)||input.pinCount<4||input.pinCount>64||input.pinCount%2)
+    fail("explicit symmetric even 4–64 pin dual-row input required");
+  const {pinCount,pitch,rowSpan,padWidth,padHeight,cornerRadius}=input;
+  if(![pitch,rowSpan,padWidth,padHeight,cornerRadius].every(number)||
+    pitch<=padHeight||rowSpan<=padWidth||padWidth<=0||padHeight<=0||cornerRadius<0||
+    cornerRadius>Math.min(padWidth,padHeight)/2)
+    fail("invalid or touching dual-row copper dimensions");
+  const half=pinCount/2, pitchU=Math.round(pitch*1e6),spanU=Math.round(rowSpan*1e6);
+  if(spanU%2||(pitchU*(half-1))%2)fail("center coordinates exceed six-decimal resolution");
+  const pads=Array.from({length:pinCount},(_,i)=>{
+    const left=i<half,j=left?i:pinCount-1-i;
+    return {pin:String(i+1),x:(left?-1:1)*spanU/2e6,
+      y:((half-1-2*j)*pitchU/2e6)||0,width:padWidth,height:padHeight,
+      rotation:0,shape:cornerRadius?"pill":"rect",...(cornerRadius?{radius:cornerRadius}:{})};
+  });
+  const reference={format:"pcbwb-exact-footprint-reference",version:1,units:"mm",
+    lcsc:input.lcsc,manufacturerPart:input.manufacturerPart,package:input.package,
+    source:input.source,drawing:input.drawing,
+    datum:"Top view, symmetric row centerlines intersect, X right Y up, pin 1 upper left; nominal copper reference only",pads};
+  createIndependentFootprintCandidate(reference);
+  return reference;
+}
+
+// Explicit opt-in transcription of the published nominal TI example.
+// C-number identity: https://jlcpcb.com/partdetail/TexasInstruments-SN74HC00PWR/C6807
+// Neither source authentication, supplier stock, nor production qualification.
+export function dualRowTiExample(){
+  return {format:"pcbwb-dual-row-land-input",version:1,lcsc:"C6807",manufacturerPart:"SN74HC00PWR",
+    package:"TSSOP-14",source:"https://www.ti.com/lit/ds/symlink/sn74hc00.pdf",
+    drawing:"PW0014A 4220202/B 12/2023 example board layout; nominal metric copper",
+    pinCount:14,pitch:.65,rowSpan:5.8,padWidth:1.5,padHeight:.45,cornerRadius:.05};
+}

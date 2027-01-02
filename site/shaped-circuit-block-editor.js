@@ -5,6 +5,7 @@ import {appendShapedCircuitBlock,replaceShapedCircuitBlock,addSelectedShapedRout
 import {auditShapedPinConnections,documentedShapedSymbol,documentedShapedLayoutSymbol} from "./shaped-pin-connections.js";
 import {buildRoundThtReviewBoard} from "./round-tht-board.js";
 import {connectReviewPins} from "./round-tht-edit.js";
+import {createDualRowReference,dualRowTiExample} from "./independent-footprint.js";
 import {appendFootprintReferences,encodeFootprintLibrary,decodeFootprintLibrary,FOOTPRINT_LIBRARY_KEY} from "./shaped-footprint-library.js";
 import {offerShapedReview} from "./shaped-review-handoff.js";
 import {requestShapedAssemblyEvidence} from "./browser-independent-review-project.js";
@@ -145,6 +146,20 @@ function syncLibrary(){
 }
 // Keep the selected File objects attached to the input until their reads settle.
 // A newer selection owns the input; an older completion must never clear it.
+$("dual-row-example").onclick=()=>{
+  $("dual-row-input").value=JSON.stringify(dualRowTiExample(),null,2);
+};
+$("dual-row-register").onclick=()=>{
+  try{
+    const raw=$("dual-row-input").value;
+    if(raw.length>12000)throw Error("入力上限を超えています");
+    const ref=createDualRowReference(JSON.parse(raw));
+    const next=appendFootprintReferences(library,[ref]);
+    epoch++;library=next;syncLibrary();
+    $("component-reference").value="";$("add-component").disabled=true;
+    status("2列SMD参照を登録しました（図面照合・実装適合性・在庫未確認）。");
+  }catch(e){status("参照作成を拒否しました（元の参照を保持）："+e.message);}
+};
 let libraryImportGeneration=0;
 $("library-import").onchange=async()=>{
   const input=$("library-import"),files=Array.from(input.files),token=++epoch,generation=++libraryImportGeneration;
