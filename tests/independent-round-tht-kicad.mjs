@@ -1142,6 +1142,13 @@ for(const version of [1,2]){
     const uploadVerified=verifyUpload(combinedBytes,archive);
     assert.deepEqual(uploadVerified,{...verified,combinedArchiveSha256:digest(combinedBytes)});
     assert.throws(()=>verifyUpload(new Uint8Array([1,2]),archive));
+    // Optional CI handoff: actual successful synthetic KiCad archive pairs only.
+    if(process.env.PCBWB_CATALOG_VERIFY_FIXTURES){
+      const out=join(process.env.PCBWB_CATALOG_VERIFY_FIXTURES,String(version===2?4:2));
+      mkdirSync(out,{recursive:true});
+      writeFileSync(join(out,"combined.zip"),combinedBytes);
+      writeFileSync(join(out,"source.zip"),archive);
+    }
     console.log("Hosted independent verification adapter passed",version===2?4:2);
     assert.equal(verified.archiveByteParity,true);
     assert.equal(verified.catalogIdentityParity,true);
