@@ -1128,6 +1128,24 @@ for(const version of [1,2]){
     await assert.rejects(()=>session.catalogPreviewArchive(raw,geo,new Uint8Array(65537)));
     await assert.rejects(()=>session.catalogPreviewArchive(raw,geo,new TextEncoder().encode(JSON.stringify({...binding,designSha256:"0".repeat(64)}))));
     await assert.rejects(()=>session.catalogPreviewArchive(raw,undefined,sidecar));
+    const combined=unzipSync(await session.catalogPreviewArchive(raw,geo,sidecar,{includeFabrication:true}));
+    const cm=JSON.parse(decode(combined["review-manifest.json"]));
+    assert.equal(cm.format,"pcbwb-shaped-archived-catalog-combined-review");
+    assert.equal(cm.manufacturingQualified,false);
+    for(const k of ["freshIndependentPosAudit","freshIndependentDrc","freshGerberAudit","freshGerberOutlineAudit","archiveAuthenticated","orderReady","assemblyVerified"])
+      assert.equal(cm[k],false);
+    assert.equal(cm.sourceArchiveSha256,digest(archive));
+    for(const name of Object.keys(pair).filter(n=>n!=="review-manifest.json"))assert.deepEqual(combined[name],pair[name]);
+    const original=unzipSync(archive);
+    assert.deepEqual(Object.keys(combined).sort(),[...Object.keys(pair),...Object.keys(original).map(n=>"fabrication-review/"+n)].sort());
+    for(const [name,value] of Object.entries(original))assert.deepEqual(combined["fabrication-review/"+name],value);
+    assert.equal(Object.keys(combined).length,Object.keys(cm.files).length+1);
+    for(const [name,v] of Object.entries(cm.files)){
+      assert.equal(combined[name].length,v.bytes);assert.equal(digest(combined[name]),v.sha256);
+    }
+    await assert.rejects(()=>session.catalogPreviewArchive(raw,geo,null,{includeFabrication:true}));
+    await assert.rejects(()=>session.catalogPreviewArchive(raw,geo,sidecar,{includeFabrication:"true"}));
+    console.log("Archived catalog-bound fabrication and assembly ZIP passed",version===2?4:2);
     console.log("Archived catalog-bound grouped BOM/CPL ZIP passed",version===2?4:2);
     console.log("Catalog-bound grouped BOM/CPL files passed",version===2?4:2);
   }finally{rmSync(dir,{recursive:true,force:true});}

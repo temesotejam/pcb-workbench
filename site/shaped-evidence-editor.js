@@ -51,7 +51,7 @@ function controls(){
   $("catalog-binding-clear").disabled=busy||!catalogSupported||!hasFile||!!formDraft||!!drawingDraft;
   $("catalog-choices").disabled=busy||!catalogSupported||hasFile||!!formDraft||!!drawingDraft;
   const complete=hasFile||(!catalogChoiceError&&catalogChoiceInputs.every(input=>!!input.value));
-  $("catalog-table-zip").disabled=busy||!catalogSupported||!complete||!report?.jlcpcbPreview||!!formDraft||!!drawingDraft;
+  $("catalog-combined-zip").disabled=$("catalog-table-zip").disabled=busy||!catalogSupported||!complete||!report?.jlcpcbPreview||!!formDraft||!!drawingDraft;
   $("catalog-design-hash").textContent=catalogSupported?"参考ZIPの設計SHA-256: "+session.template.designSha256:"";
   $("form-open").disabled=busy||!session||!!formDraft||!!$("evidence-file").files[0];
   $("form-panel").hidden=!formDraft;$("form-panel").disabled=busy||!formDraft;
@@ -317,7 +317,7 @@ async function downloadReviewZip(includeFabrication){
 }
 $("catalog-binding").onchange=()=>{ $("table-result").textContent="対応付け変更・次回保存時に再照合します。";controls(); };
 $("catalog-binding-clear").onclick=()=>{if(!busy){$("catalog-binding").value="";$("catalog-binding").onchange();}};
-$("catalog-table-zip").onclick=async()=>{
+async function downloadCatalogZip(includeFabrication){
   if(busy||!session||session.template.filledZone||!report?.jlcpcbPreview||formDraft||drawingDraft)return;
   busy=true;controls();
   try{
@@ -325,13 +325,15 @@ $("catalog-table-zip").onclick=async()=>{
     const geometry=$("geometry").files[0]?await read("geometry",max):drawingBytes??undefined;
     const binding=$("catalog-binding").files[0]?await read("catalog-binding",65536):
       session.catalogBindingBytes(catalogChoiceInputs.map(input=>({ref:input.dataset.ref,lcsc:input.value})));
-    const bytes=await session.catalogPreviewArchive(raw,geometry,binding);
+    const bytes=await session.catalogPreviewArchive(raw,geometry,binding,{includeFabrication});
     const url=URL.createObjectURL(new Blob([bytes],{type:"application/zip"}));
-    const a=document.createElement("a");a.href=url;a.download="PCBWB-SHAPED-CATALOG-TABLES-DO-NOT-ORDER.zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    status("カタログ照合付き参考BOM・CPL ZIP保存。実KiCad再実行なし・発注不可。");
+    const a=document.createElement("a");a.href=url;a.download=includeFabrication?"PCBWB-SHAPED-CATALOG-COMBINED-DO-NOT-ORDER.zip":"PCBWB-SHAPED-CATALOG-TABLES-DO-NOT-ORDER.zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    status((includeFabrication?"カタログ照合付き一括参考ZIP保存。":"カタログ照合付き参考BOM・CPL ZIP保存。")+"実KiCad再実行なし・発注不可。");
   }catch(e){status("カタログ照合付きZIP保存不可: "+e.message);}
   finally{busy=false;controls();}
-};
+}
+$("catalog-table-zip").onclick=()=>downloadCatalogZip(false);
+$("catalog-combined-zip").onclick=()=>downloadCatalogZip(true);
 $("table-zip").onclick=()=>downloadReviewZip(false);
 $("combined-zip").onclick=()=>downloadReviewZip(true);
 $("report").onclick=()=>{if(report&&!busy)save("PCBWB-SHAPED-EVIDENCE-DO-NOT-ORDER.json",report);};

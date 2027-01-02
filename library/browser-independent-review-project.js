@@ -1605,7 +1605,8 @@ export async function importShapedAssemblyEvidence(bytes,expectedSource){
   };
   // Explicitly opt in to a catalog-bound pair. No fresh verification is
   // implied by reusing the checked archive; keep the older preview unchanged.
-  const catalogPreviewArchive=async (evidenceBytes,geometryBytes,bindingBytes=null)=>{
+  const catalogPreviewArchive=async (evidenceBytes,geometryBytes,bindingBytes=null,{includeFabrication=false}={})=>{
+    if(typeof includeFabrication!=="boolean")reject();
     if(filledZone)throw Error("カタログ照合付き一括表はゾーンなし設計のみ対応");
     const evidence=copy(evidenceBytes),geometry=copy(geometryBytes);
     const sidecar=bindingBytes===null?null:copy(bindingBytes);
@@ -1631,8 +1632,18 @@ export async function importShapedAssemblyEvidence(bytes,expectedSource){
       if(!data.length||(total+=data.length)>16*1024*1024)reject();
       inventory[name]={bytes:data.length,sha256:await sha(data)};
     }
+    // Only include files from the private, already checked source archive.
+    // Keep the original paths under a separate prefix and the original manifest intact.
+    if(includeFabrication){
+      for(const [name,data] of Object.entries(unzipSync(bytes))){
+        const path="fabrication-review/"+name;
+        if(Object.hasOwn(files,path)||!(data instanceof Uint8Array)||!data.length||(total+=data.length)>48*1024*1024)reject();
+        files[path]=data;inventory[path]={bytes:data.length,sha256:await sha(data)};
+      }
+    }
     files["review-manifest.json"]=strToU8(JSON.stringify({
-      format:"pcbwb-shaped-archived-catalog-placement-files",version:1,scope:"review-only-not-for-order",
+      format:includeFabrication?"pcbwb-shaped-archived-catalog-combined-review":"pcbwb-shaped-archived-catalog-placement-files",version:1,scope:"review-only-not-for-order",
+      ...(includeFabrication?{manufacturingQualified:false}:{}),
       archiveIntegrityChecked:true,archivedPosEvidenceOnly:true,archiveAuthenticated:false,
       freshIndependentPosAudit:false,freshIndependentDrc:false,freshGerberAudit:false,freshGerberOutlineAudit:false,
       supplierAuthenticated:false,stockVerified:false,centroidVerified:false,rotationQualified:false,assemblyVerified:false,orderReady:false,
