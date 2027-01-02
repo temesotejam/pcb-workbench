@@ -1012,7 +1012,8 @@ for(const version of [1,2]){
     const catalogPath=new URL("../library/catalog.json",import.meta.url);
     const registered=registeredRoundThtReference("C158012");
     const contact={...registered,format:"pcbwb-shaped-tht-reference",
-      pads:registered.pads.map(({diameter,...p})=>({...p,shape:"circle",width:diameter,height:diameter}))};
+      drawing:registered.drawing+"; square pin 1 is a synthetic CI copper choice, not a JST dimension",
+      pads:registered.pads.map(({diameter,...p})=>({...p,shape:p.pin==="1"?"rect":"circle",width:diameter,height:diameter}))};
     const passive=JSON.parse(readFileSync(new URL("./fixtures/uniroyal-independent-land-pattern.json",import.meta.url),"utf8"));
     const ep=(ref,pin)=>({ref,pin});
     const doc={format:"pcbwb-detached-round-tht-board",version,
@@ -1026,6 +1027,13 @@ for(const version of [1,2]){
       doc.routes.push({id:"T"+(doc.routes.length+1),net:n.name,from:n.pins[i-1],to:n.pins[i],layer:"top",width:.3,waypoints:[]});
     if(version===2)for(const c of doc.components)c.pcb={x:-c.pcb.y||0,y:c.pcb.x,rotation:90};
     const input=join(dir,"design.json"),review=join(dir,"review"),output=join(dir,"tables");
+    // A shaped tag with only round plated pads is outside this export scope.
+    const roundOnly=JSON.parse(JSON.stringify(doc));
+    for(const c of roundOnly.components)if(c.reference.format==="pcbwb-shaped-tht-reference")
+      for(const p of c.reference.pads)p.shape="circle";
+    writeFileSync(input,JSON.stringify(roundOnly));
+    assert.throws(()=>exportShapedReview(input,review,{assemblyReference:true}),/Expected shaped plated net inventory/);
+    assert.equal(existsSync(review),false);
     writeFileSync(input,JSON.stringify(doc));
     const exported=exportShapedReview(input,review,{assemblyReference:true});
     assert.equal(exported.drc.unconnected,0);
